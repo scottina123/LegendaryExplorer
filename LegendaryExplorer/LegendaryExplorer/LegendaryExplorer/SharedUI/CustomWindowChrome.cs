@@ -40,10 +40,21 @@ namespace LegendaryExplorer.SharedUI
         [DllImport("gdi32.dll")]
         private static extern int DeleteObject(IntPtr hObject);
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
         [StructLayout(LayoutKind.Sequential)]
         private struct RECT { public int Left, Top, Right, Bottom; }
 
         private const int WM_ERASEBKGND = 0x0014;
+        private const int WM_SHOWWINDOW = 0x0018;
+        private const int WM_WINDOWPOSCHANGED = 0x0047;
+        private const int SWP_SHOWWINDOW = 0x0040;
+        // WINDOWPOS: hwnd, hwndInsertAfter, x, y, cx, cy, flags
+        private static readonly int WindowPosFlagsOffset = IntPtr.Size * 2 + sizeof(int) * 4;
 
         // DWMWA_USE_IMMERSIVE_DARK_MODE - Windows 10 20H1+ and Windows 11
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
@@ -116,7 +127,9 @@ namespace LegendaryExplorer.SharedUI
 
         // Track registered windows for theme updates using weak references
         private static readonly List<WeakReference<Window>> _registeredWindows = new();
-        private static readonly HashSet<Window> _cloakedWindows = new();
+        private static readonly HashSet<Window> _firstShowWindows = new();
+        private static readonly HashSet<Window> _installingCaptionWindows = new();
+        private static readonly Dictionary<Window, object> _hiddenContentWindows = new();
         private static readonly HashSet<Window> _eraseBkgndHookedWindows = new();
         private static bool _themeChangedSubscribed;
         private static ResourceDictionary _captionChromeResources;
@@ -146,8 +159,13 @@ namespace LegendaryExplorer.SharedUI
                 window.Loaded -= OnWindowLoaded;
                 if (_captionWindowTemplate != null && window.Template == _captionWindowTemplate)
                     return;
+                // Attaching WindowChrome resizes the frame synchronously, which can render and raise
+                // Loaded while the caption is still being installed; that install finishes the job.
+                if (_installingCaptionWindows.Contains(window))
+                    return;
                 ApplyCaptionChrome(window);
-                ApplyCustomChrome(window);
+                // Loaded runs before the first frame is rendered, so its content can still be held back.
+                ApplyCustomChrome(window, beforeFirstFrame: true);
             }
         }
 
@@ -158,9 +176,21 @@ namespace LegendaryExplorer.SharedUI
         internal static void ApplyCaptionChrome(Window window)
         {
             if (window.AllowsTransparency || window.WindowStyle == WindowStyle.None
-                || (_captionWindowTemplate != null && window.Template == _captionWindowTemplate))
+                || (_captionWindowTemplate != null && window.Template == _captionWindowTemplate)
+                || !_installingCaptionWindows.Add(window))
                 return;
+            try
+            {
+                InstallCaptionChrome(window);
+            }
+            finally
+            {
+                _installingCaptionWindows.Remove(window);
+            }
+        }
 
+        private static void InstallCaptionChrome(Window window)
+        {
             _captionChromeResources ??= (ResourceDictionary)Application.LoadComponent(
                 new Uri("/LegendaryExplorer;component/LegendaryExplorer/CustomWindowChromeStyles.xaml", UriKind.Relative));
             var style = (Style)_captionChromeResources["CustomChromeWindowStyle"];
@@ -413,7 +443,11 @@ namespace LegendaryExplorer.SharedUI
         public static void ApplyCustomChrome(Window window)
         {
             if (window == null) return;
+            ApplyCustomChrome(window, beforeFirstFrame: !window.IsLoaded);
+        }
 
+        private static void ApplyCustomChrome(Window window, bool beforeFirstFrame)
+        {
             bool isDarkMode = Settings.Global_DarkMode_Enabled;
             ApplyPreferredAppMode(isDarkMode);
 
@@ -442,44 +476,174 @@ namespace LegendaryExplorer.SharedUI
             // Apply theme attributes (dark title bar, composition background, etc.)
             ApplyWindowTheme(window, isDarkMode);
 
-            // In dark mode, cloak the window at the DWM compositor level so it is
-            // completely invisible until WPF has rendered its first frame. This
-            // prevents the white flash because ShowWindow cannot make a cloaked
-            // window visible — only uncloaking reveals it, and we defer that until
-            // ContentRendered fires (i.e. the first dark frame is ready).
-            if (isDarkMode && _cloakedWindows.Add(window))
+            if (window.IsVisible)
             {
-                CloakWindow(helper.Handle);
-
-                EventHandler uncloakOnRender = null;
-                EventHandler uncloakOnClose = null;
-
-                uncloakOnRender = (s, e) =>
+                // Already on screen (themed from its Loaded event): what is visible can only be
+                // made dark, and its content held back if the first frame has not rendered yet.
+                if (isDarkMode && beforeFirstFrame)
                 {
-                    window.ContentRendered -= uncloakOnRender;
-                    window.Closed -= uncloakOnClose;
-                    if (_cloakedWindows.Remove(window))
-                    {
-                        var hwnd = new WindowInteropHelper(window).Handle;
-                        if (hwnd != IntPtr.Zero)
-                            UncloakWindow(hwnd);
-                    }
-                };
-                uncloakOnClose = (s, e) =>
-                {
-                    window.ContentRendered -= uncloakOnRender;
-                    window.Closed -= uncloakOnClose;
-                    if (_cloakedWindows.Remove(window))
-                    {
-                        var hwnd = new WindowInteropHelper(window).Handle;
-                        if (hwnd != IntPtr.Zero)
-                            UncloakWindow(hwnd);
-                    }
-                };
-
-                window.ContentRendered += uncloakOnRender;
-                window.Closed += uncloakOnClose;
+                    PaintThemeBackground(helper.Handle);
+                    HideContentUntilRendered(window);
+                }
             }
+            else
+            {
+                PrepareFirstShow(window, helper.Handle, isDarkMode);
+            }
+        }
+
+        /// <summary>
+        /// Shows a window as soon as WPF shows its HWND, without a light flash.
+        /// <para>
+        /// Dark windows used to stay cloaked until ContentRendered, which made tools appear well after
+        /// they would in light mode: after ShowWindow, WPF still installs the caption, raises Loaded and
+        /// renders the first frame before ContentRendered. Now the window is revealed at ShowWindow as
+        /// a plain theme-coloured surface and only its WPF content waits for that first frame:
+        /// </para>
+        /// <list type="bullet">
+        /// <item>WM_SHOWWINDOW (HWND not yet visible, XAML has set its final style): hold the WPF
+        /// content back until it has rendered, and install the shared caption so the native title
+        /// bar is never shown.</item>
+        /// <item>WM_WINDOWPOSCHANGED with SWP_SHOWWINDOW (visible but still cloaked): paint the native
+        /// surface with the theme background synchronously, then uncloak, so DWM never composes an
+        /// unpainted surface. WPF's first frame, rendered over the same composition background
+        /// colour, follows.</item>
+        /// </list>
+        /// </summary>
+        private static void PrepareFirstShow(Window window, IntPtr hwnd, bool isDarkMode)
+        {
+            if (!_firstShowWindows.Add(window)) return;
+
+            var source = HwndSource.FromHwnd(hwnd);
+            if (source == null)
+            {
+                _firstShowWindows.Remove(window);
+                return;
+            }
+
+            // The cloak only has to cover the instant between ShowWindow making the HWND visible and
+            // the synchronous paint in the hook below.
+            if (isDarkMode)
+                CloakWindow(hwnd);
+
+            bool done = false;
+            HwndSourceHook hook = null;
+            EventHandler rendered = null;
+            EventHandler closed = null;
+            void Finish()
+            {
+                if (done) return;
+                done = true;
+                source.RemoveHook(hook);
+                window.ContentRendered -= rendered;
+                window.Closed -= closed;
+                _firstShowWindows.Remove(window);
+                if (isDarkMode && !source.IsDisposed)
+                    UncloakWindow(hwnd);
+            }
+
+            hook = (IntPtr h, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+            {
+                if (done) return IntPtr.Zero;
+                if (msg == WM_SHOWWINDOW && wParam != IntPtr.Zero)
+                {
+                    // Hide first: installing the caption can already run a layout and render pass.
+                    if (Settings.Global_DarkMode_Enabled)
+                        HideContentUntilRendered(window);
+                    try
+                    {
+                        ApplyCaptionChrome(window);
+                    }
+                    catch (Exception)
+                    {
+                        // The Loaded handler installs it instead.
+                    }
+                }
+                else if (msg == WM_WINDOWPOSCHANGED
+                         && (Marshal.ReadInt32(lParam, WindowPosFlagsOffset) & SWP_SHOWWINDOW) != 0)
+                {
+                    if (Settings.Global_DarkMode_Enabled)
+                        PaintThemeBackground(h);
+                    Finish();
+                }
+                return IntPtr.Zero;
+            };
+
+            // Fallbacks: never leave a window cloaked if it became visible some other way.
+            rendered = (s, e) => Finish();
+            closed = (s, e) => Finish();
+            source.AddHook(hook);
+            window.ContentRendered += rendered;
+            window.Closed += closed;
+        }
+
+        /// <summary>
+        /// Renders the window's WPF content fully transparent (over the dark composition background)
+        /// until its first frame is complete, so content that tools theme while loading never shows
+        /// in its light state. The previous local Opacity is restored afterwards.
+        /// </summary>
+        private static void HideContentUntilRendered(Window window)
+        {
+            if (_hiddenContentWindows.ContainsKey(window)) return;
+
+            object localOpacity = window.ReadLocalValue(UIElement.OpacityProperty);
+            if (localOpacity is Expression) return; // bound or resource-referenced: leave it alone
+
+            _hiddenContentWindows[window] = localOpacity;
+            window.Opacity = 0;
+
+            EventHandler rendered = null;
+            EventHandler closed = null;
+            DispatcherOperation fallback = null;
+            void Restore()
+            {
+                window.ContentRendered -= rendered;
+                window.Closed -= closed;
+                fallback?.Abort();
+                if (!_hiddenContentWindows.Remove(window, out object previous)) return;
+
+                // Leave it if the window changed its own Opacity in the meantime.
+                if (window.ReadLocalValue(UIElement.OpacityProperty) is double opacity && opacity == 0)
+                {
+                    if (previous == DependencyProperty.UnsetValue)
+                        window.ClearValue(UIElement.OpacityProperty);
+                    else
+                        window.SetValue(UIElement.OpacityProperty, previous);
+                }
+            }
+
+            rendered = (s, e) => Restore();
+            closed = (s, e) => Restore();
+            window.ContentRendered += rendered;
+            window.Closed += closed;
+            // ContentRendered is posted at Input priority after the first frame; a window without
+            // content never raises it, so a Background-priority pass makes sure it is never left blank.
+            fallback = window.Dispatcher.BeginInvoke(DispatcherPriority.Background, Restore);
+        }
+
+        private static unsafe void PaintThemeBackground(IntPtr hwnd)
+        {
+            IntPtr dc = GetDC(hwnd);
+            if (dc == IntPtr.Zero) return;
+            try
+            {
+                RECT rc;
+                if (GetClientRect(hwnd, &rc) != 0)
+                    FillThemeBackground(dc, &rc);
+            }
+            finally
+            {
+                _ = ReleaseDC(hwnd, dc);
+            }
+        }
+
+        private static unsafe void FillThemeBackground(IntPtr dc, RECT* rc)
+        {
+            int backgroundColor = DarkThemePalette.ToColorRef(
+                (DarkThemePalette.Current ?? DarkThemePalette.Dark).AppBackground);
+            IntPtr brush = CreateSolidBrush(backgroundColor);
+            _ = FillRect(dc, rc, brush);
+            _ = DeleteObject(brush);
         }
 
         private static unsafe void CloakWindow(IntPtr hwnd)
@@ -554,13 +718,7 @@ namespace LegendaryExplorer.SharedUI
                 {
                     RECT rc;
                     if (GetClientRect(h, &rc) != 0)
-                    {
-                        int backgroundColor = DarkThemePalette.ToColorRef(
-                            (DarkThemePalette.Current ?? DarkThemePalette.Dark).AppBackground);
-                        IntPtr brush = CreateSolidBrush(backgroundColor);
-                        _ = FillRect(wParam, &rc, brush);
-                        _ = DeleteObject(brush);
-                    }
+                        FillThemeBackground(wParam, &rc);
                     handled = true;
                     return (IntPtr)1;
                 }

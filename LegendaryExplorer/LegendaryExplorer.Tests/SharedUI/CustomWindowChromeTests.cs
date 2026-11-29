@@ -10,6 +10,8 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Shell;
 using System.Windows.Threading;
+using LegendaryExplorer.Misc;
+using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -242,6 +244,60 @@ public class CustomWindowChromeTests
             window.Close();
         }
     }
+
+    [STATestMethod]
+    public void DarkWindowsAppearAtShowWithTheirContentHeldUntilTheFirstFrame()
+    {
+        _ = Application.Current ?? new Application();
+        Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var loadedField = typeof(Settings).GetField("Loaded", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object previousLoaded = loadedField.GetValue(null);
+        string previousTheme = Settings.Global_Theme;
+        loadedField.SetValue(null, false); // Theme changes must not save the user's preferences.
+        Window window = null;
+        try
+        {
+            Settings.Global_Theme = nameof(AppTheme.Dark);
+            window = CreateWindow();
+            window.ClearValue(UIElement.OpacityProperty);
+            window.Content = new Border { Child = new TextBlock { Text = "Tool content" } };
+            bool rendered = false;
+            window.ContentRendered += (_, _) => rendered = true;
+            CustomWindowChrome.ApplyCustomChrome(window);
+            IntPtr hwnd = new WindowInteropHelper(window).Handle;
+            Assert.AreEqual(1, GetCloakedState(hwnd) & 1, "A dark window must stay hidden until it is shown.");
+
+            window.Show();
+            Assert.IsFalse(rendered, "This check must run before WPF's first content frame.");
+            Assert.AreEqual(0, GetCloakedState(hwnd) & 1,
+                "The window must appear when it is shown, not wait for its first content frame.");
+            Assert.AreEqual(0d, window.Opacity, "Content must stay hidden until its first frame renders.");
+            Assert.IsNotNull(window.Template.FindName("TitleBar", window),
+                "The shared caption must be installed before the window becomes visible.");
+
+            FlushDispatcher();
+            Assert.IsTrue(rendered);
+            Assert.AreEqual(DependencyProperty.UnsetValue, window.ReadLocalValue(UIElement.OpacityProperty),
+                "The window's own Opacity must be restored after the first frame.");
+            Assert.AreEqual(1d, window.Opacity);
+        }
+        finally
+        {
+            window?.Close();
+            Settings.Global_Theme = previousTheme;
+            ThemeManager.ApplyTheme();
+            loadedField.SetValue(null, previousLoaded);
+        }
+    }
+
+    private static int GetCloakedState(IntPtr hwnd)
+    {
+        Assert.AreEqual(0, DwmGetWindowAttribute(hwnd, 14, out int cloaked, sizeof(int)));
+        return cloaked;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
 
     private static Window CreateWindow()
     {
