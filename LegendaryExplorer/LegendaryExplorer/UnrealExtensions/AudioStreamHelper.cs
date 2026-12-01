@@ -316,17 +316,23 @@ namespace LegendaryExplorer.UnrealExtensions
         /// <param name="bankEntry">ISBankEntry to get stream from</param>
         /// <param name="game">What game this entry is for - is used for external ISB lookup</param>
         /// <returns></returns>
-        public static MemoryStream GetWaveStreamFromISBEntry(ISACTListBankChunk bankEntry, bool forceReturnWaveData = false, string isbName = null, MEGame game = MEGame.Unknown)
+        /// <param name="externalIsbPath">Already-resolved path to the external ISB, skipping the game-directory search (for batch callers)</param>
+        public static MemoryStream GetWaveStreamFromISBEntry(ISACTListBankChunk bankEntry, bool forceReturnWaveData = false, string isbName = null, MEGame game = MEGame.Unknown, string externalIsbPath = null)
         {
             //string outPath = Path.Combine(path, currentFileName);
             MemoryStream waveStream;
             byte[] sampleData = bankEntry.SampleData;
-            if (sampleData == null && bankEntry.SampleOffset != null && isbName != null && game != MEGame.Unknown && MEDirectories.GetDefaultGamePath(game) != null)
+            if (sampleData == null && bankEntry.SampleOffset != null
+                && (externalIsbPath != null || (isbName != null && game != MEGame.Unknown && MEDirectories.GetDefaultGamePath(game) != null)))
             {
                 // We have to fetch from external ISB
-                var fullIsbName = isbName + ".isb";
-                var isbs = Directory.EnumerateFiles(MEDirectories.GetDefaultGamePath(game), "*.isb", SearchOption.AllDirectories);
-                var fullIsbPath = isbs.FirstOrDefault(x => Path.GetFileName(x).CaseInsensitiveEquals(fullIsbName));
+                var fullIsbPath = externalIsbPath;
+                if (fullIsbPath == null)
+                {
+                    var fullIsbName = isbName + ".isb";
+                    var isbs = Directory.EnumerateFiles(MEDirectories.GetDefaultGamePath(game), "*.isb", SearchOption.AllDirectories);
+                    fullIsbPath = isbs.FirstOrDefault(x => Path.GetFileName(x).CaseInsensitiveEquals(fullIsbName));
+                }
                 if (fullIsbPath != null)
                 {
                     using var extIsb = File.OpenRead(fullIsbPath);

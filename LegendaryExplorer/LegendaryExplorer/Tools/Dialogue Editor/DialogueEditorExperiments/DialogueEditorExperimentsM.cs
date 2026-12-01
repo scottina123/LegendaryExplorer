@@ -604,7 +604,8 @@ namespace LegendaryExplorer.Tools.Dialogue_Editor.DialogueEditorExperiments
 
                                     // Extract audio
                                     int extracted = DialogueEditorWindow.ExtractAudioFilesForSpeaker(
-                                        speakerNodes, speakerTag, includeText, extractMale, extractFemale, convoFolder);
+                                        speakerNodes, speakerTag, includeText, extractMale, extractFemale, convoFolder,
+                                        audioPackage: convo.FileRef);
 
                                     totalExtracted += extracted;
                                     conversationsProcessed++;

@@ -46,6 +46,7 @@ using LegendaryExplorer.Tools.AssetViewer;
 using LegendaryExplorer.Tools.LiveLevelEditor;
 using LegendaryExplorer.Tools.PlotDatabase;
 using LegendaryExplorer.Tools.TlkManagerNS;
+using LegendaryExplorer.UnrealExtensions;
 using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.Memory;
 using LegendaryExplorerCore.PlotDatabase;
@@ -4682,6 +4683,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             int conversationsProcessed = 0;
             int audioFilesExtracted = 0;
+            var game1Extractor = new Game1LineAudioExtractor(); // caches ISB paths across conversations
 
             foreach (var conversationGroup in visibleLines
                          .GroupBy(line => line.Convo, StringComparer.OrdinalIgnoreCase))
@@ -4725,7 +4727,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         extractMale,
                         extractFemale,
                         convoFolder,
-                        singleFolder ? $"{convoName}_" : null);
+                        singleFolder ? $"{convoName}_" : null,
+                        convoData.Export.FileRef,
+                        game1Extractor);
                 }
 
                 if (extractedForConversation > 0)
