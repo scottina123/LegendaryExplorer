@@ -4348,8 +4348,20 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            if (!PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder))
+            if (!PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods))
             {
+                return;
+            }
+
+            // Resolve each conversation's source on the UI thread; with skipMods, prefer a non-mod copy and drop mod-only ones.
+            var conversationsToExtract = ResolveConversationsForAudioExtraction(visibleLines, skipMods, out int skippedModConversations);
+            if (conversationsToExtract.Count == 0)
+            {
+                MessageBox.Show(this,
+                    skippedModConversations > 0
+                        ? $"All {skippedModConversations} conversation(s) for the shown lines come from DLC_MOD folders, so nothing was extracted."
+                        : "None of the shown lines could be matched to a conversation.",
+                    "Extract Filtered Audio", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -4376,7 +4388,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             IsBusy = true;
             BusyText = "Preparing to extract audio...";
 
-            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, outputFolder, includeText, extractMale, extractFemale, singleFolder))
+            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, conversationsToExtract, outputFolder, includeText, extractMale, extractFemale, singleFolder))
                 .ContinueWithOnUIThread(task =>
                 {
                     IsBusy = false;
@@ -4391,8 +4403,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     }
 
                     var result = task.Result;
+                    string skippedText = skippedModConversations > 0 ? $"\nDLC_MOD conversations skipped: {skippedModConversations}" : string.Empty;
                     MessageBox.Show(this,
-                        $"Extraction complete!\nConversations processed: {result.ConversationsProcessed}\nAudio files extracted: {result.AudioFilesExtracted}",
+                        $"Extraction complete!\nConversations processed: {result.ConversationsProcessed}\nAudio files extracted: {result.AudioFilesExtracted}{skippedText}",
                         "Extraction Complete",
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);
@@ -4450,12 +4463,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         // Remembered for the session so repeated extractions keep the same layout.
         private static bool extractLineAudioToSingleFolder;
+        private static bool extractLineAudioSkipMods = true;
 
-        private bool PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder)
+        private bool PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods)
         {
             extractMale = true;
             extractFemale = true;
             singleFolder = extractLineAudioToSingleFolder;
+            skipMods = extractLineAudioSkipMods;
 
             var genderDialog = new Window
             {
@@ -4502,18 +4517,33 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             buttonPanel.Children.Add(femaleBtn);
             buttonPanel.Children.Add(cancelBtn);
 
-            var singleFolderCheckBox = new CheckBox
+            CheckBox MakeOptionCheckBox(string text, bool isChecked, string toolTip)
             {
-                Content = "Put all audio in one folder (no per-conversation subfolders)",
-                IsChecked = extractLineAudioToSingleFolder,
-                Margin = new Thickness(10, 0, 10, 5),
-                ToolTip = "Writes every file directly into the chosen folder. Filenames are prefixed with the conversation name so lines from different conversations don't overwrite each other."
-            };
-            singleFolderCheckBox.SetResourceReference(CheckBox.ForegroundProperty, SystemColors.WindowTextBrushKey);
+                var label = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+                label.SetResourceReference(TextBlock.ForegroundProperty, SystemColors.WindowTextBrushKey);
+                return new CheckBox
+                {
+                    Content = label,
+                    IsChecked = isChecked,
+                    Margin = new Thickness(10, 0, 10, 6),
+                    VerticalContentAlignment = VerticalAlignment.Top,
+                    ToolTip = toolTip
+                };
+            }
+
+            var singleFolderCheckBox = MakeOptionCheckBox(
+                "Put all audio in one folder (no per-conversation subfolders)",
+                extractLineAudioToSingleFolder,
+                "Writes every file directly into the chosen folder. Filenames are prefixed with the conversation name so lines from different conversations don't overwrite each other.");
+            var skipModsCheckBox = MakeOptionCheckBox(
+                "Skip audio from DLC_MOD folders",
+                extractLineAudioSkipMods,
+                "Ignores conversations that only exist in mod DLC folders (DLC_MOD_*). If a mod overrides a vanilla conversation, the vanilla copy is used instead.");
 
             var mainPanel = new StackPanel();
             mainPanel.Children.Add(textBlock);
             mainPanel.Children.Add(singleFolderCheckBox);
+            mainPanel.Children.Add(skipModsCheckBox);
             mainPanel.Children.Add(buttonPanel);
             genderDialog.Content = mainPanel;
 
@@ -4525,6 +4555,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             extractMale = genderChoice is "both" or "male";
             extractFemale = genderChoice is "both" or "female";
             singleFolder = extractLineAudioToSingleFolder = singleFolderCheckBox.IsChecked == true;
+            skipMods = extractLineAudioSkipMods = skipModsCheckBox.IsChecked == true;
             return true;
         }
 
@@ -4589,7 +4620,65 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return actionDialog.ShowDialog() == true ? selectedAction : OutdatedDatabaseAction.Cancel;
         }
 
-        private (int ConversationsProcessed, int AudioFilesExtracted) ExtractFilteredLinesAudio(List<ConvoLine> visibleLines, string outputFolder, bool includeText, bool extractMale, bool extractFemale, bool singleFolder)
+        private Dictionary<string, Conversation> ResolveConversationsForAudioExtraction(List<ConvoLine> visibleLines, bool skipMods, out int skippedModConversations)
+        {
+            skippedModConversations = 0;
+            var neededNames = new HashSet<string>(visibleLines.Select(line => line.Convo).Where(name => !string.IsNullOrWhiteSpace(name)), StringComparer.OrdinalIgnoreCase);
+            var resolved = new Dictionary<string, Conversation>(StringComparer.OrdinalIgnoreCase);
+
+            if (!skipMods)
+            {
+                foreach (string name in neededNames)
+                {
+                    if (TryGetConversation(name, out var conversation))
+                    {
+                        resolved[name] = conversation;
+                    }
+                }
+                return resolved;
+            }
+
+            var modOnlyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var conversation in CurrentDataBase.Conversations)
+            {
+                if (conversation?.ConvName == null || !neededNames.Contains(conversation.ConvName) || resolved.ContainsKey(conversation.ConvName))
+                {
+                    continue;
+                }
+
+                if (IsConversationFromModDlc(conversation))
+                {
+                    modOnlyNames.Add(conversation.ConvName);
+                }
+                else
+                {
+                    resolved[conversation.ConvName] = conversation;
+                }
+            }
+
+            modOnlyNames.ExceptWith(resolved.Keys);
+            skippedModConversations = modOnlyNames.Count;
+            return resolved;
+        }
+
+        private bool IsConversationFromModDlc(Conversation conversation)
+        {
+            int fileKey = conversation.ConvFile.FileKey;
+            if (fileKey < 0 || fileKey >= CurrentDataBase.FileList.Count)
+            {
+                return false;
+            }
+
+            int directoryKey = CurrentDataBase.FileList[fileKey].DirectoryKey;
+            if (directoryKey < 0 || directoryKey >= CurrentDataBase.ContentDir.Count)
+            {
+                return false;
+            }
+
+            return CurrentDataBase.ContentDir[directoryKey]?.Contains("DLC_MOD", StringComparison.OrdinalIgnoreCase) == true;
+        }
+
+        private (int ConversationsProcessed, int AudioFilesExtracted) ExtractFilteredLinesAudio(List<ConvoLine> visibleLines, Dictionary<string, Conversation> conversations, string outputFolder, bool includeText, bool extractMale, bool extractFemale, bool singleFolder)
         {
             int conversationsProcessed = 0;
             int audioFilesExtracted = 0;
@@ -4597,7 +4686,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             foreach (var conversationGroup in visibleLines
                          .GroupBy(line => line.Convo, StringComparer.OrdinalIgnoreCase))
             {
-                if (!TryGetConversation(conversationGroup.Key, out var conversation))
+                if (conversationGroup.Key == null || !conversations.TryGetValue(conversationGroup.Key, out var conversation))
                 {
                     continue;
                 }
