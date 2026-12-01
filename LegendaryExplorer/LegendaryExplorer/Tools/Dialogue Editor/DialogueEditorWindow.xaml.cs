@@ -14185,14 +14185,14 @@ namespace LegendaryExplorer.DialogueEditor
         /// <param name="extractFemale">Whether to extract female audio files</param>
         /// <param name="outputFolder"></param>
         /// <returns></returns>
-        public static int ExtractAudioFilesForSpeaker(List<DialogueNodeExtended> speakerEntries, string tag, bool includeDialogueText, bool extractMale, bool extractFemale, string outputFolder)
+        public static int ExtractAudioFilesForSpeaker(List<DialogueNodeExtended> speakerEntries, string tag, bool includeDialogueText, bool extractMale, bool extractFemale, string outputFolder, string fileNamePrefix = null)
         {
             int extractedCount = 0;
             string speakerName = Regex.Replace(tag, @"[<>:""/\\|?*]", "_");
 
             foreach (var entry in speakerEntries)
             {
-                string baseFileName = $"{speakerName}_E{entry.NodeCount}_SR{entry.LineStrRef}";
+                string baseFileName = $"{fileNamePrefix}{speakerName}_E{entry.NodeCount}_SR{entry.LineStrRef}";
 
                 // Add dialogue text if requested
                 if (includeDialogueText && !string.IsNullOrWhiteSpace(entry.Line))

@@ -4348,7 +4348,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            if (!PromptAudioGenderSelection(out bool extractMale, out bool extractFemale))
+            if (!PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder))
             {
                 return;
             }
@@ -4376,7 +4376,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             IsBusy = true;
             BusyText = "Preparing to extract audio...";
 
-            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, outputFolder, includeText, extractMale, extractFemale))
+            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, outputFolder, includeText, extractMale, extractFemale, singleFolder))
                 .ContinueWithOnUIThread(task =>
                 {
                     IsBusy = false;
@@ -4448,10 +4448,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
-        private bool PromptAudioGenderSelection(out bool extractMale, out bool extractFemale)
+        // Remembered for the session so repeated extractions keep the same layout.
+        private static bool extractLineAudioToSingleFolder;
+
+        private bool PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder)
         {
             extractMale = true;
             extractFemale = true;
+            singleFolder = extractLineAudioToSingleFolder;
 
             var genderDialog = new Window
             {
@@ -4498,8 +4502,18 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             buttonPanel.Children.Add(femaleBtn);
             buttonPanel.Children.Add(cancelBtn);
 
+            var singleFolderCheckBox = new CheckBox
+            {
+                Content = "Put all audio in one folder (no per-conversation subfolders)",
+                IsChecked = extractLineAudioToSingleFolder,
+                Margin = new Thickness(10, 0, 10, 5),
+                ToolTip = "Writes every file directly into the chosen folder. Filenames are prefixed with the conversation name so lines from different conversations don't overwrite each other."
+            };
+            singleFolderCheckBox.SetResourceReference(CheckBox.ForegroundProperty, SystemColors.WindowTextBrushKey);
+
             var mainPanel = new StackPanel();
             mainPanel.Children.Add(textBlock);
+            mainPanel.Children.Add(singleFolderCheckBox);
             mainPanel.Children.Add(buttonPanel);
             genderDialog.Content = mainPanel;
 
@@ -4510,6 +4524,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             extractMale = genderChoice is "both" or "male";
             extractFemale = genderChoice is "both" or "female";
+            singleFolder = extractLineAudioToSingleFolder = singleFolderCheckBox.IsChecked == true;
             return true;
         }
 
@@ -4574,7 +4589,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return actionDialog.ShowDialog() == true ? selectedAction : OutdatedDatabaseAction.Cancel;
         }
 
-        private (int ConversationsProcessed, int AudioFilesExtracted) ExtractFilteredLinesAudio(List<ConvoLine> visibleLines, string outputFolder, bool includeText, bool extractMale, bool extractFemale)
+        private (int ConversationsProcessed, int AudioFilesExtracted) ExtractFilteredLinesAudio(List<ConvoLine> visibleLines, string outputFolder, bool includeText, bool extractMale, bool extractFemale, bool singleFolder)
         {
             int conversationsProcessed = 0;
             int audioFilesExtracted = 0;
@@ -4610,7 +4625,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         continue;
                     }
 
-                    var convoFolder = Path.Combine(outputFolder, SanitizePathSegment(conversationGroup.Key));
+                    string convoName = SanitizePathSegment(conversationGroup.Key);
+                    var convoFolder = singleFolder ? outputFolder : Path.Combine(outputFolder, convoName);
                     Directory.CreateDirectory(convoFolder);
 
                     extractedForConversation += DialogueEditorWindow.ExtractAudioFilesForSpeaker(
@@ -4619,7 +4635,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         includeText,
                         extractMale,
                         extractFemale,
-                        convoFolder);
+                        convoFolder,
+                        singleFolder ? $"{convoName}_" : null);
                 }
 
                 if (extractedForConversation > 0)
