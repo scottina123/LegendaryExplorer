@@ -7,11 +7,14 @@ using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.Misc;
+using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
@@ -111,6 +114,8 @@ public class LineVirtualizationTests
             Assert.HasCount(lineCount, lines.Items);
             AssertViewportRows(lines, "Clearing search", timer.Elapsed);
 
+            VerifySpeakerFilterVirtualizesAndSearchesInline(window, lines);
+
             foreach (AppTheme theme in new[] { AppTheme.Light, AppTheme.ModernDark })
             {
                 ThemeManager.ApplyTheme(theme);
@@ -131,6 +136,66 @@ public class LineVirtualizationTests
                 setting.Key.SetValue(null, setting.Value);
             deferSaving.SetValue(null, previousDeferSaving);
         }
+    }
+
+    private void VerifySpeakerFilterVirtualizesAndSearchesInline(AssetDatabaseWindow window, ListView lines)
+    {
+        var speakerFilter = (WatermarkComboBox)window.FindName("cmbbx_filterSpkrs");
+        Assert.IsNotNull(speakerFilter);
+        Assert.IsFalse(speakerFilter.IsReadOnly, "The AssetDatabase speaker filter should allow typing without expanding first.");
+
+        var speakers = Enumerable.Range(0, 2500).Select(index => $"Speaker {index}").ToList();
+        window.SpeakerList.ReplaceAll(speakers);
+        Flush(window);
+
+        var comboBox = Descendants<ComboBox>(speakerFilter).First();
+        comboBox.ApplyTemplate();
+        var editableTextBox = (TextBox)comboBox.Template.FindName("PART_EditableTextBox", comboBox);
+        Assert.IsNotNull(editableTextBox);
+        Assert.IsFalse(comboBox.IsDropDownOpen);
+
+        // Opening the full 2,500-speaker dropdown must stay virtualized and fast.
+        var openWatch = Stopwatch.StartNew();
+        comboBox.IsDropDownOpen = true;
+        Flush(window);
+        openWatch.Stop();
+        var popup = (Popup)comboBox.Template.FindName("PART_Popup", comboBox);
+        int realizedSpeakers = Descendants<ComboBoxItem>(popup.Child).Count();
+        TestContext.WriteLine($"Speaker dropdown open: {realizedSpeakers} realized / {speakers.Count} speakers in {openWatch.ElapsedMilliseconds} ms.");
+        Assert.IsGreaterThan(0, realizedSpeakers);
+        Assert.IsLessThan(100, realizedSpeakers, "Speaker dropdown must virtualize rows instead of realizing all speakers.");
+        comboBox.IsDropDownOpen = false;
+        Flush(window);
+
+        // Typing directly into the closed box filters speakers and opens the dropdown automatically.
+        editableTextBox.Text = "Speaker 7";
+        Flush(window);
+        Assert.IsTrue(comboBox.IsDropDownOpen, "Typing in the speaker box should open the filtered dropdown automatically.");
+        Assert.IsTrue(comboBox.Items.Cast<string>().Contains("Speaker 7"));
+        Assert.IsFalse(comboBox.Items.Cast<string>().Contains("Speaker 1"));
+
+        // Pressing Enter selects the exact match ("Speaker 7") and filters the lines list.
+        comboBox.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(comboBox)!, 0, Key.Enter)
+        {
+            RoutedEvent = UIElement.PreviewKeyDownEvent
+        });
+        typeof(AssetDatabaseWindow).GetMethod("Filter", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null);
+        WaitForSearch(window);
+        Flush(window);
+
+        Assert.AreEqual("Speaker 7", speakerFilter.SelectedItem);
+        Assert.IsFalse(comboBox.IsDropDownOpen);
+        Assert.HasCount(5000, lines.Items, "Selecting 'Speaker 7' should filter lines to that speaker.");
+
+        // Clearing via the clear handler resets both selection and text.
+        typeof(AssetDatabaseWindow).GetMethod("ClearSpeakerFilter_Click", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(window, [speakerFilter, new RoutedEventArgs()]);
+        typeof(AssetDatabaseWindow).GetMethod("Filter", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null);
+        WaitForSearch(window);
+        Flush(window);
+        Assert.IsNull(speakerFilter.SelectedItem);
+        Assert.AreEqual(string.Empty, speakerFilter.Text);
+        Assert.HasCount(50000, lines.Items);
     }
 
     private void AssertViewportRows(ListView list, string operation, TimeSpan elapsed)

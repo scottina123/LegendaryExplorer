@@ -1435,11 +1435,12 @@
                                 <TextBlock Text="Lines" HorizontalAlignment="Stretch" Padding="3" ToolTip="Conversation Lines"  />
                                 <controls:WatermarkComboBox x:Name="cmbbx_filterSpkrs"
                                                             Margin="10,3,6,3"
-                                                            MinWidth="120"
+                                                            MinWidth="170"
+                                                            MaxWidth="260"
                                                             Watermark="Filter by Speaker"
                                                             ItemsSource="{Binding SpeakerList}"
                                                             SelectionChanged="cmbbx_filterSpkrs_SelectionChanged"
-                                                            IsTextSearchEnabled="True"
+                                                            IsReadOnly="False"
                                                             IsEnabled="{Binding IsGettingTLKs, Converter={StaticResource InverseBooleanConverter}}"/>
                                 <Button Content="✕"
                                         Width="22"

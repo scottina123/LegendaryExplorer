@@ -206,15 +206,23 @@ public static class ComboBoxSearchBehavior
         if (!state.IsFiltering)
         {
             state.IsFiltering = true;
+            state.FilterApplied = false;
             state.SearchTextCache.Clear();
             state.CanFilter = owner.Items.CanFilter;
             state.OriginalFilter = state.CanFilter ? owner.Items.Filter : null;
         }
 
         state.IgnoreTextChanges = true;
-        state.SearchBox.Clear();
+        if (!string.IsNullOrEmpty(state.SearchBox.Text))
+        {
+            state.SearchBox.Clear();
+        }
+        state.Placeholder.Visibility = Visibility.Visible;
         state.IgnoreTextChanges = false;
-        ApplyFilter(state);
+        if (state.FilterApplied)
+        {
+            ApplyFilter(state);
+        }
 
         state.SearchBox.Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
@@ -321,11 +329,16 @@ public static class ComboBoxSearchBehavior
         string query = state.SearchBox.Text?.Trim();
         if (string.IsNullOrEmpty(query))
         {
-            state.Owner.Items.Filter = state.OriginalFilter;
+            if (state.FilterApplied)
+            {
+                state.Owner.Items.Filter = state.OriginalFilter;
+                state.FilterApplied = false;
+            }
             return;
         }
 
         string[] terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        state.FilterApplied = true;
         state.Owner.Items.Filter = item =>
             (state.OriginalFilter?.Invoke(item) ?? true)
             && MatchesAllTerms(GetItemSearchText(state, item), terms);
@@ -349,6 +362,11 @@ public static class ComboBoxSearchBehavior
         if (item == null)
         {
             return string.Empty;
+        }
+
+        if (item is string directText && string.IsNullOrWhiteSpace(GetSearchMemberPath(state.Owner)))
+        {
+            return directText;
         }
 
         if (state.SearchTextCache.TryGetValue(item, out string cachedText))
@@ -522,12 +540,13 @@ public static class ComboBoxSearchBehavior
             return;
         }
 
-        if (state.CanFilter)
+        if (state.CanFilter && state.FilterApplied)
         {
             owner.Items.Filter = state.OriginalFilter;
         }
 
         state.IsFiltering = false;
+        state.FilterApplied = false;
         state.OriginalFilter = null;
         state.SearchTextCache.Clear();
         state.IgnoreTextChanges = true;
@@ -553,5 +572,6 @@ public static class ComboBoxSearchBehavior
         public bool CanFilter { get; set; }
         public bool IgnoreTextChanges { get; set; }
         public bool IsFiltering { get; set; }
+        public bool FilterApplied { get; set; }
     }
 }

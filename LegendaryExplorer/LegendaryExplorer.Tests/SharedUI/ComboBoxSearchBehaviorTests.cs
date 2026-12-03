@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using LegendaryExplorer.SharedUI;
@@ -165,6 +167,9 @@ public class ComboBoxSearchBehaviorTests
             FlushDispatcher();
             CollectionAssert.AreEqual(new[] { "Mass Effect 3" }, darkThemeComboBox.Items.Cast<string>().ToArray());
             darkThemeComboBox.IsDropDownOpen = false;
+
+            VerifyDarkThemeComboBoxVirtualizesLargeDropdown(content);
+            VerifyInlineEditableWatermarkComboBoxSearchesWithoutOpeningFirst(content);
         }
         finally
         {
@@ -175,6 +180,147 @@ public class ComboBoxSearchBehaviorTests
             comboBox.IsDropDownOpen = false;
             window.Close();
         }
+    }
+
+    private static void VerifyDarkThemeComboBoxVirtualizesLargeDropdown(StackPanel content)
+    {
+        const int speakerCount = 3000;
+        var speakers = Enumerable.Range(0, speakerCount).Select(i => $"speaker_{i:D4}").ToArray();
+        var largeComboBox = new ComboBox
+        {
+            ItemsSource = speakers,
+            Width = 180
+        };
+        content.Children.Add(largeComboBox);
+        FlushDispatcher();
+
+        try
+        {
+            largeComboBox.IsDropDownOpen = true;
+            FlushDispatcher();
+
+            Popup popup = GetPopup(largeComboBox);
+            Assert.IsNotNull(popup);
+            int realizedItems = CountVisualDescendants<ComboBoxItem>(popup.Child);
+            Assert.IsGreaterThan(0, realizedItems, "Opening the dropdown should realize visible items.");
+            Assert.IsLessThan(100, realizedItems,
+                $"Dark-theme ComboBox must virtualize large lists instead of realizing all {speakerCount} items (realized {realizedItems}).");
+        }
+        finally
+        {
+            largeComboBox.IsDropDownOpen = false;
+            content.Children.Remove(largeComboBox);
+        }
+    }
+
+    private static void VerifyInlineEditableWatermarkComboBoxSearchesWithoutOpeningFirst(StackPanel content)
+    {
+        var speakers = new List<string> { "cat002_asari_pilot9", "Shepard", "Shepard_Clone", "Liara" };
+        speakers.AddRange(Enumerable.Range(0, 1500).Select(i => $"npc_citizen_{i:D4}"));
+
+        var speakerFilter = new LegendaryExplorer.SharedUI.Controls.WatermarkComboBox
+        {
+            ItemsSource = speakers,
+            MinWidth = 170,
+            MaxWidth = 260,
+            Watermark = "Filter by Speaker",
+            IsReadOnly = false
+        };
+        var hostPanel = new StackPanel { Orientation = Orientation.Horizontal };
+        hostPanel.Children.Add(speakerFilter);
+        content.Children.Add(hostPanel);
+        FlushDispatcher();
+
+        ComboBox comboBox = FindVisualDescendant<ComboBox>(speakerFilter, _ => true);
+        Assert.IsNotNull(comboBox);
+        Assert.IsFalse(comboBox.IsReadOnly, "Inline-searchable WatermarkComboBox must not be read-only.");
+        Assert.IsFalse(comboBox.IsDropDownOpen, "Dropdown should start closed.");
+
+        comboBox.ApplyTemplate();
+        var editableTextBox = comboBox.Template.FindName("PART_EditableTextBox", comboBox) as TextBox;
+        var watermark = speakerFilter.FindName("PART_Watermark") as TextBlock;
+        Assert.IsNotNull(editableTextBox);
+        Assert.IsNotNull(watermark);
+        Assert.AreEqual(Visibility.Visible, watermark.Visibility);
+
+        try
+        {
+            // Simulate typing directly into the closed box character by character without expanding first.
+            foreach (char ch in "pilot")
+            {
+                int caret = editableTextBox.SelectionStart;
+                string before = editableTextBox.Text.Substring(0, caret);
+                string after = editableTextBox.Text.Substring(caret + editableTextBox.SelectionLength);
+                editableTextBox.Text = before + ch + after;
+                editableTextBox.SelectionStart = caret + 1;
+                editableTextBox.SelectionLength = 0;
+                FlushDispatcher();
+            }
+
+            Assert.AreEqual("pilot", editableTextBox.Text, "Opening the dropdown while typing must not overwrite previous characters.");
+            Assert.IsTrue(comboBox.IsDropDownOpen, "Typing directly into the box should automatically show matching speakers.");
+            Assert.AreEqual(Visibility.Collapsed, watermark.Visibility, "Watermark must hide while search text is present.");
+            Assert.IsNull(FindSearchBox(GetPopup(comboBox)), "Inline-searchable WatermarkComboBox should not inject a duplicate popup filter box.");
+            CollectionAssert.AreEqual(new[] { "cat002_asari_pilot9" }, comboBox.Items.Cast<string>().ToArray());
+
+            // Pressing Enter commits the best match and restores the full speaker list for next time.
+            comboBox.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(comboBox)!, 0, Key.Enter)
+            {
+                RoutedEvent = UIElement.PreviewKeyDownEvent
+            });
+            FlushDispatcher();
+
+            Assert.AreEqual("cat002_asari_pilot9", speakerFilter.SelectedItem);
+            Assert.IsFalse(comboBox.IsDropDownOpen);
+            Assert.HasCount(speakers.Count, comboBox.Items);
+
+            // Opening the dropdown directly should also virtualize the 1,500+ speaker entries.
+            var openWatch = System.Diagnostics.Stopwatch.StartNew();
+            comboBox.IsDropDownOpen = true;
+            FlushDispatcher();
+            openWatch.Stop();
+            int realizedItems = CountVisualDescendants<ComboBoxItem>(GetPopup(comboBox)?.Child);
+            Assert.IsGreaterThan(0, realizedItems);
+            Assert.IsLessThan(100, realizedItems, $"Speaker dropdown must virtualize items (realized {realizedItems}).");
+            Assert.IsLessThan(500, openWatch.ElapsedMilliseconds, $"Opening virtualized speaker dropdown took {openWatch.ElapsedMilliseconds} ms.");
+            comboBox.IsDropDownOpen = false;
+            FlushDispatcher();
+
+            // Clearing the selection and text restores the watermark.
+            speakerFilter.SelectedIndex = -1;
+            speakerFilter.Text = string.Empty;
+            FlushDispatcher();
+            Assert.IsNull(speakerFilter.SelectedItem);
+            Assert.AreEqual(string.Empty, editableTextBox.Text);
+            Assert.AreEqual(Visibility.Visible, watermark.Visibility);
+        }
+        finally
+        {
+            comboBox.IsDropDownOpen = false;
+            content.Children.Remove(hostPanel);
+        }
+    }
+
+    private static int CountVisualDescendants<T>(DependencyObject parent) where T : DependencyObject
+    {
+        if (parent == null)
+        {
+            return 0;
+        }
+
+        int count = 0;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T)
+            {
+                count++;
+            }
+
+            count += CountVisualDescendants<T>(child);
+        }
+
+        return count;
     }
 
     private static void EnsureApplicationResources()

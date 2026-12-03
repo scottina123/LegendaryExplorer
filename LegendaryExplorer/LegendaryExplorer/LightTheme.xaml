@@ -12,9 +12,13 @@
     <!-- Every selection dropdown receives an in-popup filter box. -->
     <Style TargetType="{x:Type ComboBox}">
         <Setter Property="sharedUi:ComboBoxSearchBehavior.IsEnabled" Value="True"/>
+        <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
+        <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
     </Style>
     <Style x:Key="{x:Static ToolBar.ComboBoxStyleKey}" TargetType="{x:Type ComboBox}">
         <Setter Property="sharedUi:ComboBoxSearchBehavior.IsEnabled" Value="True"/>
+        <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
+        <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
     </Style>
     <Style TargetType="{x:Type xctk:WatermarkComboBox}">
         <Setter Property="sharedUi:ComboBoxSearchBehavior.IsEnabled" Value="True"/>

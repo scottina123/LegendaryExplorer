@@ -12,24 +12,38 @@
                   ItemsSource="{Binding ItemsSource, ElementName=WatermarkComboBoxControl}"
                   SelectedItem="{Binding SelectedItem, ElementName=WatermarkComboBoxControl, Mode=TwoWay}"
                   SelectedIndex="{Binding SelectedIndex, ElementName=WatermarkComboBoxControl, Mode=TwoWay}"
-                  IsTextSearchEnabled="{Binding IsTextSearchEnabled, ElementName=WatermarkComboBoxControl}"
                   IsEditable="True"
-                  IsReadOnly="True"
+                  IsReadOnly="{Binding IsReadOnly, ElementName=WatermarkComboBoxControl}"
                   VerticalContentAlignment="{Binding VerticalContentAlignment, ElementName=WatermarkComboBoxControl}"
-                  Loaded="PART_ComboBox_Loaded"/>
+                  Loaded="PART_ComboBox_Loaded"
+                  DropDownOpened="PART_ComboBox_DropDownOpened"
+                  DropDownClosed="PART_ComboBox_DropDownClosed"
+                  PreviewKeyDown="PART_ComboBox_PreviewKeyDown"/>
         <TextBlock x:Name="PART_Watermark"
                    Text="{Binding Watermark, ElementName=WatermarkComboBoxControl}"
                    VerticalAlignment="Center"
-                   Margin="6,0,0,0"
+                   Margin="6,0,32,0"
+                   TextTrimming="CharacterEllipsis"
                    Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
                    IsHitTestVisible="False">
             <TextBlock.Style>
                 <Style TargetType="TextBlock">
                     <Setter Property="Visibility" Value="Collapsed"/>
                     <Style.Triggers>
-                        <DataTrigger Binding="{Binding SelectedItem, ElementName=PART_ComboBox}" Value="{x:Null}">
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding SelectedItem, ElementName=PART_ComboBox}" Value="{x:Null}"/>
+                                <Condition Binding="{Binding Text, ElementName=PART_ComboBox}" Value=""/>
+                            </MultiDataTrigger.Conditions>
                             <Setter Property="Visibility" Value="Visible"/>
-                        </DataTrigger>
+                        </MultiDataTrigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding SelectedItem, ElementName=PART_ComboBox}" Value="{x:Null}"/>
+                                <Condition Binding="{Binding Text, ElementName=PART_ComboBox}" Value="{x:Null}"/>
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </MultiDataTrigger>
                     </Style.Triggers>
                 </Style>
             </TextBlock.Style>

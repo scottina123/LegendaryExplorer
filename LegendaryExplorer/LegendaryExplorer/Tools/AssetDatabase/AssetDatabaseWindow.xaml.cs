@@ -6941,7 +6941,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private void ClearSpeakerFilter_Click(object sender, RoutedEventArgs e)
         {
+            cmbbx_filterSpkrs.IsDropDownOpen = false;
             cmbbx_filterSpkrs.SelectedIndex = -1;
+            cmbbx_filterSpkrs.Text = string.Empty;
             ScheduleLineSearchFilter();
         }
 
