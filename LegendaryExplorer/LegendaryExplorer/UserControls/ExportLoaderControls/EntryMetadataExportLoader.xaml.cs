@@ -7,7 +7,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Be.Windows.Forms;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
@@ -96,7 +95,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             set => SetProperty(ref _isObjectNameSuggestionsOpen, value);
         }
 
-        private HexBox Header_Hexbox;
         private ReadOptimizedByteProvider headerByteProvider;
         private bool loadingNewData;
         private TextBox ClassDisplayTextBox => (TextBox)FindName("InfoTab_ClassDisplay_TextBox");
@@ -121,20 +119,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private static void SubstituteImageForHexBoxChangedCallback(DependencyObject obj, DependencyPropertyChangedEventArgs e)
         {
-            EntryMetadataExportLoader i = (EntryMetadataExportLoader)obj;
-            if (e.NewValue is true && i.Header_Hexbox_Host.Child.Height > 0 && i.Header_Hexbox_Host.Child.Width > 0)
-            {
-                i.hexboxImageSub.Source = i.Header_Hexbox_Host.Child.DrawToBitmapSource();
-                i.hexboxImageSub.Width = i.Header_Hexbox_Host.ActualWidth;
-                i.hexboxImageSub.Height = i.Header_Hexbox_Host.ActualHeight;
-                i.hexboxImageSub.Visibility = Visibility.Visible;
-                i.Header_Hexbox_Host.Visibility = Visibility.Collapsed;
-            }
-            else
-            {
-                i.Header_Hexbox_Host.Visibility = Visibility.Visible;
-                i.hexboxImageSub.Visibility = Visibility.Collapsed;
-            }
+            // The hex box is native WPF, so busy overlays draw over it directly. Nothing to substitute.
         }
 
         public string ObjectIndexOffsetText => CurrentLoadedEntry is ImportEntry ? "0x18 Object index:" : "0x10 Object index:";
@@ -1682,7 +1667,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             if (!ControlLoaded)
             {
-                Header_Hexbox = (HexBox)Header_Hexbox_Host.Child;
                 headerByteProvider = new ReadOptimizedByteProvider();
                 Header_Hexbox.ByteProvider = headerByteProvider;
                 if (CurrentLoadedEntry != null) headerByteProvider.ReplaceBytes(CurrentLoadedEntry.GenerateHeader());
@@ -1694,9 +1678,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                 Header_Hexbox.SelectionStartChanged += hb1_SelectionChanged;
                 Header_Hexbox.SelectionLengthChanged += hb1_SelectionChanged;
-                
-                // Register HexBox for theme management
-                Misc.ThemeManager.RegisterHexBox(Header_Hexbox);
             }
         }
 
@@ -1914,9 +1895,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             Header_Hexbox = null;
-            Header_Hexbox_Host?.Child.Dispose();
-            Header_Hexbox_Host?.Dispose();
-            Header_Hexbox_Host = null;
             AllEntriesList.Clear();
             _currentLoadedEntry = null;
         }

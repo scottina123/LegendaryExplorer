@@ -5,7 +5,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
              xmlns:System="clr-namespace:System;assembly=mscorlib"
              mc:Ignorable="d" 
-             xmlns:hb1="clr-namespace:Be.Windows.Forms;assembly=Be.Windows.Forms.HexBox"
+             xmlns:hb1="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
              xmlns:Converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
              xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
@@ -220,14 +220,11 @@
                 </StatusBarItem>
             </StatusBar>
             <Grid HorizontalAlignment="Stretch">
-                <sharedUi:WindowsFormsHostEx x:Name="ScriptEditor_Hexbox_Host" HorizontalAlignment="Stretch">
-                    <hb1:HexBox MinBytesPerLine="16" MaxBytesPerLine="16" ColumnInfoVisible="True"
-                                LineInfoVisible="True"
-                                StringViewVisible="True" SelectionStartChanged="hb1_SelectionChanged"
-                                SelectionLengthChanged="hb1_SelectionChanged" VScrollBarVisible="True">
-                    </hb1:HexBox>
-                </sharedUi:WindowsFormsHostEx>
-                <Image Visibility="Collapsed" Name="hexboxImageSub" HorizontalAlignment="Stretch" />
+                <hb1:HexBoxWPF x:Name="ScriptEditor_Hexbox" HorizontalAlignment="Stretch"
+                               MinBytesPerLine="16" MaxBytesPerLine="16" ColumnInfoVisible="True"
+                               LineInfoVisible="True"
+                               StringViewVisible="True" SelectionStartChanged="hb1_SelectionChanged"
+                               SelectionLengthChanged="hb1_SelectionChanged" VScrollBarVisible="True" />
             </Grid>
         </DockPanel>
     </Grid>

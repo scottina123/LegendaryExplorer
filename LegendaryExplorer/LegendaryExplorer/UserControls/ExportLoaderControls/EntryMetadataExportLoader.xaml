@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:hb1="clr-namespace:Be.Windows.Forms;assembly=Be.Windows.Forms.HexBox"
+    xmlns:hb1="clr-namespace:LegendaryExplorer.SharedUI.Controls"
     xmlns:system="clr-namespace:System;assembly=mscorlib"
     xmlns:controls="clr-namespace:LegendaryExplorer.SharedUI.Controls"
     mc:Ignorable="d" 
@@ -487,13 +487,10 @@
         </StackPanel>
         <!--<StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" Grid.Row="10"  Width="Auto" Height="Auto" Margin="0,5,0,0"  MaxWidth="650">-->
         <!--Grid.Row="10" Grid.ColumnSpan="2"-->
-        <sharedUi:WindowsFormsHostEx x:Name="Header_Hexbox_Host" Grid.Row="21" Grid.ColumnSpan="2" Margin="0,5,0,0"  MaxWidth="730" HorizontalAlignment="Stretch">
-            <hb1:HexBox  MinBytesPerLine="4" MaxBytesPerLine="16" BytesPerLine="16" ColumnInfoVisible="True" 
-                         LineInfoVisible="True" VScrollBarVisible="True" UseFixedBytesPerLine="True"
-                         StringViewVisible="True">
-            </hb1:HexBox>
-        </sharedUi:WindowsFormsHostEx>
-        <Image Grid.Row="20" Grid.ColumnSpan="2" Margin="0,5,0,0"  MaxWidth="730" Visibility="Collapsed" Name="hexboxImageSub" Stretch="None" />
+        <hb1:HexBoxWPF x:Name="Header_Hexbox" Grid.Row="21" Grid.ColumnSpan="2" Margin="0,5,0,0" MaxWidth="730" HorizontalAlignment="Stretch"
+                       MinBytesPerLine="4" MaxBytesPerLine="16" BytesPerLine="16" ColumnInfoVisible="True"
+                       LineInfoVisible="True" VScrollBarVisible="True" UseFixedBytesPerLine="True"
+                       StringViewVisible="True" />
         <TextBlock Name="Header_Hexbox_SelectedBytesLabel" Grid.Row="22" Grid.ColumnSpan="2" Text="Selected item: " TextWrapping="Wrap"/>
         <TextBlock Name="Header_Hexbox_ComponentsLabel" Grid.Row="23" Grid.ColumnSpan="2" TextWrapping="Wrap"/>
         <TextBlock Text="{Binding DocumentationString}" Grid.Row="24" Grid.ColumnSpan="2" TextWrapping="Wrap"/>

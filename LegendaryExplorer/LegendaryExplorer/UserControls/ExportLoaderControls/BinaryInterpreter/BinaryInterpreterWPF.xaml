@@ -4,7 +4,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
         mc:Ignorable="d" 
-        xmlns:hb1="clr-namespace:Be.Windows.Forms;assembly=Be.Windows.Forms.HexBox"
+        xmlns:hb1="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:fa="http://schemas.fontawesome.com/icons/"
         d:DesignHeight="450" d:DesignWidth="800"
         xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
@@ -125,15 +125,11 @@
                     </Grid.ColumnDefinitions>
 
                     <Grid Grid.Row="1" Grid.ColumnSpan="2" Name="hexBoxContainer">
-                        <sharedUi:WindowsFormsHostEx x:Name="BinaryInterpreter_Hexbox_Host" 
-                                                     HorizontalAlignment="Stretch">
-                            <hb1:HexBox MinBytesPerLine="4" MaxBytesPerLine="16" ColumnInfoVisible="True"
-                                        LineInfoVisible="True"
-                                        StringViewVisible="True" SelectionLengthChanged="hb1_SelectionChanged"
-                                        SelectionStartChanged="hb1_SelectionChanged" VScrollBarVisible="True">
-                            </hb1:HexBox>
-                        </sharedUi:WindowsFormsHostEx>
-                        <Image Grid.Column="0" Visibility="Collapsed" Name="hexboxImageSub" Stretch="None" />
+                        <hb1:HexBoxWPF x:Name="BinaryInterpreter_Hexbox" HorizontalAlignment="Stretch"
+                                       MinBytesPerLine="4" MaxBytesPerLine="16" ColumnInfoVisible="True"
+                                       LineInfoVisible="True"
+                                       StringViewVisible="True" SelectionLengthChanged="hb1_SelectionChanged"
+                                       SelectionStartChanged="hb1_SelectionChanged" VScrollBarVisible="True" />
                     </Grid>
                     <GridSplitter Grid.Column="1" 
                       Name="HexProps_GridSplitter"

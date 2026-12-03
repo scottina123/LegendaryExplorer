@@ -9,7 +9,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
-using Be.Windows.Forms;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
@@ -99,7 +98,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public static readonly DependencyProperty HexBoxMaxWidthProperty = DependencyProperty.Register(
             nameof(HexBoxMaxWidth), typeof(int), typeof(BinaryInterpreterWPF), new PropertyMetadata(default(int)));
 
-        private HexBox BinaryInterpreter_Hexbox;
 
         /// <summary>
         /// The UI host that is hosting this instance of Binary Interpreter. This can be set as busy when doing things like resolving imports
@@ -1800,13 +1798,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void BinaryInterpreter_Loaded(object sender, RoutedEventArgs e)
         {
-            BinaryInterpreter_Hexbox = (HexBox)BinaryInterpreter_Hexbox_Host.Child;
-
-            this.bind(HexBoxMinWidthProperty, BinaryInterpreter_Hexbox, nameof(BinaryInterpreter_Hexbox.MinWidth));
-            this.bind(HexBoxMaxWidthProperty, BinaryInterpreter_Hexbox, nameof(BinaryInterpreter_Hexbox.MaxWidth));
-
-            // Register HexBox for theme management
-            ThemeManager.RegisterHexBox(BinaryInterpreter_Hexbox);
+            this.bind(HexBoxMinWidthProperty, BinaryInterpreter_Hexbox, nameof(BinaryInterpreter_Hexbox.MinimumContentWidth));
+            this.bind(HexBoxMaxWidthProperty, BinaryInterpreter_Hexbox, nameof(BinaryInterpreter_Hexbox.MaximumContentWidth));
 
             BinaryInterpreter_Hexbox.InsertActiveChanged -= BinaryInterpreter_Hexbox_InsertActiveChanged;
             BinaryInterpreter_Hexbox.InsertActiveChanged += BinaryInterpreter_Hexbox_InsertActiveChanged;
@@ -2009,8 +2002,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             TreeViewItems.Clear();
             DispatcherHelper.EmptyQueue(); //this should force out references to us hopefully
             BinaryInterpreter_Hexbox = null;
-            BinaryInterpreter_Hexbox_Host.Child.Dispose();
-            BinaryInterpreter_Hexbox_Host.Dispose();
         }
 
         private static void HideHexBoxChangedCallback(DependencyObject obj, DependencyPropertyChangedEventArgs e)
@@ -2036,20 +2027,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private static void SubstituteImageForHexBoxChangedCallback(DependencyObject obj, DependencyPropertyChangedEventArgs e)
         {
-            BinaryInterpreterWPF i = (BinaryInterpreterWPF)obj;
-            if (e.NewValue is true && i.BinaryInterpreter_Hexbox_Host.Child.Height > 0 && i.BinaryInterpreter_Hexbox_Host.Child.Width > 0)
-            {
-                i.hexboxImageSub.Source = i.BinaryInterpreter_Hexbox_Host.Child.DrawToBitmapSource();
-                i.hexboxImageSub.Width = i.BinaryInterpreter_Hexbox_Host.ActualWidth;
-                i.hexboxImageSub.Height = i.BinaryInterpreter_Hexbox_Host.ActualHeight;
-                i.hexboxImageSub.Visibility = Visibility.Visible;
-                i.BinaryInterpreter_Hexbox_Host.Visibility = Visibility.Collapsed;
-            }
-            else
-            {
-                i.BinaryInterpreter_Hexbox_Host.Visibility = Visibility.Visible;
-                i.hexboxImageSub.Visibility = Visibility.Collapsed;
-            }
+            // The hex box is native WPF, so busy overlays draw over it directly. Nothing to substitute.
         }
 
         private void CopyTree_Button_OnClick(object sender, RoutedEventArgs e)

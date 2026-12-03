@@ -5,7 +5,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
              xmlns:i="http://schemas.microsoft.com/expression/2010/interactivity"
              xmlns:ei="http://schemas.microsoft.com/expression/2010/interactions"
-             xmlns:hb1="clr-namespace:Be.Windows.Forms;assembly=Be.Windows.Forms.HexBox"
+             xmlns:hb1="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              mc:Ignorable="d" 
              Loaded="Interpreter_Loaded"
              xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
@@ -292,13 +292,10 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Grid Name="hexBoxContainer">
-                <SharedUI:WindowsFormsHostEx Grid.Row="0" x:Name="Interpreter_Hexbox_Host" HorizontalAlignment="Stretch"
-                                  VerticalAlignment="Stretch">
-                    <hb1:HexBox MinBytesPerLine="4" MaxBytesPerLine="16" ColumnInfoVisible="True"
-                                LineInfoVisible="True"
-                                StringViewVisible="True" VScrollBarVisible="True" />
-                </SharedUI:WindowsFormsHostEx>
-                <Image Grid.Column="0" Visibility="Collapsed" Name="hexboxImageSub" Stretch="None" />
+                <hb1:HexBoxWPF Grid.Row="0" x:Name="Interpreter_Hexbox" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                               MinBytesPerLine="4" MaxBytesPerLine="16" ColumnInfoVisible="True"
+                               LineInfoVisible="True"
+                               StringViewVisible="True" VScrollBarVisible="True" />
             </Grid>
             <GridSplitter 
                 Name="HexProps_GridSplitter"

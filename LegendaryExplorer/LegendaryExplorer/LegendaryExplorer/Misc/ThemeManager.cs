@@ -224,6 +224,9 @@ namespace LegendaryExplorer.Misc
         /// <summary>
         /// Registers a HexBox control for theme management and applies current theme.
         /// Call this when a HexBox is loaded.
+        /// <para>Legacy: only for the deactivated WinForms <c>Be.Windows.Forms.HexBox</c>, kept so it can be switched back in.
+        /// The WPF <see cref="LegendaryExplorer.SharedUI.Controls.HexBoxWPF"/> used everywhere now themes itself from
+        /// <see cref="ThemeChanged"/> and does not need registering.</para>
         /// </summary>
         /// <param name="hexBox">The HexBox control to register.</param>
         public static void RegisterHexBox(HexBox hexBox)

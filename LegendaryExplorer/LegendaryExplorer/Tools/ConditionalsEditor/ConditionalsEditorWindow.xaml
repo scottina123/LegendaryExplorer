@@ -10,7 +10,7 @@
         xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
         xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
         xmlns:global="clr-namespace:LegendaryExplorer"
-        xmlns:forms="clr-namespace:Be.Windows.Forms;assembly=Be.Windows.Forms.HexBox"
+        xmlns:hexbox="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:graphView="clr-namespace:LegendaryExplorer.Tools.ConditionalsEditor.GraphView"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
         mc:Ignorable="d"
@@ -231,12 +231,10 @@
                             <Button Content="Save Hex Changes" Command="{Binding SaveHexChangesCommand}"/>
                             <ToggleButton Name="ToggleInsertMode_Button" ToolTip="Toggle insert mode (Insert key)" Content="INS" Click="ToggleInsertMode_Click"/>
                         </StackPanel>
-                        <sharedUi:WindowsFormsHostEx Grid.Row="1" x:Name="hexbox_Host" HorizontalAlignment="Stretch"
-                                                      VerticalAlignment="Stretch">
-                            <forms:HexBox MinBytesPerLine="4" MaxBytesPerLine="16" ColumnInfoVisible="True"
-                                           LineInfoVisible="True"
-                                           StringViewVisible="True" VScrollBarVisible="True" />
-                        </sharedUi:WindowsFormsHostEx>
+                        <hexbox:HexBoxWPF Grid.Row="1" x:Name="hexBox" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                          MinBytesPerLine="4" MaxBytesPerLine="16" ColumnInfoVisible="True"
+                                          LineInfoVisible="True"
+                                          StringViewVisible="True" VScrollBarVisible="True" />
                     </Grid>
                     <GridSplitter 
                         Name="HexProps_GridSplitter"

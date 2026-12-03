@@ -7,7 +7,6 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using Be.Windows.Forms;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.UserControls.SharedToolControls;
@@ -37,7 +36,6 @@ namespace LegendaryExplorer.ToolsetDev
         private const string RECENTFILES_FILE = "RECENTFILES";
         private readonly RecentsControl pinnedFilesControl = new();
 
-        public HexBox Interpreter_Hexbox { get; private set; }
         public FileHexViewer()
         {
             DataContext = this;
@@ -84,7 +82,7 @@ namespace LegendaryExplorer.ToolsetDev
             }
 
             bytes = File.ReadAllBytes(fileName);
-            Interpreter_Hexbox.ByteProvider = new DynamicByteProvider(bytes);
+            Interpreter_Hexbox.ByteProvider = new ReadOptimizedByteProvider(bytes);
             Title = "FileHexViewer - " + fileName;
             AddRecent(fileName, false);
             SaveRecentList();
@@ -394,18 +392,12 @@ namespace LegendaryExplorer.ToolsetDev
 
         private void FileHexViewerWPF_OnLoaded(object sender, RoutedEventArgs e)
         {
-            Interpreter_Hexbox = (HexBox)Interpreter_Hexbox_Host.Child;
-            
-            // Register HexBox for theme management
-            Misc.ThemeManager.RegisterHexBox(Interpreter_Hexbox);
         }
 
         private void FileHexViewerWPF_OnClosing(object sender, CancelEventArgs e)
         {
             pinnedFilesControl.Dispose();
             pcc?.Release();
-            Interpreter_Hexbox_Host.Dispose();
-            Interpreter_Hexbox_Host.Child = null;
         }
 
         private void hb1_SelectionChanged(object sender, EventArgs e)

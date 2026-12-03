@@ -12,7 +12,6 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Be.Windows.Forms;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
@@ -101,7 +100,6 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             "ConditionalsDLC_Shared.cnd"
         ];
 
-        private HexBox hexBox;
         private readonly Guid _windowInstanceId = Guid.NewGuid();
         private Point? _conditionalsDragStartPoint;
         private CondListEntry _draggedConditional;
@@ -246,13 +244,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private void ConditionalsEditorWindow_OnLoaded(object sender, RoutedEventArgs e)
         {
-            hexBox = (HexBox)hexbox_Host.Child;
             hexBox.ByteProvider = new ReadOptimizedByteProvider();
-            this.bind(HexBoxMinWidthProperty, hexBox, nameof(hexBox.MinWidth));
-            this.bind(HexBoxMaxWidthProperty, hexBox, nameof(hexBox.MaxWidth));
-
-            // Register HexBox for theme management
-            Misc.ThemeManager.RegisterHexBox(hexBox);
+            this.bind(HexBoxMinWidthProperty, hexBox, nameof(hexBox.MinimumContentWidth));
+            this.bind(HexBoxMaxWidthProperty, hexBox, nameof(hexBox.MaximumContentWidth));
 
             hexBox.InsertActiveChanged += HexBox_InsertActiveChanged;
 

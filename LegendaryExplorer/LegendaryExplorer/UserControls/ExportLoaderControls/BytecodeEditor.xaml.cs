@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using Be.Windows.Forms;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorerCore.Gammtek.IO;
@@ -24,7 +23,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
     /// </summary>
     public partial class BytecodeEditor : ExportLoaderControl
     {
-        private HexBox ScriptEditor_Hexbox;
         private bool ControlLoaded;
 
         public ObservableCollectionExtended<BytecodeSingularToken> TokenList { get; } = new();
@@ -42,20 +40,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private static void SubstituteImageForHexBoxChangedCallback(DependencyObject obj, DependencyPropertyChangedEventArgs e)
         {
-            BytecodeEditor i = (BytecodeEditor)obj;
-            if (e.NewValue is true && i.ScriptEditor_Hexbox_Host.Child.Height > 0 && i.ScriptEditor_Hexbox_Host.Child.Width > 0)
-            {
-                i.hexboxImageSub.Source = i.ScriptEditor_Hexbox_Host.Child.DrawToBitmapSource();
-                i.hexboxImageSub.Width = i.ScriptEditor_Hexbox_Host.ActualWidth;
-                i.hexboxImageSub.Height = i.ScriptEditor_Hexbox_Host.ActualHeight;
-                i.hexboxImageSub.Visibility = Visibility.Visible;
-                i.ScriptEditor_Hexbox_Host.Visibility = Visibility.Collapsed;
-            }
-            else
-            {
-                i.ScriptEditor_Hexbox_Host.Visibility = Visibility.Visible;
-                i.hexboxImageSub.Visibility = Visibility.Collapsed;
-            }
+            // The hex box is native WPF, so busy overlays draw over it directly. Nothing to substitute.
         }
 
         private bool TokenChanging = false;
@@ -529,11 +514,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void UnrealScriptWPF_Loaded(object sender, RoutedEventArgs e)
         {
-            ScriptEditor_Hexbox = (HexBox)ScriptEditor_Hexbox_Host.Child;
             ControlLoaded = true;
-
-            // Register HexBox for theme management
-            Misc.ThemeManager.RegisterHexBox(ScriptEditor_Hexbox);
 
             ScriptEditor_Hexbox.InsertActiveChanged -= ScriptEditor_Hexbox_InsertActiveChanged;
             ScriptEditor_Hexbox.InsertActiveChanged += ScriptEditor_Hexbox_InsertActiveChanged;
@@ -694,8 +675,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public override void Dispose()
         {
             ScriptEditor_Hexbox = null;
-            ScriptEditor_Hexbox_Host.Child.Dispose();
-            ScriptEditor_Hexbox_Host.Dispose();
         }
 
         private void StartOffset_Changed(object sender, RoutedPropertyChangedEventArgs<object> e)

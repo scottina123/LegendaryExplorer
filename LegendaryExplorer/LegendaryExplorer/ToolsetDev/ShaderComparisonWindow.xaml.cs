@@ -9,11 +9,11 @@ using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Media;
-using Be.Windows.Forms;
 using ICSharpCode.AvalonEdit.Document;
 using ICSharpCode.AvalonEdit.Rendering;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
+using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.ToolsetDev.ShaderComparer;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
@@ -676,10 +676,10 @@ public partial class ShaderComparisonWindow : NotifyPropertyChangedWindowBase
     private IMEPackage _rightTempRefPackage;
 
     /// <summary>
-    /// HexBox controls hosted via WindowsFormsHost for displaying raw shader bytecode.
+    /// HexBox controls for displaying raw shader bytecode.
     /// </summary>
-    private HexBox _leftHexBox;
-    private HexBox _rightHexBox;
+    private HexBoxWPF _leftHexBox;
+    private HexBoxWPF _rightHexBox;
 
     /// <summary>
     /// ObjectInstanceDB for the game of the left package, used to find matching materials in other packages.
@@ -709,10 +709,8 @@ public partial class ShaderComparisonWindow : NotifyPropertyChangedWindowBase
         }
         _leftBinInterp = new BinaryInterpreterWPF();
         _rightBinInterp = new BinaryInterpreterWPF();
-        _leftHexBox = (HexBox)LeftHexBoxHost.Child;
-        _rightHexBox = (HexBox)RightHexBoxHost.Child;
-        ThemeManager.RegisterHexBox(_leftHexBox);
-        ThemeManager.RegisterHexBox(_rightHexBox);
+        _leftHexBox = LeftHexBox;
+        _rightHexBox = RightHexBox;
 
         LeftShaderTextEditor.TextArea.TextView.LineTransformers.Add(_leftLineDiffColorizer);
         RightShaderTextEditor.TextArea.TextView.LineTransformers.Add(_rightLineDiffColorizer);
@@ -1311,7 +1309,7 @@ public partial class ShaderComparisonWindow : NotifyPropertyChangedWindowBase
             bytecode = RefShaderCacheReader.GetShaderBytecode(shader.Game, shader.Id);
 
         if (bytecode != null)
-            hexBox.ByteProvider = new DynamicByteProvider(bytecode);
+            hexBox.ByteProvider = new ReadOptimizedByteProvider(bytecode);
         else
             hexBox.ByteProvider = null;
 
@@ -1881,7 +1879,5 @@ public partial class ShaderComparisonWindow : NotifyPropertyChangedWindowBase
         _rightTempRefPackage?.Dispose();
         _leftBinInterp?.Dispose();
         _rightBinInterp?.Dispose();
-        LeftHexBoxHost?.Dispose();
-        RightHexBoxHost?.Dispose();
     }
 }

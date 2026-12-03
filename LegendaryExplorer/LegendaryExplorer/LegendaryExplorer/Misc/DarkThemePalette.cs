@@ -116,7 +116,7 @@ namespace LegendaryExplorer.Misc
         public Color? CaptionTextColor { get; private init; }
         public Color? WindowBorderColor { get; private init; }
 
-        // ---- WinForms HexBox ----
+        // ---- Hex box (WPF HexBoxWPF; also the deactivated WinForms HexBox) ----
         public Color HexBackground { get; private init; }
         public Color HexText { get; private init; }
         public Color HexDisabledBackground { get; private init; }

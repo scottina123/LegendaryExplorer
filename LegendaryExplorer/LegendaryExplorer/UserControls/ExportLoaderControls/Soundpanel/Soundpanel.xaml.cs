@@ -15,7 +15,6 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Be.Windows.Forms;
 using FontAwesome5;
 using LegendaryExplorer.Audio;
 using LegendaryExplorer.SharedUI;
@@ -83,7 +82,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private bool SeekDragging;
         Stream audioStream;
         private ExportEntry HircWwiseStreamPlaybackSource;
-        private HexBox SoundpanelHIRC_Hexbox;
         private ReadOptimizedByteProvider hircHexProvider;
 
         /// <summary>
@@ -286,17 +284,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             if (!ControlLoaded)
             {
-                SoundpanelHIRC_Hexbox = (HexBox)HIRC_Hexbox_Host.Child;
                 hircHexProvider = new ReadOptimizedByteProvider();
 
                 SoundpanelHIRC_Hexbox.ByteProvider = hircHexProvider;
                 SoundpanelHIRC_Hexbox.ByteProvider.Changed += SoundpanelHIRC_Hexbox_BytesChanged;
 
-                this.bind(HexBoxMinWidthProperty, SoundpanelHIRC_Hexbox, nameof(SoundpanelHIRC_Hexbox.MinWidth));
-                this.bind(HexBoxMaxWidthProperty, SoundpanelHIRC_Hexbox, nameof(SoundpanelHIRC_Hexbox.MaxWidth));
-
-                // Register HexBox for theme management
-                Misc.ThemeManager.RegisterHexBox(SoundpanelHIRC_Hexbox);
+                this.bind(HexBoxMinWidthProperty, SoundpanelHIRC_Hexbox, nameof(SoundpanelHIRC_Hexbox.MinimumContentWidth));
+                this.bind(HexBoxMaxWidthProperty, SoundpanelHIRC_Hexbox, nameof(SoundpanelHIRC_Hexbox.MaximumContentWidth));
 
                 SoundpanelHIRC_Hexbox.InsertActiveChanged += SoundpanelHIRC_Hexbox_InsertActiveChanged;
 
@@ -666,24 +660,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                     CurrentLoadedExport = exportEntry;
 
-                    //This makes the hexbox widen by 1 and then shrink by 1
-                    //For some rason it won't calculate the scrollbar again unless you do this
-                    //which is very annoying.
-                    var currentWidth = HIRC_Hexbox_Host.Width;
-                    if (currentWidth > 500)
-                    {
-                        SoundpanelHIRC_Hexbox.Width -= 1;
-                        HIRC_Hexbox_Host.UpdateLayout();
-                        SoundpanelHIRC_Hexbox.Width += 1;
-                    }
-                    else
-                    {
-                        SoundpanelHIRC_Hexbox.Width += 1;
-                        HIRC_Hexbox_Host.UpdateLayout();
-                        SoundpanelHIRC_Hexbox.Width -= 1;
-                    }
-
-                    HIRC_Hexbox_Host.UpdateLayout();
                     SoundpanelHIRC_Hexbox.Select(0, 1);
                     SoundpanelHIRC_Hexbox.ScrollByteIntoView();
                 }
@@ -3042,10 +3018,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             FreeAudioResources();
             waveformImage.Source = null;
-            SoundpanelHIRC_Hexbox?.Dispose();
             SoundpanelHIRC_Hexbox = null;
-            HIRC_Hexbox_Host?.Child?.Dispose();
-            HIRC_Hexbox_Host?.Dispose();
             HircWwiseStreamPlaybackSource = null;
             CurrentLoadedWwisebank = null;
         }

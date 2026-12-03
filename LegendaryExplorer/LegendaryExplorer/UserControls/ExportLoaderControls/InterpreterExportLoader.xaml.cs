@@ -15,7 +15,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Be.Windows.Forms;
 using Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
@@ -193,7 +192,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private string SelectedNodePath;
         private readonly List<FrameworkElement> EditorSetElements = [];
 
-        private HexBox Interpreter_Hexbox;
         private bool isLoadingNewData;
         private int ForcedRescanOffset;
         private bool ArrayElementJustAdded;
@@ -244,8 +242,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             Interpreter_TreeView.PreviewKeyDown += PropertyTree_UserInput;
             Unloaded += InterpreterVoAudio_Unloaded;
             HideTopSelector = Settings.Interpreter_HideTopSelector;
-            // Hosts can load an export before this control's Loaded event - store it here
-            Interpreter_Hexbox = (HexBox)Interpreter_Hexbox_Host.Child;
             Settings.StaticPropertyChanged += SettingChanged;
             EditorSetElements.Add(Value_TextBox); //str, strref, int, float, obj
             EditorSetElements.Add(ObjectValueDisplayTextBox); // Object selector display
@@ -317,20 +313,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private static void SubstituteImageForHexBoxChangedCallback(DependencyObject obj, DependencyPropertyChangedEventArgs e)
         {
-            InterpreterExportLoader i = (InterpreterExportLoader)obj;
-            if (e.NewValue is true && i.Interpreter_Hexbox_Host.Child.Height > 0 && i.Interpreter_Hexbox_Host.Child.Width > 0)
-            {
-                i.hexboxImageSub.Source = i.Interpreter_Hexbox_Host.Child.DrawToBitmapSource();
-                i.hexboxImageSub.Width = i.Interpreter_Hexbox_Host.ActualWidth;
-                i.hexboxImageSub.Height = i.Interpreter_Hexbox_Host.ActualHeight;
-                i.hexboxImageSub.Visibility = Visibility.Visible;
-                i.Interpreter_Hexbox_Host.Visibility = Visibility.Collapsed;
-            }
-            else
-            {
-                i.Interpreter_Hexbox_Host.Visibility = Visibility.Visible;
-                i.hexboxImageSub.Visibility = Visibility.Collapsed;
-            }
+            // The hex box is native WPF, so busy overlays draw over it directly. Nothing to substitute.
         }
 
         private UPropertyTreeViewEntry _selectedItem;
@@ -4490,19 +4473,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         Interpreter_Hexbox.Highlight(newSelectedItem.Property.ValueOffset - 24, 28);
                     }*/
                 }
-                Interpreter_Hexbox_Host.UpdateLayout();
-                Interpreter_Hexbox.Invalidate();
+                Interpreter_Hexbox.Refresh();
             }
         }
 
         private void Interpreter_Loaded(object sender, RoutedEventArgs e)
         {
-            Interpreter_Hexbox = (HexBox)Interpreter_Hexbox_Host.Child;
-            
-            // Register HexBox for theme management BEFORE any other initialization
-            // This ensures colors are applied immediately
-            ThemeManager.RegisterHexBox(Interpreter_Hexbox);
-            
             Interpreter_Hexbox.ByteProvider ??= new ReadOptimizedByteProvider();
             //remove in the event this object is reloaded again
             Interpreter_Hexbox.ByteProvider.Changed -= Interpreter_Hexbox_BytesChanged;
@@ -4517,9 +4493,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             Interpreter_Hexbox.InsertActiveChanged -= Interpreter_Hexbox_InsertActiveChanged;
             Interpreter_Hexbox.InsertActiveChanged += Interpreter_Hexbox_InsertActiveChanged;
 
-            // ??
-            this.bind(HexBoxMinWidthProperty, Interpreter_Hexbox, nameof(Interpreter_Hexbox.MinWidth));
-            this.bind(HexBoxMaxWidthProperty, Interpreter_Hexbox, nameof(Interpreter_Hexbox.MaxWidth));
+            this.bind(HexBoxMinWidthProperty, Interpreter_Hexbox, nameof(Interpreter_Hexbox.MinimumContentWidth));
+            this.bind(HexBoxMaxWidthProperty, Interpreter_Hexbox, nameof(Interpreter_Hexbox.MaximumContentWidth));
         }
 
         private void Interpreter_Hexbox_BytesChanged(object sender, EventArgs e)
@@ -6195,9 +6170,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             Interpreter_Hexbox = null;
-            Interpreter_Hexbox_Host?.Child.Dispose();
-            Interpreter_Hexbox_Host?.Dispose();
-            Interpreter_Hexbox_Host = null;
             CurrentLoadedExport = null;
             //needed because wpf controls can take a loong time to get garbage collected,
             //so we need to sever all links to the IMEPackage immediately if we want it to be cleaned up in a timely fashion
