@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:LegendaryExplorer.GameInterop"
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
         xmlns:fa5="http://schemas.fontawesome.com/icons/"
         xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
@@ -27,7 +27,7 @@
             <MenuItem Header="Open In Package Editor" Icon="{StaticResource PackageEditorMenuIcon}" Command="{Binding OpenActorInPackEdCommand}"  sharedUi:Bindings.VisibilityToEnabled="True"/>
         </ContextMenu>
     </Window.Resources>
-    <xctk:BusyIndicator IsBusy="{Binding Path=IsBusy}">
+    <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}">
         <Grid>
             <TabControl>
                 <TabItem Name="instructionsTab" Header="Instructions" Visibility="{Binding ReadyToView, Converter={StaticResource InverseBoolToVisibilityConverter}}">
@@ -109,20 +109,20 @@
                                     <!--<Button Content=" Reset Position " Margin="5" Click="SetDefaultPosition_Click" />-->
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text=" X:  " VerticalAlignment="Center" />
-                                        <xctk:IntegerUpDown Name="xPosUpDown" Value="{Binding XPos}" Increment="{Binding PosIncrement}"/>
+                                        <lexui:IntegerUpDown x:Name="xPosUpDown" Value="{Binding XPos}" Increment="{Binding PosIncrement}"/>
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text=" Y:  " VerticalAlignment="Center"/>
-                                        <xctk:IntegerUpDown Name="yPosUpDown" Value="{Binding YPos}" Increment="{Binding PosIncrement}"/>
+                                        <lexui:IntegerUpDown x:Name="yPosUpDown" Value="{Binding YPos}" Increment="{Binding PosIncrement}"/>
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text=" Z:  " VerticalAlignment="Center"/>
-                                        <xctk:IntegerUpDown Name="zPosUpDown" Value="{Binding ZPos}" Increment="{Binding PosIncrement}"/>
+                                        <lexui:IntegerUpDown x:Name="zPosUpDown" Value="{Binding ZPos}" Increment="{Binding PosIncrement}"/>
                                     </StackPanel>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text=" Increment:  " VerticalAlignment="Center" />
-                                    <xctk:IntegerUpDown Value="{Binding PosIncrement}" Minimum="0"/>
+                                    <lexui:IntegerUpDown Value="{Binding PosIncrement}" Minimum="0"/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -132,17 +132,17 @@
                                 <StackPanel Orientation="Horizontal">
                                     <!--<Button Content=" Reset Rotation " Margin="5" Click="ResetRotation_Click" />-->
                                     <TextBlock Text=" Yaw:  " VerticalAlignment="Center" />
-                                    <xctk:IntegerUpDown Name="yawUpDown" Value="{Binding Yaw}" Increment="{Binding RotIncrement}"/>
+                                    <lexui:IntegerUpDown x:Name="yawUpDown" Value="{Binding Yaw}" Increment="{Binding RotIncrement}"/>
                                     <TextBlock Text=" Pitch:  " VerticalAlignment="Center" />
-                                    <xctk:IntegerUpDown Name="pitchUpDown" Value="{Binding Pitch}" Increment="{Binding RotIncrement}"/>
+                                    <lexui:IntegerUpDown x:Name="pitchUpDown" Value="{Binding Pitch}" Increment="{Binding RotIncrement}"/>
                                     <TextBlock Text=" Roll:  " VerticalAlignment="Center" 
                                                Visibility="{Binding IsME3, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                                    <xctk:IntegerUpDown Name="rollUpDown" Value="{Binding Roll}" Increment="{Binding RotIncrement}"
+                                    <lexui:IntegerUpDown x:Name="rollUpDown" Value="{Binding Roll}" Increment="{Binding RotIncrement}"
                                                         Visibility="{Binding IsME3, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text=" Increment:  " VerticalAlignment="Center" />
-                                    <xctk:IntegerUpDown Value="{Binding RotIncrement}" Minimum="0" />
+                                    <lexui:IntegerUpDown Value="{Binding RotIncrement}" Minimum="0" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -242,7 +242,7 @@
                 </TabItem>
             </TabControl>
         </Grid>
-        <xctk:BusyIndicator.BusyContentTemplate>
+        <lexui:BusyIndicator.BusyContentTemplate>
             <DataTemplate>
                 <StackPanel DataContext="{Binding RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type Window}}}">
                     <!--<TextBlock Text="{Binding BusyHeader}" FontWeight="Bold" TextAlignment="Center"/>-->
@@ -251,11 +251,11 @@
                     <Button Content="Cancel" HorizontalAlignment="center" Margin="0,5,0,0" Padding="3" Command="{Binding CancelBusyCommand}" sharedUi:Bindings.VisibilityToEnabled="True"/>
                 </StackPanel>
             </DataTemplate>
-        </xctk:BusyIndicator.BusyContentTemplate>
-        <xctk:BusyIndicator.ProgressBarStyle>
+        </lexui:BusyIndicator.BusyContentTemplate>
+        <lexui:BusyIndicator.ProgressBarStyle>
             <Style TargetType="ProgressBar" >
                 <Setter Property="Visibility" Value="Collapsed"/>
             </Style>
-        </xctk:BusyIndicator.ProgressBarStyle>
-    </xctk:BusyIndicator>
+        </lexui:BusyIndicator.ProgressBarStyle>
+    </lexui:BusyIndicator>
 </bases:TrackingNotifyPropertyChangedWindowBase>

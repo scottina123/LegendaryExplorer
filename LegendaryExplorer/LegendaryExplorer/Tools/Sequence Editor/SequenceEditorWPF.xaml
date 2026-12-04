@@ -4,7 +4,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:system="clr-namespace:System;assembly=mscorlib"
         xmlns:dd="urn:gong-wpf-dragdrop"
         xmlns:packages="clr-namespace:LegendaryExplorerCore.Packages;assembly=LegendaryExplorerCore"
@@ -306,7 +306,7 @@
                         <MenuItem.Header>
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Maximum Var String Length" Margin="0,2,3,0" />
-                                <xctk:IntegerUpDown
+                                <lexui:IntegerUpDown
                                     Value="{Binding Path=(appsettings:Settings.SequenceEditor_MaxVarStringLength), Mode=TwoWay}"
                                     ClipValueToMinMax="True" Minimum="5" Maximum="1000"
                                     ValueChanged="IntegerUpDown_ValueChanged" VerticalContentAlignment="Center" />
@@ -316,25 +316,25 @@
                     <Separator />
                     <MenuItem Header="Adjust graph color settings">
                         <TextBlock Text="Background Color: " />
-                        <xctk:ColorPicker Name="ClrPcker_Background" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_Background" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Box Fill Color: " />
-                        <xctk:ColorPicker Name="ClrPcker_BoxFill" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_BoxFill" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Title Box Color: " />
-                        <xctk:ColorPicker Name="ClrPcker_TitleBox" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_TitleBox" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Comment Text Color: " />
-                        <xctk:ColorPicker Name="ClrPcker_CommentText" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_CommentText" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Box Text Color: " />
-                        <xctk:ColorPicker Name="ClrPcker_BoxText" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_BoxText" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Connection Line Color: " ToolTip="Base connection line color for output links" />
-                        <xctk:ColorPicker Name="ClrPcker_Connection" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_Connection" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" ToolTip="Base connection line color for output links" />
                         <TextBlock Text="Variable Link Color: " ToolTip="Default color for untyped variable link connections (Extern, etc.)" />
-                        <xctk:ColorPicker Name="ClrPcker_VarLink" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_VarLink" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" ToolTip="Default color for untyped variable link connections (Extern, etc.)" />
                     </MenuItem>
                 </MenuItem>
@@ -797,6 +797,6 @@
                                         Visibility="Collapsed" />
             </Grid>
         </DockPanel>
-        <xctk:BusyIndicator Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}" IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}"/>
+        <lexui:BusyIndicator Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}" IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}"/>
     </Grid>
 </bases:WPFBase>

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
         xmlns:scene3D="clr-namespace:LegendaryExplorer.Tools.LevelEditor.Scene3D"
         mc:Ignorable="d"
@@ -26,7 +26,7 @@
                         SmallChange="{Binding Increment}" LargeChange="{Binding LargeIncrement}"
                         IsMoveToPointEnabled="True" IsEnabled="{Binding IsEditable}"
                         ToolTip="{Binding ToolTip}"/>
-                <xctk:DoubleUpDown Grid.Column="2" Margin="6,0,0,0"
+                <lexui:DoubleUpDown Grid.Column="2" Margin="6,0,0,0"
                                    Value="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                    Minimum="{Binding Minimum}" Maximum="{Binding Maximum}"
                                    Increment="{Binding Increment}" FormatString="{Binding FormatString}"
@@ -69,12 +69,12 @@
                 <Button Content="Frame Camera" Click="FrameCamera_Click"
                         ToolTip="View from the selected bone, applying its matching camera settings when present"/>
                 <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}"/>
-                <xctk:DropDownButton Content="View options" MaxDropDownHeight="220" CloseOnFocusLoss="False"
+                <lexui:DropDownButton Content="View options" MaxDropDownHeight="220" CloseOnFocusLoss="False"
                                      BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}">
-                    <xctk:DropDownButton.DropDownContent>
+                    <lexui:DropDownButton.DropDownContent>
                         <scene3D:SceneControlOptionsControl/>
-                    </xctk:DropDownButton.DropDownContent>
-                </xctk:DropDownButton>
+                    </lexui:DropDownButton.DropDownContent>
+                </lexui:DropDownButton>
                 <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}"/>
                 <TextBlock Text="{Binding CurrentExportName}" VerticalAlignment="Center" Margin="4,0"/>
             </ToolBar>

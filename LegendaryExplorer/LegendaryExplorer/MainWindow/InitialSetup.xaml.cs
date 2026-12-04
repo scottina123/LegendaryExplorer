@@ -15,7 +15,7 @@ using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Packages;
 using Microsoft.Win32;
 using Microsoft.WindowsAPICodePack.Shell.Interop;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.MainWindow
 {

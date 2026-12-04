@@ -40,7 +40,7 @@ using LegendaryExplorer.Tools.PlotDatabase;
 using LegendaryExplorer.Tools.ScriptDebugger;
 using LegendaryExplorer.Tools.LevelEditor;
 using LegendaryExplorer.Tools.SFXGalaxyEditor;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using LegendaryExplorer.Tools.PathfindingNetworkEditor;
 
 namespace LegendaryExplorer;

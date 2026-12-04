@@ -1,7 +1,7 @@
 <misc:NotifyPropertyChangedControlBase x:Class="LegendaryExplorer.Tools.PlotEditor.StateEventMapView"
 	xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
 	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-	xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+	xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
 	xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:system="clr-namespace:System;assembly=mscorlib"
 	xmlns:stateEventMap="clr-namespace:Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap"
@@ -43,7 +43,7 @@
 		</Grid.RowDefinitions>
 
      <StackPanel Grid.Column="0" Grid.Row="0" Margin="0,0,0,5" HorizontalAlignment="Left">
-            <xctk:WatermarkTextBox
+            <lexui:WatermarkTextBox
                 Width="200"
                 HorizontalAlignment="Left"
                 Watermark="Search state event IDs, plot IDs, and names"
@@ -310,7 +310,7 @@
 								Content="Global Bool"
 								HorizontalAlignment="Left" Margin="0,5" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="0"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=GlobalBool, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								HorizontalAlignment="Left" Margin="5,5" Minimum="0" VerticalAlignment="Center" Width="150" />
 
@@ -350,7 +350,7 @@
 								Content="Instance Version"
 								HorizontalAlignment="Left" Margin="0,5" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="3"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="3"
 								Text="{Binding Path=InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								HorizontalAlignment="Left" Margin="5,5" VerticalAlignment="Center" Width="150" />
                             </Grid>
@@ -372,7 +372,7 @@
                                 <Label Grid.Column="0" Grid.Row="0"
 								Content="Consequence" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="0"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=Consequence, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								Width="150" Margin="5,5" Minimum="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -380,7 +380,7 @@
                                 <Label Grid.Column="0" Grid.Row="1"
 								Content="Instance Version" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="1"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="1"
 								Text="{Binding Path=InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
                             </Grid>
@@ -406,7 +406,7 @@
                                 <Label Grid.Column="0" Grid.Row="0"
 								Content="Global Float" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="0"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=GlobalFloat, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								Width="150" Margin="5,5" Minimum="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -423,7 +423,7 @@
                                 <Label Grid.Column="0" Grid.Row="1"
 								Content="New Value" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:SingleUpDown Grid.Column="1" Grid.Row="1"
+                                <lexui:SingleUpDown Grid.Column="1" Grid.Row="1"
 								Text="{Binding Path=NewValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150" Margin="5,5"
 								HorizontalAlignment="Left" VerticalAlignment="Center" ParsingNumberStyle="Float" />
 
@@ -448,7 +448,7 @@
                                 <Label Grid.Column="0" Grid.Row="4"
 								Content="Instance Version" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="4"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="4"
 								Text="{Binding Path=InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
 								Margin="5,5"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -475,7 +475,7 @@
                                 <Label Grid.Column="0" Grid.Row="0"
 								Content="Function Package (Index)" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="0"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=FunctionPackageName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
 								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.package.NameCount, ElementName=SelectedStateEventElementContent}"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -494,7 +494,7 @@
                                 <Label Grid.Column="0" Grid.Row="1"
 								Content="Function Class (Index)" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="1"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="1"
 								Text="{Binding Path=FunctionClassName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
 								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.package.NameCount, ElementName=SelectedStateEventElementContent}"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -513,7 +513,7 @@
                                 <Label Grid.Column="0" Grid.Row="2"
 								Content="Function Name (Index)" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="2"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="2"
 								Text="{Binding Path=FunctionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
 								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.package.NameCount, ElementName=SelectedStateEventElementContent}"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -532,7 +532,7 @@
                                 <Label Grid.Column="0" Grid.Row="3"
 								Content="Parameter" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="3"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="3"
 								Text="{Binding Path=Parameter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150" Margin="5,5"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -540,7 +540,7 @@
                                 <Label Grid.Column="0" Grid.Row="4"
 								Content="Instance Version" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="4"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="4"
 								Text="{Binding Path=InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
 								Margin="5,5"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -567,7 +567,7 @@
                                 <Label Grid.Column="0" Grid.Row="0"
 								Content="Global Int" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="0"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=GlobalInt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150" Margin="5,5"
 								Minimum="0"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -585,7 +585,7 @@
                                 <Label Grid.Column="0" Grid.Row="1"
 								Content="New Value" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="1"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="1"
 								Text="{Binding Path=NewValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150" Margin="5,5"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -609,7 +609,7 @@
                                 <Label Grid.Column="0" Grid.Row="4"
 								Content="Instance Version" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="4"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="4"
 								Text="{Binding Path=InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150" Margin="5,5"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
                             </Grid>
@@ -635,7 +635,7 @@
                                 <Label Grid.Column="0" Grid.Row="0"
 								Content="Function Name (Index)" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="0"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=FunctionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
 								Margin="5,5" Minimum="0"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -665,7 +665,7 @@
                                 <Label Grid.Column="0" Grid.Row="3"
 								Content="Object Type (Index)" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="3"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="3"
 								Text="{Binding Path=ObjectType, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
 								Margin="5,5"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -683,7 +683,7 @@
                                 <Label Grid.Column="0" Grid.Row="5"
 								Content="Instance Version" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="5"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="5"
 								Text="{Binding Path=InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
 								Margin="5,5"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -710,7 +710,7 @@
                                 <Label Grid.Column="0" Grid.Row="0"
 								Content="Function Name (Index)" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="0"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=FunctionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
 								Margin="5,5" Minimum="0"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -719,7 +719,7 @@
                                 <Label Grid.Column="0" Grid.Row="1"
 								Content="New Value" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:SingleUpDown Grid.Column="1" Grid.Row="1"
+                                <lexui:SingleUpDown Grid.Column="1" Grid.Row="1"
 								Text="{Binding Path=NewValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150" Margin="5,5"
 								HorizontalAlignment="Left" VerticalAlignment="Center" ParsingNumberStyle="Float" />
 
@@ -736,7 +736,7 @@
                                 <Label Grid.Column="0" Grid.Row="3"
 								Content="Object Type (Index)" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="3"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="3"
 								Text="{Binding Path=ObjectType, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
 								Margin="5,5"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -754,7 +754,7 @@
                                 <Label Grid.Column="0" Grid.Row="5"
 								Content="Instance Version" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="5"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="5"
 								Text="{Binding Path=InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
 								Margin="5,5"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -782,7 +782,7 @@
 								Content="Function Name (Index)"
 								Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="0"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=FunctionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								Width="150" Margin="5,5" Minimum="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -791,7 +791,7 @@
 								Content="New Value"
 								Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="1"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="1"
 								Text="{Binding Path=NewValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -809,7 +809,7 @@
 								Content="Object Type (Index)"
 								Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="3"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="3"
 								Text="{Binding Path=ObjectType, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -827,7 +827,7 @@
 								Content="Instance Version"
 								Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="5"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="5"
 								Text="{Binding Path=InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
                             </Grid>
@@ -856,7 +856,7 @@
 								Content="Global Bool"
 								Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="0"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=GlobalBool, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								Width="150" Margin="5,5" Minimum="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -887,7 +887,7 @@
 								Content="Parent Index"
 								Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="2"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="2"
 								Text="{Binding Path=ParentIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								Margin="5,5" Width="150" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -961,7 +961,7 @@
 								Content="Instance Version"
 								Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="6"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="6"
 								Text="{Binding Path=InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 								Margin="5,5" Width="150" HorizontalAlignment="Left" VerticalAlignment="Center" />
                             </Grid>

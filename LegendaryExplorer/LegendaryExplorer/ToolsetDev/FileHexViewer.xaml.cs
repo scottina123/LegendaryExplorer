@@ -17,7 +17,7 @@ using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
 using Microsoft.Win32;
 using Path = System.IO.Path;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.ToolsetDev
 {

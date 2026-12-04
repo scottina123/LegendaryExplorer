@@ -5,7 +5,7 @@ using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorerCore.Packages;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Tools.SFXGalaxyEditor;
 

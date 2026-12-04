@@ -197,7 +197,7 @@ public class MeshplorerDragDropTests
             var rowActions = FindControl<StackPanel>(row, "MeshRowActions");
             Assert.IsNotNull(rowActions);
             Assert.AreEqual(Visibility.Collapsed, rowActions.Visibility, "Renaming must have room for both name and index fields.");
-            var indexEditor = FindControl<Xceed.Wpf.Toolkit.IntegerUpDown>(row, "MeshNameIndexEditor");
+            var indexEditor = FindControl<LegendaryExplorer.SharedUI.Controls.IntegerUpDown>(row, "MeshNameIndexEditor");
             var indexBounds = indexEditor.TransformToAncestor(list).TransformBounds(new Rect(indexEditor.RenderSize));
             Assert.IsTrue(indexBounds.Left >= 0 && indexBounds.Right <= list.ActualWidth,
                 "The index editor must fit inside the default column width.");

@@ -9,7 +9,6 @@ using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorerCore;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Xceed.Wpf.Toolkit;
 using LoadedTLK = LegendaryExplorer.Tools.TlkManagerNS.TLKManagerWPF.LoadedTLK;
 
 namespace LegendaryExplorer.Tests.Tools.TlkManager;

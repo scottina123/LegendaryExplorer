@@ -5,7 +5,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:dev="clr-namespace:LegendaryExplorer.MainWindow.Development"
              xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              mc:Ignorable="d" d:DesignWidth="520"
              d:DataContext="{d:DesignInstance dev:DevelopmentService}">
     <UserControl.Resources>
@@ -69,7 +69,7 @@
             <Button DockPanel.Dock="Right" Margin="4,0,0,0" Padding="8,2" Content="Browse" Click="BrowseRepository_Click"/>
             <Button DockPanel.Dock="Right" Margin="4,0,0,0" Padding="8,2" Content="Refresh" Command="{Binding RefreshCommand}"
                     ToolTip="Reloads the branch, account and changes list"/>
-            <xctk:WatermarkTextBox x:Name="RepositoryPathBox" VerticalContentAlignment="Center" Padding="2"
+            <lexui:WatermarkTextBox x:Name="RepositoryPathBox" VerticalContentAlignment="Center" Padding="2"
                                    Text="{Binding RepositoryPathSetting, UpdateSourceTrigger=LostFocus}" KeyDown="RepositoryPathBox_KeyDown"
                                    Watermark="{Binding RepositoryPathWatermark}"
                                    ToolTip="Leave empty to use the checkout this LEX was built from. Set it to use another LegendaryExplorer clone."/>

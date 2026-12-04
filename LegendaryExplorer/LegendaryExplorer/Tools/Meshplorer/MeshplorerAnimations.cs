@@ -34,7 +34,7 @@ public partial class MeshplorerWindow
             IsBusy = false;
             if (_animationCatalog.Entries.Count == 0)
             {
-                Xceed.Wpf.Toolkit.MessageBox.Show(this,
+                LegendaryExplorer.SharedUI.ThemedMessageBox.Show(this,
                     $"No animation sequences in the {mesh.Game} Asset Database. Rebuild the database to add animations.",
                     "Animation preview");
                 return;
@@ -56,7 +56,7 @@ public partial class MeshplorerWindow
         {
             _animationCatalog = null;
             if (!_animationWindowClosed)
-                Xceed.Wpf.Toolkit.MessageBox.Show(this, ex.Message, "Animation preview");
+                LegendaryExplorer.SharedUI.ThemedMessageBox.Show(this, ex.Message, "Animation preview");
         }
         finally
         {

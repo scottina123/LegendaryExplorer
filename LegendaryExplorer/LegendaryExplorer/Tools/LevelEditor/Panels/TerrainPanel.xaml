@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
              xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              xmlns:fa="http://schemas.fontawesome.com/icons/">
     <UserControl.Resources>
         <ResourceDictionary>
@@ -50,13 +50,13 @@
                     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="112"/><ColumnDefinition Width="37"/></Grid.ColumnDefinitions>
                     <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="32"/><RowDefinition Height="32"/></Grid.RowDefinitions>
                     <TextBlock Text="Radius" VerticalAlignment="Center" ToolTip="How far from its centre the brush works at full strength"/>
-                    <xctk:SingleUpDown Grid.Column="1" Value="{Binding SculptRadius}" Minimum="0" DefaultValue="512" DisplayDefaultValueOnEmptyText="True" Increment="64" FormatString="F0" VerticalAlignment="Center" AutomationProperties.Name="Brush radius"/>
+                    <lexui:SingleUpDown Grid.Column="1" Value="{Binding SculptRadius}" Minimum="0" DefaultValue="512" DisplayDefaultValueOnEmptyText="True" Increment="64" FormatString="F0" VerticalAlignment="Center" AutomationProperties.Name="Brush radius"/>
                     <TextBlock Grid.Column="2" Text="units" VerticalAlignment="Center" Margin="6,0,0,0" Foreground="{StaticResource EditorMuted}"/>
                     <TextBlock Grid.Row="1" Text="Falloff" VerticalAlignment="Center" ToolTip="How far beyond the radius the brush fades to nothing"/>
-                    <xctk:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding SculptFalloff}" Minimum="0" DefaultValue="512" DisplayDefaultValueOnEmptyText="True" Increment="64" FormatString="F0" VerticalAlignment="Center" AutomationProperties.Name="Brush falloff"/>
+                    <lexui:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding SculptFalloff}" Minimum="0" DefaultValue="512" DisplayDefaultValueOnEmptyText="True" Increment="64" FormatString="F0" VerticalAlignment="Center" AutomationProperties.Name="Brush falloff"/>
                     <TextBlock Grid.Row="1" Grid.Column="2" Text="units" VerticalAlignment="Center" Margin="6,0,0,0" Foreground="{StaticResource EditorMuted}"/>
                     <TextBlock Grid.Row="2" Text="Strength" VerticalAlignment="Center" ToolTip="UE3's tool strength: raise / lower moves the brush's centre about ten times this many units a second"/>
-                    <xctk:SingleUpDown Grid.Row="2" Grid.Column="1" Value="{Binding SculptStrength}" Minimum="0" DefaultValue="100" DisplayDefaultValueOnEmptyText="True" Increment="10" FormatString="F0" VerticalAlignment="Center" AutomationProperties.Name="Brush strength"/>
+                    <lexui:SingleUpDown Grid.Row="2" Grid.Column="1" Value="{Binding SculptStrength}" Minimum="0" DefaultValue="100" DisplayDefaultValueOnEmptyText="True" Increment="10" FormatString="F0" VerticalAlignment="Center" AutomationProperties.Name="Brush strength"/>
                 </Grid>
                 <TextBlock Text="Sculpting changes the terrain's heights, holes and collision when committed. Its baked lighting isn't made again until the level is rebaked." TextWrapping="Wrap" Foreground="{StaticResource EditorMuted}" FontSize="11" Margin="0,10,0,0"/>
             </StackPanel>

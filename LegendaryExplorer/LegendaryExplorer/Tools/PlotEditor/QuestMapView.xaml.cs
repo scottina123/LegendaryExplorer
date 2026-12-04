@@ -38,7 +38,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 : TlkStringRefSelector.SelectStringRef(System.Windows.Window.GetWindow(this), _currentGame);
 
             if (selectedStringRef is int stringRef
-                && sender is System.Windows.Controls.Button { Tag: Xceed.Wpf.Toolkit.IntegerUpDown editor })
+                && sender is System.Windows.Controls.Button { Tag: LegendaryExplorer.SharedUI.Controls.IntegerUpDown editor })
             {
                 editor.Value = stringRef;
                 editor.Text = stringRef.ToString();

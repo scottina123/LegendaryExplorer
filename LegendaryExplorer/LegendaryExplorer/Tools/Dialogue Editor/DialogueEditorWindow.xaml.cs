@@ -70,8 +70,8 @@ using static LegendaryExplorer.Tools.TlkManagerNS.TLKManagerWPF;
 using Key = System.Windows.Input.Key;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
-using Xceed.Wpf.Toolkit;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using LegendaryExplorer.SharedUI.Controls;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using MessageBoxResult = System.Windows.MessageBoxResult;
 using MessageBoxButton = System.Windows.MessageBoxButton;
 using MessageBoxImage = System.Windows.MessageBoxImage;
@@ -13836,7 +13836,7 @@ namespace LegendaryExplorer.DialogueEditor
         }
         private void ChangeLineColor(object sender, RoutedPropertyChangedEventArgs<System.Windows.Media.Color?> e)
         {
-            var source = (Xceed.Wpf.Toolkit.ColorPicker)sender;
+            var source = (LegendaryExplorer.SharedUI.Controls.ColorPicker)sender;
             if (e.NewValue is not null)
             {
                 var newcolor = e.NewValue.Value;

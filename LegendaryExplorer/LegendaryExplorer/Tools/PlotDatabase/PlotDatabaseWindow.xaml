@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
         xmlns:sharedToolControls="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls"
         xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
@@ -88,7 +88,7 @@
         <KeyBinding Key="L" Modifiers="Control"  Command="{Binding LoadLocalCommand}"/>
         <KeyBinding Key="S" Modifiers="Control"  Command="{Binding SaveLocalCommand}"/>
     </Window.InputBindings>
-    <xctk:BusyIndicator x:Name="dbBusyIndicator" IsBusy="{Binding IsBusy, FallbackValue=False}">
+    <lexui:BusyIndicator x:Name="dbBusyIndicator" IsBusy="{Binding IsBusy, FallbackValue=False}">
         <DockPanel>
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -120,8 +120,8 @@
                         <ToggleButton Style="{StaticResource PlotFilterToggleButtonStyle}" Command="{Binding FilterCommand}" IsChecked="{Binding ShowJournal}" Height="25" Width="25" Margin="5,0,5,0" ToolTip="Show Journal Items">
                             <Image Source="/Tools/PackageEditor/ExportIcons/icon_world.png" Height="12" Width="12"/>
                         </ToggleButton>
-                        <xctk:WatermarkTextBox Watermark="Search" Name="FilterBox" Width="500" Margin="5,3,20,2" KeyUp="FilterBox_KeyUp" ToolTip="Search" HorizontalAlignment="Right" HorizontalContentAlignment="Left" IsEnabled="True">
-                        </xctk:WatermarkTextBox>
+                        <lexui:WatermarkTextBox Watermark="Search" x:Name="FilterBox" Width="500" Margin="5,3,20,2" KeyUp="FilterBox_KeyUp" ToolTip="Search" HorizontalAlignment="Right" HorizontalContentAlignment="Left" IsEnabled="True">
+                        </lexui:WatermarkTextBox>
                     </StackPanel>
                     <Menu Name="TopDock" DockPanel.Dock="Left">
                         <MenuItem Header="Mod Databases" Padding="4">
@@ -505,7 +505,7 @@
                 </StatusBar>
             </Grid>
         </DockPanel>
-        <xctk:BusyIndicator.BusyContentTemplate>
+        <lexui:BusyIndicator.BusyContentTemplate>
             <DataTemplate>
                 <StackPanel DataContext="{Binding RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type Window}}}">
                     <TextBlock Text="{Binding BusyHeader}" FontWeight="Bold" TextAlignment="Center"/>
@@ -513,11 +513,11 @@
                     <ProgressBar IsIndeterminate="True"  Margin="0,5,0,0" Height="15" />
                 </StackPanel>
             </DataTemplate>
-        </xctk:BusyIndicator.BusyContentTemplate>
-        <xctk:BusyIndicator.ProgressBarStyle>
+        </lexui:BusyIndicator.BusyContentTemplate>
+        <lexui:BusyIndicator.ProgressBarStyle>
             <Style TargetType="ProgressBar" >
                 <Setter Property="Visibility" Value="Collapsed"/>
             </Style>
-        </xctk:BusyIndicator.ProgressBarStyle>
-    </xctk:BusyIndicator>
+        </lexui:BusyIndicator.ProgressBarStyle>
+    </lexui:BusyIndicator>
 </bases:TrackingNotifyPropertyChangedWindowBase>

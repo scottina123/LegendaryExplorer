@@ -9,7 +9,7 @@ using LegendaryExplorer.Misc;
 using LegendaryExplorer.UserControls.SharedToolControls;
 using LegendaryExplorerCore.Unreal;
 using Microsoft.Win32;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.ToolsetDev;
 

@@ -26,7 +26,7 @@ Texture2D = SharpDX.Direct3D11.Texture2D;
 using D2D = SharpDX.Direct2D1;
 using DW = SharpDX.DirectWrite;
 using System.Runtime.InteropServices;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace
 LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;

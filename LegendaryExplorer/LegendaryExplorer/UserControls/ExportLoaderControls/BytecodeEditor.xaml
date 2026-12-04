@@ -9,7 +9,7 @@
              xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
              xmlns:Converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
              xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              xmlns:me3bytecode="clr-namespace:LegendaryExplorerCore.Unreal;assembly=LegendaryExplorerCore"
              xmlns:me1bytecode="clr-namespace:LegendaryExplorerCore.ME1.Unreal.UnhoodBytecode;assembly=LegendaryExplorerCore"
              d:DesignHeight="450" d:DesignWidth="800"

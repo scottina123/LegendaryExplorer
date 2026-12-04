@@ -11,8 +11,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using LegendaryExplorer.SharedUI;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Xceed.Wpf.Toolkit;
-using Xceed.Wpf.Toolkit.PropertyGrid.Editors;
+using LegendaryExplorer.SharedUI.Controls;
 
 namespace LegendaryExplorer.Tests.SharedUI;
 
@@ -84,19 +83,15 @@ public class ComboBoxSearchBehaviorTests
             ItemsSource = new[] { "One", "Two", "Three" },
             Width = 180
         };
-        var watermarkComboBox = new WatermarkComboBox
+        //a plain ComboBox carrying a watermark, as the app's watermark dropdowns now are
+        var watermarkComboBox = new ComboBox
         {
             ItemsSource = new[] { "Paragon", "Renegade" },
-            Width = 180,
-            Watermark = "Alignment"
-        };
-        var propertyGridComboBox = new PropertyGridEditorComboBox
-        {
-            ItemsSource = new[] { "Default", "Custom" },
             Width = 180
         };
+        Watermark.SetContent(watermarkComboBox, "Alignment");
         var toolbar = new ToolBar { Items = { toolbarComboBox } };
-        var content = new StackPanel { Children = { comboBox, checkComboBox, toolbar, watermarkComboBox, propertyGridComboBox } };
+        var content = new StackPanel { Children = { comboBox, checkComboBox, toolbar, watermarkComboBox } };
 
         var window = CreateTestWindow(content);
         try
@@ -143,12 +138,6 @@ public class ComboBoxSearchBehaviorTests
                 "A watermark dropdown should contain a filter box.");
 
             watermarkComboBox.IsDropDownOpen = false;
-            propertyGridComboBox.IsDropDownOpen = true;
-            FlushDispatcher();
-            Assert.IsNotNull(FindSearchBox(GetPopup(propertyGridComboBox)),
-                "A property-grid dropdown should contain a filter box.");
-
-            propertyGridComboBox.IsDropDownOpen = false;
             Application.Current.Resources.MergedDictionaries[0] = (ResourceDictionary)Application.LoadComponent(
                 new Uri("/LegendaryExplorer;component/DarkTheme.xaml", UriKind.Relative));
             var darkThemeComboBox = new ComboBox
@@ -174,7 +163,6 @@ public class ComboBoxSearchBehaviorTests
         finally
         {
             watermarkComboBox.IsDropDownOpen = false;
-            propertyGridComboBox.IsDropDownOpen = false;
             toolbarComboBox.IsDropDownOpen = false;
             checkComboBox.IsDropDownOpen = false;
             comboBox.IsDropDownOpen = false;

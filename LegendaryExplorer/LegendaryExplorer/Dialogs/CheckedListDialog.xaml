@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
         mc:Ignorable="d"
         WindowStartupLocation="CenterOwner"
@@ -16,6 +16,6 @@
             <Button Content="OK" Click="OK_Click" IsDefault="True" Padding="20,4" Margin="0,0,5,0"/>
             <Button Content="Cancel" Click="Cancel_Click" IsCancel="True" Padding="20,4"/>
         </StackPanel>
-        <xctk:CheckListBox x:Name="CheckList" ItemsSource="{Binding Items}" DisplayMemberPath="DisplayName" SelectedMemberPath="IsSelected"/>
+        <lexui:CheckListBox x:Name="CheckList" ItemsSource="{Binding Items}" DisplayMemberPath="DisplayName" SelectedMemberPath="IsSelected"/>
     </DockPanel>
 </bases:TrackingNotifyPropertyChangedWindowBase>

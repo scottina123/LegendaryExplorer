@@ -4,7 +4,7 @@
                                   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
                                   xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
                                   xmlns:local="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D"
-                                  xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+                                  xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
                                   xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
                                   mc:Ignorable="d"
                                   d:DesignHeight="450" d:DesignWidth="800">
@@ -55,7 +55,7 @@
                    Grid.Row="3"
                    VerticalAlignment="Center"/>
 
-        <xctk:ColorPicker Name="Background_ColorPicker"
+        <lexui:ColorPicker x:Name="Background_ColorPicker"
                           UsingAlphaChannel="False"
                           SelectedColor="{Binding BackgroundColor}"
                           Grid.Row="3"

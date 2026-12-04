@@ -52,7 +52,7 @@ using LegendaryExplorerCore.Memory;
 using LegendaryExplorerCore.PlotDatabase;
 using Microsoft.WindowsAPICodePack.Dialogs;
 using TerraFX.Interop.Windows;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using TextureFilter = LegendaryExplorer.Tools.AssetDatabase.Filters.TextureFilter;
 
 namespace LegendaryExplorer.Tools.AssetDatabase

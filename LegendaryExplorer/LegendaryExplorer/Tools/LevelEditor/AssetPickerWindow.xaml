@@ -7,7 +7,7 @@
         xmlns:vfxPreview="clr-namespace:LegendaryExplorer.Tools.AssetDatabase.VFXPreview"
         xmlns:assetDatabase="clr-namespace:LegendaryExplorer.Tools.AssetDatabase"
         xmlns:local="clr-namespace:LegendaryExplorer.Tools.LevelEditor"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         Title="{Binding PickTitle}" Width="1180" Height="720" MinWidth="760" MinHeight="440"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="{DynamicResource EditorChrome}" Foreground="{DynamicResource EditorText}"
@@ -71,7 +71,7 @@
                 <RadioButton Content="Folders" GroupName="View" Style="{StaticResource ViewOption}" Margin="4,0,0,0" IsChecked="{Binding ShowFolders}"
                              ToolTip="The assets in folders by path: their packages and groups"/>
             </StackPanel>
-            <xctk:WatermarkTextBox x:Name="SearchBox" Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" PreviewKeyDown="SearchBox_PreviewKeyDown"
+            <lexui:WatermarkTextBox x:Name="SearchBox" Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" PreviewKeyDown="SearchBox_PreviewKeyDown"
                                    Watermark="Search by name, path, package, source or file"/>
         </DockPanel>
         <DockPanel DockPanel.Dock="Top" Margin="0,6,0,6" LastChildFill="True">

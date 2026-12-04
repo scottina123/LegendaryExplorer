@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
              xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              xmlns:fa="http://schemas.fontawesome.com/icons/">
     <UserControl.Resources>
         <ResourceDictionary>
@@ -20,7 +20,7 @@
                 <ComboBox ItemsSource="{Binding OpenFiles}" SelectedItem="{Binding PlacementFile}" DisplayMemberPath="FileName" ToolTip="The level new actors are placed in, and copies are pasted in (Ctrl+V)" AutomationProperties.Name="Level to place actors in"/>
             </DockPanel>
             <TextBlock Text="{Binding PlacementRefusal}" Visibility="{Binding PlacementRefusal, Converter={StaticResource NullVisibilityConverter}}" TextWrapping="Wrap" Foreground="{StaticResource EditorDirty}" Margin="0,6,0,0"/>
-            <xctk:WatermarkTextBox Watermark="Search classes" Text="{Binding PlacementSearch, UpdateSourceTrigger=PropertyChanged}" Margin="0,8,0,0"
+            <lexui:WatermarkTextBox Watermark="Search classes" Text="{Binding PlacementSearch, UpdateSourceTrigger=PropertyChanged}" Margin="0,8,0,0"
                                    AutomationProperties.Name="Search placeable classes" ToolTip="Search class names, descriptions and categories"/>
         </StackPanel>
         <TextBlock DockPanel.Dock="Bottom" Text="{Binding PlacementStatus}" Visibility="{Binding PlacementStatus, Converter={StaticResource NullVisibilityConverter}}" TextWrapping="Wrap" Foreground="{StaticResource EditorMuted}" Margin="9,7"/>

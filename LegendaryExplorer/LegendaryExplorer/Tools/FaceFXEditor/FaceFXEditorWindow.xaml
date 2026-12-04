@@ -11,7 +11,7 @@
              xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
              xmlns:forms="clr-namespace:System.Windows.Forms;assembly=System.Windows.Forms"
              xmlns:packages="clr-namespace:LegendaryExplorerCore.Packages;assembly=LegendaryExplorerCore"
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              mc:Ignorable="d"
              DragOver="Window_DragOver"
              Drop="Window_Drop"
@@ -28,7 +28,7 @@
         <KeyBinding Key="S" Modifiers="Control" Command="{Binding SaveCommand}"/>
         <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SaveAsCommand}"/>
     </Window.InputBindings>
-    <xctk:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
+    <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
         <DockPanel>
             <Menu DockPanel.Dock="Top">
                 <MenuItem Header="_File" Padding="4">
@@ -75,5 +75,5 @@
                 </DockPanel>
             </Grid>
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 </bases:WPFBase>

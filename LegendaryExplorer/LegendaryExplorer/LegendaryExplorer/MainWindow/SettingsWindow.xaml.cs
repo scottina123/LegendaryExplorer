@@ -12,7 +12,7 @@ using LegendaryExplorer.SharedUI;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.GameFilesystem;
 using Microsoft.WindowsAPICodePack.Dialogs;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using Path = System.IO.Path;
 
 namespace LegendaryExplorer.MainWindow

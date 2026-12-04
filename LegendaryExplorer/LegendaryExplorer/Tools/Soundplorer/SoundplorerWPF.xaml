@@ -4,7 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:fa="http://schemas.fontawesome.com/icons/"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         mc:Ignorable="d"
         xmlns:settings="clr-namespace:LegendaryExplorer.Misc.AppSettings"
         xmlns:soundplorer="clr-namespace:LegendaryExplorer.Tools.Soundplorer"
@@ -69,7 +69,7 @@
         <KeyBinding Key="P" Modifiers="Ctrl" Command="{Binding PopoutCurrentViewCommand}"/>
         <KeyBinding Key="F" Modifiers="Control" Command="Find"/>
     </Window.InputBindings>
-    <xctk:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
+    <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
         <DockPanel>
             <DockPanel DockPanel.Dock="Top">
                 <Menu DockPanel.Dock="Left">
@@ -103,7 +103,7 @@
                 </Menu>
                 <StackPanel Orientation="Horizontal" Margin="8,2,4,2" VerticalAlignment="Center" IsEnabled="{Binding CanFilterByTLK}">
                     <TextBlock Text="TLK filter:" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                    <xctk:WatermarkTextBox x:Name="TLKFilter_TextBox" Width="240" Padding="3,1" Watermark="TLK ID or text"
+                    <lexui:WatermarkTextBox x:Name="TLKFilter_TextBox" Width="240" Padding="3,1" Watermark="TLK ID or text"
                                            Text="{Binding TLKFilterText, UpdateSourceTrigger=PropertyChanged, Delay=300}"
                                            PreviewKeyDown="TLKFilter_TextBox_PreviewKeyDown" ToolTip="Filter by TLK string ID or text (Ctrl+F)"/>
                     <Button Content="Clear" Padding="8,2" Margin="5,0,0,0" Click="ClearTLKFilter_Clicked" ToolTip="Clear the TLK filter (Esc)"/>
@@ -188,5 +188,5 @@
                 <exportLoaderControls:Soundpanel x:Name="soundPanel" Grid.Column="2" HostingControl="{Binding RelativeSource={RelativeSource AncestorType=Window}}"/>
             </Grid>
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 </bases:WPFBase>

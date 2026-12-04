@@ -5,7 +5,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:fa="http://schemas.fontawesome.com/icons/"
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
         xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
@@ -200,7 +200,7 @@
                     <Separator />
                     <MenuItem Header="Adjust graph color settings">
                         <TextBlock Text="Background Color: " />
-                        <xctk:ColorPicker Name="ClrPcker_Background" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_Background" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" />
                     </MenuItem>
                 </MenuItem>
@@ -288,7 +288,7 @@
                                 <TextBlock DockPanel.Dock="Top"
                                            Text="This node is part of the following combat zones and playpens:"
                                            TextWrapping="Wrap" FontWeight="Bold" />
-                                <xctk:CheckListBox ItemsSource="{Binding CurrentNodeCombatZones}"
+                                <lexui:CheckListBox ItemsSource="{Binding CurrentNodeCombatZones}"
                                                    DisplayMemberPath="DisplayString" SelectedMemberPath="Active"
                                                    MinHeight="150"
                                                    ItemSelectionChanged="CurrentCombatZones_SelectionChanged" />
@@ -507,19 +507,19 @@
                                             <DockPanel Margin="3,5" ToolTip="Shift in X Axis">
                                                 <TextBlock Text="Move on X axis by:" Margin="0,0,5,0"
                                                            VerticalAlignment="Center" DockPanel.Dock="Left" />
-                                                <xctk:SingleUpDown x:Name="lvlShift_X" FormatString="F2"
+                                                <lexui:SingleUpDown x:Name="lvlShift_X" FormatString="F2"
                                                                    DockPanel.Dock="Right" Value="0" DefaultValue="0" />
                                             </DockPanel>
                                             <DockPanel Margin="3,5" ToolTip="Shift in Y Axis">
                                                 <TextBlock Text="Move on Y axis by:" Margin="0,0,5,0"
                                                            VerticalAlignment="Center" DockPanel.Dock="Left" />
-                                                <xctk:SingleUpDown x:Name="lvlShift_Y" FormatString="F2"
+                                                <lexui:SingleUpDown x:Name="lvlShift_Y" FormatString="F2"
                                                                    DockPanel.Dock="Right" Value="0" DefaultValue="0" />
                                             </DockPanel>
                                             <DockPanel Margin="3,5" ToolTip="Shift in Z Axis">
                                                 <TextBlock Text="Move on Z axis by:" Margin="0,0,5,0"
                                                            VerticalAlignment="Center" DockPanel.Dock="Left" />
-                                                <xctk:SingleUpDown x:Name="lvlShift_Z" FormatString="F2"
+                                                <lexui:SingleUpDown x:Name="lvlShift_Z" FormatString="F2"
                                                                    DockPanel.Dock="Right" Value="0" DefaultValue="0" />
                                             </DockPanel>
                                             <Button Content="Commit Group Shifts"
@@ -535,14 +535,14 @@
                                                        ToolTip="Rotation in degrees of yaw (horizontal rotation)">
                                                 <TextBlock Text="Yaw group by:" Margin="0,0,5,0"
                                                            VerticalAlignment="Center" DockPanel.Dock="Left" />
-                                                <xctk:SingleUpDown x:Name="lvlRotationYaw" FormatString="F2"
+                                                <lexui:SingleUpDown x:Name="lvlRotationYaw" FormatString="F2"
                                                                    DockPanel.Dock="Right" Value="0" DefaultValue="0" />
                                             </DockPanel>
                                             <DockPanel Margin="3,5"
                                                        ToolTip="Rotation in degrees of pitch (vertical rotation)">
                                                 <TextBlock Text="Pitch group by:" Margin="0,0,5,0"
                                                            VerticalAlignment="Center" DockPanel.Dock="Left" />
-                                                <xctk:SingleUpDown x:Name="lvlRotationPitch" FormatString="F2"
+                                                <lexui:SingleUpDown x:Name="lvlRotationPitch" FormatString="F2"
                                                                    DockPanel.Dock="Right" Value="0" DefaultValue="0"
                                                                    IsEnabled="False" />
                                             </DockPanel>
@@ -560,7 +560,7 @@
                                                 <DockPanel DockPanel.Dock="Top" Margin="0,3">
                                                     <TextBlock Text="Adjust Red (+/-100%)" Margin="0,0,5,0"
                                                                VerticalAlignment="Center" DockPanel.Dock="Left" />
-                                                    <xctk:SingleUpDown Value="{Binding AdjustRed}" FormatString="P2"
+                                                    <lexui:SingleUpDown Value="{Binding AdjustRed}" FormatString="P2"
                                                                        Minimum="-100" Maximum="100" Increment="0.01" />
                                                 </DockPanel>
                                                 <CheckBox Content="Ignore switch if light is already Red"
@@ -574,7 +574,7 @@
                                                 <DockPanel DockPanel.Dock="Top" Margin="0,3">
                                                     <TextBlock Text="Adjust Green (+/-100%)" Margin="0,0,5,0"
                                                                VerticalAlignment="Center" DockPanel.Dock="Left" />
-                                                    <xctk:SingleUpDown Value="{Binding AdjustGreen}" FormatString="P2"
+                                                    <lexui:SingleUpDown Value="{Binding AdjustGreen}" FormatString="P2"
                                                                        Minimum="-1" Maximum="1" Increment="0.01" />
                                                 </DockPanel>
                                                 <CheckBox Content="Ignore switch if light is already Green"
@@ -590,7 +590,7 @@
                                                 <DockPanel DockPanel.Dock="Top" Margin="0,3">
                                                     <TextBlock Text="Adjust Blue (+/-100%)" Margin="0,0,5,0"
                                                                VerticalAlignment="Center" DockPanel.Dock="Left" />
-                                                    <xctk:SingleUpDown Value="{Binding AdjustBlue}" FormatString="P2"
+                                                    <lexui:SingleUpDown Value="{Binding AdjustBlue}" FormatString="P2"
                                                                        Minimum="-100" Maximum="100" Increment="0.01" />
                                                 </DockPanel>
                                                 <CheckBox Content="Ignore switch if light is already Blue"
@@ -604,7 +604,7 @@
                                             <DockPanel
                                                 ToolTip="Adjust the brightness of all lights. Use a percentage difference to existing brightness">
                                                 <TextBlock Text="Adjust lighting brightness (% +/-)" />
-                                                <xctk:SingleUpDown Value="{Binding BrightnessAdjustment}"
+                                                <lexui:SingleUpDown Value="{Binding BrightnessAdjustment}"
                                                                    FormatString="P2" Minimum="-1" Maximum="1"
                                                                    Increment="0.01" />
                                             </DockPanel>
@@ -665,7 +665,7 @@
                                                TextAlignment="Center" />
                                     <TextBlock Text="Select items to show actors in that collection" Foreground="Gray"
                                                FontSize="10" TextWrapping="Wrap" TextAlignment="Center" />
-                                    <xctk:CheckListBox x:Name="Collections_chkbx" MinHeight="70"
+                                    <lexui:CheckListBox x:Name="Collections_chkbx" MinHeight="70"
                                                        ItemsSource="{Binding CollectionActors}"
                                                        DisplayMemberPath="DisplayString" SelectedMemberPath="Active"
                                                        ItemSelectionChanged="CollectionActors_ItemSelectionChanged" />
@@ -673,7 +673,7 @@
                                     <TextBlock Text="Select an item to highlight nodes in that combat zone"
                                                Foreground="Gray" FontSize="10" Margin="3,0" TextWrapping="Wrap"
                                                TextAlignment="Center" />
-                                    <xctk:CheckListBox MinHeight="70" ItemsSource="{Binding CombatZones}"
+                                    <lexui:CheckListBox MinHeight="70" ItemsSource="{Binding CombatZones}"
                                                        DisplayMemberPath="DisplayString"
                                                        SelectedMemberPath="DisplayActive"
                                                        ItemSelectionChanged="CombatZones_ItemSelectionChanged" />
@@ -802,6 +802,6 @@
                 </DockPanel>
             </DockPanel>
         </DockPanel>
-        <xctk:BusyIndicator Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}" IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}"/>
+        <lexui:BusyIndicator Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}" IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}"/>
     </Grid>
 </bases:WPFBase>

@@ -1,7 +1,7 @@
 <bases:TrackingNotifyPropertyChangedWindowBase xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     x:Class="LegendaryExplorer.Dialogs.NamePromptDialog"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+    xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
     xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
     xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
     WindowStartupLocation="CenterOwner" 
@@ -36,7 +36,7 @@
                     </ItemsPanelTemplate>
                 </ComboBox.ItemsPanel>
             </ComboBox>
-            <xctk:IntegerUpDown Grid.Column="1" Minimum="0" Width="50" Text="{Binding Number}"/>
+            <lexui:IntegerUpDown Grid.Column="1" Minimum="0" Width="50" Text="{Binding Number}"/>
         </Grid>
         <StackPanel Orientation="Horizontal" Margin="5" HorizontalAlignment="Right">
             <Button Content="_OK" IsDefault="True" Margin="5" Width="40" Height="25" Name="btnOk" Click="btnOk_Click" />

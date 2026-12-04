@@ -4,7 +4,7 @@
                                  xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
                                  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                                  xmlns:local="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor"
-                                 xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+                                 xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
                                  xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
                                  xmlns:fa5="http://schemas.fontawesome.com/icons/"
                                  xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
@@ -16,7 +16,7 @@
         <DataTemplate DataType="{x:Type local:ColorBinding}">
             <StackPanel Orientation="Horizontal" Margin="0,2">
                 <TextBlock Text="{Binding Name, Mode=OneTime}" MinWidth="100" FontWeight="Bold" VerticalAlignment="Center"/>
-                <xctk:ColorPicker SelectedColor="{Binding Color}" Width="180"/>
+                <lexui:ColorPicker SelectedColor="{Binding Color}" Width="180"/>
             </StackPanel>
         </DataTemplate>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>

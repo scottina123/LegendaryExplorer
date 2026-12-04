@@ -7,7 +7,7 @@
         xmlns:hb1="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:fa="http://schemas.fontawesome.com/icons/"
         d:DesignHeight="450" d:DesignWidth="800"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
         xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
         xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
@@ -41,7 +41,7 @@
                 <Separator Name="EditorSet_Separator_LeftsideArray" Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                 <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                 <Label IsEnabled="False">Array:</Label>
-                <xctk:IntegerUpDown Name="AddArrayCount_UpDown" Width="50" VerticalAlignment="Center" Margin="5,0,0,0"
+                <lexui:IntegerUpDown x:Name="AddArrayCount_UpDown" Width="50" VerticalAlignment="Center" Margin="5,0,0,0"
                                     Value="{Binding AddArrayCount}" Minimum="1" ToolTip="Number of elements to add"/>
                 <Button Name="AddArrayElement_Button" ToolTip="Add a new element to the selected array"
                         Click="AddArrayElement_Button_Click" 
@@ -79,7 +79,7 @@
                     <TextBlock Name="GenericParsing_TextBlock" Text="Generic parsing type:" VerticalAlignment="Center" Margin="5,0,0,0"/>
                     <ComboBox Name="GenericParsing_ComboBox" Height="22" VerticalAlignment="Top" Width="120" SelectionChanged="viewModeComboBox_SelectionChanged" Style="{DynamicResource {x:Static ToolBar.ComboBoxStyleKey}}" Margin="5,0,0,0"/>
                     <TextBlock Name="ByteShift_Textblock" Text="Byte shift:" VerticalAlignment="Center" Margin="5,0,0,0"/>
-                    <xctk:ByteUpDown Name="ByteShift_UpDown" Width="40" VerticalAlignment="Stretch" Margin="5,0,0,0" Value="{Binding ByteShiftUpDownValue}" Minimum="0" Maximum="7" ValueChanged="ByteShift_UpDown_ValueChanged"/>
+                    <lexui:ByteUpDown x:Name="ByteShift_UpDown" Width="40" VerticalAlignment="Stretch" Margin="5,0,0,0" Value="{Binding ByteShiftUpDownValue}" Minimum="0" Maximum="7" ValueChanged="ByteShift_UpDown_ValueChanged"/>
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" Visibility="{Binding WwiseStreamFilterVisibility}">

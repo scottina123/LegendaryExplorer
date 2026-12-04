@@ -1170,7 +1170,7 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
             if (LiveVectorParameterList.ItemContainerGenerator.ContainerFromItem(parameter) is FrameworkElement container)
             {
                 container.BringIntoView();
-                FindVisualDescendant<Xceed.Wpf.Toolkit.ColorCanvas>(container)?.Focus();
+                FindVisualDescendant<LegendaryExplorer.SharedUI.Controls.ColorCanvas>(container)?.Focus();
             }
         }));
     }

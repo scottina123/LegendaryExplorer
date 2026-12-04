@@ -2,7 +2,7 @@
        x:Class="LegendaryExplorer.Tools.AssetDatabase.AssetDatabaseWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:fa="http://schemas.fontawesome.com/icons/"
         xmlns:componentModel="clr-namespace:System.ComponentModel;assembly=WindowsBase"
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
@@ -90,7 +90,7 @@
             <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
         </Style>
-        <Style x:Key="AssetDatabaseBusyIndicatorStyle" TargetType="{x:Type xctk:BusyIndicator}" BasedOn="{StaticResource {x:Type xctk:BusyIndicator}}">
+        <Style x:Key="AssetDatabaseBusyIndicatorStyle" TargetType="{x:Type lexui:BusyIndicator}" BasedOn="{StaticResource {x:Type lexui:BusyIndicator}}">
             <Setter Property="OverlayStyle">
                 <Setter.Value>
                     <Style TargetType="Rectangle">
@@ -101,7 +101,7 @@
             </Setter>
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type xctk:BusyIndicator}">
+                    <ControlTemplate TargetType="{x:Type lexui:BusyIndicator}">
                         <Grid>
                             <VisualStateManager.VisualStateGroups>
                                 <VisualStateGroup x:Name="VisibilityStates">
@@ -454,7 +454,7 @@
         <KeyBinding Key="D5" Modifiers="Control" Command="{Binding SwitchMECommand}" CommandParameter="LE2"/>
         <KeyBinding Key="D6" Modifiers="Control" Command="{Binding SwitchMECommand}" CommandParameter="LE3"/>
     </Window.InputBindings>
-    <xctk:BusyIndicator x:Name="dbBusyIndicator" IsBusy="{Binding IsBusy, FallbackValue=False}" Style="{StaticResource AssetDatabaseBusyIndicatorStyle}">
+    <lexui:BusyIndicator x:Name="dbBusyIndicator" IsBusy="{Binding IsBusy, FallbackValue=False}" Style="{StaticResource AssetDatabaseBusyIndicatorStyle}">
         <DockPanel>
             <DockPanel DockPanel.Dock="Top">
                 <Menu Name="TopDock" Style="{DynamicResource AudemusMenuBandStyle}">
@@ -659,7 +659,7 @@
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <xctk:WatermarkTextBox Grid.Column="0"
+                                        <lexui:WatermarkTextBox Grid.Column="0"
                                                                Width="300"
                                                                HorizontalAlignment="Left"
                                                                HorizontalContentAlignment="Left"
@@ -671,18 +671,18 @@
                                         <StackPanel Grid.Column="0"
                                                     Orientation="Horizontal"
                                                     Visibility="{Binding ShowTrackPropFilters, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVisibilityConverter}}">
-                                            <xctk:WatermarkTextBox Width="220"
+                                            <lexui:WatermarkTextBox Width="220"
                                                                    HorizontalContentAlignment="Left"
                                                                    Text="{Binding TrackPropNameFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                    Watermark="Search nmProp"/>
                                             <Button Content="..." Padding="6,1" Margin="4,0,12,0" Tag="PropName" Click="BrowseTrackPropFilterValue_Click" ToolTip="Browse all nmProp names"/>
-                                            <xctk:WatermarkTextBox Width="220"
+                                            <lexui:WatermarkTextBox Width="220"
                                                                    HorizontalContentAlignment="Left"
                                                                    Text="{Binding TrackActionNameFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                    Watermark="Search nmAction"/>
                                             <Button Content="..." Padding="6,1" Margin="4,0,0,0" Tag="ActionName" Click="BrowseTrackPropFilterValue_Click" ToolTip="Browse all nmAction names"/>
                                         </StackPanel>
-                                        <xctk:WatermarkTextBox Grid.Column="2"
+                                        <lexui:WatermarkTextBox Grid.Column="2"
                                                                Width="300"
                                                                Margin="12,0,0,0"
                                                                HorizontalAlignment="Right"
@@ -935,7 +935,7 @@
                                                             SelectedValue="{Binding SelectedMaterialUsageFilters, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                             Delimiter=", "/>
                                     <TextBlock Text="Texture Name:" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                    <xctk:WatermarkTextBox Width="220" Margin="0,0,12,0"
+                                    <lexui:WatermarkTextBox Width="220" Margin="0,0,12,0"
                                                            Watermark="Search referenced textures"
                                                            Text="{Binding SelectedMaterialTextureNameFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                            ToolTip="Filter materials and MICs by referenced texture name."/>
@@ -1454,7 +1454,7 @@
                                           Width="140"
                                           ItemsSource="{Binding LineSearchColumns}"
                                           SelectedItem="{Binding SelectedLineSearchColumn, Mode=TwoWay}"/>
-                                <xctk:WatermarkTextBox Margin="0,3,6,3"
+                                <lexui:WatermarkTextBox Margin="0,3,6,3"
                                                        Width="220"
                                                        Watermark="Search lines"
                                                        Text="{Binding LineSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
@@ -1935,17 +1935,17 @@
                                 <StackPanel Margin="4,2">
                                     <WrapPanel VerticalAlignment="Center">
                                         <TextBlock Text="Starting Pose Set:" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                        <xctk:WatermarkTextBox Width="180" Margin="0,0,12,0"
+                                        <lexui:WatermarkTextBox Width="180" Margin="0,0,12,0"
                                                                Watermark="Any value"
                                                                Text="{Binding GestureStartingPoseSet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         <Button Content="..." Padding="6,1" Margin="-8,0,12,0" Tag="StartingPoseSet" Click="BrowseGestureFilterValue_Click" ToolTip="Browse starting pose set names"/>
                                         <TextBlock Text="Starting Pose Anim:" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                        <xctk:WatermarkTextBox Width="180" Margin="0,0,12,0"
+                                        <lexui:WatermarkTextBox Width="180" Margin="0,0,12,0"
                                                                Watermark="Any value"
                                                                Text="{Binding GestureStartingPoseAnim, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         <Button Content="..." Padding="6,1" Margin="-8,0,12,0" Tag="StartingPoseAnim" Click="BrowseGestureFilterValue_Click" ToolTip="Browse starting pose animation names"/>
                                          <TextBlock Text="Node TLK:" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                         <xctk:WatermarkTextBox Width="240" Margin="0,0,12,0"
+                                         <lexui:WatermarkTextBox Width="240" Margin="0,0,12,0"
                                                                 Watermark="Text or StrRef"
                                                                 Text="{Binding GestureNodeTlkFilter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         <Button Content="Add Gesture Group" Padding="8,2" Click="AddGestureCriterion_Click"
@@ -1957,22 +1957,22 @@
                                                 <WrapPanel VerticalAlignment="Center" Margin="0,2,0,0">
                                                     <TextBlock Text="{Binding GroupLabel}" FontWeight="SemiBold" Width="72" VerticalAlignment="Center"/>
                                                     <TextBlock Text="Pose Set:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                                    <xctk:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding PoseSet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                                    <lexui:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding PoseSet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                                     <Button Content="..." Padding="5,1" Margin="-4,0,8,0" Tag="PoseSet" CommandParameter="{Binding}" Click="BrowseGestureCriterionValue_Click" ToolTip="Browse pose set names"/>
                                                     <TextBlock Text="Pose Anim:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                                    <xctk:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding PoseAnim, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                                    <lexui:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding PoseAnim, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                                     <Button Content="..." Padding="5,1" Margin="-4,0,8,0" Tag="PoseAnim" CommandParameter="{Binding}" Click="BrowseGestureCriterionValue_Click" ToolTip="Browse pose animation names"/>
                                                     <TextBlock Text="Gesture Set:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                                    <xctk:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding GestureSet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                                    <lexui:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding GestureSet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                                     <Button Content="..." Padding="5,1" Margin="-4,0,8,0" Tag="GestureSet" CommandParameter="{Binding}" Click="BrowseGestureCriterionValue_Click" ToolTip="Browse gesture set names"/>
                                                     <TextBlock Text="Gesture Anim:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                                    <xctk:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding GestureAnim, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                                    <lexui:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding GestureAnim, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                                     <Button Content="..." Padding="5,1" Margin="-4,0,8,0" Tag="GestureAnim" CommandParameter="{Binding}" Click="BrowseGestureCriterionValue_Click" ToolTip="Browse gesture animation names"/>
                                                     <TextBlock Text="Transition Set:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                                    <xctk:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding TransitionSet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                                    <lexui:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding TransitionSet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                                     <Button Content="..." Padding="5,1" Margin="-4,0,8,0" Tag="TransitionSet" CommandParameter="{Binding}" Click="BrowseGestureCriterionValue_Click" ToolTip="Browse transition set names"/>
                                                     <TextBlock Text="Transition Anim:" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                                    <xctk:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding TransitionAnim, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                                    <lexui:WatermarkTextBox Width="140" Margin="0,0,8,0" Watermark="Any" Text="{Binding TransitionAnim, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                                     <Button Content="..." Padding="5,1" Margin="-4,0,8,0" Tag="TransitionAnim" CommandParameter="{Binding}" Click="BrowseGestureCriterionValue_Click" ToolTip="Browse transition animation names"/>
                                                     <Button Content="Remove" Padding="8,2" Tag="{Binding}" Click="RemoveGestureCriterion_Click"
                                                             Visibility="{Binding CanRemove, Converter={StaticResource BoolToVisibilityConverter}}"/>
@@ -2165,7 +2165,7 @@
                 </TabControl>
             </DockPanel>
         </DockPanel>
-        <xctk:BusyIndicator.BusyContentTemplate>
+        <lexui:BusyIndicator.BusyContentTemplate>
             <DataTemplate>
                 <Border DataContext="{Binding RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type Window}}}"
                         Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
@@ -2187,11 +2187,11 @@
                     </StackPanel>
                 </Border>
             </DataTemplate>
-        </xctk:BusyIndicator.BusyContentTemplate>
-        <xctk:BusyIndicator.ProgressBarStyle>
+        </lexui:BusyIndicator.BusyContentTemplate>
+        <lexui:BusyIndicator.ProgressBarStyle>
             <Style TargetType="ProgressBar" >
                 <Setter Property="Visibility" Value="Collapsed"/>
             </Style>
-        </xctk:BusyIndicator.ProgressBarStyle>
-    </xctk:BusyIndicator>
+        </lexui:BusyIndicator.ProgressBarStyle>
+    </lexui:BusyIndicator>
 </bases:TrackingNotifyPropertyChangedWindowBase>

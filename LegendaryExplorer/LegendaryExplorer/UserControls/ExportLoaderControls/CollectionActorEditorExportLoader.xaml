@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
              xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
              mc:Ignorable="d" 
@@ -21,15 +21,15 @@
                 <StackPanel Orientation="Vertical">
                     <StackPanel Orientation="Horizontal" Margin="5">
                         <TextBlock Text=" X:  " VerticalAlignment="Center" />
-                        <xctk:DoubleUpDown Value="{Binding PosX}" />
+                        <lexui:DoubleUpDown Value="{Binding PosX}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="5">
                         <TextBlock Text=" Y:  " VerticalAlignment="Center" />
-                        <xctk:DoubleUpDown Value="{Binding PosY}" />
+                        <lexui:DoubleUpDown Value="{Binding PosY}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="5">
                         <TextBlock Text=" Z:  " VerticalAlignment="Center" />
-                        <xctk:DoubleUpDown Value="{Binding PosZ}" />
+                        <lexui:DoubleUpDown Value="{Binding PosZ}" />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -38,15 +38,15 @@
                 <StackPanel Orientation="Vertical">
                     <StackPanel Orientation="Horizontal" Margin="5">
                         <TextBlock Text=" X:  " VerticalAlignment="Center" />
-                        <xctk:DoubleUpDown Value="{Binding ScaleX}" />
+                        <lexui:DoubleUpDown Value="{Binding ScaleX}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="5">
                         <TextBlock Text=" Y:  " VerticalAlignment="Center" />
-                        <xctk:DoubleUpDown Value="{Binding ScaleY}" />
+                        <lexui:DoubleUpDown Value="{Binding ScaleY}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="5">
                         <TextBlock Text=" Z:  " VerticalAlignment="Center" />
-                        <xctk:DoubleUpDown Value="{Binding ScaleZ}" />
+                        <lexui:DoubleUpDown Value="{Binding ScaleZ}" />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -55,15 +55,15 @@
                 <StackPanel Orientation="Vertical">
                     <StackPanel Orientation="Horizontal" Margin="5">
                         <TextBlock Text=" Pitch:   " VerticalAlignment="Center" />
-                        <xctk:DoubleUpDown Value="{Binding UUPitch, Converter={StaticResource UnrealRotationUnitsToDegreesConverter}}" />
+                        <lexui:DoubleUpDown Value="{Binding UUPitch, Converter={StaticResource UnrealRotationUnitsToDegreesConverter}}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="5">
                         <TextBlock Text=" Yaw:    " VerticalAlignment="Center" />
-                        <xctk:DoubleUpDown Value="{Binding UUYaw, Converter={StaticResource UnrealRotationUnitsToDegreesConverter}}" />
+                        <lexui:DoubleUpDown Value="{Binding UUYaw, Converter={StaticResource UnrealRotationUnitsToDegreesConverter}}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="5">
                         <TextBlock Text=" Roll:    " VerticalAlignment="Center" />
-                        <xctk:DoubleUpDown Value="{Binding UURoll, Converter={StaticResource UnrealRotationUnitsToDegreesConverter}}" />
+                        <lexui:DoubleUpDown Value="{Binding UURoll, Converter={StaticResource UnrealRotationUnitsToDegreesConverter}}" />
                     </StackPanel>
                 </StackPanel>
             </Border>

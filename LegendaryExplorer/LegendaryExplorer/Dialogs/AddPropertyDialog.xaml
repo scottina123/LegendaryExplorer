@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
         xmlns:local="clr-namespace:LegendaryExplorer.Dialogs"
         mc:Ignorable="d"
@@ -72,11 +72,11 @@
             <Button Name="CancelButton" Content="Close"  Width="70" Height="27" IsCancel="True" DockPanel.Dock="Right"/>
             <CheckBox Content="Show Transient Properties" IsChecked="{Binding ShowTransients}" HorizontalAlignment="Left" VerticalAlignment="Center" DockPanel.Dock="Right" Margin="5,0" />
 
-            <xctk:WatermarkTextBox Watermark="Type to filter" 
+            <lexui:WatermarkTextBox Watermark="Type to filter" 
                                    Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" 
                                    HorizontalAlignment="Left" 
                                    Width="200"
-                                   Name="SearchBox"/>
+                                   x:Name="SearchBox"/>
         </DockPanel>
     </Grid>
 

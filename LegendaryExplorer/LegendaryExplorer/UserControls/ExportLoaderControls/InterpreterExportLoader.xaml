@@ -8,7 +8,7 @@
              xmlns:hb1="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              mc:Ignorable="d" 
              Loaded="Interpreter_Loaded"
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              xmlns:fa="http://schemas.fontawesome.com/icons/"
              xmlns:unreal="clr-namespace:LegendaryExplorerCore.Unreal;assembly=LegendaryExplorerCore"
              xmlns:global="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
@@ -468,7 +468,7 @@
                                          </StackPanel>
                                         <TextBlock x:Name="PropertyItem_ParsedValue" Margin="5,0,0,0" Text="{Binding ParsedValue, Mode=OneTime}" VerticalAlignment="Center" FontStyle="Italic"
                                                    Visibility="{Binding ShowParsedValue, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                                        <xctk:ColorPicker x:Name="PropertyItem_ColorPicker" Margin="5,0,0,0" Visibility="{Binding Property, Converter={StaticResource UPropertyColorPickerVisibilityConverter}, Mode=OneTime}" 
+                                        <lexui:ColorPicker x:Name="PropertyItem_ColorPicker" Margin="5,0,0,0" Visibility="{Binding Property, Converter={StaticResource UPropertyColorPickerVisibilityConverter}, Mode=OneTime}" 
                                                           SelectedColor="{Binding ColorStructCode,Converter={StaticResource ColorCodeConverter}}" Width="60" Closed="ColorPicker_Closed"/>
                                         <Button Margin="5,0,0,0" Padding="8,0" Content="Randomize" ToolTip="Replace this GUID with a new random GUID" Tag="{Binding}"
                                                 Click="InlineGenerateGuidButton_Click" Visibility="{Binding IsGuidProperty, Converter={StaticResource BoolToVisibilityConverter}}"/>

@@ -4,7 +4,7 @@
     xmlns:scg="clr-namespace:System.Collections.Generic;assembly=mscorlib"
 	xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
 	xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-	xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+	xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
     xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
 	mc:Ignorable="d"
 	DataContext="{Binding RelativeSource={RelativeSource Self}}"

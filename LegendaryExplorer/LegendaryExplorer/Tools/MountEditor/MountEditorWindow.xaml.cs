@@ -17,8 +17,8 @@ using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.TLK;
 using LegendaryExplorerCore.Unreal;
-using Xceed.Wpf.Toolkit.Primitives;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using LegendaryExplorer.SharedUI.Controls;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Tools.MountEditor
 {
@@ -262,19 +262,19 @@ namespace LegendaryExplorer.Tools.MountEditor
             var saveDep = IsME2 ? (int)EME2MountFileFlag.SaveFileDependency : (int)EME3MountFileFlag.SaveFileDependency;
             if ((saveDep & GetCurrentMountFlag().FlagValue) != 0)
             {
-                Xceed.Wpf.Toolkit.MessageBox.Show($"Cannot save a mount file with the SaveFileDependency flag set. This flag causes serious issues with save games when used with mods.", "Validation error", MessageBoxButton.OK, MessageBoxImage.Error);
+                LegendaryExplorer.SharedUI.ThemedMessageBox.Show($"Cannot save a mount file with the SaveFileDependency flag set. This flag causes serious issues with save games when used with mods.", "Validation error", MessageBoxButton.OK, MessageBoxImage.Error);
                 return false;
             }
 
             if (!ushort.TryParse(MountPriority_TextBox.Text, out ushort _))
             {
-                Xceed.Wpf.Toolkit.MessageBox.Show("Mount priority must be a value between 1 and " + ushort.MaxValue + ".", "Validation error", MessageBoxButton.OK, MessageBoxImage.Error);
+                LegendaryExplorer.SharedUI.ThemedMessageBox.Show("Mount priority must be a value between 1 and " + ushort.MaxValue + ".", "Validation error", MessageBoxButton.OK, MessageBoxImage.Error);
                 return false;
             }
 
             if (!int.TryParse(TLKID_TextBox.Text, out int valuex) || valuex <= 0)
             {
-                Xceed.Wpf.Toolkit.MessageBox.Show("TLK ID must be between 1 and " + (uint.MaxValue / 2) + ".", "Validation error", MessageBoxButton.OK, MessageBoxImage.Error);
+                LegendaryExplorer.SharedUI.ThemedMessageBox.Show("TLK ID must be between 1 and " + (uint.MaxValue / 2) + ".", "Validation error", MessageBoxButton.OK, MessageBoxImage.Error);
                 return false;
             }
 
@@ -282,13 +282,13 @@ namespace LegendaryExplorer.Tools.MountEditor
             {
                 if (SelectedGame.Game is MEGame.ME2 && HumanReadable_TextBox.Text.Length < 5)
                 {
-                    Xceed.Wpf.Toolkit.MessageBox.Show("Human readable name must be at least 5 characters.\nUse the full name of your mod to prevent end-user confusion.", "Validation error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    LegendaryExplorer.SharedUI.ThemedMessageBox.Show("Human readable name must be at least 5 characters.\nUse the full name of your mod to prevent end-user confusion.", "Validation error", MessageBoxButton.OK, MessageBoxImage.Error);
                     return false;
                 }
 
                 if (!DLCFolder_TextBox.Text.StartsWith("DLC_"))
                 {
-                    Xceed.Wpf.Toolkit.MessageBox.Show("DLC Folder Name must start with \"DLC_\".\nMass Effect 2 will not load a DLC that does not start with this prefix.", "Validation error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    LegendaryExplorer.SharedUI.ThemedMessageBox.Show("DLC Folder Name must start with \"DLC_\".\nMass Effect 2 will not load a DLC that does not start with this prefix.", "Validation error", MessageBoxButton.OK, MessageBoxImage.Error);
                     return false;
                 }
             }
@@ -382,7 +382,7 @@ namespace LegendaryExplorer.Tools.MountEditor
         }
 
         private bool loadingNewData;
-        private void MountOptionsComboBox_ItemSelectionChanged(object sender, Xceed.Wpf.Toolkit.Primitives.ItemSelectionChangedEventArgs e)
+        private void MountOptionsComboBox_ItemSelectionChanged(object sender, LegendaryExplorer.SharedUI.Controls.ItemSelectionChangedEventArgs e)
         {
             //if (!loadingNewData)
             //{

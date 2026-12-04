@@ -60,8 +60,7 @@ using LegendaryExplorer.Libraries;
 using LegendaryExplorer.UserControls.PackageEditorControls;
 using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.Matinee;
-using Xceed.Wpf.Toolkit;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using MessageBoxResult = System.Windows.MessageBoxResult;
 using MessageBoxButton = System.Windows.MessageBoxButton;
 using MessageBoxImage = System.Windows.MessageBoxImage;
@@ -8006,7 +8005,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             if (loadingSavedPreferences) return;
 
-            var source = (Xceed.Wpf.Toolkit.ColorPicker)sender;
+            var source = (LegendaryExplorer.SharedUI.Controls.ColorPicker)sender;
             if (e.NewValue is not null)
             {
                 var newColor = e.NewValue.Value.ToWinformsColor();

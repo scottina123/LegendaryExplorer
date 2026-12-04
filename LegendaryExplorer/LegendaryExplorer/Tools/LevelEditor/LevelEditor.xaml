@@ -10,7 +10,7 @@
         xmlns:lightmass="clr-namespace:LegendaryExplorer.Lightmaps.Lightmass"
         xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
         xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:sharedToolControls="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls"
         xmlns:fa="http://schemas.fontawesome.com/icons/"
         xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
@@ -127,8 +127,8 @@
         <KeyBinding Key="Z" Modifiers="Control" Command="{Binding UndoCommand}"/>
         <KeyBinding Key="Y" Modifiers="Control" Command="{Binding RedoCommand}"/>
     </Window.InputBindings>
-    <xctk:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
-        <xctk:BusyIndicator.ProgressBarStyle>
+    <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
+        <lexui:BusyIndicator.ProgressBarStyle>
             <Style TargetType="ProgressBar" BasedOn="{StaticResource {x:Type ProgressBar}}">
                 <Setter Property="IsIndeterminate" Value="{Binding BusyProgressIsIndeterminate}"/>
                 <Setter Property="Minimum" Value="0"/>
@@ -137,7 +137,7 @@
                 <Setter Property="Height" Value="15"/>
                 <Setter Property="Margin" Value="8,0,8,8"/>
             </Style>
-        </xctk:BusyIndicator.ProgressBarStyle>
+        </lexui:BusyIndicator.ProgressBarStyle>
         <DockPanel>
             <Menu DockPanel.Dock="Top" Visibility="{Binding CanEditScene, Converter={StaticResource BoolToVisibilityConverter}}">
                 <MenuItem Header="File" Padding="4" >
@@ -239,7 +239,7 @@
                     <Button x:Name="RedoMenuItem" Command="{Binding RedoCommand}" ToolTip="Redo (Ctrl-Y)" IsEnabled="{Binding CanRedo, Converter={StaticResource BoolEnabledConverter}, Mode=OneWay}">
                         <fa:ImageAwesome Icon="Solid_Redo" Width="16" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                     </Button>
-                    <xctk:DropDownButton x:Name="HistoryDropDown" Opened="HistoryDropDown_Opened" CloseOnFocusLoss="True" MaxDropDownHeight="640"
+                    <lexui:DropDownButton x:Name="HistoryDropDown" Opened="HistoryDropDown_Opened" CloseOnFocusLoss="True" MaxDropDownHeight="640"
                                          ToolTip="History and uncommitted changes: double-click a step to go back or forward to it"
                                          BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"
                                          DropDownContentBackground="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
@@ -248,7 +248,7 @@
                             <TextBlock Text="{Binding PendingChangeCount, StringFormat=' {0}'}" VerticalAlignment="Center"
                                        Visibility="{Binding HasPendingChanges, Converter={StaticResource BoolToVisibilityConverter}}"/>
                         </StackPanel>
-                        <xctk:DropDownButton.DropDownContent>
+                        <lexui:DropDownButton.DropDownContent>
                             <DockPanel Width="560" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
                                 <TextBlock DockPanel.Dock="Top" Text="History" FontWeight="SemiBold" Margin="8,6,8,2"/>
                                 <TextBlock DockPanel.Dock="Top" Text="Double-click a step to go back or forward to it." FontSize="11" Margin="8,0,8,4"
@@ -281,8 +281,8 @@
                                 </ListBox>
                                 <local:ChangesPanel Height="200"/>
                             </DockPanel>
-                        </xctk:DropDownButton.DropDownContent>
-                    </xctk:DropDownButton>
+                        </lexui:DropDownButton.DropDownContent>
+                    </lexui:DropDownButton>
                     <Separator x:Name="SaveToggle_Separator" Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="Loc" Margin="0,0,6,0" VerticalAlignment="Center"/>
@@ -350,7 +350,7 @@
                             </StackPanel>
                         </StackPanel>
                         <TextBlock Text="Step:" Margin="0,0,4,0" VerticalAlignment="Center"/>
-                        <xctk:SingleUpDown Width="70" Value="{Binding CameraPositionStep}" Minimum="0.01"
+                        <lexui:SingleUpDown Width="70" Value="{Binding CameraPositionStep}" Minimum="0.01"
                                            ButtonSpinnerLocation="Left" FormatString="F2"
                                            VerticalContentAlignment="Center" ToolTip="Camera position adjustment step"/>
                     </StackPanel>
@@ -420,21 +420,21 @@
                             </StackPanel>
                         </StackPanel>
                         <TextBlock Text="Step:" Margin="0,0,4,0" VerticalAlignment="Center"/>
-                        <xctk:SingleUpDown Width="70" Value="{Binding CameraRotationStep}" Minimum="0.1"
+                        <lexui:SingleUpDown Width="70" Value="{Binding CameraRotationStep}" Minimum="0.1"
                                            ButtonSpinnerLocation="Left" FormatString="F2"
                                            VerticalContentAlignment="Center" ToolTip="Camera rotation adjustment step in degrees"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                         <TextBlock Text="Light Icons:" Margin="0,0,6,0" VerticalAlignment="Center"/>
                         <TextBlock Text="Radius:" Margin="0,0,4,0" VerticalAlignment="Center"/>
-                        <xctk:SingleUpDown Width="90" Value="{Binding LightIconRadius}" Minimum="0" Increment="100" FormatString="F0" ButtonSpinnerLocation="Left" VerticalContentAlignment="Center" ToolTip="Max distance to show light icons (world units)"/>
+                        <lexui:SingleUpDown Width="90" Value="{Binding LightIconRadius}" Minimum="0" Increment="100" FormatString="F0" ButtonSpinnerLocation="Left" VerticalContentAlignment="Center" ToolTip="Max distance to show light icons (world units)"/>
                         <TextBlock Text="Max:" Margin="8,0,4,0" VerticalAlignment="Center"/>
-                        <xctk:IntegerUpDown Width="60" Value="{Binding MaxLightIcons}" Minimum="0" Maximum="2000" ButtonSpinnerLocation="Left" VerticalContentAlignment="Center" ToolTip="Maximum number of light icons to display"/>
+                        <lexui:IntegerUpDown Width="60" Value="{Binding MaxLightIcons}" Minimum="0" Maximum="2000" ButtonSpinnerLocation="Left" VerticalContentAlignment="Center" ToolTip="Maximum number of light icons to display"/>
                     </StackPanel>
                     <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
-                    <xctk:DropDownButton Content="View options" MaxDropDownHeight="620" CloseOnFocusLoss="False"
+                    <lexui:DropDownButton Content="View options" MaxDropDownHeight="620" CloseOnFocusLoss="False"
                                          BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}">
-                        <xctk:DropDownButton.DropDownContent>
+                        <lexui:DropDownButton.DropDownContent>
                             <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="600">
                             <StackPanel Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
                                 <Button Content="Copy viewport issues" Margin="4,4,4,0" Padding="6,3"
@@ -487,7 +487,7 @@
                                     <CheckBox Content="Alpha channel" IsChecked="{Binding ShowAlphaChannel}" Grid.Row="8" Grid.Column="1" VerticalAlignment="Center" Margin="0,1,0,1"/>
                                     <CheckBox Content="Alpha as black" IsChecked="{Binding SetAlphaToBlack}" Grid.Row="9" Grid.Column="0" VerticalAlignment="Center" Margin="0,1,12,1"/>
                                     <TextBlock Text="Background color:" Grid.Column="0" Grid.Row="10" VerticalAlignment="Center" Margin="0,2,12,0"/>
-                                    <xctk:ColorPicker UsingAlphaChannel="False" SelectedColor="{Binding BackgroundColor}" Grid.Row="10" Grid.Column="1" Margin="0,2,0,0"/>
+                                    <lexui:ColorPicker UsingAlphaChannel="False" SelectedColor="{Binding BackgroundColor}" Grid.Row="10" Grid.Column="1" Margin="0,2,0,0"/>
                                 </Grid>
 
                                 <Separator Margin="0,4,0,4"/>
@@ -548,12 +548,12 @@
                                           ToolTip="Draw CoverLinks, cover slots, and their facing directions for all loaded levels. Vaultable slots and mantle connections are magenta."/>
                             </StackPanel>
                             </ScrollViewer>
-                        </xctk:DropDownButton.DropDownContent>
-                    </xctk:DropDownButton>
-                    <xctk:DropDownButton Content="Navigation" MaxDropDownHeight="520" CloseOnFocusLoss="False"
+                        </lexui:DropDownButton.DropDownContent>
+                    </lexui:DropDownButton>
+                    <lexui:DropDownButton Content="Navigation" MaxDropDownHeight="520" CloseOnFocusLoss="False"
                                          BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"
                                          DropDownContentBackground="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
-                        <xctk:DropDownButton.DropDownContent>
+                        <lexui:DropDownButton.DropDownContent>
                             <Border Padding="6" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
                                 <StackPanel Width="285">
                                     <TextBlock Text="Automatic pathing and cover" FontWeight="SemiBold" Margin="0,0,0,5"/>
@@ -576,45 +576,45 @@
                                         <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
                                     <TextBlock Grid.Row="0" Text="Pawn radius" VerticalAlignment="Center"/>
-                                    <xctk:SingleUpDown Grid.Row="0" Grid.Column="1" Value="{Binding NavigationPawnRadius}" Minimum="1" Increment="1" FormatString="F0" Margin="2"/>
+                                    <lexui:SingleUpDown Grid.Row="0" Grid.Column="1" Value="{Binding NavigationPawnRadius}" Minimum="1" Increment="1" FormatString="F0" Margin="2"/>
                                     <TextBlock Grid.Row="1" Text="Pawn half-height (UE3)" VerticalAlignment="Center"/>
-                                    <xctk:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding NavigationPawnHeight}" Minimum="1" Increment="4" FormatString="F0" Margin="2"/>
+                                    <lexui:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding NavigationPawnHeight}" Minimum="1" Increment="4" FormatString="F0" Margin="2"/>
                                     <TextBlock Grid.Row="2" Text="Grid spacing" VerticalAlignment="Center"/>
-                                    <xctk:SingleUpDown Grid.Row="2" Grid.Column="1" Value="{Binding NavigationGridSpacing}" Minimum="16" Increment="16" FormatString="F0" Margin="2"/>
+                                    <lexui:SingleUpDown Grid.Row="2" Grid.Column="1" Value="{Binding NavigationGridSpacing}" Minimum="16" Increment="16" FormatString="F0" Margin="2"/>
                                     <TextBlock Grid.Row="3" Text="Connection distance" VerticalAlignment="Center"/>
-                                    <xctk:SingleUpDown Grid.Row="3" Grid.Column="1" Value="{Binding NavigationConnectionDistance}" Minimum="16" Increment="16" FormatString="F0" Margin="2"/>
+                                    <lexui:SingleUpDown Grid.Row="3" Grid.Column="1" Value="{Binding NavigationConnectionDistance}" Minimum="16" Increment="16" FormatString="F0" Margin="2"/>
                                     <TextBlock Grid.Row="4" Text="Maximum slope (deg)" VerticalAlignment="Center"/>
-                                    <xctk:SingleUpDown Grid.Row="4" Grid.Column="1" Value="{Binding NavigationMaximumSlope}" Minimum="1" Maximum="89" Increment="1" FormatString="F0" Margin="2"/>
+                                    <lexui:SingleUpDown Grid.Row="4" Grid.Column="1" Value="{Binding NavigationMaximumSlope}" Minimum="1" Maximum="89" Increment="1" FormatString="F0" Margin="2"/>
                                     <TextBlock Grid.Row="5" Text="Maximum step up" VerticalAlignment="Center"/>
-                                    <xctk:SingleUpDown Grid.Row="5" Grid.Column="1" Value="{Binding NavigationMaximumStepUp}" Minimum="0" Increment="1" FormatString="F0" Margin="2"/>
+                                    <lexui:SingleUpDown Grid.Row="5" Grid.Column="1" Value="{Binding NavigationMaximumStepUp}" Minimum="0" Increment="1" FormatString="F0" Margin="2"/>
                                     <TextBlock Grid.Row="6" Text="Maximum step down" VerticalAlignment="Center"/>
-                                    <xctk:SingleUpDown Grid.Row="6" Grid.Column="1" Value="{Binding NavigationMaximumStepDown}" Minimum="0" Increment="1" FormatString="F0" Margin="2"/>
+                                    <lexui:SingleUpDown Grid.Row="6" Grid.Column="1" Value="{Binding NavigationMaximumStepDown}" Minimum="0" Increment="1" FormatString="F0" Margin="2"/>
                                     <TextBlock Grid.Row="7" Text="Maximum safe drop" VerticalAlignment="Center"/>
-                                    <xctk:SingleUpDown Grid.Row="7" Grid.Column="1" Value="{Binding NavigationMaximumDrop}" Minimum="0" Increment="4" FormatString="F0" Margin="2"/>
+                                    <lexui:SingleUpDown Grid.Row="7" Grid.Column="1" Value="{Binding NavigationMaximumDrop}" Minimum="0" Increment="4" FormatString="F0" Margin="2"/>
                                     <TextBlock Grid.Row="8" Text="Generation radius" VerticalAlignment="Center"/>
-                                    <xctk:SingleUpDown Grid.Row="8" Grid.Column="1" Value="{Binding NavigationGenerationRadius}" Minimum="0" Increment="500" FormatString="F0" Margin="2"/>
+                                    <lexui:SingleUpDown Grid.Row="8" Grid.Column="1" Value="{Binding NavigationGenerationRadius}" Minimum="0" Increment="500" FormatString="F0" Margin="2"/>
                                     </Grid>
                                     <CheckBox Content="Generate cover links and slots" IsChecked="{Binding GenerateCover}" Margin="0,6,0,6"/>
                                     <Button Content="Generate navigation" Command="{Binding GenerateNavigationCommand}" Padding="8,4"
                                             ToolTip="Build collision, detect walkable space and cover, then serialize PathNodes, ReachSpecs, CoverLinks, and CoverSlotMarkers."/>
                                 </StackPanel>
                             </Border>
-                        </xctk:DropDownButton.DropDownContent>
-                    </xctk:DropDownButton>
+                        </lexui:DropDownButton.DropDownContent>
+                    </lexui:DropDownButton>
                     <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                     <ToggleButton Content="Top Down" ToolTip="Toggle top-down orthographic view (Numpad 5)" IsChecked="{Binding IsOrthographicView}"/>
                     <StackPanel Orientation="Horizontal" Margin="4,0,0,0" VerticalAlignment="Center"
                                 Visibility="{Binding IsOrthographicView, Converter={StaticResource BoolToVisibilityConverter}}"
                                 ToolTip="Hide everything above this height, to see beneath a level's ceilings. Starts at the camera's height when Top Down is turned on.">
                         <TextBlock Text="Clip height" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <xctk:SingleUpDown Width="90" Value="{Binding TopDownClipHeight}" Increment="100" FormatString="F0" ButtonSpinnerLocation="Left"
+                        <lexui:SingleUpDown Width="90" Value="{Binding TopDownClipHeight}" Increment="100" FormatString="F0" ButtonSpinnerLocation="Left"
                                            VerticalContentAlignment="Center" AutomationProperties.Name="Top-down clip height"/>
                     </StackPanel>
                     <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                     <CheckBox Content="Z Cutoff" VerticalAlignment="Center" Margin="2,0,4,0"
                               IsChecked="{Binding ZCutoffEnabled}"
                               ToolTip="Hide all actors at or above the specified Z value"/>
-                    <xctk:SingleUpDown Width="90" Value="{Binding ZCutoff}" Increment="100"
+                    <lexui:SingleUpDown Width="90" Value="{Binding ZCutoff}" Increment="100"
                                        ButtonSpinnerLocation="Left" FormatString="F0"
                                        VerticalContentAlignment="Center"
                                        IsEnabled="{Binding ZCutoffEnabled}"
@@ -646,7 +646,7 @@
                     <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="How fast the camera flies, in units per second, with W A S D Q E. The scroll wheel and left or middle dragging scale with it. Hold Shift with the keys or the wheel to go ten times faster.">
                         <TextBlock Text="Camera speed" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                        <xctk:SingleUpDown Width="80" Value="{Binding CameraSpeed}" Minimum="1" DefaultValue="500" DisplayDefaultValueOnEmptyText="True" Increment="250" FormatString="F0"
+                        <lexui:SingleUpDown Width="80" Value="{Binding CameraSpeed}" Minimum="1" DefaultValue="500" DisplayDefaultValueOnEmptyText="True" Increment="250" FormatString="F0"
                                            ButtonSpinnerLocation="Left" VerticalContentAlignment="Center" AutomationProperties.Name="Camera speed"/>
                     </StackPanel>
                 </ToolBar>
@@ -697,12 +697,12 @@
                     <TabItem Header="World Outliner" IsSelected="True">
                 <DockPanel>
                     <StackPanel  DockPanel.Dock="Top" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,0,0,0" Height="24">
-                        <xctk:WatermarkTextBox Watermark="UIndex" Name="Goto_TextBox" Width="70" KeyUp="Goto_TextBox_KeyUp" IsEnabled="{Binding HasAnyFileOpen}"  VerticalContentAlignment="Center"/>
+                        <lexui:WatermarkTextBox Watermark="UIndex" x:Name="Goto_TextBox" Width="70" KeyUp="Goto_TextBox_KeyUp" IsEnabled="{Binding HasAnyFileOpen}"  VerticalContentAlignment="Center"/>
                         <Button Content="Goto #" Click="GotoButton_Clicked" IsEnabled="{Binding HasAnyFileOpen}" Style="{StaticResource {x:Type Button}}" Padding="7,0"/>
                         <Button Content="Add File..." Command="{Binding AddFilesCommand}" Style="{StaticResource {x:Type Button}}" Padding="7,0" Margin="4,0,0,0"
                                 ToolTip="Add another level file to the scene (Ctrl+Shift+O)"/>
                     </StackPanel>
-                    <xctk:WatermarkTextBox DockPanel.Dock="Top" Watermark="Search actors..." Name="ActorFilter_TextBox" Margin="5,2,5,2" Height="22"
+                    <lexui:WatermarkTextBox DockPanel.Dock="Top" Watermark="Search actors..." x:Name="ActorFilter_TextBox" Margin="5,2,5,2" Height="22"
                                            TextChanged="ActorFilter_TextBox_TextChanged" IsEnabled="{Binding HasAnyFileOpen}" VerticalContentAlignment="Center"
                                            ToolTip="Search actor names, tags, classes, subtitles, categories, or #UIndex"/>
                     <DockPanel DockPanel.Dock="Top" Margin="5,0,5,2">
@@ -855,36 +855,36 @@
                         </WrapPanel>
                         <WrapPanel Margin="0,3">
                             <TextBlock Text="Origin X" VerticalAlignment="Center"/>
-                            <xctk:SingleUpDown Value="{Binding VolumeDrawing.X}" Width="85" Increment="25" Margin="3,0,6,0"/>
+                            <lexui:SingleUpDown Value="{Binding VolumeDrawing.X}" Width="85" Increment="25" Margin="3,0,6,0"/>
                             <TextBlock Text="Y" VerticalAlignment="Center"/>
-                            <xctk:SingleUpDown Value="{Binding VolumeDrawing.Y}" Width="85" Increment="25" Margin="3,0,6,0"/>
+                            <lexui:SingleUpDown Value="{Binding VolumeDrawing.Y}" Width="85" Increment="25" Margin="3,0,6,0"/>
                             <TextBlock Text="Z" VerticalAlignment="Center"/>
-                            <xctk:SingleUpDown Value="{Binding VolumeDrawing.Z}" Width="85" Increment="25" Margin="3,0,6,0"/>
+                            <lexui:SingleUpDown Value="{Binding VolumeDrawing.Z}" Width="85" Increment="25" Margin="3,0,6,0"/>
                             <Button Content="Pick surface" Click="PickVolumeSurface_Click" Padding="4,2" Margin="0,0,4,0"/>
                             <Button Content="At selection" Click="VolumeAtSelection_Click" Padding="4,2"/>
                         </WrapPanel>
                         <WrapPanel Margin="0,3">
                             <TextBlock Text="Pitch" VerticalAlignment="Center"/>
-                            <xctk:SingleUpDown Value="{Binding VolumeDrawing.Pitch}" Width="65" Increment="5" Margin="3,0,6,0"/>
+                            <lexui:SingleUpDown Value="{Binding VolumeDrawing.Pitch}" Width="65" Increment="5" Margin="3,0,6,0"/>
                             <TextBlock Text="Yaw" VerticalAlignment="Center"/>
-                            <xctk:SingleUpDown Value="{Binding VolumeDrawing.Yaw}" Width="65" Increment="5" Margin="3,0,6,0"/>
+                            <lexui:SingleUpDown Value="{Binding VolumeDrawing.Yaw}" Width="65" Increment="5" Margin="3,0,6,0"/>
                             <TextBlock Text="Roll" VerticalAlignment="Center"/>
-                            <xctk:SingleUpDown Value="{Binding VolumeDrawing.Roll}" Width="65" Increment="5" Margin="3,0,6,0"/>
+                            <lexui:SingleUpDown Value="{Binding VolumeDrawing.Roll}" Width="65" Increment="5" Margin="3,0,6,0"/>
                             <TextBlock Text="Height" VerticalAlignment="Center"/>
-                            <xctk:SingleUpDown Value="{Binding VolumeDrawing.Height}" Width="80" Increment="25" Minimum="0.1" Margin="3,0,6,0"/>
+                            <lexui:SingleUpDown Value="{Binding VolumeDrawing.Height}" Width="80" Increment="25" Minimum="0.1" Margin="3,0,6,0"/>
                             <TextBlock Text="Grid" VerticalAlignment="Center"/>
-                            <xctk:SingleUpDown Value="{Binding VolumeDrawing.Step}" Width="65" Increment="5" Minimum="0.01" Maximum="100000" Margin="3,0,6,0"/>
+                            <lexui:SingleUpDown Value="{Binding VolumeDrawing.Step}" Width="65" Increment="5" Minimum="0.01" Maximum="100000" Margin="3,0,6,0"/>
                         </WrapPanel>
                         </StackPanel>
                         <StackPanel Visibility="{Binding IsEditingVolume, Converter={StaticResource BoolToVisibilityConverter}}">
                             <TextBlock Text="Select and drag vertex markers in the loaded level. Convex pieces stay closed. Cancel leaves the existing actor and shared geometry untouched." TextWrapping="Wrap" Margin="0,3"/>
                             <WrapPanel Margin="0,3" IsEnabled="{Binding HasSelectedVolumeVertex}">
                                 <TextBlock Text="Vertex X" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown Value="{Binding VolumeVertexX}" Width="95" Increment="10" Margin="3,0,6,0"/>
+                                <lexui:SingleUpDown Value="{Binding VolumeVertexX}" Width="95" Increment="10" Margin="3,0,6,0"/>
                                 <TextBlock Text="Y" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown Value="{Binding VolumeVertexY}" Width="95" Increment="10" Margin="3,0,6,0"/>
+                                <lexui:SingleUpDown Value="{Binding VolumeVertexY}" Width="95" Increment="10" Margin="3,0,6,0"/>
                                 <TextBlock Text="Z" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown Value="{Binding VolumeVertexZ}" Width="95" Increment="10" Margin="3,0,6,0"/>
+                                <lexui:SingleUpDown Value="{Binding VolumeVertexZ}" Width="95" Increment="10" Margin="3,0,6,0"/>
                             </WrapPanel>
                             <WrapPanel Margin="0,3">
                                 <TextBlock Text="Drag along" VerticalAlignment="Center"/>
@@ -892,7 +892,7 @@
                                     <ComboBoxItem Content="View plane"/><ComboBoxItem Content="World X"/><ComboBoxItem Content="World Y"/><ComboBoxItem Content="World Z"/>
                                 </ComboBox>
                                 <TextBlock Text="Snap step" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown Value="{Binding VolumeDrawing.Step}" Width="70" Increment="5" Minimum="0.01" Maximum="100000" Margin="4,0,0,0"/>
+                                <lexui:SingleUpDown Value="{Binding VolumeDrawing.Step}" Width="70" Increment="5" Minimum="0.01" Maximum="100000" Margin="4,0,0,0"/>
                             </WrapPanel>
                         </StackPanel>
                         <WrapPanel Margin="0,3">
@@ -1029,19 +1029,19 @@
                             </Grid.RowDefinitions>
                             <CheckBox Grid.Row="0" Grid.Column="0" Content="Translate" VerticalAlignment="Center"
                                       IsChecked="{Binding TranslateSnapEnabled}" Margin="0,2,0,2"/>
-                            <xctk:SingleUpDown Grid.Row="0" Grid.Column="1" Value="{Binding TranslateSnapValue}"
+                            <lexui:SingleUpDown Grid.Row="0" Grid.Column="1" Value="{Binding TranslateSnapValue}"
                                                Minimum="0.001" FormatString="F1" ButtonSpinnerLocation="Left"
                                                ToolTip="Snap step in world units" Margin="5,2,0,2"/>
                             <TextBlock Grid.Row="0" Grid.Column="2" Text="units" VerticalAlignment="Center" Margin="4,0,0,0"/>
                             <CheckBox Grid.Row="1" Grid.Column="0" Content="Rotation" VerticalAlignment="Center"
                                       IsChecked="{Binding RotateSnapEnabled}" Margin="0,2,0,2"/>
-                            <xctk:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding RotateSnapValue}"
+                            <lexui:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding RotateSnapValue}"
                                                Minimum="0.1" Maximum="180" FormatString="F1" ButtonSpinnerLocation="Left"
                                                ToolTip="Snap step in degrees" Margin="5,2,0,2"/>
                             <TextBlock Grid.Row="1" Grid.Column="2" Text="°" VerticalAlignment="Center" Margin="4,0,0,0"/>
                             <CheckBox Grid.Row="2" Grid.Column="0" Content="Scale" VerticalAlignment="Center"
                                       IsChecked="{Binding ScaleSnapEnabled}" Margin="0,2,0,2"/>
-                            <xctk:SingleUpDown Grid.Row="2" Grid.Column="1" Value="{Binding ScaleSnapValue}"
+                            <lexui:SingleUpDown Grid.Row="2" Grid.Column="1" Value="{Binding ScaleSnapValue}"
                                                Minimum="0.01" FormatString="F1" ButtonSpinnerLocation="Left"
                                                ToolTip="Snap step as percent (10 = 0.1 per step)" Margin="5,2,0,2"/>
                             <TextBlock Grid.Row="2" Grid.Column="2" Text="%" VerticalAlignment="Center" Margin="4,0,0,0"/>
@@ -1054,7 +1054,7 @@
                             <StackPanel Orientation="Horizontal"
                                         Visibility="{Binding HasLightRadius, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <TextBlock Text=" Radius:  " VerticalAlignment="Center" />
-                                <xctk:SingleUpDown Value="{Binding LightRadius}" Minimum="0" Increment="16"
+                                <lexui:SingleUpDown Value="{Binding LightRadius}" Minimum="0" Increment="16"
                                                    ButtonSpinnerLocation="Left" FormatString="F2" Width="100"/>
                             </StackPanel>
                             <Grid Height="24" Margin="0,5,0,0"
@@ -1071,7 +1071,7 @@
                             </Grid>
                             <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
                                 <TextBlock Text=" Brightness:  " VerticalAlignment="Center" />
-                                <xctk:SingleUpDown Value="{Binding Brightness}" Minimum="0" Increment="0.25"
+                                <lexui:SingleUpDown Value="{Binding Brightness}" Minimum="0" Increment="0.25"
                                                    ButtonSpinnerLocation="Left" FormatString="F2" Width="100"/>
                             </StackPanel>
                             <Grid Height="24" Margin="0,5,0,0"
@@ -1087,12 +1087,12 @@
                             </Grid>
                             <StackPanel Orientation="Vertical" Margin="0,5,0,0">
                                 <TextBlock Text=" Light Color" Margin="0,0,0,2"/>
-                                <xctk:ColorPicker SelectedColor="{Binding LightColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <lexui:ColorPicker SelectedColor="{Binding LightColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                             </StackPanel>
                             <StackPanel Orientation="Vertical" Margin="0,5,0,0"
                                         Visibility="{Binding HasBouncedModulationColor, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <TextBlock Text=" Bounced Modulation Color" Margin="0,0,0,2"/>
-                                <xctk:ColorPicker SelectedColor="{Binding LightEnv_BouncedModulationColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <lexui:ColorPicker SelectedColor="{Binding LightEnv_BouncedModulationColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                             </StackPanel>
                             <CheckBox Content="Apply bounced modulation color to live light"
                                       Margin="0,5,0,0"
@@ -1102,12 +1102,12 @@
                                         Visibility="{Binding HasConeAngles, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text=" Inner Cone Angle:  " VerticalAlignment="Center" />
-                                    <xctk:SingleUpDown Value="{Binding InnerConeAngle}" Minimum="0" Maximum="89.9"
+                                    <lexui:SingleUpDown Value="{Binding InnerConeAngle}" Minimum="0" Maximum="89.9"
                                                         Increment="1" ButtonSpinnerLocation="Left" FormatString="F2" Width="80"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
                                     <TextBlock Text=" Outer Cone Angle:  " VerticalAlignment="Center" />
-                                    <xctk:SingleUpDown Value="{Binding OuterConeAngle}" Minimum="0" Maximum="89.9"
+                                    <lexui:SingleUpDown Value="{Binding OuterConeAngle}" Minimum="0" Maximum="89.9"
                                                         Increment="1" ButtonSpinnerLocation="Left" FormatString="F2" Width="80"/>
                                 </StackPanel>
                             </StackPanel>
@@ -1154,7 +1154,7 @@
                                          ItemsSource="{Binding OtherLevelsToAffect}"
                                          MaxHeight="80"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                    <xctk:WatermarkTextBox x:Name="NewOtherLevel_TextBox"
+                                    <lexui:WatermarkTextBox x:Name="NewOtherLevel_TextBox"
                                                            Watermark="Level name..."
                                                            Width="140"
                                                            VerticalContentAlignment="Center"/>
@@ -1174,20 +1174,20 @@
                             <StackPanel Orientation="Horizontal">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="X:  " VerticalAlignment="Center" TextDecorations="{StaticResource XTextDeco}"/>
-                                    <xctk:SingleUpDown Name="xPosUpDown" Value="{Binding XPos}" Increment="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left" FormatString="F3"/>
+                                    <lexui:SingleUpDown x:Name="xPosUpDown" Value="{Binding XPos}" Increment="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left" FormatString="F3"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="3,0,3,0">
                                     <TextBlock Text="Y:  " VerticalAlignment="Center" TextDecorations="{StaticResource YTextDeco}"/>
-                                    <xctk:SingleUpDown Name="yPosUpDown" Value="{Binding YPos}" Increment="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left" FormatString="F3"/>
+                                    <lexui:SingleUpDown x:Name="yPosUpDown" Value="{Binding YPos}" Increment="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left" FormatString="F3"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="Z:  " VerticalAlignment="Center" TextDecorations="{StaticResource ZTextDeco}"/>
-                                    <xctk:SingleUpDown Name="zPosUpDown" Value="{Binding ZPos}" Increment="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left" FormatString="F3"/>
+                                    <lexui:SingleUpDown x:Name="zPosUpDown" Value="{Binding ZPos}" Increment="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left" FormatString="F3"/>
                                 </StackPanel>
                             </StackPanel>
                             <StackPanel Margin="0, 5, 0, 0" Orientation="Horizontal">
                                 <TextBlock Text=" Increment:  " VerticalAlignment="Center" />
-                                <xctk:SingleUpDown Value="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" Minimum="0" ButtonSpinnerLocation="Left" FormatString="F3"/>
+                                <lexui:SingleUpDown Value="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" Minimum="0" ButtonSpinnerLocation="Left" FormatString="F3"/>
                             </StackPanel>
                             <UniformGrid Rows="1" Columns="3" Margin="0,8,0,4">
                                 <RadioButton Content="X" Tag="X" GroupName="ActorLocationScrubAxis" IsChecked="True"
@@ -1213,15 +1213,15 @@
                         <StackPanel Orientation="Vertical">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text=" Roll:  " VerticalAlignment="Center" TextDecorations="{StaticResource XTextDeco}" />
-                                <xctk:SingleUpDown Name="rollUpDown" Value="{Binding RollDegrees}" Increment="{Binding RotIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left"/>
+                                <lexui:SingleUpDown x:Name="rollUpDown" Value="{Binding RollDegrees}" Increment="{Binding RotIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left"/>
                                 <TextBlock Text=" Pitch:  " VerticalAlignment="Center" TextDecorations="{StaticResource YTextDeco}" />
-                                <xctk:SingleUpDown Name="pitchUpDown" Value="{Binding PitchDegrees}" Increment="{Binding RotIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left"/>
+                                <lexui:SingleUpDown x:Name="pitchUpDown" Value="{Binding PitchDegrees}" Increment="{Binding RotIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left"/>
                                 <TextBlock Text=" Yaw:  " VerticalAlignment="Center" TextDecorations="{StaticResource ZTextDeco}" />
-                                <xctk:SingleUpDown Name="yawUpDown" Value="{Binding YawDegrees}" Increment="{Binding RotIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left"/>
+                                <lexui:SingleUpDown x:Name="yawUpDown" Value="{Binding YawDegrees}" Increment="{Binding RotIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left"/>
                             </StackPanel>
                             <StackPanel Margin="0, 5, 0, 0" Orientation="Horizontal">
                                 <TextBlock Text=" Increment:  " VerticalAlignment="Center" />
-                                <xctk:IntegerUpDown Value="{Binding RotIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" Minimum="0" ButtonSpinnerLocation="Left"/>
+                                <lexui:IntegerUpDown Value="{Binding RotIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" Minimum="0" ButtonSpinnerLocation="Left"/>
                             </StackPanel>
                             <UniformGrid Rows="1" Columns="3" Margin="0,8,0,4">
                                 <RadioButton Content="Pitch" Tag="Pitch" GroupName="ActorRotationDialAxis" IsChecked="True"
@@ -1255,30 +1255,30 @@
                         <StackPanel Orientation="Vertical">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text=" Scale:  " VerticalAlignment="Center" />
-                                <xctk:SingleUpDown Name="scaleUpDown" Value="{Binding DrawScale}"
+                                <lexui:SingleUpDown x:Name="scaleUpDown" Value="{Binding DrawScale}"
                                                                Increment="{Binding ScaleIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}"  ButtonSpinnerLocation="Left" FormatString="F3"/>
                             </StackPanel>
                             <!--X/Y/Z on their own row: four fields in one row overflow the details column and clip Z-->
                             <UniformGrid Rows="1" Columns="3" Margin="0,5,0,0">
                                 <DockPanel>
                                     <TextBlock DockPanel.Dock="Left" Text=" X:  " VerticalAlignment="Center" TextDecorations="{StaticResource XTextDeco}" />
-                                    <xctk:SingleUpDown Name="xScaleUpDown" Value="{Binding XScale}"
+                                    <lexui:SingleUpDown x:Name="xScaleUpDown" Value="{Binding XScale}"
                                                                    Increment="{Binding ScaleIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}"  ButtonSpinnerLocation="Left" FormatString="F3"/>
                                 </DockPanel>
                                 <DockPanel>
                                     <TextBlock DockPanel.Dock="Left" Text=" Y:  " VerticalAlignment="Center" TextDecorations="{StaticResource YTextDeco}" />
-                                    <xctk:SingleUpDown Name="yScaleUpDown" Value="{Binding YScale}"
+                                    <lexui:SingleUpDown x:Name="yScaleUpDown" Value="{Binding YScale}"
                                                                    Increment="{Binding ScaleIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}"  ButtonSpinnerLocation="Left" FormatString="F3"/>
                                 </DockPanel>
                                 <DockPanel>
                                     <TextBlock DockPanel.Dock="Left" Text=" Z:  " VerticalAlignment="Center" TextDecorations="{StaticResource ZTextDeco}" />
-                                    <xctk:SingleUpDown Name="zScaleUpDown" Value="{Binding ZScale}"
+                                    <lexui:SingleUpDown x:Name="zScaleUpDown" Value="{Binding ZScale}"
                                                                    Increment="{Binding ScaleIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" ButtonSpinnerLocation="Left" FormatString="F3"/>
                                 </DockPanel>
                             </UniformGrid>
                             <StackPanel Margin="0, 5, 0, 0" Orientation="Horizontal">
                                 <TextBlock Text=" Increment:  " VerticalAlignment="Center" />
-                                <xctk:SingleUpDown Value="{Binding ScaleIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" Minimum="0" ButtonSpinnerLocation="Left" FormatString="F3"/>
+                                <lexui:SingleUpDown Value="{Binding ScaleIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}}" Minimum="0" ButtonSpinnerLocation="Left" FormatString="F3"/>
                             </StackPanel>
                             <StackPanel Margin="0,5,0,0">
                                 <UniformGrid Rows="1" Columns="4" Margin="0,0,0,4">
@@ -1457,7 +1457,7 @@
                                             <DockPanel DockPanel.Dock="Top" Margin="3,3,3,8" LastChildFill="True">
                                                 <Button DockPanel.Dock="Right" Content="Manage level presets..." Padding="10,4" Margin="8,0,0,0"
                                                         Click="LevelPresets_Click" ToolTip="Create a preset by choosing level files, or edit existing presets"/>
-                                                <xctk:WatermarkTextBox Watermark="Search level presets"
+                                                <lexui:WatermarkTextBox Watermark="Search level presets"
                                                     Text="{Binding LevelPresetSearchText, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}, UpdateSourceTrigger=PropertyChanged}"
                                                     VerticalContentAlignment="Center" MinWidth="120"/>
                                             </DockPanel>
@@ -1526,5 +1526,5 @@
             </Grid>
             </Grid>
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 </misc:NotifyPropertyChangedWindowBase>

@@ -7,7 +7,7 @@
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
         xmlns:dd="urn:gong-wpf-dragdrop"
         xmlns:matEd="clr-namespace:LegendaryExplorer.Tools.LiveLevelEditor.MatEd"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
         xmlns:materialEditor="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.MaterialEditor"
         xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
@@ -22,7 +22,7 @@
             MinHeight="200"
             ItemsSource="{Binding Components}"
             SelectedItem="{Binding SelectedComponent}" />
-        <xctk:WatermarkComboBox Watermark="Material index" ItemsSource="{Binding CurrentComponentMaterials}" DisplayMemberPath="DisplayString" DockPanel.Dock="Top" SelectedItem="{Binding SelectedComponentSlot}"/>
+        <ComboBox lexui:Watermark.Content="Material index" ItemsSource="{Binding CurrentComponentMaterials}" DisplayMemberPath="DisplayString" DockPanel.Dock="Top" SelectedItem="{Binding SelectedComponentSlot}"/>
         <TabControl>
             <TabItem Header="Material Editor">
                 <DockPanel Margin="3">

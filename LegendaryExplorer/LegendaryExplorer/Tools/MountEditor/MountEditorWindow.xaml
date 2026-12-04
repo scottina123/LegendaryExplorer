@@ -4,7 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:sharedToolControls="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls"
         mc:Ignorable="d"
         d:DataContext="{Binding RelativeSource={RelativeSource Self}}"
@@ -33,7 +33,7 @@
         <TextBlock Text="Use this tool to create new or modify existing mount.dlc files.&#10;Loading a file will load its values into the editor." TextWrapping="Wrap" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" Padding="5,5,5,5"/>
         <StackPanel Margin="5">
             <TextBlock Text="Mount priority"/>
-            <xctk:WatermarkTextBox Watermark="DLC loading priority" PreviewTextInput="PreviewShortInput"  Name="MountPriority_TextBox" ToolTip="Mount priority changes the load order of DLC loading.&#10;Higher value DLC with same-named files will override lower priority ones.&#10;Take great care when setting this, as you will break other mods if yours is higher and is not compatible with the other mod's changes."/>
+            <lexui:WatermarkTextBox Watermark="DLC loading priority" PreviewTextInput="PreviewShortInput"  x:Name="MountPriority_TextBox" ToolTip="Mount priority changes the load order of DLC loading.&#10;Higher value DLC with same-named files will override lower priority ones.&#10;Take great care when setting this, as you will break other mods if yours is higher and is not compatible with the other mod's changes."/>
             <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
                 <TextBlock Text="DLC TLK ID"/>
                 <TextBlock Text="{Binding CurrentTLKIDString}" FontStyle="Italic" Margin="5,0,0,0"/>
@@ -43,13 +43,13 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <xctk:WatermarkTextBox Watermark="TLK ID" PreviewTextInput="PreviewIntegerInput" Name="TLKID_TextBox" TextChanged="TLKID_TextChanged" ToolTip="The TLK value of this string is displayed to the user if DLC authorization fails.&#10;It should always be the human readable name of the mod."/>
+                <lexui:WatermarkTextBox Watermark="TLK ID" PreviewTextInput="PreviewIntegerInput" x:Name="TLKID_TextBox" TextChanged="TLKID_TextChanged" ToolTip="The TLK value of this string is displayed to the user if DLC authorization fails.&#10;It should always be the human readable name of the mod."/>
                 <Button Grid.Column="1" Content="..." Width="28" Margin="6,0,0,0"
                         Click="FindTlkText_Click" AutomationProperties.Name="Pick DLC TLK string reference"
                         ToolTip="Find a StringRef by ID or text in the loaded TLKs for the selected game"/>
             </Grid>
             <TextBlock Text="DLC Mount Flags" Margin="0,5,0,0"/>
-            <xctk:CheckComboBox Name="MountFlagsComboBox" IsEditable="False" Delimiter=" " VerticalAlignment="Center"
+            <lexui:CheckComboBox x:Name="MountFlagsComboBox" IsEditable="False" Delimiter=" " VerticalAlignment="Center"
                                 ItemsSource="{Binding MountOptions}"
                                 DisplayMemberPath="DisplayString"
                                 SelectedMemberPath="IsUISelected"
@@ -69,7 +69,7 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
-            <xctk:WatermarkTextBox Watermark="DLC Human Readable Name (e.g. Superpowers Pack)" Name="HumanReadable_TextBox" IsEnabled="{Binding IsME2}" ToolTip="A human readable description of the mod.#10;It is unknown where this is used, but it is still required."/>
+            <lexui:WatermarkTextBox Watermark="DLC Human Readable Name (e.g. Superpowers Pack)" x:Name="HumanReadable_TextBox" IsEnabled="{Binding IsME2}" ToolTip="A human readable description of the mod.#10;It is unknown where this is used, but it is still required."/>
             
             <TextBlock IsEnabled="{Binding IsME2}" Text="DLC Folder Name" Margin="0,5,0,0">
                 <TextBlock.Style>
@@ -85,7 +85,7 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
-            <xctk:WatermarkTextBox Watermark="DLC Folder Name (e.g. DLC_MOD_MYMOD)" Name="DLCFolder_TextBox" IsEnabled="{Binding IsME2}" ToolTip="The name of the DLC folder."/>
+            <lexui:WatermarkTextBox Watermark="DLC Folder Name (e.g. DLC_MOD_MYMOD)" x:Name="DLCFolder_TextBox" IsEnabled="{Binding IsME2}" ToolTip="The name of the DLC folder."/>
             <TextBlock Text="{Binding CurrentMountFileText}" Margin="0,5,0,0" FontSize="10"/>
             <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                 <Button Content="Load mount file" Padding="4" Click="LoadMountFile_Click"/>

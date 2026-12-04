@@ -3,9 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
-        xmlns:primitives="clr-namespace:Xceed.Wpf.Toolkit.Primitives;assembly=DotNetProjects.Wpf.Extended.Toolkit"
-        xmlns:themes="clr-namespace:Xceed.Wpf.Toolkit.Themes;assembly=DotNetProjects.Wpf.Extended.Toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:local="clr-namespace:LegendaryExplorer.Tools.TlkManagerNS"
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
         xmlns:controls="clr-namespace:LegendaryExplorer.SharedUI.Controls"
@@ -15,59 +13,7 @@
         Closing="TLKManager_Closing"
         d:DataContext="{Binding RelativeSource={RelativeSource Self}}">
 
-    <bases:TrackingNotifyPropertyChangedWindowBase.Resources>
-        <SolidColorBrush x:Key="TLKManagerHoverBrush" Color="#FF1F4E79"/>
-        <SolidColorBrush x:Key="TLKManagerHoverBorderBrush" Color="#FF2B6CB0"/>
-        <SolidColorBrush x:Key="TLKManagerPressedBrush" Color="#FF163A5A"/>
-        <SolidColorBrush x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type themes:ResourceKeys}, ResourceId=ControlMouseOverBorderKey}" Color="#FF2B6CB0"/>
-        <SolidColorBrush x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type themes:ResourceKeys}, ResourceId=ControlSelectedBorderKey}" Color="#FF2B6CB0"/>
-        <SolidColorBrush x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type themes:ResourceKeys}, ResourceId=ButtonMouseOverOuterBorderKey}" Color="#FF2B6CB0"/>
-        <SolidColorBrush x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type themes:ResourceKeys}, ResourceId=ButtonMouseOverBackgroundKey}" Color="#FF1F4E79"/>
-        <SolidColorBrush x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type themes:ResourceKeys}, ResourceId=ButtonPressedOuterBorderKey}" Color="#FF163A5A"/>
-        <SolidColorBrush x:Key="{ComponentResourceKey TypeInTargetAssembly={x:Type themes:ResourceKeys}, ResourceId=ButtonPressedBackgroundKey}" Color="#FF163A5A"/>
-        <Style TargetType="{x:Type primitives:SelectorItem}">
-            <Setter Property="HorizontalContentAlignment"
-                    Value="{Binding Path=HorizontalContentAlignment,RelativeSource={RelativeSource AncestorType={x:Type primitives:Selector}}}" />
-            <Setter Property="VerticalContentAlignment"
-                    Value="{Binding Path=VerticalContentAlignment,RelativeSource={RelativeSource AncestorType={x:Type primitives:Selector}}}" />
-            <Setter Property="Padding" Value="4,0,0,0" />
-            <Setter Property="IsTabStop" Value="False" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type primitives:SelectorItem}">
-                        <Border x:Name="_background"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}">
-                            <CheckBox IsChecked="{Binding IsSelected, RelativeSource={RelativeSource TemplatedParent}}"
-                                      Padding="{TemplateBinding Padding}"
-                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
-                                <CheckBox.Content>
-                                    <ContentControl Content="{TemplateBinding Content}"
-                                                    ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}"
-                                                    ContentTemplate="{TemplateBinding ContentTemplate}"
-                                                    Foreground="{TemplateBinding Foreground}" />
-                                </CheckBox.Content>
-                            </CheckBox>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="true">
-                                <Setter TargetName="_background" Property="Background" Value="{StaticResource TLKManagerHoverBrush}" />
-                                <Setter Property="Foreground" Value="White" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocusWithin" Value="true">
-                                <Setter TargetName="_background" Property="Background" Value="{StaticResource TLKManagerHoverBrush}" />
-                                <Setter Property="Foreground" Value="White" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-    </bases:TrackingNotifyPropertyChangedWindowBase.Resources>
-
-    <xctk:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
+    <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
         <DockPanel>
             <controls:SearchBox x:Name="TLKSearchBox" DockPanel.Dock="Top" Margin="5"
                                 WatermarkText="Search TLKs across all games..."
@@ -99,9 +45,9 @@
                     <TextBlock Text="Mass Effect 2 TLKs" Grid.Row="0" Grid.Column="2" TextAlignment="Center" FontWeight="Bold"/>
                     <TextBlock Text="Mass Effect 3 TLKs" Grid.Row="0" Grid.Column="4" TextAlignment="Center" FontWeight="Bold"/>
 
-                    <xctk:CheckListBox Name="ME1TLKList" Grid.Column="0" Grid.Row="1" ItemsSource="{Binding ME1TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
-                    <xctk:CheckListBox Name="ME2TLKList" Grid.Column="2" Grid.Row="1" ItemsSource="{Binding ME2TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
-                    <xctk:CheckListBox Name="ME3TLKList" Grid.Column="4" Grid.Row="1" ItemsSource="{Binding ME3TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
+                    <lexui:CheckListBox x:Name="ME1TLKList" Grid.Column="0" Grid.Row="1" ItemsSource="{Binding ME1TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
+                    <lexui:CheckListBox x:Name="ME2TLKList" Grid.Column="2" Grid.Row="1" ItemsSource="{Binding ME2TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
+                    <lexui:CheckListBox x:Name="ME3TLKList" Grid.Column="4" Grid.Row="1" ItemsSource="{Binding ME3TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
                     <!-- ME1 -->
                     <Grid Grid.Column="0" Grid.Row="2">
                         <Grid.ColumnDefinitions>
@@ -227,10 +173,10 @@
                     <TextBlock Text="Mass Effect 3 LE TLKs" Grid.Row="0" Grid.Column="4" TextAlignment="Center" FontWeight="Bold"/>
                     <TextBlock Text="Mass Effect LE MP TLKs" Grid.Row="0" Grid.Column="6" TextAlignment="Center" FontWeight="Bold"/>
 
-                    <xctk:CheckListBox Name="LE1TLKList" Grid.Column="0" Grid.Row="1" ItemsSource="{Binding LE1TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
-                    <xctk:CheckListBox Name="LE2TLKList" Grid.Column="2" Grid.Row="1" ItemsSource="{Binding LE2TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
-                    <xctk:CheckListBox Name="LE3TLKList" Grid.Column="4" Grid.Row="1" ItemsSource="{Binding LE3TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
-                    <xctk:CheckListBox Name="LMPTLKList" Grid.Column="6" Grid.Row="1" ItemsSource="{Binding LMPTLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
+                    <lexui:CheckListBox x:Name="LE1TLKList" Grid.Column="0" Grid.Row="1" ItemsSource="{Binding LE1TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
+                    <lexui:CheckListBox x:Name="LE2TLKList" Grid.Column="2" Grid.Row="1" ItemsSource="{Binding LE2TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
+                    <lexui:CheckListBox x:Name="LE3TLKList" Grid.Column="4" Grid.Row="1" ItemsSource="{Binding LE3TLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
+                    <lexui:CheckListBox x:Name="LMPTLKList" Grid.Column="6" Grid.Row="1" ItemsSource="{Binding LMPTLKItems}" SelectedMemberPath="selectedForLoad" DisplayMemberPath="tlkDisplayPath"/>
                     <!-- LE1 -->
                     <Grid Grid.Column="0" Grid.Row="2">
                         <Grid.ColumnDefinitions>
@@ -337,7 +283,7 @@
                         </Grid.RowDefinitions>
                         <Button Content="Auto find TLKs" Margin="2" Command="{Binding LMPAutoFindTLK}"  ToolTip="Automatically finds TLK files in game directory"/>
                         <Button Content="Apply Changes" Margin="2" Grid.Row="1" Command="{Binding LMPApplyChanges}" ToolTip="Apply changes and loads strings from the selected TLKs"/>
-                        <xctk:WatermarkComboBox Name="LMPTLKLangCombobox" Grid.Column="1" Margin="2" Watermark="Language" SelectedIndex="0" SelectionChanged="LMPTLKLangCombobox_SelectionChanged">
+                        <ComboBox Name="LMPTLKLangCombobox" Grid.Column="1" Margin="2" lexui:Watermark.Content="Language" SelectedIndex="0" SelectionChanged="LMPTLKLangCombobox_SelectionChanged">
                             <ComboBoxItem>INT</ComboBoxItem>
                             <ComboBoxItem>ESN</ComboBoxItem>
                             <ComboBoxItem>DEU</ComboBoxItem>
@@ -346,7 +292,7 @@
                             <ComboBoxItem>POL</ComboBoxItem>
                             <ComboBoxItem>RUS</ComboBoxItem>
                             <ComboBoxItem>JPN</ComboBoxItem>
-                        </xctk:WatermarkComboBox>
+                        </ComboBox>
                         <Button Content="Add TLK" Margin="2" Grid.Row="1" Grid.Column="2"  Command="{Binding LMPAddManualTLK}"/>
                         <Button Content="Export/Import" Margin="2" Grid.Row="2" Grid.Column="0"  Command="{Binding LMPExportImportTLK}" ToolTip="Import or Export TLK to/from XML files"/>
                         <Button Content="Reload TLKs" Margin="2" Grid.Row="2" Grid.Column="1" Command="{Binding LMPReloadTLKs}" ToolTip="Reload selected TLKs and loads strings into LegendaryExplorer."/>
@@ -363,5 +309,5 @@
             </TabItem>
         </TabControl>
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 </bases:TrackingNotifyPropertyChangedWindowBase>

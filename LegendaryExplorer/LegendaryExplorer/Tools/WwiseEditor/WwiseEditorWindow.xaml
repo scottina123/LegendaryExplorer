@@ -13,7 +13,7 @@
         xmlns:peregrineTreeView="clr-namespace:LegendaryExplorer.SharedUI.PeregrineTreeView"
         xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
         xmlns:settings="clr-namespace:LegendaryExplorer.Misc.AppSettings"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:packages="clr-namespace:LegendaryExplorerCore.Packages;assembly=LegendaryExplorerCore"
         mc:Ignorable="d"
         Loaded="WwiseEditorWPF_OnLoaded"
@@ -89,25 +89,25 @@
                     <Separator />
                     <MenuItem Header="Adjust graph color settings">
                         <TextBlock Text="Background Color: " />
-                        <xctk:ColorPicker Name="ClrPcker_Background" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_Background" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Box Fill Color: " />
-                        <xctk:ColorPicker Name="ClrPcker_BoxFill" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_BoxFill" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Title Box Color: " />
-                        <xctk:ColorPicker Name="ClrPcker_TitleBox" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_TitleBox" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Comment Text Color: " />
-                        <xctk:ColorPicker Name="ClrPcker_CommentText" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_CommentText" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Box Text Color: " />
-                        <xctk:ColorPicker Name="ClrPcker_BoxText" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_BoxText" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Box Outline Color: " ToolTip="Outline color for standard graph boxes" />
-                        <xctk:ColorPicker Name="ClrPcker_BoxOutline" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_BoxOutline" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" ToolTip="Outline color for standard graph boxes" />
                         <TextBlock Text="Connection Line Color: " ToolTip="Base connection line color for output links" />
-                        <xctk:ColorPicker Name="ClrPcker_Connection" SelectedColorChanged="ColorPicker_SelectedColorChanged"
+                        <lexui:ColorPicker x:Name="ClrPcker_Connection" SelectedColorChanged="ColorPicker_SelectedColorChanged"
                                           HorizontalAlignment="Stretch" ToolTip="Base connection line color for output links" />
                     </MenuItem>
                 </MenuItem>
@@ -248,6 +248,6 @@
                 </Grid>
             </Grid>
         </DockPanel>
-        <xctk:BusyIndicator Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}" IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}"/>
+        <lexui:BusyIndicator Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}" IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}"/>
     </Grid>
 </bases:WPFBase>

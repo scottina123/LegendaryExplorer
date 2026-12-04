@@ -11,7 +11,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Xceed.Wpf.Toolkit;
+using LegendaryExplorer.SharedUI.Controls;
 
 namespace LegendaryExplorer.SharedUI;
 

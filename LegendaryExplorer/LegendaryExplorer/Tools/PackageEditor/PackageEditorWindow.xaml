@@ -4,7 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:dd="urn:gong-wpf-dragdrop"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:Packages="clr-namespace:LegendaryExplorerCore.Packages;assembly=LegendaryExplorerCore"
         xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
         xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
@@ -259,7 +259,7 @@
         <KeyBinding Key="A" Modifiers="Ctrl+Shift" Command="{Binding AddNameCommand}"/>
         <KeyBinding Key="Delete" Command="{Binding DeleteEntryCommand}"/>
     </Window.InputBindings>
-    <xctk:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
+    <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
         <DockPanel>
             <Menu DockPanel.Dock="Top" Style="{DynamicResource AudemusMenuBandStyle}">
                 <MenuItem Header="File" Padding="4" >
@@ -435,8 +435,8 @@
                     <Separator/>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="5,0,0,0" Height="24">
                         <controls:WatermarkTextBox x:Name="SelectedClass_TextBox" Width="140" Text="{Binding SelectedClassSearch, Mode=OneWay}" Watermark="Class Selector" IsReadOnly="True" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" VerticalContentAlignment="Center" ToolTip="Click to choose the class to search for" PreviewMouseLeftButtonDown="SelectedClass_TextBox_PreviewMouseLeftButtonDown"/>
-                        <xctk:SplitButton x:Name="ClassSearch_SplitButton" Content="Find next" Click="FindObjectByClass_Click" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Padding="10,0" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" DropDownContentBackground="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
-                            <xctk:SplitButton.DropDownContent>
+                        <lexui:SplitButton x:Name="ClassSearch_SplitButton" Content="Find next" Click="FindObjectByClass_Click" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Padding="10,0" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" DropDownContentBackground="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                            <lexui:SplitButton.DropDownContent>
                                 <StackPanel MinWidth="210" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
                                     <Button Content="Find previous" Click="FindPreviousObjectByClass_Click" HorizontalContentAlignment="Left" Padding="8,4" Background="Transparent" BorderThickness="0"/>
                                     <Button Click="FindAllClassInstances_Click" HorizontalContentAlignment="Stretch" Padding="8,4" Background="Transparent" BorderThickness="0">
@@ -450,14 +450,14 @@
                                         </Grid>
                                     </Button>
                                 </StackPanel>
-                            </xctk:SplitButton.DropDownContent>
-                        </xctk:SplitButton>
+                            </lexui:SplitButton.DropDownContent>
+                        </lexui:SplitButton>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="5,0,0,0" Height="24">
                         <controls:WatermarkTextBox Watermark="{Binding SearchHintText}" x:Name="Search_TextBox" Width="110" KeyUp="Searchbox_OnKeyUpHandler" TextChanged="LiveFilter_TextChanged" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" VerticalContentAlignment="Center" ToolTip="Search names (including resolved TLK text in Names view). Press CTRL+F to jump to this box; Shift+Enter searches backwards."/>
                         <controls:WatermarkTextBox Watermark="Object index" x:Name="ObjectUiIndex_TextBox" Width="85" Margin="5,0,0,0" KeyUp="Searchbox_OnKeyUpHandler" TextChanged="LiveFilter_TextChanged" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" VerticalContentAlignment="Center" ToolTip="Search the exact Object index shown in Metadata (for example, 4 for Object_3; 0 for an object without a numeric suffix). Leave Object name blank to search by Object index alone. Enter finds the next match; Shift+Enter searches backwards.">
                             <controls:WatermarkTextBox.Style>
-                                <Style TargetType="{x:Type controls:WatermarkTextBox}">
+                                <Style TargetType="{x:Type controls:WatermarkTextBox}" BasedOn="{StaticResource {x:Type TextBox}}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding CurrentView}" Value="Names">
                                             <Setter Property="Visibility" Value="Collapsed"/>
@@ -677,7 +677,7 @@
                                         <StackPanel x:Name="ObjectNameEditorPanel" Visibility="Collapsed" Orientation="Horizontal" LostKeyboardFocus="ObjectNameEditor_LostKeyboardFocus">
                                             <TextBox x:Name="ObjectNameEditor" MinWidth="120" VerticalContentAlignment="Center" PreviewKeyDown="ObjectNameEditor_PreviewKeyDown"/>
                                             <TextBlock Margin="4,0" VerticalAlignment="Center" Text="_"/>
-                                            <xctk:IntegerUpDown x:Name="ObjectNameIndexEditor" Width="70" Minimum="0" Maximum="2147483646" Watermark="None" PreviewKeyDown="ObjectNameEditor_PreviewKeyDown"/>
+                                            <lexui:IntegerUpDown x:Name="ObjectNameIndexEditor" Width="70" Minimum="0" Maximum="2147483646" Watermark="None" PreviewKeyDown="ObjectNameEditor_PreviewKeyDown"/>
                                         </StackPanel>
                                     </StackPanel>
                                 </DockPanel>
@@ -883,5 +883,5 @@
                 </TabControl>
             </Grid>
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 </bases:WPFBase>

@@ -8,7 +8,7 @@
         xmlns:scene3D="clr-namespace:LegendaryExplorer.Tools.LevelEditor.Scene3D"
         xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
         xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:sharedToolControls="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls"
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
         xmlns:fa="http://schemas.fontawesome.com/icons/"
@@ -58,7 +58,7 @@
         <KeyBinding Key="Backspace" Command="{Binding NavigateUpCommand}"/>
         <KeyBinding Key="Return" Command="{Binding NavigateIntoCommand}"/>
     </Window.InputBindings>
-    <xctk:BusyIndicator IsBusy="{Binding IsBusy}" BusyContent="{Binding BusyText}">
+    <lexui:BusyIndicator IsBusy="{Binding IsBusy}" BusyContent="{Binding BusyText}">
         <DockPanel>
             <!-- Menu -->
             <Menu DockPanel.Dock="Top">
@@ -142,7 +142,7 @@
 
                 <!-- Left panel: object list -->
                 <DockPanel Grid.Column="0">
-                    <xctk:WatermarkTextBox DockPanel.Dock="Top" Watermark="Filter objects..."
+                    <lexui:WatermarkTextBox DockPanel.Dock="Top" Watermark="Filter objects..."
                                            x:Name="FilterTextBox" Margin="5,2,5,2" Height="22"
                                            KeyUp="FilterTextBox_KeyUp" IsEnabled="{Binding HasFileOpen}"
                                            VerticalContentAlignment="Center"/>
@@ -257,17 +257,17 @@
                                 <StackPanel Orientation="Vertical">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="PosX:  " VerticalAlignment="Center"/>
-                                        <xctk:IntegerUpDown Value="{Binding GalaxyMapPosX}"
+                                        <lexui:IntegerUpDown Value="{Binding GalaxyMapPosX}"
                                                             Increment="{Binding GalaxyMapPosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                             ButtonSpinnerLocation="Left" MinWidth="80"/>
                                         <TextBlock Text="  PosY:  " VerticalAlignment="Center" Margin="8,0,0,0"/>
-                                        <xctk:IntegerUpDown Value="{Binding GalaxyMapPosY}"
+                                        <lexui:IntegerUpDown Value="{Binding GalaxyMapPosY}"
                                                             Increment="{Binding GalaxyMapPosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                             ButtonSpinnerLocation="Left" MinWidth="80"/>
                                     </StackPanel>
                                     <StackPanel Margin="0,5,0,0" Orientation="Horizontal">
                                         <TextBlock Text=" Increment:  " VerticalAlignment="Center"/>
-                                        <xctk:IntegerUpDown Value="{Binding GalaxyMapPosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
+                                        <lexui:IntegerUpDown Value="{Binding GalaxyMapPosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                             Minimum="1" ButtonSpinnerLocation="Left"/>
                                     </StackPanel>
                                 </StackPanel>
@@ -281,26 +281,26 @@
                                     <StackPanel Orientation="Horizontal">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="X:  " VerticalAlignment="Center" TextDecorations="{StaticResource XTextDeco}"/>
-                                            <xctk:SingleUpDown Value="{Binding XPos}"
+                                            <lexui:SingleUpDown Value="{Binding XPos}"
                                                                Increment="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                                ButtonSpinnerLocation="Left" FormatString="F3"/>
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal" Margin="3,0,3,0">
                                             <TextBlock Text="Y:  " VerticalAlignment="Center" TextDecorations="{StaticResource YTextDeco}"/>
-                                            <xctk:SingleUpDown Value="{Binding YPos}"
+                                            <lexui:SingleUpDown Value="{Binding YPos}"
                                                                Increment="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                                ButtonSpinnerLocation="Left" FormatString="F3"/>
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="Z:  " VerticalAlignment="Center" TextDecorations="{StaticResource ZTextDeco}"/>
-                                            <xctk:SingleUpDown Value="{Binding ZPos}"
+                                            <lexui:SingleUpDown Value="{Binding ZPos}"
                                                                Increment="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                                ButtonSpinnerLocation="Left" FormatString="F3"/>
                                         </StackPanel>
                                     </StackPanel>
                                     <StackPanel Margin="0,5,0,0" Orientation="Horizontal">
                                         <TextBlock Text=" Increment:  " VerticalAlignment="Center"/>
-                                        <xctk:SingleUpDown Value="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
+                                        <lexui:SingleUpDown Value="{Binding PosIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                            Minimum="0" ButtonSpinnerLocation="Left" FormatString="F3"/>
                                     </StackPanel>
                                 </StackPanel>
@@ -310,15 +310,15 @@
                                 <StackPanel Orientation="Vertical">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text=" Roll:  " VerticalAlignment="Center" TextDecorations="{StaticResource XTextDeco}"/>
-                                        <xctk:SingleUpDown Value="{Binding RollDegrees}"
+                                        <lexui:SingleUpDown Value="{Binding RollDegrees}"
                                                            Increment="{Binding RotIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                            ButtonSpinnerLocation="Left"/>
                                         <TextBlock Text=" Pitch:  " VerticalAlignment="Center" TextDecorations="{StaticResource YTextDeco}"/>
-                                        <xctk:SingleUpDown Value="{Binding PitchDegrees}"
+                                        <lexui:SingleUpDown Value="{Binding PitchDegrees}"
                                                            Increment="{Binding RotIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                            ButtonSpinnerLocation="Left"/>
                                         <TextBlock Text=" Yaw:  " VerticalAlignment="Center" TextDecorations="{StaticResource ZTextDeco}"/>
-                                        <xctk:SingleUpDown Value="{Binding YawDegrees}"
+                                        <lexui:SingleUpDown Value="{Binding YawDegrees}"
                                                            Increment="{Binding RotIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                            ButtonSpinnerLocation="Left"/>
                                     </StackPanel>
@@ -329,19 +329,19 @@
                                 <StackPanel Orientation="Vertical">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text=" Scale:  " VerticalAlignment="Center"/>
-                                        <xctk:SingleUpDown Value="{Binding DrawScale}"
+                                        <lexui:SingleUpDown Value="{Binding DrawScale}"
                                                            Increment="{Binding ScaleIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                            ButtonSpinnerLocation="Left" FormatString="F3"/>
                                         <TextBlock Text=" X:  " VerticalAlignment="Center" TextDecorations="{StaticResource XTextDeco}"/>
-                                        <xctk:SingleUpDown Value="{Binding XScale}"
+                                        <lexui:SingleUpDown Value="{Binding XScale}"
                                                            Increment="{Binding ScaleIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                            ButtonSpinnerLocation="Left" FormatString="F3"/>
                                         <TextBlock Text=" Y:  " VerticalAlignment="Center" TextDecorations="{StaticResource YTextDeco}"/>
-                                        <xctk:SingleUpDown Value="{Binding YScale}"
+                                        <lexui:SingleUpDown Value="{Binding YScale}"
                                                            Increment="{Binding ScaleIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                            ButtonSpinnerLocation="Left" FormatString="F3"/>
                                         <TextBlock Text=" Z:  " VerticalAlignment="Center" TextDecorations="{StaticResource ZTextDeco}"/>
-                                        <xctk:SingleUpDown Value="{Binding ZScale}"
+                                        <lexui:SingleUpDown Value="{Binding ZScale}"
                                                            Increment="{Binding ScaleIncrement, RelativeSource={RelativeSource AncestorType={x:Type local:GalaxyMapEditor}}}"
                                                            ButtonSpinnerLocation="Left" FormatString="F3"/>
                                     </StackPanel>
@@ -356,5 +356,5 @@
                 <sharedToolControls:RecentsControl x:Name="RecentsController" Visibility="Collapsed"/>
             </Grid>
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 </bases:WPFBase>

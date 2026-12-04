@@ -4,7 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:LegendaryExplorer.MainWindow"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:settings="clr-namespace:LegendaryExplorer.Misc.AppSettings"
         xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
         xmlns:dev="clr-namespace:LegendaryExplorer.MainWindow.Development"
@@ -52,7 +52,7 @@
         <DockPanel DockPanel.Dock="Top" Margin="5,0,5,5">
             <Button x:Name="ClearSettingsSearchButton" DockPanel.Dock="Right" Margin="5,0,0,0" Padding="5,3"
                     Click="ClearSettingsSearch_Click" ToolTip="Clear the settings filter">Clear</Button>
-            <xctk:WatermarkTextBox x:Name="SettingsSearchBox" Watermark="Search all settings..."
+            <lexui:WatermarkTextBox x:Name="SettingsSearchBox" Watermark="Search all settings..."
                                    VerticalContentAlignment="Center" Padding="3" TextChanged="SettingsSearch_TextChanged"
                                    AutomationProperties.Name="Search all settings"
                                    ToolTip="Filter every tab by setting name, tab name, or description. Ctrl+F to search; Esc to clear."/>
@@ -200,7 +200,7 @@
 
                 
                                             <StackPanel Orientation="Horizontal" Margin="0,5">
-                            <xctk:IntegerUpDown x:Name="SequenceEditor_MaxVarStringLength" Margin="5,0"
+                            <lexui:IntegerUpDown x:Name="SequenceEditor_MaxVarStringLength" Margin="5,0"
 							    Text="{Binding Path=(settings:Settings.SequenceEditor_MaxVarStringLength)}"/>
                             <TextBlock>Maximum variable string length</TextBlock>
                         </StackPanel>

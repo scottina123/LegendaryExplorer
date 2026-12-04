@@ -3,7 +3,7 @@
 	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 	xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
 	xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-	xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+	xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
     xmlns:local="clr-namespace:LegendaryExplorer.Tools.PlotEditor"
     xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
     xmlns:controls="clr-namespace:LegendaryExplorer.SharedUI.Controls"
@@ -243,13 +243,13 @@
                 </Grid.RowDefinitions>
 
                 <Label Content="Instance Version:" Grid.Column="0" Grid.Row="0" />
-                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="0" Margin="0,5"
+                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0" Margin="0,5"
                     Text="{Binding Path=SelectedCodexSection.Value.InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"
                     IsEnabled="{Binding IsSelectedCodexSectionEditable}" />
 
                 <Label Content="Title:" Grid.Column="0" Grid.Row="1" />
                 <StackPanel Grid.Column="1" Grid.Row="1" Orientation="Horizontal">
-                    <xctk:IntegerUpDown x:Name="CodexSectionTitleTlk" Margin="0,5"
+                    <lexui:IntegerUpDown x:Name="CodexSectionTitleTlk" Margin="0,5"
                         Value="{Binding Path=SelectedCodexSection.Value.Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100" ValueChanged="txt_ValueChanged"
                         IsEnabled="{Binding IsSelectedCodexSectionEditable}"/>
                     <Button Margin="5" Padding="5,0" Content="..." Click="FindTlkString_Click" Tag="{Binding ElementName=CodexSectionTitleTlk}" ToolTip="Find a StringRef by text in the loaded TLKs" IsEnabled="{Binding IsSelectedCodexSectionEditable}"/>
@@ -259,7 +259,7 @@
 
                 <Label Content="Description:" Grid.Column="0" Grid.Row="2" />
                 <StackPanel Grid.Column="1" Grid.Row="2" Orientation="Horizontal">
-                    <xctk:IntegerUpDown x:Name="CodexSectionDescriptionTlk" Margin="0,5"
+                    <lexui:IntegerUpDown x:Name="CodexSectionDescriptionTlk" Margin="0,5"
                         Value="{Binding Path=SelectedCodexSection.Value.Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100" ValueChanged="txt_ValueChanged"
                         IsEnabled="{Binding IsSelectedCodexSectionEditable}"/>
                     <Button Margin="5" Padding="5,0" Content="..." Click="FindTlkString_Click" Tag="{Binding ElementName=CodexSectionDescriptionTlk}" ToolTip="Find a StringRef by text in the loaded TLKs" IsEnabled="{Binding IsSelectedCodexSectionEditable}"/>
@@ -269,12 +269,12 @@
                          HorizontalContentAlignment="Left" VerticalScrollBarVisibility="Auto"/>
 
                 <Label Content="Texture Index:" Grid.Column="0" Grid.Row="3" />
-                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="3" Margin="0,5"
+                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="3" Margin="0,5"
                     Text="{Binding Path=SelectedCodexSection.Value.TextureIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"
                     IsEnabled="{Binding IsSelectedCodexSectionEditable}" />
 
                 <Label Content="Priority:" Grid.Column="0" Grid.Row="4" />
-                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="4" Margin="0,5"
+                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="4" Margin="0,5"
                     Text="{Binding Path=SelectedCodexSection.Value.Priority, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"
                     IsEnabled="{Binding IsSelectedCodexSectionEditable}" />
 
@@ -287,7 +287,7 @@
                     IsEnabled="{Binding IsSelectedCodexSectionEditable}"/>
 
                 <Label Content="Sound Object:" Grid.Column="0" Grid.Row="6" />
-                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="6" Margin="0,5"
+                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="6" Margin="0,5"
                     Text="{Binding Path=SelectedCodexSection.Value.CodexSound, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100"
                     IsEnabled="{Binding IsSelectedCodexSectionEditable}" />
 
@@ -317,12 +317,12 @@
                 </Grid.RowDefinitions>
 
                 <Label Content="Instance Version:" Grid.Column="0" Grid.Row="0" />
-                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="0" Margin="0,5"
+                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0" Margin="0,5"
                     Text="{Binding Path=SelectedCodexPage.Value.InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100" />
 
                 <Label Content="Title:" Grid.Column="0" Grid.Row="1" />
                 <StackPanel Grid.Column="1" Grid.Row="1" Orientation="Horizontal">
-                    <xctk:IntegerUpDown x:Name="CodexPageTitleTlk" Margin="0,5"
+                    <lexui:IntegerUpDown x:Name="CodexPageTitleTlk" Margin="0,5"
                         Value="{Binding Path=SelectedCodexPage.Value.Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100" ValueChanged="txt_ValueChanged"/>
                     <Button Margin="5" Padding="5,0" Content="..." Click="FindTlkString_Click" Tag="{Binding ElementName=CodexPageTitleTlk}" ToolTip="Find a StringRef by text in the loaded TLKs"/>
                 </StackPanel>
@@ -331,7 +331,7 @@
 
                 <Label Content="Description:" Grid.Column="0" Grid.Row="2" />
                 <StackPanel Grid.Column="1" Grid.Row="2" Orientation="Horizontal">
-                    <xctk:IntegerUpDown x:Name="CodexPageDescriptionTlk" Margin="0,5"
+                    <lexui:IntegerUpDown x:Name="CodexPageDescriptionTlk" Margin="0,5"
                         Value="{Binding Path=SelectedCodexPage.Value.Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100" ValueChanged="txt_ValueChanged"/>
                     <Button Margin="5" Padding="5,0" Content="..." Click="FindTlkString_Click" Tag="{Binding ElementName=CodexPageDescriptionTlk}" ToolTip="Find a StringRef by text in the loaded TLKs"/>
                 </StackPanel>
@@ -340,15 +340,15 @@
                          HorizontalContentAlignment="Left" VerticalScrollBarVisibility="Auto"/>
 
                 <Label Content="Texture Index:" Grid.Column="0" Grid.Row="3" />
-                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="3" Margin="0,5"
+                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="3" Margin="0,5"
                     Text="{Binding Path=SelectedCodexPage.Value.TextureIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100" />
 
                 <Label Content="Priority:" Grid.Column="0" Grid.Row="4" />
-                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="4" Margin="0,5"
+                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="4" Margin="0,5"
                     Text="{Binding Path=SelectedCodexPage.Value.Priority, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100" />
 
                 <Label Content="Section:" Grid.Column="0" Grid.Row="5" />
-                <xctk:IntegerUpDown Grid.Column="1" Grid.Row="5" Margin="0,5"
+                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="5" Margin="0,5"
                     Text="{Binding Path=SelectedCodexPage.Value.Section, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="100" ValueChanged="CodexPageSection_ValueChanged"/>
                 <ComboBox Grid.Column="2" Grid.Row="5"
                           Margin="10,5"

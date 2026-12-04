@@ -5,7 +5,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:questMap="clr-namespace:Gammtek.Conduit.MassEffect3.SFXGame.QuestMap"
 	xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
-    xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+    xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
     xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
     mc:Ignorable="d" 
 	DataContext="{Binding RelativeSource={RelativeSource Self}}"
@@ -105,7 +105,7 @@
 				<Label Grid.Column="0" Grid.Row="1" Content="Instance Version"
 										Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-				<xctk:IntegerUpDown Grid.Column="1" Grid.Row="1"
+				<lexui:IntegerUpDown Grid.Column="1" Grid.Row="1"
 										Text="{Binding Path=SelectedStateTaskList.Value.InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 										Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -183,7 +183,7 @@
 						<Label Grid.Column="0" Grid.Row="0" Content="Conditional"
 										Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-						<xctk:IntegerUpDown Grid.Column="1" Grid.Row="0"
+						<lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 										Text="{Binding Path=SelectedTaskEval.Conditional, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 										Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -191,7 +191,7 @@
 						<Label Grid.Column="0" Grid.Row="1" Content="Quest"
 										Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-						<xctk:IntegerUpDown Grid.Column="1" Grid.Row="1"
+						<lexui:IntegerUpDown Grid.Column="1" Grid.Row="1"
                                       Text="{Binding Path=SelectedTaskEval.Quest, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 										ValueChanged="TaskEvalQuest_ValueChanged"
 										Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -209,7 +209,7 @@
 						<Label Grid.Column="0" Grid.Row="2" Content="State"
 										Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-						<xctk:IntegerUpDown Grid.Column="1" Grid.Row="2"
+						<lexui:IntegerUpDown Grid.Column="1" Grid.Row="2"
 										Text="{Binding Path=SelectedTaskEval.State, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 										Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -217,7 +217,7 @@
 						<Label Grid.Column="0" Grid.Row="3" Content="Task"
 										Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-						<xctk:IntegerUpDown Grid.Column="1" Grid.Row="3"
+						<lexui:IntegerUpDown Grid.Column="1" Grid.Row="3"
 										Text="{Binding Path=SelectedTaskEval.Task, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 										Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
@@ -225,7 +225,7 @@
 						<Label Grid.Column="0" Grid.Row="4" Content="Instance Version"
 										Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-						<xctk:IntegerUpDown Grid.Column="1" Grid.Row="4"
+						<lexui:IntegerUpDown Grid.Column="1" Grid.Row="4"
 										Text="{Binding Path=SelectedTaskEval.InstanceVersion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
 										Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 					</Grid>

@@ -14,7 +14,7 @@ using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Shaders;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
-using Xceed.Wpf.Toolkit;
+using LegendaryExplorer.SharedUI.Controls;
 
 namespace LegendaryExplorer.UserControls.ExportLoaderControls.MaterialEditor
 {

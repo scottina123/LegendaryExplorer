@@ -46,7 +46,7 @@ using InterpTrackMoveTransform = LegendaryExplorer.Tools.InterpEditor.InterpTrac
 using StageBoneOriginResolver = LegendaryExplorer.Tools.InterpEditor.StageBoneOriginResolver;
 using StageCameraDefinition = LegendaryExplorer.Tools.InterpEditor.StageCameraDefinition;
 using StageConversationContext = LegendaryExplorer.Tools.InterpEditor.StageConversationContext;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using InterpCurveFloat = LegendaryExplorerCore.Unreal.BinaryConverters.InterpCurve<float>;
 using Key = System.Windows.Input.Key;
 

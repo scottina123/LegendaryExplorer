@@ -35,7 +35,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Shapes;
 using System.Windows.Threading;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using Path = System.IO.Path;
 
 namespace LegendaryExplorer.Tools.GalaxyMapEditor;

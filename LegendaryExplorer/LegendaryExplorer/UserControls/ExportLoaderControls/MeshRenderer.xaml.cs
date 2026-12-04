@@ -39,7 +39,7 @@ using System.Windows.Threading;
 //using static System.Windows.Forms.VisualStyles.VisualStyleElement;
 using Color = LegendaryExplorerCore.SharpDX.Color;
 using SkeletalMesh = LegendaryExplorerCore.Unreal.BinaryConverters.SkeletalMesh;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.UserControls.ExportLoaderControls
 {
@@ -1478,7 +1478,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             // show if we have not shown before
             if (savewarning == MessageBoxResult.None)
             {
-                savewarning = Xceed.Wpf.Toolkit.MessageBox.Show(null,
+                savewarning = LegendaryExplorer.SharedUI.ThemedMessageBox.Show(null,
                                                                 "Exporting a model via UModel requires this package to be saved. Confirm it's OK to save this package before UModel processes exporting from this file.",
                                                                 "Package save warning",
                                                                 MessageBoxButton.OKCancel,
@@ -2144,7 +2144,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 if (LiveVectorParameterList.ItemContainerGenerator.ContainerFromItem(parameter) is FrameworkElement container)
                 {
                     container.BringIntoView();
-                    FindVisualDescendant<Xceed.Wpf.Toolkit.ColorCanvas>(container)?.Focus();
+                    FindVisualDescendant<LegendaryExplorer.SharedUI.Controls.ColorCanvas>(container)?.Focus();
                 }
             }));
         }

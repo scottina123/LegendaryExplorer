@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
         xmlns:scene3D="clr-namespace:LegendaryExplorer.Tools.LevelEditor.Scene3D"
         mc:Ignorable="d"
@@ -93,7 +93,7 @@
                         </StackPanel>
                     </StackPanel>
                     <TextBlock Text="Step:" Margin="0,0,4,0" VerticalAlignment="Center"/>
-                    <xctk:SingleUpDown Width="70" Value="{Binding CameraPositionStep}" Minimum="0.01"
+                    <lexui:SingleUpDown Width="70" Value="{Binding CameraPositionStep}" Minimum="0.01"
                                        ButtonSpinnerLocation="Left" FormatString="F2"
                                        VerticalContentAlignment="Center" ToolTip="Camera position adjustment step"/>
                 </StackPanel>
@@ -154,17 +154,17 @@
                         </StackPanel>
                     </StackPanel>
                     <TextBlock Text="Step:" Margin="0,0,4,0" VerticalAlignment="Center"/>
-                    <xctk:SingleUpDown Width="70" Value="{Binding CameraRotationStep}" Minimum="0.1"
+                    <lexui:SingleUpDown Width="70" Value="{Binding CameraRotationStep}" Minimum="0.1"
                                        ButtonSpinnerLocation="Left" FormatString="F2"
                                        VerticalContentAlignment="Center" ToolTip="Camera rotation adjustment step in degrees"/>
                 </StackPanel>
                 <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
-                <xctk:DropDownButton Content="View options" MaxDropDownHeight="220" CloseOnFocusLoss="False"
+                <lexui:DropDownButton Content="View options" MaxDropDownHeight="220" CloseOnFocusLoss="False"
                                      BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}">
-                    <xctk:DropDownButton.DropDownContent>
+                    <lexui:DropDownButton.DropDownContent>
                         <scene3D:SceneControlOptionsControl/>
-                    </xctk:DropDownButton.DropDownContent>
-                </xctk:DropDownButton>
+                    </lexui:DropDownButton.DropDownContent>
+                </lexui:DropDownButton>
                 <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                 <TextBlock Text="{Binding CurrentExportName}" VerticalAlignment="Center" Margin="4,0"/>
             </ToolBar>
@@ -786,15 +786,15 @@
                                              VerticalContentAlignment="Center"/>
                                 </DockPanel>
                                 <TextBlock Grid.Row="1" Text="OutVal" VerticalAlignment="Center" Margin="0,0,6,4"/>
-                                <xctk:SingleUpDown Grid.Row="1" Grid.Column="1" Margin="0,0,0,4"
+                                <lexui:SingleUpDown Grid.Row="1" Grid.Column="1" Margin="0,0,0,4"
                                                    Value="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=100, ValidatesOnExceptions=True}"
                                                    Increment="{Binding Value, ElementName=FovIncrementUpDown}" ToolTip="FOVAngle in degrees"/>
                                 <TextBlock Grid.Row="2" Text="ArriveTangent" VerticalAlignment="Center" Margin="0,0,6,4"/>
-                                <xctk:SingleUpDown Grid.Row="2" Grid.Column="1" Margin="0,0,0,4"
+                                <lexui:SingleUpDown Grid.Row="2" Grid.Column="1" Margin="0,0,0,4"
                                                    Value="{Binding ArriveTangent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=100, ValidatesOnExceptions=True}"
                                                    Increment="{Binding Value, ElementName=FovIncrementUpDown}"/>
                                 <TextBlock Grid.Row="3" Text="LeaveTangent" VerticalAlignment="Center" Margin="0,0,6,4"/>
-                                <xctk:SingleUpDown Grid.Row="3" Grid.Column="1" Margin="0,0,0,4"
+                                <lexui:SingleUpDown Grid.Row="3" Grid.Column="1" Margin="0,0,0,4"
                                                    Value="{Binding LeaveTangent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=100, ValidatesOnExceptions=True}"
                                                    Increment="{Binding Value, ElementName=FovIncrementUpDown}"/>
                                 <TextBlock Grid.Row="4" Text="InterpMode" VerticalAlignment="Center" Margin="0,0,6,0"/>
@@ -808,7 +808,7 @@
                                           ToolTip="View through the exact linked Move transform and FOV while editing. Move paths, Move keys, FOV keys, and the gizmo are hidden."/>
                                 <DockPanel Margin="0,0,0,4">
                                     <TextBlock Text="Scrub increment" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                    <xctk:SingleUpDown x:Name="FovIncrementUpDown" Value="0.1" Increment="0.1" Minimum="0.0001"
+                                    <lexui:SingleUpDown x:Name="FovIncrementUpDown" Value="0.1" Increment="0.1" Minimum="0.0001"
                                                        ToolTip="Amount applied for each step while dragging the FOV value scrubber"/>
                                 </DockPanel>
                                 <UniformGrid Rows="1" Columns="4" Margin="0,0,0,4">
@@ -919,16 +919,16 @@
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
                                 <TextBlock Text="Increment" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown x:Name="LocationIncrementUpDown" Grid.Column="1" Value="1" Increment="0.1" Minimum="0.0001"
+                                <lexui:SingleUpDown x:Name="LocationIncrementUpDown" Grid.Column="1" Value="1" Increment="0.1" Minimum="0.0001"
                                                    ToolTip="Amount added or subtracted by the location arrow buttons"/>
                                 <TextBlock Grid.Row="1" Text="X" Foreground="#FFFF0000" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding DisplayX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
+                                <lexui:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding DisplayX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
                                                    Increment="{Binding Value, ElementName=LocationIncrementUpDown}"/>
                                 <TextBlock Grid.Row="2" Text="Y" Foreground="#FF00FF00" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown Grid.Row="2" Grid.Column="1" Value="{Binding DisplayY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
+                                <lexui:SingleUpDown Grid.Row="2" Grid.Column="1" Value="{Binding DisplayY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
                                                    Increment="{Binding Value, ElementName=LocationIncrementUpDown}"/>
                                 <TextBlock Grid.Row="3" Text="Z" Foreground="#FF0000FF" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown Grid.Row="3" Grid.Column="1" Value="{Binding DisplayZ, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
+                                <lexui:SingleUpDown Grid.Row="3" Grid.Column="1" Value="{Binding DisplayZ, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
                                                    Increment="{Binding Value, ElementName=LocationIncrementUpDown}"/>
                                 <StackPanel Grid.Row="4" Grid.ColumnSpan="2" Margin="0,8,0,0">
                                     <UniformGrid Rows="1" Columns="5" Margin="0,0,0,4">
@@ -979,16 +979,16 @@
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
                                 <TextBlock Text="Increment" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown x:Name="RotationIncrementUpDown" Grid.Column="1" Value="1" Increment="0.1" Minimum="0.0001"
+                                <lexui:SingleUpDown x:Name="RotationIncrementUpDown" Grid.Column="1" Value="1" Increment="0.1" Minimum="0.0001"
                                                    ToolTip="Amount added or subtracted by the rotation arrow buttons"/>
                                 <TextBlock Grid.Row="1" Text="X (Roll)" Foreground="#FFFF0000" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding DisplayRoll, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
+                                <lexui:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding DisplayRoll, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
                                                    Increment="{Binding Value, ElementName=RotationIncrementUpDown}"/>
                                 <TextBlock Grid.Row="2" Text="Y (Pitch)" Foreground="#FF00FF00" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown Grid.Row="2" Grid.Column="1" Value="{Binding DisplayPitch, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
+                                <lexui:SingleUpDown Grid.Row="2" Grid.Column="1" Value="{Binding DisplayPitch, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
                                                    Increment="{Binding Value, ElementName=RotationIncrementUpDown}"/>
                                 <TextBlock Grid.Row="3" Text="Z (Yaw)" Foreground="#FF0000FF" VerticalAlignment="Center"/>
-                                <xctk:SingleUpDown Grid.Row="3" Grid.Column="1" Value="{Binding DisplayYaw, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
+                                <lexui:SingleUpDown Grid.Row="3" Grid.Column="1" Value="{Binding DisplayYaw, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=150, ValidatesOnExceptions=True}"
                                                    Increment="{Binding Value, ElementName=RotationIncrementUpDown}"/>
                                 <StackPanel Grid.Row="4" Grid.ColumnSpan="2" Margin="0,8,0,0">
                                     <UniformGrid Rows="1" Columns="4" Margin="0,0,0,4">

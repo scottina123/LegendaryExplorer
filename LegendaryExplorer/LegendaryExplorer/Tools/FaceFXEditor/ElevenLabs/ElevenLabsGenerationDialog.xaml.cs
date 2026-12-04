@@ -19,7 +19,7 @@ using LegendaryExplorer.Tools.FaceFXEditor.ElevenLabs.Rvc;
 using Microsoft.WindowsAPICodePack.Dialogs;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 
 namespace LegendaryExplorer.Tools.FaceFXEditor.ElevenLabs

@@ -24,7 +24,7 @@ using LegendaryExplorerCore.UnrealScript.Documentation;
 using LegendaryExplorer.SharedUI.Controls;
 using System.Windows.Controls.Primitives;
 using static LegendaryExplorerCore.Unreal.UnrealFlags;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.UserControls.ExportLoaderControls
 {

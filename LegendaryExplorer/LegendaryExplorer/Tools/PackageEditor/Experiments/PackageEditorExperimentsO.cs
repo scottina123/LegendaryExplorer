@@ -23,7 +23,7 @@ using System.Windows;
 using static LegendaryExplorer.Misc.ExperimentsTools.PackageAutomations;
 using static LegendaryExplorer.Misc.ExperimentsTools.SequenceAutomations;
 using static LegendaryExplorer.Misc.ExperimentsTools.SharedMethods;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using BioMorphHair = LegendaryExplorerCore.Unreal.Classes.BioMorphHair;
 
 namespace LegendaryExplorer.Tools.PackageEditor.Experiments

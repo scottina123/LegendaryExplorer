@@ -45,7 +45,7 @@ using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
 using LegendaryExplorerCore.UnrealScript;
 using static LegendaryExplorer.UserControls.ExportLoaderControls.EntryMetadataExportLoader;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using StageBoneOriginResolver = LegendaryExplorer.Tools.InterpEditor.StageBoneOriginResolver;
 using StageConversationContext = LegendaryExplorer.Tools.InterpEditor.StageConversationContext;
 

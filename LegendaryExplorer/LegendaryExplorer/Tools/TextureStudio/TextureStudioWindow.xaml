@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:dd="urn:gong-wpf-dragdrop"
         xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
         xmlns:controls="clr-namespace:LegendaryExplorer.SharedUI.Controls"
@@ -37,8 +37,8 @@
                       Command="{Binding Source={StaticResource bindingProxy}, Path=Data.OpenInstanceInPackageEditorCommand}" sharedUi:Bindings.VisibilityToEnabled="True"/>
         </ContextMenu>
     </Window.Resources>
-    <xctk:BusyIndicator IsBusy="{Binding IsBusy}">
-        <xctk:BusyIndicator.BusyContentTemplate>
+    <lexui:BusyIndicator IsBusy="{Binding IsBusy}">
+        <lexui:BusyIndicator.BusyContentTemplate>
             <DataTemplate>
                 <StackPanel DataContext="{Binding RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type Window}}}" Width="300">
                     <TextBlock Text="{Binding BusyHeader}" FontWeight="Bold" TextAlignment="Center"/>
@@ -47,12 +47,12 @@
                     <Button Content="Cancel" HorizontalAlignment="center" Margin="0,5,0,0" Padding="3"  Command="{Binding BusyCancelCommand}" />
                 </StackPanel>
             </DataTemplate>
-        </xctk:BusyIndicator.BusyContentTemplate>
-        <xctk:BusyIndicator.ProgressBarStyle>
+        </lexui:BusyIndicator.BusyContentTemplate>
+        <lexui:BusyIndicator.ProgressBarStyle>
             <Style TargetType="ProgressBar" >
                 <Setter Property="Visibility" Value="Collapsed"/>
             </Style>
-        </xctk:BusyIndicator.ProgressBarStyle>
+        </lexui:BusyIndicator.ProgressBarStyle>
         <DockPanel>
             <Menu DockPanel.Dock="Top">
                 <MenuItem Header="File" Padding="4">
@@ -201,7 +201,7 @@
                                 <Button Content="Change all instances to new texture" ToolTip="Changes all instances of the texture to point to a new instance stored in the specified TFC."  Padding="5" Command="{Binding ChangeAllInstancesTextureCommand}"/>
                             </StatusBarItem>
                             <StatusBarItem HorizontalAlignment="Stretch">
-                                <xctk:WatermarkTextBox Watermark="TFC: Textures_[Value]  " ToolTip="The TFC name to store textures into. The value provided is the suffix after 'Textures_', and must begin with DLC_MOD_.&#10;Example value: DLC_MOD_Spectre"  MinWidth="168"  HorizontalAlignment="Stretch" Text="{Binding TFCSuffix, UpdateSourceTrigger=PropertyChanged}"  Padding="5,5,0,5"/>
+                                <lexui:WatermarkTextBox Watermark="TFC: Textures_[Value]  " ToolTip="The TFC name to store textures into. The value provided is the suffix after 'Textures_', and must begin with DLC_MOD_.&#10;Example value: DLC_MOD_Spectre"  MinWidth="168"  HorizontalAlignment="Stretch" Text="{Binding TFCSuffix, UpdateSourceTrigger=PropertyChanged}"  Padding="5,5,0,5"/>
                             </StatusBarItem>
                         </StatusBar>
                     <ListBox ItemsSource="{Binding SelectedItem.Instances}" SelectedItem="{Binding SelectedInstance}">
@@ -248,5 +248,5 @@
             </Grid>
 
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 </misc:NotifyPropertyChangedWindowBase>

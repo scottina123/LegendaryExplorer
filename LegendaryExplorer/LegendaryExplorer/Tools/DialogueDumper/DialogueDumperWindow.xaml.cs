@@ -23,7 +23,7 @@ using LegendaryExplorerCore.Misc;
 using LegendaryExplorer.SharedUI.Bases;
 using LegendaryExplorerCore;
 using static LegendaryExplorer.Tools.TlkManagerNS.TLKManagerWPF;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Tools.DialogueDumper
 {

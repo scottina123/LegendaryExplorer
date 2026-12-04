@@ -5,7 +5,7 @@
                            xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
                            xmlns:local="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
                            xmlns:matEd="clr-namespace:LegendaryExplorer.Tools.LiveLevelEditor.MatEd"
-                           xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+                           xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
                            xmlns:materialEditor="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.MaterialEditor"
                            xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
                            xmlns:system="clr-namespace:System;assembly=System.Runtime"
@@ -57,7 +57,7 @@
         <DataTemplate DataType="{x:Type materialEditor:ScalarParameter}">
             <StackPanel Orientation="Horizontal" Margin="0,2">
                 <TextBlock Text="{Binding ParameterName}" FontWeight="Bold"  MinWidth="218" VerticalAlignment="Center"/>
-                <xctk:SingleUpDown Value="{Binding ParameterValue}" ValueChanged="Scalar_Changed" Width="100"/>
+                <lexui:SingleUpDown Value="{Binding ParameterValue}" ValueChanged="Scalar_Changed" Width="100"/>
                 <TextBlock Text="Default expression value" Margin="5,0" 
                        FontStyle="Italic"
                        VerticalAlignment="Center"
@@ -68,14 +68,14 @@
             <StackPanel Orientation="Horizontal" Margin="0,2">
                 <TextBlock Text="{Binding ParameterName}" MinWidth="200" FontWeight="Bold" VerticalAlignment="Center"/>
                 <TextBlock Text="R:" Margin="5,0,2,0" VerticalAlignment="Center" FontWeight="Bold"/>
-                <xctk:SingleUpDown Value="{Binding ParameterValue.W, Mode=TwoWay}" ValueChanged="VectorR_Changed" Width="100"/>
+                <lexui:SingleUpDown Value="{Binding ParameterValue.W, Mode=TwoWay}" ValueChanged="VectorR_Changed" Width="100"/>
                 <TextBlock Text="G:" Margin="5,0,2,0" VerticalAlignment="Center" FontWeight="Bold"/>
-                <xctk:SingleUpDown Value="{Binding ParameterValue.X, Mode=TwoWay}" ValueChanged="VectorG_Changed" Width="100"/>
+                <lexui:SingleUpDown Value="{Binding ParameterValue.X, Mode=TwoWay}" ValueChanged="VectorG_Changed" Width="100"/>
                 <TextBlock Text="B:" Margin="5,0,2,0" VerticalAlignment="Center" FontWeight="Bold"/>
-                <xctk:SingleUpDown Value="{Binding ParameterValue.Y, Mode=TwoWay}" ValueChanged="VectorB_Changed" Width="100"/>
+                <lexui:SingleUpDown Value="{Binding ParameterValue.Y, Mode=TwoWay}" ValueChanged="VectorB_Changed" Width="100"/>
                 <TextBlock Text="A:" Margin="5,0,2,0" VerticalAlignment="Center" FontWeight="Bold"/>
-                <xctk:SingleUpDown Value="{Binding ParameterValue.Z, Mode=TwoWay}" ValueChanged="VectorA_Changed" Width="100"/>
-                <xctk:ColorPicker SelectedColorChanged="VectorColorChanged"/>
+                <lexui:SingleUpDown Value="{Binding ParameterValue.Z, Mode=TwoWay}" ValueChanged="VectorA_Changed" Width="100"/>
+                <lexui:ColorPicker SelectedColorChanged="VectorColorChanged"/>
 
                 <TextBlock Text="Default expression value" Margin="5,0" 
                        FontStyle="Italic"

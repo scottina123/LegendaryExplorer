@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
              xmlns:scene3D="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D"
              xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
@@ -75,7 +75,7 @@
                             </Grid.ColumnDefinitions>
                             <Slider Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                     VerticalAlignment="Center" IsMoveToPointEnabled="True"/>
-                            <xctk:SingleUpDown Grid.Column="1" Margin="5,0,0,0" Value="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            <lexui:SingleUpDown Grid.Column="1" Margin="5,0,0,0" Value="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                Increment="0.01" AllowInputSpecialValues="None"/>
                         </Grid>
                     </StackPanel>
@@ -108,8 +108,8 @@
             </Setter>
         </Style>
     </Control.Resources>
-    <xctk:BusyIndicator IsBusy="{Binding IsBusy}" BusyContent="{Binding BusyText}">
-        <xctk:BusyIndicator.ProgressBarStyle>
+    <lexui:BusyIndicator IsBusy="{Binding IsBusy}" BusyContent="{Binding BusyText}">
+        <lexui:BusyIndicator.ProgressBarStyle>
             <Style TargetType="ProgressBar">
                 <Setter Property="Maximum" Value="{Binding BusyProgressBarMax}"/>
                 <Setter Property="Value" Value="{Binding BusyProgressBarValue}"/>
@@ -117,7 +117,7 @@
                 <Setter Property="Height" Value="14"/>
                 <Setter Property="Margin" Value="5,0,5,5"/>
             </Style>
-        </xctk:BusyIndicator.ProgressBarStyle>
+        </lexui:BusyIndicator.ProgressBarStyle>
         <DockPanel>
             <StatusBar DockPanel.Dock="Bottom">
                 <StatusBarItem HorizontalContentAlignment="Stretch">
@@ -148,11 +148,11 @@
                                 <CheckBox Name="Rotating_Checkbox" IsChecked="{Binding Rotating}"  Content="Rotating"  VerticalAlignment="Center" Margin="2,0"/>
                                 <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" Margin="2,0"/>
 
-                                <xctk:DropDownButton Content="View options" Margin="0,3">
-                                    <xctk:DropDownButton.DropDownContent>
+                                <lexui:DropDownButton Content="View options" Margin="0,3">
+                                    <lexui:DropDownButton.DropDownContent>
                                         <scene3D:SceneControlOptionsControl/>
-                                    </xctk:DropDownButton.DropDownContent>
-                                </xctk:DropDownButton>
+                                    </lexui:DropDownButton.DropDownContent>
+                                </lexui:DropDownButton>
                                 <Menu x:Name="MeshToolsMenu" Margin="2,3" VerticalAlignment="Center"
                                       Visibility="{Binding ShowMeshTools, Converter={StaticResource BoolToVisibilityConverter}}">
                                     <MenuItem Header="Tools" Padding="5,2" DataContext="{Binding MeshTools}">
@@ -237,7 +237,7 @@
                                     Value="{Binding MorphRandomizationStrength, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                     TickFrequency="0.25" SmallChange="0.05" LargeChange="0.25"
                                     IsMoveToPointEnabled="True" VerticalAlignment="Center"/>
-                            <xctk:SingleUpDown Grid.Column="2" Margin="7,0,0,0"
+                            <lexui:SingleUpDown Grid.Column="2" Margin="7,0,0,0"
                                                Value="{Binding MorphRandomizationStrength, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                Minimum="0" Maximum="2" Increment="0.05" FormatString="P0"/>
                         </Grid>
@@ -250,7 +250,7 @@
                             <Button DockPanel.Dock="Right" Content="Randomize morph" Padding="7,3" Margin="6,0,0,0"
                                     IsEnabled="{Binding HasMorphEditorData}" Click="RandomizeMorphFeatures_Click"
                                     ToolTip="Randomize scalar and color overrides from same-species BioWare faces in this game's Asset Database, and blend geometry when compatible morph targets exist. Strength is measured from the current values; texture references are not changed."/>
-                            <xctk:WatermarkTextBox Padding="6,4"
+                            <lexui:WatermarkTextBox Padding="6,4"
                                                    Watermark="Search features, skeleton, and material overrides"
                                                    Text="{Binding MorphEditorSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                         </DockPanel>
@@ -334,19 +334,19 @@
                                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
                                                                 <TextBlock Text="X" VerticalAlignment="Center"/>
                                                                 <Slider Grid.Column="1" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding X, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsMoveToPointEnabled="True"/>
-                                                                <xctk:SingleUpDown Grid.Column="2" Margin="5,0,0,0" Value="{Binding X, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01"/>
+                                                                <lexui:SingleUpDown Grid.Column="2" Margin="5,0,0,0" Value="{Binding X, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01"/>
                                                             </Grid>
                                                             <Grid Margin="0,2">
                                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
                                                                 <TextBlock Text="Y" VerticalAlignment="Center"/>
                                                                 <Slider Grid.Column="1" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Y, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsMoveToPointEnabled="True"/>
-                                                                <xctk:SingleUpDown Grid.Column="2" Margin="5,0,0,0" Value="{Binding Y, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01"/>
+                                                                <lexui:SingleUpDown Grid.Column="2" Margin="5,0,0,0" Value="{Binding Y, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01"/>
                                                             </Grid>
                                                             <Grid Margin="0,2">
                                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
                                                                 <TextBlock Text="Z" VerticalAlignment="Center"/>
                                                                 <Slider Grid.Column="1" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Z, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsMoveToPointEnabled="True"/>
-                                                                <xctk:SingleUpDown Grid.Column="2" Margin="5,0,0,0" Value="{Binding Z, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01"/>
+                                                                <lexui:SingleUpDown Grid.Column="2" Margin="5,0,0,0" Value="{Binding Z, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01"/>
                                                             </Grid>
                                                         </StackPanel>
                                                     </Expander>
@@ -376,7 +376,7 @@
                                                                     <Grid Margin="0,2,0,0">
                                                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="82"/></Grid.ColumnDefinitions>
                                                                         <Slider Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsMoveToPointEnabled="True"/>
-                                                                        <xctk:SingleUpDown Grid.Column="1" Margin="5,0,0,0" Value="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01"/>
+                                                                        <lexui:SingleUpDown Grid.Column="1" Margin="5,0,0,0" Value="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01"/>
                                                                     </Grid>
                                                                 </StackPanel>
                                                                 <Button Grid.Column="1" Content="×" Margin="5,0,0,0" VerticalAlignment="Top" Click="RemoveMorphScalar_Click"/>
@@ -400,13 +400,13 @@
                                                                 <StackPanel>
                                                                     <ItemsControl ItemsSource="{Binding RegionSwatches}" ItemTemplate="{StaticResource MorphRegionSwatchTemplate}" ItemsPanel="{StaticResource MorphRegionSwatchesPanel}"/>
                                                                     <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" FontWeight="SemiBold" BorderBrush="{Binding RegionBrush}"/>
-                                                                    <xctk:ColorCanvas SelectedColor="{Binding PreviewColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" UsingAlphaChannel="True" Margin="0,3,0,2"
+                                                                    <lexui:ColorCanvas SelectedColor="{Binding PreviewColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" UsingAlphaChannel="True" Margin="0,3,0,2"
                                                                                       Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"/>
                                                                     <UniformGrid Columns="4">
-                                                                        <xctk:SingleUpDown Value="{Binding R, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01" ToolTip="Red"/>
-                                                                        <xctk:SingleUpDown Value="{Binding G, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01" ToolTip="Green"/>
-                                                                        <xctk:SingleUpDown Value="{Binding B, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01" ToolTip="Blue"/>
-                                                                        <xctk:SingleUpDown Value="{Binding A, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01" ToolTip="Alpha"/>
+                                                                        <lexui:SingleUpDown Value="{Binding R, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01" ToolTip="Red"/>
+                                                                        <lexui:SingleUpDown Value="{Binding G, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01" ToolTip="Green"/>
+                                                                        <lexui:SingleUpDown Value="{Binding B, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01" ToolTip="Blue"/>
+                                                                        <lexui:SingleUpDown Value="{Binding A, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Increment="0.01" ToolTip="Alpha"/>
                                                                     </UniformGrid>
                                                                 </StackPanel>
                                                                 <Button Grid.Column="1" Content="×" Margin="5,0,0,0" VerticalAlignment="Top" Click="RemoveMorphColor_Click"/>
@@ -430,7 +430,7 @@
                                                                 <StackPanel>
                                                                     <ItemsControl ItemsSource="{Binding RegionSwatches}" ItemTemplate="{StaticResource MorphRegionSwatchTemplate}" ItemsPanel="{StaticResource MorphRegionSwatchesPanel}"/>
                                                                     <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" FontWeight="SemiBold" BorderBrush="{Binding RegionBrush}"/>
-                                                                    <xctk:IntegerUpDown Value="{Binding EntryIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,0"/>
+                                                                    <lexui:IntegerUpDown Value="{Binding EntryIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,0"/>
                                                                     <TextBlock Text="{Binding ResolvedPath}" TextWrapping="Wrap" Opacity="0.7" FontSize="11"/>
                                                                 </StackPanel>
                                                                 <Button Grid.Column="1" Content="×" Margin="5,0,0,0" VerticalAlignment="Top" Click="RemoveMorphTexture_Click"/>
@@ -460,7 +460,7 @@
                                                   SelectedItem="{Binding SelectedMorphFaceFxRig, Mode=TwoWay}"
                                                   IsEnabled="{Binding CanLoadMorphFaceFx}"
                                                   ToolTip="Choose the rig matching the morph's species and gender."/>
-                                        <xctk:WatermarkTextBox Margin="0,6,0,3" Padding="5,3"
+                                        <lexui:WatermarkTextBox Margin="0,6,0,3" Padding="5,3"
                                                                Watermark="Search TLK ID, TLK text, or line name"
                                                                Text="{Binding MorphFaceFxSearchText, UpdateSourceTrigger=PropertyChanged}"/>
                                         <TextBlock Text="{Binding MorphFaceFxLineCount}" Margin="0,0,0,3" Opacity="0.75"/>
@@ -564,7 +564,7 @@
                                         <Button Content="Add scalar parameter..." Margin="4,4,4,1" Padding="5,3"
                                                 HorizontalAlignment="Stretch" Click="AddLiveMaterialScalar_Click"
                                                 ToolTip="Choose from every scalar parameter supported by this material and its parent material."/>
-                                        <xctk:WatermarkTextBox Watermark="Filter scalar parameters..." Margin="4,3,4,1"
+                                        <lexui:WatermarkTextBox Watermark="Filter scalar parameters..." Margin="4,3,4,1"
                                                                Text="{Binding SelectedLiveMaterial.ScalarFilterText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         <ListBox x:Name="LiveScalarParameterList"
                                                  ItemsSource="{Binding SelectedLiveMaterial.FilteredScalarParameters}"
@@ -601,7 +601,7 @@
                                                         </Grid.ColumnDefinitions>
                                                         <Thumb Style="{StaticResource MaterialParameterScrubberStyle}"
                                                                DragDelta="MaterialParameterScrubber_DragDelta"/>
-                                                        <xctk:SingleUpDown Grid.Column="1" Value="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                        <lexui:SingleUpDown Grid.Column="1" Value="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                                            Increment="0.01" AllowInputSpecialValues="None"/>
                                                     </Grid>
                                                 </StackPanel>
@@ -616,7 +616,7 @@
                                         <Button Content="Add vector parameter..." Margin="4,4,4,1" Padding="5,3"
                                                 HorizontalAlignment="Stretch" Click="AddLiveMaterialVector_Click"
                                                 ToolTip="Choose from every vector parameter supported by this material and its parent material."/>
-                                        <xctk:WatermarkTextBox Watermark="Filter vector parameters..." Margin="4,3,4,1"
+                                        <lexui:WatermarkTextBox Watermark="Filter vector parameters..." Margin="4,3,4,1"
                                                                Text="{Binding SelectedLiveMaterial.VectorFilterText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         <ListBox x:Name="LiveVectorParameterList"
                                                  ItemsSource="{Binding SelectedLiveMaterial.FilteredVectorParameters}"
@@ -647,7 +647,7 @@
                                                                     ToolTip="Remove this vector parameter. It remains available from the Add list."
                                                                     Click="RemoveLiveMaterialVector_Click"/>
                                                         </Grid>
-                                                        <xctk:ColorCanvas Margin="0,3,0,0"
+                                                        <lexui:ColorCanvas Margin="0,3,0,0"
                                                                           HorizontalAlignment="Stretch"
                                                                           Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
                                                                           Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
@@ -675,7 +675,7 @@
                                 <ColumnDefinition Width="60"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="FOV:" Margin="0,0,3,0" VerticalAlignment="Center"/>
-                            <xctk:DoubleUpDown Grid.Column="1" Value="{Binding CameraFOV}"
+                            <lexui:DoubleUpDown Grid.Column="1" Value="{Binding CameraFOV}"
                                                Increment="1"
                                                Minimum="1"
                                                Maximum="170"/>
@@ -686,7 +686,7 @@
                                 <ColumnDefinition Width="60"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="ZNear:" Margin="0,0,3,0" VerticalAlignment="Center"/>
-                            <xctk:DoubleUpDown Grid.Column="1" Value="{Binding CameraZNear}"
+                            <lexui:DoubleUpDown Grid.Column="1" Value="{Binding CameraZNear}"
                                                Increment="0.01"
                                                Maximum="1"
                                                Minimum="0.00000001"/>
@@ -697,7 +697,7 @@
                                 <ColumnDefinition Width="60"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="ZFar:" Margin="0,0,3,0" VerticalAlignment="Center"/>
-                            <xctk:DoubleUpDown Grid.Column="1" Value="{Binding CameraZFar}"/>
+                            <lexui:DoubleUpDown Grid.Column="1" Value="{Binding CameraZFar}"/>
                         </Grid>
                         <StackPanel Orientation="Horizontal">
                             <RadioButton Content="Degrees" GroupName="UnitType" IsChecked="{Binding UseDegrees}"/>
@@ -741,5 +741,5 @@
                 </Grid>
             </DockPanel>
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 </exportLoaderControls:ExportLoaderControl>

@@ -8,7 +8,7 @@
              xmlns:Converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
              xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
              xmlns:scene3D="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D"
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              mc:Ignorable="d" 
              DataContext="{Binding RelativeSource={RelativeSource Self}}"
              d:DesignHeight="450" d:DesignWidth="800">
@@ -75,26 +75,26 @@
 
 
                 <!--<ComboBox Grid.Row="1" Grid.Column="3" Width="200" VerticalContentAlignment="Center" Margin="3" ItemsSource="{Binding AvailableTFCNames}"  ToolTip="Changing the texture cache requires changing the texture" Name="TextureCacheComboBox" Visibility="{Binding CurrentLoadedExport, Converter={StaticResource EntryGameMatchVisibilityConverter}, ConverterParameter=ME1_Not}" IsEnabled="{Binding ViewerModeOnly, Converter={StaticResource InverseBooleanConverter}}"/>-->
-                <xctk:DropDownButton Content="View options" Grid.Row="0" Grid.Column="1" Margin="0,3">
-                    <xctk:DropDownButton.DropDownContent>
+                <lexui:DropDownButton Content="View options" Grid.Row="0" Grid.Column="1" Margin="0,3">
+                    <lexui:DropDownButton.DropDownContent>
                         <scene3D:SceneControlOptionsControl/>
-                    </xctk:DropDownButton.DropDownContent>
-                </xctk:DropDownButton>
+                    </lexui:DropDownButton.DropDownContent>
+                </lexui:DropDownButton>
                 <!--<CheckBox Grid.Row="2" Grid.Column="1" Content="Alpha as black" IsChecked="{Binding SetAlphaToBlack}" VerticalContentAlignment="Center" Margin="3"/>-->
             </Grid>
             <StackPanel DockPanel.Dock="Bottom" HorizontalAlignment="Center" Orientation="Horizontal" Margin="10">
                 <StackPanel Orientation="Horizontal">
                 </StackPanel>
             </StackPanel>
-            <xctk:DropDownButton DockPanel.Dock="Bottom"
+            <lexui:DropDownButton DockPanel.Dock="Bottom"
                                  Content="View options"
                                  HorizontalAlignment="Center"
                                  Margin="0,3"
                                  Visibility="{Binding ViewerModeOnly, Converter={StaticResource BoolToVisibilityConverter}}">
-                <xctk:DropDownButton.DropDownContent>
+                <lexui:DropDownButton.DropDownContent>
                     <scene3D:SceneControlOptionsControl/>
-                </xctk:DropDownButton.DropDownContent>
-            </xctk:DropDownButton>
+                </lexui:DropDownButton.DropDownContent>
+            </lexui:DropDownButton>
             <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                 <TextBlock Name="TextureStatus_TextBlock" Text="{Binding CannotShowTextureText, FallbackValue=Select a mip}" Visibility="{Binding CannotShowTextureTextVisibility}" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 <!--<Button Name="TFCSelect_Button" Margin="10,0,0,0" Content="Select TFC"/>-->

@@ -51,7 +51,7 @@ public sealed class PackageMountWarning : StatusBarItem
         }
         catch (Exception ex)
         {
-            Xceed.Wpf.Toolkit.MessageBox.Show(Window.GetWindow(this),
+            LegendaryExplorer.SharedUI.ThemedMessageBox.Show(Window.GetWindow(this),
                 $"Could not open the highest mounted version:\n{ex.Message}", "Open highest mounted version");
         }
         finally

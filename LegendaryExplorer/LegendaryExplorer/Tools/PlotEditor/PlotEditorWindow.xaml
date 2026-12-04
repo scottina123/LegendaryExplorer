@@ -5,7 +5,7 @@
 	xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
 	xmlns:plotEditor="clr-namespace:LegendaryExplorer.Tools.PlotEditor"
     xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
-    xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+    xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
     xmlns:sharedToolControls="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls"
     xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
     mc:Ignorable="d"
@@ -49,7 +49,7 @@
         <KeyBinding Key="G" Modifiers="Control" Command="{Binding GotoCommand}" />
     </Window.InputBindings>
     <!-- Content -->
-    <xctk:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
+    <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
         <DockPanel>
             <!--<Grid.ColumnDefinitions>
 			<ColumnDefinition Width="*" />
@@ -92,7 +92,7 @@
                     <MenuItem.Header>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
                                     Height="24">
-                            <xctk:WatermarkTextBox Watermark="State Event ID" Name="Goto_TextBox" Width="85"
+                            <lexui:WatermarkTextBox Watermark="State Event ID" x:Name="Goto_TextBox" Width="85"
                                                    KeyDown="Goto_TextBox_KeyUp"
                                                    IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}"
                                                    VerticalContentAlignment="Center"
@@ -145,5 +145,5 @@
                     <plotEditor:FindObjectUsagesView x:Name="FindObjectUsagesControl" />
                 </TabItem>
             </TabControl>
-        </DockPanel></xctk:BusyIndicator>
+        </DockPanel></lexui:BusyIndicator>
 </bases:WPFBase>

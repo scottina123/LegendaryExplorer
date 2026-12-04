@@ -40,7 +40,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using DashStyle = System.Drawing.Drawing2D.DashStyle;
 using RectangleF = System.Drawing.RectangleF;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Tools.PathfindingEditor
 {
@@ -2885,7 +2885,7 @@ namespace LegendaryExplorer.Tools.PathfindingEditor
             }
         }
 
-        private void CombatZones_ItemSelectionChanged(object sender, Xceed.Wpf.Toolkit.Primitives.ItemSelectionChangedEventArgs e)
+        private void CombatZones_ItemSelectionChanged(object sender, LegendaryExplorer.SharedUI.Controls.ItemSelectionChangedEventArgs e)
         {
             //Lock to single instance
             if (!IsCombatZonesSingleSelecting)
@@ -2942,7 +2942,7 @@ namespace LegendaryExplorer.Tools.PathfindingEditor
             }
         }
 
-        private void CollectionActors_ItemSelectionChanged(object sender, Xceed.Wpf.Toolkit.Primitives.ItemSelectionChangedEventArgs e)
+        private void CollectionActors_ItemSelectionChanged(object sender, LegendaryExplorer.SharedUI.Controls.ItemSelectionChangedEventArgs e)
         {
             if (IsReadingLevel) return;
             CollectionActor smc = (CollectionActor)e.Item;
@@ -3019,7 +3019,7 @@ namespace LegendaryExplorer.Tools.PathfindingEditor
             graphEditor.Refresh();
         }
 
-        private void CurrentCombatZones_SelectionChanged(object sender, Xceed.Wpf.Toolkit.Primitives.ItemSelectionChangedEventArgs e)
+        private void CurrentCombatZones_SelectionChanged(object sender, LegendaryExplorer.SharedUI.Controls.ItemSelectionChangedEventArgs e)
         {
             if (!CombatZonesLoading && e.Item is Zone itemChanging &&
                 ActiveNodes_ListBox.SelectedItem is ExportEntry nodeExport)

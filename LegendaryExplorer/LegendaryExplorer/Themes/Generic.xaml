@@ -1,0 +1,601 @@
+<!--
+    Default templates for LEX's own input controls (SharedUI/Controls): numeric up/downs, busy indicator, drop-down and split buttons,
+    check lists, colour picker and canvas.
+
+    These replace the Extended WPF Toolkit. Every template is assembled from standard WPF controls (TextBox, ToggleButton, Button, CheckBox,
+    ProgressBar, Popup) that take the app theme's implicit styles, and any colour of its own comes from the SystemColors keys the themes
+    override. So Light, Dark and Modern Dark style these controls with no control-specific resources: a new theme only has to supply the
+    SystemColors brushes and its standard control styles.
+-->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+                    xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
+                    xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI">
+
+    <converters:InverseBooleanConverter x:Key="LexInverseBooleanConverter"/>
+    <local:ColorToSolidBrushConverter x:Key="LexColorToSolidBrushConverter"/>
+    <BooleanToVisibilityConverter x:Key="LexBooleanToVisibilityConverter"/>
+
+    <!-- Light and dark squares behind colour swatches, so transparency shows -->
+    <DrawingBrush x:Key="LexCheckerboardBrush" TileMode="Tile" Viewport="0,0,8,8" ViewportUnits="Absolute">
+        <DrawingBrush.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="White" Geometry="M0,0 H2 V2 H0Z"/>
+                <GeometryDrawing Brush="#FFCCCCCC" Geometry="M0,0 H1 V1 H0Z M1,1 H2 V2 H1Z"/>
+            </DrawingGroup>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
+
+    <Geometry x:Key="LexDownArrowGeometry">M0,0 L8,0 4,4Z</Geometry>
+    <Geometry x:Key="LexUpArrowGeometry">M0,4 L4,0 8,4Z</Geometry>
+
+    <!-- A flat button for the spin arrows, drawn inside the text box's border -->
+    <Style x:Key="LexSpinButtonStyle" TargetType="{x:Type RepeatButton}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type RepeatButton}">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" SnapsToDevicePixels="True">
+                        <ContentPresenter x:Name="Glyph" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Glyph" Property="Opacity" Value="0.35"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- IntegerUpDown, SingleUpDown, DoubleUpDown, ByteUpDown -->
+    <Style TargetType="{x:Type local:NumericUpDownBase}">
+        <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+        <Setter Property="Padding" Value="2,1"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type local:NumericUpDownBase}">
+                    <Grid>
+                        <local:AutoSelectTextBox x:Name="PART_TextBox"
+                                                 Padding="{TemplateBinding TextPadding}"
+                                                 TextAlignment="{TemplateBinding TextAlignment}"
+                                                 VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                 IsReadOnly="{TemplateBinding IsReadOnly}"
+                                                 MinHeight="0"
+                                                 local:Watermark.Content="{TemplateBinding Watermark}"/>
+                        <!-- inside the text box's 1px border -->
+                        <Grid x:Name="Spinner" Width="16" Margin="0,1,1,1" HorizontalAlignment="Right">
+                            <Grid.RowDefinitions>
+                                <RowDefinition/>
+                                <RowDefinition/>
+                            </Grid.RowDefinitions>
+                            <RepeatButton x:Name="PART_IncreaseButton" Grid.Row="0" Style="{StaticResource LexSpinButtonStyle}"
+                                          IsEnabled="{TemplateBinding CanIncrease}">
+                                <Path Data="{StaticResource LexUpArrowGeometry}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}"/>
+                            </RepeatButton>
+                            <RepeatButton x:Name="PART_DecreaseButton" Grid.Row="1" Style="{StaticResource LexSpinButtonStyle}"
+                                          IsEnabled="{TemplateBinding CanDecrease}">
+                                <Path Data="{StaticResource LexDownArrowGeometry}" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RepeatButton}}"/>
+                            </RepeatButton>
+                        </Grid>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="ButtonSpinnerLocation" Value="Left">
+                            <Setter TargetName="Spinner" Property="HorizontalAlignment" Value="Left"/>
+                            <Setter TargetName="Spinner" Property="Margin" Value="1,1,0,1"/>
+                        </Trigger>
+                        <Trigger Property="ShowButtonSpinner" Value="False">
+                            <Setter TargetName="Spinner" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- BusyIndicator: the content, and while busy a dimming overlay and a box with the busy content above a progress bar -->
+    <Style TargetType="{x:Type local:BusyIndicator}">
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+        <Setter Property="OverlayStyle">
+            <Setter.Value>
+                <Style TargetType="{x:Type Rectangle}">
+                    <Setter Property="Fill" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"/>
+                    <Setter Property="Opacity" Value="0.5"/>
+                </Style>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type local:BusyIndicator}">
+                    <Grid>
+                        <!-- the content's own adorner layer keeps its adorners (watermarks, drag marks) under the overlay -->
+                        <AdornerDecorator>
+                            <ContentPresenter x:Name="content"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </AdornerDecorator>
+                        <Rectangle x:Name="overlay" Style="{TemplateBinding OverlayStyle}" Visibility="Collapsed"/>
+                        <Border x:Name="busycontent" Visibility="Collapsed"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" MinWidth="150"
+                                Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                BorderThickness="1" CornerRadius="2"
+                                TextElement.Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}">
+                            <StackPanel>
+                                <ContentPresenter Content="{TemplateBinding BusyContent}" ContentTemplate="{TemplateBinding BusyContentTemplate}" Margin="8"/>
+                                <ProgressBar x:Name="PART_ProgressBar"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsBusy" Value="True">
+                            <Setter TargetName="content" Property="IsEnabled" Value="False"/>
+                        </Trigger>
+                        <Trigger Property="IsContentVisible" Value="True">
+                            <Setter TargetName="overlay" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="busycontent" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- The panel a drop-down's content sits on -->
+    <Style x:Key="LexDropDownBorderStyle" TargetType="{x:Type Border}">
+        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+    </Style>
+
+    <!-- DropDownButton: a themed ToggleButton opening a popup.
+         The toggle stops taking clicks while the popup is open, so a click on it closes the popup (StaysOpen=False) instead of reopening it. -->
+    <Style TargetType="{x:Type local:DropDownButton}">
+        <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="4,2"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="DropDownContentBackground" Value="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type local:DropDownButton}">
+                    <Grid>
+                        <ToggleButton x:Name="PART_DropDownButton"
+                                      IsChecked="{Binding IsOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                      IsHitTestVisible="{Binding IsOpen, ElementName=PART_Popup, Converter={StaticResource LexInverseBooleanConverter}}"
+                                      Foreground="{TemplateBinding Foreground}"
+                                      BorderBrush="{TemplateBinding BorderBrush}"
+                                      BorderThickness="{TemplateBinding BorderThickness}"
+                                      Padding="{TemplateBinding Padding}"
+                                      HorizontalContentAlignment="Stretch"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}">
+                            <DockPanel>
+                                <Path DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Center"
+                                      Data="{StaticResource LexDownArrowGeometry}" Fill="{TemplateBinding Foreground}"/>
+                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"
+                                                  RecognizesAccessKey="True"/>
+                            </DockPanel>
+                        </ToggleButton>
+                        <Popup x:Name="PART_Popup" PlacementTarget="{Binding ElementName=PART_DropDownButton}"
+                               Placement="{TemplateBinding DropDownPosition}" StaysOpen="False" AllowsTransparency="True" Focusable="False"
+                               IsOpen="{Binding IsOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <AdornerDecorator>
+                                <Border Style="{StaticResource LexDropDownBorderStyle}" Background="{TemplateBinding DropDownContentBackground}">
+                                    <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                                        <ContentPresenter Content="{TemplateBinding DropDownContent}"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </AdornerDecorator>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- SplitButton: a themed Button for the action beside a themed ToggleButton for the drop-down -->
+    <Style TargetType="{x:Type local:SplitButton}" BasedOn="{StaticResource {x:Type local:DropDownButton}}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type local:SplitButton}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="PART_ActionButton" Grid.Column="0"
+                                Foreground="{TemplateBinding Foreground}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}">
+                            <ContentPresenter RecognizesAccessKey="True"/>
+                        </Button>
+                        <ToggleButton x:Name="PART_DropDownButton" Grid.Column="1" Margin="-1,0,0,0" Padding="4,0"
+                                      IsChecked="{Binding IsOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                      IsHitTestVisible="{Binding IsOpen, ElementName=PART_Popup, Converter={StaticResource LexInverseBooleanConverter}}"
+                                      BorderBrush="{TemplateBinding BorderBrush}"
+                                      BorderThickness="{TemplateBinding BorderThickness}"
+                                      AutomationProperties.Name="More options">
+                            <Path VerticalAlignment="Center" Data="{StaticResource LexDownArrowGeometry}" Fill="{TemplateBinding Foreground}"/>
+                        </ToggleButton>
+                        <Popup x:Name="PART_Popup" PlacementTarget="{Binding ElementName=PART_ActionButton}"
+                               Placement="{TemplateBinding DropDownPosition}" StaysOpen="False" AllowsTransparency="True" Focusable="False"
+                               IsOpen="{Binding IsOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <AdornerDecorator>
+                                <Border Style="{StaticResource LexDropDownBorderStyle}" Background="{TemplateBinding DropDownContentBackground}">
+                                    <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                                        <ContentPresenter Content="{TemplateBinding DropDownContent}"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </AdornerDecorator>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- One item of a CheckListBox / CheckComboBox: a themed CheckBox -->
+    <Style TargetType="{x:Type local:CheckSelectorItem}">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type local:CheckSelectorItem}">
+                    <Border x:Name="Bd" Background="Transparent" SnapsToDevicePixels="True">
+                        <CheckBox Margin="3,2" VerticalContentAlignment="Center"
+                                  IsChecked="{Binding IsSelected, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                  Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                  ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}"
+                                  ContentStringFormat="{TemplateBinding ContentStringFormat}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="{x:Type local:CheckListBox}">
+        <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"/>
+        <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="1"/>
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type local:CheckListBox}">
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" SnapsToDevicePixels="True">
+                        <ScrollViewer Padding="{TemplateBinding Padding}" Focusable="False"
+                                      VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                      HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}">
+                            <ItemsPresenter/>
+                        </ScrollViewer>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="{x:Type local:CheckComboBox}">
+        <!-- every selection drop-down gets the in-popup filter box -->
+        <Setter Property="sharedUi:ComboBoxSearchBehavior.IsEnabled" Value="True"/>
+        <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="4,2"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type local:CheckComboBox}">
+                    <Grid>
+                        <ToggleButton x:Name="PART_DropDownButton"
+                                      IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                      IsHitTestVisible="{Binding IsOpen, ElementName=PART_Popup, Converter={StaticResource LexInverseBooleanConverter}}"
+                                      Foreground="{TemplateBinding Foreground}"
+                                      BorderBrush="{TemplateBinding BorderBrush}"
+                                      BorderThickness="{TemplateBinding BorderThickness}"
+                                      Padding="{TemplateBinding Padding}"
+                                      HorizontalContentAlignment="Stretch">
+                            <DockPanel>
+                                <Path DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Center"
+                                      Data="{StaticResource LexDownArrowGeometry}" Fill="{TemplateBinding Foreground}"/>
+                                <TextBlock Text="{TemplateBinding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </ToggleButton>
+                        <Popup x:Name="PART_Popup" PlacementTarget="{Binding ElementName=PART_DropDownButton}" Placement="Bottom"
+                               StaysOpen="False" AllowsTransparency="True" Focusable="False"
+                               MinWidth="{Binding ActualWidth, ElementName=PART_DropDownButton}"
+                               IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <Border Style="{StaticResource LexDropDownBorderStyle}"
+                                    Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                                    TextElement.Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}">
+                                <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" VerticalScrollBarVisibility="Auto" Focusable="False">
+                                    <ItemsPresenter Margin="1"/>
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A palette swatch: its Tag is the colour the ColorPicker takes when it is clicked -->
+    <Style x:Key="LexColorSwatchButtonStyle" TargetType="{x:Type Button}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Width" Value="18"/>
+        <Setter Property="Height" Value="18"/>
+        <Setter Property="Margin" Value="1"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Button}">
+                    <Border x:Name="Bd" BorderThickness="1" Background="{StaticResource LexCheckerboardBrush}"
+                            BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" SnapsToDevicePixels="True">
+                        <Border Background="{TemplateBinding Background}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="2"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="2"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <DataTemplate x:Key="LexColorSwatchTemplate" DataType="{x:Type local:ColorItem}">
+        <Button Style="{StaticResource LexColorSwatchButtonStyle}" Tag="{Binding Color}" Background="{Binding Brush}" ToolTip="{Binding Name}"
+                AutomationProperties.Name="{Binding Name}"/>
+    </DataTemplate>
+
+    <ItemsPanelTemplate x:Key="LexWrapPanelTemplate">
+        <WrapPanel/>
+    </ItemsPanelTemplate>
+
+    <!-- ColorCanvas: saturation/value square, hue bar, channel fields and hex box -->
+    <Style TargetType="{x:Type local:ColorCanvas}">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+        <Setter Property="Width" Value="236"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type local:ColorCanvas}">
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}"
+                            TextElement.Foreground="{TemplateBinding Foreground}">
+                        <StackPanel>
+                            <Grid Height="140">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="18"/>
+                                </Grid.ColumnDefinitions>
+                                <Border BorderThickness="1" Margin="0,0,6,0" BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+                                    <Grid x:Name="PART_ColorShadingCanvas" ClipToBounds="True" Cursor="Cross" Background="Transparent">
+                                        <Rectangle>
+                                            <Rectangle.Fill>
+                                                <SolidColorBrush Color="{Binding HueColor, RelativeSource={RelativeSource TemplatedParent}}"/>
+                                            </Rectangle.Fill>
+                                        </Rectangle>
+                                        <Rectangle>
+                                            <Rectangle.Fill>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                    <GradientStop Offset="0" Color="White"/>
+                                                    <GradientStop Offset="1" Color="#00FFFFFF"/>
+                                                </LinearGradientBrush>
+                                            </Rectangle.Fill>
+                                        </Rectangle>
+                                        <Rectangle>
+                                            <Rectangle.Fill>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                    <GradientStop Offset="0" Color="#00000000"/>
+                                                    <GradientStop Offset="1" Color="Black"/>
+                                                </LinearGradientBrush>
+                                            </Rectangle.Fill>
+                                        </Rectangle>
+                                        <Canvas IsHitTestVisible="False">
+                                            <Grid x:Name="PART_ColorShadeSelector" Width="12" Height="12">
+                                                <Ellipse Stroke="Black" StrokeThickness="1"/>
+                                                <Ellipse Stroke="White" StrokeThickness="2" Margin="1"/>
+                                            </Grid>
+                                        </Canvas>
+                                    </Grid>
+                                </Border>
+                                <Border Grid.Column="1" BorderThickness="1" BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+                                    <Grid x:Name="PART_SpectrumBar" Cursor="Hand">
+                                        <Grid.Background>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Offset="0" Color="#FFFF0000"/>
+                                                <GradientStop Offset="0.1667" Color="#FFFFFF00"/>
+                                                <GradientStop Offset="0.3333" Color="#FF00FF00"/>
+                                                <GradientStop Offset="0.5" Color="#FF00FFFF"/>
+                                                <GradientStop Offset="0.6667" Color="#FF0000FF"/>
+                                                <GradientStop Offset="0.8333" Color="#FFFF00FF"/>
+                                                <GradientStop Offset="1" Color="#FFFF0000"/>
+                                            </LinearGradientBrush>
+                                        </Grid.Background>
+                                        <Canvas IsHitTestVisible="False" ClipToBounds="False">
+                                            <Border x:Name="PART_SpectrumMarker" Width="16" Height="5" BorderBrush="Black" BorderThickness="1">
+                                                <Border BorderBrush="White" BorderThickness="1"/>
+                                            </Border>
+                                        </Canvas>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                            <Grid Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition x:Name="AlphaColumn" Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Border Grid.RowSpan="2" Width="30" Margin="0,0,4,0" BorderThickness="1"
+                                        Background="{StaticResource LexCheckerboardBrush}"
+                                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+                                    <Border Background="{Binding SelectedColor, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource LexColorToSolidBrushConverter}}"/>
+                                </Border>
+                                <TextBlock Grid.Column="1" Text="R" HorizontalAlignment="Center"/>
+                                <TextBlock Grid.Column="2" Text="G" HorizontalAlignment="Center"/>
+                                <TextBlock Grid.Column="3" Text="B" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="AlphaLabel" Grid.Column="4" Text="A" HorizontalAlignment="Center"/>
+                                <local:ByteUpDown Grid.Row="1" Grid.Column="1" Margin="0,0,2,0" AutomationProperties.Name="Red"
+                                                  Value="{Binding R, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                <local:ByteUpDown Grid.Row="1" Grid.Column="2" Margin="0,0,2,0" AutomationProperties.Name="Green"
+                                                  Value="{Binding G, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                <local:ByteUpDown Grid.Row="1" Grid.Column="3" Margin="0,0,2,0" AutomationProperties.Name="Blue"
+                                                  Value="{Binding B, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                <local:ByteUpDown x:Name="AlphaField" Grid.Row="1" Grid.Column="4" AutomationProperties.Name="Alpha"
+                                                  Value="{Binding A, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                            </Grid>
+                            <DockPanel Margin="0,6,0,0">
+                                <TextBlock Text="Hex" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBox AutomationProperties.Name="Hexadecimal color"
+                                         Text="{Binding HexadecimalString, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="UsingAlphaChannel" Value="False">
+                            <Setter TargetName="AlphaColumn" Property="Width" Value="0"/>
+                            <Setter TargetName="AlphaLabel" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="AlphaField" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ColorPicker: a themed ToggleButton showing the colour, opening a palette and a ColorCanvas -->
+    <Style TargetType="{x:Type local:ColorPicker}">
+        <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="3"/>
+        <Setter Property="MinWidth" Value="40"/>
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type local:ColorPicker}">
+                    <Grid>
+                        <ToggleButton x:Name="PART_ColorPickerToggleButton"
+                                      IsChecked="{Binding IsOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                      IsHitTestVisible="{Binding IsOpen, ElementName=PART_Popup, Converter={StaticResource LexInverseBooleanConverter}}"
+                                      Foreground="{TemplateBinding Foreground}"
+                                      BorderBrush="{TemplateBinding BorderBrush}"
+                                      BorderThickness="{TemplateBinding BorderThickness}"
+                                      Padding="{TemplateBinding Padding}"
+                                      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                            <DockPanel>
+                                <Path x:Name="DropDownArrow" DockPanel.Dock="Right" Margin="4,0,1,0" VerticalAlignment="Center"
+                                      Data="{StaticResource LexDownArrowGeometry}" Fill="{TemplateBinding Foreground}"/>
+                                <TextBlock x:Name="ColorName" DockPanel.Dock="Right" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
+                                           Text="{TemplateBinding SelectedColorText}"/>
+                                <Border BorderThickness="1" Background="{StaticResource LexCheckerboardBrush}" MinWidth="16"
+                                        BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}">
+                                    <Border Background="{Binding SelectedColor, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource LexColorToSolidBrushConverter}}"/>
+                                </Border>
+                            </DockPanel>
+                        </ToggleButton>
+                        <Popup x:Name="PART_Popup" PlacementTarget="{Binding ElementName=PART_ColorPickerToggleButton}" Placement="Bottom"
+                               StaysOpen="False" AllowsTransparency="True" Focusable="False"
+                               IsOpen="{Binding IsOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <AdornerDecorator>
+                                <Border Style="{StaticResource LexDropDownBorderStyle}" Padding="6"
+                                        Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                                    <StackPanel Width="236">
+                                        <StackPanel Visibility="{TemplateBinding ShowStandardColors, Converter={StaticResource LexBooleanToVisibilityConverter}}">
+                                            <TextBlock Text="Standard colors" Margin="0,0,0,2"/>
+                                            <ItemsControl ItemsSource="{x:Static local:ColorPicker.StandardColors}" Focusable="False"
+                                                          ItemTemplate="{StaticResource LexColorSwatchTemplate}"
+                                                          ItemsPanel="{StaticResource LexWrapPanelTemplate}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,6,0,0" Visibility="{TemplateBinding ShowAvailableColors, Converter={StaticResource LexBooleanToVisibilityConverter}}">
+                                            <TextBlock Text="Available colors" Margin="0,0,0,2"/>
+                                            <ScrollViewer MaxHeight="100" VerticalScrollBarVisibility="Auto" Focusable="False">
+                                                <ItemsControl ItemsSource="{x:Static local:ColorPicker.AvailableColors}" Focusable="False"
+                                                              ItemTemplate="{StaticResource LexColorSwatchTemplate}"
+                                                              ItemsPanel="{StaticResource LexWrapPanelTemplate}"/>
+                                            </ScrollViewer>
+                                        </StackPanel>
+                                        <Separator Margin="0,6"/>
+                                        <local:ColorCanvas Width="Auto"
+                                                           SelectedColor="{Binding SelectedColor, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                                           UsingAlphaChannel="{TemplateBinding UsingAlphaChannel}"/>
+                                    </StackPanel>
+                                </Border>
+                            </AdornerDecorator>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="ShowDropDownButton" Value="False">
+                            <Setter TargetName="DropDownArrow" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                        <Trigger Property="DisplayColorAndName" Value="True">
+                            <Setter TargetName="ColorName" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

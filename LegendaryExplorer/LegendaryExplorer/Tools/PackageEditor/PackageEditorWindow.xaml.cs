@@ -64,8 +64,7 @@ using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.AssetViewer;
 using LegendaryExplorer.Tools.PlotEditor;
 using LegendaryExplorer.GameInterop;
-using Xceed.Wpf.Toolkit;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using MessageBoxResult = System.Windows.MessageBoxResult;
 using MessageBoxButton = System.Windows.MessageBoxButton;
 using MessageBoxImage = System.Windows.MessageBoxImage;
@@ -3499,7 +3498,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     (List<IEntry> itemsToTrash, IEntry entryWithReferences) = prevTask.Result;
                     if (entryWithReferences is not null)
                     {
-                        MessageBoxResult messageBoxResult = Xceed.Wpf.Toolkit.MessageBox.Show(this,
+                        MessageBoxResult messageBoxResult = LegendaryExplorer.SharedUI.ThemedMessageBox.Show(this,
                             $"#{entryWithReferences.UIndex} {entryWithReferences.InstancedFullPath} is referenced by other entries! Use the \"{FindReferencesMenuText}\" option in the context menu to see the references. " +
                             "These references will be broken if you trash it! Are you sure you want to proceed?",
                             "Trash warning", MessageBoxButton.YesNo);

@@ -2,7 +2,7 @@
 using System.Windows;
 using System.Windows.Input;
 using LegendaryExplorer.Misc;
-using Xceed.Wpf.Toolkit.Core.Converters;
+using LegendaryExplorer.SharedUI.Converters;
 
 namespace LegendaryExplorer.SharedUI.Controls
 {
@@ -29,7 +29,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         {
             DataContext = this;
             InitializeComponent();
-            this.bind(IsFullfilledProperty, fulfillButton, nameof(fulfillButton.IsEnabled), new InverseBoolConverter());
+            this.bind(IsFullfilledProperty, fulfillButton, nameof(fulfillButton.IsEnabled), new InverseBooleanConverter());
         }
 
         private string _fullfilledText;

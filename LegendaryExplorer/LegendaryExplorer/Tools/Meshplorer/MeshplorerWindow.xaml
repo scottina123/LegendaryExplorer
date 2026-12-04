@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:fa="http://schemas.fontawesome.com/icons/"
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
         xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
@@ -42,7 +42,7 @@
         <!--<KeyBinding Key="F" Modifiers="Control" Command="{Binding FindCommand}"/>
         <KeyBinding Key="G" Modifiers="Control" Command="{Binding GotoCommand}"/>-->
     </Window.InputBindings>
-    <xctk:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
+    <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
         <DockPanel>
             <Menu DockPanel.Dock="Top">
                 <MenuItem Header="File" Padding="4" >
@@ -161,7 +161,7 @@
                                                              ToolTip="Edit the mesh name. Enter to apply, Escape to cancel."/>
                                                     <StackPanel Orientation="Horizontal">
                                                         <TextBlock Text="Index:" Margin="0,0,4,0" VerticalAlignment="Center"/>
-                                                        <xctk:IntegerUpDown x:Name="MeshNameIndexEditor" Width="70" Minimum="0" Maximum="2147483647"
+                                                        <lexui:IntegerUpDown x:Name="MeshNameIndexEditor" Width="70" Minimum="0" Maximum="2147483647"
                                                                        DefaultValue="0" DisplayDefaultValueOnEmptyText="True" VerticalAlignment="Center"
                                                                        ToolTip="Object index, matching Package Editor. 0 means no suffix; 1 displays _0; 2 displays _1. Enter to apply, Escape to cancel."/>
                                                     </StackPanel>
@@ -261,5 +261,5 @@
                 </DockPanel>
             </Grid>
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 </bases:WPFBase>

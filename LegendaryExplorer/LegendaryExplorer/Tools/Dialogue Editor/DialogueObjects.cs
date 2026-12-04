@@ -18,7 +18,7 @@ using System.Linq;
 using System.Windows.Forms;
 using LegendaryExplorer.SharedUI;
 using static LegendaryExplorer.Tools.TlkManagerNS.TLKManagerWPF;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.DialogueEditor
 {

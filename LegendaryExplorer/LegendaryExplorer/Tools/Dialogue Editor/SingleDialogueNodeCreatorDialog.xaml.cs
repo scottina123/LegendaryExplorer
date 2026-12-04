@@ -3,7 +3,7 @@ using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorerCore.Packages;
 using System.Windows;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.DialogueEditor
 {

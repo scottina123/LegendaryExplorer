@@ -31,7 +31,7 @@ using static LegendaryExplorerCore.Packages.CloningImportingAndRelinking.EntryIm
 using static LegendaryExplorerCore.Unreal.PSA;
 using Image = LegendaryExplorerCore.Textures.Image;
 using Texture2D = LegendaryExplorerCore.Unreal.Classes.Texture2D;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 {

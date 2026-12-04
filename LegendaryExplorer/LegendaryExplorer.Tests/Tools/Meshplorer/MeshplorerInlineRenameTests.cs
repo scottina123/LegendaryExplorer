@@ -13,7 +13,7 @@ using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Xceed.Wpf.Toolkit;
+using LegendaryExplorer.SharedUI.Controls;
 
 namespace LegendaryExplorer.Tests.Tools.Meshplorer;
 

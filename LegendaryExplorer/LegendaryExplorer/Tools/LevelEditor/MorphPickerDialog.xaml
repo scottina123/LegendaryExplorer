@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
         mc:Ignorable="d"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
@@ -26,7 +26,7 @@
             <TabControl Grid.Column="0" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
                 <TabItem Header="Package Morphs">
                     <DockPanel>
-                        <xctk:WatermarkTextBox DockPanel.Dock="Top" x:Name="LocalFilterBox" Watermark="Filter morphs..."
+                        <lexui:WatermarkTextBox DockPanel.Dock="Top" x:Name="LocalFilterBox" Watermark="Filter morphs..."
                                                Margin="0,4,0,3" Height="22" VerticalContentAlignment="Center"
                                                TextChanged="LocalFilterBox_TextChanged"/>
                         <ListBox ItemsSource="{Binding FilteredLocalMorphs}"
@@ -37,9 +37,9 @@
                     </DockPanel>
                 </TabItem>
                 <TabItem Header="Asset Database">
-                    <xctk:BusyIndicator IsBusy="{Binding IsLoading}" BusyContent="{Binding LoadingText}">
+                    <lexui:BusyIndicator IsBusy="{Binding IsLoading}" BusyContent="{Binding LoadingText}">
                         <DockPanel>
-                            <xctk:WatermarkTextBox DockPanel.Dock="Top" x:Name="DbFilterBox" Watermark="Filter morphs..."
+                            <lexui:WatermarkTextBox DockPanel.Dock="Top" x:Name="DbFilterBox" Watermark="Filter morphs..."
                                                    Margin="0,4,0,3" Height="22" VerticalContentAlignment="Center"
                                                    TextChanged="DbFilterBox_TextChanged"/>
                             <ListBox ItemsSource="{Binding FilteredDatabaseMorphs}"
@@ -61,7 +61,7 @@
                                 </ListBox.ItemTemplate>
                             </ListBox>
                         </DockPanel>
-                    </xctk:BusyIndicator>
+                    </lexui:BusyIndicator>
                 </TabItem>
             </TabControl>
             <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch"/>

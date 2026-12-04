@@ -19,7 +19,7 @@ using LegendaryExplorerCore.Misc;
 using DataFormats = System.Windows.DataFormats;
 using DragDropEffects = System.Windows.DragDropEffects;
 using DragEventArgs = System.Windows.DragEventArgs;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
 using LegendaryExplorer.Misc;
 

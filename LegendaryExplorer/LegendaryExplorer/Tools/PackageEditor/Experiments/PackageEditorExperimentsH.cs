@@ -23,7 +23,7 @@ using Microsoft.WindowsAPICodePack.Dialogs;
 using Newtonsoft.Json;
 using BioMorphFace = LegendaryExplorerCore.Unreal.Classes.BioMorphFace;
 using Microsoft.VisualBasic;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 {

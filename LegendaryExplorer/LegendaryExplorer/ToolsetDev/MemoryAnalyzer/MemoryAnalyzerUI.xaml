@@ -5,7 +5,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:misc="clr-namespace:LegendaryExplorerCore.Misc;assembly=LegendaryExplorerCore"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
         xmlns:system="clr-namespace:System;assembly=System.Runtime"
         mc:Ignorable="d"
@@ -13,7 +13,7 @@
         SizeToContent="Width"
         Title="Legendary Explorer Memory Analyzer" MinHeight="445" Height="440" MinWidth="800" Width="800"
         DataContext="{Binding RelativeSource={RelativeSource Self}}">
-    <xctk:BusyIndicator
+    <lexui:BusyIndicator
         IsBusy="{Binding IsBusy}"
         BusyContent="{Binding IsBusyText}">
         <DockPanel LastChildFill="True" Margin="5">
@@ -75,6 +75,6 @@
                 </ListBox.ItemContainerStyle>
             </ListBox>
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 
 </bases:TrackingNotifyPropertyChangedWindowBase>

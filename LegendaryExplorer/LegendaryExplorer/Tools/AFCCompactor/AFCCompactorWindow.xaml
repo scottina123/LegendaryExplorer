@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
         xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
         xmlns:audio="clr-namespace:LegendaryExplorerCore.Audio;assembly=LegendaryExplorerCore"
@@ -73,7 +73,7 @@
                 <StackPanel Margin="0,5,0,0" IsEnabled="{Binding AudioReferences.IsNotEmpty}">
                     <TextBlock Text="Step 3: Compact AFC" FontWeight="Bold" DockPanel.Dock="Top"/>
                     <TextBlock Text="Choose AFC name, begin compaction" TextWrapping="Wrap"/>
-                    <xctk:WatermarkTextBox Watermark="New AFC name" Text="{Binding NewAFCName}" 
+                    <lexui:WatermarkTextBox Watermark="New AFC name" Text="{Binding NewAFCName}" 
                                            ToolTip="Suggest name follows your folder name, e.g. DLC_MOD_XXX_Audio. Can be same as existing AFC in your mod folder"/>
                     
                     
@@ -84,7 +84,7 @@
             <DockPanel>
                 <TextBlock Text="Audio to be built into new AFC" FontWeight="Bold" DockPanel.Dock="Top"/>
                 <DockPanel Dock="Bottom">
-                    <xctk:WatermarkTextBox Watermark="Type to filter" 
+                    <lexui:WatermarkTextBox Watermark="Type to filter" 
                                            Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
                                            ToolTip="Filter shown items. Note this only filters the interface and not what will actually be compacted"
                                            IsEnabled="{Binding IsBusy, Converter={StaticResource BoolEnabledConverter}, ConverterParameter='Not'}"/>

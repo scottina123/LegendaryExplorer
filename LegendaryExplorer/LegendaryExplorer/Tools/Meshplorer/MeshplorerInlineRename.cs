@@ -7,8 +7,8 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
-using Xceed.Wpf.Toolkit;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using LegendaryExplorer.SharedUI.Controls;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Tools.Meshplorer;
 

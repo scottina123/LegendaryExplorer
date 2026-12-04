@@ -1,6 +1,6 @@
 using System.Windows;
 using LegendaryExplorer.SharedUI;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Dialogs
 {

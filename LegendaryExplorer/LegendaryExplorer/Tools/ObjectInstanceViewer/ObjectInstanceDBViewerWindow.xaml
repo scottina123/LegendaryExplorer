@@ -5,7 +5,7 @@
                                  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                                  xmlns:local="clr-namespace:LegendaryExplorer.Tools.ObjectInstanceViewer"
                                  xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
-                                 xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+                                 xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
                                  xmlns:sharedToolControls="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls"
                                  xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
                                  mc:Ignorable="d"
@@ -15,7 +15,7 @@
     <Window.Resources>
         <sharedUi:BindingProxy x:Key="bindingProxy" Data="{Binding}"/>
     </Window.Resources>
-    <xctk:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
+    <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
         <DockPanel>
             <!--<Menu DockPanel.Dock="Top">
                 <MenuItem Header="_File" Padding="4">
@@ -32,7 +32,7 @@
                 </StatusBarItem>
             </StatusBar>
             <DockPanel >
-                <xctk:WatermarkTextBox DockPanel.Dock="Top" Text="{Binding SearchTerm, UpdateSourceTrigger=PropertyChanged}" Watermark="Type to filter"/>
+                <lexui:WatermarkTextBox DockPanel.Dock="Top" Text="{Binding SearchTerm, UpdateSourceTrigger=PropertyChanged}" Watermark="Type to filter"/>
                 <ListBox DockPanel.Dock="Right" MinWidth="300"  ItemsSource="{Binding Instances}"
                          SelectedItem="{Binding SelectedFileInstance}">
                     <ListBox.Resources>
@@ -63,5 +63,5 @@
                          SelectedItem="{Binding SelectedObject}"/>
             </DockPanel>
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 </misc:NotifyPropertyChangedWindowBase>

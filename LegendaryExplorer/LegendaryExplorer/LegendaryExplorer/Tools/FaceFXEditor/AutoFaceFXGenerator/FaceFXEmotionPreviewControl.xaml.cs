@@ -14,7 +14,7 @@ using LegendaryExplorerCore.Sound.ISACT;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using NAudio.Vorbis;
 using NAudio.Wave;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Tools.FaceFXEditor.AutoFaceFXGenerator;
 

@@ -92,6 +92,9 @@ public partial class ScaleformVisualEditor
         if (!updating && TextAlignmentBox != null) TextFormat_Commit(sender, e);
     }
 
+    //XAML wires events of this assembly's own controls by exact signature, so the colour picker needs a handler of its event's type
+    private void TextColour_SelectedColorChanged(object sender, RoutedPropertyChangedEventArgs<System.Windows.Media.Color?> e) => TextFormat_Changed(sender, e);
+
     private void TextFormat_Commit(object sender, RoutedEventArgs e)
     {
         textFormatCommitSucceeded = true;

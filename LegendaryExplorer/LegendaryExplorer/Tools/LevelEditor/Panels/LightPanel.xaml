@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:LegendaryExplorer.Tools.LevelEditor"
              xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
-             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit">
+             xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls">
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="../LevelEditorStyles.xaml"/></ResourceDictionary.MergedDictionaries>
@@ -23,25 +23,25 @@
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="150"/></Grid.ColumnDefinitions>
                 <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="30"/></Grid.RowDefinitions>
                 <TextBlock Text="Brightness" VerticalAlignment="Center"/>
-                <xctk:SingleUpDown Grid.Column="1" Value="{Binding Brightness}" Increment="0.1" FormatString="F3" VerticalAlignment="Center" AutomationProperties.Name="Light brightness"/>
+                <lexui:SingleUpDown Grid.Column="1" Value="{Binding Brightness}" Increment="0.1" FormatString="F3" VerticalAlignment="Center" AutomationProperties.Name="Light brightness"/>
                 <TextBlock Grid.Row="1" Text="Color" VerticalAlignment="Center"/>
-                <xctk:ColorPicker Grid.Row="1" Grid.Column="1" SelectedColor="{Binding Color}" UsingAlphaChannel="False" ShowDropDownButton="True" VerticalAlignment="Center" AutomationProperties.Name="Light color"/>
+                <lexui:ColorPicker Grid.Row="1" Grid.Column="1" SelectedColor="{Binding Color}" UsingAlphaChannel="False" ShowDropDownButton="True" VerticalAlignment="Center" AutomationProperties.Name="Light color"/>
             </Grid>
             <Grid Visibility="{Binding HasRadius, Converter={StaticResource BoolToVisibilityConverter}}">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="150"/></Grid.ColumnDefinitions>
                 <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="30"/></Grid.RowDefinitions>
                 <TextBlock Text="Radius" VerticalAlignment="Center" ToolTip="Drag the white handle in the viewport to change it there."/>
-                <xctk:SingleUpDown Grid.Column="1" Value="{Binding Radius}" Increment="16" FormatString="F1" VerticalAlignment="Center" AutomationProperties.Name="Light radius"/>
+                <lexui:SingleUpDown Grid.Column="1" Value="{Binding Radius}" Increment="16" FormatString="F1" VerticalAlignment="Center" AutomationProperties.Name="Light radius"/>
                 <TextBlock Grid.Row="1" Text="Falloff exponent" VerticalAlignment="Center"/>
-                <xctk:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding FalloffExponent}" Increment="0.1" FormatString="F2" VerticalAlignment="Center" AutomationProperties.Name="Light falloff exponent"/>
+                <lexui:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding FalloffExponent}" Increment="0.1" FormatString="F2" VerticalAlignment="Center" AutomationProperties.Name="Light falloff exponent"/>
             </Grid>
             <Grid Visibility="{Binding IsSpot, Converter={StaticResource BoolToVisibilityConverter}}">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="150"/></Grid.ColumnDefinitions>
                 <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="30"/></Grid.RowDefinitions>
                 <TextBlock Text="Inner cone · degrees" VerticalAlignment="Center"/>
-                <xctk:SingleUpDown Grid.Column="1" Value="{Binding InnerConeAngle}" Increment="1" FormatString="F1" VerticalAlignment="Center" AutomationProperties.Name="Spot light inner cone angle"/>
+                <lexui:SingleUpDown Grid.Column="1" Value="{Binding InnerConeAngle}" Increment="1" FormatString="F1" VerticalAlignment="Center" AutomationProperties.Name="Spot light inner cone angle"/>
                 <TextBlock Grid.Row="1" Text="Outer cone · degrees" VerticalAlignment="Center"/>
-                <xctk:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding OuterConeAngle}" Increment="1" FormatString="F1" VerticalAlignment="Center" AutomationProperties.Name="Spot light outer cone angle"/>
+                <lexui:SingleUpDown Grid.Row="1" Grid.Column="1" Value="{Binding OuterConeAngle}" Increment="1" FormatString="F1" VerticalAlignment="Center" AutomationProperties.Name="Spot light outer cone angle"/>
             </Grid>
             <TextBlock Text="Shadows" Style="{StaticResource EditorSectionLabel}"/>
             <WrapPanel>

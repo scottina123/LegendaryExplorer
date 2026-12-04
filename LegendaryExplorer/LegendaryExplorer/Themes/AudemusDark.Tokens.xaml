@@ -104,7 +104,7 @@
     <SolidColorBrush x:Key="PropertyUnknownTextBrush" Color="#FFE995A5"/>
     <SolidColorBrush x:Key="PropertySelectionBrush" Color="#FF243E4B"/>
 
-    <!-- Compatibility aliases used by the existing theme templates and Xceed adapters. -->
+    <!-- Compatibility aliases used by the existing theme templates. -->
     <Color x:Key="DarkBackground">#FF0A1018</Color>
     <Color x:Key="DarkBackgroundAlt">#FF0C151E</Color>
     <Color x:Key="DarkControl">#FF101A25</Color>

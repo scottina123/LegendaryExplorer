@@ -8,7 +8,7 @@
         xmlns:sharedToolControls="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls"
         xmlns:interpExperiments="clr-namespace:LegendaryExplorer.Tools.InterpEditor.InterpExperiments"
         xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
-        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:interpEditor="clr-namespace:LegendaryExplorer.Tools.InterpEditor"
         mc:Ignorable="d"
         Icon="pack://application:,,,/Tools/Icons/16x16/InterpEditor_Icon_16.ico"
@@ -32,7 +32,7 @@
         <KeyBinding Key="G" Modifiers="Control" Command="{Binding GotoCommand}"/>
         <KeyBinding Key="F2" Command="{Binding RenameTrackCommand}"/>
     </Window.InputBindings>
-    <xctk:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
+    <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
         <DockPanel>
             <Menu DockPanel.Dock="Top">
                 <MenuItem Header="File" Padding="4">
@@ -224,5 +224,5 @@
                 </Grid>
             </Grid>
         </DockPanel>
-    </xctk:BusyIndicator>
+    </lexui:BusyIndicator>
 </bases:WPFBase>

@@ -48,7 +48,7 @@ using WwiserIHasNode = ME3Tweaks.Wwiser.Model.Hierarchy.IHasNode;
 using WwiserSound = ME3Tweaks.Wwiser.Model.Hierarchy.Sound;
 using Color = System.Drawing.Color;
 using Path = System.IO.Path;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using CoreWwiseBank = LegendaryExplorerCore.Unreal.BinaryConverters.WwiseBank;
 using CoreWwiseEvent = LegendaryExplorerCore.Unreal.BinaryConverters.WwiseEvent;
 
@@ -339,7 +339,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
         {
             if (loadingSavedPreferences) return;
 
-            var source = (Xceed.Wpf.Toolkit.ColorPicker)sender;
+            var source = (LegendaryExplorer.SharedUI.Controls.ColorPicker)sender;
             if (e.NewValue is not null)
             {
                 var newColor = e.NewValue.Value.ToWinformsColor();

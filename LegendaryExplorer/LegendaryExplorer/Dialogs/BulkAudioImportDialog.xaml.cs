@@ -22,7 +22,7 @@ using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using Microsoft.Win32;
-using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using LegendaryExplorerCore.Helpers;
 using ME3Tweaks.Wwiser;
 using ME3Tweaks.Wwiser.Model;
