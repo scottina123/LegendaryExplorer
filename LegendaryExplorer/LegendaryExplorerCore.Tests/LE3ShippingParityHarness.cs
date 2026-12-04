@@ -831,7 +831,7 @@ public class LE3ShippingParityHarness
         public CookedResolver(string gameRoot)
         {
             this.gameRoot = gameRoot;
-            string dbPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LegendaryExplorer", "ObjectDatabases", "LE3.bin");
+            string dbPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LegendaryExplorerFork", "ObjectDatabases", "LE3.bin");
             Assert.IsTrue(File.Exists(dbPath), "Object database not found: " + dbPath);
             // Read fully into memory: Deserialize issues single Stream.Read calls that only MemoryStream satisfies reliably.
             using var stream = new MemoryStream(File.ReadAllBytes(dbPath));

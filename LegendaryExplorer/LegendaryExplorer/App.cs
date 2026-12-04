@@ -77,7 +77,7 @@ namespace LegendaryExplorer
             // TODO: UPDATER (using JPATCH?)
 
             // Boot single instance
-            var singleInstance = new SingleInstance.SingleInstance("LegendaryExplorer");
+            var singleInstance = new SingleInstance.SingleInstance(Misc.AppDirectories.AppDataFolderName); // apart from official LEX builds, so both can run
             Current.Exit += (_, _) => singleInstance.Dispose();
 
             if(singleInstance.IsFirstInstance)

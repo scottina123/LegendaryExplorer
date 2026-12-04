@@ -47,7 +47,7 @@ namespace HexConverter
             {
                 string settingsPath = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "LegendaryExplorer", "appsettings.json");
+                    "LegendaryExplorerFork", "appsettings.json"); // AppDirectories.AppDataFolderName in LegendaryExplorer
                 if (File.Exists(settingsPath))
                 {
                     using JsonDocument settings = JsonDocument.Parse(File.ReadAllText(settingsPath));

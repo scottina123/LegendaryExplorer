@@ -31,7 +31,7 @@ public sealed class GalaxyMapTlkService
         CachePath = string.IsNullOrWhiteSpace(cachePath)
             ? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "LegendaryExplorer",
+                "LegendaryExplorerFork", // AppDirectories.AppDataFolderName in LegendaryExplorer
                 "LE1LoadedTLKs.JSON")
             : Path.GetFullPath(cachePath);
     }

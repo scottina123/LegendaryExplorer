@@ -13,8 +13,20 @@ namespace LegendaryExplorer.Misc
 {
     public static class AppDirectories
     {
-        //Should move this to Path.Combine() in future
-        public static string AppDataFolder => Directory.CreateDirectory(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) + @"\LegendaryExplorer\").FullName;
+        /// <summary>
+        /// This fork's own folder under %APPDATA%, so its settings (favorites, recents, tool state, caches) stay apart from official
+        /// LEX builds such as nightly, which use %APPDATA%\LegendaryExplorer. Also the single-instance name, so the two can run side by side.
+        /// Keep this in upstream merges. LE1GalaxyMapEditor's GalaxyMapTlkService and HexConverterWPF repeat the name (they can't reference this).
+        /// </summary>
+        public const string AppDataFolderName = "LegendaryExplorerFork";
+
+        /// <summary>The folder official LEX builds use, which this fork shared before it had its own; the source of the one-time migration.</summary>
+        public static string SharedAppDataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LegendaryExplorer");
+
+        private static readonly Lazy<string> ForkAppDataFolder = new(() => AppDataMigration.EnsureForkFolder(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppDataFolderName), SharedAppDataFolder));
+
+        public static string AppDataFolder => Directory.CreateDirectory(ForkAppDataFolder.Value).FullName;
         public static string StaticExecutablesDirectory => Directory.CreateDirectory(Path.Combine(AppDataFolder, "staticexecutables")).FullName; //ensures directory will always exist.
 
         /// <summary>
