@@ -50,7 +50,7 @@
         <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SaveAsCommand}"/>
         <KeyBinding Key="L" Modifiers="Control" Command="{Binding AutoLayoutCommand}"/>
     </Window.InputBindings>
-    <!-- This windows has a BusyIndicator, it's just tucked at the bottom, inside the Grid. It needs to be that way to not cause problems with the Piccolo control -->
+    <!-- This window's BusyIndicator is tucked at the bottom, inside the Grid, so it overlays the whole window -->
     <Grid>
         <DockPanel>
             <Menu DockPanel.Dock="Top">
@@ -243,12 +243,8 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <sharedUi:WindowsFormsHostEx Grid.Column="1" x:Name="GraphHost" VerticalAlignment="Stretch"
-                                                 HorizontalAlignment="Stretch"
-                                                 Visibility="{Binding Visibility, ElementName=graphImageSub, Converter={StaticResource InverseVisibilityConverter}}">
-                        <local:WwiseGraphEditor />
-                    </sharedUi:WindowsFormsHostEx>
-                    <Image Grid.Column="1" Visibility="Collapsed" Name="graphImageSub" Stretch="None" />
+                    <local:WwiseGraphEditor Grid.Column="1" x:Name="GraphEditorControl"
+                                            VerticalAlignment="Stretch" HorizontalAlignment="Stretch" />
                 </Grid>
             </Grid>
         </DockPanel>

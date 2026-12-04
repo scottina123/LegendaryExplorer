@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -21,7 +20,6 @@ using ME3Tweaks.Wwiser.Model.ParameterNode;
 using ME3Tweaks.Wwiser.Model.ParameterNode.Positioning;
 using ME3Tweaks.Wwiser.Model.RTPC;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Piccolo;
 using WwiserAction = ME3Tweaks.Wwiser.Model.Hierarchy.Action;
 using WwiserActorMixer = ME3Tweaks.Wwiser.Model.Hierarchy.ActorMixer;
 using WwiserEvent = ME3Tweaks.Wwiser.Model.Hierarchy.Event;
@@ -30,6 +28,8 @@ using WwiserHircItemContainer = ME3Tweaks.Wwiser.Model.Hierarchy.HircItemContain
 using WwiserIHasNode = ME3Tweaks.Wwiser.Model.Hierarchy.IHasNode;
 using WwiserSound = ME3Tweaks.Wwiser.Model.Hierarchy.Sound;
 using CoreWwiseEvent = LegendaryExplorerCore.Unreal.BinaryConverters.WwiseEvent;
+using Point = System.Windows.Point;
+using Rect = System.Windows.Rect;
 
 namespace LegendaryExplorer.Tests.Tools.WwiseEditor;
 
@@ -1031,27 +1031,27 @@ public class WwiseEditorWindowTests
     [TestMethod]
     public void WwiseAutoLayoutPlacesEventActionVoiceChainsOnStackedRows()
     {
-        var firstEvent = new PNode { Bounds = new RectangleF(-20, 0, 140, 80) };
-        var firstEventExport = new PNode { Bounds = new RectangleF(-60, 0, 220, 50) };
-        var firstAction = new PNode { Bounds = new RectangleF(0, 0, 180, 70) };
-        var firstVoice = new PNode { Bounds = new RectangleF(-30, 0, 200, 90) };
-        var firstStream = new PNode { Bounds = new RectangleF(-90, 0, 320, 50) };
-        var secondEvent = new PNode { Bounds = new RectangleF(0, 0, 160, 80) };
-        var secondAction = new PNode { Bounds = new RectangleF(0, 0, 180, 70) };
-        var secondVoice = new PNode { Bounds = new RectangleF(0, 0, 200, 90) };
+        var firstEvent = new TestWwiseNode(new Rect(-20, 0, 140, 80));
+        var firstEventExport = new TestWwiseNode(new Rect(-60, 0, 220, 50));
+        var firstAction = new TestWwiseNode(new Rect(0, 0, 180, 70));
+        var firstVoice = new TestWwiseNode(new Rect(-30, 0, 200, 90));
+        var firstStream = new TestWwiseNode(new Rect(-90, 0, 320, 50));
+        var secondEvent = new TestWwiseNode(new Rect(0, 0, 160, 80));
+        var secondAction = new TestWwiseNode(new Rect(0, 0, 180, 70));
+        var secondVoice = new TestWwiseNode(new Rect(0, 0, 200, 90));
         var rows = new[]
         {
             new[]
             {
-                (0, (IReadOnlyList<PNode>)new[] { firstEvent, firstEventExport }),
-                (1, (IReadOnlyList<PNode>)new[] { firstAction }),
-                (2, (IReadOnlyList<PNode>)new[] { firstVoice, firstStream })
+                (0, (IReadOnlyList<WwiseHircObjNode>)new[] { firstEvent, firstEventExport }),
+                (1, (IReadOnlyList<WwiseHircObjNode>)new[] { firstAction }),
+                (2, (IReadOnlyList<WwiseHircObjNode>)new[] { firstVoice, firstStream })
             },
             new[]
             {
-                (0, (IReadOnlyList<PNode>)new[] { secondEvent }),
-                (1, (IReadOnlyList<PNode>)new[] { secondAction }),
-                (2, (IReadOnlyList<PNode>)new[] { secondVoice })
+                (0, (IReadOnlyList<WwiseHircObjNode>)new[] { secondEvent }),
+                (1, (IReadOnlyList<WwiseHircObjNode>)new[] { secondAction }),
+                (2, (IReadOnlyList<WwiseHircObjNode>)new[] { secondVoice })
             }
         };
 
@@ -1070,7 +1070,7 @@ public class WwiseEditorWindowTests
         Assert.AreEqual(secondEvent.GlobalFullBounds.Top, secondAction.GlobalFullBounds.Top);
         Assert.AreEqual(secondAction.GlobalFullBounds.Top, secondVoice.GlobalFullBounds.Top);
 
-        PNode[] allNodes =
+        WwiseHircObjNode[] allNodes =
         [
             firstEvent, firstEventExport, firstAction, firstVoice, firstStream,
             secondEvent, secondAction, secondVoice
@@ -1088,14 +1088,14 @@ public class WwiseEditorWindowTests
     public void WwiseAutoLayoutHandlesDenseBanksWithoutQuadraticCollisionPass()
     {
         const int nodeCount = 500;
-        const float nodeHeight = 60;
-        const float rowSpacing = 100;
+        const double nodeHeight = 60;
+        const double rowSpacing = 100;
         var nodes = Enumerable.Range(0, nodeCount)
-            .Select(_ => new PNode { Bounds = new RectangleF(0, 0, 60, nodeHeight) })
+            .Select(_ => new TestWwiseNode(new Rect(0, 0, 60, nodeHeight)))
             .ToList();
         var rows = nodes.Select(node => new[]
         {
-            (0, (IReadOnlyList<PNode>)new[] { node })
+            (0, (IReadOnlyList<WwiseHircObjNode>)new[] { node })
         });
 
         WwiseEditorWindow.ArrangeNodeRows(rows, 80, rowSpacing, 20);
@@ -1104,16 +1104,16 @@ public class WwiseEditorWindowTests
     }
 
     [TestMethod]
-    public void WwiseDragTargetsOwningNodeWhenChildVisualIsPicked()
+    public void WwisePickingTargetsFrontmostNodeUnderPoint()
     {
-        var owner = new TestWwiseNode();
-        var child = new PNode();
-        var grandchild = new PNode();
-        owner.AddChild(child);
-        child.AddChild(grandchild);
+        var back = new TestWwiseNode(new Rect(0, 0, 100, 100)) { ZOrder = 1 };
+        var front = new TestWwiseNode(new Rect(0, 0, 100, 100)) { ZOrder = 2 };
+        front.SetOffset(50, 50);
+        WwiseHircObjNode[] nodes = [front, back];
 
-        Assert.AreSame(owner, WwiseGraphEditor.NodeDragHandler.FindOwningNode(grandchild));
-        Assert.IsNull(WwiseGraphEditor.NodeDragHandler.FindOwningNode(new PNode()));
+        Assert.AreSame(front, WwiseGraphEditor.PickNode(nodes, new Point(60, 60)));
+        Assert.AreSame(back, WwiseGraphEditor.PickNode(nodes, new Point(10, 10)));
+        Assert.IsNull(WwiseGraphEditor.PickNode(nodes, new Point(200, 200)));
     }
 
     [TestMethod]
@@ -1123,20 +1123,22 @@ public class WwiseEditorWindowTests
         ExportEntry wwiseEvent = package.CreateExport(
             "This_Is_A_Very_Long_Wwise_Event_Name_That_Extends_Beyond_The_Circle", "WwiseEvent", indexed: false);
         using var node = new WExport(wwiseEvent, 0, 0, null);
-        RectangleF renderedBounds = node.GlobalFullBounds;
-        var labelHit = new RectangleF(renderedBounds.Left + 1, WExport.RADIUS - 1, 2, 2);
+        Rect renderedBounds = node.GlobalFullBounds;
+        var labelHit = new Rect(renderedBounds.Left + 1, WExport.RADIUS - 1, 2, 2);
 
         Assert.IsLessThan(0, renderedBounds.Left);
         Assert.IsTrue(node.Intersects(labelHit));
+        Assert.IsTrue(node.ContainsGraphPoint(new Point(renderedBounds.Left + 2, WExport.RADIUS)));
+        Assert.IsFalse(node.ContainsGraphPoint(new Point(renderedBounds.Left + 2, 2)));
     }
 
-    private static void AssertBoundsHaveSpacing(RectangleF first, RectangleF second, float spacing)
+    private static void AssertBoundsHaveSpacing(Rect first, Rect second, double spacing)
     {
         AssertBoundsHaveSpacing(first, second, spacing, spacing);
     }
 
-    private static void AssertBoundsHaveSpacing(RectangleF first, RectangleF second,
-        float horizontalSpacing, float verticalSpacing)
+    private static void AssertBoundsHaveSpacing(Rect first, Rect second,
+        double horizontalSpacing, double verticalSpacing)
     {
         bool separated = first.Right + horizontalSpacing <= second.Left
                          || second.Right + horizontalSpacing <= first.Left
@@ -1147,9 +1149,13 @@ public class WwiseEditorWindowTests
 
     private sealed class TestWwiseNode : WwiseHircObjNode
     {
-        public TestWwiseNode() : base(null, null)
+        public TestWwiseNode(Rect bounds) : base(null, null)
         {
+            Bounds = bounds;
         }
+
+        // Only the node's own bounds take part in these layout tests (not its ID label).
+        public override Rect FullBounds => Bounds;
     }
 
     private static void AssertStopEventCoversSounds(ME3Tweaks.Wwiser.WwiseBank bank,

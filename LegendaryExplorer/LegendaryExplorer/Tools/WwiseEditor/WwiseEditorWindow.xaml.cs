@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using BinarySerialization;
 using LegendaryExplorer.Misc;
@@ -29,9 +29,6 @@ using Microsoft.Win32;
 using Newtonsoft.Json;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Misc;
-using Piccolo;
-using Piccolo.Event;
-using Piccolo.Nodes;
 using ME3Tweaks.Wwiser;
 using ME3Tweaks.Wwiser.Formats;
 using ME3Tweaks.Wwiser.Model.Action;
@@ -49,9 +46,7 @@ using WwiserHircItem = ME3Tweaks.Wwiser.Model.Hierarchy.HircItem;
 using WwiserHircItemContainer = ME3Tweaks.Wwiser.Model.Hierarchy.HircItemContainer;
 using WwiserIHasNode = ME3Tweaks.Wwiser.Model.Hierarchy.IHasNode;
 using WwiserSound = ME3Tweaks.Wwiser.Model.Hierarchy.Sound;
-using Brushes = System.Drawing.Brushes;
 using Color = System.Drawing.Color;
-using Image = System.Drawing.Image;
 using Path = System.IO.Path;
 using MessageBox = Xceed.Wpf.Toolkit.MessageBox;
 using CoreWwiseBank = LegendaryExplorerCore.Unreal.BinaryConverters.WwiseBank;
@@ -105,9 +100,10 @@ namespace LegendaryExplorer.Tools.WwiseEditor
             // Subscribe to theme changes to update graph colors dynamically
             ThemeManager.ThemeChanged += OnThemeChanged;
 
-            graphEditor = (WwiseGraphEditor)GraphHost.Child;
+            graphEditor = GraphEditorControl;
             graphEditor.BackColor = GraphEditorBackColor;
-            graphEditor.Camera.MouseDown += GraphEditor_BackgroundMouseDown;
+            graphEditor.BackgroundMouseDown += GraphEditor_BackgroundMouseDown;
+            graphEditor.NodeMouseDown += Node_MouseDown;
 
             LoadSavedPreferences();
             ScottinaPreset.Applied += OnScottinaPresetApplied;
@@ -462,7 +458,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
                     value.IsSelected = true;
                     if (panToSelection)
                     {
-                        graphEditor.Camera.AnimateViewToCenterBounds(value.GlobalFullBounds, false, 100);
+                        graphEditor.AnimateViewToCenterBounds(value.GlobalFullBounds, 100);
                     }
 
                     if (!(value is WExport))
@@ -2047,8 +2043,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
                 LoadMEPackage(s);
                 CurrentFile = Path.GetFileName(s);
 
-                graphEditor.nodeLayer.RemoveAllChildren();
-                graphEditor.edgeLayer.RemoveAllChildren();
+                graphEditor.ClearAll();
 
                 WwiseBankExports.ReplaceAll(Pcc.Exports.Where(exp => exp.ClassName == "WwiseBank"));
 
@@ -2097,8 +2092,8 @@ namespace LegendaryExplorer.Tools.WwiseEditor
             {
                 return;
             }
-            graphEditor.Enabled = false;
-            graphEditor.UseWaitCursor = true;
+            graphEditor.IsEnabled = false;
+            graphEditor.Cursor = Cursors.Wait;
 
             CurrentWwiseBank = export.GetBinaryData<WwiseBankParsed>();
             SetupJSON(export);
@@ -2127,20 +2122,15 @@ namespace LegendaryExplorer.Tools.WwiseEditor
             {
                 MessageBox.Show(this, $"Error loading WwiseBank:\n{e.Message}");
             }
-            graphEditor.Enabled = true;
-            graphEditor.UseWaitCursor = false;
+            graphEditor.IsEnabled = true;
+            graphEditor.Cursor = null;
         }
 
         private void GenerateGraph()
         {
-            graphEditor.nodeLayer.RemoveAllChildren();
-            graphEditor.edgeLayer.RemoveAllChildren();
+            graphEditor.ClearAll();
             GetObjects(CurrentWwiseBank);
             Layout();
-            foreach (var o in CurrentObjects)
-            {
-                o.MouseDown += Node_MouseDown;
-            }
 
             // HIRC node dimensions and relationships depend on the selected bank (including
             // semantic details and TLK previews). Always recalculate the layout when a bank is
@@ -2301,7 +2291,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
                     }
                 }
 
-                foreach (WwiseEdEdge edge in graphEditor.edgeLayer)
+                foreach (WwiseEdEdge edge in graphEditor.Edges)
                 {
                     WwiseGraphEditor.UpdateEdge(edge);
                 }
@@ -2326,7 +2316,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
                 .GroupBy(node => node.ID)
                 .ToDictionary(group => group.Key, group => group.First());
             var placedNodes = new HashSet<WwiseHircObjNode>();
-            var rows = new List<List<(int Column, IReadOnlyList<PNode> Nodes)>>();
+            var rows = new List<List<(int Column, IReadOnlyList<WwiseHircObjNode> Nodes)>>();
 
             // Each event/action/voice path is a horizontal chain. Independent paths are stacked vertically.
             foreach (WEvent eventNode in eventNodes)
@@ -2347,7 +2337,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
                 {
                     foreach (List<WGeneric> path in BuildOperationPaths(actionNode, []))
                     {
-                        var row = new List<(int Column, IReadOnlyList<PNode> Nodes)>();
+                        var row = new List<(int Column, IReadOnlyList<WwiseHircObjNode> Nodes)>();
                         if (!eventPlaced)
                         {
                             AddCell(row, 0, eventNode);
@@ -2397,23 +2387,23 @@ namespace LegendaryExplorer.Tools.WwiseEditor
 
             if (eventNodes.FirstOrDefault() is { } firstEvent)
             {
-                graphEditor.Camera.ViewScale = Math.Max(graphEditor.Camera.ViewScale, 0.75f);
-                graphEditor.Camera.AnimateViewToCenterBounds(firstEvent.GlobalFullBounds, false, 0);
+                graphEditor.ViewScale = Math.Max(graphEditor.ViewScale, 0.75);
+                graphEditor.AnimateViewToCenterBounds(firstEvent.GlobalFullBounds, 0);
             }
 
-            foreach (WwiseEdEdge edge in graphEditor.edgeLayer)
+            foreach (WwiseEdEdge edge in graphEditor.Edges)
                 WwiseGraphEditor.UpdateEdge(edge);
 
             void AddRow(WwiseHircObjNode node)
             {
-                var row = new List<(int Column, IReadOnlyList<PNode> Nodes)>();
+                var row = new List<(int Column, IReadOnlyList<WwiseHircObjNode> Nodes)>();
                 if (AddCell(row, 0, node))
                 {
                     rows.Add(row);
                 }
             }
 
-            bool AddCell(List<(int Column, IReadOnlyList<PNode> Nodes)> row, int column,
+            bool AddCell(List<(int Column, IReadOnlyList<WwiseHircObjNode> Nodes)> row, int column,
                 WwiseHircObjNode node)
             {
                 if (!placedNodes.Add(node))
@@ -2421,7 +2411,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
                     return false;
                 }
 
-                var cellNodes = new List<PNode> { node };
+                var cellNodes = new List<WwiseHircObjNode> { node };
                 foreach (uint id in node.Varlinks.SelectMany(link => link.Links))
                 {
                     if (exportNodeLookup.TryGetValue(unchecked((int)id), out WExport exportNode)
@@ -2444,7 +2434,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
             {
                 foreach (List<WGeneric> path in BuildOperationPaths(root, []))
                 {
-                    var row = new List<(int Column, IReadOnlyList<PNode> Nodes)>();
+                    var row = new List<(int Column, IReadOnlyList<WwiseHircObjNode> Nodes)>();
                     for (int column = 0; column < path.Count; column++)
                     {
                         AddCell(row, column, path[column]);
@@ -2494,8 +2484,8 @@ namespace LegendaryExplorer.Tools.WwiseEditor
         /// A cell's first node is the HIRC object; any remaining nodes are linked package exports shown below it.
         /// </summary>
         internal static void ArrangeNodeRows(
-            IEnumerable<IEnumerable<(int Column, IReadOnlyList<PNode> Nodes)>> nodeRows,
-            float horizontalSpacing, float verticalSpacing, float attachmentSpacing)
+            IEnumerable<IEnumerable<(int Column, IReadOnlyList<WwiseHircObjNode> Nodes)>> nodeRows,
+            double horizontalSpacing, double verticalSpacing, double attachmentSpacing)
         {
             if (horizontalSpacing < 0)
             {
@@ -2518,7 +2508,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
                     {
                         var nodes = cell.Nodes.Where(node => node != null).Distinct().ToList();
                         var bounds = nodes.Select(node => node.GlobalFullBounds)
-                            .Where(bounds => bounds != RectangleF.Empty)
+                            .Where(bounds => !bounds.IsEmpty)
                             .ToList();
                         return (cell.Column, Nodes: nodes, Bounds: bounds,
                             Width: bounds.Count > 0 ? bounds.Max(bounds => bounds.Width) : 0,
@@ -2535,31 +2525,31 @@ namespace LegendaryExplorer.Tools.WwiseEditor
             }
 
             int columnCount = rows.SelectMany(row => row).Max(cell => cell.Column) + 1;
-            var columnWidths = new float[columnCount];
+            var columnWidths = new double[columnCount];
             foreach (var cell in rows.SelectMany(row => row))
             {
                 columnWidths[cell.Column] = Math.Max(columnWidths[cell.Column], cell.Width);
             }
 
-            var columnLefts = new float[columnCount];
+            var columnLefts = new double[columnCount];
             for (int column = 1; column < columnCount; column++)
             {
                 columnLefts[column] = columnLefts[column - 1] + columnWidths[column - 1] + horizontalSpacing;
             }
 
-            float rowTop = 0;
+            double rowTop = 0;
             foreach (var row in rows)
             {
-                float rowHeight = row.Max(cell => cell.Height);
+                double rowHeight = row.Max(cell => cell.Height);
                 foreach (var cell in row)
                 {
-                    float cellLeft = columnLefts[cell.Column]
+                    double cellLeft = columnLefts[cell.Column]
                                      + (columnWidths[cell.Column] - cell.Width) / 2;
-                    float nodeTop = rowTop;
-                    foreach (PNode node in cell.Nodes)
+                    double nodeTop = rowTop;
+                    foreach (WwiseHircObjNode node in cell.Nodes)
                     {
-                        RectangleF bounds = node.GlobalFullBounds;
-                        float nodeLeft = cellLeft + (cell.Width - bounds.Width) / 2;
+                        Rect bounds = node.GlobalFullBounds;
+                        double nodeLeft = cellLeft + (cell.Width - bounds.Width) / 2;
                         node.OffsetBy(nodeLeft - bounds.Left, nodeTop - bounds.Top);
                         nodeTop += bounds.Height + attachmentSpacing;
                     }
@@ -2622,10 +2612,9 @@ namespace LegendaryExplorer.Tools.WwiseEditor
         }
 
         private bool panToSelection = true;
-        private void GraphEditor_BackgroundMouseDown(object sender, PInputEventArgs e)
+        private void GraphEditor_BackgroundMouseDown(object sender, MouseButtonEventArgs e)
         {
-            if (e.Button != System.Windows.Forms.MouseButtons.Right ||
-                e.PickedNode is not PCamera ||
+            if (e.ChangedButton != MouseButton.Right ||
                 CurrentExport?.ClassName != "WwiseBank")
             {
                 return;
@@ -2640,12 +2629,12 @@ namespace LegendaryExplorer.Tools.WwiseEditor
             }
         }
 
-        protected void Node_MouseDown(object sender, PInputEventArgs e)
+        protected void Node_MouseDown(object sender, WwiseNodeMouseEventArgs e)
         {
-            if (sender is WwiseHircObjNode obj)
+            if (e.Node is WwiseHircObjNode obj)
             {
                 obj.posAtDragStart = obj.GlobalFullBounds;
-                if (e.Button == System.Windows.Forms.MouseButtons.Right)
+                if (e.ChangedButton == MouseButton.Right)
                 {
                     panToSelection = false;
 
@@ -2793,7 +2782,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
             panToSelection = true;
             if (ReferenceEquals(SelectedNode, targetNode))
             {
-                graphEditor.Camera.AnimateViewToCenterBounds(targetNode.GlobalFullBounds, false, 100);
+                graphEditor.AnimateViewToCenterBounds(targetNode.GlobalFullBounds, 100);
                 soundPanel.SelectHircObject(targetId);
             }
             else
@@ -2866,8 +2855,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
                 if (CurrentExport.ClassName != "WwiseBank")
                 {
                     CurrentExport = null;
-                    graphEditor.nodeLayer.RemoveAllChildren();
-                    graphEditor.edgeLayer.RemoveAllChildren();
+                    graphEditor.ClearAll();
                     CurrentObjects.ClearEx();
                     Properties_InterpreterWPF.UnloadExport();
                 }
@@ -2960,15 +2948,12 @@ namespace LegendaryExplorer.Tools.WwiseEditor
             SavedPositions = new List<SaveData>();
             foreach (WwiseHircObjNode obj in CurrentObjects)
             {
-                if (obj.Pickable)
+                SavedPositions.Add(new SaveData
                 {
-                    SavedPositions.Add(new SaveData
-                    {
-                        ID = obj is WExport wExp ? wExp.Export.UIndex.ReinterpretAsUint() : obj.ID,
-                        X = obj.X + obj.Offset.X,
-                        Y = obj.Y + obj.Offset.Y
-                    });
-                }
+                    ID = obj is WExport wExp ? wExp.Export.UIndex.ReinterpretAsUint() : obj.ID,
+                    X = (float)(obj.X + obj.OffsetX),
+                    Y = (float)(obj.Y + obj.OffsetY)
+                });
             }
 
             if (toFile)
@@ -2993,42 +2978,28 @@ namespace LegendaryExplorer.Tools.WwiseEditor
             };
             if (DirectoryMemory.ShowDialog(d) == true)
             {
-                PNode r = graphEditor.Root;
-                RectangleF rr = r.GlobalFullBounds;
-                PNode p = PPath.CreateRectangle(rr.X, rr.Y, rr.Width, rr.Height);
-                p.Brush = Brushes.White;
-                graphEditor.AddBack(p);
-                graphEditor.Camera.Visible = false;
-                Image image = graphEditor.Root.ToImage();
-                graphEditor.Camera.Visible = true;
-                image.Save(d.FileName, ImageFormat.Png);
-                graphEditor.backLayer.RemoveAllChildren();
-                MessageBox.Show(this, "Done.");
+                try
+                {
+                    BitmapSource image = graphEditor.RenderGraphImage(Colors.White);
+                    if (image == null)
+                    {
+                        return;
+                    }
+
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(image));
+                    using (FileStream stream = File.Create(d.FileName))
+                    {
+                        encoder.Save(stream);
+                    }
+                    MessageBox.Show(this, "Done.");
+                }
+                catch (Exception e)
+                {
+                    MessageBox.Show(this, $"Could not save the graph image:\n{e.Message}");
+                }
             }
         }
-
-        #region Busy
-
-        public override void SetBusy(string text = null)
-        {
-            Image graphImage = graphEditor.Camera.ToImage((int)graphEditor.Camera.GlobalFullWidth, (int)graphEditor.Camera.GlobalFullHeight, new SolidBrush(GraphEditorBackColor));
-            graphImageSub.Source = graphImage.ToBitmapImage();
-            graphImageSub.Width = graphGrid.ActualWidth;
-            graphImageSub.Height = graphGrid.ActualHeight;
-            graphImageSub.Visibility = Visibility.Visible;
-            GraphHost.Visibility = Visibility.Collapsed;
-            BusyText = text;
-            IsBusy = true;
-        }
-
-        public override void EndBusy()
-        {
-            IsBusy = false;
-            GraphHost.Visibility = Visibility.Visible;
-            graphImageSub.Visibility = Visibility.Collapsed;
-        }
-
-        #endregion
 
         private string _statusText;
         public string StatusText
@@ -3053,11 +3024,11 @@ namespace LegendaryExplorer.Tools.WwiseEditor
             soundPanel.HIRCEventSettingsRequested -= SoundPanel_HIRCEventSettingsRequested;
             soundPanel.HIRCEventOpenInPackageEditorRequested -= SoundPanel_HIRCEventOpenInPackageEditorRequested;
             soundPanel.Dispose();
-            graphEditor.Camera.MouseDown -= GraphEditor_BackgroundMouseDown;
-            
+            graphEditor.BackgroundMouseDown -= GraphEditor_BackgroundMouseDown;
+            graphEditor.NodeMouseDown -= Node_MouseDown;
+
             foreach (var x in CurrentObjects)
             {
-                x.MouseDown -= Node_MouseDown;
                 x.Dispose();
             }
 

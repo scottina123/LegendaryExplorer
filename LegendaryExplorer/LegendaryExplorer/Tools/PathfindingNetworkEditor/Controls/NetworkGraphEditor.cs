@@ -244,6 +244,21 @@ public class NetworkGraphEditor : Border
         set => SetValue(DisableArrowKeyPanningProperty, value);
     }
 
+    public static readonly DependencyProperty ShowScaleBarProperty =
+        DependencyProperty.Register(nameof(ShowScaleBar), typeof(bool), typeof(NetworkGraphEditor),
+            new PropertyMetadata(true, (d, e) => ((NetworkGraphEditor)d)._scaleBarContainer.Visibility =
+                (bool)e.NewValue ? Visibility.Visible : Visibility.Collapsed));
+
+    /// <summary>
+    /// Shows the world-unit scale bar in the bottom-left corner. Graphs whose coordinates are not
+    /// world units (node layouts rather than maps) turn it off.
+    /// </summary>
+    public bool ShowScaleBar
+    {
+        get => (bool)GetValue(ShowScaleBarProperty);
+        set => SetValue(ShowScaleBarProperty, value);
+    }
+
     // ------------------------------------------------------------------
     //  Background image
     // ------------------------------------------------------------------
