@@ -87,11 +87,11 @@ public partial class DuplicateIssuesDialog : TrackingNotifyPropertyChangedWindow
         if (!IsCurrentPackage)
             return 0;
 
-        int changed = DuplicateIndexRepairer.FixDuplicateIndices(package);
+        DuplicateIndexRepairResult result = DuplicateIndexRepairer.Repair(package);
         refreshEditor?.Invoke();
         RefreshIssues();
-        StatusText = $"Reindexed {changed} entries. {Issues.Count} duplicate issues remain. Changes are not saved.";
-        return changed;
+        StatusText = $"Merged {result.Merged} and renumbered {result.Renamed} entries. {Issues.Count} duplicate issues remain. Changes are not saved.";
+        return result.Changed;
     }
 
     internal void ConfirmAndFixDuplicateIssues()
@@ -105,8 +105,11 @@ public partial class DuplicateIssuesDialog : TrackingNotifyPropertyChangedWindow
 
         if (MessageBox.Show(this,
                 "Fix all duplicate object indexes in this package?\n\n"
-                + "Duplicate exports and imports will be assigned unused object indexes. This changes their object paths. "
-                + "The first occurrence of each duplicate will keep its index.\n\nChanges will remain unsaved until you save the package.",
+                + "The first occurrence of each duplicate is kept as it is.\n"
+                + "• Duplicate imports, and duplicate exports identical to the first occurrence, are merged into it: "
+                + "references are repointed to it, children move under it, and the duplicate is trashed.\n"
+                + "• Duplicate exports that differ from the first occurrence are given unused object indexes, which changes their object paths.\n\n"
+                + "Changes will remain unsaved until you save the package.",
                 "Fix all duplicate issues", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
         {
             try

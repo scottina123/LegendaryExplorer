@@ -257,15 +257,13 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 .ToList();
         }
 
-        private sealed record DuplicateIndexReindexTarget(
-            string ParentPath,
-            string ObjectName,
-            string ClassName);
-
         private sealed record DuplicateIndexReindexSummary(
-            int ReindexedGroupCount,
-            int ReindexedEntryCount,
-            List<string> RemainingDuplicates);
+            DuplicateIndexRepairResult Result,
+            List<string> RemainingDuplicates)
+        {
+            public string Describe() =>
+                $"Merged {Result.Merged} duplicate entr{(Result.Merged == 1 ? "y" : "ies")} into the first occurrence and renumbered {Result.Renamed}.";
+        }
 
         internal sealed record BulkPropertyClassTarget(
             string ClassName,
@@ -1347,7 +1345,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
             int duplicateGroupCount = GetDuplicateIndexGroups(pew.Pcc).Count;
             if (MessageBox.Show(pew,
-                    $"This will reindex every export or import involved in duplicate indexing in the current package.\n\nDetected {duplicateGroupCount} duplicate group{(duplicateGroupCount == 1 ? string.Empty : "s")} and {duplicates.Count} duplicate entry warning{(duplicates.Count == 1 ? string.Empty : "s")}.\n\nMatching entries under the same parent and class will be renumbered starting at 1. Back up the file first.\n\nContinue?",
+                    $"This will reindex every export or import involved in duplicate indexing in the current package.\n\nDetected {duplicateGroupCount} duplicate group{(duplicateGroupCount == 1 ? string.Empty : "s")} and {duplicates.Count} duplicate entry warning{(duplicates.Count == 1 ? string.Empty : "s")}.\n\nThe first occurrence of each duplicate is kept. Duplicate imports, and duplicate exports identical to the first occurrence, are merged into it (references repointed, children moved, duplicate trashed). Duplicate exports that differ are given unused indexes. Back up the file first.\n\nContinue?",
                     "Reindex duplicate indexes",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning) != MessageBoxResult.Yes)
@@ -1377,7 +1375,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                     if (summary.RemainingDuplicates.Count == 0)
                     {
                         MessageBox.Show(pew,
-                            $"Reindexed {summary.ReindexedEntryCount} entr{(summary.ReindexedEntryCount == 1 ? "y" : "ies")} across {summary.ReindexedGroupCount} duplicate group{(summary.ReindexedGroupCount == 1 ? string.Empty : "s")}.",
+                            summary.Describe(),
                             "Reindex duplicate indexes",
                             MessageBoxButton.OK,
                             MessageBoxImage.Information);
@@ -1386,7 +1384,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
                     var lines = new List<string>
                     {
-                        $"Reindexed {summary.ReindexedEntryCount} entr{(summary.ReindexedEntryCount == 1 ? "y" : "ies")} across {summary.ReindexedGroupCount} duplicate group{(summary.ReindexedGroupCount == 1 ? string.Empty : "s") }.",
+                        summary.Describe(),
                         string.Empty,
                         "Remaining duplicate indexes:",
                     };
@@ -1951,33 +1949,11 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
         private static DuplicateIndexReindexSummary ReindexAllDuplicateIndices(IMEPackage package)
         {
-            int reindexedGroupCount = 0;
-            int reindexedEntryCount = 0;
-
-            while (GetNextDuplicateIndexTarget(package) is { } target)
-            {
-                int changedEntries = ReindexDuplicateIndexTarget(package, target);
-                if (changedEntries == 0)
-                {
-                    break;
-                }
-
-                reindexedGroupCount++;
-                reindexedEntryCount += changedEntries;
-            }
-
+            DuplicateIndexRepairResult result = DuplicateIndexRepairer.Repair(package);
             List<string> remainingDuplicates = EntryChecker.CheckForDuplicateIndices(package)
                 .Select(duplicate => duplicate.Message)
                 .ToList();
-            return new DuplicateIndexReindexSummary(reindexedGroupCount, reindexedEntryCount, remainingDuplicates);
-        }
-
-        private static DuplicateIndexReindexTarget GetNextDuplicateIndexTarget(IMEPackage package)
-        {
-            List<IEntry> nextDuplicateGroup = GetDuplicateIndexGroups(package).FirstOrDefault();
-            return nextDuplicateGroup == null
-                ? null
-                : new DuplicateIndexReindexTarget(nextDuplicateGroup[0].ParentInstancedFullPath, nextDuplicateGroup[0].ObjectName.Name, nextDuplicateGroup[0].ClassName);
+            return new DuplicateIndexReindexSummary(result, remainingDuplicates);
         }
 
         private static List<List<IEntry>> GetDuplicateIndexGroups(IMEPackage package)
@@ -2018,33 +1994,6 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             return string.IsNullOrWhiteSpace(entry?.InstancedFullPath)
                 ? 0
                 : entry.InstancedFullPath.Count(ch => ch == '.');
-        }
-
-        private static int ReindexDuplicateIndexTarget(IMEPackage package, DuplicateIndexReindexTarget target)
-        {
-            List<IEntry> entries = EnumeratePackageEntries(package)
-                .Where(entry => !ShouldIgnoreDuplicateIndexEntry(entry)
-                                && string.Equals(entry.ParentInstancedFullPath, target.ParentPath, StringComparison.OrdinalIgnoreCase)
-                                && string.Equals(entry.ObjectName.Name, target.ObjectName, StringComparison.OrdinalIgnoreCase)
-                                && string.Equals(entry.ClassName, target.ClassName, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(entry => entry.indexValue)
-                .ThenBy(entry => entry.UIndex)
-                .ToList();
-
-            int changedEntries = 0;
-            for (int index = 1; index <= entries.Count; index++)
-            {
-                IEntry entry = entries[index - 1];
-                if (entry.indexValue == index)
-                {
-                    continue;
-                }
-
-                entry.indexValue = index;
-                changedEntries++;
-            }
-
-            return changedEntries;
         }
 
         private static List<PropNameStaticArrayIdxPair> GetCommonRootProperties(List<ExportEntry> exports)

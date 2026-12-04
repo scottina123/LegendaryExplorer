@@ -19,13 +19,13 @@ public class DuplicateIndexRepairTests
     [DataRow(MEGame.ME3)]
     [DataRow(MEGame.LE3)]
     [DataRow(MEGame.UDK)]
-    public void PreservesKeeperAndExistingNumbersAndPersistsWithoutChangingReferencesOrData(MEGame game)
+    public void RenumbersDifferingExportsPreservingKeeperAndExistingNumbersWithoutChangingReferencesOrData(MEGame game)
     {
         using var package = MEPackageHandler.CreateMemoryEmptyPackage("Duplicates.pcc", game);
-        var first = package.CreateExport("Object", "Object", indexed: false);
-        var reserved = package.CreateExport(new NameReference("Object", 1), "Object", indexed: false);
-        var duplicate = package.CreateExport("Object", "Object", indexed: false);
-        var secondDuplicate = package.CreateExport("Object", "Object", indexed: false);
+        var first = Marked(package.CreateExport("Object", "Object", indexed: false), 0);
+        var reserved = Marked(package.CreateExport(new NameReference("Object", 1), "Object", indexed: false), 1);
+        var duplicate = Marked(package.CreateExport("Object", "Object", indexed: false), 2);
+        var secondDuplicate = Marked(package.CreateExport("Object", "Object", indexed: false), 3);
         var source = package.CreateExport("Source", "Object", indexed: false);
         source.WriteProperties(new PropertyCollection
         {
@@ -37,7 +37,7 @@ public class DuplicateIndexRepairTests
         var originalData = package.Exports.Select(entry => entry.Data).ToArray();
         var originalNames = package.Names.ToArray();
 
-        Assert.AreEqual(2, DuplicateIndexRepairer.FixDuplicateIndices(package));
+        Assert.AreEqual(new DuplicateIndexRepairResult(0, 2), DuplicateIndexRepairer.Repair(package));
 
         Assert.AreEqual(0, first.indexValue);
         Assert.AreEqual(1, reserved.indexValue);
@@ -60,7 +60,75 @@ public class DuplicateIndexRepairTests
     }
 
     [TestMethod]
-    public void RepairsImportsAndExportImportCollisionsInCheckerTableOrder()
+    [DataRow(MEGame.ME3)]
+    [DataRow(MEGame.LE3)]
+    [DataRow(MEGame.UDK)]
+    public void MergesDuplicateImportsIntoTheFirstOccurrenceAndRepointsReferences(MEGame game)
+    {
+        using var package = MEPackageHandler.CreateMemoryEmptyPackage("Duplicates.pcc", game);
+        var outer = AddImport(package, "Package", "SFXGame");
+        var keeper = AddImport(package, "Function", "ASSetTitles", outer);
+        var duplicate = AddImport(package, "Function", "ASSetTitles", outer);
+        var duplicateParameter = AddImport(package, "StrProperty", "sTitle", duplicate);
+        var source = package.CreateExport("Source", "Object", indexed: false);
+        source.SuperClass = duplicate;
+        source.Archetype = duplicate;
+        source.WriteProperties(new PropertyCollection
+        {
+            new ObjectProperty(duplicate, "Target"),
+            new StructProperty("Holder", new PropertyCollection { new ObjectProperty(duplicateParameter, "Parameter") }, "Nested"),
+            new DelegateProperty(new ScriptDelegate(duplicate.UIndex, "ASSetTitles"), "Callback")
+        });
+        var bystander = Marked(package.CreateExport("Bystander", "Object", indexed: false), 7);
+        byte[] bystanderData = bystander.Data;
+
+        Assert.AreEqual(new DuplicateIndexRepairResult(1, 0), DuplicateIndexRepairer.Repair(package));
+
+        Assert.AreEqual("SFXGame.ASSetTitles", keeper.InstancedFullPath);
+        AssertTrashed(duplicate);
+        Assert.AreSame(keeper, duplicateParameter.Parent, "Children of the duplicate move to the first occurrence, keeping their path.");
+        Assert.AreEqual("SFXGame.ASSetTitles.sTitle", duplicateParameter.InstancedFullPath);
+        Assert.AreEqual(keeper.UIndex, source.idxSuperClass);
+        Assert.AreEqual(keeper.UIndex, source.idxArchetype);
+        Assert.AreEqual(keeper.UIndex, source.GetProperty<ObjectProperty>("Target").Value);
+        Assert.AreEqual(duplicateParameter.UIndex,
+            source.GetProperty<StructProperty>("Nested").GetProp<ObjectProperty>("Parameter").Value);
+        Assert.AreEqual(keeper.UIndex, source.GetProperty<DelegateProperty>("Callback").Value.ContainingObjectUIndex);
+        CollectionAssert.AreEqual(bystanderData, bystander.Data);
+        AssertNoDuplicates(package);
+        Assert.AreEqual(0, DuplicateIndexRepairer.FixDuplicateIndices(package));
+
+        using var stream = package.SaveToStream(compress: false);
+        stream.Position = 0;
+        using var reopened = MEPackageHandler.OpenMEPackageFromStream(stream);
+        AssertNoDuplicates(reopened);
+        Assert.AreEqual(keeper.UIndex, reopened.GetUExport(source.UIndex).GetProperty<ObjectProperty>("Target").Value);
+    }
+
+    [TestMethod]
+    public void MergesDuplicateChildrenMovedUnderTheFirstOccurrence()
+    {
+        using var package = CreatePackage();
+        var keeper = AddImport(package, "Package", "Outer");
+        var keeperChild = AddImport(package, "Object", "Shared", keeper);
+        var duplicate = AddImport(package, "Package", "Outer");
+        var duplicateChild = AddImport(package, "Object", "Shared", duplicate);
+        var uniqueChild = AddImport(package, "Object", "OnlyInDuplicate", duplicate);
+        var source = package.CreateExport("Source", "Object", indexed: false);
+        source.WriteProperty(new ObjectProperty(duplicateChild, "Target"));
+
+        Assert.AreEqual(new DuplicateIndexRepairResult(2, 0), DuplicateIndexRepairer.Repair(package));
+
+        AssertTrashed(duplicate);
+        AssertTrashed(duplicateChild);
+        Assert.AreSame(keeper, keeperChild.Parent);
+        Assert.AreSame(keeper, uniqueChild.Parent);
+        Assert.AreEqual(keeperChild.UIndex, source.GetProperty<ObjectProperty>("Target").Value);
+        AssertNoDuplicates(package);
+    }
+
+    [TestMethod]
+    public void MergesImportsIntoAnEarlierExportAndDuplicateImportsInCheckerTableOrder()
     {
         using var package = CreatePackage();
         var earlierImport = AddImport(package, "Object", "Shared");
@@ -68,14 +136,79 @@ public class DuplicateIndexRepairTests
         var secondImport = AddImport(package, "Object", "Shared");
         var importKeeper = AddImport(package, "Object", "Imported");
         var importDuplicate = AddImport(package, "Object", "Imported");
+        var source = package.CreateExport("Source", "Object", indexed: false);
+        source.WriteProperties(new PropertyCollection
+        {
+            new ObjectProperty(earlierImport, "First"),
+            new ObjectProperty(secondImport, "Second"),
+            new ObjectProperty(importDuplicate, "Third")
+        });
 
-        Assert.AreEqual(3, DuplicateIndexRepairer.FixDuplicateIndices(package));
+        Assert.AreEqual(new DuplicateIndexRepairResult(3, 0), DuplicateIndexRepairer.Repair(package));
 
-        Assert.AreEqual(0, export.indexValue, "Exports precede imports in the checker even when an import was created first.");
-        Assert.AreEqual(1, earlierImport.indexValue);
-        Assert.AreEqual(2, secondImport.indexValue);
-        Assert.AreEqual(0, importKeeper.indexValue);
-        Assert.AreEqual(1, importDuplicate.indexValue);
+        Assert.AreEqual("Shared", export.InstancedFullPath, "Exports precede imports in the checker even when an import was created first.");
+        Assert.AreEqual("Imported", importKeeper.InstancedFullPath);
+        AssertTrashed(earlierImport);
+        AssertTrashed(secondImport);
+        AssertTrashed(importDuplicate);
+        Assert.AreEqual(export.UIndex, source.GetProperty<ObjectProperty>("First").Value);
+        Assert.AreEqual(export.UIndex, source.GetProperty<ObjectProperty>("Second").Value);
+        Assert.AreEqual(importKeeper.UIndex, source.GetProperty<ObjectProperty>("Third").Value);
+        AssertNoDuplicates(package);
+    }
+
+    [TestMethod]
+    [DataRow(MEGame.ME3)]
+    [DataRow(MEGame.LE3)]
+    [DataRow(MEGame.UDK)]
+    public void MergesExportsIdenticalToTheFirstOccurrence(MEGame game)
+    {
+        using var package = MEPackageHandler.CreateMemoryEmptyPackage("Duplicates.pcc", game);
+        var keeper = Marked(package.CreateExport("Asset", "Object", indexed: false), 5);
+        var duplicate = Marked(package.CreateExport("Asset", "Object", indexed: false), 5);
+        var duplicateChild = package.CreateExport("Component", "Object", duplicate, indexed: false);
+        var source = package.CreateExport("Source", "Object", indexed: false);
+        source.Archetype = duplicate;
+        source.WriteProperties(new PropertyCollection
+        {
+            new ObjectProperty(duplicate, "Target"),
+            new ObjectProperty(duplicateChild, "Child")
+        });
+
+        Assert.AreEqual(new DuplicateIndexRepairResult(1, 0), DuplicateIndexRepairer.Repair(package));
+
+        AssertTrashed(duplicate);
+        Assert.AreEqual(0, keeper.indexValue);
+        Assert.AreSame(keeper, duplicateChild.Parent);
+        Assert.AreEqual(keeper.UIndex, source.idxArchetype);
+        Assert.AreEqual(keeper.UIndex, source.GetProperty<ObjectProperty>("Target").Value);
+        Assert.AreEqual(duplicateChild.UIndex, source.GetProperty<ObjectProperty>("Child").Value);
+        Assert.AreEqual(5, keeper.GetProperty<IntProperty>("Marker").Value);
+        AssertNoDuplicates(package);
+
+        using var stream = package.SaveToStream(compress: false);
+        stream.Position = 0;
+        using var reopened = MEPackageHandler.OpenMEPackageFromStream(stream);
+        AssertNoDuplicates(reopened);
+        Assert.AreEqual(keeper.UIndex, reopened.GetUExport(source.UIndex).GetProperty<ObjectProperty>("Target").Value);
+    }
+
+    [TestMethod]
+    public void RenumbersExportsThatDifferInFlagsOrHeaderReferences()
+    {
+        using var package = CreatePackage();
+        var keeper = package.CreateExport("Asset", "Object", indexed: false);
+        var differentFlags = package.CreateExport("Asset", "Object", indexed: false);
+        differentFlags.ObjectFlags |= UnrealFlags.EObjectFlags.Public;
+        var archetype = package.CreateExport("Archetype", "Object", indexed: false);
+        var differentArchetype = package.CreateExport("Asset", "Object", indexed: false);
+        differentArchetype.Archetype = archetype;
+
+        Assert.AreEqual(new DuplicateIndexRepairResult(0, 2), DuplicateIndexRepairer.Repair(package));
+
+        Assert.AreEqual(0, keeper.indexValue);
+        Assert.AreEqual(1, differentFlags.indexValue);
+        Assert.AreEqual(2, differentArchetype.indexValue);
         AssertNoDuplicates(package);
     }
 
@@ -83,10 +216,10 @@ public class DuplicateIndexRepairTests
     public void UsesRenderedPathToAvoidLiteralSuffixCollisions()
     {
         using var package = CreatePackage();
-        var first = package.CreateExport("Object", "Object", indexed: false);
-        var literal = package.CreateExport("Object_0", "Object", indexed: false);
-        var duplicate = package.CreateExport("Object", "Object", indexed: false);
-        var numberedAlias = package.CreateExport(new NameReference("Object", 1), "Object", indexed: false);
+        var first = Marked(package.CreateExport("Object", "Object", indexed: false), 0);
+        var literal = Marked(package.CreateExport("Object_0", "Object", indexed: false), 1);
+        var duplicate = Marked(package.CreateExport("Object", "Object", indexed: false), 2);
+        var numberedAlias = Marked(package.CreateExport(new NameReference("Object", 1), "Object", indexed: false), 3);
 
         Assert.AreEqual(2, DuplicateIndexRepairer.FixDuplicateIndices(package));
 
@@ -104,8 +237,8 @@ public class DuplicateIndexRepairTests
         // Children can occur earlier than their outer in the export table.
         var firstChild = package.CreateExport("Child", "Object", indexed: false);
         var secondChild = package.CreateExport("Child", "Object", indexed: false);
-        var firstParent = package.CreateExport("Parent", "Package", indexed: false);
-        var secondParent = package.CreateExport("Parent", "Package", indexed: false);
+        var firstParent = Marked(package.CreateExport("Parent", "Package", indexed: false), 0);
+        var secondParent = Marked(package.CreateExport("Parent", "Package", indexed: false), 1);
         firstChild.Parent = firstParent;
         secondChild.Parent = secondParent;
         Assert.AreEqual(2, EntryChecker.CheckForDuplicateIndices(package).Count);
@@ -123,11 +256,11 @@ public class DuplicateIndexRepairTests
     public void RechecksDescendantCollisionsIntroducedByAParentRename()
     {
         using var package = CreatePackage();
-        var firstParent = package.CreateExport("Parent", "Package", indexed: false);
-        var duplicateParent = package.CreateExport("Parent", "Package", indexed: false);
+        var firstParent = Marked(package.CreateExport("Parent", "Package", indexed: false), 0);
+        var duplicateParent = Marked(package.CreateExport("Parent", "Package", indexed: false), 1);
         var differentClassParent = package.CreateExport(new NameReference("Parent", 1), "Object", indexed: false);
-        var movedChild = package.CreateExport("Child", "Object", duplicateParent, indexed: false);
-        var otherChild = package.CreateExport("Child", "Object", differentClassParent, indexed: false);
+        var movedChild = Marked(package.CreateExport("Child", "Object", duplicateParent, indexed: false), 0);
+        var otherChild = Marked(package.CreateExport("Child", "Object", differentClassParent, indexed: false), 1);
         Assert.AreEqual(1, EntryChecker.CheckForDuplicateIndices(package).Count);
 
         Assert.AreEqual(2, DuplicateIndexRepairer.FixDuplicateIndices(package));
@@ -143,14 +276,14 @@ public class DuplicateIndexRepairTests
     public void PreservesClassAndCaseDistinctionsAndIgnoredTrashPackages()
     {
         using var package = CreatePackage();
-        var material = package.CreateExport("Asset", "Material", indexed: false);
+        var material = Marked(package.CreateExport("Asset", "Material", indexed: false), 0);
         var texture = package.CreateExport("Asset", "Texture2D", indexed: false);
-        var materialDuplicate = package.CreateExport("Asset", "Material", indexed: false);
+        var materialDuplicate = Marked(package.CreateExport("Asset", "Material", indexed: false), 1);
         var lowerCase = package.CreateExport("LowerCasePlaceholder", "Material", indexed: false);
         var trash = package.CreateExport(UnrealPackageFile.TrashPackageName.ToLowerInvariant(), "Package", indexed: false);
         var trashDuplicate = package.CreateExport(UnrealPackageFile.TrashPackageName.ToLowerInvariant(), "Package", indexed: false);
-        var trashChild = package.CreateExport("Asset", "Object", trash, indexed: false);
-        var trashChildDuplicate = package.CreateExport("Asset", "Object", trash, indexed: false);
+        var trashChild = Marked(package.CreateExport("Asset", "Object", trash, indexed: false), 0);
+        var trashChildDuplicate = Marked(package.CreateExport("Asset", "Object", trash, indexed: false), 1);
         // Disk packages may contain name entries that differ only by case, while normal name insertion
         // coalesces them. Rename a distinct table slot to construct that exact checker distinction.
         package.replaceName(package.findName("LowerCasePlaceholder"), "asset");
@@ -169,8 +302,8 @@ public class DuplicateIndexRepairTests
     public void FindsAFreeNumberEvenWhenTheDuplicateNumberIsTheMaximumInteger()
     {
         using var package = CreatePackage();
-        var first = package.CreateExport(new NameReference("Object", int.MaxValue), "Object", indexed: false);
-        var duplicate = package.CreateExport(new NameReference("Object", int.MaxValue), "Object", indexed: false);
+        var first = Marked(package.CreateExport(new NameReference("Object", int.MaxValue), "Object", indexed: false), 0);
+        var duplicate = Marked(package.CreateExport(new NameReference("Object", int.MaxValue), "Object", indexed: false), 1);
 
         Assert.AreEqual(1, DuplicateIndexRepairer.FixDuplicateIndices(package));
 
@@ -208,11 +341,25 @@ public class DuplicateIndexRepairTests
 
     private static IMEPackage CreatePackage() => MEPackageHandler.CreateMemoryEmptyPackage("Duplicates.pcc", MEGame.LE3);
 
-    private static ImportEntry AddImport(IMEPackage package, string className, NameReference name)
+    /// <summary>Gives an export data that differs from exports with another marker</summary>
+    private static ExportEntry Marked(ExportEntry export, int marker)
     {
-        var import = new ImportEntry(package, null, name) { ClassName = className, PackageFile = "Core" };
+        export.WriteProperty(new IntProperty(marker, "Marker"));
+        return export;
+    }
+
+    private static ImportEntry AddImport(IMEPackage package, string className, NameReference name, IEntry parent = null)
+    {
+        var import = new ImportEntry(package, parent, name) { ClassName = className, PackageFile = "Core" };
         package.AddImport(import);
         return import;
+    }
+
+    private static void AssertTrashed(IEntry entry)
+    {
+        Assert.AreEqual("Package", entry.ClassName);
+        // The first trashed export becomes the trash container itself
+        Assert.IsTrue(entry.ObjectName.Name is "Trash" or UnrealPackageFile.TrashPackageName, entry.ObjectName.Instanced);
     }
 
     private static void AssertNoDuplicates(IMEPackage package)

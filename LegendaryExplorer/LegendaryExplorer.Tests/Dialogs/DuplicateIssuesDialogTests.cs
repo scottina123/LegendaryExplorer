@@ -122,14 +122,15 @@ public class DuplicateIssuesDialogTests
     private static void FixAllRescansNestedAndImportedDuplicatesWithoutChangingOtherData()
     {
         using var package = MEPackageHandler.CreateMemoryEmptyPackage("DuplicateRepair.pcc", MEGame.LE3);
-        var firstParent = package.CreateExport("Group", "Package", indexed: false);
-        var secondParent = package.CreateExport("Group", "Package", indexed: false);
+        // Differing exports are renumbered; identical exports and duplicate imports are merged.
+        var firstParent = Marked(package.CreateExport("Group", "Package", indexed: false), 0);
+        var secondParent = Marked(package.CreateExport("Group", "Package", indexed: false), 1);
         var firstChild = package.CreateExport("Child", "Object", firstParent, indexed: false);
         var secondChild = package.CreateExport("Child", "Object", secondParent, indexed: false);
-        var sibling1 = package.CreateExport("Twin", "Object", firstParent, indexed: false);
-        var sibling2 = package.CreateExport("Twin", "Object", firstParent, indexed: false);
-        var sibling3 = package.CreateExport("Twin", "Object", firstParent, indexed: false);
-        var reservedSibling = package.CreateExport("Twin", "Object", firstParent, indexed: false);
+        var sibling1 = Marked(package.CreateExport("Twin", "Object", firstParent, indexed: false), 0);
+        var sibling2 = Marked(package.CreateExport("Twin", "Object", firstParent, indexed: false), 1);
+        var sibling3 = Marked(package.CreateExport("Twin", "Object", firstParent, indexed: false), 2);
+        var reservedSibling = Marked(package.CreateExport("Twin", "Object", firstParent, indexed: false), 3);
         reservedSibling.ObjectName = new NameReference("Twin", 1);
         var unaffected = package.CreateExport("Unrelated", "Object", indexed: false);
         unaffected.WriteProperty(new ObjectProperty(secondChild.UIndex, "ReferenceToRenamedParentChild"));
@@ -168,8 +169,12 @@ public class DuplicateIssuesDialogTests
                 "A pre-existing unique instance number must not be reused or renumbered.");
             Assert.AreEqual(new NameReference("Unrelated"), unaffected.ObjectName);
             Assert.AreEqual(new NameReference("ImportedTwin"), imported1.ObjectName);
+            Assert.AreEqual("Package", imported2.ClassName, "A duplicate import names the same object, so it is merged and trashed rather than renumbered.");
+            Assert.AreEqual(new NameReference("Trash"), imported2.ObjectName);
+            StringAssert.Contains(dialog.StatusText, "Merged 1 and renumbered");
             CollectionAssert.AreEqual(originalIndexes, entries.Select(entry => entry.UIndex).ToArray());
-            CollectionAssert.AreEqual(originalParents, entries.Select(entry => entry.idxLink).ToArray());
+            CollectionAssert.AreEqual(originalParents.Where((_, index) => entries[index] != imported2).ToArray(),
+                entries.Where(entry => entry != imported2).Select(entry => entry.idxLink).ToArray());
             foreach (var (export, data) in originalData)
                 CollectionAssert.AreEqual(data, export.Data, "Fixing names must preserve export data and all object references.");
 
@@ -247,6 +252,12 @@ public class DuplicateIssuesDialogTests
             owner.SetPackage(null);
             owner.Close();
         }
+    }
+
+    private static ExportEntry Marked(ExportEntry export, int marker)
+    {
+        export.WriteProperty(new IntProperty(marker, "Marker"));
+        return export;
     }
 
     private sealed class TestPackageOwner() : WPFBase("Duplicate issues test", false)
