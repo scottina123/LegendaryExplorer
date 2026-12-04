@@ -207,4 +207,9 @@
   <setting name="ScriptIDE_ActiveTheme" type="string" defaultvalue=""/>
   <setting name="ScriptIDE_SavedThemes" type="Dictionary&lt;string, ThemeData&gt;" defaultvalue="new Dictionary&lt;string, ThemeData&gt;()"/>
 
+  <!-- Settings > Development (Build LEX / Push to Beta). Shown by the window's own Development tab, so no category -->
+  <setting name="Development_RepositoryPath" type="string" defaultvalue=""/>
+  <setting name="Development_BuildConfiguration" type="string" defaultvalue="Debug"/>
+  <setting name="Development_GitHubAccount" type="string" defaultvalue=""/>
+
 </appsettings>

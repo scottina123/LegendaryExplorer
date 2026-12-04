@@ -39,6 +39,11 @@
 	<PropertyGroup Condition="'$(Configuration)'=='Release' And '$(Platform)'=='x64'">
 		<OutputPath>bin\x64\WinRelease\</OutputPath>
 	</PropertyGroup>
+	<!-- Settings > Development builds here when the running LEX holds the normal output open; the staged build is copied over the normal
+	     output once LEX exits. Only this project reads the property, so referenced projects keep their own outputs -->
+	<PropertyGroup Condition="'$(LexStagedOutputPath)' != ''">
+		<OutputPath>$(LexStagedOutputPath)</OutputPath>
+	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)'=='Debug'">
 		<DebugType>pdbonly</DebugType>

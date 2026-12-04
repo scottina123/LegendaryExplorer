@@ -1,0 +1,187 @@
+<UserControl x:Class="LegendaryExplorer.MainWindow.Development.DevelopmentPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:dev="clr-namespace:LegendaryExplorer.MainWindow.Development"
+             xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
+             xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit"
+             mc:Ignorable="d" d:DesignWidth="520"
+             d:DataContext="{d:DesignInstance dev:DevelopmentService}">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+        <Style x:Key="SectionHeader" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,10,0,4"/>
+        </Style>
+        <Style x:Key="StatusText" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+        </Style>
+        <!-- Tree expander chevron, drawn in the theme's text colour -->
+        <Style x:Key="ChevronToggle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border Background="Transparent">
+                            <Path x:Name="Glyph" Data="M 5,3 L 10,8 L 5,13" StrokeThickness="1.4" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Stroke="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" RenderTransformOrigin="0.5,0.5"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Glyph" Property="RenderTransform">
+                                    <Setter.Value>
+                                        <RotateTransform Angle="90"/>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Glyph" Property="Stroke" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <StackPanel Margin="5,0,5,5">
+        <!-- GitHub -->
+        <TextBlock Style="{StaticResource SectionHeader}" Margin="0,4,0,4" Text="GitHub"/>
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Margin="4,0,0,0" Padding="8,2" Content="Disconnect" Command="{Binding DisconnectCommand}"
+                    ToolTip="Signs the selected account out of Git Credential Manager"/>
+            <Button DockPanel.Dock="Right" Margin="4,0,0,0" Padding="8,2" Content="{Binding ConnectButtonText}" Command="{Binding ConnectCommand}"
+                    ToolTip="Signs in to GitHub through Git Credential Manager (browser or device code). The credential is stored by Windows Credential Manager, never by LEX."/>
+            <TextBlock VerticalAlignment="Center" Margin="0,0,6,0" Text="Account:"/>
+            <ComboBox ItemsSource="{Binding Accounts}" SelectedItem="{Binding ConnectedAccount}" IsEnabled="{Binding IsConnected}"
+                      ToolTip="The GitHub account pushes sign in as. Pick another signed-in account to switch."/>
+        </DockPanel>
+        <TextBlock Style="{StaticResource StatusText}" Margin="0,3,0,0" Text="{Binding AccountStatus}"/>
+
+        <!-- Repository -->
+        <TextBlock Margin="0,8,0,2" Text="Source repository:"/>
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Margin="4,0,0,0" Padding="8,2" Content="Browse" Click="BrowseRepository_Click"/>
+            <Button DockPanel.Dock="Right" Margin="4,0,0,0" Padding="8,2" Content="Refresh" Command="{Binding RefreshCommand}"
+                    ToolTip="Reloads the branch, account and changes list"/>
+            <xctk:WatermarkTextBox x:Name="RepositoryPathBox" VerticalContentAlignment="Center" Padding="2"
+                                   Text="{Binding RepositoryPathSetting, UpdateSourceTrigger=LostFocus}" KeyDown="RepositoryPathBox_KeyDown"
+                                   Watermark="{Binding RepositoryPathWatermark}"
+                                   ToolTip="Leave empty to use the checkout this LEX was built from. Set it to use another LegendaryExplorer clone."/>
+        </DockPanel>
+        <TextBlock Margin="0,3,0,0" Text="{Binding RepositoryStatus}" TextWrapping="Wrap">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock" BasedOn="{StaticResource StatusText}">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding RepositoryHasProblem}" Value="True">
+                            <Setter Property="Foreground" Value="#E0A030"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+
+        <!-- Build -->
+        <TextBlock Style="{StaticResource SectionHeader}" Text="Build"/>
+        <DockPanel>
+            <Button DockPanel.Dock="Left" Padding="10,3" MinWidth="90" Content="Build LEX" Command="{Binding BuildCommand}"
+                    ToolTip="Builds LegendaryExplorer and its dependencies from the solution, like Visual Studio's Build. If this LEX is running from the build folder, the build is staged and installed when LEX closes."/>
+            <ComboBox DockPanel.Dock="Left" Margin="6,0,0,0" Width="80" ItemsSource="{Binding BuildConfigurations}" SelectedItem="{Binding BuildConfiguration}"
+                      ToolTip="Debug builds to bin\x64\WinDebug, Release to bin\x64\WinRelease"/>
+            <ProgressBar DockPanel.Dock="Right" Width="60" Height="10" Margin="6,0,0,0" IsIndeterminate="{Binding IsBuilding}"
+                         Visibility="{Binding IsBuilding, Converter={StaticResource BoolToVisibility}}"/>
+            <TextBlock Style="{StaticResource StatusText}" Margin="8,0,0,0" Text="{Binding BuildStatus}"/>
+        </DockPanel>
+
+        <!-- Push to Beta -->
+        <TextBlock Style="{StaticResource SectionHeader}" Text="Push to Beta"/>
+        <TextBlock Margin="0,0,0,2" Text="{Binding ChangesHeader}"/>
+        <!-- Visual Studio style Git Changes tree: a virtualized list of the visible rows, indented by depth -->
+        <ListBox x:Name="ChangesList" Height="240" ItemsSource="{Binding ChangesTree.Rows}" SelectionMode="Extended"
+                 HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                 KeyDown="ChangesList_KeyDown" MouseDoubleClick="ChangesList_MouseDoubleClick"
+                 ContextMenuOpening="ChangesList_ContextMenuOpening">
+            <ListBox.ContextMenu>
+                <ContextMenu/>
+            </ListBox.ContextMenu>
+            <ListBox.ItemTemplate>
+                <DataTemplate DataType="{x:Type dev:ChangeTreeNode}">
+                    <DockPanel Background="Transparent" ToolTip="{Binding ToolTip}">
+                        <TextBlock DockPanel.Dock="Right" Width="18" Margin="6,0,2,0" TextAlignment="Center" VerticalAlignment="Center"
+                                   Text="{Binding StatusLetter}" ToolTip="{Binding Change.StatusDescription}"/>
+                        <DockPanel Margin="{Binding Indent}">
+                            <ToggleButton x:Name="Chevron" DockPanel.Dock="Left" Style="{StaticResource ChevronToggle}"
+                                          IsChecked="{Binding IsExpanded}" Focusable="False"/>
+                            <CheckBox DockPanel.Dock="Left" Margin="1,0,5,0" VerticalAlignment="Center" Focusable="False"
+                                      IsChecked="{Binding IsChecked}" IsEnabled="{Binding IsCheckable}"/>
+                            <Image DockPanel.Dock="Left" Width="16" Height="16" Margin="0,0,5,0" Source="{Binding Icon}"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="NameText" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </DockPanel>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsFile}" Value="True">
+                            <Setter TargetName="Chevron" Property="Visibility" Value="Hidden"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Change.IsNestedRepository}" Value="True">
+                            <Setter TargetName="NameText" Property="Foreground" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock Margin="0,6,0,2" Text="Commit message:"/>
+        <TextBox Height="48" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                 Text="{Binding CommitMessage, UpdateSourceTrigger=PropertyChanged}"/>
+        <DockPanel Margin="0,6,0,0">
+            <Button DockPanel.Dock="Left" Padding="10,3" MinWidth="90" Content="Push to Beta" Command="{Binding PushCommand}"
+                    ToolTip="Stages and commits the ticked files, then pushes local Beta to origin/Beta. Never force-pushes, never switches branches, and asks before merging new commits from origin/Beta."/>
+            <ProgressBar DockPanel.Dock="Right" Width="60" Height="10" Margin="6,0,0,0" IsIndeterminate="{Binding IsPushing}"
+                         Visibility="{Binding IsPushing, Converter={StaticResource BoolToVisibility}}"/>
+            <TextBlock Style="{StaticResource StatusText}" Margin="8,0,0,0">
+                <Run Text="{Binding PushStatus, Mode=OneWay}"/>
+                <Hyperlink NavigateUri="{Binding LastCommitUrl}" misc:HyperlinkExtensions.IsExternal="True"
+                           Foreground="{DynamicResource {x:Static SystemColors.HotTrackBrushKey}}"
+                           ToolTip="{Binding LastCommitUrl}">
+                    <Run Text="{Binding LastCommitHash, Mode=OneWay}"/>
+                </Hyperlink>
+            </TextBlock>
+        </DockPanel>
+
+        <!-- Output -->
+        <DockPanel Margin="0,10,0,2">
+            <Button DockPanel.Dock="Right" Margin="4,0,0,0" Padding="8,1" Content="Clear" Command="{Binding ClearLogCommand}"/>
+            <Button DockPanel.Dock="Right" Margin="4,0,0,0" Padding="8,1" Content="Copy" Command="{Binding CopyLogCommand}" ToolTip="Copy the whole log"/>
+            <TextBlock FontWeight="SemiBold" VerticalAlignment="Center" Text="Output"/>
+        </DockPanel>
+        <ListBox x:Name="LogList" Height="150" ItemsSource="{Binding Log}" FontFamily="Consolas" FontSize="11" SelectionMode="Extended"
+                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                 KeyDown="LogList_KeyDown">
+            <ListBox.ItemTemplate>
+                <DataTemplate DataType="{x:Type dev:DevLogLine}">
+                    <TextBlock x:Name="LineText" Text="{Binding Text}" TextWrapping="NoWrap"/>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Kind}" Value="Error">
+                            <Setter TargetName="LineText" Property="Foreground" Value="#E05555"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Kind}" Value="Warning">
+                            <Setter TargetName="LineText" Property="Foreground" Value="#D09A20"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Kind}" Value="Success">
+                            <Setter TargetName="LineText" Property="Foreground" Value="#3AAA5A"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Kind}" Value="Command">
+                            <Setter TargetName="LineText" Property="FontWeight" Value="Bold"/>
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </StackPanel>
+</UserControl>

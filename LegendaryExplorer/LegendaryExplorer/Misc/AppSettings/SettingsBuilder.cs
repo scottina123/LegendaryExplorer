@@ -602,6 +602,21 @@ namespace LegendaryExplorer.Misc.AppSettings
             get => _scriptide_savedthemes;
             set => SetProperty(ref _scriptide_savedthemes, value);
         }
+        private static string _development_repositorypath = "";
+        public static string Development_RepositoryPath {
+            get => _development_repositorypath;
+            set => SetProperty(ref _development_repositorypath, value);
+        }
+        private static string _development_buildconfiguration = "Debug";
+        public static string Development_BuildConfiguration {
+            get => _development_buildconfiguration;
+            set => SetProperty(ref _development_buildconfiguration, value);
+        }
+        private static string _development_githubaccount = "";
+        public static string Development_GitHubAccount {
+            get => _development_githubaccount;
+            set => SetProperty(ref _development_githubaccount, value);
+        }
 
         public static string Get_SequenceEditor_Favorites (MEGame game) => game switch
         {
@@ -807,6 +822,9 @@ namespace LegendaryExplorer.Misc.AppSettings
             CustomAssetDirectories = TryGetSetting(settingsJson, "customassetdirectories", new List<string>());
             ScriptIDE_ActiveTheme = TryGetSetting(settingsJson, "scriptide_activetheme", "");
             ScriptIDE_SavedThemes = TryGetSetting(settingsJson, "scriptide_savedthemes", new Dictionary<string, ThemeData>());
+            Development_RepositoryPath = TryGetSetting(settingsJson, "development_repositorypath", "");
+            Development_BuildConfiguration = TryGetSetting(settingsJson, "development_buildconfiguration", "Debug");
+            Development_GitHubAccount = TryGetSetting(settingsJson, "development_githubaccount", "");
 
             // Settings Bridge Init
             LegendaryExplorerCoreLibSettings.Instance.ParseUnknownArrayTypesAsObject = Global_PropertyParsing_ParseUnknownArrayTypeAsObject;
@@ -949,6 +967,9 @@ namespace LegendaryExplorer.Misc.AppSettings
                     settingsJson["customassetdirectories"] = CustomAssetDirectories;
                     settingsJson["scriptide_activetheme"] = ScriptIDE_ActiveTheme.ToString();
                     settingsJson["scriptide_savedthemes"] = ScriptIDE_SavedThemes;
+                    settingsJson["development_repositorypath"] = Development_RepositoryPath.ToString();
+                    settingsJson["development_buildconfiguration"] = Development_BuildConfiguration.ToString();
+                    settingsJson["development_githubaccount"] = Development_GitHubAccount.ToString();
 
             // Retain the old key for downgrade compatibility. New versions read
             // Global_Theme; older versions still receive a meaningful dark-mode value.
