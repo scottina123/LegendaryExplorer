@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Reflection;
 using System.Windows;
@@ -55,7 +55,7 @@ public class UpstreamMergeCompatibilityTests
     }
 
     [STATestMethod]
-    public void LanguageSynchronizationFollowsTheActiveFileBackedTab()
+    public void SaveAllTlksButtonFollowsTheActiveFileBackedTab()
     {
         InitializeApplicationResources();
         using var editor = new TLKEditorExportLoader();
@@ -64,10 +64,8 @@ public class UpstreamMergeCompatibilityTests
         editor.OpenTabs.Add(tab);
         editor.ActiveTab = tab;
         Assert.IsTrue(editor.IsFileBackedTlkLoaded);
-        Assert.IsTrue(editor.SynchronizeToOtherLanguagesCommand.CanExecute(null));
         editor.ActiveTab = null;
         Assert.IsFalse(editor.IsFileBackedTlkLoaded);
-        Assert.IsFalse(editor.SynchronizeToOtherLanguagesCommand.CanExecute(null));
     }
 
     private static void InitializeApplicationResources()

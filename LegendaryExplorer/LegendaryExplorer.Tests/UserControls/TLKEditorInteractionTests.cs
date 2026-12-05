@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -75,8 +75,10 @@ public class TLKEditorInteractionTests
             FlushDispatcher();
 
             var status = (TextBlock)window.FindName("StatusBar_RightSide_LastSaved");
-            MenuItem saveAll = window.MainMenu.Items.OfType<MenuItem>()
-                .Single(item => Equals(item.Header, "Save All TLKs"));
+            var saveAll = (Button)editor.FindName("btnSaveAllTlks");
+            Assert.AreEqual(Visibility.Visible, saveAll.Visibility, "Save All TLKs lives on the toolbar for file-backed TLKs.");
+            Assert.IsFalse(window.MainMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Save All TLKs")),
+                "Save All TLKs moved from the menu bar to the toolbar.");
             var existingWindows = Application.Current.Windows.OfType<Window>().ToHashSet();
             var notifications = new List<string>();
             var notificationWatch = new DispatcherTimer(DispatcherPriority.Background)
