@@ -14,7 +14,7 @@
                         Click="Button_Click" ToolTip="{Binding DisplayName}" ToolTipService.InitialShowDelay="250"
                         AutomationProperties.Name="{Binding DisplayName}">
                     <Button.ContextMenu><mainWindow:ToolContextMenu/></Button.ContextMenu>
-                    <mainWindow:ToolTile IsFlat="True"/>
+                    <mainWindow:ToolTile/>
                 </Button>
             </DataTemplate>
         </ItemsControl.ItemTemplate>

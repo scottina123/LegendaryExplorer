@@ -14,7 +14,7 @@
         Icon="pack://application:,,,/Resources/Images/LEX_icon.ico"
         WindowStyle="None" Foreground="{x:Null}" AllowsTransparency="True"
         Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" WindowStartupLocation="CenterScreen" ResizeMode="CanMinimize"
-        BorderBrush="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" BorderThickness="2"
+        BorderThickness="0"
         Closing="MainWindow_Closing" PreviewMouseDown="MainWindow_PreviewMouseDown"
         PreviewKeyDown="MainWindow_PreviewKeyDown" Deactivated="MainWindow_Deactivated"
         AllowDrop="True" PreviewDragOver="MainWindow_PreviewDragOver" PreviewDrop="MainWindow_PreviewDrop">
@@ -24,6 +24,11 @@
     </Window.CommandBindings>
 
     <Window.Resources>
+        <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#141414"/>
+        <SolidColorBrush x:Key="{x:Static SystemColors.WindowTextBrushKey}" Color="#DDDDDD"/>
+        <SolidColorBrush x:Key="{x:Static SystemColors.ControlTextBrushKey}" Color="#DDDDDD"/>
+        <SolidColorBrush x:Key="{x:Static SystemColors.GrayTextBrushKey}" Color="#707070"/>
+        <SolidColorBrush x:Key="{x:Static SystemColors.ActiveBorderBrushKey}" Color="#303030"/>
         <SolidColorBrush x:Key="ForegroundBrush" Color="#7e8285"/>
         <SolidColorBrush x:Key="ButtonBackground" Color="#FF30343E"/>
         <SolidColorBrush x:Key="MouseOverBrush" Color="White"/>
@@ -90,8 +95,8 @@
             </Grid>
 
             <!-- Search, favorites and page navigation -->
-            <Border DockPanel.Dock="Bottom" BorderThickness="0"
-                    Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" Padding="8,7" Height="56">
+            <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="#282828"
+                    Background="#111111" Padding="8,7" Height="56">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>

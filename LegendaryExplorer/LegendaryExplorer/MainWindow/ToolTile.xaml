@@ -6,42 +6,41 @@
         <Border Width="96" Height="80" CornerRadius="11">
             <Border.Style>
                 <Style TargetType="Border">
-                    <Setter Property="BorderBrush" Value="#303842"/>
-                    <Setter Property="BorderThickness" Value="1"/>
-                    <Setter Property="Background">
-                        <Setter.Value>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#171A20" Offset="0"/>
-                                <GradientStop Color="#0E1116" Offset="1"/>
-                            </LinearGradientBrush>
-                        </Setter.Value>
-                    </Setter>
+                    <Setter Property="BorderBrush" Value="#2C2C2C"/>
+                    <Setter Property="BorderThickness" Value="0.6"/>
+                    <Setter Property="Background" Value="#191919"/>
                     <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+                            <Setter Property="BorderBrush" Value="#454545"/>
+                            <Setter Property="Background" Value="#242424"/>
+                            <Setter Property="Effect">
+                                <Setter.Value>
+                                    <DropShadowEffect Color="Black" BlurRadius="7" ShadowDepth="2" Opacity="0.3"/>
+                                </Setter.Value>
+                            </Setter>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsKeyboardFocused, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+                            <Setter Property="BorderBrush" Value="#686868"/>
+                            <Setter Property="Background" Value="#242424"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsPressed, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+                            <Setter Property="Background" Value="#111111"/>
+                        </DataTrigger>
                         <DataTrigger Binding="{Binding IsFlat, ElementName=TileRoot}" Value="True">
                             <Setter Property="BorderThickness" Value="0"/>
                             <Setter Property="Background" Value="Transparent"/>
-                        </DataTrigger>
-                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
-                            <Setter Property="BorderBrush" Value="#9BACBC"/>
-                        </DataTrigger>
-                        <DataTrigger Binding="{Binding IsKeyboardFocused, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
-                            <Setter Property="BorderBrush" Value="#9BACBC"/>
+                            <Setter Property="Effect" Value="{x:Null}"/>
                         </DataTrigger>
                     </Style.Triggers>
                 </Style>
             </Border.Style>
-            <Grid Margin="10,0,8,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="6"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <Border Height="41" CornerRadius="3" Background="{Binding MainMenuAccent}"/>
-                <Viewbox Grid.Column="1" Margin="9,0,0,0" Stretch="Uniform" StretchDirection="DownOnly">
+                <Viewbox Margin="8" Stretch="Uniform" StretchDirection="DownOnly"
+                         HorizontalAlignment="Center" VerticalAlignment="Center">
                     <TextBlock Text="{Binding Abbreviation}" FontFamily="{StaticResource AudemusUiFont}"
-                               FontWeight="Normal" FontSize="29">
+                               FontWeight="Normal" FontSize="29" TextAlignment="Center">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
-                                <Setter Property="Foreground" Value="#F4F5F7"/>
+                                <Setter Property="Foreground" Value="#DDDDDD"/>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsFlat, ElementName=TileRoot}" Value="True">
                                         <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
@@ -51,7 +50,6 @@
                         </TextBlock.Style>
                     </TextBlock>
                 </Viewbox>
-            </Grid>
         </Border>
     </Viewbox>
 </UserControl>
