@@ -47,6 +47,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     break;
             }
 
+            // Most exports hold no string refs, and parsing every export's properties is one of the most expensive
+            // parts of database generation. Parse only the exports whose property headers show they can hold one.
+            if (!StringRefPropertyProbe.MayContainStringRefs(e.Export))
+            {
+                return;
+            }
+
             ScanPropertyCollection(e.Properties, db, e.FileKey, e.Export.UIndex, e.IsDlc, e.IsMod, e.ClassName);
         }
 
@@ -133,33 +140,100 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 return;
             }
 
+            // Reference names are only built for properties that lead to a string ref: building one for every property
+            // of every parsed export allocated gigabytes of strings that were never used.
             foreach (var property in properties)
             {
-                var propertyName = property.Name.Name;
-                var referenceName = string.IsNullOrWhiteSpace(referencePrefix) ? propertyName : $"{referencePrefix}.{propertyName}";
-
                 switch (property)
                 {
                     case StringRefProperty stringRefProperty:
-                        AddUsage(db, stringRefProperty.Value, new TlkUsage(fileKey, uIndex, isInDlc, isInMod, TlkUsageContext.Package, null, null, referenceName));
+                        if (stringRefProperty.Value > 0)
+                        {
+                            AddUsage(db, stringRefProperty.Value, new TlkUsage(fileKey, uIndex, isInDlc, isInMod, TlkUsageContext.Package, null, null, GetReferenceName(referencePrefix, property)));
+                        }
                         break;
                     case StructProperty structProperty:
-                        ScanPropertyCollection(structProperty.Properties, db, fileKey, uIndex, isInDlc, isInMod, referenceName);
+                        if (ContainsStringRefs(structProperty.Properties))
+                        {
+                            ScanPropertyCollection(structProperty.Properties, db, fileKey, uIndex, isInDlc, isInMod, GetReferenceName(referencePrefix, property));
+                        }
                         break;
+                    case ArrayProperty<StringRefProperty> stringRefArray:
+                    {
+                        string referenceName = null;
+                        for (int i = 0; i < stringRefArray.Count; i++)
+                        {
+                            if (stringRefArray[i].Value > 0)
+                            {
+                                referenceName ??= GetReferenceName(referencePrefix, property);
+                                AddUsage(db, stringRefArray[i].Value, new TlkUsage(fileKey, uIndex, isInDlc, isInMod, TlkUsageContext.Package, null, null, $"{referenceName}[{i}]"));
+                            }
+                        }
+                        break;
+                    }
+                    case ArrayProperty<StructProperty> structArray:
+                    {
+                        string referenceName = null;
+                        for (int i = 0; i < structArray.Count; i++)
+                        {
+                            if (ContainsStringRefs(structArray[i].Properties))
+                            {
+                                referenceName ??= GetReferenceName(referencePrefix, property);
+                                ScanPropertyCollection(structArray[i].Properties, db, fileKey, uIndex, isInDlc, isInMod, $"{referenceName}[{i}]/{structArray[i].StructType}");
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        private static string GetReferenceName(string referencePrefix, Property property)
+        {
+            string propertyName = property.Name.Name;
+            return string.IsNullOrWhiteSpace(referencePrefix) ? propertyName : $"{referencePrefix}.{propertyName}";
+        }
+
+        /// <summary>
+        /// True if <see cref="ScanPropertyCollection"/> could record a usage from <paramref name="properties"/>.
+        /// </summary>
+        private static bool ContainsStringRefs(PropertyCollection properties)
+        {
+            if (properties == null)
+            {
+                return false;
+            }
+
+            foreach (var property in properties)
+            {
+                switch (property)
+                {
+                    case StringRefProperty stringRefProperty when stringRefProperty.Value > 0:
+                        return true;
+                    case StructProperty structProperty when ContainsStringRefs(structProperty.Properties):
+                        return true;
                     case ArrayProperty<StringRefProperty> stringRefArray:
                         for (int i = 0; i < stringRefArray.Count; i++)
                         {
-                            AddUsage(db, stringRefArray[i].Value, new TlkUsage(fileKey, uIndex, isInDlc, isInMod, TlkUsageContext.Package, null, null, $"{referenceName}[{i}]"));
+                            if (stringRefArray[i].Value > 0)
+                            {
+                                return true;
+                            }
                         }
                         break;
                     case ArrayProperty<StructProperty> structArray:
                         for (int i = 0; i < structArray.Count; i++)
                         {
-                            ScanPropertyCollection(structArray[i].Properties, db, fileKey, uIndex, isInDlc, isInMod, $"{referenceName}[{i}]/{structArray[i].StructType}");
+                            if (ContainsStringRefs(structArray[i].Properties))
+                            {
+                                return true;
+                            }
                         }
                         break;
                 }
             }
+
+            return false;
         }
 
         private static void ScanGame3CoalescedContent(string content, string innerFileName, int fileKey, bool isInDlc, bool isInMod, ConcurrentAssetDB db)

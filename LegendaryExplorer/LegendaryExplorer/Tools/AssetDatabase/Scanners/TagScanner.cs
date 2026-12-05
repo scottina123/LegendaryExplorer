@@ -65,7 +65,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 }
             }
 
-            HashSet<int> tagReferenceNameIndices = GetTagReferenceNameIndices(package);
+            bool[] isTagReferenceName = GetTagReferenceNameFlags(package);
+            bool hasTagReferenceNames = Array.IndexOf(isTagReferenceName, true) >= 0;
+            // Lookup by UIndex: FindPotentialReferences checks every byte offset of the property data,
+            // so it uses arrays rather than hashing each value.
+            bool[] hasEffectiveTag = new bool[package.ExportCount + 1];
+            foreach (int uIndex in effectiveTags.Keys)
+            {
+                if (uIndex > 0 && uIndex < hasEffectiveTag.Length)
+                {
+                    hasEffectiveTag[uIndex] = true;
+                }
+            }
+
             foreach (ScopedExport scopedExport in _scopedExports)
             {
                 if (isCanceled())
@@ -78,7 +90,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                                        && TryResolveEffectiveTag(archetype, effectiveTags, out archetypeTag);
 
                 (bool hasTagReferenceCandidate, bool hasObjectReferenceCandidate) =
-                    FindPotentialReferences(scopedExport.Export, tagReferenceNameIndices, effectiveTags);
+                    FindPotentialReferences(scopedExport.Export, isTagReferenceName, hasTagReferenceNames, hasEffectiveTag, effectiveTags.Count > 0);
                 if (!hasArchetypeTag && !hasTagReferenceCandidate && !hasObjectReferenceCandidate)
                 {
                     continue;
@@ -116,14 +128,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 
                 if (hasObjectReferenceCandidate)
                 {
-                    foreach ((int uIndex, string reference) in EnumerateObjectReferences(properties))
-                    {
-                        if (effectiveTags.TryGetValue(uIndex, out string referencedTag))
-                        {
-                            AddUsage(db, referencedTag,
-                                CreateUsage(scopedExport, TagUsageContext.ObjectReference, reference), indexedUsages);
-                        }
-                    }
+                    ScanObjectReferences(properties, effectiveTags, scopedExport, db, indexedUsages);
                 }
             }
         }
@@ -147,11 +152,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 
         private static (bool HasTagReference, bool HasObjectReference) FindPotentialReferences(
             ExportEntry export,
-            HashSet<int> tagReferenceNameIndices,
-            Dictionary<int, string> effectiveTags)
+            bool[] isTagReferenceName,
+            bool checkTagReferences,
+            bool[] hasEffectiveTag,
+            bool checkObjectReferences)
         {
-            bool checkTagReferences = tagReferenceNameIndices.Count > 0;
-            bool checkObjectReferences = effectiveTags.Count > 0;
             if (!checkTagReferences && !checkObjectReferences)
             {
                 return (false, false);
@@ -181,14 +186,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             for (int pos = start; pos + sizeof(int) <= end; pos++)
             {
                 int value = MemoryMarshal.Read<int>(data[pos..]);
-                if (!hasTagReference && value >= 0 && value < export.FileRef.NameCount
-                    && tagReferenceNameIndices.Contains(value))
+                if (!hasTagReference && (uint)value < (uint)isTagReferenceName.Length && isTagReferenceName[value])
                 {
                     hasTagReference = true;
                 }
 
-                if (!hasObjectReference && value > 0 && value <= export.FileRef.ExportCount
-                    && effectiveTags.ContainsKey(value))
+                if (!hasObjectReference && value > 0 && value < hasEffectiveTag.Length && hasEffectiveTag[value])
                 {
                     hasObjectReference = true;
                 }
@@ -202,18 +205,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             return (hasTagReference, hasObjectReference);
         }
 
-        private static HashSet<int> GetTagReferenceNameIndices(IMEPackage package)
+        private static bool[] GetTagReferenceNameFlags(IMEPackage package)
         {
-            var indices = new HashSet<int>();
-            for (int i = 0; i < package.NameCount; i++)
+            var flags = new bool[package.NameCount];
+            for (int i = 0; i < flags.Length; i++)
             {
-                if (IsTagReferenceProperty(package.GetNameEntry(i)))
-                {
-                    indices.Add(i);
-                }
+                flags[i] = IsTagReferenceProperty(package.GetNameEntry(i));
             }
 
-            return indices;
+            return flags;
         }
 
         private static bool IsUnderPersistentLevelOrSequence(ExportEntry export)
@@ -240,6 +240,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             return properties?.GetProp<StrProperty>("Tag")?.Value;
         }
 
+        // The scans below build a property's reference path only when it is recorded, or when a struct below it
+        // holds something that will be: building a path for every property allocated gigabytes of unused strings.
+        // They visit properties in the same order as before, so the first usage of each tag is unchanged.
+
         private static void ScanTagProperties(
             PropertyCollection properties,
             ScopedExport e,
@@ -255,92 +259,206 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             foreach (Property property in properties)
             {
                 string propertyName = property.Name.Name;
-                string reference = string.IsNullOrWhiteSpace(prefix) ? propertyName : $"{prefix}.{propertyName}";
 
                 switch (property)
                 {
                     case NameProperty nameProperty when IsTagReferenceProperty(propertyName):
-                        AddUsage(db, nameProperty.Value.Instanced, CreateUsage(e, TagUsageContext.TagPropertyReference, reference), indexedUsages);
+                        AddUsage(db, nameProperty.Value.Instanced, CreateUsage(e, TagUsageContext.TagPropertyReference, GetReference(prefix, propertyName)), indexedUsages);
                         break;
                     case StrProperty stringProperty when IsTagReferenceProperty(propertyName):
-                        AddUsage(db, stringProperty.Value, CreateUsage(e, TagUsageContext.TagPropertyReference, reference), indexedUsages);
+                        AddUsage(db, stringProperty.Value, CreateUsage(e, TagUsageContext.TagPropertyReference, GetReference(prefix, propertyName)), indexedUsages);
                         break;
                     case StructProperty structProperty:
-                        ScanTagProperties(structProperty.Properties, e, db, indexedUsages, reference);
+                        if (HasTagReferenceProperties(structProperty.Properties))
+                        {
+                            ScanTagProperties(structProperty.Properties, e, db, indexedUsages, GetReference(prefix, propertyName));
+                        }
                         break;
                     case ArrayProperty<NameProperty> nameArray when IsTagReferenceProperty(propertyName):
+                    {
+                        string reference = GetReference(prefix, propertyName);
                         for (int i = 0; i < nameArray.Count; i++)
                         {
                             AddUsage(db, nameArray[i].Value.Instanced, CreateUsage(e, TagUsageContext.TagPropertyReference, $"{reference}[{i}]"), indexedUsages);
                         }
                         break;
+                    }
                     case ArrayProperty<StrProperty> stringArray when IsTagReferenceProperty(propertyName):
+                    {
+                        string reference = GetReference(prefix, propertyName);
                         for (int i = 0; i < stringArray.Count; i++)
                         {
                             AddUsage(db, stringArray[i].Value, CreateUsage(e, TagUsageContext.TagPropertyReference, $"{reference}[{i}]"), indexedUsages);
                         }
                         break;
+                    }
+                    case ArrayProperty<StructProperty> structArray:
+                    {
+                        string reference = null;
+                        for (int i = 0; i < structArray.Count; i++)
+                        {
+                            if (HasTagReferenceProperties(structArray[i].Properties))
+                            {
+                                reference ??= GetReference(prefix, propertyName);
+                                ScanTagProperties(structArray[i].Properties, e, db, indexedUsages, $"{reference}[{i}]");
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// True if <see cref="ScanTagProperties"/> could record a usage from <paramref name="properties"/>.
+        /// </summary>
+        private static bool HasTagReferenceProperties(PropertyCollection properties)
+        {
+            if (properties is null)
+            {
+                return false;
+            }
+
+            foreach (Property property in properties)
+            {
+                switch (property)
+                {
+                    case NameProperty or StrProperty or ArrayProperty<NameProperty> or ArrayProperty<StrProperty>
+                        when IsTagReferenceProperty(property.Name.Name):
+                        return true;
+                    case StructProperty structProperty when HasTagReferenceProperties(structProperty.Properties):
+                        return true;
                     case ArrayProperty<StructProperty> structArray:
                         for (int i = 0; i < structArray.Count; i++)
                         {
-                            ScanTagProperties(structArray[i].Properties, e, db, indexedUsages, $"{reference}[{i}]");
+                            if (HasTagReferenceProperties(structArray[i].Properties))
+                            {
+                                return true;
+                            }
                         }
                         break;
                 }
             }
+
+            return false;
         }
 
         private static bool IsTagReferenceProperty(string propertyName) =>
             !string.Equals(propertyName, "Tag", StringComparison.OrdinalIgnoreCase)
             && propertyName?.Contains("Tag", StringComparison.OrdinalIgnoreCase) == true;
 
-        private static IEnumerable<(int UIndex, string Reference)> EnumerateObjectReferences(PropertyCollection properties, string prefix = null)
+        private static void ScanObjectReferences(
+            PropertyCollection properties,
+            Dictionary<int, string> effectiveTags,
+            ScopedExport e,
+            ConcurrentAssetDB db,
+            HashSet<string> indexedUsages,
+            string prefix = null)
         {
             if (properties is null)
             {
-                yield break;
+                return;
             }
 
             foreach (Property property in properties)
             {
-                string propertyName = property.Name.Name;
-                string reference = string.IsNullOrWhiteSpace(prefix) ? propertyName : $"{prefix}.{propertyName}";
-
                 switch (property)
                 {
                     case ObjectProperty objectProperty when objectProperty.Value != 0:
-                        yield return (objectProperty.Value, reference);
+                        if (effectiveTags.TryGetValue(objectProperty.Value, out string objectTag))
+                        {
+                            AddUsage(db, objectTag, CreateUsage(e, TagUsageContext.ObjectReference, GetReference(prefix, property.Name.Name)), indexedUsages);
+                        }
                         break;
                     case DelegateProperty delegateProperty when delegateProperty.Value.ContainingObjectUIndex != 0:
-                        yield return (delegateProperty.Value.ContainingObjectUIndex, reference);
+                        if (effectiveTags.TryGetValue(delegateProperty.Value.ContainingObjectUIndex, out string delegateTag))
+                        {
+                            AddUsage(db, delegateTag, CreateUsage(e, TagUsageContext.ObjectReference, GetReference(prefix, property.Name.Name)), indexedUsages);
+                        }
                         break;
                     case StructProperty structProperty:
-                        foreach (var nestedReference in EnumerateObjectReferences(structProperty.Properties, reference))
+                        if (HasTaggedObjectReference(structProperty.Properties, effectiveTags))
                         {
-                            yield return nestedReference;
+                            ScanObjectReferences(structProperty.Properties, effectiveTags, e, db, indexedUsages, GetReference(prefix, property.Name.Name));
                         }
                         break;
                     case ArrayProperty<ObjectProperty> objectArray:
+                    {
+                        string reference = null;
                         for (int i = 0; i < objectArray.Count; i++)
                         {
-                            if (objectArray[i].Value != 0)
+                            if (objectArray[i].Value != 0 && effectiveTags.TryGetValue(objectArray[i].Value, out string elementTag))
                             {
-                                yield return (objectArray[i].Value, $"{reference}[{i}]");
+                                reference ??= GetReference(prefix, property.Name.Name);
+                                AddUsage(db, elementTag, CreateUsage(e, TagUsageContext.ObjectReference, $"{reference}[{i}]"), indexedUsages);
+                            }
+                        }
+                        break;
+                    }
+                    case ArrayProperty<StructProperty> structArray:
+                    {
+                        string reference = null;
+                        for (int i = 0; i < structArray.Count; i++)
+                        {
+                            if (HasTaggedObjectReference(structArray[i].Properties, effectiveTags))
+                            {
+                                reference ??= GetReference(prefix, property.Name.Name);
+                                ScanObjectReferences(structArray[i].Properties, effectiveTags, e, db, indexedUsages, $"{reference}[{i}]");
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// True if <see cref="ScanObjectReferences"/> could record a usage from <paramref name="properties"/>.
+        /// </summary>
+        private static bool HasTaggedObjectReference(PropertyCollection properties, Dictionary<int, string> effectiveTags)
+        {
+            if (properties is null)
+            {
+                return false;
+            }
+
+            foreach (Property property in properties)
+            {
+                switch (property)
+                {
+                    case ObjectProperty objectProperty when objectProperty.Value != 0 && effectiveTags.ContainsKey(objectProperty.Value):
+                        return true;
+                    case DelegateProperty delegateProperty when delegateProperty.Value.ContainingObjectUIndex != 0
+                                                                && effectiveTags.ContainsKey(delegateProperty.Value.ContainingObjectUIndex):
+                        return true;
+                    case StructProperty structProperty when HasTaggedObjectReference(structProperty.Properties, effectiveTags):
+                        return true;
+                    case ArrayProperty<ObjectProperty> objectArray:
+                        for (int i = 0; i < objectArray.Count; i++)
+                        {
+                            if (objectArray[i].Value != 0 && effectiveTags.ContainsKey(objectArray[i].Value))
+                            {
+                                return true;
                             }
                         }
                         break;
                     case ArrayProperty<StructProperty> structArray:
                         for (int i = 0; i < structArray.Count; i++)
                         {
-                            foreach (var nestedReference in EnumerateObjectReferences(structArray[i].Properties, $"{reference}[{i}]"))
+                            if (HasTaggedObjectReference(structArray[i].Properties, effectiveTags))
                             {
-                                yield return nestedReference;
+                                return true;
                             }
                         }
                         break;
                 }
             }
+
+            return false;
         }
+
+        private static string GetReference(string prefix, string propertyName) =>
+            string.IsNullOrWhiteSpace(prefix) ? propertyName : $"{prefix}.{propertyName}";
 
         private static TagUsage CreateUsage(ExportScanInfo e, TagUsageContext context, string reference) =>
             new(e.FileKey, e.Export.UIndex, e.IsDlc, e.IsMod, e.ObjectNameInstanced, e.ClassName, context, reference);

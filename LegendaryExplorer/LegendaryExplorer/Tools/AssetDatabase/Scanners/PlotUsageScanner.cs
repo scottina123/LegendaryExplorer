@@ -33,20 +33,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             {"c_shopcondition", PlotRecordType.Conditional}
         };
 
-        private ConcurrentAssetDB db;
-
         public override void ScanExport(ExportScanInfo e, ConcurrentAssetDB db, AssetDBScanOptions options)
         {
             if (!classesWithPlotData.Contains(e.ClassName) || e.IsDefault) return;
-            this.db = db;
-
             switch (e.ClassName)
             {
                 case "BioSeqAct_PMExecuteTransition":
                 case "BioSeqAct_PMExecuteConsequence":
                 {
                     var transition = e.Properties.GetProp<IntProperty>("m_nIndex")?.Value;
-                    if(transition.HasValue) AddToTransitionRecord(transition.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Sequence));
+                    if(transition.HasValue) AddToTransitionRecord(db, transition.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Sequence));
                     break;
                 }
                 case "BioSeqAct_PMCheckState":
@@ -54,31 +50,31 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 case "BioSeqVar_StoryManagerStateId":
                 {
                     var boolId = e.Properties.GetProp<IntProperty>("m_nIndex")?.Value;
-                    if(boolId.HasValue) AddToBoolRecord(boolId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Sequence));
+                    if(boolId.HasValue) AddToBoolRecord(db, boolId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Sequence));
                     break;
                 }
                 case "BioSeqVar_StoryManagerFloat":
                 {
                     var floatId = e.Properties.GetProp<IntProperty>("m_nIndex")?.Value;
-                    if(floatId.HasValue) AddToFloatRecord(floatId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Sequence));
+                    if(floatId.HasValue) AddToFloatRecord(db, floatId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Sequence));
                     break;
                 }
                 case "BioSeqVar_StoryManagerInt":
                 {
                     var intId = e.Properties.GetProp<IntProperty>("m_nIndex")?.Value;
-                    if(intId.HasValue) AddToIntRecord(intId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Sequence));
+                    if(intId.HasValue) AddToIntRecord(db, intId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Sequence));
                     break;
                 }
                 case "BioSeqAct_PMCheckConditional":
                 {
                     var condId = e.Properties.GetProp<IntProperty>("m_nIndex")?.Value;
-                    if(condId.HasValue) AddToConditionalRecord(condId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Sequence));
+                    if(condId.HasValue) AddToConditionalRecord(db, condId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Sequence));
                     break;
                 }
                 case "BioWorldInfo":
                 {
                     var bioWorldCondId = e.Properties.GetProp<IntProperty>("Conditional")?.Value;
-                    if(bioWorldCondId.HasValue) AddToConditionalRecord(bioWorldCondId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod));
+                    if(bioWorldCondId.HasValue) AddToConditionalRecord(db, bioWorldCondId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod));
                     break;
                 }
                 case "SFXSceneShopNodePlotCheck":
@@ -89,13 +85,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         switch (type)
                         {
                             case ESFXSSPlotVarType.PlotVar_Float:
-                                AddToFloatRecord(mnId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod));
+                                AddToFloatRecord(db, mnId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod));
                                 break;
                             case ESFXSSPlotVarType.PlotVar_Int:
-                                AddToIntRecord(mnId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod));
+                                AddToIntRecord(db, mnId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod));
                                 break;
                             case ESFXSSPlotVarType.PlotVar_State:
-                                AddToBoolRecord(mnId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod));
+                                AddToBoolRecord(db, mnId.Value, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod));
                                 break;
                         }
                     }
@@ -105,29 +101,29 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     BioStateEventMap map = ObjectBinary.From<BioStateEventMap>(e.Export);
                     foreach (var evt in map.StateEvents)
                     {
-                        AddBaseUsageToTransition(evt.ID, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
+                        AddBaseUsageToTransition(db, evt.ID, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
                         foreach (var el in evt.Elements)
                         {
                             switch (el)
                             {
                                 case BioStateEventMap.BioStateEventElementBool b:
-                                    AddToBoolRecord(b.GlobalBool, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
+                                    AddToBoolRecord(db, b.GlobalBool, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
                                     break;
                                 case BioStateEventMap.BioStateEventElementConsequence c:
-                                    AddToTransitionRecord(c.Consequence, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
+                                    AddToTransitionRecord(db, c.Consequence, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
                                     break;
                                 case BioStateEventMap.BioStateEventElementFloat f:
-                                    AddToFloatRecord(f.GlobalFloat, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
+                                    AddToFloatRecord(db, f.GlobalFloat, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
                                     break;
                                 case BioStateEventMap.BioStateEventElementInt i:
-                                    AddToIntRecord(i.GlobalInt, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
+                                    AddToIntRecord(db, i.GlobalInt, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
                                     break;
                                 case BioStateEventMap.BioStateEventElementSubstate s:
-                                    AddToBoolRecord(s.GlobalBool, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
-                                    if(s.ParentIndex >= 0) AddToBoolRecord(s.ParentIndex, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
+                                    AddToBoolRecord(db, s.GlobalBool, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
+                                    if(s.ParentIndex >= 0) AddToBoolRecord(db, s.ParentIndex, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
                                     foreach (var sib in s.SiblingIndices)
                                     {
-                                        AddToBoolRecord(sib, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
+                                        AddToBoolRecord(db, sib, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Transition, evt.ID));
                                     }
                                     break;
                             }
@@ -144,7 +140,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     BioCodexMap codexMap = ObjectBinary.From<BioCodexMap>(e.Export);
                     foreach (var page in codexMap.Pages)
                     {
-                        AddToBoolRecord(page.ID, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Codex, page.ID));
+                        AddToBoolRecord(db, page.ID, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Codex, page.ID));
                     }
                     break;
                 }
@@ -156,28 +152,28 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         // Parse goals
                         foreach (var goal in quest.Goals)
                         {
-                            if(goal.Conditional >= 0) AddToConditionalRecord(goal.Conditional, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Quest, quest.ID));
-                            if(goal.State >= 0) AddToBoolRecord(goal.State, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Quest, quest.ID));
+                            if(goal.Conditional >= 0) AddToConditionalRecord(db, goal.Conditional, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Quest, quest.ID));
+                            if(goal.State >= 0) AddToBoolRecord(db, goal.State, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Quest, quest.ID));
                         }
 
                         // Parse plot items
                         foreach (var plotItem in quest.PlotItems)
                         {
-                            if(plotItem.Conditional >= 0) AddToConditionalRecord(plotItem.Conditional, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Quest, quest.ID));
+                            if(plotItem.Conditional >= 0) AddToConditionalRecord(db, plotItem.Conditional, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Quest, quest.ID));
                             // This is not a bool, I don't think
-                            //if(plotItem.State >= 0) AddToBoolRecord(plotItem.State, new PlotUsage(FileKey, export.UIndex, IsMod, quest.ID, PlotUsageContext.Quest));
+                            //if(plotItem.State >= 0) AddToBoolRecord(db, plotItem.State, new PlotUsage(FileKey, export.UIndex, IsMod, quest.ID, PlotUsageContext.Quest));
                         }
                     }
 
                     // Parse bool task evals
                     foreach (var task in questMap.TaskEvals)
                     {
-                        AddToBoolRecord(task.ID, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.BoolTaskEval, task.ID));
+                        AddToBoolRecord(db, task.ID, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.BoolTaskEval, task.ID));
                         foreach (var eval in task.TaskEvals)
                         {
                             if (eval.Conditional >= 0)
                             {
-                                AddToConditionalRecord(eval.Conditional,
+                                AddToConditionalRecord(db, eval.Conditional,
                                     new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.BoolTaskEval, task.ID));
                             }
                         }
@@ -186,12 +182,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     // Parse int task evals
                     foreach (var task in questMap.IntTaskEvals)
                     {
-                        AddToIntRecord(task.ID, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.IntTaskEval, task.ID));
+                        AddToIntRecord(db, task.ID, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.IntTaskEval, task.ID));
                         foreach (var eval in task.TaskEvals)
                         {
                             if (eval.Conditional >= 0)
                             {
-                                AddToConditionalRecord(eval.Conditional,
+                                AddToConditionalRecord(db, eval.Conditional,
                                     new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.IntTaskEval, task.ID));
                             }
                         }
@@ -200,12 +196,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     // Parse float task evals
                     foreach (var task in questMap.FloatTaskEvals)
                     {
-                        AddToFloatRecord(task.ID, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.FloatTaskEval, task.ID));
+                        AddToFloatRecord(db, task.ID, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.FloatTaskEval, task.ID));
                         foreach (var eval in task.TaskEvals)
                         {
                             if (eval.Conditional >= 0)
                             {
-                                AddToConditionalRecord(eval.Conditional,
+                                AddToConditionalRecord(db, eval.Conditional,
                                     new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.FloatTaskEval, task.ID));
                             }
                         }
@@ -228,17 +224,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         {
                             if (isCond)
                             {
-                                AddToConditionalRecord(conditional, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Dialogue, strRef));
+                                AddToConditionalRecord(db, conditional, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Dialogue, strRef));
                             }
                             else
                             {
-                                AddToBoolRecord(conditional, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Dialogue, strRef));
+                                AddToBoolRecord(db, conditional, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Dialogue, strRef));
                             }
                         }
 
                         if (transition > 0)
                         {
-                            AddToTransitionRecord(transition, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Dialogue, strRef));
+                            AddToTransitionRecord(db, transition, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Dialogue, strRef));
                         }
                     }
                     break;
@@ -247,7 +243,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 {
                     if (int.TryParse(e.Export.ObjectName.Name[1..], out int cndId))
                     {
-                        AddBaseUsageToConditional(cndId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
+                        AddBaseUsageToConditional(db, cndId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
 
                         // Cache FileLib between function exports
                         if (e.FileLib is null) e.FileLib = new FileLib(e.Export.FileRef);
@@ -259,15 +255,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         {
                             if (spltFunc[i].StartsWith("GetBool") && int.TryParse(spltFunc[i+1], out int boolId))
                             {
-                                AddToBoolRecord(boolId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
+                                AddToBoolRecord(db, boolId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
                             }
                             else if (spltFunc[i].StartsWith("GetFloat") && int.TryParse(spltFunc[i+1], out int floatId))
                             {
-                                AddToFloatRecord(floatId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
+                                AddToFloatRecord(db, floatId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
                             }
                             else if (spltFunc[i].StartsWith("GetInt") && int.TryParse(spltFunc[i+1], out int intId))
                             {
-                                AddToIntRecord(intId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
+                                AddToIntRecord(db, intId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
                             }
                         }
                     }
@@ -292,156 +288,70 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
         public void ScanCndFile(string file, int fileKey, ConcurrentAssetDB db, AssetDBScanOptions options, MemoryStream sfarFileStream = null)
         {
             if (!file.EndsWith(".cnd", StringComparison.InvariantCultureIgnoreCase)) return;
-            this.db = db;
             var cndFile = sfarFileStream != null ? CNDFile.FromStream(sfarFileStream, file) : CNDFile.FromFile(file);
             bool isMod = file.Contains("DLC_MOD");
             foreach (var cnd in cndFile.ConditionalEntries)
             {
-                AddBaseUsageToConditional(cnd.ID, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
+                AddBaseUsageToConditional(db, cnd.ID, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
                 var cndText = cnd.Decompile();
                 var spltFunc = cndText.Split(' ', '.', '(', ')', '[', ']');
                 for(int i = 0; i < spltFunc.Length; i++)
                 {
                     if (spltFunc[i].Equals("bools") && int.TryParse(spltFunc[i+1], out int boolId))
                     {
-                        AddToBoolRecord(boolId, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
+                        AddToBoolRecord(db, boolId, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
                     }
                     else if (spltFunc[i].Equals("floats") && int.TryParse(spltFunc[i+1], out int floatId))
                     {
-                        AddToFloatRecord(floatId, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
+                        AddToFloatRecord(db, floatId, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
                     }
                     else if (spltFunc[i].Equals("ints") && int.TryParse(spltFunc[i+1], out int intId))
                     {
-                        AddToIntRecord(intId, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
+                        AddToIntRecord(db, intId, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
                     }
                 }
             }
         }
 
-        private void AddToBoolRecord(int id, PlotUsage usage)
+        private static PlotRecord GetOrAddRecord(System.Collections.Concurrent.ConcurrentDictionary<int, PlotRecord> records, PlotRecordType type, int id)
         {
-            if (db.GeneratedBoolRecords.ContainsKey(id))
+            // GetOrAdd always returns the record in the dictionary. Checking ContainsKey and then calling TryAdd lost
+            // the usage whenever another thread added the same ID between the two calls.
+            return records.GetOrAdd(id, static (key, recordType) => new PlotRecord(recordType, key), type);
+        }
+
+        private static void AddUsage(System.Collections.Concurrent.ConcurrentDictionary<int, PlotRecord> records, PlotRecordType type, int id, PlotUsage usage)
+        {
+            var record = GetOrAddRecord(records, type, id);
+            lock (record) record.Usages.Add(usage);
+        }
+
+        private static void SetBaseUsage(System.Collections.Concurrent.ConcurrentDictionary<int, PlotRecord> records, PlotRecordType type, int id, PlotUsage usage)
+        {
+            var record = GetOrAddRecord(records, type, id);
+            lock (record)
             {
-                var boolrecord = db.GeneratedBoolRecords[id];
-                lock (boolrecord) boolrecord.Usages.Add(usage);
-            }
-            else
-            {
-                var newBoolRecord = new PlotRecord(PlotRecordType.Bool, id);
-                if (db.GeneratedBoolRecords.TryAdd(id, newBoolRecord))
+                // When several files define the same ID, keep the one from the file scanned last in file order, which is
+                // what a one-at-a-time scan keeps, whatever order parallel scans finish in.
+                if (record.BaseUsage is null || usage.FileKey >= record.BaseUsage.FileKey)
                 {
-                    var boolrecord = db.GeneratedBoolRecords[id];
-                    lock (boolrecord) boolrecord.Usages.Add(usage);
+                    record.BaseUsage = usage;
                 }
             }
         }
 
-        private void AddToIntRecord(int id, PlotUsage usage)
-        {
-            if (db.GeneratedIntRecords.ContainsKey(id))
-            {
-                var intrecord = db.GeneratedIntRecords[id];
-                lock (intrecord) intrecord.Usages.Add(usage);
-            }
-            else
-            {
-                var newIntRecord = new PlotRecord(PlotRecordType.Int, id);
-                if (db.GeneratedIntRecords.TryAdd(id, newIntRecord))
-                {
-                    var intrecord = db.GeneratedIntRecords[id];
-                    lock (intrecord) intrecord.Usages.Add(usage);
-                }
-            }
-        }
+        private static void AddToBoolRecord(ConcurrentAssetDB db, int id, PlotUsage usage) => AddUsage(db.GeneratedBoolRecords, PlotRecordType.Bool, id, usage);
 
-        private void AddToFloatRecord(int id, PlotUsage usage)
-        {
-            if (db.GeneratedFloatRecords.ContainsKey(id))
-            {
-                var floatrecord = db.GeneratedFloatRecords[id];
-                lock (floatrecord) floatrecord.Usages.Add(usage);
-            }
-            else
-            {
-                var newFloatRecord = new PlotRecord(PlotRecordType.Float, id);
-                if (db.GeneratedFloatRecords.TryAdd(id, newFloatRecord))
-                {
-                    var floatrecord = db.GeneratedFloatRecords[id];
-                    lock (floatrecord) floatrecord.Usages.Add(usage);
-                }
-            }
-        }
+        private static void AddToIntRecord(ConcurrentAssetDB db, int id, PlotUsage usage) => AddUsage(db.GeneratedIntRecords, PlotRecordType.Int, id, usage);
 
-        private void AddToConditionalRecord(int id, PlotUsage usage)
-        {
-            if (db.GeneratedConditionalRecords.ContainsKey(id))
-            {
-                var conditionalrecord = db.GeneratedConditionalRecords[id];
-                lock (conditionalrecord) conditionalrecord.Usages.Add(usage);
-            }
-            else
-            {
-                var newConditionalRecord = new PlotRecord(PlotRecordType.Conditional, id);
-                if (db.GeneratedConditionalRecords.TryAdd(id, newConditionalRecord))
-                {
-                    var conditionalrecord = db.GeneratedConditionalRecords[id];
-                    lock (conditionalrecord) conditionalrecord.Usages.Add(usage);
-                }
-            }
-        }
+        private static void AddToFloatRecord(ConcurrentAssetDB db, int id, PlotUsage usage) => AddUsage(db.GeneratedFloatRecords, PlotRecordType.Float, id, usage);
 
-        private void AddToTransitionRecord(int id, PlotUsage usage)
-        {
-            if (db.GeneratedTransitionRecords.ContainsKey(id))
-            {
-                var transitionrecord = db.GeneratedTransitionRecords[id];
-                lock (transitionrecord) transitionrecord.Usages.Add(usage);
-            }
-            else
-            {
-                var newTransitionRecord = new PlotRecord(PlotRecordType.Transition, id);
-                if (db.GeneratedTransitionRecords.TryAdd(id, newTransitionRecord))
-                {
-                    var transitionrecord = db.GeneratedTransitionRecords[id];
-                    lock (transitionrecord) transitionrecord.Usages.Add(usage);
-                }
-            }
-        }
+        private static void AddToConditionalRecord(ConcurrentAssetDB db, int id, PlotUsage usage) => AddUsage(db.GeneratedConditionalRecords, PlotRecordType.Conditional, id, usage);
 
-        private void AddBaseUsageToConditional(int id, PlotUsage usage)
-        {
-            if (db.GeneratedConditionalRecords.ContainsKey(id))
-            {
-                var conditionalrecord = db.GeneratedConditionalRecords[id];
-                lock (conditionalrecord) conditionalrecord.BaseUsage = usage;
-            }
-            else
-            {
-                var newConditionalRecord = new PlotRecord(PlotRecordType.Conditional, id);
-                if (db.GeneratedConditionalRecords.TryAdd(id, newConditionalRecord))
-                {
-                    var conditionalrecord = db.GeneratedConditionalRecords[id];
-                    lock (conditionalrecord) conditionalrecord.BaseUsage = usage;
-                }
-            }
-        }
+        private static void AddToTransitionRecord(ConcurrentAssetDB db, int id, PlotUsage usage) => AddUsage(db.GeneratedTransitionRecords, PlotRecordType.Transition, id, usage);
 
-        private void AddBaseUsageToTransition(int id, PlotUsage usage)
-        {
-            if (db.GeneratedTransitionRecords.ContainsKey(id))
-            {
-                var transitionrecord = db.GeneratedTransitionRecords[id];
-                lock (transitionrecord) transitionrecord.BaseUsage = usage;
-            }
-            else
-            {
-                var newTransitionRecord = new PlotRecord(PlotRecordType.Transition, id);
-                if (db.GeneratedTransitionRecords.TryAdd(id, newTransitionRecord))
-                {
-                    var transitionrecord = db.GeneratedTransitionRecords[id];
-                    lock (transitionrecord) transitionrecord.BaseUsage = usage;
-                }
-            }
-        }
+        private static void AddBaseUsageToConditional(ConcurrentAssetDB db, int id, PlotUsage usage) => SetBaseUsage(db.GeneratedConditionalRecords, PlotRecordType.Conditional, id, usage);
+
+        private static void AddBaseUsageToTransition(ConcurrentAssetDB db, int id, PlotUsage usage) => SetBaseUsage(db.GeneratedTransitionRecords, PlotRecordType.Transition, id, usage);
     }
 }

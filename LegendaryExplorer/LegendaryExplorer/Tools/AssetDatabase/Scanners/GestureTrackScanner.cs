@@ -76,11 +76,29 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 {
                     var conversation = new ConversationExtended(conversationExport);
                     conversation.LoadConversation();
+                    if (conversation.EntryList.Count == 0 && conversation.ReplyList.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    // Build the node-start map once per conversation. Without it, every node rebuilt the map
+                    // by reparsing every object in the conversation's sequence.
+                    Dictionary<int, ExportEntry> convStarts;
+                    try
+                    {
+                        convStarts = conversation.GetConvNodeStarts();
+                    }
+                    catch
+                    {
+                        // Every node would fail building the same map.
+                        continue;
+                    }
+
                     foreach (var node in conversation.EntryList.Concat(conversation.ReplyList))
                     {
                         try
                         {
-                            var interpData = conversation.ParseSingleNodeInterpData(node);
+                            var interpData = conversation.ParseSingleNodeInterpData(node, convStarts);
                             if (interpData != null && node.LineStrRef > 0)
                             {
                                 nodeStrRefs.TryAdd(interpData.UIndex, node.LineStrRef);

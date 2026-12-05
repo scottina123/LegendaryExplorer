@@ -42,6 +42,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                             eGUI.Usages.Add(new GUIUsage(e.FileKey, e.Export.UIndex, e.IsMod));
                         }
                     }
+                    else
+                    {
+                        // Another thread added this element after the ContainsKey check: add the usage to its record
+                        // rather than losing it.
+                        var eGUI = db.GeneratedGUI[e.AssetKey];
+                        lock (eGUI)
+                        {
+                            eGUI.Usages.Add(new GUIUsage(e.FileKey, e.Export.UIndex, e.IsMod));
+                        }
+                    }
                 }
             }
         }

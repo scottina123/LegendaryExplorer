@@ -7167,6 +7167,50 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             await dumpPackages(files, game, updateUiAfterScan, showCompletionMessage, preserveBusyState, manageWindowState);
         }
 
+        /// <summary>
+        /// How many packages to scan at once. Each scan holds a whole package's export data in memory, so the count is
+        /// limited by the memory that is free when the scan starts (about 1 GB per scan) as well as the processor
+        /// count. It never drops below the old fixed limit of 4 (fewer on machines with fewer processors), and never
+        /// goes above 16: past that, garbage collection takes up the extra time and scans get no faster.
+        /// </summary>
+        private static int GetScanThreadCount()
+        {
+            const long bytesPerScan = 1024L * 1024 * 1024;
+            int minimum = Math.Clamp(Environment.ProcessorCount, 1, 4);
+            int maximum = Math.Clamp(Environment.ProcessorCount, 1, 16);
+            try
+            {
+                var status = new MemoryStatusEx { dwLength = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryStatusEx>() };
+                if (!GlobalMemoryStatusEx(ref status) || status.ullAvailPhys == 0)
+                {
+                    return minimum;
+                }
+                return (int)Math.Clamp((long)(status.ullAvailPhys / bytesPerScan), minimum, maximum);
+            }
+            catch
+            {
+                return minimum;
+            }
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct MemoryStatusEx
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
+
         private async Task dumpPackages(List<string> files, MEGame game, bool updateUiAfterScan = true, bool showCompletionMessage = true, bool preserveBusyState = false, bool manageWindowState = true)
         {
             var beginTime = DateTime.Now;
@@ -7274,7 +7318,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     BusyText = $"{game}: {currentStatus}\n\n{GeneratedDB.GetProgressString()}";
                     OverallProgressValue++; //Concurrency 
                 });
-            }, new ExecutionDataflowBlockOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 4) });
+            }, new ExecutionDataflowBlockOptions { MaxDegreeOfParallelism = GetScanThreadCount() });
 
             AllDumpingItems = new List<SingleFileScanner>();
             var scanOptions = new AssetDBScanOptions(scanCRC, CurrentDataBase.Localization);

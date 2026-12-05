@@ -185,23 +185,9 @@ namespace LegendaryExplorerCore.Dialogue
             //Get sequence from convo
             //Get list of BioConvoStarts
             //Match to export id => SeqAct_Interp => Interpdata
-            if (Sequence is ExportEntry sequence)
+            if (Sequence is ExportEntry)
             {
-                var seqobjs = sequence.GetProperty<ArrayProperty<ObjectProperty>>("SequenceObjects");
-
-                var convStarts = new Dictionary<int, ExportEntry>();
-                foreach (var prop in seqobjs)
-                {
-                    var seqobj = Sequence.FileRef.GetUExport(prop.Value);
-                    if (seqobj.ClassName == "BioSeqEvt_ConvNode")
-                    {
-                        int key = seqobj.GetProperty<IntProperty>("m_nNodeID"); //ME3
-                        if (!convStarts.ContainsKey(key))
-                        {
-                            convStarts.Add(key, seqobj);
-                        }
-                    }
-                }
+                var convStarts = GetConvNodeStarts();
 
                 foreach (var entry in EntryList)
                 {
@@ -267,6 +253,35 @@ namespace LegendaryExplorerCore.Dialogue
         }
 
         /// <summary>
+        /// Maps the m_nNodeID of each BioSeqEvt_ConvNode in the conversation's matinee <see cref="Sequence"/> to that export.
+        /// Build it once and pass it to <see cref="ParseSingleNodeInterpData"/> when looking up many nodes.
+        /// </summary>
+        /// <returns>The map, or null if <see cref="Sequence"/> is not an export</returns>
+        public Dictionary<int, ExportEntry> GetConvNodeStarts()
+        {
+            if (Sequence is not ExportEntry sequence)
+            {
+                return null;
+            }
+
+            var seqobjs = sequence.GetProperty<ArrayProperty<ObjectProperty>>("SequenceObjects");
+            var convStarts = new Dictionary<int, ExportEntry>();
+            foreach (var prop in seqobjs)
+            {
+                var seqobj = Sequence.FileRef.GetUExport(prop.Value);
+                if (seqobj.ClassName == "BioSeqEvt_ConvNode")
+                {
+                    int key = seqobj.GetProperty<IntProperty>("m_nNodeID"); //ME3
+                    if (!convStarts.ContainsKey(key))
+                    {
+                        convStarts.Add(key, seqobj);
+                    }
+                }
+            }
+            return convStarts;
+        }
+
+        /// <summary>
         /// Finds the InterpData export for a given DialogueNode
         /// </summary>
         /// <param name="node">Node to find InterpData for</param>
@@ -277,29 +292,16 @@ namespace LegendaryExplorerCore.Dialogue
             if (Sequence == null || node == null || Sequence.UIndex < 1)
                 return null;
 
-            if (convStarts == null && Sequence is ExportEntry sequence)
+            if (convStarts == null && Sequence is ExportEntry)
             {
-                var seqobjs = sequence.GetProperty<ArrayProperty<ObjectProperty>>("SequenceObjects");
-                convStarts = new Dictionary<int, ExportEntry>();
-                foreach (var prop in seqobjs)
-                {
-                    var seqobj = Sequence.FileRef.GetUExport(prop.Value);
-                    if (seqobj.ClassName == "BioSeqEvt_ConvNode")
-                    {
-                        int key = seqobj.GetProperty<IntProperty>("m_nNodeID"); //ME3
-                        if (!convStarts.ContainsKey(key))
-                        {
-                            convStarts.Add(key, seqobj);
-                        }
-                    }
-                }
+                convStarts = GetConvNodeStarts();
             }
 
             //Match to export id => SeqAct_Interp => Interpdata
             node.ExportID = node.NodeProp.GetProp<IntProperty>("nExportID");
             if (node.ExportID != 0 && convStarts != null)
             {
-                var convstart = convStarts.FirstOrDefault(s => s.Key == node.ExportID).Value;
+                var convstart = convStarts.GetValueOrDefault(node.ExportID);
                 if (convstart != null)
                 {
                     // Find the interp data

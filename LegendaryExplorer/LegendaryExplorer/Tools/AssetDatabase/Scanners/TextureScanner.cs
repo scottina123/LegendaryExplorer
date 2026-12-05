@@ -83,6 +83,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                             t.Usages.Add(textureUsage);
                         }
                     }
+                    else
+                    {
+                        // Another thread added this texture after the ContainsKey check: add the usage to its record
+                        // rather than losing it.
+                        var t = db.GeneratedText[e.AssetKey];
+                        lock (t)
+                        {
+                            t.Usages.Add(textureUsage);
+                        }
+                    }
                 }
             }
         }

@@ -13,6 +13,10 @@
 		<PreserveCompilationContext>false</PreserveCompilationContext>
 		<ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<!-- Server GC collects on every core instead of pausing all threads for one, which roughly halves Asset Database scan times.
+		     .NET 10 adapts its heap count to load (DATAS), so idle memory use stays close to workstation GC. -->
+		<ServerGarbageCollection>true</ServerGarbageCollection>
+		<ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
 		<Version>6.5.0.0</Version>
 		<EnableSourceControlManagerQueries>true</EnableSourceControlManagerQueries> <!-- Hot reload is completely broken without this -->
 		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
