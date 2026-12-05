@@ -158,6 +158,11 @@ namespace LegendaryExplorer.SharedUI
             if (popupChild is Border border)
             {
                 border.SetBinding(Border.BackgroundProperty, CreateToolBarBinding(toolBar, nameof(ToolBar.Background)));
+                // The stock template draws a light gray outline around the overflow dropdown; use the toolbar's
+                // own border brush instead, or none when the toolbar has no border.
+                Binding borderBrushBinding = CreateToolBarBinding(toolBar, nameof(ToolBar.BorderBrush));
+                borderBrushBinding.TargetNullValue = Brushes.Transparent;
+                border.SetBinding(Border.BorderBrushProperty, borderBrushBinding);
 
                 // Also style children of the border
                 if (border.Child != null)
