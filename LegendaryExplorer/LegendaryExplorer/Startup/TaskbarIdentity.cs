@@ -58,7 +58,7 @@ internal static class TaskbarIdentity
         try
         {
             string executable = Environment.ProcessPath;
-            string icon = Path.Combine(AppContext.BaseDirectory, "LEX_Taskbar.ico");
+            string icon = Path.Combine(AppContext.BaseDirectory, "LEX_Taskbar_FullSize.ico");
             string[] values = clear ? null : [$"\"{executable}\"", "Legendary Explorer", $"{icon},0", AppId];
             // Set the ID last: Windows refreshes the pinning information when it changes.
             for (int i = 0; i < WindowProperties.Length; i++)

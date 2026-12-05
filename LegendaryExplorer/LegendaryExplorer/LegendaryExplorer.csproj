@@ -241,7 +241,7 @@
 		<Resource Include="Tools\Icons\**\*.ico" />
 		<Resource Include="Resources\Images\**\*.ico" />
 		<!-- Windows uses this explicit icon when creating a pinned taskbar shortcut. -->
-		<None Update="Resources\Images\LEX_icon.ico" Link="LEX_Taskbar.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+		<None Update="Resources\Images\LEX_icon.ico" Link="LEX_Taskbar_FullSize.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
 		<Resource Include="Resources\Images\*.gif" />
 		<!-- Is there a fontawesome excel icon?-->
 		<Resource Include="Resources\Images\*.png" />
