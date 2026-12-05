@@ -31,6 +31,13 @@
     <SolidColorBrush x:Key="TlkIdTextBrush" Color="#FF405F75"/>
     <SolidColorBrush x:Key="TlkSelectedRowBrush" Color="{x:Static SystemColors.HighlightColor}"/>
 
+    <!-- Package Editor tree/list text. Kept in the theme dictionaries (not AppResources.xaml):
+         keys defined directly in AppResources.xaml would beat the dark theme's overrides. -->
+    <SolidColorBrush x:Key="ExportIndexBrush" Color="Maroon"/>
+    <SolidColorBrush x:Key="ImportIndexBrush" Color="Gray"/>
+    <SolidColorBrush x:Key="ClassNameBrush" Color="BlueViolet"/>
+    <SolidColorBrush x:Key="SecondaryTextBrush" Color="Gray"/>
+
     <!-- Soundpanel-specific brushes for light mode -->
     <SolidColorBrush x:Key="AudioEntryTextBrush" Color="DarkBlue"/>
     <SolidColorBrush x:Key="DataChangedBackgroundBrush" Color="Yellow"/>

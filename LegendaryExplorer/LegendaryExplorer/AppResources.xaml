@@ -26,12 +26,8 @@
 <SolidColorBrush x:Key="HighlightColor" Color="#FF4F9DB1"/>
 <SolidColorBrush x:Key="LabelTextBrush" Color="#FFFDFDFD"/>
     
-<!-- Application-specific semantic brushes for consistent theming -->
-<!-- These are used in places where we need specific colors that differ from system colors -->
-<SolidColorBrush x:Key="ExportIndexBrush" Color="Maroon"/>
-<SolidColorBrush x:Key="ImportIndexBrush" Color="Gray"/>
-<SolidColorBrush x:Key="ClassNameBrush" Color="BlueViolet"/>
-<SolidColorBrush x:Key="SecondaryTextBrush" Color="Gray"/>
+<!-- ExportIndexBrush, ImportIndexBrush, ClassNameBrush and SecondaryTextBrush live in LightTheme.xaml / DarkTheme.xaml.
+     Defining them here would override the dark theme's values, because this dictionary's own keys win over its merged ones. -->
 
 <!-- FontAwesome controls otherwise retain their black library default in dark mode. -->
 <Style TargetType="{x:Type fa:ImageAwesome}">

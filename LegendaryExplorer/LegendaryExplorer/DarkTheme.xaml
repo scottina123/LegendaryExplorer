@@ -2457,9 +2457,9 @@ xmlns:controls="clr-namespace:LegendaryExplorer.SharedUI.Controls">
     
     <!-- Application-specific semantic brushes for dark mode -->
     <!-- Override the light mode defaults defined in AppResources.xaml -->
-    <SolidColorBrush x:Key="ExportIndexBrush" Color="#FFFF6B6B"/>
+    <SolidColorBrush x:Key="ExportIndexBrush" Color="#FF569CD6"/>
     <SolidColorBrush x:Key="ImportIndexBrush" Color="#FF9E9E9E"/>
-    <SolidColorBrush x:Key="ClassNameBrush" Color="#FFDA70D6"/>
+    <SolidColorBrush x:Key="ClassNameBrush" Color="#FF4EC9B0"/>
     <SolidColorBrush x:Key="SecondaryTextBrush" Color="#FF9E9E9E"/>
     
     <!-- Soundpanel-specific brushes for dark mode -->
