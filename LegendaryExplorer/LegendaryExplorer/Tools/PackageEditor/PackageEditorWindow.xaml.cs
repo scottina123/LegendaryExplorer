@@ -8014,7 +8014,6 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }
 
                 var importedEntries = Pcc.Exports.Skip(numExports).Cast<IEntry>().ToList();
-                PackageEditorExperimentsScottina.DlcModTextureMoveSummary textureMoveSummary = null;
                 if (portingOption.MoveDlcModTexturesToCurrentDlcTfc)
                 {
                     var portedTextures = importedEntries
@@ -8028,7 +8027,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         portedTextures.Add(newTexture);
                     }
 
-                    textureMoveSummary = PackageEditorExperimentsScottina.MoveDlcModTextureReferencesToCurrentDlcTfc(Pcc, portedTextures);
+                    var textureMoveSummary = PackageEditorExperimentsScottina.MoveDlcModTextureReferencesToCurrentDlcTfc(Pcc, portedTextures);
                     relinkResults.AddRange(textureMoveSummary.Failures.Select(failure => new EntryStringPair(failure)));
                 }
 
@@ -8068,14 +8067,6 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         "The following items reported relinking issues.", this)
                     { DoubleClickEntryHandler = entryDoubleClick };
                     ld.Show();
-                }
-                else
-                {
-                    string textureMoveMessage = textureMoveSummary?.MovedCount > 0
-                        ? $"\nMoved {textureMoveSummary.MovedCount} DLC mod texture{(textureMoveSummary.MovedCount == 1 ? string.Empty : "s")} to the current DLC TFC."
-                        : string.Empty;
-                    MessageBox.Show(
-                        $"Items have been ported and relinked with no reported issues.\nNote that this does not mean all binary properties were relinked, only supported ones were.{textureMoveMessage}");
                 }
 
                 RefreshView();
