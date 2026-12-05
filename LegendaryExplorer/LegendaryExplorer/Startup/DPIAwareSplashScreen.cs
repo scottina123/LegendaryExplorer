@@ -71,19 +71,19 @@ namespace LegendaryExplorer.Startup
             {
                 case WM.WM_CREATE:
                     {
+                        Stream manifestResourceStream = Assembly.GetExecutingAssembly().GetManifestResourceStream(SplashImagePath);
+                        _splashBitmap = manifestResourceStream is not null ? new Bitmap(manifestResourceStream) : new Bitmap(10,10);
                         HMONITOR monitor = Win32.MonitorFromWindow(hWnd, MONITOR.MONITOR_DEFAULTTOPRIMARY);
                         DEVICE_SCALE_FACTOR scaleEnum = default;
                         Win32.GetScaleFactorForMonitor(monitor, &scaleEnum);
                         int scaleFactor = (int)scaleEnum;
                         int width = 912 * scaleFactor / 100;
-                        int height = 400 * scaleFactor / 100;
+                        int height = (int)System.Math.Round((double)width * _splashBitmap.Height / _splashBitmap.Width);
                         int screenWidth = Win32.GetSystemMetrics(SM.SM_CXSCREEN);
                         int x = (screenWidth - width) / 2;
                         int screenHeight = Win32.GetSystemMetrics(SM.SM_CYSCREEN);
                         int y = (screenHeight - height) / 2;
                         Win32.SetWindowPos(hWnd, HWND.HWND_TOP, x, y, width, height, 0);
-                        Stream manifestResourceStream = Assembly.GetExecutingAssembly().GetManifestResourceStream(SplashImagePath);
-                        _splashBitmap = manifestResourceStream is not null ? new Bitmap(manifestResourceStream) : new Bitmap(10,10);
                         return 0;
                     }
                 case WM.WM_PAINT:

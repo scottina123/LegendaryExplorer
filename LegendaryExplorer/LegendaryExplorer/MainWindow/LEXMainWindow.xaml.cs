@@ -41,6 +41,7 @@ namespace LegendaryExplorer.MainWindow
         public LEXMainWindow()
         {
             InitializeComponent();
+            TaskbarIdentity.Attach(this);
             CustomWindowChrome.ApplyCustomChrome(this);
             DataContext = this;
 

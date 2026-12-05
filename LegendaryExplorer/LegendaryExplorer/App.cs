@@ -25,6 +25,8 @@ namespace LegendaryExplorer
                 Environment.Exit(Lightmaps.Lightmass.LightmassBakeCli.Run(Environment.GetCommandLineArgs()));
             }
 
+            TaskbarIdentity.InitializeProcess();
+
             if (!IsInitialPccOpenRequest())
             {
                 DPIAwareSplashScreen.Show();
