@@ -48,6 +48,7 @@ namespace LegendaryExplorer.MainWindow.Development
             RefreshCommand = new GenericCommand(() => _ = RefreshAsync(), () => !IsPushing && !IsRefreshing);
             ClearLogCommand = new GenericCommand(() => Log.Clear(), () => Log.Count > 0);
             CopyLogCommand = new GenericCommand(() => Clipboard.SetText(string.Join(Environment.NewLine, Log.Select(l => l.Text))), () => Log.Count > 0);
+            UseChangelogCommand = new GenericCommand(() => FillFromChangelog(_changelogText), () => _changelogText != null && !IsPushing);
             _buildTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => UpdateBuildStatus(), _dispatcher);
             _buildTimer.Stop();
             ChangesTree.CheckedChanged += OnSelectionChanged;
@@ -60,6 +61,7 @@ namespace LegendaryExplorer.MainWindow.Development
         public ICommand RefreshCommand { get; }
         public ICommand ClearLogCommand { get; }
         public ICommand CopyLogCommand { get; }
+        public ICommand UseChangelogCommand { get; }
 
         #region Repository
 
@@ -163,7 +165,145 @@ namespace LegendaryExplorer.MainWindow.Development
         }
 
         private string _commitMessage = "";
-        public string CommitMessage { get => _commitMessage; set => SetProperty(ref _commitMessage, value); }
+        public string CommitMessage
+        {
+            get => _commitMessage;
+            set
+            {
+                if (!SetProperty(ref _commitMessage, value)) return;
+                // Emptying the box lets go of the changelog: a push then leaves PENDING_CHANGELOG.md alone
+                if (string.IsNullOrWhiteSpace(value) && _filledFromChangelog != null)
+                {
+                    _filledFromChangelog = _filledMessage = null;
+                    UpdateChangelogStatus();
+                }
+            }
+        }
+
+        #endregion
+
+        #region Pending changelog
+
+        private string _changelogRoot;       // repository whose PENDING_CHANGELOG.md was read last
+        private string _changelogText;       // its entries as last read, or null when there are none
+        private string _filledFromChangelog; // the file text the commit message was filled in from
+        private string _filledMessage;       // the message as filled in, to tell whether it was edited since
+
+        private string _changelogStatus;
+        /// <summary>Under the commit message: where it came from, or that agents have logged changes it doesn't use.</summary>
+        public string ChangelogStatus { get => _changelogStatus; private set => SetProperty(ref _changelogStatus, value); }
+
+        private bool _canUseChangelog;
+        public bool CanUseChangelog { get => _canUseChangelog; private set => SetProperty(ref _canUseChangelog, value); }
+
+        /// <summary>
+        /// Reads PENDING_CHANGELOG.md, which coding agents add to as they work (AGENTS.md), and fills the commit message in from it unless
+        /// the message was typed or edited by hand; then it only offers it.
+        /// </summary>
+        private void LoadPendingChangelog()
+        {
+            var root = RepositoryRoot;
+            WatchChangelog(root);
+            var text = root == null ? null : PendingChangelog.ReadText(root);
+            if (root == _changelogRoot && text == _changelogText) return;
+            _changelogRoot = root;
+            _changelogText = text;
+
+            bool untouched = string.IsNullOrWhiteSpace(CommitMessage) || CommitMessage == _filledMessage;
+            if (untouched)
+            {
+                if (text != null) FillFromChangelog(text);
+                else if (_filledFromChangelog != null) CommitMessage = ""; // the entries were committed or removed elsewhere
+            }
+            UpdateChangelogStatus();
+        }
+
+        private FileSystemWatcher _changelogWatcher;
+        private DispatcherTimer _changelogDebounce;
+
+        /// <summary>Picks up entries agents add while the tab is open; watches only that one file.</summary>
+        private void WatchChangelog(string root)
+        {
+            if (_changelogWatcher?.Path == root) return;
+            _changelogWatcher?.Dispose();
+            _changelogWatcher = null;
+            if (root == null || !Directory.Exists(root)) return;
+            _changelogDebounce ??= new DispatcherTimer(TimeSpan.FromMilliseconds(400), DispatcherPriority.Background, (_, _) =>
+            {
+                _changelogDebounce.Stop();
+                if (!IsPushing) LoadPendingChangelog();
+            }, _dispatcher);
+            _changelogDebounce.Stop();
+            try
+            {
+                _changelogWatcher = new FileSystemWatcher(root, PendingChangelog.FileName)
+                {
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                    IncludeSubdirectories = false,
+                };
+                FileSystemEventHandler changed = (_, _) => _dispatcher.BeginInvoke(() => { _changelogDebounce.Stop(); _changelogDebounce.Start(); });
+                _changelogWatcher.Changed += changed;
+                _changelogWatcher.Created += changed;
+                _changelogWatcher.Deleted += changed;
+                _changelogWatcher.Renamed += (_, _) => changed(null, null);
+                _changelogWatcher.EnableRaisingEvents = true;
+            }
+            catch (Exception ex)
+            {
+                _changelogWatcher?.Dispose();
+                _changelogWatcher = null;
+                AppendLog($"Not watching {PendingChangelog.FileName} for changes ({ex.Message}); Refresh picks them up.", DevLogKind.Warning);
+            }
+        }
+
+        private void FillFromChangelog(string text)
+        {
+            if (text == null) return;
+            _filledFromChangelog = text;
+            _filledMessage = PendingChangelog.ComposeCommitMessage(PendingChangelog.Parse(text));
+            CommitMessage = _filledMessage;
+            UpdateChangelogStatus();
+        }
+
+        private void UpdateChangelogStatus()
+        {
+            int pending = _changelogText == null ? 0 : PendingChangelog.Parse(_changelogText).Count;
+            string changes(int n) => $"{n} change{(n == 1 ? "" : "s")}";
+            if (_filledFromChangelog != null && _filledFromChangelog == _changelogText)
+            {
+                ChangelogStatus = $"Filled in from {PendingChangelog.FileName} ({changes(pending)} logged by agents).";
+                CanUseChangelog = false;
+            }
+            else if (pending > 0)
+            {
+                ChangelogStatus = _filledFromChangelog != null
+                    ? $"Agents have logged more since this was filled in: {PendingChangelog.FileName} now has {changes(pending)}."
+                    : $"{PendingChangelog.FileName} has {changes(pending)} logged by agents.";
+                CanUseChangelog = true;
+            }
+            else
+            {
+                ChangelogStatus = null;
+                CanUseChangelog = false;
+            }
+        }
+
+        /// <summary>After a push committed a message filled in from the changelog, drops those entries from the file.</summary>
+        private void RemoveCommittedChangelogEntries()
+        {
+            if (_filledFromChangelog == null || RepositoryRoot == null) return;
+            try
+            {
+                PendingChangelog.RemoveCommitted(RepositoryRoot, _filledFromChangelog);
+                AppendLog($"Removed the committed entries from {PendingChangelog.FileName}.");
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"Could not update {PendingChangelog.FileName}: {ex.Message}. Remove the committed entries yourself.", DevLogKind.Warning);
+            }
+            _filledFromChangelog = _filledMessage = null;
+            _changelogRoot = _changelogText = null; // read it again
+        }
 
         #endregion
 
@@ -301,6 +441,7 @@ namespace LegendaryExplorer.MainWindow.Development
                 OnPropertyChanged(nameof(AccountStatus));
                 UpdateRepositoryStatus();
                 SetChanges(await _git.GetChangesAsync());
+                LoadPendingChangelog();
             }
             catch (Exception ex)
             {
@@ -679,6 +820,9 @@ namespace LegendaryExplorer.MainWindow.Development
                         return;
                     }
                     ahead++;
+                    // The commit exists now whatever happens to the push, so its message and changelog entries are used up
+                    RemoveCommittedChangelogEntries();
+                    CommitMessage = "";
                 }
 
                 if (behind > 0)
@@ -721,7 +865,6 @@ namespace LegendaryExplorer.MainWindow.Development
                 LastCommitUrl = hash == null ? null : $"https://github.com/{state.GitHubOwner}/{state.GitHubRepository}/commit/{hash}";
                 PushStatus = "Pushed to origin/" + branch + ":";
                 AppendLog($"Pushed {hash} to origin/{branch}: {LastCommitUrl}", DevLogKind.Success);
-                if (selected.Count > 0) CommitMessage = "";
                 await RefreshChangesQuietlyAsync();
             }
             catch (Exception ex)
@@ -799,6 +942,7 @@ namespace LegendaryExplorer.MainWindow.Development
                 _state = await _git.GetStateAsync();
                 UpdateRepositoryStatus();
                 SetChanges(await _git.GetChangesAsync());
+                LoadPendingChangelog();
             }
             catch (Exception ex)
             {

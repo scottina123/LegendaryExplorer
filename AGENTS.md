@@ -2,6 +2,25 @@
 
 These rules apply to every coding agent working in this repository (Claude Code, Copilot, Codex, Cursor and others).
 
+## Log every change in PENDING_CHANGELOG.md
+
+The owner pushes with LEX's **Settings > Development > Push to Beta**. That tab fills in the commit message from `PENDING_CHANGELOG.md` at the repository root, so the message is already written by the time they push. A successful push removes the entries it committed.
+
+**Whenever you change files in this repository, add an entry for that change before you finish your turn.**
+
+- **Where:** `PENDING_CHANGELOG.md` in the root of the main checkout. It is gitignored, so never commit or stage it.
+  - In a `git worktree` (for example a Claude Code worktree session), write to the main checkout's file, not the worktree's. Its folder is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
+  - Create the file if it doesn't exist.
+- **Format:** one entry per change.
+  - The first line is `- ` followed by a summary: imperative mood, at most about 72 characters, the way a commit subject is written. For example: `- Give the fork its own AppData folder`.
+  - Detail lines go underneath, indented by two spaces. Say what changed and why, in terms the owner would recognise, and name the main files touched.
+  - Plain lines only: no headings, dates or agent names.
+- **Append** to the end of the file. Never remove or rewrite another agent's entries.
+  - If you change the same thing again later in the same task, update your own entry rather than adding a near-duplicate.
+  - If you undo your change completely, remove your entry.
+- **If you commit the change yourself** (only when asked), remove the entry that commit covers in the same step, so it isn't committed twice.
+- Skip changes that touch nothing tracked by git: scratch files, files outside the repository, build output.
+
 ## No Xceed: convert upstream Xceed UI to WPF during merges
 
 This fork removed the Xceed Extended WPF Toolkit completely (commit `00aad86f0`). That covers the `Xceed.Wpf.Toolkit` project, every `xctk:` control, and the Xceed styles in the theme dictionaries. Upstream (ME3Tweaks/LegendaryExplorer, remote `upstream`) still uses Xceed. So any merge, cherry-pick or rebase from upstream can bring it back.

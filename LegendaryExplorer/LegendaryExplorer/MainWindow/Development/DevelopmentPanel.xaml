@@ -6,10 +6,12 @@
              xmlns:dev="clr-namespace:LegendaryExplorer.MainWindow.Development"
              xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
              xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+             xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
              mc:Ignorable="d" d:DesignWidth="520"
              d:DataContext="{d:DesignInstance dev:DevelopmentService}">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+        <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
         <Style x:Key="SectionHeader" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Margin" Value="0,10,0,4"/>
@@ -139,6 +141,16 @@
         <TextBlock Margin="0,6,0,2" Text="Commit message:"/>
         <TextBox Height="48" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                  Text="{Binding CommitMessage, UpdateSourceTrigger=PropertyChanged}"/>
+        <TextBlock Style="{StaticResource StatusText}" Margin="0,2,0,0" TextWrapping="Wrap"
+                   Visibility="{Binding ChangelogStatus, Converter={StaticResource NullVisibilityConverter}}"
+                   ToolTip="Coding agents log each change they make in PENDING_CHANGELOG.md at the repository root (see AGENTS.md). A push removes the entries it committed.">
+            <Run Text="{Binding ChangelogStatus, Mode=OneWay}"/>
+            <InlineUIContainer BaselineAlignment="Baseline">
+                <TextBlock Margin="4,0,0,0" Visibility="{Binding CanUseChangelog, Converter={StaticResource BoolToVisibility}}">
+                    <Hyperlink Command="{Binding UseChangelogCommand}" Foreground="{DynamicResource {x:Static SystemColors.HotTrackBrushKey}}">Use it</Hyperlink>
+                </TextBlock>
+            </InlineUIContainer>
+        </TextBlock>
         <DockPanel Margin="0,6,0,0">
             <Button DockPanel.Dock="Left" Padding="10,3" MinWidth="90" Content="Push to Beta" Command="{Binding PushCommand}"
                     ToolTip="Stages and commits the ticked files, then pushes local Beta to origin/Beta. Never force-pushes, never switches branches, and asks before merging new commits from origin/Beta."/>
