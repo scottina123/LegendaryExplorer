@@ -1,0 +1,219 @@
+    // ---------- Export authoring ----------
+    static List<ExportEntry> Groups(ExportEntry interp) =>
+        (interp.GetProperty<ArrayProperty<ObjectProperty>>("InterpGroups") ?? new ArrayProperty<ObjectProperty>("InterpGroups"))
+        .Select(o => o.ResolveToEntry(interp.FileRef) as ExportEntry).Where(e => e != null).ToList();
+
+    static List<ExportEntry> Tracks(ExportEntry group) =>
+        (group.GetProperty<ArrayProperty<ObjectProperty>>("InterpTracks") ?? new ArrayProperty<ObjectProperty>("InterpTracks"))
+        .Select(o => o.ResolveToEntry(group.FileRef) as ExportEntry).Where(e => e != null).ToList();
+
+    static string GroupName(ExportEntry g) => g.GetProperty<NameProperty>("GroupName")?.Value.Instanced ?? (g.ClassName == "InterpGroupDirector" ? "Director" : g.ObjectName.Instanced);
+
+    static void SetTracks(ExportEntry group, List<ExportEntry> tracks) =>
+        group.WriteProperty(new ArrayProperty<ObjectProperty>(tracks.Select(t => new ObjectProperty(t)).ToList(), "InterpTracks"));
+
+    static ExportEntry CloneWith(ExportEntry template, ExportEntry parent, PropertyCollection props)
+    {
+        var clone = EntryCloner.CloneEntry(template, newParentUIndex: parent.UIndex);
+        Rename(clone);
+        clone.WriteProperties(props);
+        return clone;
+    }
+
+    static ExportEntry CloneTreeTo(ExportEntry template, ExportEntry parent)
+    {
+        var clone = EntryCloner.CloneTree(template);
+        clone.Parent = parent;
+        Rename(clone);
+        foreach (var child in clone.FileRef.Exports.Where(x => x.Parent == clone)) Rename(child);
+        return clone;
+    }
+
+    static ExportEntry MakeGroup(ExportEntry template, ExportEntry interp, string name, string findActor, List<ExportEntry> tracks)
+    {
+        var g = EntryCloner.CloneEntry(template, newParentUIndex: interp.UIndex);
+        Rename(g);
+        var props = g.GetProperties();
+        props.AddOrReplaceProp(new NameProperty(name, "GroupName"));
+        props.AddOrReplaceProp(new NameProperty(findActor, "m_nmSFXFindActor"));
+        props.AddOrReplaceProp(new ArrayProperty<ObjectProperty>(tracks.Select(t => new ObjectProperty(t)).ToList(), "InterpTracks"));
+        g.WriteProperties(props);
+        foreach (var t in tracks) t.Parent = g;
+        return g;
+    }
+
+    static StructProperty CurvePoint(StructProperty template, float t, Vector3 v, string mode)
+    {
+        var p = template.DeepClone();
+        p.Properties.AddOrReplaceProp(new FloatProperty(t, "InVal"));
+        p.Properties.AddOrReplaceProp(CommonStructs.Vector3Prop(v, "OutVal"));
+        p.Properties.AddOrReplaceProp(CommonStructs.Vector3Prop(Vector3.Zero, "ArriveTangent"));
+        p.Properties.AddOrReplaceProp(CommonStructs.Vector3Prop(Vector3.Zero, "LeaveTangent"));
+        p.Properties.AddOrReplaceProp(new EnumProperty(mode, "EInterpCurveMode", MEGame.LE3, "InterpMode"));
+        return p;
+    }
+
+    static ExportEntry MakeMove(ExportEntry template, ExportEntry parent, List<(float T, Vector3 Pos, Vector3 Rot)> keys, string mode)
+    {
+        var props = template.GetProperties().DeepClone();
+        var pos = props.GetProp<StructProperty>("PosTrack");
+        var rot = props.GetProp<StructProperty>("EulerTrack");
+        var lookup = props.GetProp<StructProperty>("LookupTrack");
+        var pTpl = pos.GetProp<ArrayProperty<StructProperty>>("Points")[0];
+        var lTpl = lookup.GetProp<ArrayProperty<StructProperty>>("Points")[0];
+        // Unwrap angles so each key turns the short way from the previous one.
+        for (int i = 1; i < keys.Count; i++)
+        {
+            Vector3 prev = keys[i - 1].Rot, cur = keys[i].Rot;
+            cur.X = prev.X + Wrap(cur.X - prev.X); cur.Y = prev.Y + Wrap(cur.Y - prev.Y); cur.Z = prev.Z + Wrap(cur.Z - prev.Z);
+            keys[i] = (keys[i].T, keys[i].Pos, cur);
+        }
+        pos.Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>(keys.Select(k => CurvePoint(pTpl, k.T, k.Pos, mode)).ToList(), "Points"));
+        rot.Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>(keys.Select(k => CurvePoint(pTpl, k.T, k.Rot, mode)).ToList(), "Points"));
+        lookup.Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>(keys.Select(k =>
+        {
+            var l = lTpl.DeepClone();
+            l.Properties.AddOrReplaceProp(new FloatProperty(k.T, "Time"));
+            l.Properties.AddOrReplaceProp(new NameProperty("None", "GroupName"));
+            return l;
+        }).ToList(), "Points"));
+        return CloneWith(template, parent, props);
+    }
+
+    static ExportEntry MakeFov(ExportEntry template, ExportEntry parent, float fov)
+    {
+        var props = template.GetProperties().DeepClone();
+        var curve = props.GetProp<StructProperty>("FloatTrack");
+        var tpl = curve.GetProp<ArrayProperty<StructProperty>>("Points")[0].DeepClone();
+        tpl.Properties.AddOrReplaceProp(new FloatProperty(0, "InVal"));
+        tpl.Properties.AddOrReplaceProp(new FloatProperty(fov, "OutVal"));
+        tpl.Properties.AddOrReplaceProp(new FloatProperty(0, "ArriveTangent"));
+        tpl.Properties.AddOrReplaceProp(new FloatProperty(0, "LeaveTangent"));
+        tpl.Properties.AddOrReplaceProp(new EnumProperty("CIM_Constant", "EInterpCurveMode", MEGame.LE3, "InterpMode"));
+        curve.Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>([tpl], "Points"));
+        return CloneWith(template, parent, props);
+    }
+
+    static ExportEntry MakeDirector(ExportEntry template, ExportEntry parent, List<(float T, string Cam)> cuts)
+    {
+        var props = template.GetProperties().DeepClone();
+        var tpl = props.GetProp<ArrayProperty<StructProperty>>("CutTrack")[0];
+        props.AddOrReplaceProp(new ArrayProperty<StructProperty>(cuts.Select(c =>
+        {
+            var k = tpl.DeepClone();
+            k.Properties.AddOrReplaceProp(new NameProperty(c.Cam, "TargetCamGroup"));
+            k.Properties.AddOrReplaceProp(new FloatProperty(c.T, "Time"));
+            k.Properties.AddOrReplaceProp(new FloatProperty(0, "TransitionTime"));
+            return k;
+        }).ToList(), "CutTrack"));
+        return CloneWith(template, parent, props);
+    }
+
+    static ArrayProperty<StructProperty> TrackKeys(StructProperty tpl, string keyName, IEnumerable<float> times) =>
+        new(times.Select(t =>
+        {
+            var k = tpl.DeepClone();
+            k.Properties.AddOrReplaceProp(new NameProperty(keyName, "KeyName"));
+            k.Properties.AddOrReplaceProp(new FloatProperty(t, "fTime"));
+            return k;
+        }).ToList(), "m_aTrackKeys");
+
+    static ExportEntry MakeDof(ExportEntry template, ExportEntry parent, List<(float T, float Dist)> keys)
+    {
+        var props = template.GetProperties().DeepClone();
+        var dTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aDOFData")[0];
+        var kTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys")[0];
+        props.AddOrReplaceProp(new ArrayProperty<StructProperty>(keys.Select(k =>
+        {
+            var d = dTpl.DeepClone();
+            d.Properties.AddOrReplaceProp(new FloatProperty(k.Dist, "fFocusDistance"));
+            d.Properties.AddOrReplaceProp(new FloatProperty(Math.Max(40, k.Dist * 0.3f), "fFocusInnerRadius"));
+            d.Properties.AddOrReplaceProp(new FloatProperty(0, "fInterpolateSeconds"));
+            d.Properties.AddOrReplaceProp(new BoolProperty(true, "bEnableDOF"));
+            return d;
+        }).ToList(), "m_aDOFData"));
+        props.AddOrReplaceProp(TrackKeys(kTpl, "DOF", keys.Select(k => k.T)));
+        return CloneWith(template, parent, props);
+    }
+
+    static ExportEntry MakeGesture(ExportEntry template, ExportEntry parent, string actor, List<G> gestures, string seed)
+    {
+        var props = template.GetProperties().DeepClone();
+        var gTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aGestures")[0];
+        var kTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys")[0];
+        props.AddOrReplaceProp(new ArrayProperty<StructProperty>(gestures.Select(g =>
+        {
+            var s = gTpl.DeepClone();
+            var sp = s.Properties;
+            bool pose = g.Set == "POSE";
+            sp.AddOrReplaceProp(new NameProperty(pose ? "HMM_DL_StandingDefault" : "None", "nmPoseSet"));
+            sp.AddOrReplaceProp(new NameProperty(pose ? g.Anim : "None", "nmPoseAnim"));
+            sp.AddOrReplaceProp(new NameProperty(pose ? "None" : g.Set, "nmGestureSet"));
+            sp.AddOrReplaceProp(new NameProperty(pose ? "None" : g.Anim, "nmGestureAnim"));
+            sp.AddOrReplaceProp(new NameProperty("None", "nmTransitionSet"));
+            sp.AddOrReplaceProp(new NameProperty("None", "nmTransitionAnim"));
+            sp.AddOrReplaceProp(new FloatProperty(1, "fPlayRate"));
+            sp.AddOrReplaceProp(new FloatProperty(0, "fStartOffset"));
+            sp.AddOrReplaceProp(new FloatProperty(0, "fEndOffset"));
+            sp.AddOrReplaceProp(new FloatProperty(0.25f, "fStartBlendDuration"));
+            sp.AddOrReplaceProp(new FloatProperty(0.4f, "fEndBlendDuration"));
+            sp.AddOrReplaceProp(new FloatProperty(g.Weight, "fWeight"));
+            sp.AddOrReplaceProp(new BoolProperty(!pose, "bOneShotAnim"));
+            sp.AddOrReplaceProp(new BoolProperty(false, "bPlayUntilNext"));
+            sp.AddOrReplaceProp(new BoolProperty(false, "bChainToPrevious"));
+            return s;
+        }).ToList(), "m_aGestures"));
+        props.AddOrReplaceProp(TrackKeys(kTpl, "Gesture", gestures.Select(g => g.T)));
+        props.AddOrReplaceProp(new NameProperty("HMM_DL_StandingDefault", "nmStartingPoseSet"));
+        props.AddOrReplaceProp(new NameProperty("DL_Idle", "nmStartingPoseAnim"));
+        props.AddOrReplaceProp(new FloatProperty(StableHash(seed) % 300 / 100f, "m_fStartPoseOffset"));
+        props.AddOrReplaceProp(new NameProperty(actor, "m_nmFindActor"));
+        props.AddOrReplaceProp(new StrProperty($"Gesture -- {actor}", "TrackTitle"));
+        return CloneWith(template, parent, props);
+    }
+
+    static PropertyCollection KissProps(PropertyCollection kiss, string actor)
+    {
+        var props = kiss.DeepClone();
+        props.AddOrReplaceProp(new NameProperty(actor, "m_nmFindActor"));
+        props.RemoveNamedProperty("m_eSFXFindActorMode");
+        return props;
+    }
+
+    static ExportEntry MakeLookAt(ExportEntry template, ExportEntry parent, string actor, string target, float disableAt)
+    {
+        var props = template.GetProperties().DeepClone();
+        var lTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aLookAtKeys")[0];
+        var kTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys")[0];
+        var keys = new List<(float T, bool On)> { (0, true) };
+        if (disableAt > 0) keys.Add((disableAt, false));
+        props.AddOrReplaceProp(new ArrayProperty<StructProperty>(keys.Select(k =>
+        {
+            var l = lTpl.DeepClone();
+            l.Properties.AddOrReplaceProp(new NameProperty(k.On ? target : "None", "nmFindActor"));
+            l.Properties.AddOrReplaceProp(new BoolProperty(k.On, "bEnabled"));
+            l.Properties.AddOrReplaceProp(new BoolProperty(false, "bInstantTransition"));
+            return l;
+        }).ToList(), "m_aLookAtKeys"));
+        props.AddOrReplaceProp(TrackKeys(kTpl, "LookAt", keys.Select(k => k.T)));
+        props.AddOrReplaceProp(new NameProperty(actor, "m_nmFindActor"));
+        props.AddOrReplaceProp(new StrProperty($"Look At -- {actor}", "TrackTitle"));
+        return CloneWith(template, parent, props);
+    }
+
+    static float Wrap(float d) { d %= 360f; if (d > 180) d -= 360; if (d < -180) d += 360; return d; }
+
+    // Unique object names: clones must not share name+index under one parent.
+    static readonly Dictionary<string, int> NextNumber = new(StringComparer.OrdinalIgnoreCase);
+    static void Rename(ExportEntry e)
+    {
+        string name = e.ObjectName.Name;
+        if (!NextNumber.TryGetValue(name, out int n))
+            n = e.FileRef.Exports.Where(x => string.Equals(x.ObjectName.Name, name, StringComparison.OrdinalIgnoreCase)).Select(x => x.ObjectName.Number).DefaultIfEmpty(0).Max() + 1;
+        e.ObjectName = new NameReference(name, n);
+        NextNumber[name] = n + 1;
+    }
+
+    static int StableHash(string s) { unchecked { int h = 23; foreach (char c in s) h = h * 31 + c; return Math.Abs(h); } }
+    static string Trim(string s, int n) => s.Length <= n ? s : s[..(n - 1)] + "…";
+}

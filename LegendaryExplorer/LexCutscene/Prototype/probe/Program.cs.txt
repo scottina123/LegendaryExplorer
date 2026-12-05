@@ -1,0 +1,96 @@
+using LegendaryExplorerCore;
+using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
+using LegendaryExplorerCore.Dialogue;
+
+LegendaryExplorerCoreLib.InitLib(TaskScheduler.Default, null);
+var mode = args[0];
+var pcc = MEPackageHandler.OpenMEPackage(args[1]);
+int maxNodes = args.Length > 2 && int.TryParse(args[2], out var mn) ? mn : 2;
+
+void Dump(Property p, int depth, int maxDepth = 12)
+{
+    string ind = new string(' ', depth * 2);
+    switch (p)
+    {
+        case StructProperty s:
+            Console.WriteLine($"{ind}{p.Name} ({s.StructType})");
+            if (depth < maxDepth) foreach (var c in s.Properties) Dump(c, depth + 1, maxDepth);
+            break;
+        case ArrayProperty<StructProperty> a:
+            Console.WriteLine($"{ind}{p.Name} [struct x{a.Count}]");
+            for (int i = 0; i < Math.Min(a.Count, 3); i++) { Console.WriteLine($"{ind}  [{i}]"); foreach (var c in a[i].Properties) Dump(c, depth + 2, maxDepth); }
+            break;
+        case ArrayPropertyBase ab:
+            Console.WriteLine($"{ind}{p.Name} [array x{ab.Count}] {string.Join(", ", ab.Properties.Take(6).Select(x => x is ObjectProperty op ? $"#{op.Value}:{(op.ResolveToEntry(pcc)?.InstancedFullPath)}" : x.ToString()))}");
+            break;
+        case ObjectProperty o:
+            var e = o.ResolveToEntry(pcc);
+            Console.WriteLine($"{ind}{p.Name} = #{o.Value} {e?.ClassName} {e?.InstancedFullPath}");
+            break;
+        case NameProperty n: Console.WriteLine($"{ind}{p.Name} = '{n.Value.Instanced}'"); break;
+        case FloatProperty f: Console.WriteLine($"{ind}{p.Name} = {f.Value}"); break;
+        case IntProperty i2: Console.WriteLine($"{ind}{p.Name} = {i2.Value}"); break;
+        case BoolProperty b: Console.WriteLine($"{ind}{p.Name} = {b.Value}"); break;
+        case EnumProperty en: Console.WriteLine($"{ind}{p.Name} = {en.Value.Instanced}"); break;
+        case StrProperty st: Console.WriteLine($"{ind}{p.Name} = \"{st.Value}\""); break;
+        case StringRefProperty sr: Console.WriteLine($"{ind}{p.Name} = strref {sr.Value}"); break;
+        case ByteProperty by: Console.WriteLine($"{ind}{p.Name} = {by.Value}"); break;
+        default: Console.WriteLine($"{ind}{p.Name} <{p.GetType().Name}>"); break;
+    }
+}
+void DumpExport(ExportEntry ex, int depth = 0)
+{
+    Console.WriteLine($"{new string(' ', depth*2)}== #{ex.UIndex} {ex.ClassName} {ex.InstancedFullPath}");
+    foreach (var p in ex.GetProperties()) Dump(p, depth + 1);
+}
+
+if (mode == "classes")
+{
+    foreach (var g in pcc.Exports.GroupBy(x => x.ClassName).OrderByDescending(g => g.Count())) Console.WriteLine($"{g.Count(),6} {g.Key}");
+}
+else if (mode == "export")
+{
+    foreach (var idx in args.Skip(2)) DumpExport(pcc.GetUExport(int.Parse(idx)));
+}
+else if (mode == "class")
+{
+    foreach (var ex in pcc.Exports.Where(x => x.ClassName == args[2]).Take(args.Length > 3 ? int.Parse(args[3]) : 2)) DumpExport(ex);
+}
+else if (mode == "stage")
+{
+    foreach (var ex in pcc.Exports.Where(x => x.ClassName == "BioStage"))
+    {
+        DumpExport(ex);
+        var bin = ObjectBinary.From<BioStage>(ex);
+        Console.WriteLine($"  binary cameras: {bin.CameraList.Count}");
+        foreach (var (name, props) in bin.CameraList.Take(4)) { Console.WriteLine($"   cam {name.Instanced}"); foreach (var p in props) Dump(p, 3); }
+    }
+}
+else if (mode == "convo")
+{
+    foreach (var cex in pcc.Exports.Where(x => x.ClassName == "BioConversation").Take(1))
+    {
+        var conv = new ConversationExtended(cex);
+        conv.LoadConversation();
+        Console.WriteLine($"CONVO {cex.InstancedFullPath} entries {conv.EntryList.Count} replies {conv.ReplyList.Count}");
+        foreach (var node in conv.EntryList.Take(maxNodes))
+        {
+            Console.WriteLine($"-- NODE E{node.NodeCount} spk {node.SpeakerIndex} strref {node.LineStrRef} intimacy {node.CameraIntimacy} len {node.InterpLength}");
+            var interp = conv.ParseSingleNodeInterpData(node);
+            if (interp == null) continue;
+            DumpExport(interp);
+            foreach (var g in pcc.Exports.Where(x => x.Parent == interp)) { DumpExport(g, 1); foreach (var t in pcc.Exports.Where(x => x.Parent == g)) DumpExport(t, 2); }
+        }
+    }
+}
+if (mode == "bones")
+{
+    foreach (var ex in pcc.Exports.Where(x => x.ClassName == "SkeletalMesh" && x.ObjectName.Name.Contains(args[2], StringComparison.OrdinalIgnoreCase)).Take(2))
+    {
+        var sk = ObjectBinary.From<SkeletalMesh>(ex);
+        Console.WriteLine($"== {ex.InstancedFullPath} bones {sk.RefSkeleton.Length}");
+        foreach (var b in sk.RefSkeleton) Console.WriteLine($"  {b.Name.Instanced} parent {b.ParentIndex} pos {b.Position} rot {b.Orientation}");
+    }
+}

@@ -1,0 +1,695 @@
+using System.Numerics;
+using System.Text.Json;
+using LegendaryExplorerCore.Dialogue;
+using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
+using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
+
+/// <summary>
+/// Re-directs norhen_james_rom_d_dlg after R0: clears each node except its Conversation (VO) group and authors
+/// new blocking, cameras, director cuts, DOF, gestures, look-ats and lighting following BioWare's grammar.
+/// </summary>
+static class Director
+{
+    // ---------- Scene layout (world space, cabin) ----------
+    // Pawn origins sit ~88 above the floor; this floor area reads z~990 in BioWare's cabin scenes.
+    const float PlayerEye = 72, JamesEye = 80;
+
+    /// <summary>Where both actors stand, plus the side of their eyeline the cameras stay on (180-degree rule).</summary>
+    sealed record Blocking(Vector3 P, Vector3 J, Vector3 SideHint)
+    {
+        public Vector3 U => Vector3.Normalize(Flat(J - P));
+        public Vector3 Mid => (P + J) / 2;
+        public Vector3 Side
+        {
+            get { var a = new Vector3(-U.Y, U.X, 0); return Vector3.Dot(a, SideHint) >= 0 ? a : -a; }
+        }
+    }
+
+    // A: near the stage marks E0/R0 leave them on. B: after James walks toward the side of the cabin BioWare's own
+    // James scene uses; floor positions from BioWare cabin scenes.
+    static readonly Blocking BlockA = new(new Vector3(-60, 3330, 990), new Vector3(-150, 3400, 990), new Vector3(0, -1, 0));
+    static readonly Blocking BlockB = new(new Vector3(-75, 3250, 990), new Vector3(-160, 3190, 990), new Vector3(1, 0, 0));
+    const string WalkLine = "I've been thinking about after all this.";
+
+    enum Setup { Two, Ots, OtsTight, SingleMcu, SingleCu, SingleEcu, Kiss, Walk }
+
+    sealed record Shot(float Start, float End, Setup Setup, bool OnPlayer, bool Push);
+
+    sealed class NodeInfo
+    {
+        public string Id; public DialogueNodeExtended Node; public ExportEntry Interp; public string Text = "";
+        public string Direction; public bool PlayerSpeaks; public float Length; public float VoStart; public int Depth; public string Pred;
+        public Blocking Block; public bool Walk;
+        public List<Shot> Shots = new();
+    }
+
+    static readonly string[] FunctionalClasses =
+        ["InterpTrackEvent", "InterpTrackFade", "SFXInterpTrackBlackScreen", "SFXInterpTrackMovieBink", "InterpTrackColorScale"];
+
+    static bool IsFunctional(string cls) => FunctionalClasses.Contains(cls)
+        || cls.Contains("Wwise") || cls.Contains("Sound") || cls.Contains("Foley");
+
+    public static void Run(IMEPackage pcc, ConversationExtended conv, Dictionary<int, ExportEntry> starts, string[] args)
+    {
+        bool dry = args.Contains("--dry");
+        string corpusNodes = args[3];
+        var texts = new Dictionary<string, (string Text, string Dir)>();
+        foreach (var line in File.ReadLines(corpusNodes))
+        {
+            if (!line.Contains(":" + conv.ConvName + "\"")) continue;
+            using var doc = JsonDocument.Parse(line);
+            var r = doc.RootElement;
+            texts[r.GetProperty("id").GetString()] = (r.TryGetProperty("text", out var t) ? t.GetString() : "",
+                r.TryGetProperty("stageDirection", out var d) ? d.GetString() : null);
+        }
+
+        var entries = conv.BioConvo.GetProp<ArrayProperty<StructProperty>>("m_EntryList");
+        var replies = conv.BioConvo.GetProp<ArrayProperty<StructProperty>>("m_ReplyList");
+        IEnumerable<string> Next(string id)
+        {
+            int i = int.Parse(id[1..]);
+            return id[0] == 'E'
+                ? (entries[i].GetProp<ArrayProperty<StructProperty>>("ReplyListNew") ?? new ArrayProperty<StructProperty>("x")).Select(l => "R" + l.GetProp<IntProperty>("nIndex").Value)
+                : (replies[i].GetProp<ArrayProperty<IntProperty>>("EntryList") ?? new ArrayProperty<IntProperty>("x")).Select(e => "E" + e.Value);
+        }
+
+        // Flow order after R0.
+        var order = new List<NodeInfo>();
+        var seen = new HashSet<string> { "E0", "R0" };
+        var queue = new Queue<(string Id, int Depth, string Pred)>(Next("R0").Select(n => (n, 0, "R0")));
+        while (queue.Count > 0)
+        {
+            var (id, depth, pred) = queue.Dequeue();
+            if (!seen.Add(id)) continue;
+            var node = id[0] == 'E' ? conv.EntryList[int.Parse(id[1..])] : conv.ReplyList[int.Parse(id[1..])];
+            var info = new NodeInfo { Id = id, Node = node, Depth = depth, Pred = pred, PlayerSpeaks = id[0] == 'R' };
+            if (texts.TryGetValue(id, out var tx)) { info.Text = tx.Text ?? ""; info.Direction = tx.Dir; }
+            info.Interp = conv.ParseSingleNodeInterpData(node, starts);
+            order.Add(info);
+            foreach (var n in Next(id)) queue.Enqueue((n, depth + 1, id));
+        }
+
+        // Templates from the untouched E0 / R0 nodes.
+        ExportEntry e0 = conv.ParseSingleNodeInterpData(conv.EntryList[0], starts);
+        ExportEntry r0 = conv.ParseSingleNodeInterpData(conv.ReplyList[0], starts);
+        var e0Groups = Groups(e0); var r0Groups = Groups(r0);
+        ExportEntry tCamGroup = e0Groups.First(g => GroupName(g) == "Cam1");
+        ExportEntry tMove = Tracks(tCamGroup).First(t => t.ClassName == "InterpTrackMove");
+        ExportEntry tFov = Tracks(tCamGroup).First(t => t.ClassName == "InterpTrackFloatProp");
+        ExportEntry tDirGroup = r0Groups.First(g => g.ClassName == "InterpGroupDirector");
+        ExportEntry tDirector = Tracks(tDirGroup).First(t => t.ClassName == "InterpTrackDirector");
+        ExportEntry tDof = Tracks(e0Groups.First(g => g.ClassName == "InterpGroupDirector")).First(t => t.ClassName == "BioEvtSysTrackDOF");
+        ExportEntry e0Conv = e0Groups.First(g => GroupName(g) == "Conversation");
+        ExportEntry tGesture = Tracks(e0Conv).First(t => t.ClassName == "BioEvtSysTrackGesture");
+        ExportEntry tLookAt = Tracks(e0Conv).First(t => t.ClassName == "BioEvtSysTrackLookAt");
+        ExportEntry tLighting = e0Groups.First(g => GroupName(g) == "Lighting");
+
+        int maxDepth = Math.Max(1, order.Max(o => o.Depth));
+        foreach (var info in order.Where(o => o.Interp != null))
+        {
+            info.Length = info.Interp.GetProperty<FloatProperty>("InterpLength")?.Value ?? 0;
+            var vo = Groups(info.Interp).Where(g => GroupName(g) == "Conversation").SelectMany(Tracks)
+                .FirstOrDefault(t => t.ClassName == "BioEvtSysTrackVOElements");
+            info.VoStart = vo?.GetProperty<ArrayProperty<StructProperty>>("m_aTrackKeys")?.FirstOrDefault()?.GetProp<FloatProperty>("fTime")?.Value ?? 0;
+        }
+
+        var walkNode = order.FirstOrDefault(o => o.Text.Trim() == WalkLine);
+        int walkDepth = walkNode?.Depth ?? int.MaxValue;
+        foreach (var info in order)
+        {
+            info.Walk = info == walkNode;
+            info.Block = info.Depth > walkDepth ? BlockB : BlockA;
+        }
+
+        // ---------- Plan ----------
+        var lastShot = new Dictionary<string, Shot>();
+        foreach (var info in order.Where(o => o.Interp != null && o.Length > 0.05f))
+        {
+            Plan(info, maxDepth, info.Pred is not null && lastShot.TryGetValue(info.Pred, out var prev) ? prev : null, order[0] == info || order.First(o => o.Interp != null) == info);
+            lastShot[info.Id] = info.Shots.Last();
+        }
+        // propagate "last shot" through nodes without timelines
+        foreach (var info in order.Where(o => o.Shots.Count == 0 && o.Pred != null && lastShot.ContainsKey(o.Pred)))
+            lastShot[info.Id] = lastShot[info.Pred];
+
+        foreach (var info in order)
+        {
+            string shots = string.Join(" | ", info.Shots.Select(s => $"{s.Start:0.0}-{s.End:0.0} {s.Setup} {(s.OnPlayer ? "Shep" : "James")}{(s.Push ? " push" : "")}"));
+            Console.WriteLine($"{info.Id,-4} d{info.Depth,-2} {(info.Interp == null ? "(no interp)" : $"{info.Length,5:0.0}s")} {(info.PlayerSpeaks ? "SHEP " : "JAMES")} {Trim(info.Text, 60),-62} {shots}");
+        }
+        if (dry) return;
+
+        // Capture R69's kiss gestures before anything is cleared.
+        var kiss = new Dictionary<string, PropertyCollection>();
+        var r69 = order.FirstOrDefault(o => o.Text.Trim() == "Come here.");
+        if (r69?.Interp != null)
+            foreach (var g in Groups(r69.Interp).Where(g => GroupName(g) is "Player" or "Owner"))
+                if (Tracks(g).FirstOrDefault(t => t.ClassName == "BioEvtSysTrackGesture") is { } gt) kiss[GroupName(g)] = gt.GetProperties().DeepClone();
+
+        // ---------- Apply ----------
+        var trash = new List<IEntry>();
+        var preservedReport = new List<string>();
+        foreach (var info in order.Where(o => o.Interp != null && o.Shots.Count > 0))
+        {
+            ExportEntry interp = info.Interp;
+            var groups = Groups(interp);
+            var convGroup = groups.FirstOrDefault(g => GroupName(g) == "Conversation");
+            if (convGroup == null) { Console.WriteLine($"!! {info.Id}: no Conversation group, skipped"); continue; }
+
+            // Conversation group: keep VO (and FaceFX / functional tracks); drop the copied acting and camera tracks.
+            var convKeep = Tracks(convGroup).Where(t => t.ClassName is "BioEvtSysTrackVOElements" or "InterpTrackFaceFX" || IsFunctional(t.ClassName)).ToList();
+            trash.AddRange(Tracks(convGroup).Except(convKeep));
+            SetTracks(convGroup, convKeep);
+
+            // Other groups: everything goes, except functional tracks (events, fades, black screens, audio).
+            var preserved = new List<ExportEntry>();
+            foreach (var g in groups.Where(g => g != convGroup))
+            {
+                foreach (var t in Tracks(g))
+                {
+                    if (IsFunctional(t.ClassName)) { preserved.Add(t); preservedReport.Add($"{info.Id}: kept {t.ClassName}"); }
+                    else trash.Add(t);
+                }
+                trash.Add(g);
+            }
+
+            // Actors.
+            bool kissNode = info.Shots.Any(s => s.Setup == Setup.Kiss);
+            var block = info.Block;
+            Vector3 p = kissNode ? block.Mid - block.U * 50 : block.P;
+            Vector3 j = kissNode ? block.Mid + block.U * 50 : block.J;
+            float pYaw = Yaw(j - p), jYaw = Yaw(p - j);
+            var newGroups = new List<ExportEntry> { convGroup };
+            ExportEntry playerMove, ownerMove;
+            var (pg, og) = Gestures(info);
+            if (info.Walk)
+            {
+                // James walks from mark A to mark B while talking; Shepard follows a beat later.
+                var a = BlockA; var b = BlockB;
+                float jWalk = Yaw(b.J - a.J), pWalk = Yaw(b.P - a.P);
+                ownerMove = MakeMove(tMove, interp, [
+                    (0f, a.J, new Vector3(0, 0, Yaw(a.P - a.J))), (0.5f, a.J, new Vector3(0, 0, jWalk)),
+                    (2.3f, b.J, new Vector3(0, 0, jWalk)), (2.8f, b.J, new Vector3(0, 0, Yaw(b.P - b.J)))], "CIM_Linear");
+                playerMove = MakeMove(tMove, interp, [
+                    (0f, a.P, new Vector3(0, 0, Yaw(a.J - a.P))), (1.6f, a.P, new Vector3(0, 0, pWalk)),
+                    (3.2f, b.P, new Vector3(0, 0, pWalk)), (3.6f, b.P, new Vector3(0, 0, Yaw(b.J - b.P)))], "CIM_Linear");
+                og = [new G(0.45f, "HMM_DP_WanderSouth", "DL_WanderSouth", 1f), new G(2.35f, "POSE", "DL_Idle", 1f), new G(3.7f, "HMM_DL_HeadGesture", "DL_Head_05", 0.85f)];
+                pg = [new G(1.55f, "HMM_DP_WanderSouth", "DL_WanderSouth", 1f), new G(3.25f, "POSE", "DL_Idle", 1f), new G(4.6f, "HMM_DL_StandingDefault", "DL_HeadNod", 0.8f)];
+            }
+            else
+            {
+                playerMove = MakeMove(tMove, interp, [(0f, p, new Vector3(0, 0, pYaw))], "CIM_Constant");
+                ownerMove = MakeMove(tMove, interp, [(0f, j, new Vector3(0, 0, jYaw))], "CIM_Constant");
+            }
+            var playerTracks = new List<ExportEntry> { playerMove };
+            var ownerTracks = new List<ExportEntry> { ownerMove };
+            if (kissNode && kiss.TryGetValue("Player", out var kp)) playerTracks.Add(CloneWith(tGesture, interp, KissProps(kp, "Player")));
+            else playerTracks.Add(MakeGesture(tGesture, interp, "Player", pg, info.Id + "P"));
+            if (kissNode && kiss.TryGetValue("Owner", out var ko)) ownerTracks.Add(CloneWith(tGesture, interp, KissProps(ko, "hench_marine")));
+            else ownerTracks.Add(MakeGesture(tGesture, interp, "hench_marine", og, info.Id + "J"));
+            float lookOff = kissNode ? info.Shots[0].End : -1;
+            playerTracks.Add(MakeLookAt(tLookAt, interp, "Player", "Owner", lookOff));
+            ownerTracks.Add(MakeLookAt(tLookAt, interp, "Owner", "Player", lookOff));
+            newGroups.Add(MakeGroup(tCamGroup, interp, "Player", "Player", playerTracks));
+            newGroups.Add(MakeGroup(tCamGroup, interp, "Owner", "Owner", ownerTracks));
+
+            // Cameras + director + DOF.
+            string[] camTags = ["Cam1", "cam2", "Cam3"];
+            var cuts = new List<(float T, string Cam)>();
+            var dofKeys = new List<(float T, float Dist)>();
+            for (int i = 0; i < info.Shots.Count; i++)
+            {
+                var s = info.Shots[i];
+                var (start, end, fov, dist) = info.Walk && s.Setup == Setup.Walk
+                    ? WalkCamera()
+                    : CameraFor(s, info.Walk ? BlockB.P : p, info.Walk ? BlockB.J : j, info.Walk ? BlockB.Side : block.Side);
+                var keys = new List<(float, Vector3, Vector3)> { (s.Start, start.Pos, start.Rot) };
+                if (s.Push) keys.Add((s.End, end.Pos, end.Rot));
+                var move = MakeMove(tMove, interp, keys, s.Push ? "CIM_CurveAutoClamped" : "CIM_Constant");
+                var fovTrack = MakeFov(tFov, interp, fov);
+                newGroups.Add(MakeGroup(tCamGroup, interp, camTags[i], camTags[i], [move, fovTrack]));
+                cuts.Add((s.Start, camTags[i]));
+                dofKeys.Add((s.Start, dist));
+            }
+            newGroups.Add(CloneTreeTo(tLighting, interp));
+            var dirTracks = new List<ExportEntry> { MakeDirector(tDirector, interp, cuts), MakeDof(tDof, interp, dofKeys) };
+            foreach (var t in preserved) { t.Parent = null; dirTracks.Add(t); }
+            var dirGroup = EntryCloner.CloneEntry(tDirGroup, newParentUIndex: interp.UIndex);
+            Rename(dirGroup);
+            foreach (var t in preserved) t.Parent = dirGroup;
+            SetTracks(dirGroup, dirTracks);
+            newGroups.Add(dirGroup);
+
+            interp.WriteProperty(new ArrayProperty<ObjectProperty>(newGroups.Select(g => new ObjectProperty(g)).ToList(), "InterpGroups"));
+        }
+
+        var trashSet = trash.Distinct().ToHashSet();
+        // Drop preload entries that point at removed tracks.
+        foreach (var info in order.Where(o => o.Interp != null))
+        {
+            var preload = info.Interp.GetProperty<ArrayProperty<StructProperty>>("m_aBioPreloadData");
+            if (preload == null) continue;
+            var kept = preload.Where(e => e.GetProp<ObjectProperty>("pObject") is not { } o || o.ResolveToEntry(pcc) is not { } ent || !trashSet.Contains(ent)).ToList();
+            if (kept.Count != preload.Count) info.Interp.WriteProperty(new ArrayProperty<StructProperty>(kept, "m_aBioPreloadData"));
+        }
+        EntryPruner.TrashEntries(pcc, trashSet);
+        foreach (var line in preservedReport.Distinct()) Console.WriteLine(line);
+        Console.WriteLine($"Trashed {trashSet.Count} exports; directed {order.Count(o => o.Shots.Count > 0)} nodes.");
+        pcc.Save();
+        Console.WriteLine("Saved " + pcc.FilePath);
+    }
+
+    // ---------- Direction ----------
+    static readonly string[] Emotional = ["love", "lose", "alone", "together", "future", "worth", "fighting", "home", "coming back", "cracks", "hurt",
+        "strength", "care", "need", "watch", "wait", "weight", "quiet", "neither did i", "glad", "james...", "come here", "finish this", "dying",
+        "admit", "lean on", "carry", "hiding", "changed", "honored", "wanted", "reason"];
+    static readonly string[] Light = ["hazard pay", "paying", "credit", "seriously", "reputation", "sleeping for a week", "crack jokes", "soft",
+        "obvious", "making plans", "lola", "loco", "gun", "too late", "commanding officer", "fair enough"];
+
+    static bool Has(string text, string[] words) => words.Any(w => text.Contains(w, StringComparison.OrdinalIgnoreCase));
+
+    static void Plan(NodeInfo info, int maxDepth, Shot prev, bool first)
+    {
+        string text = info.Text ?? "";
+        float d = info.Length;
+        bool emotional = Has(text, Emotional), light = Has(text, Light), question = text.TrimEnd().EndsWith('?');
+        float progress = info.Depth / (float)maxDepth;
+        int intensity = progress < 0.3f ? 0 : progress < 0.55f ? 1 : progress < 0.8f ? 2 : 3;
+        if (emotional) intensity++;
+        if (light) intensity--;
+        intensity = Math.Clamp(intensity, 0, 3);
+        bool sp = info.PlayerSpeaks;
+        // Extreme close-ups only for real emotional peaks late in the scene, never twice in a row.
+        bool ecuOk = emotional && !light && progress >= 0.75f && !(prev != null && prev.Setup == Setup.SingleEcu);
+        int h = StableHash(info.Id);
+
+        if (text.Trim() == "Come here.")
+        {
+            info.Shots.Add(new Shot(0, Math.Min(1.7f, d), Setup.SingleCu, true, true));
+            info.Shots.Add(new Shot(Math.Min(1.7f, d), d, Setup.Kiss, true, true));
+            return;
+        }
+        if (info.Walk)
+        {
+            info.Shots.Add(new Shot(0, Math.Min(3.3f, d * 0.55f), Setup.Walk, false, true));
+            info.Shots.Add(new Shot(Math.Min(3.3f, d * 0.55f), d, Setup.OtsTight, false, true));
+            return;
+        }
+        if (first)
+        {
+            info.Shots.Add(new Shot(0, d * 0.42f, Setup.Two, sp, false));
+            info.Shots.Add(new Shot(d * 0.42f, d, Setup.Ots, sp, false));
+            return;
+        }
+        if (text.Trim().StartsWith("Just the two of us.", StringComparison.Ordinal))
+        {
+            info.Shots.Add(new Shot(0, d, Setup.Two, sp, true));
+            return;
+        }
+
+        Setup speakerSetup = intensity switch
+        {
+            0 => h % 3 == 0 ? Setup.SingleMcu : Setup.Ots,
+            1 => h % 2 == 0 ? Setup.OtsTight : Setup.SingleMcu,
+            2 => Setup.SingleCu,
+            _ => ecuOk ? Setup.SingleEcu : Setup.SingleCu
+        };
+        bool push = (emotional && intensity >= 2) || (d > 4.5f && intensity >= 1 && !light);
+        if (prev != null && prev.OnPlayer == sp && prev.Setup == speakerSetup)
+            speakerSetup = speakerSetup switch { Setup.Ots => Setup.SingleMcu, Setup.SingleMcu => Setup.Ots, Setup.OtsTight => Setup.SingleCu, Setup.SingleCu => Setup.OtsTight, _ => Setup.SingleCu };
+        Setup listenerSetup = intensity >= 2 ? Setup.SingleCu : Setup.OtsTight;
+        Setup tighter = speakerSetup switch { Setup.Ots => Setup.OtsTight, Setup.OtsTight or Setup.SingleMcu => Setup.SingleCu, _ => ecuOk ? Setup.SingleEcu : Setup.SingleCu };
+
+        if (d > 6.8f)
+        {
+            info.Shots.Add(new Shot(0, d * 0.42f, speakerSetup, sp, false));
+            info.Shots.Add(new Shot(d * 0.42f, d * 0.66f, listenerSetup, !sp, false));
+            info.Shots.Add(new Shot(d * 0.66f, d, tighter, sp, true));
+        }
+        else if (d > 4.4f)
+        {
+            info.Shots.Add(new Shot(0, d * 0.62f, speakerSetup, sp, push));
+            info.Shots.Add(new Shot(d * 0.62f, d, listenerSetup, !sp, false));
+        }
+        else
+        {
+            info.Shots.Add(new Shot(0, d, speakerSetup, sp, push));
+        }
+    }
+
+    sealed record G(float T, string Set, string Anim, float Weight);
+
+    static (List<G> Player, List<G> James) Gestures(NodeInfo info)
+    {
+        var player = new List<G>(); var james = new List<G>();
+        string text = info.Text ?? "";
+        bool emotional = Has(text, Emotional), light = Has(text, Light), question = text.TrimEnd().EndsWith('?');
+        int h = StableHash(info.Id);
+        G Pick(float t, (string, string)[] options, float w) { var o = options[h % options.Length]; return new G(t, o.Item1, o.Item2, w); }
+        (string, string)[] speakerOptions = emotional
+            ? [("HMM_DL_HeadGesture", "DL_Head_05"), ("HMM_DL_StandingDefault", "DL_LookDown_HeadOnly"), ("HMM_DL_StandingDefault", "DL_HandSelf"), ("HMM_DL_HeadGesture", "DL_HeadTilt_Left")]
+            : light
+                ? [("HMM_DL_Shrug", "DL_Shrug01"), ("HMM_DL_HeadGesture", "DL_Head_08"), ("HMM_DL_StandingDefault", "DL_HeadShake")]
+                : question
+                    ? [("HMM_DL_HeadGesture", "DL_HeadTilt_Right"), ("HMM_DL_HeadGesture", "DL_TalkNod_Up")]
+                    : [("HMM_DL_HeadGesture", "DL_Head_09"), ("HMM_DL_Gestures", "DL_L_Arm_03"), ("HMM_DL_HeadGesture", "DL_TalkNod_Down")];
+        (string, string)[] listenerOptions = emotional
+            ? [("HMM_DL_HeadGesture", "DL_Eyes_Down"), ("HMM_DL_StandingDefault", "DL_HeadNod")]
+            : light ? [("HMM_DL_HeadGesture", "DL_Head_08")]
+            : question ? [("HMM_DL_HeadGesture", "DL_TalkNod_Up")]
+            : [("HMM_DL_StandingDefault", "DL_HeadNod"), ("HMM_DL_HeadGesture", "DL_TalkNod_Left")];
+
+        var speaker = info.PlayerSpeaks ? player : james;
+        var listener = info.PlayerSpeaks ? james : player;
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            var first = Pick(info.VoStart + 0.2f, speakerOptions, 0.85f);
+            speaker.Add(first with { Weight = first.Set == "HMM_DL_Gestures" || first.Set == "HMM_DL_Shrug" ? 1f : 0.85f });
+            if (info.Length > 4.5f)
+            {
+                (string, string)[] second = emotional ? [("HMM_DL_HeadGesture", "DL_TalkNod_Down"), ("HMM_DL_HeadGesture", "DL_Head_05")]
+                    : [("HMM_DL_Gestures", "DL_2Arm_06"), ("HMM_DL_HeadGesture", "DL_TalkNod_Down")];
+                var o = second[(h / 7) % second.Length];
+                speaker.Add(new G(info.VoStart + (info.Length - info.VoStart) * 0.55f, o.Item1, o.Item2, o.Item1 == "HMM_DL_Gestures" ? 1f : 0.85f));
+            }
+            if (info.Length > 2.5f) listener.Add(Pick(info.Length * 0.7f, listenerOptions, 0.8f));
+        }
+        return (player, james);
+    }
+
+    // ---------- Camera geometry ----------
+    sealed record Cam(Vector3 Pos, Vector3 Rot);
+
+    /// <summary>Wide side angle that pans with James from mark A to mark B.</summary>
+    static (Cam Start, Cam End, float Fov, float Dist) WalkCamera()
+    {
+        Vector3 eye = new(0, 0, JamesEye);
+        Vector3 center = (BlockA.J + BlockB.J + BlockA.P + BlockB.P) / 4;
+        Vector3 pos = center + new Vector3(230, 10, 0) + new Vector3(0, 0, JamesEye - 8);
+        Vector3 startTarget = BlockA.J + eye + new Vector3(0, 0, -15);
+        Vector3 endTarget = (BlockB.J + BlockB.P) / 2 + eye + new Vector3(0, 0, -15);
+        float distance = Vector3.Distance(pos, endTarget);
+        float vfov = 2 * MathF.Atan(230 / (2 * distance));
+        float hfov = Math.Clamp(2 * MathF.Atan(MathF.Tan(vfov / 2) * 16f / 9f) * 180f / MathF.PI, 20, 70);
+        Vector3 endPos = pos + new Vector3(-8, -10, 0);
+        return (new Cam(pos, LookRot(pos, startTarget)), new Cam(endPos, LookRot(endPos, endTarget)), hfov, distance);
+    }
+
+    static (Cam Start, Cam End, float Fov, float Dist) CameraFor(Shot s, Vector3 p, Vector3 j, Vector3 side)
+    {
+        Vector3 pEye = p + new Vector3(0, 0, PlayerEye), jEye = j + new Vector3(0, 0, JamesEye);
+        Vector3 subj = s.OnPlayer ? pEye : jEye, other = s.OnPlayer ? jEye : pEye;
+        Vector3 toOther = Vector3.Normalize(Flat(other - subj));
+        Vector3 pos, target; float frameHeight;
+        switch (s.Setup)
+        {
+            case Setup.Ots:
+            case Setup.OtsTight:
+            {
+                float back = s.Setup == Setup.Ots ? 72 : 42;
+                pos = other + toOther * back + side * (s.Setup == Setup.Ots ? 30 : 24) + new Vector3(0, 0, -5);
+                target = Vector3.Lerp(subj, other, 0.12f) + new Vector3(0, 0, -3);
+                frameHeight = s.Setup == Setup.Ots ? 100 : 72;
+                break;
+            }
+            case Setup.SingleMcu:
+            case Setup.SingleCu:
+            case Setup.SingleEcu:
+            {
+                float az = s.Setup == Setup.SingleMcu ? 30 : s.Setup == Setup.SingleCu ? 24 : 18;
+                float dist = s.Setup == Setup.SingleMcu ? 190 : s.Setup == Setup.SingleCu ? 160 : 130;
+                Vector3 dir = RotateTowards(toOther, side, az);
+                pos = subj + dir * dist + new Vector3(0, 0, 2);
+                target = subj + new Vector3(0, 0, -4);
+                frameHeight = s.Setup == Setup.SingleMcu ? 100 : s.Setup == Setup.SingleCu ? 62 : 38;
+                break;
+            }
+            case Setup.Kiss:
+            {
+                Vector3 mid = (pEye + jEye) / 2;
+                Vector3 dir = RotateTowards(side, Vector3.Normalize(Flat(pEye - jEye)), 18);
+                pos = mid + dir * 205 + new Vector3(0, 0, -6);
+                target = mid + new Vector3(0, 0, -4);
+                frameHeight = 120;
+                break;
+            }
+            default: // Two
+            {
+                Vector3 mid = (pEye + jEye) / 2;
+                Vector3 dir = RotateTowards(side, Vector3.Normalize(Flat(pEye - jEye)), 22);
+                pos = mid + dir * 260 + new Vector3(0, 0, -10);
+                target = mid + new Vector3(0, 0, -6);
+                frameHeight = 160;
+                break;
+            }
+        }
+        float distance = Vector3.Distance(pos, target);
+        float vfov = 2 * MathF.Atan(frameHeight / (2 * distance));
+        float hfov = 2 * MathF.Atan(MathF.Tan(vfov / 2) * 16f / 9f) * 180f / MathF.PI;
+        hfov = Math.Clamp(hfov, 20, 70);
+        var start = new Cam(pos, LookRot(pos, target));
+        Vector3 endPos = s.Push ? Vector3.Lerp(pos, target, s.Setup == Setup.Kiss ? 0.12f : 0.08f) : pos;
+        var end = new Cam(endPos, LookRot(endPos, target));
+        return (start, end, hfov, Vector3.Distance(pos, s.Setup is Setup.Two or Setup.Kiss ? target : subj));
+    }
+
+    static Vector3 RotateTowards(Vector3 from, Vector3 towards, float degrees)
+    {
+        float a = degrees * MathF.PI / 180f;
+        Vector3 c1 = Rot(from, a), c2 = Rot(from, -a);
+        return Vector3.Dot(c1, towards) >= Vector3.Dot(c2, towards) ? c1 : c2;
+    }
+
+    static Vector3 Rot(Vector3 v, float a) => new(v.X * MathF.Cos(a) - v.Y * MathF.Sin(a), v.X * MathF.Sin(a) + v.Y * MathF.Cos(a), 0);
+    static Vector3 Flat(Vector3 v) => new(v.X, v.Y, 0);
+    static float Yaw(Vector3 v) => MathF.Atan2(v.Y, v.X) * 180f / MathF.PI;
+
+    static Vector3 LookRot(Vector3 from, Vector3 to)
+    {
+        Vector3 d = to - from;
+        float yaw = MathF.Atan2(d.Y, d.X) * 180f / MathF.PI;
+        float pitch = MathF.Atan2(d.Z, MathF.Sqrt(d.X * d.X + d.Y * d.Y)) * 180f / MathF.PI;
+        return new Vector3(0, pitch, yaw); // EulerTrack: roll, pitch, yaw
+    }
+
+    // ---------- Export authoring ----------
+    static List<ExportEntry> Groups(ExportEntry interp) =>
+        (interp.GetProperty<ArrayProperty<ObjectProperty>>("InterpGroups") ?? new ArrayProperty<ObjectProperty>("InterpGroups"))
+        .Select(o => o.ResolveToEntry(interp.FileRef) as ExportEntry).Where(e => e != null).ToList();
+
+    static List<ExportEntry> Tracks(ExportEntry group) =>
+        (group.GetProperty<ArrayProperty<ObjectProperty>>("InterpTracks") ?? new ArrayProperty<ObjectProperty>("InterpTracks"))
+        .Select(o => o.ResolveToEntry(group.FileRef) as ExportEntry).Where(e => e != null).ToList();
+
+    static string GroupName(ExportEntry g) => g.GetProperty<NameProperty>("GroupName")?.Value.Instanced ?? (g.ClassName == "InterpGroupDirector" ? "Director" : g.ObjectName.Instanced);
+
+    static void SetTracks(ExportEntry group, List<ExportEntry> tracks) =>
+        group.WriteProperty(new ArrayProperty<ObjectProperty>(tracks.Select(t => new ObjectProperty(t)).ToList(), "InterpTracks"));
+
+    static ExportEntry CloneWith(ExportEntry template, ExportEntry parent, PropertyCollection props)
+    {
+        var clone = EntryCloner.CloneEntry(template, newParentUIndex: parent.UIndex);
+        Rename(clone);
+        clone.WriteProperties(props);
+        return clone;
+    }
+
+    static ExportEntry CloneTreeTo(ExportEntry template, ExportEntry parent)
+    {
+        var clone = EntryCloner.CloneTree(template);
+        clone.Parent = parent;
+        Rename(clone);
+        foreach (var child in clone.FileRef.Exports.Where(x => x.Parent == clone)) Rename(child);
+        return clone;
+    }
+
+    static ExportEntry MakeGroup(ExportEntry template, ExportEntry interp, string name, string findActor, List<ExportEntry> tracks)
+    {
+        var g = EntryCloner.CloneEntry(template, newParentUIndex: interp.UIndex);
+        Rename(g);
+        var props = g.GetProperties();
+        props.AddOrReplaceProp(new NameProperty(name, "GroupName"));
+        props.AddOrReplaceProp(new NameProperty(findActor, "m_nmSFXFindActor"));
+        props.AddOrReplaceProp(new ArrayProperty<ObjectProperty>(tracks.Select(t => new ObjectProperty(t)).ToList(), "InterpTracks"));
+        g.WriteProperties(props);
+        foreach (var t in tracks) t.Parent = g;
+        return g;
+    }
+
+    static StructProperty CurvePoint(StructProperty template, float t, Vector3 v, string mode)
+    {
+        var p = template.DeepClone();
+        p.Properties.AddOrReplaceProp(new FloatProperty(t, "InVal"));
+        p.Properties.AddOrReplaceProp(CommonStructs.Vector3Prop(v, "OutVal"));
+        p.Properties.AddOrReplaceProp(CommonStructs.Vector3Prop(Vector3.Zero, "ArriveTangent"));
+        p.Properties.AddOrReplaceProp(CommonStructs.Vector3Prop(Vector3.Zero, "LeaveTangent"));
+        p.Properties.AddOrReplaceProp(new EnumProperty(mode, "EInterpCurveMode", MEGame.LE3, "InterpMode"));
+        return p;
+    }
+
+    static ExportEntry MakeMove(ExportEntry template, ExportEntry parent, List<(float T, Vector3 Pos, Vector3 Rot)> keys, string mode)
+    {
+        var props = template.GetProperties().DeepClone();
+        var pos = props.GetProp<StructProperty>("PosTrack");
+        var rot = props.GetProp<StructProperty>("EulerTrack");
+        var lookup = props.GetProp<StructProperty>("LookupTrack");
+        var pTpl = pos.GetProp<ArrayProperty<StructProperty>>("Points")[0];
+        var lTpl = lookup.GetProp<ArrayProperty<StructProperty>>("Points")[0];
+        // Unwrap angles so each key turns the short way from the previous one.
+        for (int i = 1; i < keys.Count; i++)
+        {
+            Vector3 prev = keys[i - 1].Rot, cur = keys[i].Rot;
+            cur.X = prev.X + Wrap(cur.X - prev.X); cur.Y = prev.Y + Wrap(cur.Y - prev.Y); cur.Z = prev.Z + Wrap(cur.Z - prev.Z);
+            keys[i] = (keys[i].T, keys[i].Pos, cur);
+        }
+        pos.Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>(keys.Select(k => CurvePoint(pTpl, k.T, k.Pos, mode)).ToList(), "Points"));
+        rot.Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>(keys.Select(k => CurvePoint(pTpl, k.T, k.Rot, mode)).ToList(), "Points"));
+        lookup.Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>(keys.Select(k =>
+        {
+            var l = lTpl.DeepClone();
+            l.Properties.AddOrReplaceProp(new FloatProperty(k.T, "Time"));
+            l.Properties.AddOrReplaceProp(new NameProperty("None", "GroupName"));
+            return l;
+        }).ToList(), "Points"));
+        return CloneWith(template, parent, props);
+    }
+
+    static ExportEntry MakeFov(ExportEntry template, ExportEntry parent, float fov)
+    {
+        var props = template.GetProperties().DeepClone();
+        var curve = props.GetProp<StructProperty>("FloatTrack");
+        var tpl = curve.GetProp<ArrayProperty<StructProperty>>("Points")[0].DeepClone();
+        tpl.Properties.AddOrReplaceProp(new FloatProperty(0, "InVal"));
+        tpl.Properties.AddOrReplaceProp(new FloatProperty(fov, "OutVal"));
+        tpl.Properties.AddOrReplaceProp(new FloatProperty(0, "ArriveTangent"));
+        tpl.Properties.AddOrReplaceProp(new FloatProperty(0, "LeaveTangent"));
+        tpl.Properties.AddOrReplaceProp(new EnumProperty("CIM_Constant", "EInterpCurveMode", MEGame.LE3, "InterpMode"));
+        curve.Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>([tpl], "Points"));
+        return CloneWith(template, parent, props);
+    }
+
+    static ExportEntry MakeDirector(ExportEntry template, ExportEntry parent, List<(float T, string Cam)> cuts)
+    {
+        var props = template.GetProperties().DeepClone();
+        var tpl = props.GetProp<ArrayProperty<StructProperty>>("CutTrack")[0];
+        props.AddOrReplaceProp(new ArrayProperty<StructProperty>(cuts.Select(c =>
+        {
+            var k = tpl.DeepClone();
+            k.Properties.AddOrReplaceProp(new NameProperty(c.Cam, "TargetCamGroup"));
+            k.Properties.AddOrReplaceProp(new FloatProperty(c.T, "Time"));
+            k.Properties.AddOrReplaceProp(new FloatProperty(0, "TransitionTime"));
+            return k;
+        }).ToList(), "CutTrack"));
+        return CloneWith(template, parent, props);
+    }
+
+    static ArrayProperty<StructProperty> TrackKeys(StructProperty tpl, string keyName, IEnumerable<float> times) =>
+        new(times.Select(t =>
+        {
+            var k = tpl.DeepClone();
+            k.Properties.AddOrReplaceProp(new NameProperty(keyName, "KeyName"));
+            k.Properties.AddOrReplaceProp(new FloatProperty(t, "fTime"));
+            return k;
+        }).ToList(), "m_aTrackKeys");
+
+    static ExportEntry MakeDof(ExportEntry template, ExportEntry parent, List<(float T, float Dist)> keys)
+    {
+        var props = template.GetProperties().DeepClone();
+        var dTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aDOFData")[0];
+        var kTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys")[0];
+        props.AddOrReplaceProp(new ArrayProperty<StructProperty>(keys.Select(k =>
+        {
+            var d = dTpl.DeepClone();
+            d.Properties.AddOrReplaceProp(new FloatProperty(k.Dist, "fFocusDistance"));
+            d.Properties.AddOrReplaceProp(new FloatProperty(Math.Max(40, k.Dist * 0.3f), "fFocusInnerRadius"));
+            d.Properties.AddOrReplaceProp(new FloatProperty(0, "fInterpolateSeconds"));
+            d.Properties.AddOrReplaceProp(new BoolProperty(true, "bEnableDOF"));
+            return d;
+        }).ToList(), "m_aDOFData"));
+        props.AddOrReplaceProp(TrackKeys(kTpl, "DOF", keys.Select(k => k.T)));
+        return CloneWith(template, parent, props);
+    }
+
+    static ExportEntry MakeGesture(ExportEntry template, ExportEntry parent, string actor, List<G> gestures, string seed)
+    {
+        var props = template.GetProperties().DeepClone();
+        var gTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aGestures")[0];
+        var kTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys")[0];
+        props.AddOrReplaceProp(new ArrayProperty<StructProperty>(gestures.Select(g =>
+        {
+            var s = gTpl.DeepClone();
+            var sp = s.Properties;
+            bool pose = g.Set == "POSE";
+            sp.AddOrReplaceProp(new NameProperty(pose ? "HMM_DL_StandingDefault" : "None", "nmPoseSet"));
+            sp.AddOrReplaceProp(new NameProperty(pose ? g.Anim : "None", "nmPoseAnim"));
+            sp.AddOrReplaceProp(new NameProperty(pose ? "None" : g.Set, "nmGestureSet"));
+            sp.AddOrReplaceProp(new NameProperty(pose ? "None" : g.Anim, "nmGestureAnim"));
+            sp.AddOrReplaceProp(new NameProperty("None", "nmTransitionSet"));
+            sp.AddOrReplaceProp(new NameProperty("None", "nmTransitionAnim"));
+            sp.AddOrReplaceProp(new FloatProperty(1, "fPlayRate"));
+            sp.AddOrReplaceProp(new FloatProperty(0, "fStartOffset"));
+            sp.AddOrReplaceProp(new FloatProperty(0, "fEndOffset"));
+            sp.AddOrReplaceProp(new FloatProperty(0.25f, "fStartBlendDuration"));
+            sp.AddOrReplaceProp(new FloatProperty(0.4f, "fEndBlendDuration"));
+            sp.AddOrReplaceProp(new FloatProperty(g.Weight, "fWeight"));
+            sp.AddOrReplaceProp(new BoolProperty(!pose, "bOneShotAnim"));
+            sp.AddOrReplaceProp(new BoolProperty(false, "bPlayUntilNext"));
+            sp.AddOrReplaceProp(new BoolProperty(false, "bChainToPrevious"));
+            return s;
+        }).ToList(), "m_aGestures"));
+        props.AddOrReplaceProp(TrackKeys(kTpl, "Gesture", gestures.Select(g => g.T)));
+        props.AddOrReplaceProp(new NameProperty("HMM_DL_StandingDefault", "nmStartingPoseSet"));
+        props.AddOrReplaceProp(new NameProperty("DL_Idle", "nmStartingPoseAnim"));
+        props.AddOrReplaceProp(new FloatProperty(StableHash(seed) % 300 / 100f, "m_fStartPoseOffset"));
+        props.AddOrReplaceProp(new NameProperty(actor, "m_nmFindActor"));
+        props.AddOrReplaceProp(new StrProperty($"Gesture -- {actor}", "TrackTitle"));
+        return CloneWith(template, parent, props);
+    }
+
+    static PropertyCollection KissProps(PropertyCollection kiss, string actor)
+    {
+        var props = kiss.DeepClone();
+        props.AddOrReplaceProp(new NameProperty(actor, "m_nmFindActor"));
+        props.RemoveNamedProperty("m_eSFXFindActorMode");
+        return props;
+    }
+
+    static ExportEntry MakeLookAt(ExportEntry template, ExportEntry parent, string actor, string target, float disableAt)
+    {
+        var props = template.GetProperties().DeepClone();
+        var lTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aLookAtKeys")[0];
+        var kTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys")[0];
+        var keys = new List<(float T, bool On)> { (0, true) };
+        if (disableAt > 0) keys.Add((disableAt, false));
+        props.AddOrReplaceProp(new ArrayProperty<StructProperty>(keys.Select(k =>
+        {
+            var l = lTpl.DeepClone();
+            l.Properties.AddOrReplaceProp(new NameProperty(k.On ? target : "None", "nmFindActor"));
+            l.Properties.AddOrReplaceProp(new BoolProperty(k.On, "bEnabled"));
+            l.Properties.AddOrReplaceProp(new BoolProperty(false, "bInstantTransition"));
+            return l;
+        }).ToList(), "m_aLookAtKeys"));
+        props.AddOrReplaceProp(TrackKeys(kTpl, "LookAt", keys.Select(k => k.T)));
+        props.AddOrReplaceProp(new NameProperty(actor, "m_nmFindActor"));
+        props.AddOrReplaceProp(new StrProperty($"Look At -- {actor}", "TrackTitle"));
+        return CloneWith(template, parent, props);
+    }
+
+    static float Wrap(float d) { d %= 360f; if (d > 180) d -= 360; if (d < -180) d += 360; return d; }
+
+    // Unique object names: clones must not share name+index under one parent.
+    static readonly Dictionary<string, int> NextNumber = new(StringComparer.OrdinalIgnoreCase);
+    static void Rename(ExportEntry e)
+    {
+        string name = e.ObjectName.Name;
+        if (!NextNumber.TryGetValue(name, out int n))
+            n = e.FileRef.Exports.Where(x => string.Equals(x.ObjectName.Name, name, StringComparison.OrdinalIgnoreCase)).Select(x => x.ObjectName.Number).DefaultIfEmpty(0).Max() + 1;
+        e.ObjectName = new NameReference(name, n);
+        NextNumber[name] = n + 1;
+    }
+
+    static int StableHash(string s) { unchecked { int h = 23; foreach (char c in s) h = h * 31 + c; return Math.Abs(h); } }
+    static string Trim(string s, int n) => s.Length <= n ? s : s[..(n - 1)] + "…";
+}
