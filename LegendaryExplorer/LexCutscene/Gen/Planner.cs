@@ -14,16 +14,42 @@ namespace LexCutscene.Gen;
 /// </summary>
 sealed partial class Planner
 {
-    const float PlayerEye = 72, NpcEye = 78;
+    const float MaleEye = 77, FemaleEye = 71, DefaultPlayerEye = 76;
 
     sealed class Mark { public string Name; public Vector3 Pos; public float? Yaw; public string Facing, Bone; public bool Pinned; }
 
     sealed class WalkPlan
     {
         public string Who, From, To, Set, Anim; public RootCurve Clip;
-        public float Offset, Rate, Arrive, Yaw, FinalYaw;
-        public Vector3 Dest;
-        public Vector3 Visual(float t) => t >= Arrive ? Dest : Dest + MathX.Local(new Vector3(Clip.At(Offset + t * Rate), 0), Yaw);
+        public bool AnchorAtStart;
+        public float At, Offset, ClipEnd, Rate, Arrive, Yaw, FinalYaw, StartYaw;
+        public string TurnSet, TurnAnim; public RootCurve TurnClip;
+        public float TurnRate, TurnEnd;
+        public Vector3 StartPos, Dest;
+        public Vector3 Visual(float t)
+        {
+            if (t >= Arrive) return Dest;
+            if (t <= At) return AnchorAtStart ? StartPos : Dest + MathX.Local(new Vector3(Clip.At(Offset), 0), Yaw);
+            float ct = Offset + (t - At) * Rate;
+            if (AnchorAtStart) return StartPos + MathX.Local(new Vector3(Clip.At(MathF.Min(ct, ClipEnd)), 0), Yaw);
+            return Dest + MathX.Local(new Vector3(Clip.At(ct), 0), Yaw);
+        }
+        public float VisualYaw(float t)
+        {
+            if (t < At) return StartYaw;
+            if (t < Arrive)
+            {
+                float ct = Offset + (t - At) * Rate;
+                if (AnchorAtStart) ct = MathF.Min(ct, ClipEnd);
+                return MathX.Wrap(Yaw + Clip.YawAt(ct));
+            }
+            if (TurnClip != null && t < TurnEnd)
+            {
+                float tt = (t - Arrive) * TurnRate;
+                return MathX.Wrap(FinalYaw + TurnClip.YawAt(tt));
+            }
+            return FinalYaw;
+        }
     }
 
     /// <summary>What holds when a node ends: where everyone stands and what the camera last showed.</summary>
@@ -32,18 +58,21 @@ sealed partial class Planner
         public Dictionary<string, string> At = new();       // actor -> mark
         public Dictionary<string, int> Sides = new();       // actor pair -> camera side of the line
         public Dictionary<string, string> Pose = new();     // actor -> "Set.Anim" idle
+        public Dictionary<string, float> PosePhase = new(); // actor -> continuous idle start offset
         public Pose EndCam; public string EndState, EndSubject; public int Beat = -1; public bool EndHeld;
         public string EndSetup; public float EndLength; public List<CamKey> EndKeys; public ShotPlan EndShot;
+        public int ConsecutiveSingles, BeatNodeIndex;
         public FlowState Copy() => new()
         {
-            At = new(At), Sides = new(Sides), Pose = new(Pose), EndCam = EndCam?.Clone(), EndState = EndState, EndSubject = EndSubject, Beat = Beat, EndHeld = EndHeld,
-            EndSetup = EndSetup, EndLength = EndLength, EndKeys = EndKeys, EndShot = EndShot,
+            At = new(At), Sides = new(Sides), Pose = new(Pose), PosePhase = new(PosePhase), EndCam = EndCam?.Clone(), EndState = EndState, EndSubject = EndSubject, Beat = Beat, EndHeld = EndHeld,
+            EndSetup = EndSetup, EndLength = EndLength, EndKeys = EndKeys, EndShot = EndShot, ConsecutiveSingles = ConsecutiveSingles, BeatNodeIndex = BeatNodeIndex,
         };
     }
 
     readonly Spec spec; readonly StyleModel style; readonly DialogueDoc doc; readonly Geometry geo; readonly ProbeResult probe;
     readonly Rng rng; readonly CameraSolver solver; readonly Action<string> log;
     readonly Plan plan;
+    readonly DirectorProfile director;
     readonly Dictionary<string, Mark> marks = new(StringComparer.OrdinalIgnoreCase);
     readonly List<string> cast = new();
     readonly Dictionary<string, ActorInfo> actors = new(StringComparer.OrdinalIgnoreCase);
@@ -61,7 +90,9 @@ sealed partial class Planner
         this.spec = spec; this.style = style; this.doc = doc; this.geo = geo; this.probe = probe; this.log = log;
         rng = new Rng(seed * 0x9E3779B97F4A7C15UL + 7);
         solver = new CameraSolver(geo, style, rng);
-        plan = new Plan { Conversation = doc.Conversation, Pcc = doc.LocPackage, Main = doc.MainPackage, Seed = seed, StyleBuilt = style.BuiltUtc, Spec = spec, StageTag = doc.Stage?.Tag, OwnerTag = doc.OwnerTag };
+        director = DirectorStyle.Resolve(spec);
+        plan = new Plan { Conversation = doc.Conversation, Pcc = doc.LocPackage, Main = doc.MainPackage, Seed = seed, StyleBuilt = style.BuiltUtc, Spec = spec, StageTag = doc.Stage?.Tag, OwnerTag = doc.OwnerTag, Director = director.Name };
+        plan.Notes.Add($"director profile: {director.Name}");
         beats = spec.Beats.Count > 0 ? spec.Beats : [new BeatSpec { Intimacy = "personal" }];
     }
 
@@ -88,6 +119,7 @@ sealed partial class Planner
             list.Add(p);
         }
         Clips.SaveRoots();
+        AnimCatalog.Save();
         return list;
     }
 
@@ -118,7 +150,9 @@ sealed partial class Planner
         {
             spec.Cast.TryGetValue(tag, out var cm);
             if (cm == null && tag.Equals(doc.OwnerTag, StringComparison.OrdinalIgnoreCase)) spec.Cast.TryGetValue("Owner", out cm);
-            actors[tag] = new ActorInfo { Eye = cm?.Eye ?? (tag == "Player" ? PlayerEye : NpcEye), Skeleton = cm?.Skeleton ?? "HMM" };
+            string skel = cm?.Skeleton ?? "HMM";
+            float eye = cm?.Eye ?? (skel.Equals("HMF", StringComparison.OrdinalIgnoreCase) ? FemaleEye : tag == "Player" ? DefaultPlayerEye : MaleEye);
+            actors[tag] = new ActorInfo { Eye = eye, Skeleton = skel };
         }
         if (cast.Count < 2) plan.Notes.Add("only one speaking actor: shots will be singles on them");
     }
@@ -214,10 +248,10 @@ sealed partial class Planner
 
     static (float Lo, float Hi) Band(string intimacy) => (intimacy ?? "personal").ToLowerInvariant() switch
     {
-        "intimate" => (40, 80),
-        "close" => (65, 115),
-        "social" => (150, 260),
-        _ => (100, 170),
+        "intimate" => (85, 105),
+        "close" => (90, 118),
+        "social" => (150, 240),
+        _ => (105, 145),
     };
 
     /// <summary>Places actors with BioWare's conversational spacing and facing, where there is floor and room for cameras.</summary>
@@ -272,7 +306,7 @@ sealed partial class Planner
     float CameraRoom(Vector3 a, Vector3 b)
     {
         if (geo == null) return 0;
-        Vector3 eA = a + new Vector3(0, 0, NpcEye), eB = b + new Vector3(0, 0, NpcEye);
+        Vector3 eA = a + new Vector3(0, 0, MaleEye), eB = b + new Vector3(0, 0, MaleEye);
         Vector3 u = Vector3.Normalize(MathX.Flat(eB - eA)); Vector3 v = new(-u.Y, u.X, 0);
         float total = 0, worst = float.MaxValue;
         foreach (int side in new[] { 1, -1 })
@@ -348,13 +382,16 @@ sealed partial class Planner
         var st = start.Copy();
         string mood = Mood.Classify(n.Text, n.StageDirection);
         // The beat's mood is the director's reading of the whole scene: a line keeps its own mood only within the same
-        // family (a single word like "damn" must not turn a tender line angry).
+        // family (a single word like "damn" must not turn a tender line angry). Per-node direction overrides beat mood.
         string beatMood = beat.Mood?.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(Mood.All.Contains);
         if (beatMood != null && (mood == "neutral" || Mood.Family(mood) != Mood.Family(beatMood))) mood = beatMood;
+        if (spec.Directions.TryGetValue(n.Id, out var nodeDir) && !string.IsNullOrWhiteSpace(nodeDir.Mood)) mood = nodeDir.Mood;
         var np = new NodePlan
         {
             Id = n.Id, Speaker = n.Speaker, Listener = n.Listener, Text = n.Text, Mood = mood, Intimacy = beat.Intimacy ?? "personal", Beat = b,
             CreateMatinee = n.InterpData == null,
+            IsWheelHub = n.Next.Count > 1,
+            AfterWheel = n.Prev.Any(p => doc.Node(p)?.Next.Count > 1),
         };
         np.Length = n.InterpData != null && n.Length > 0.3f ? n.Length
             : MathF.Max(n.Text is { Length: > 0 } ? 1.5f : 1.0f, (n.SpeechEnd ?? 0) + 0.5f);
@@ -377,13 +414,19 @@ sealed partial class Planner
                 st.At[tag] = mark;
             }
         var walks = new Dictionary<string, WalkPlan>();
-        foreach (var w in beat.Walks.Where(w => w.Node == n.Id || (w.Node == null && newBeat)))
+        var nodeWalks = beat.Walks.Where(w => w.Node == n.Id || (w.Node == null && newBeat)).OrderBy(w => w.At).ToList();
+        foreach (var w in nodeWalks)
         {
             string tag = ResolveTag(w.Who);
             if (!marks.ContainsKey(w.To)) throw new UsageException($"walk: unknown mark '{w.To}'");
-            string from = start.At.GetValueOrDefault(tag);
             st.At[tag] = w.To;
-            var wp = from == null || from == w.To ? null : PlanWalk(tag, from, w.To, st, np);
+        }
+        var walkAt = nodeWalks.ToDictionary(w => ResolveTag(w.Who), w => MathF.Max(0f, w.At), StringComparer.OrdinalIgnoreCase);
+        foreach (var w in nodeWalks)
+        {
+            string tag = ResolveTag(w.Who);
+            string from = start.At.GetValueOrDefault(tag);
+            var wp = from == null || from == w.To ? null : PlanWalk(tag, from, w.To, w.At, start, st, np, walks, walkAt);
             if (wp != null) walks[tag] = wp;
         }
         if (walks.Count > 0) st.EndCam = null;
@@ -399,25 +442,130 @@ sealed partial class Planner
             var others = (focus != null && focus != a ? [focus] : cast.Where(c => c != a)).Select(c => marks[st.At[c]].Pos).ToList();
             if (others.Count == 0) { yaw[a] = 0; continue; }
             var target = others.Aggregate(Vector3.Zero, (x, y) => x + y) / others.Count;
-            yaw[a] = MathX.Wrap(MathX.YawOf(target - m.Pos) + FacingOffset(b, a));
+            yaw[a] = MathX.Wrap(MathX.YawOf(target - m.Pos) + FacingOffset(b, a, np.Intimacy));
         }
         // Keep a listener turned to whoever they faced last if they are not part of this exchange (less pivoting).
         foreach (var a in cast)
         {
             var key = new List<ActorKey> { new() { T = 0, Pos = MathX.A(marks[st.At[a]].Pos), Yaw = MathF.Round(yaw[a], 1) } };
-            var facing = new FacingKey { T = 0, Mark = st.At[a], Bone = marks[st.At[a]].Bone, Yaw = MathF.Round(yaw[a], 1) };
+            var facingList = new List<FacingKey> { new() { T = 0, Mark = st.At[a], Bone = marks[st.At[a]].Bone, Yaw = MathF.Round(yaw[a], 1) } };
             if (walks.TryGetValue(a, out var w))
             {
                 w.FinalYaw = yaw[a];
-                key = [new() { T = 0, Pos = MathX.A(w.Dest), Yaw = MathF.Round(w.Yaw, 1) }];
-                if (MathF.Abs(MathX.Wrap(w.Yaw - w.FinalYaw)) > 0.5f)
+                if (w.AnchorAtStart)
                 {
-                    key.Add(new() { T = MathF.Round(w.Arrive, 3), Pos = MathX.A(w.Dest), Yaw = MathF.Round(w.Yaw, 1) });
-                    key.Add(new() { T = MathF.Round(MathF.Min(w.Arrive + 0.9f, np.Length - 0.05f), 3), Pos = MathX.A(w.Dest), Yaw = MathF.Round(w.FinalYaw, 1) });
+                    // Stand-to-walk (DL_ExitTurn_*_Walk5p): keep the actor anchored at their exact starting mark & facing
+                    // until arrival (zero snap when starting to walk!), then step atomically onto w.To at t = Arrive.
+                    float arrT = MathF.Round(w.Arrive, 3);
+                    float arrYaw = MathX.Wrap(w.Yaw + w.Clip.YawAt(w.ClipEnd));
+                    key = [];
+                    facingList = [];
+                    if (w.At > 0.05f && MathF.Abs(MathX.Wrap(w.Yaw - w.StartYaw)) > 1.5f)
+                    {
+                        key.Add(new() { T = 0, Pos = MathX.A(w.StartPos), Yaw = MathF.Round(w.StartYaw, 1) });
+                        key.Add(new() { T = MathF.Round(MathF.Max(0.05f, w.At - 0.35f), 3), Pos = MathX.A(w.StartPos), Yaw = MathF.Round(w.StartYaw, 1) });
+                        key.Add(new() { T = MathF.Round(w.At, 3), Pos = MathX.A(w.StartPos), Yaw = MathF.Round(w.Yaw, 1) });
+                        facingList.Add(new() { T = 0, Mark = w.From, Bone = marks[w.From].Bone, Yaw = MathF.Round(w.StartYaw, 1) });
+                        facingList.Add(new() { T = MathF.Round(w.At, 3), Mark = w.From, Bone = marks[w.From].Bone, Yaw = MathF.Round(w.Yaw, 1) });
+                    }
+                    else
+                    {
+                        key.Add(new() { T = 0, Pos = MathX.A(w.StartPos), Yaw = MathF.Round(w.Yaw, 1) });
+                        facingList.Add(new() { T = 0, Mark = w.From, Bone = marks[w.From].Bone, Yaw = MathF.Round(w.Yaw, 1) });
+                    }
+                    if (w.TurnAnim != null)
+                    {
+                        key.Add(new() { T = arrT, Pos = MathX.A(w.Dest), Yaw = MathF.Round(w.FinalYaw, 1) });
+                        facingList.Add(new() { T = arrT, Mark = w.To, Bone = marks[w.To].Bone, Yaw = MathF.Round(w.FinalYaw, 1) });
+                        np.Gestures[a].Keys.Add(new GestureKey
+                        {
+                            T = arrT,
+                            TransSet = w.TurnSet, TransAnim = w.TurnAnim,
+                            Set = "HMM_DL_StandingDefault", Anim = "DL_Idle",
+                            Pose = true,
+                            Rate = MathF.Round(w.TurnRate, 3), StartOffset = 0f,
+                            BlendIn = 0f, BlendOut = 0.1f, Weight = 1f, TerminateAll = true,
+                            Why = "turn",
+                        });
+                    }
+                    else
+                    {
+                        // Land on Dest at the exact world yaw the walk clip finished facing (zero rotation pop),
+                        // then linearly settle into FinalYaw while blending into standing DL_Idle.
+                        key.Add(new() { T = arrT, Pos = MathX.A(w.Dest), Yaw = MathF.Round(arrYaw, 1) });
+                        if (MathF.Abs(MathX.Wrap(w.FinalYaw - arrYaw)) > 2f && arrT < np.Length - 0.15f)
+                        {
+                            float settleEnd = MathF.Round(MathF.Min(arrT + 0.7f, np.Length - 0.05f), 3);
+                            key.Add(new() { T = settleEnd, Pos = MathX.A(w.Dest), Yaw = MathF.Round(w.FinalYaw, 1) });
+                            facingList.Add(new() { T = settleEnd, Mark = w.To, Bone = marks[w.To].Bone, Yaw = MathF.Round(w.FinalYaw, 1) });
+                        }
+                        else
+                        {
+                            facingList.Add(new() { T = arrT, Mark = w.To, Bone = marks[w.To].Bone, Yaw = MathF.Round(w.FinalYaw, 1) });
+                        }
+                        np.Gestures[a].Keys.Add(new GestureKey
+                        {
+                            T = arrT,
+                            Set = "HMM_DL_StandingDefault", Anim = "DL_Idle",
+                            Pose = true,
+                            Rate = 1f, StartOffset = 0f,
+                            BlendIn = 0.35f, BlendOut = 0.1f, Weight = 1f, TerminateAll = true,
+                            Why = "walk_settle",
+                        });
+                    }
+                }
+                else
+                {
+                    if (w.At > 0.01f)
+                    {
+                        // Hold the actor at their starting mark until t = w.At, then step atomically (CIM_Constant) onto
+                        // the destination mark on the exact frame the root-motion enter-walk clip begins with BlendIn = 0.
+                        key =
+                        [
+                            new() { T = 0, Pos = MathX.A(marks[w.From].Pos), Yaw = MathF.Round(w.StartYaw, 1) },
+                            new() { T = MathF.Round(w.At, 3), Pos = MathX.A(w.Dest), Yaw = MathF.Round(w.Yaw, 1) },
+                        ];
+                        facingList =
+                        [
+                            new() { T = 0, Mark = w.From, Bone = marks[w.From].Bone, Yaw = MathF.Round(w.StartYaw, 1) },
+                            new() { T = MathF.Round(w.At, 3), Mark = w.To, Bone = marks[w.To].Bone, Yaw = MathF.Round(w.Yaw, 1) },
+                        ];
+                    }
+                    else
+                    {
+                        key = [new() { T = 0, Pos = MathX.A(w.Dest), Yaw = MathF.Round(w.Yaw, 1) }];
+                        if (w.TurnAnim != null)
+                            facingList = [new() { T = 0, Mark = w.To, Bone = marks[w.To].Bone, Yaw = MathF.Round(w.Yaw, 1) }];
+                    }
+                    if (w.TurnAnim != null)
+                    {
+                        // Seamless 180-degree mocap turn: step ActorKeys & Facing atomically (CIM_Constant) to FinalYaw on
+                        // the exact frame DL_Turn180*_toStandingDefault fires (starts at -180 deg root yaw -> 0 deg).
+                        float turnT = MathF.Round(w.Arrive, 3);
+                        key.Add(new() { T = turnT, Pos = MathX.A(w.Dest), Yaw = MathF.Round(w.FinalYaw, 1) });
+                        facingList.Add(new() { T = turnT, Mark = w.To, Bone = marks[w.To].Bone, Yaw = MathF.Round(w.FinalYaw, 1) });
+                        np.Gestures[a].Keys.Add(new GestureKey
+                        {
+                            // BioWare always keys DL_Turn180*_toStandingDefault as a pose-transition into DL_Idle with
+                            // fStartBlendDuration = 0 and bTerminateAllGestures = true so the turn blends seamlessly into idle.
+                            T = turnT,
+                            TransSet = w.TurnSet, TransAnim = w.TurnAnim,
+                            Set = "HMM_DL_StandingDefault", Anim = "DL_Idle",
+                            Pose = true,
+                            Rate = MathF.Round(w.TurnRate, 3), StartOffset = 0f,
+                            BlendIn = 0f, BlendOut = 0.1f, Weight = 1f, TerminateAll = true,
+                            Why = "turn",
+                        });
+                    }
+                    else if (MathF.Abs(MathX.Wrap(w.Yaw - w.FinalYaw)) > 0.5f && w.Arrive < np.Length - 0.12f)
+                    {
+                        key.Add(new() { T = MathF.Round(w.Arrive, 3), Pos = MathX.A(w.Dest), Yaw = MathF.Round(w.Yaw, 1) });
+                        key.Add(new() { T = MathF.Round(MathF.Min(w.Arrive + 0.9f, np.Length - 0.05f), 3), Pos = MathX.A(w.Dest), Yaw = MathF.Round(w.FinalYaw, 1) });
+                    }
                 }
             }
             np.ActorKeys[a] = key;
-            np.Facing[a] = [facing];
+            np.Facing[a] = facingList;
         }
         if (newBeat && b > 0 && rng.Chance(style.Editing.LineCross)) st.Sides.Clear();
 
@@ -428,14 +576,17 @@ sealed partial class Planner
             {
                 Vector3 o = walks.TryGetValue(a, out var w) ? w.Visual(t) : marks[st.At[a]].Pos;
                 bodies.At[a] = (o, o + new Vector3(0, 0, actors[a].Eye));
-                if (w == null || t >= w.Arrive + 0.9f) bodies.Yaw[a] = yaw[a]; // mid-walk the clip turns them: no face rule
+                bodies.Yaw[a] = w != null ? w.VisualYaw(t) : yaw[a];
             }
             return bodies;
         }
 
         var moment = spec.Moments.FirstOrDefault(m => m.Node.Equals(n.Id, StringComparison.OrdinalIgnoreCase));
         if (moment != null) PlanMomentShots(n, np, st, moment, BodiesAt);
-        else PlanCoverage(n, np, st, BodiesAt, walks);
+        else PlanCoverage(n, np, st, beat, BodiesAt, walks);
+        if (spec.Directions.TryGetValue(n.Id, out var nd) && nd.LookAt != null)
+            foreach (var (lk, lv) in nd.LookAt)
+                np.LookAt[ResolveTag(lk)] = lv.Equals("none", StringComparison.OrdinalIgnoreCase) ? "none" : ResolveTag(lv);
         PlanPerformance(n, np, st, beat, newBeat, walks);
         if (moment != null) PlanMomentPerformance(np, moment);
         np.Novelty = Novelty(np, yaw);
@@ -443,13 +594,21 @@ sealed partial class Planner
         return (np, st);
     }
 
-    float FacingOffset(int beat, string actor)
+    float FacingOffset(int beat, string actor, string intimacy)
     {
         if (!beatFacingOffset.TryGetValue(beat, out var d)) beatFacingOffset[beat] = d = new();
         if (!d.TryGetValue(actor, out var off))
         {
-            var s = style.Blocking.Samples;
-            off = s.Count == 0 ? 0 : Math.Clamp(s[rng.Int(s.Count)].FaceA, -20, 20);
+            // Keep standing partners facing each other naturally (BioWare's stage-slot median is 6.8 degrees;
+            // intimate/close beats stay nearly square so neither actor stares past their partner's shoulder).
+            float maxOff = (intimacy ?? "personal").ToLowerInvariant() switch
+            {
+                "intimate" => 3f,
+                "close" => 5f,
+                "personal" => 8f,
+                _ => 11f,
+            };
+            off = MathF.Round(Math.Clamp(rng.Gauss() * (maxOff * 0.45f), -maxOff, maxOff), 1);
             d[actor] = off;
         }
         return off;
@@ -705,47 +864,186 @@ sealed partial class Planner
     /// destination for the whole node and the clip's root motion carries the visible body from the previous mark.
     /// The clip, start offset and facing are searched so the visible start lands on the previous mark along clear floor.
     /// </summary>
-    WalkPlan PlanWalk(string who, string from, string to, FlowState st, NodePlan np)
+    WalkPlan PlanWalk(string who, string from, string to, float at, FlowState startState, FlowState st, NodePlan np, Dictionary<string, WalkPlan> earlierWalks, Dictionary<string, float> nodeWalkAt)
     {
+        at = MathF.Max(0f, at);
         string skel = actors[who].Skeleton;
-        // Clips that walk in and stop on the actor's origin: the DL enter-walks, the tail of the long wander walk
-        // (a short approach that decelerates into a stop) and the half-turn steps.
+        // Clips that walk in and stop on the actor's origin: the DL enter-walks and the tail of the long wander walk
+        // (a short forward approach that decelerates into a stop). Avoid 180-degree spin clips on short forward steps.
         var families = new List<(string Set, string Anim)>();
-        foreach (var (set, prefix) in new[] { ($"{skel}_DL_Turns", "DL_EnterWalk"), ($"{skel}_AM_Wander", "Wander_LongWalkEnter"), ($"{skel}_DL_Turns", "HalfTurn180") })
+        foreach (var (set, prefix) in new[] { ($"{skel}_DL_Turns", "DL_EnterWalk"), ($"{skel}_AM_Wander", "Wander_LongWalkEnter") })
             foreach (var nm in Clips.Search(nm => nm.StartsWith(set + "_" + prefix, StringComparison.OrdinalIgnoreCase)))
                 if (!nm.EndsWith("_NoArms", StringComparison.OrdinalIgnoreCase)) families.Add((set, nm[(set.Length + 1)..]));
         if (families.Count == 0) { np.Notes.Add($"no {skel} enter-walk clips in the animation index: {who} moves to {to} on the cut"); return null; }
         Vector3 A = marks[from].Pos, B = marks[to].Pos;
-        var others = cast.Where(c => c != who).Select(c => marks[st.At[c]].Pos).ToList();
-        float wantYaw = others.Count > 0 ? MathX.YawOf(others.Aggregate(Vector3.Zero, (x, y) => x + y) / others.Count - B) : MathX.YawOf(B - A);
-        WalkPlan best = null; float bestCost = float.MaxValue, reach = float.MaxValue;
+        var otherTags = cast.Where(c => c != who).ToList();
+        var others = otherTags.Select(c => marks[st.At[c]].Pos).ToList();
+        float wantYaw = marks[to].Yaw ?? (others.Count > 0 ? MathX.YawOf(others.Aggregate(Vector3.Zero, (x, y) => x + y) / others.Count - B) : MathX.YawOf(B - A));
+        var startOthers = otherTags.Select(c => marks[startState.At.GetValueOrDefault(c, st.At[c])].Pos).ToList();
+        float startYaw = marks[from].Yaw ?? (startOthers.Count > 0 ? MathX.YawOf(startOthers.Aggregate(Vector3.Zero, (x, y) => x + y) / startOthers.Count - A) : MathX.YawOf(B - A));
+        float walkDir = MathX.YawOf(B - A);
+        float reach = float.MaxValue;
         int blockedByLevel = 0, blockedByActor = 0;
-        foreach (var (set, anim) in families)
+        WalkPlan Search(float targetYaw, float yawWindow, bool allowTurnClips)
         {
-            var c = Clips.Root(set, anim);
-            if (c == null || c.T.Length < 4 || c.At(c.Length).Length() > 20) continue; // must finish on the origin
-            // The clip ends facing its own forward: arrive within 15 degrees of facing the partner, so the arrival turn
-            // stays BioWare-sized (median 11 degrees) instead of a spin on the spot.
-            for (float yaw = wantYaw - 15; yaw <= wantYaw + 15; yaw += 1.5f)
-                for (float off = 0; off < c.Length - 1.0f; off += 0.05f)
-                {
-                    var start = B + MathX.Local(new Vector3(c.At(off), 0), yaw);
-                    float miss0 = MathX.FlatDist(start, A);
-                    reach = MathF.Min(reach, miss0);
-                    // Prefer starting from a standstill (offset 0) and a small arrival turn.
-                    float cost = miss0 + 0.8f * MathF.Abs(MathX.Wrap(yaw - wantYaw)) + (off > 0.1f ? 6 : 0);
-                    if (cost >= bestCost || miss0 > 30) continue;
-                    bool ok = true;
-                    for (float ct = off; ct <= c.Length && ok; ct += 0.15f)
+            WalkPlan found = null; float foundCost = float.MaxValue;
+            foreach (var (set, anim) in families)
+            {
+                if (!allowTurnClips && anim.Contains("Turn", StringComparison.OrdinalIgnoreCase)) continue;
+                var c = Clips.Root(set, anim);
+                if (c == null || c.T.Length < 4 || c.At(c.Length).Length() > 20) continue; // must finish on the origin
+                for (float yaw = targetYaw - yawWindow; yaw <= targetYaw + yawWindow; yaw += 1.5f)
+                    for (float off = 0; off < c.Length - 1.0f; off += 0.05f)
                     {
-                        var p = B + MathX.Local(new Vector3(c.At(ct), 0), yaw);
-                        if (!Capsule(p)) { ok = false; blockedByLevel++; }
-                        else if (others.Any(o => MathX.FlatDist(o, p) < 55)) { ok = false; blockedByActor++; }
+                        var start = B + MathX.Local(new Vector3(c.At(off), 0), yaw);
+                        float miss0 = MathX.FlatDist(start, A);
+                        reach = MathF.Min(reach, miss0);
+                        if (miss0 > 30) continue;
+                        // Verify the actor's real root yaw at StartOffset faces forward along the walk direction (never sideways/backward).
+                        float worldStartYaw = MathX.Wrap(yaw + c.YawAt(off));
+                        float dirDiff = MathF.Abs(MathX.Wrap(worldStartYaw - walkDir));
+                        if (dirDiff > 52f) continue;
+                        float incomingDiff = MathF.Abs(MathX.Wrap(worldStartYaw - startYaw));
+                        // Prefer small start miss, natural forward alignment, incoming-facing continuity, and clean arrival.
+                        float cost = miss0 + 0.8f * MathF.Abs(MathX.Wrap(yaw - targetYaw)) + 0.35f * dirDiff + 0.12f * incomingDiff + (off > 0.1f ? 6 : 0);
+                        if (cost >= foundCost) continue;
+                        bool ok = true;
+                        for (float ct = off; ct <= c.Length && ok; ct += 0.15f)
+                        {
+                            var p = B + MathX.Local(new Vector3(c.At(ct), 0), yaw);
+                            float tSim = at + (ct - off);
+                            if (!Capsule(p)) { ok = false; blockedByLevel++; }
+                            else if (otherTags.Any(ot =>
+                            {
+                                Vector3 op;
+                                if (earlierWalks.TryGetValue(ot, out var ew)) op = ew.Visual(tSim);
+                                else if (nodeWalkAt.TryGetValue(ot, out float oAt) && startState.At.TryGetValue(ot, out var oFrom))
+                                {
+                                    float u = Math.Clamp((tSim - oAt) / 2.8f, 0f, 1f);
+                                    op = Vector3.Lerp(marks[oFrom].Pos, marks[st.At[ot]].Pos, u);
+                                }
+                                else op = marks[st.At[ot]].Pos;
+                                return MathX.FlatDist(op, p) < 55;
+                            }))
+                            { ok = false; blockedByActor++; }
+                        }
+                        if (!ok) continue;
+                        foundCost = cost;
+                        found = new WalkPlan { Who = who, From = from, To = to, Set = set, Anim = anim, Clip = c, At = at, Offset = off, Yaw = MathX.Wrap(yaw), StartYaw = startYaw, Dest = B };
                     }
-                    if (!ok) continue;
-                    bestCost = cost;
-                    best = new WalkPlan { Who = who, From = from, To = to, Set = set, Anim = anim, Clip = c, Offset = off, Yaw = yaw, Dest = B };
+            }
+            return found;
+        }
+
+        WalkPlan SearchExitTurn()
+        {
+            string turnSet = $"{skel}_DL_Turns";
+            string[] exitAnims = ["DL_ExitTurn_45L_Walk5p", "DL_ExitTurn_45R_Walk5p", "DL_ExitTurn_90L_Walk5p", "DL_ExitTurn_90R_Walk5p"];
+            WalkPlan found = null; float foundCost = float.MaxValue;
+            foreach (var anim in exitAnims)
+            {
+                if (!Clips.Exists(turnSet, anim)) continue;
+                var c = Clips.Root(turnSet, anim);
+                if (c == null || c.T.Length < 4 || c.At(0).Length() > 15f) continue;
+                for (float yaw = startYaw - 18f; yaw <= startYaw + 18f; yaw += 1.5f)
+                {
+                    for (float stopT = 1.0f; stopT <= c.Length; stopT += 0.05f)
+                    {
+                        var endPos = A + MathX.Local(new Vector3(c.At(stopT), 0), yaw);
+                        float miss = MathX.FlatDist(endPos, B);
+                        reach = MathF.Min(reach, miss);
+                        if (miss > 22f) continue;
+                        float cost = miss + 0.65f * MathF.Abs(MathX.Wrap(yaw - startYaw));
+                        if (cost >= foundCost) continue;
+                        bool ok = true;
+                        for (float ct = 0; ct <= stopT && ok; ct += 0.15f)
+                        {
+                            var p = A + MathX.Local(new Vector3(c.At(ct), 0), yaw);
+                            float tSim = at + ct;
+                            if (!Capsule(p)) { ok = false; blockedByLevel++; }
+                            else if (otherTags.Any(ot =>
+                            {
+                                Vector3 op;
+                                if (earlierWalks.TryGetValue(ot, out var ew)) op = ew.Visual(tSim);
+                                else if (nodeWalkAt.TryGetValue(ot, out float oAt) && startState.At.TryGetValue(ot, out var oFrom))
+                                {
+                                    float u = Math.Clamp((tSim - oAt) / 2.6f, 0f, 1f);
+                                    op = Vector3.Lerp(marks[oFrom].Pos, marks[st.At[ot]].Pos, u);
+                                }
+                                else op = marks[st.At[ot]].Pos;
+                                return MathX.FlatDist(op, p) < 52;
+                            }))
+                            { ok = false; blockedByActor++; }
+                        }
+                        if (!ok) continue;
+                        foundCost = cost;
+                        found = new WalkPlan
+                        {
+                            Who = who, From = from, To = to, Set = turnSet, Anim = anim, Clip = c,
+                            AnchorAtStart = true, At = at, Offset = 0f, ClipEnd = stopT,
+                            Yaw = MathX.Wrap(yaw), StartYaw = startYaw, StartPos = A, Dest = B,
+                        };
+                    }
                 }
+            }
+            return found;
+        }
+
+        float distAB = MathX.FlatDist(A, B);
+        float turnFromStanding = MathF.Abs(MathX.Wrap(walkDir - startYaw));
+        WalkPlan best = null;
+        bool needsTurn180 = false;
+
+        // Prefer stand-to-walk ExitTurn clips whenever an already-standing actor needs to turn >= 22 deg from their
+        // current facing to walk to B: they pivot on their feet right from their standing position with zero snap!
+        if (turnFromStanding >= 22f && distAB is >= 55f and <= 245f)
+        {
+            best = SearchExitTurn();
+            if (best != null)
+            {
+                float arrYaw = MathX.Wrap(best.Yaw + best.Clip.YawAt(best.ClipEnd));
+                float endDiff = MathF.Abs(MathX.Wrap(wantYaw - arrYaw));
+                if (endDiff >= 110f && np.Length - at >= 4.0f)
+                {
+                    string turnSet = $"{skel}_DL_Turns";
+                    float signedTurn = MathX.Wrap(wantYaw - arrYaw);
+                    string prefTurn = signedTurn >= 0 ? "DL_Turn180R_toStandingDefault" : "DL_Turn180L_toStandingDefault";
+                    string altTurn = signedTurn >= 0 ? "DL_Turn180L_toStandingDefault" : "DL_Turn180R_toStandingDefault";
+                    string turnAnim = Clips.Exists(turnSet, prefTurn) ? prefTurn : Clips.Exists(turnSet, altTurn) ? altTurn : null;
+                    if (turnAnim != null)
+                    {
+                        needsTurn180 = true;
+                        best.TurnSet = turnSet;
+                        best.TurnAnim = turnAnim;
+                        best.TurnClip = Clips.Root(turnSet, turnAnim);
+                    }
+                }
+            }
+        }
+
+        best ??= Search(wantYaw, 18f, allowTurnClips: true);
+        if (best == null && np.Length - at >= 4.0f)
+        {
+            // No single walk-in clip ends facing wantYaw (e.g. walking away from partner and turning 180 deg to face
+            // them at the destination). Walk to the destination facing opposite wantYaw, then chain a real mocap 180 turn,
+            // picking Turn180L vs Turn180R based on the shorter turn direction from the walk's arrival yaw.
+            string turnSet = $"{skel}_DL_Turns";
+            best = Search(MathX.Wrap(wantYaw + 180f), 25f, allowTurnClips: false);
+            if (best != null)
+            {
+                float signedTurn = MathX.Wrap(wantYaw - best.Yaw);
+                string prefTurn = signedTurn >= 0 ? "DL_Turn180R_toStandingDefault" : "DL_Turn180L_toStandingDefault";
+                string altTurn = signedTurn >= 0 ? "DL_Turn180L_toStandingDefault" : "DL_Turn180R_toStandingDefault";
+                string turnAnim = Clips.Exists(turnSet, prefTurn) ? prefTurn : Clips.Exists(turnSet, altTurn) ? altTurn : null;
+                if (turnAnim != null)
+                {
+                    needsTurn180 = true;
+                    best.TurnSet = turnSet;
+                    best.TurnAnim = turnAnim;
+                    best.TurnClip = Clips.Root(turnSet, turnAnim);
+                }
+                else best = null;
+            }
         }
         if (best == null)
         {
@@ -754,19 +1052,39 @@ sealed partial class Planner
                 : $"walks from {from} to {to} are blocked ({blockedByLevel} paths through level geometry, {blockedByActor} through another actor): {who} moves on the cut");
             return null;
         }
-        float remaining = best.Clip.Length - best.Offset;
-        // Natural pace: play at authored speed unless the line is a little short or long for it.
-        best.Rate = Math.Clamp(remaining / MathF.Max(1f, np.Length - 0.8f), 0.92f, 1.08f);
-        best.Arrive = remaining / best.Rate;
-        float miss = MathX.FlatDist(best.Visual(0), A);
-        np.Notes.Add($"{who} walks {from} -> {to} with {best.Set}.{best.Anim} (from {best.Offset:0.00}s at rate {best.Rate:0.00}, arrives {best.Arrive:0.0}s; starts {miss:0} cm from the mark)");
+        float remaining = best.AnchorAtStart ? best.ClipEnd : (best.Clip.Length - best.Offset);
+        if (needsTurn180)
+        {
+            float turnLen = Clips.Length(best.TurnSet, best.TurnAnim);
+            if (float.IsNaN(turnLen) || turnLen <= 0) turnLen = 3.17f;
+            float avail = MathF.Max(2.2f, np.Length - at - 0.15f);
+            // Share the node naturally between the walk and the 180-degree foot-pivot turn so both complete in-node.
+            float totalRaw = remaining + turnLen;
+            float pace = Math.Clamp(totalRaw / avail, 0.96f, 1.32f);
+            best.Rate = pace;
+            best.Arrive = at + remaining / best.Rate;
+            best.TurnRate = Math.Clamp(turnLen / MathF.Max(1.8f, np.Length - best.Arrive - 0.1f), 0.96f, 1.38f);
+            best.TurnEnd = best.Arrive + turnLen / best.TurnRate;
+        }
+        else
+        {
+            // Natural pace: play at authored speed unless the remaining window after w.At is a little short or long for it.
+            best.Rate = Math.Clamp(remaining / MathF.Max(1f, np.Length - at - 0.6f), 0.92f, 1.15f);
+            best.Arrive = at + remaining / best.Rate;
+            best.TurnEnd = best.Arrive;
+        }
+        float miss = best.AnchorAtStart ? MathX.FlatDist(best.Visual(best.Arrive - 0.01f), B) : MathX.FlatDist(best.Visual(at), A);
+        string atNote = at > 0.01f ? $" starting at {at:0.0}s," : "";
+        string turnNote = needsTurn180 ? $" + {best.TurnAnim} ({best.Arrive:0.0}s->{best.TurnEnd:0.0}s)" : "";
+        string anchorNote = best.AnchorAtStart ? $"stand-to-walk 0..{best.ClipEnd:0.00}s" : $"offset {best.Offset:0.00}s";
+        np.Notes.Add($"{who} walks {from} -> {to} with {best.Set}.{best.Anim} ({atNote} {anchorNote} at rate {best.Rate:0.00}, arrives {best.Arrive:0.0}s{turnNote}; miss {miss:0} cm)");
         if (best.Arrive > np.Length) np.Notes.Add($"{who}'s walk outlasts {np.Id} ({best.Arrive:0.0}s > {np.Length:0.0}s): they finish it on the cut");
         np.Gestures.TryAdd(who, new GesturePlan());
         np.Gestures[who].Keys.Add(new GestureKey
         {
-            // A clip entered mid-stride blends in from the idle instead of popping.
-            T = 0, Set = best.Set, Anim = best.Anim, Rate = MathF.Round(best.Rate, 3), StartOffset = MathF.Round(best.Offset, 3),
-            BlendIn = best.Offset > 0.1f ? 0.35f : 0.15f, BlendOut = 0.4f, Why = "walk",
+            // Stand-to-walk clips blend smoothly (0.12s) out of the actor's exact standing pose; enter-walks fire at BlendIn 0.
+            T = MathF.Round(at, 3), Set = best.Set, Anim = best.Anim, Rate = MathF.Round(best.Rate, 3), StartOffset = MathF.Round(best.Offset, 3),
+            BlendIn = best.AnchorAtStart ? 0.12f : 0f, BlendOut = 0.1f, PlayUntilNext = best.AnchorAtStart || needsTurn180, Why = "walk",
         });
         // The walker looks at whoever they walk to, from the first step (BioWare keys LookAt with the walk clip).
         if (others.Count > 0) np.LookAt[who] = cast.First(c => c != who);

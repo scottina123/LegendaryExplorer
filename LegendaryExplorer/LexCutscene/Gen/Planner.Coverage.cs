@@ -6,10 +6,11 @@ using LexCutscene.Util;
 namespace LexCutscene.Gen;
 
 /// <summary>
-/// Scene-level camera coverage, the way BioWare covers a two-person conversation (scene_research, 530 conversations):
-/// a small bank of setups is solved once per staging from the measured setup formulas and the scene cuts between them;
-/// one side of the line holds for the scene; reverses mirror their partner; moves are two-key curves that run past the
-/// cuts so the visible part moves at a near-constant speed. Nothing re-aims per frame, so nothing jitters.
+/// Scene-level camera coverage, the way BioWare covers a two-person conversation:
+/// a bank of setups is solved once per staging from BioWare's measured geometry and the scene cuts between them;
+/// one side of the line holds for the scene; reverses mirror their partner; moves are calm, deliberate two-key
+/// curves running past the cuts; walks are framed and tracked across their full path; substantive lines always
+/// feature the speaker.
 /// </summary>
 sealed partial class Planner
 {
@@ -17,20 +18,21 @@ sealed partial class Planner
     sealed record SetupClass(string Name, string Type, float Fov, float Sx, float Sy, Func<float, (float Fx, float Perp, float Up)> Place);
 
     // Subject frame: x runs from the other actor O to the subject S (S at +d/2, O at -d/2 from the midpoint), perp is
-    // the camera's offset to the scene's side of the line, up is the height against the subject's eyes.
+    // the camera's offset to the scene's side of the line, up is camera height relative to eyes.
     static readonly SetupClass[] Classes =
     [
-        new("ots", "ots", 35, 0.43f, 0.28f, d => (-d / 2 - (39 + 0.32f * d), 34 + 0.07f * d, 0.5f)),
-        new("two", "two", 38, 0.41f, 0.34f, d => (-1.33f * d, 38 + 0.93f * d, -10)),
-        new("inside", "single", 35, 0.29f, 0.09f, d => (float.NaN, float.NaN, -8)), // placed by distance and angle below
-        new("side", "single", 32, 0.40f, 0.30f, d => (-0.28f * d, 104, -19)),
-        new("clean", "single", 30, 0.34f, 0.32f, d => (-0.70f * d, 45, -23)),
-        new("wide", "two", 45, 0.29f, 0.33f, d => (-1.46f * d, 376, -21)),
+        new("ots", "ots", 34, 0.36f, 0.16f, d => (-d / 2 - (60 + 0.32f * d), 46 + 0.10f * d, 4f)),
+        new("two", "two", 36, 0.34f, 0.18f, d => (-0.95f * d, 58 + 0.95f * d, -3f)),
+        new("inside", "single", 32, 0.24f, 0.08f, d => (float.NaN, float.NaN, -2f)),
+        new("side", "single", 32, 0.28f, 0.12f, d => (-0.26f * d, 124, -4f)),
+        new("clean", "single", 30, 0.28f, 0.14f, d => (-0.68f * d, 72, -5f)),
+        new("wide", "two", 42, 0.0f, 0.16f, d => (-0.90f * d, Math.Clamp(1.8f * d, 210f, 340f), -8f)),
     ];
 
     sealed class BankSetup
     {
         public string Class, Type, Subject, Partner; public Pose Pose; public float Sx, Sy; public float Dist;
+        public string Size => SizeOf(Pose.Fov, Dist);
         public string Id => Class + "@" + Subject;
     }
 
@@ -39,12 +41,15 @@ sealed partial class Planner
     readonly Dictionary<string, Bank> banks = new();
     readonly Dictionary<string, int> sceneSide = new();               // pair -> side of the line for the whole scene
     readonly Dictionary<string, int> setupUse = new();
-    readonly Dictionary<string, string> lastReject = new();          // class@subject@side -> why the formula's setup failed                // setup id -> shots so far (the top setups carry the scene)
+    readonly Dictionary<string, string> lastReject = new();          // class@subject@side -> why the formula's setup failed
 
-    /// <summary>Long lenses for the closer beats, as the cabin romance scenes shoot (FOV 23-28 at ECU/CU).</summary>
+    /// <summary>Longer lenses for closer beats, as BioWare shoots cabin romance & intimate dialogue (FOV 28-34).</summary>
     static float LensFov(string cls, string intimacy, float fov) => cls == "wide" ? fov : intimacy switch
     {
-        "intimate" => 25, "close" => 27, "personal" => MathF.Min(fov, 32), _ => fov,
+        "intimate" => cls == "two" ? 32 : 28,
+        "close" => cls == "two" ? 34 : 30,
+        "personal" => MathF.Min(fov, 32),
+        _ => fov,
     };
 
     Bank SolveBank(string where, string a, string b, Bodies bodies, string intimacy)
@@ -54,7 +59,6 @@ sealed partial class Planner
         string pair = string.Join("|", new[] { a, b }.Order(StringComparer.Ordinal));
         Vector3 eA = bodies.Eye(a), eB = bodies.Eye(b);
         float d = MathX.FlatDist(eA, eB);
-        // The line's side: kept for the scene once chosen; the first staging takes the side with more valid setups.
         Bank Build(int side)
         {
             var bk = new Bank { Where = where, Side = side, D = d };
@@ -76,69 +80,78 @@ sealed partial class Planner
         return bank;
     }
 
-    /// <summary>The setup from its formula, then the nearest valid variation (geometry, bodies, framing rules).</summary>
+    /// <summary>The setup from its formula, then the nearest valid variation (geometry, bodies, headroom & framing rules).</summary>
     BankSetup SolveSetup(SetupClass c, string subject, string other, int side, string pair, Bodies bodies, string intimacy)
     {
         Vector3 eS = bodies.Eye(subject), eO = bodies.Eye(other);
         float d = MathX.FlatDist(eS, eO);
         Vector3 x = MathX.Flat(eS - eO); if (x.LengthSquared() < 1) return null; x = Vector3.Normalize(x);
-        // The side is defined on the pair's canonical line (first tag -> second tag) so reverses stay on the same side.
         string lineA = pair.Split('|')[0];
-        Vector3 canon = lineA == subject ? -x : x;   // direction lineA -> lineB
+        Vector3 canon = lineA == subject ? -x : x;
         Vector3 v = new Vector3(-canon.Y, canon.X, 0) * side;
         Vector3 mid = (eS + eO) / 2;
+        float topEyeZ = MathF.Max(eS.Z, eO.Z);
         float fov0 = LensFov(c.Name, intimacy, c.Fov);
-        float lens = MathF.Tan(c.Fov * MathX.Rad / 2) / MathF.Tan(fov0 * MathX.Rad / 2); // keep the framing on a longer lens
+        float lens = MathF.Tan(c.Fov * MathX.Rad / 2) / MathF.Tan(fov0 * MathX.Rad / 2);
         string type = c.Type;
-        // Variations, nearest first: scale the offsets, shift along the line, raise or lower.
+
         foreach (var (k, kp, along, up) in Variations())
         {
             Vector3 cam;
             if (c.Name == "inside")
             {
-                float dist = (77 + 0.24f * MathF.Min(d, 260)) * k * lens;
-                // 24 degrees off the sight line toward the scene's side.
-                Vector3 toO = MathX.Flat(eO - eS); toO = Vector3.Normalize(toO);
+                float dist = (122 + 0.22f * MathF.Min(d, 240)) * k * lens;
+                Vector3 toO = bodies.Yaw.TryGetValue(subject, out float sYaw) ? MathX.Dir(sYaw) : Vector3.Normalize(MathX.Flat(eO - eS));
                 float sgn = MathF.Sign(Vector3.Dot(v, new Vector3(-toO.Y, toO.X, 0))); if (sgn == 0) sgn = 1;
-                float yaw = MathX.YawOf(toO) + sgn * (24 * kp + along * 20);
+                float yaw = MathX.YawOf(toO) + sgn * (25 * kp + along * 18);
                 cam = eS + MathX.Dir(yaw) * dist + new Vector3(0, 0, c.Place(d).Up + up);
             }
             else
             {
                 var (fx, perp, h) = c.Place(d);
-                // From the subject's eye: the measured offset (wider off the line when kp > 1), stretched by the lens
-                // change and the variation.
                 Vector3 rel = mid + x * (fx + along * d * 0.25f) + v * perp * kp - eS;
                 rel = new Vector3(rel.X, rel.Y, 0) * k * (c.Name == "wide" ? 1 : lens);
-                cam = eS + rel + new Vector3(0, 0, h + up);
+                // OTS and two-shots anchor their height against the taller actor's eyes so we never shoot up into a
+                // foreground partner's chin or let their shoulder swallow the frame.
+                float baseZ = c.Name is "ots" or "two" or "wide" ? topEyeZ : eS.Z;
+                cam = new Vector3(eS.X + rel.X, eS.Y + rel.Y, baseZ + h + up);
             }
             float fov = fov0;
-            // Composition: the subject sits away from where they look (the other actor), as BioWare frames.
-            var probe = CameraSolver.Aim(cam, eS, 0, 0, fov);
-            Vector3 right = new(-MathF.Sin(probe.Yaw * MathX.Rad), MathF.Cos(probe.Yaw * MathX.Rad), 0);
-            float lat = Vector3.Dot(eO - eS, right);
-            float sx = -MathF.Sign(lat == 0 ? 1 : lat) * c.Sx;
-            Pose pose = c.Name == "wide"
-                ? CameraSolver.Aim(cam, (eS + eO) / 2 - new Vector3(0, 0, 10), 0, 0.15f, fov)
-                : CameraSolver.Aim(cam, eS, sx, c.Sy, fov);
+            Pose pose;
+            float sx = 0, sy = c.Sy;
+            if (c.Name is "wide" or "two")
+            {
+                // Frame the couple cleanly around their midpoint (biased slightly toward the subject for "two").
+                Vector3 aimPt = c.Name == "wide"
+                    ? mid - new Vector3(0, 0, 8)
+                    : Vector3.Lerp(eS, eO, 0.44f);
+                pose = CameraSolver.Aim(cam, aimPt, 0, c.Sy, fov);
+                if (MathX.Project(pose.Pos, pose.Pitch, pose.Yaw, pose.Fov, eS) is { } ps) { sx = ps.X; sy = ps.Y; }
+            }
+            else
+            {
+                var probe = CameraSolver.Aim(cam, eS, 0, 0, fov);
+                Vector3 right = new(-MathF.Sin(probe.Yaw * MathX.Rad), MathF.Cos(probe.Yaw * MathX.Rad), 0);
+                float lat = Vector3.Dot(eO - eS, right);
+                sx = -MathF.Sign(lat == 0 ? 1 : lat) * c.Sx;
+                pose = CameraSolver.Aim(cam, eS, sx, c.Sy, fov);
+            }
             if (!solver.Valid(pose, subject, other, type, bodies, out string why))
             {
                 if (k == 1 && kp == 1 && along == 0 && up == 0) lastReject[c.Name + "@" + subject + "@" + side] = why;
                 continue;
             }
-            return new BankSetup { Class = c.Name, Type = type, Subject = subject, Partner = other, Pose = pose, Sx = sx, Sy = c.Sy, Dist = Vector3.Distance(cam, eS) };
+            return new BankSetup { Class = c.Name, Type = type, Subject = subject, Partner = other, Pose = pose, Sx = sx, Sy = sy, Dist = Vector3.Distance(cam, eS) };
         }
         return null;
 
-        // Nearest first: distance, then angle off the line (an operator widens the angle to clear a shoulder), then
-        // along the line and height.
         static IEnumerable<(float K, float Kp, float Along, float Up)> Variations()
         {
             yield return (1, 1, 0, 0);
-            foreach (float kp in new[] { 1f, 1.3f, 1.6f, 0.8f, 2f })
-                foreach (float k in new[] { 1f, 0.9f, 1.12f, 1.25f, 0.8f })
-                    foreach (float along in new[] { 0f, 0.4f, -0.4f })
-                        foreach (float up in new[] { 0f, 8f, -8f })
+            foreach (float kp in new[] { 1f, 1.25f, 1.55f, 0.85f, 1.9f })
+                foreach (float k in new[] { 1f, 0.92f, 1.12f, 1.25f, 0.82f })
+                    foreach (float along in new[] { 0f, 0.35f, -0.35f })
+                        foreach (float up in new[] { 0f, 6f, -6f })
                             yield return (k, kp, along, up);
         }
     }
@@ -149,82 +162,323 @@ sealed partial class Planner
         return h < 38 ? "ECU" : h < 60 ? "CU" : h < 95 ? "MCU" : h < 150 ? "MS" : h < 220 ? "MWS" : h < 330 ? "FS" : "WS";
     }
 
-    /// <summary>Which setup classes carry the coverage at this spacing (scene_research section 1).</summary>
-    static Dictionary<string, float> ClassWeights(float d, bool opening) => d switch
+    static Dictionary<string, float> ClassWeights(float d, bool opening, string mood)
     {
-        < 90 => new() { ["two"] = 0.34f, ["side"] = 0.2f, ["ots"] = 0.2f, ["inside"] = 0.1f, ["clean"] = 0.1f, ["wide"] = opening ? 0.1f : 0.02f },
-        < 130 => new() { ["ots"] = 0.34f, ["two"] = 0.28f, ["inside"] = 0.14f, ["side"] = 0.1f, ["clean"] = 0.08f, ["wide"] = opening ? 0.1f : 0.03f },
-        < 200 => new() { ["ots"] = 0.34f, ["inside"] = 0.26f, ["two"] = 0.14f, ["clean"] = 0.1f, ["side"] = 0.08f, ["wide"] = opening ? 0.1f : 0.04f },
-        _ => new() { ["inside"] = 0.4f, ["ots"] = 0.26f, ["clean"] = 0.14f, ["side"] = 0.1f, ["two"] = 0.04f, ["wide"] = opening ? 0.1f : 0.05f },
-    };
+        var w = d switch
+        {
+            < 95 => new Dictionary<string, float> { ["two"] = 0.38f, ["ots"] = 0.26f, ["inside"] = 0.18f, ["side"] = 0.10f, ["clean"] = 0.07f, ["wide"] = opening ? 0.08f : 0.01f },
+            < 135 => new Dictionary<string, float> { ["two"] = 0.34f, ["ots"] = 0.30f, ["inside"] = 0.18f, ["clean"] = 0.09f, ["side"] = 0.07f, ["wide"] = opening ? 0.08f : 0.02f },
+            < 205 => new Dictionary<string, float> { ["ots"] = 0.34f, ["two"] = 0.24f, ["inside"] = 0.20f, ["clean"] = 0.12f, ["side"] = 0.08f, ["wide"] = opening ? 0.08f : 0.03f },
+            _ => new Dictionary<string, float> { ["inside"] = 0.34f, ["ots"] = 0.28f, ["clean"] = 0.16f, ["side"] = 0.10f, ["two"] = 0.08f, ["wide"] = opening ? 0.08f : 0.04f },
+        };
+        if (mood is "tender" or "warm")
+        {
+            w["two"] *= 1.30f;
+            w["ots"] *= 1.10f;
+        }
+        return w;
+    }
 
     /// <summary>
-    /// The node's shots: keep the previous shot on about 44% of lines; otherwise open on the speaker (81%) at t = 0,
-    /// with at most one cut inside a line at about 0.44 of it, usually to the listener.
+    /// Plans natural BioWare-paced coverage for one node: respects beat allow/avoid/pacing/cameraMotion and per-node
+    /// directions, ensures substantive lines feature the speaker, tracks walks cleanly across their full path, and
+    /// writes calm, geometry-validated camera moves.
     /// </summary>
-    void PlanCoverage(NodeInfo n, NodePlan np, FlowState st, Func<float, Bodies> bodiesAt, Dictionary<string, WalkPlan> walks)
+    void PlanCoverage(NodeInfo n, NodePlan np, FlowState st, BeatSpec beat, Func<float, Bodies> bodiesAt, Dictionary<string, WalkPlan> walks)
     {
         float L = np.Length;
         string speaker = n.Speaker, listener = n.Listener != n.Speaker ? n.Listener : null;
         listener ??= cast.FirstOrDefault(c => c != speaker);
         if (listener == null) throw new InvalidOperationException($"{n.Id}: coverage needs two actors");
+
+        spec.Directions.TryGetValue(n.Id, out var dir);
         float arrive = walks.Count > 0 ? walks.Values.Max(w => w.Arrive) : 0;
-        // Solve on where everyone stands once any walk is done (BioWare frames the walk from the end staging).
         var settled = bodiesAt(MathF.Min(L, arrive + 0.6f));
         string where = string.Join(";", cast.Select(c => st.At[c]));
         var bank = SolveBank(where, cast[0], cast.Count > 1 ? cast[1] : listener, settled, np.Intimacy);
         if (bank.Setups.Count == 0) throw new InvalidOperationException($"{n.Id}: no camera setup is valid for this staging (marks too close to walls?)");
-        bool newBank = st.EndSetup == null || !bank.Setups.Any(s => s.Id == st.EndSetup);
+        bool newBank = st.EndCam == null || st.EndSetup == null || !bank.Setups.Any(s => s.Id == st.EndSetup);
 
-        // Cut plan.
-        var plan = new List<(float T, string Subject)>();
-        bool hold = !newBank && walks.Count == 0 && !st.EndHeld && rng.Chance(0.44f) && st.EndSubject is { } es && (es == speaker || es == listener);
-        if (hold) plan.Add((0, st.EndSubject));
-        else plan.Add((0, rng.Chance(0.81f) || walks.Count > 0 ? speaker : listener));
-        if (walks.Count > 0 && arrive + 0.3f < L - 1.0f)
-            plan.Add((MathF.Round(arrive + 0.3f, 3), plan[0].Subject == speaker ? listener : speaker));
-        else if (L >= 7f || L >= 4.2f && rng.Chance(0.5f) || hold && plan[0].Subject != speaker && L >= 2.6f)
+        // Allowed shot sizes from the beat spec.
+        var allowedSizes = new HashSet<string>(beat.Allow.Count > 0 ? beat.Allow : Shots.Sizes, StringComparer.OrdinalIgnoreCase);
+        foreach (var x in beat.Avoid) allowedSizes.Remove(x);
+
+        // Beat emotional intensity arc (0..1) and director profile cadence.
+        if (np.Beat != st.Beat) st.BeatNodeIndex = 0;
+        int beatTotal = Math.Max(1, beatOf.Values.Count(bi => bi == np.Beat));
+        float intensity = DirectorStyle.Intensity(spec, beat, n.Id, st.BeatNodeIndex, beatTotal, np.Mood, np.Intimacy);
+        st.BeatNodeIndex++;
+
+        // Pacing determines hold probability and internal cut threshold, modulated by DirectorProfile.
+        string pacing = (beat.Pacing ?? (np.Mood is "tender" or "sad" ? "measured" : "normal")).ToLowerInvariant();
+        float holdRate = Math.Clamp((pacing switch { "slow" => 0.42f, "measured" => 0.36f, "brisk" => 0.22f, _ => 0.32f }) + director.HoldBias, 0.12f, 0.58f);
+        float cutThresh = (pacing switch { "slow" => 5.6f, "measured" => 4.8f, "brisk" => 3.5f, _ => 4.4f }) * director.CutThreshMult;
+
+        // Cut plan: (time, subject, forcedClass).
+        var cuts = new List<(float T, string Subject, string ForcedClass)>();
+        bool canHold = !newBank && walks.Count == 0 && !st.EndHeld && st.EndSubject is { } es && (es == speaker || es == listener);
+        // Silent wheel-hub nodes (<= 1.5s) always hold when possible to avoid awkward 1-second flash-cuts before choices.
+        bool silentHub = string.IsNullOrWhiteSpace(n.Text) && L <= 1.5f;
+        bool wantHold = dir?.Hold ?? (canHold && (silentHub || (rng.Chance(holdRate) && (st.EndSubject == speaker || L >= 2.8f || string.IsNullOrWhiteSpace(n.Text)))));
+        bool hold = canHold && wantHold && dir?.Focus == null && dir?.Size == null;
+
+        bool longLeadIn = walks.Count == 0 && np.SpeechStart >= 1.8f && np.SpeechStart < L - 1.3f && !string.IsNullOrWhiteSpace(n.Text);
+
+        if (walks.Count > 0)
         {
-            float t = SnapToGap(n, L * (0.44f + rng.Gauss() * 0.05f), L);
-            if (t > 1.2f && t < L - 1.2f) plan.Add((t, plan[0].Subject == speaker ? listener : speaker));
-            if (L >= 10f)
+            string walker = walks.Values.OrderBy(w => w.At).First().Who;
+            cuts.Add((0, walker, "walk"));
+            float settledAt = walks.Values.Max(w => w.TurnAnim != null ? MathF.Min(w.TurnEnd, L)
+                : MathF.Abs(MathX.Wrap(w.Yaw - w.FinalYaw)) > 0.5f ? MathF.Min(w.Arrive + 0.9f, L) : w.Arrive);
+            if (settledAt + 0.25f < L - 1.4f)
+                cuts.Add((MathF.Round(settledAt + 0.25f, 3), speaker, null));
+        }
+        else if (longLeadIn && dir?.Focus == null)
+        {
+            // Long visual lead-in before speech starts (e.g., an entrance or quiet pause): establish both actors first,
+            // then cut cleanly onto the speaker just before they speak.
+            hold = false;
+            cuts.Add((0, speaker, "two"));
+            float cutT = MathF.Round(Math.Clamp(np.SpeechStart - 0.35f, 1.4f, L - 1.4f), 3);
+            cuts.Add((cutT, speaker, null));
+        }
+        else if (hold)
+        {
+            cuts.Add((0, st.EndSubject, null));
+            // If we held on the listener into a substantive line, cut to the speaker after a short reaction beat!
+            if (st.EndSubject != speaker && L >= 2.6f && !string.IsNullOrWhiteSpace(n.Text))
             {
-                float t2 = SnapToGap(n, L * 0.76f, L);
-                if (t2 > plan[^1].T + 1.6f && t2 < L - 1.2f) plan.Add((t2, speaker));
+                float tSpk = SnapToGap(n, Math.Clamp(L * 0.36f, 1.15f, 1.85f), L);
+                if (tSpk >= 1.0f && tSpk <= L - 1.2f) cuts.Add((tSpk, speaker, null));
+            }
+            else if (L >= cutThresh + 0.8f && !string.IsNullOrWhiteSpace(n.Text))
+            {
+                float tLst = SnapToGap(n, L * 0.52f, L);
+                if (tLst > 1.5f && tLst < L - 1.4f) cuts.Add((tLst, listener, null));
+            }
+        }
+        else
+        {
+            string openSubj = dir?.Focus?.ToLowerInvariant() switch
+            {
+                "listener" => listener,
+                "speaker" => speaker,
+                _ => string.IsNullOrWhiteSpace(n.Text)
+                    ? (st.EndSubject == speaker ? listener : speaker)
+                    // Player wheel-choice replies always frame the speaker delivering the chosen line; other short lines
+                    // still open on the speaker ~85-90% of the time so the audience sees who is talking.
+                    : (!np.AfterWheel && L < 2.6f && rng.Chance(0.16f) ? listener : speaker),
+            };
+            string forcedCls = dir?.Focus?.ToLowerInvariant() is "two" or "ots" ? dir.Focus.ToLowerInvariant() : null;
+            cuts.Add((0, openSubj, forcedCls));
+
+            if (!string.IsNullOrWhiteSpace(n.Text) && (dir?.Focus == null || L >= 5.8f))
+            {
+                if (openSubj != speaker && L >= 2.6f)
+                {
+                    float tSpk = SnapToGap(n, Math.Clamp(L * 0.38f, 1.15f, 1.8f), L);
+                    if (tSpk >= 1.0f && tSpk <= L - 1.2f) cuts.Add((tSpk, speaker, null));
+                }
+                else if (L >= 7.2f || (L >= cutThresh && rng.Chance(0.55f)))
+                {
+                    float tCut = SnapToGap(n, L * (0.48f + rng.Gauss() * 0.04f), L);
+                    if (tCut > 1.6f && tCut < L - 1.4f) cuts.Add((tCut, listener, null));
+                    if (L >= 8.2f && cuts.Count == 2)
+                    {
+                        float tBack = SnapToGap(n, L * 0.76f, L);
+                        if (tBack > cuts[^1].T + 1.5f && tBack < L - 1.2f) cuts.Add((tBack, speaker, null));
+                    }
+                }
             }
         }
 
         string prevId = st.EndSetup;
-        for (int i = 0; i < plan.Count; i++)
+        string prevState = st.EndState;
+        int consecSingles = st.ConsecutiveSingles;
+        string camMotion = (beat.CameraMotion ?? (np.Mood is "tender" or "warm" || np.Intimacy is "intimate" or "close" ? "calm" : "normal")).ToLowerInvariant();
+        for (int i = 0; i < cuts.Count; i++)
         {
-            float t0 = plan[i].T, t1 = i + 1 < plan.Count ? plan[i + 1].T : L;
+            float t0 = cuts[i].T, t1 = i + 1 < cuts.Count ? cuts[i + 1].T : L;
+            string role = cuts[i].Subject == speaker ? "speaker" : "listener";
             ShotPlan shot;
             if (i == 0 && hold)
             {
-                shot = HeldShot(st, t0, t1);
+                shot = HeldShot(st, t0, t1, bodiesAt);
                 shot.Held = true;
+            }
+            else if (cuts[i].ForcedClass == "walk")
+            {
+                shot = SolveWalkShot(bank, cuts[i].Subject, cuts[i].Subject == speaker ? listener : speaker, t0, t1, bodiesAt, arrive);
+                prevId = shot.Setup;
             }
             else
             {
-                bool walkShot = walks.Count > 0 && t0 < arrive;
-                var setup = PickSetup(bank, plan[i].Subject, prevId, opening: np.Beat != st.Beat && i == 0, walkShot);
-                shot = MoveShot(setup, t0, t1, bodiesAt, still: walkShot, np.Intimacy);
+                string wantClass = cuts[i].ForcedClass;
+                string wantSize = i == 0 ? dir?.Size : null;
+                var setup = PickSetup(bank, cuts[i].Subject, role, prevId, prevState, intraNode: i > 0, opening: np.Beat != st.Beat && i == 0, intensity, consecSingles, allowedSizes, np.Mood, wantClass, wantSize);
+                string forcedMove = i == 0 ? dir?.Move : null;
+                shot = MoveShot(setup, t0, t1, bodiesAt, camMotion, np.Intimacy, intensity, forcedMove);
                 setupUse[setup.Id] = setupUse.GetValueOrDefault(setup.Id) + 1;
                 prevId = setup.Id;
             }
             shot.Role = shot.Subject == speaker ? "speaker" : "listener";
+            prevState = Shots.State(shot.Role, shot.Type, shot.Size);
+            consecSingles = shot.Type == "single" ? consecSingles + 1 : 0;
             np.Shots.Add(shot);
         }
-        // What the next line can hold on.
+
+        // Carry end-of-node camera state so the next node can hold smoothly when desired.
         var last = np.Shots[^1];
         st.EndHeld = np.Shots.Count == 1 && last.Held;
         st.EndSetup = last.Setup; st.EndSubject = last.Subject; st.EndLength = L;
         st.EndKeys = last.Keys.Select(k => new CamKey { T = k.T, Pos = k.Pos, Rot = k.Rot, Fov = k.Fov }).ToList();
         st.EndShot = last;
-        var lk = last.Keys[^1];
-        st.EndCam = new Pose { Pos = V(lk.Pos), Pitch = lk.Rot[1], Yaw = lk.Rot[2], Fov = lk.Fov };
+        var lk = Scene.CamAt(last, L);
+        st.EndCam = lk;
         st.EndState = Shots.State(last.Role, last.Type, last.Size);
+        st.ConsecutiveSingles = consecSingles;
         FinishDof(np, bodiesAt);
+    }
+
+    /// <summary>
+    /// Frames a walk cleanly across the ENTIRE walk path [t0, t1]: finds a wide/two camera position that has clear
+    /// visibility of both actors from start to arrival, and smoothly pans with the walker so they stay in frame.
+    /// </summary>
+    ShotPlan SolveWalkShot(Bank bank, string walker, string partner, float t0, float t1, Func<float, Bodies> bodiesAt, float arrive)
+    {
+        var b0 = bodiesAt(t0);
+        var b1 = bodiesAt(MathF.Min(t1, arrive));
+        Vector3 eW0 = b0.Eye(walker), eW1 = b1.Eye(walker), eP0 = b0.Eye(partner), eP1 = b1.Eye(partner);
+        Vector3 mid0 = (eW0 + eP0) / 2, mid1 = (eW1 + eP1) / 2;
+        Vector3 eP = eP1;
+        bool bothMove = MathX.FlatDist(eP0, eP1) > 20f;
+
+        // Candidate camera positions: wide bank setups first; when both actors walk, prefer wide room-side masters
+        // before tight two-shots so neither walker drifts to the frame edge during the follow-walk.
+        var candidates = new List<(Vector3 Pos, float Fov, string Id, string Type)>();
+        foreach (var s in bank.Setups.Where(s => s.Class == "wide" || (!bothMove && s.Class == "two")).OrderBy(s => s.Class == "wide" ? 0 : 1))
+            candidates.Add((s.Pose.Pos, MathF.Max(s.Pose.Fov, 44f), s.Id, "two"));
+
+        Vector3 x = MathX.Flat(eW1 - eP);
+        if (x.LengthSquared() > 1)
+        {
+            x = Vector3.Normalize(x);
+            Vector3 v = new Vector3(-x.Y, x.X, 0) * bank.Side;
+            float baseZ = MathF.Max(eW1.Z, eP.Z) - 6f;
+            Vector3 midWalk = (mid0 + mid1) / 2;
+            foreach (int sd in new[] { 1, -1 })
+                foreach (float dist in bothMove ? new[] { 270f, 330f, 390f, 230f } : new[] { 220f, 270f, 330f, 390f, 180f })
+                    foreach (float shift in new[] { 0f, -65f, 65f, -125f, 125f })
+                        foreach (float fov in bothMove ? new[] { 48f, 52f, 56f } : new[] { 46f, 52f, 56f })
+                            candidates.Add((new Vector3(midWalk.X + v.X * sd * dist + x.X * shift, midWalk.Y + v.Y * sd * dist + x.Y * shift, baseZ), fov, "walk_master@" + walker, "two"));
+            // 3/4 front-corridor two-shot ahead of the destination (using settled facing so cameras sit in the open room).
+            var bSet = bodiesAt(t1);
+            Vector3 wFwd = MathX.Dir(bSet.Yaw.TryGetValue(walker, out float wy0) ? wy0 : MathX.YawOf(eP - eW1));
+            Vector3 wLat = new(-wFwd.Y, wFwd.X, 0);
+            foreach (int sd in new[] { 1, -1 })
+                foreach (float dist in new[] { 225f, 275f, 185f, 325f })
+                    foreach (float latOff in new[] { 95f, 145f, 55f, 190f })
+                        foreach (float fov in new[] { 48f, 52f, 56f })
+                            candidates.Add((new Vector3(eW1.X + wFwd.X * dist + wLat.X * sd * latOff, eW1.Y + wFwd.Y * dist + wLat.Y * sd * latOff, baseZ), fov, "walk_master@" + walker, "two"));
+            if (bothMove)
+                foreach (var s in bank.Setups.Where(s => s.Class == "two"))
+                    candidates.Add((s.Pose.Pos, MathF.Max(s.Pose.Fov, 48f), s.Id, "two"));
+            // Fallback: medium-wide tracking single in front of the walker's actual facing direction.
+            foreach (int sd in new[] { 1, -1 })
+                foreach (float dist in new[] { 195f, 235f, 165f, 275f })
+                    foreach (float latOff in new[] { 70f, 115f, 35f, 155f })
+                        foreach (float fov in new[] { 42f, 48f, 54f })
+                            candidates.Add((new Vector3(eW1.X + wFwd.X * dist + wLat.X * sd * latOff, eW1.Y + wFwd.Y * dist + wLat.Y * sd * latOff, eW1.Z - 4f), fov, "walk_track@" + walker, "single"));
+            foreach (int sd in new[] { 1, -1 })
+                foreach (float dist in new[] { 230f, 270f, 195f })
+                    foreach (float shift in new[] { -80f, -40f, -130f, 0f })
+                        foreach (float fov in new[] { 48f, 54f })
+                            candidates.Add((new Vector3(eW1.X + v.X * sd * dist + x.X * shift, eW1.Y + v.Y * sd * dist + x.Y * shift, eW1.Z - 5f), fov, "walk_track@" + walker, "single"));
+        }
+
+        var bMid = bodiesAt((t0 + MathF.Min(t1, arrive)) / 2);
+        var bEnd = bodiesAt(t1);
+        float walkFaceMid = bMid.Yaw.TryGetValue(walker, out float wym) ? wym : MathX.YawOf(eW1 - eW0);
+        float walkFaceEnd = bEnd.Yaw.TryGetValue(walker, out float wye) ? wye : walkFaceMid;
+        float partnerFaceMid = bMid.Yaw.TryGetValue(partner, out float pym) ? pym : MathX.YawOf(eW1 - eP);
+        float partnerFaceEnd = bEnd.Yaw.TryGetValue(partner, out float pye) ? pye : partnerFaceMid;
+
+        // Pan finishes when the walkers arrive (not at t1 if the walker spends the last 2s turning in place),
+        // so the camera never lags behind the walker during the walk!
+        float panEnd = MathF.Min(t1, MathF.Max(t0 + 0.6f, arrive));
+
+        // Pass 0: strict cinematic framing (generous margins, minimal overlap). Pass 1: relaxed valid fallback that
+        // still passes solver.Valid at every 0.25s sample so we never drop back to an empty-room destination camera.
+        for (int pass = 0; pass < 2; pass++)
+        {
+            float maxAngTwo = pass == 0 ? 125f : 165f;
+            float maxAngSingle = pass == 0 ? 85f : 135f;
+            float maxPanTwo = pass == 0 ? (bothMove ? 48f : 32f) : 65f;
+            float maxPanSingle = pass == 0 ? 42f : 60f;
+            float maxWx = pass == 0 ? 0.74f : 0.84f;
+            float maxPx = pass == 0 ? (bothMove ? 0.76f : 0.80f) : 0.84f;
+
+            foreach (var (camPos, fov, id, shotType) in candidates)
+            {
+                float camFromW = MathX.YawOf(camPos - eW1), camFromP = MathX.YawOf(camPos - eP1);
+                float wAng = MathF.Min(MathF.Abs(MathX.Wrap(walkFaceMid - camFromW)), MathF.Abs(MathX.Wrap(walkFaceEnd - camFromW)));
+                float pAng = MathF.Min(MathF.Abs(MathX.Wrap(partnerFaceMid - camFromP)), MathF.Abs(MathX.Wrap(partnerFaceEnd - camFromP)));
+                if (shotType == "two")
+                {
+                    if (MathF.Min(wAng, pAng) > maxAngTwo) continue;
+                }
+                else if (wAng > maxAngSingle) continue;
+                Vector3 tStart = shotType == "two" ? (bothMove ? mid0 : Vector3.Lerp(eW0, mid0, 0.55f)) : Vector3.Lerp(eW0, eW1, 0.20f);
+                Vector3 tEnd = shotType == "two" ? (bothMove ? mid1 : Vector3.Lerp(eW1, mid1, 0.55f)) : eW1;
+                Pose pStart = CameraSolver.Aim(camPos, tStart, 0, 0.14f, fov);
+                Pose pEnd = CameraSolver.Aim(camPos, tEnd, 0, 0.14f, fov);
+                float panDeg = MathF.Abs(MathX.Wrap(pEnd.Yaw - pStart.Yaw));
+                if (panDeg > (shotType == "two" ? maxPanTwo : maxPanSingle)) continue;
+                bool valid = true;
+                int totalSamples = 0, overlapSamples = 0;
+                for (float t = t0; t <= t1 - 0.05f; t += 0.25f)
+                {
+                    float u = Math.Clamp((t - t0) / MathF.Max(0.05f, panEnd - t0), 0, 1);
+                    var pose = Extrapolate(pStart, pEnd, u);
+                    var bt = bodiesAt(t);
+                    if (!solver.Valid(pose, walker, partner, shotType, bt, out _, allowTurning: true)) { valid = false; break; }
+                    if (MathX.Project(pose.Pos, pose.Pitch, pose.Yaw, pose.Fov, bt.Eye(walker)) is not { } wp || MathF.Abs(wp.X) > maxWx)
+                    { valid = false; break; }
+                    if (shotType == "two")
+                    {
+                        if (MathX.Project(pose.Pos, pose.Pitch, pose.Yaw, pose.Fov, bt.Eye(partner)) is not { } pp || MathF.Abs(pp.X) > maxPx)
+                        { valid = false; break; }
+                        totalSamples++;
+                        if (bothMove && MathF.Abs(wp.X - pp.X) < 0.14f) overlapSamples++;
+                    }
+                }
+                if (pass == 0 && valid && bothMove && shotType == "two" && totalSamples > 0 && overlapSamples > totalSamples / 5) valid = false;
+                if (!valid) continue;
+
+                float dist = Vector3.Distance(camPos, eW1);
+                bool pans = panDeg > 1.5f;
+                var shot = new ShotPlan
+                {
+                    Start = MathF.Round(t0, 3), End = MathF.Round(t1, 3), Subject = walker, Type = shotType, Setup = id,
+                    Move = pans ? "pan" : "static", Size = SizeOf(fov, dist), Screen = [0, 0.14f], Fov = fov, FovEnd = fov,
+                };
+                if (pans)
+                {
+                    shot.Keys.Add(Key(t0, pStart));
+                    shot.Keys.Add(Key(panEnd, pEnd));
+                    if (t1 > panEnd + 0.15f) shot.Keys.Add(Key(t1, pEnd));
+                }
+                else shot.Keys.Add(Key(t0, pEnd));
+                return shot;
+            }
+        }
+
+        // Fallback: best available bank wide/two/single setup (never OTS for a walk).
+        var fb = bank.Setups.FirstOrDefault(s => s.Class == "wide")
+                 ?? bank.Setups.FirstOrDefault(s => s.Class == "two")
+                 ?? bank.Setups.FirstOrDefault(s => s.Type == "single" && s.Subject == walker)
+                 ?? bank.Setups[0];
+        return MoveShot(fb, t0, t1, bodiesAt, "static", "social", 0.35f, "static");
     }
 
     float SnapToGap(NodeInfo n, float t, float L)
@@ -239,22 +493,43 @@ sealed partial class Planner
         return MathF.Round(Math.Clamp(best, 0, L), 3);
     }
 
-    BankSetup PickSetup(Bank bank, string subject, string prevId, bool opening, bool walkShot)
+    BankSetup PickSetup(Bank bank, string subject, string role, string prevId, string prevState, bool intraNode, bool opening, float intensity, int consecSingles, HashSet<string> allowedSizes, string mood, string wantClass, string wantSize)
     {
         var mine = bank.Setups.Where(s => s.Subject == subject).ToList();
         if (mine.Count == 0) mine = bank.Setups.ToList();
-        if (walkShot)
-            return mine.FirstOrDefault(s => s.Class == "wide") ?? mine.FirstOrDefault(s => s.Class == "two") ?? mine[0];
-        var w = ClassWeights(bank.D, opening);
+
+        // Filter by explicit per-node class/size intent first, then beat allow/avoid sizes.
+        if (wantClass != null && mine.Where(s => s.Class.Equals(wantClass, StringComparison.OrdinalIgnoreCase)).ToList() is { Count: > 0 } byCls)
+            mine = byCls;
+        if (wantSize != null && mine.Where(s => s.Size.Equals(wantSize, StringComparison.OrdinalIgnoreCase)).ToList() is { Count: > 0 } bySz)
+            mine = bySz;
+        else if (allowedSizes.Count > 0 && mine.Where(s => allowedSizes.Contains(s.Size)).ToList() is { Count: > 0 } byAllow)
+            mine = byAllow;
+
+        var w = ClassWeights(bank.D, opening, mood);
         string prevClass = prevId?.Split('@')[0];
         string prevSubject = prevId?.Split('@').ElementAtOrDefault(1);
+        bool needSharedFrame = wantClass == null && consecSingles >= director.MaxConsecutiveSingles;
         var weights = mine.Select(s =>
         {
             float x = w.GetValueOrDefault(s.Class, 0.02f);
-            if (s.Id == prevId) return 0f;                                     // never cut to the same frame
-            if (prevClass != null && prevSubject != subject && s.Class == prevClass) x *= 2.2f; // the mirrored reverse
-            x *= 1 + 0.35f * MathF.Min(4, setupUse.GetValueOrDefault(s.Id));   // the scene leans on its main setups
-            if (opening && s.Class is "two" or "ots") x *= 1.5f;
+            if (s.Id == prevId && mine.Count > 1) return 0f;
+            // Avoid cutting between identical wide masters, but allow reverse two-shots (two@A <-> two@B) which sit ~50 deg apart.
+            if (prevClass == "wide" && s.Class == "wide" && mine.Count > 1) return 0.01f;
+            if (prevClass == "two" && s.Class == "two" && prevSubject == subject && mine.Count > 1) return 0.01f;
+            // Avoid axial jump-cuts between similar singles on the same subject without a genuine type change.
+            if (prevSubject == subject && prevClass is "inside" or "clean" or "side" && s.Class is "inside" or "clean" or "side" && mine.Count > 1) return 0.01f;
+            // BioWare corpus Markov transition probability + DirectorProfile intensity arc.
+            string nextState = Shots.State(role, s.Type, s.Size);
+            x *= DirectorStyle.MarkovMultiplier(style, director, prevState, nextState, intraNode);
+            x *= DirectorStyle.ArcMultiplier(director, intensity, opening, s.Class, s.Size);
+            // Break long runs of isolated singles by bringing both characters back into a shared two-shot/OTS.
+            if (needSharedFrame) x *= s.Type is "two" or "ots" ? 3.2f : 0.25f;
+            // Strong shot/reverse-shot symmetry (mirrored OTS or mirrored singles across the line).
+            if (prevClass != null && prevSubject != subject && s.Class == prevClass) x *= 2.3f;
+            // Lean on the scene's main setups like BioWare's 50% setup reuse.
+            x *= 1 + 0.32f * MathF.Min(4, setupUse.GetValueOrDefault(s.Id));
+            if (opening && s.Class is "two" or "ots") x *= 1.55f;
             return x;
         }).ToList();
         if (weights.Sum() <= 0) return mine[0];
@@ -262,70 +537,153 @@ sealed partial class Planner
     }
 
     /// <summary>
-    /// A shot on a bank setup with a BioWare move: static 28%, pan 21%, push-in, lateral arc with a pan, crane or
-    /// drift. Two CurveAutoClamped keys a little before and after the shot, so the visible part never eases in or out.
+    /// BioWare-calm camera motion: ~65-70% static for dialogue, with slow, restrained push-ins (2.5-5 cm/s), subtle
+    /// drifts and gentle arcs on emotional moments. No manic cranes on close-ups and no unmotivated static pans.
+    /// Every extrapolated key is validated against geometry and bodies.
     /// </summary>
-    ShotPlan MoveShot(BankSetup s, float t0, float t1, Func<float, Bodies> bodiesAt, bool still, string intimacy)
+    ShotPlan MoveShot(BankSetup s, float t0, float t1, Func<float, Bodies> bodiesAt, string camMotion, string intimacy, float intensity, string forcedMove = null)
     {
         float dur = t1 - t0;
-        string move = still || dur < 1.4f ? "static" : Pick(("static", 0.28f), ("pan", 0.21f), ("push", 0.12f), ("pushArc", 0.12f), ("arc", 0.09f), ("crane", 0.08f), ("drift", 0.10f));
+        string size = s.Size;
+        bool tight = size is "ECU" or "CU";
+
+        string move;
+        if (forcedMove != null) move = forcedMove.ToLowerInvariant();
+        else if (camMotion == "static" || dur < 1.8f) move = "static";
+        else
+        {
+            float baseRate = camMotion switch
+            {
+                "calm" => tight ? 0.32f : 0.36f,
+                "gentle" => tight ? 0.38f : 0.44f,
+                "dynamic" => tight ? 0.45f : 0.58f,
+                _ => tight ? 0.28f : 0.35f, // normal: matches BioWare Normandy ~28-35%
+            };
+            float moveRate = Math.Clamp(baseRate * director.MotionMult * (0.85f + 0.35f * intensity), 0.12f, 0.72f);
+            if (!rng.Chance(moveRate)) move = "static";
+            else if (s.Type == "ots")
+                // On OTS shots, prefer gentle lateral drift/arc rather than pushing into the foreground shoulder.
+                move = Pick(("drift", 0.55f), ("arc", 0.45f));
+            else if (tight)
+                move = Pick(("push", intensity >= 0.7f ? 0.58f : 0.48f), ("drift", 0.30f), ("arc", 0.18f));
+            else if (camMotion is "calm" or "gentle")
+                move = Pick(("push", 0.45f), ("drift", 0.30f), ("arc", 0.25f));
+            else
+                move = Pick(("push", 0.38f), ("drift", 0.26f), ("arc", 0.24f), ("crane", 0.12f));
+        }
+
         var shot = new ShotPlan
         {
             Start = MathF.Round(t0, 3), End = MathF.Round(t1, 3), Subject = s.Subject, Type = s.Type, Setup = s.Id, Move = move,
-            Size = SizeOf(s.Pose.Fov, s.Dist), Screen = [MathF.Round(s.Sx, 3), MathF.Round(s.Sy, 3)],
+            Size = size, Screen = [MathF.Round(s.Sx, 3), MathF.Round(s.Sy, 3)],
         };
-        Vector3 eye = bodiesAt(t1).Eye(s.Subject);
+
+        var bodies = bodiesAt((t0 + t1) / 2);
+        Vector3 eye = bodies.Eye(s.Subject);
+        Vector3 aimTarget = s.Class is "wide" or "two"
+            ? Vector3.Lerp(eye, bodies.Eye(s.Partner), s.Class == "wide" ? 0.5f : 0.44f)
+            : eye;
+        float aimSx = s.Class is "wide" or "two" ? 0f : s.Sx;
+        float aimSy = s.Class is "wide" or "two" ? (s.Class == "wide" ? 0.18f : 0.22f) : s.Sy;
+
         Pose a = s.Pose.Clone(), b = s.Pose.Clone();
+        float fovStart = s.Pose.Fov, fovEnd = s.Pose.Fov;
         if (move != "static")
         {
-            Vector3 toS = Vector3.Normalize(eye - s.Pose.Pos);
+            Vector3 toS = Vector3.Normalize(aimTarget - s.Pose.Pos);
             Vector3 side = Vector3.Normalize(new Vector3(-toS.Y, toS.X, 0));
-            float dir = rng.Chance(0.5f) ? 1 : -1;
-            float tScale = Math.Clamp(dur / 3.2f, 0.5f, 1.4f);
-            Vector3 delta = move switch
+            float prefDir = rng.Chance(0.5f) ? 1 : -1;
+            // Smooth BioWare speeds: 3.0-5.4 cm/s on CU/ECU, 4.5-8.2 cm/s on MCU/MS/two-shots.
+            float speed = tight ? rng.Range(3.0f, 5.4f) : rng.Range(4.5f, 8.2f);
+            float baseTravel = Math.Clamp(speed * dur, 8f, tight ? 18f : 32f);
+
+            // Resilient move search: try preferred move first, then safe fallback moves, both lateral directions,
+            // centered & asymmetric anchorings (so tight cabin walls or partner clearance don't force static!).
+            string[] tryMoves = move switch
             {
-                "push" => toS * s.Dist * (0.08f + 0.05f * rng.Float()) * tScale,
-                "pushArc" => toS * s.Dist * 0.1f * tScale + side * dir * 22 * tScale,
-                "arc" => side * dir * 23 * tScale,
-                "crane" => new Vector3(0, 0, dir * (9 + 10 * rng.Float())) * tScale,
-                "drift" => side * dir * 7 * tScale + new Vector3(0, 0, 3 * rng.Gauss()),
-                _ => Vector3.Zero,
+                "push" => ["push", "pusharc", "drift", "arc"],
+                "pusharc" => ["pusharc", "arc", "drift", "push"],
+                "arc" => ["arc", "drift", "push"],
+                "drift" => ["drift", "arc", "push"],
+                "crane" => ["crane", "drift", "arc"],
+                _ => [move, "drift", "arc"],
             };
-            a.Pos = s.Pose.Pos - delta / 2; b.Pos = s.Pose.Pos + delta / 2;
-            if (move == "pan")
+
+            bool ok = false;
+            string solvedMove = move;
+            foreach (var mv in tryMoves)
             {
-                float pan = dir * (2 + rng.Float()) * tScale;
-                a = CameraSolver.Aim(s.Pose.Pos, eye, s.Sx, s.Sy, s.Pose.Fov); b = a.Clone();
-                a.Yaw -= pan / 2; b.Yaw += pan / 2;
+                foreach (float scale in new[] { 1.0f, 0.70f, 0.45f })
+                {
+                    float travel = baseTravel * scale;
+                    foreach (float dir in mv == "push" ? new[] { 1f, -1f } : new[] { prefDir, -prefDir })
+                    {
+                        Vector3 delta = mv switch
+                        {
+                            "push" => toS * MathF.Min(travel, s.Dist * 0.14f) * dir,
+                            "pusharc" => toS * MathF.Min(travel * 0.65f, s.Dist * 0.10f) + side * dir * (travel * 0.72f),
+                            "arc" => side * dir * travel,
+                            "crane" => new Vector3(0, 0, dir * MathF.Min(travel * 0.65f, 14f)),
+                            "drift" => side * dir * (travel * 0.65f) + new Vector3(0, 0, dir * 1.8f),
+                            _ => Vector3.Zero,
+                        };
+                        if (delta.LengthSquared() < 9f) continue;
+                        // Try symmetric (-0.5..+0.5), forward-from-pose (0..+1), and into-pose (-1..0).
+                        foreach (var (f0, f1) in new[] { (-0.5f, 0.5f), (0f, 1f), (-1f, 0f) })
+                        {
+                            var candA = CameraSolver.Aim(s.Pose.Pos + delta * f0, aimTarget, aimSx, aimSy, s.Pose.Fov);
+                            var candB = CameraSolver.Aim(s.Pose.Pos + delta * f1, aimTarget, aimSx, aimSy, s.Pose.Fov);
+                            bool allOk = true;
+                            for (int k = 0; k <= 4; k++)
+                                if (!solver.Valid(Extrapolate(candA, candB, k / 4f), s.Subject, s.Partner, s.Type, bodies, out _)) { allOk = false; break; }
+                            if (allOk)
+                            {
+                                a = candA; b = candB; solvedMove = mv; ok = true; break;
+                            }
+                        }
+                        if (ok) break;
+                    }
+                    if (ok) break;
+                }
+                if (ok) break;
+            }
+
+            // Final ultra-safe fallback in cramped cabin corners: gentle optical lens push (FOV -2.5 deg) at fixed camera pos.
+            if (!ok && dur >= 2.0f && s.Pose.Fov >= 28f)
+            {
+                float fEnd = MathF.Max(26f, s.Pose.Fov - Math.Clamp(dur * 0.75f, 1.8f, 3.0f));
+                var candA = s.Pose.Clone();
+                var candB = CameraSolver.Aim(s.Pose.Pos, aimTarget, aimSx, aimSy, fEnd);
+                bool allOk = true;
+                for (int k = 0; k <= 4; k++)
+                    if (!solver.Valid(Extrapolate(candA, candB, k / 4f), s.Subject, s.Partner, s.Type, bodies, out _)) { allOk = false; break; }
+                if (allOk)
+                {
+                    a = candA; b = candB; fovEnd = fEnd; solvedMove = "zoom_push"; ok = true;
+                }
+            }
+
+            if (!ok)
+            {
+                shot.Move = "static";
             }
             else
             {
-                // Re-aim only at the two keys: an arc pans the same way, a push keeps the face where it was.
-                a = CameraSolver.Aim(a.Pos, eye, s.Sx, s.Sy, s.Pose.Fov);
-                b = CameraSolver.Aim(b.Pos, eye, s.Sx, s.Sy, s.Pose.Fov);
+                shot.Move = solvedMove;
+                shot.Keys.Add(Key(t0, a));
+                shot.Keys.Add(Key(t1, b));
             }
-            var bodies = bodiesAt(t1);
-            if (!solver.Valid(a, s.Subject, s.Partner, s.Type, bodies, out _) || !solver.Valid(b, s.Subject, s.Partner, s.Type, bodies, out _))
-            { a = s.Pose.Clone(); b = s.Pose.Clone(); shot.Move = "static"; }
         }
         if (shot.Move == "static")
-        {
             shot.Keys.Add(Key(t0, s.Pose));
-        }
-        else
-        {
-            // The track runs past both cuts (BioWare: 57% start before the shot, 76% end after it).
-            float ext = 0.2f * dur;
-            shot.Keys.Add(Key(t0 - ext, Extrapolate(a, b, -ext / dur)));
-            shot.Keys.Add(Key(t1 + ext, Extrapolate(a, b, 1 + ext / dur)));
-        }
-        shot.Fov = shot.FovEnd = s.Pose.Fov;
+
+        shot.Fov = MathF.Round(fovStart, 2);
+        shot.FovEnd = MathF.Round(fovEnd, 2);
         return shot;
 
         string Pick(params (string K, float W)[] opts) => opts[rng.Weighted(opts.Select(o => o.W).ToList())].K;
     }
 
-    /// <summary>Pose a fraction f along a -> b, extended linearly outside [0, 1].</summary>
     static Pose Extrapolate(Pose a, Pose b, float f) => new()
     {
         Pos = a.Pos + (b.Pos - a.Pos) * f,
@@ -339,18 +697,52 @@ sealed partial class Planner
         T = MathF.Round(t, 3), Pos = MathX.A(p.Pos), Rot = [0, MathF.Round(p.Pitch, 2), MathF.Round(p.Yaw, 2)], Fov = MathF.Round(p.Fov, 2),
     };
 
-    /// <summary>The previous line's last shot running on: the same curve, its times shifted into this node.</summary>
-    ShotPlan HeldShot(FlowState st, float t0, float t1)
+    /// <summary>
+    /// Continues the previous line's last shot smoothly across the node boundary: if it was moving, extends its gentle
+    /// motion across [t0, t1] (when still valid) so the camera never abruptly freezes mid-line.
+    /// </summary>
+    ShotPlan HeldShot(FlowState st, float t0, float t1, Func<float, Bodies> bodiesAt)
     {
         var p = st.EndShot;
         var shot = new ShotPlan
         {
-            Start = t0, End = t1, Subject = p.Subject, Type = p.Type, Size = p.Size, Setup = p.Setup, Move = p.Move, Screen = p.Screen,
-            Fov = p.Fov, FovEnd = p.FovEnd,
+            Start = MathF.Round(t0, 3), End = MathF.Round(t1, 3), Subject = p.Subject, Type = p.Type, Size = p.Size,
+            Setup = p.Setup, Move = p.Move, Screen = p.Screen, Fov = p.Fov, FovEnd = p.FovEnd,
         };
-        shot.Keys = st.EndKeys.Select(k => new CamKey { T = MathF.Round(k.T - st.EndLength, 3), Pos = k.Pos, Rot = k.Rot, Fov = k.Fov }).ToList();
-        if (shot.Keys.Count > 1 && shot.Keys[^1].T < t0 + 0.05f) shot.Keys = [shot.Keys[^1]]; // the move has finished: hold its end
-        if (shot.Keys.Count == 1) shot.Keys[0].T = t0;
+        var endPose = Scene.CamAt(p, st.EndLength);
+        if (st.EndKeys.Count > 1 && t1 - t0 > 0.5f)
+        {
+            var prev = Scene.CamAt(p, MathF.Max(p.Start, st.EndLength - 0.5f));
+            float dt = MathF.Max(0.1f, st.EndLength - MathF.Max(p.Start, st.EndLength - 0.5f));
+            Vector3 vel = (endPose.Pos - prev.Pos) / dt;
+            float speed = vel.Length();
+            if (speed is > 0.5f and < 8f)
+            {
+                float dur = t1 - t0;
+                // Gentle continuation at 70% speed so the camera stays alive without drifting far.
+                var nextEnd = new Pose
+                {
+                    Pos = endPose.Pos + vel * (dur * 0.7f),
+                    Pitch = endPose.Pitch + (endPose.Pitch - prev.Pitch) / dt * (dur * 0.7f),
+                    Yaw = endPose.Yaw + MathX.Wrap(endPose.Yaw - prev.Yaw) / dt * (dur * 0.7f),
+                    Fov = endPose.Fov,
+                };
+                var bodies = bodiesAt((t0 + t1) / 2);
+                string partner = cast.FirstOrDefault(c => c != p.Subject);
+                bool ok = true;
+                for (int k = 0; k <= 4; k++)
+                    if (!solver.Valid(Extrapolate(endPose, nextEnd, k / 4f), p.Subject, partner, p.Type, bodies, out _)) { ok = false; break; }
+                if (ok)
+                {
+                    // Start at exact endPose on t0 with CIM_Linear so there is zero jump across the node boundary.
+                    shot.Keys.Add(Key(t0, endPose));
+                    shot.Keys.Add(Key(t1, nextEnd));
+                    return shot;
+                }
+            }
+        }
+        shot.Move = "static";
+        shot.Keys = [Key(t0, endPose)];
         return shot;
     }
 
@@ -360,12 +752,26 @@ sealed partial class Planner
         {
             if (!style.Dof.TryGetValue(s.Size, out var d) && !style.Dof.TryGetValue("any", out d)) continue;
             if (d.Enabled < 0.5f) continue;
-            var k = s.Keys[0];
-            float focus = Vector3.Distance(V(k.Pos), bodiesAt(s.Start).Eye(s.Subject));
+            float tMid = (s.Start + s.End) / 2;
+            var camMid = Scene.CamAt(s, tMid);
+            var bodies = bodiesAt(tMid);
+            Vector3 target = bodies.Eye(s.Subject);
+            if (s.Type == "two" && cast.FirstOrDefault(c => c != s.Subject) is { } other && bodies.At.ContainsKey(other))
+                target = (target + bodies.Eye(other)) / 2;
+            float focus = Vector3.Distance(camMid.Pos, target);
+            // BioWare's Normandy DOF uses InnerRatio ~1.0 (min ~110 cm on singles, wider on two-shots) so faces and
+            // shoulders remain crisp while the cabin background softens naturally.
+            float ratio = MathF.Max(Nz(d.InnerRatio, 1.0f), s.Type == "two" ? 1.25f : 0.95f);
+            float inner = MathF.Max(s.Type == "two" ? 150f : 110f, focus * ratio);
             np.Dof.Add(new DofKey
             {
-                T = s.Start, Focus = MathF.Round(focus, 1), Inner = MathF.Round(focus * Nz(d.InnerRatio, 0.25f), 1), Blur = Nz(d.BlurKernel, 2),
-                Falloff = Nz(d.Falloff, 1), MaxNear = Nz(d.MaxNear, 1), MaxFar = Nz(d.MaxFar, 1),
+                T = s.Start,
+                Focus = MathF.Round(focus, 1),
+                Inner = MathF.Round(inner, 1),
+                Blur = Nz(d.BlurKernel, 2.9f),
+                Falloff = Nz(d.Falloff, 2f),
+                MaxNear = Nz(d.MaxNear, 1f),
+                MaxFar = Nz(d.MaxFar, 0.9f),
             });
         }
     }

@@ -214,7 +214,7 @@ sealed class CameraSolver(Geometry geo, StyleModel style, Rng rng)
     }
 
     /// <summary>Hard rules: in free space, sees the subject's face, not inside or blocked by anyone, composition holds.</summary>
-    public bool Valid(Pose p, string subject, string partner, string type, Bodies bodies, out string why)
+    public bool Valid(Pose p, string subject, string partner, string type, Bodies bodies, out string why, bool allowTurning = false)
     {
         why = null;
         // A static camera that a walker passes under or beside would pitch and spin; BioWare never frames like that.
@@ -229,42 +229,57 @@ sealed class CameraSolver(Geometry geo, StyleModel style, Rng rng)
         var sScr = MathX.Project(p.Pos, p.Pitch, p.Yaw, p.Fov, eS);
         if (sScr is not { } s || MathF.Abs(s.X) > 0.85f || s.Y < -0.6f || s.Y > 0.9f) { why = "subject out of frame"; return false; }
         float dS = Vector3.Distance(p.Pos, eS);
+        // Keep BioWare-accurate headroom so hair/scalp are never clipped on CU/MCU/MS/two-shots.
+        float frameH = MathX.FrameHeight(p.Fov, dS);
+        float maxCrownY = frameH >= 48f ? 0.93f : frameH >= 38f ? 0.98f : 1.15f;
+        if (MathX.Project(p.Pos, p.Pitch, p.Yaw, p.Fov, eS + new Vector3(0, 0, 16.5f)) is { } sTop && sTop.Y > maxCrownY)
+        { why = "subject's head cropped at top"; return false; }
         // The face must point at the camera: BioWare singles and over-the-shoulders sit within ~80 degrees of the face.
+        // During a walk + 180-degree turn, a walking actor transiently passes through side/rear angles while the camera tracks them.
         if (bodies.Yaw.TryGetValue(subject, out float faceYaw))
         {
             float az = MathF.Abs(MathX.Wrap(faceYaw - MathX.YawOf(p.Pos - eS)));
-            if (az > (type == "two" ? 110 : 80)) { why = "subject's face turned away from the camera"; return false; }
+            float maxAz = allowTurning ? 165f : (type == "two" ? 110f : 80f);
+            if (az > maxAz) { why = "subject's face turned away from the camera"; return false; }
         }
         float th = MathF.Tan(p.Fov * MathX.Rad / 2);
         foreach (var (tag, (origin, eye)) in bodies.At)
         {
             float horiz = MathX.FlatDist(p.Pos, origin);
-            if (horiz < 45 && p.Pos.Z > origin.Z - 90 && p.Pos.Z < eye.Z + 30) { why = "camera inside a body"; return false; }
-            if (Vector3.Distance(p.Pos, eye) < 50) { why = "camera inside a head"; return false; }
+            float eyeDist = Vector3.Distance(p.Pos, eye);
+            bool inBodyZ = p.Pos.Z > origin.Z - 90 && p.Pos.Z < eye.Z + 35;
+            // Generous clearance accounts for near-clip plane, hair/armor volume, and idle/gesture sway.
+            if (horiz < 68 && inBodyZ) { why = "camera too close to actor body"; return false; }
+            if (eyeDist < 75) { why = "camera too close to actor head"; return false; }
             if (tag == subject) continue;
+            // Non-subject actor clearance: generous protection against clipping through a partner's hair, shoulder, or face.
+            float minNonSubjHoriz = type == "ots" ? 76f : 84f;
+            float minNonSubjEye = type == "ots" ? 82f : 88f;
+            if (horiz < minNonSubjHoriz && inBodyZ) { why = "camera clips foreground partner"; return false; }
+            if (eyeDist < minNonSubjEye) { why = "camera clips foreground partner's head"; return false; }
             // Another person between the camera and the subject's face or chest (head sphere, then the body column).
             foreach (var target in new[] { eS, eS - new Vector3(0, 0, 30) })
             {
                 float dHead = MathX.SegmentPointDistance(p.Pos, target, eye, out float tHead);
-                if (tHead < 0.97f && dHead < 16) { why = "another head covers the subject"; return false; }
+                if (tHead < 0.97f && dHead < 22) { why = "another head covers the subject"; return false; }
                 for (float h = -70; h <= eye.Z - origin.Z - 18; h += 12)
                 {
                     float d = MathX.SegmentPointDistance(p.Pos, target, origin + new Vector3(0, 0, h), out float tb);
-                    if (tb < 0.97f && d < 23) { why = "another body covers the subject"; return false; }
+                    if (tb < 0.97f && d < 28) { why = "another body covers the subject"; return false; }
                 }
             }
             // How much of the frame the other person fills when in front of the subject.
             Vector3 chest = eye - new Vector3(0, 0, 35);
             float dO = Vector3.Distance(p.Pos, chest);
             if (dO >= dS || MathX.Project(p.Pos, p.Pitch, p.Yaw, p.Fov, chest) is not { } o) continue;
-            float radius = 24 / (Vector3.Dot(chest - p.Pos, MathX.Forward(p.Pitch, p.Yaw)) * th); // body half-width on screen
+            float radius = 28 / (Vector3.Dot(chest - p.Pos, MathX.Forward(p.Pitch, p.Yaw)) * th); // body half-width on screen
             if (type == "ots" && tag == partner)
             {
                 float covered = MathF.Max(0, MathF.Min(1, o.X + radius) - MathF.Max(-1, o.X - radius)) / 2;
-                if (covered > 0.5f) { why = "foreground shoulder fills the frame"; return false; } // BioWare OTS: the shoulder takes up to half the frame
-                if (MathF.Abs(o.X - s.X) < radius + 0.12f) { why = "foreground shoulder over the subject's face"; return false; }
+                if (covered > 0.42f) { why = "foreground shoulder fills the frame"; return false; }
+                if (MathF.Abs(o.X - s.X) < radius + 0.16f) { why = "foreground shoulder over the subject's face"; return false; }
             }
-            else if (type != "two" && MathF.Abs(o.X) - radius < 0.55f && o.Y > -1.4f)
+            else if (type != "two" && MathF.Abs(o.X) - radius < 0.85f && o.Y > -1.4f)
             { why = "someone in the foreground of a single"; return false; }
         }
         if (partner != null && bodies.At.ContainsKey(partner))
@@ -275,8 +290,8 @@ sealed class CameraSolver(Geometry geo, StyleModel style, Rng rng)
             {
                 case "two":
                     if (pScr is not { } q || MathF.Abs(q.X) > 0.88f || q.Y < -0.7f || q.Y > 0.95f) { why = "two-shot loses the partner"; return false; }
-                    // Both people whole: the partner's head must not leave the top of the frame.
-                    if (MathX.Project(p.Pos, p.Pitch, p.Yaw, p.Fov, eP + new Vector3(0, 0, 14)) is not { } top || top.Y > 1.0f) { why = "two-shot crops the partner's head"; return false; }
+                    // Both people whole: the partner's head must keep clean headroom.
+                    if (MathX.Project(p.Pos, p.Pitch, p.Yaw, p.Fov, eP + new Vector3(0, 0, 16.5f)) is not { } top || top.Y > 0.94f) { why = "two-shot crops the partner's head"; return false; }
                     break;
                 case "ots":
                     if (pScr is not { } o || MathF.Abs(o.X) > 1.35f || Vector3.Distance(p.Pos, eP) > dS) { why = "no foreground shoulder"; return false; }

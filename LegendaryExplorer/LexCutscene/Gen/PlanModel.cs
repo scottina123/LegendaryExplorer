@@ -15,8 +15,23 @@ sealed class Spec
     public List<BeatSpec> Beats = new();
     public List<string> Keep = new();               // node ids to leave exactly as they are
     public List<MomentSpec> Moments = new();        // paired performances (a kiss) with BioWare's staging
+    public Dictionary<string, NodeDirection> Directions = new(StringComparer.OrdinalIgnoreCase); // optional per-node intent overrides
+    public string Director;                         // optional Cine-AI director profile: bioware_romance | bioware_dramatic | bioware_casual | bioware_default
+    public bool Lighting = true;                    // propagate cinematic BioEvtSysTrackLighting from template nodes
     public ulong Seed = 1;
     public int Variants = 1;
+}
+
+/// <summary>Optional per-node directing intent: still pure intent, never raw keys.</summary>
+sealed class NodeDirection
+{
+    public string Mood;                             // override beat mood for this line
+    public string Focus;                            // speaker | listener | two | ots
+    public string Size;                             // ECU | CU | MCU | MS | MWS | FS | WS
+    public string Move;                             // static | push | arc | drift | crane
+    public bool? Hold;                              // true = prefer holding previous shot, false = fresh cut
+    public Dictionary<string, string> Gesture;      // actor tag -> semantic cue (nod, headshake, shrug, vulnerable, warm, playful, emphatic, still, look_down, weight_shift)
+    public Dictionary<string, string> LookAt;       // actor tag -> target tag or "none"
 }
 
 sealed class CastMember
@@ -47,6 +62,10 @@ sealed class MomentSpec
     public string B = "Player";    // the actor in the B role
     public float At = 1.0f;        // seconds into the node when the enter clip starts
     public bool FadeOut;           // fade to black over the end of the node and hold black after it
+    public string ASet, AAnim, AIdle;  // optional custom AssetDB/game clip overrides for actor A
+    public string BSet, BAnim, BIdle;  // optional custom AssetDB/game clip overrides for actor B
+    public float Spacing;              // optional paired spacing override in cm (default 100)
+    public float? StartOffset;         // optional enter clip start offset override in seconds (default 0)
 }
 
 sealed class BeatSpec
@@ -54,19 +73,22 @@ sealed class BeatSpec
     public List<string> Nodes = new();             // ids; "E44..E60" expands along the dialogue flow from E44 until E60
     public string Mood;                            // neutral warm tender playful sad tense angry fear
     public string Intimacy;                        // social | personal | close | intimate
+    public string Pacing;                          // slow | measured | normal | brisk
+    public string CameraMotion;                    // static | calm | gentle | normal | dynamic
+    public Dictionary<string, string> Poses;       // actor tag -> stance (neutral | relaxed | attentive | step_forward | arms_crossed | hands_behind)
     public Dictionary<string, string> Blocking;    // actor tag -> mark name; omitted = keep previous / auto
     public List<WalkSpec> Walks = new();
     public List<string> Allow = new(), Avoid = new(); // shot sizes
     public string Notes;
 }
 
-/// <summary>Who walks to which mark, in which node (default: the beat's first node). Walks start with the node's first frame.</summary>
-sealed class WalkSpec { public string Who, To, Node; }
+/// <summary>Who walks to which mark, in which node (default: the beat's first node). At (seconds, default 0) delays the walk start inside the node (e.g. a partner following ~1s after the lead walker).</summary>
+sealed class WalkSpec { public string Who, To, Node; public float At; }
 
 /// <summary>The generated cutscene: every value the compiler writes, plus the reasoning the checker reports.</summary>
 sealed class Plan
 {
-    public string Conversation, Pcc, Main, OwnerTag;
+    public string Conversation, Pcc, Main, OwnerTag, Director;
     public ulong Seed;
     public string StyleBuilt;
     public Dictionary<string, MarkPlan> Marks = new();
@@ -86,7 +108,7 @@ sealed class NodePlan
     public string Id, Speaker, Listener, Text, Mood, Intimacy;
     public int Beat;
     public float Length, SpeechStart, SpeechEnd;
-    public bool Keep, CreateMatinee;
+    public bool Keep, CreateMatinee, AfterWheel, IsWheelHub;
     public Dictionary<string, List<ActorKey>> ActorKeys = new();
     public float[] Fade;            // [start, end]: fade to black over this span, then the screen stays black
     public string Moment;           // kind of paired performance in this node
@@ -118,6 +140,7 @@ sealed class CamKey { public float T; public float[] Pos; public float[] Rot; pu
 sealed class GesturePlan
 {
     public string StartPoseSet, StartPoseAnim;
+    public float StartPoseOffset;
     public List<GestureKey> Keys = new();
 }
 
@@ -128,7 +151,7 @@ sealed class GestureKey
     public string TransSet, TransAnim; // played first, then Set/Anim held as the pose (BioWare's enter -> idle keys)
     public bool Pose;
     public float Rate = 1, StartOffset, BlendIn = 0.2f, BlendOut = 0.25f, Weight = 1;
-    public bool OneShot, PlayUntilNext;
+    public bool OneShot, PlayUntilNext, TerminateAll;
     public string Why;
 }
 

@@ -13,8 +13,28 @@ static class Env
     public static string GameRoot { get; private set; } = Environment.GetEnvironmentVariable("LEXCUT_GAME") ?? DefaultGameRoot;
 
     /// <summary>Data folder: corpus/, style.json, caches.</summary>
-    public static string DataDir { get; private set; } = Environment.GetEnvironmentVariable("LEXCUT_DATA")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LexCutscene");
+    public static string DataDir { get; private set; } = ResolveDefaultDataDir();
+
+    static string ResolveDefaultDataDir()
+    {
+        if (Environment.GetEnvironmentVariable("LEXCUT_DATA") is { Length: > 0 } env) return env;
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string standard = Path.Combine(local, "LexCutscene");
+        if (File.Exists(Path.Combine(standard, "style.json")) || Directory.Exists(Path.Combine(standard, "corpus")))
+            return standard;
+        // MSIX-packaged hosts (such as Claude Desktop) virtualize %LOCALAPPDATA% under Packages\*\LocalCache\Local.
+        string pkgs = Path.Combine(local, "Packages");
+        if (Directory.Exists(pkgs))
+        {
+            foreach (var dir in Directory.EnumerateDirectories(pkgs, "Claude_*"))
+            {
+                string virt = Path.Combine(dir, "LocalCache", "Local", "LexCutscene");
+                if (File.Exists(Path.Combine(virt, "style.json")) || Directory.Exists(Path.Combine(virt, "corpus")))
+                    return virt;
+            }
+        }
+        return standard;
+    }
 
     public static string CorpusDir => Path.Combine(DataDir, "corpus");
     public static string StylePath => Path.Combine(DataDir, "style.json");

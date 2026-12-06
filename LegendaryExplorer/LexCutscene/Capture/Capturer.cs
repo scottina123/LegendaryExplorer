@@ -31,10 +31,18 @@ static class Capturer
         var doc = DialogueReader.Read(scene.Loc, scene.Conversation, scene.Main);
         var res = new Result { OutDir = outDir };
         var times = new ConcurrentBag<(int I, double T)>();
+        HashSet<string> zeroLen = new(StringComparer.OrdinalIgnoreCase);
         try
         {
             var dlc = TestDlc.Build(scene);
             res.Path = dlc.Path; res.Notes.AddRange(dlc.Notes);
+            zeroLen = dlc.ZeroLength;
+            if (seconds <= 0)
+            {
+                double pathLen = dlc.Path.Where(id => !zeroLen.Contains(id)).Sum(id => doc.Node(id)?.Length ?? 0);
+                bool fast = !string.IsNullOrWhiteSpace(scene.StartNode) || scene.MaxNodes > 0;
+                seconds = fast ? Math.Clamp(Math.Ceiling(pathLen + 4), 8, 300) : Math.Clamp(Math.Ceiling(pathLen + 6), 15, 300);
+            }
             log($"test DLC written: {string.Join(", ", dlc.Files.Select(Path.GetFileName))}");
             using var game = new GameRunner(log);
             game.Launch(TestDlc.Map);
@@ -87,9 +95,10 @@ static class Capturer
         double at = 0;
         foreach (var id in res.Path ?? [])
         {
+            if (zeroLen.Contains(id)) continue;
             float len = byId.TryGetValue(id, out var node) ? node.Length : 0;
             res.Nodes.Add(new { node = id, start = Math.Round(at, 2), length = len, text = node?.Text });
-            if (len > 0.05f)
+            if (len > 0.05f && ordered.Count > 0)
             {
                 var pick = Enumerable.Range(0, 6).Select(k => at + len * (k + 0.5) / 6).Select(t => ordered.MinBy(x => Math.Abs(x.T - t))).ToList();
                 string sheet = Path.Combine(outDir, $"node_{res.Sheets.Count:000}_{id}.png");

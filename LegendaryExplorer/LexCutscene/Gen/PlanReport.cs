@@ -25,8 +25,8 @@ static class PlanReport
             foreach (var (actor, g) in n.Gestures)
             {
                 var parts = new List<string>();
-                if (g.StartPoseSet != null) parts.Add($"idle {g.StartPoseAnim}");
-                parts.AddRange(g.Keys.Select(k => $"{k.T:0.0} {(k.TransAnim != null ? k.TransAnim + " -> " : "")}{k.Anim}{(k.Why == "walk" ? " (walk)" : k.TransAnim != null ? $" ({k.Why})" : "")}"));
+                if (g.StartPoseSet != null) parts.Add($"idle {g.StartPoseAnim}@{g.StartPoseOffset:0.0}");
+                parts.AddRange(g.Keys.Select(k => $"{k.T:0.0} {(k.TransAnim != null ? k.TransAnim + " -> " : "")}{k.Anim}{(k.Why != null ? $" [{k.Why}]" : "")}"));
                 if (parts.Count > 0) sb.AppendLine($"      {actor}: {string.Join(", ", parts)}");
             }
             if (n.Fade != null) sb.AppendLine($"      fade to black {n.Fade[0]:0.0}-{n.Fade[1]:0.0}s, then black screen on");

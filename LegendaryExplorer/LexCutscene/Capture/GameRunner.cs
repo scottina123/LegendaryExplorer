@@ -17,7 +17,11 @@ sealed class GameRunner : IDisposable
     public int Width = 1280, Height = 720;
     readonly Action<string> log;
 
-    public GameRunner(Action<string> log) => this.log = log;
+    public GameRunner(Action<string> log)
+    {
+        this.log = log;
+        Frame.EnsureDpiAware();
+    }
 
     public static string Exe => Path.Combine(Env.GameRoot, "Binaries", "Win64", "MassEffect3.exe");
 
@@ -147,8 +151,18 @@ sealed class Frame
         return c;
     }
 
+    static bool dpiSet;
+    public static void EnsureDpiAware()
+    {
+        if (dpiSet) return;
+        dpiSet = true;
+        try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        catch { try { SetProcessDPIAware(); } catch { } }
+    }
+
     public static Frame FromWindow(IntPtr hwnd)
     {
+        EnsureDpiAware();
         if (hwnd == IntPtr.Zero || !GetClientRect(hwnd, out var rc)) return null;
         int w = rc.Right - rc.Left, h = rc.Bottom - rc.Top;
         if (w <= 0 || h <= 0) return null;
@@ -177,6 +191,8 @@ sealed class Frame
         public int biSize, biWidth, biHeight; public short biPlanes, biBitCount; public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant;
         public int bmiColors;
     }
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hWnd);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hWnd, IntPtr hdc);

@@ -36,6 +36,8 @@ static class Preview
             return new { frames = written };
         }
         const int W = 384, H = 216, Cols = 4, Rows = 4;
+        string framesDir = Path.Combine(outDir, "frames");
+        Directory.CreateDirectory(framesDir);
         var frames = plan.Nodes.Where(n => !n.Keep).SelectMany(n => n.Shots.Select((s, i) => (n, s, i))).ToList();
         for (int page = 0; page * Cols * Rows < frames.Count; page++)
         {
@@ -45,6 +47,7 @@ static class Preview
             {
                 var (n, s, i) = chunk[k];
                 var c = Render(scene, n, s, (s.Start + s.End) / 2, W, H, colours, null);
+                c.Save(Path.Combine(framesDir, $"{n.Id}_s{i + 1}.png"));
                 int x = (k % Cols) * W, y = (k / Cols) * (H + 14);
                 sheet.Paste(c, x, y + 14);
                 string text = n.Text is { Length: > 30 } tx ? tx[..29] + "~" : n.Text ?? "";
@@ -53,7 +56,9 @@ static class Preview
             string path = Path.Combine(outDir, $"sheet_{page + 1:00}.png");
             sheet.Save(path); written.Add(path);
         }
-        return new { sheets = written, frames = frames.Count, legend = "blue = Player, orange = owner, green = others; the small block on a head is the nose (facing). Each frame is the middle of its shot." };
+        string sbPath = Path.Combine(outDir, "storyboard.html");
+        Storyboard.Generate(plan, sbPath, previewDir: outDir);
+        return new { sheets = written, frames = frames.Count, framesDir, storyboard = sbPath, legend = "blue = Player, orange = owner, green = others; articulated limbs reflect live AnimSequence pose; yellow visor arrow shows facing & head pitch. Each frame is the middle of its shot." };
     }
 
     static string Short(string s) => s is { Length: > 10 } ? s[..10] : s;
@@ -71,16 +76,99 @@ static class Preview
         var bodies = scene.BodiesAt(np, t);
         foreach (var (actor, (origin, eye)) in bodies.At)
         {
-            float yaw = np.ActorKeys.TryGetValue(actor, out var keys) ? keys.LastOrDefault(k => k.T <= t + 1e-3f)?.Yaw ?? keys[0].Yaw : 0;
+            float fallbackYaw = np.ActorKeys.TryGetValue(actor, out var keys) && keys.Count > 0 ? keys.LastOrDefault(k => k.T <= t + 1e-3f)?.Yaw ?? keys[0].Yaw : 0;
+            float yaw = bodies.Yaw.TryGetValue(actor, out var liveYaw) ? liveYaw : fallbackYaw;
             var col = colours.GetValueOrDefault(actor, ((byte)200, (byte)200, (byte)200));
-            r.Cylinder(new Vector3(origin.X, origin.Y, origin.Z - 88), eye.Z - 16 - (origin.Z - 88), 21, col);
-            r.Sphere(eye + new Vector3(0, 0, 2), 11, col);
-            var nose = eye + MathX.Dir(yaw) * 11 - new Vector3(0, 0, 2);
-            r.Sphere(nose, 4, ((byte)240, (byte)240, (byte)240));
+            var (ps, weight, walking) = ActivePose(np, actor, t);
+            DrawFigure(r, origin, eye, yaw, col, ps, weight, walking);
         }
         var canvas = r.ToCanvas();
         if (label != null) canvas.Text(4, 4, label, (240, 240, 240));
         return canvas;
+    }
+
+    static (PoseSample Pose, float Weight, bool Walking) ActivePose(NodePlan np, string actor, float t)
+    {
+        if (!np.Gestures.TryGetValue(actor, out var gp)) return (null, 0, false);
+        GestureKey active = null;
+        foreach (var k in gp.Keys)
+        {
+            if (k.T > t + 0.01f) continue;
+            float len = Clips.Length(k.Set, k.Anim);
+            if (float.IsNaN(len) || len <= 0) len = 2.5f;
+            float end = k.T + (len - k.StartOffset) / MathF.Max(0.1f, k.Rate);
+            if (t <= end + 0.05f || k.PlayUntilNext) active = k;
+        }
+        if (active != null)
+        {
+            float ct = MathF.Max(0, (t - active.T) * MathF.Max(0.1f, active.Rate) + active.StartOffset);
+            return (AnimCatalog.SamplePose(active.Set, active.Anim, ct), Math.Clamp(active.Weight, 0.2f, 1f), active.Why == "walk");
+        }
+        if (gp.StartPoseSet != null && gp.StartPoseAnim != null)
+            return (AnimCatalog.SamplePose(gp.StartPoseSet, gp.StartPoseAnim, gp.StartPoseOffset + t), 0.35f, false);
+        return (null, 0, false);
+    }
+
+    static void DrawFigure(Raster r, Vector3 origin, Vector3 eye, float yaw, (byte R, byte G, byte B) col, PoseSample ps, float weight, bool walking)
+    {
+        float footZ = origin.Z - 88f;
+        float h = Math.Clamp(eye.Z - footZ, 125f, 195f);
+        float torsoYaw = yaw + (ps?.TorsoYaw ?? 0) * weight * 0.45f;
+        var fwd = MathX.Dir(torsoYaw);
+        var rgt = new Vector3(-fwd.Y, fwd.X, 0);
+        var up = Vector3.UnitZ;
+
+        var dark = ((byte)(col.R * 0.65f), (byte)(col.G * 0.65f), (byte)(col.B * 0.65f));
+        var skin = ((byte)Math.Min(255, col.R + 40), (byte)Math.Min(255, col.G + 35), (byte)Math.Min(255, col.B + 30));
+
+        var pelvis = new Vector3(origin.X, origin.Y, footZ + h * 0.53f);
+        var chest = new Vector3(origin.X, origin.Y, footZ + h * 0.80f);
+        var neck = new Vector3(origin.X, origin.Y, eye.Z - 11f);
+
+        // Torso & pelvis
+        r.Segment(pelvis, chest, 14f, col);
+        r.Segment(chest, neck, 8f, dark);
+
+        // Legs (animated stride when walking)
+        float stride = walking && ps != null ? MathF.Sin(ps.WalkPhase) * 20f : 0f;
+        for (int side = -1; side <= 1; side += 2)
+        {
+            var hip = pelvis + rgt * (side * 10f);
+            float swing = side * stride;
+            var knee = new Vector3(hip.X, hip.Y, footZ + h * 0.27f) + fwd * (swing * 0.55f);
+            var foot = new Vector3(hip.X, hip.Y, footZ + 4f) + fwd * swing;
+            r.Segment(hip, knee, 7.5f, dark);
+            r.Segment(knee, foot, 6f, dark);
+        }
+
+        // Articulated arms driven by AnimCatalog.SamplePose
+        float ArmAngle(float deg) => Math.Clamp(deg * weight, 0f, 95f) * MathX.Rad;
+        for (int side = -1; side <= 1; side += 2)
+        {
+            var sh = chest + rgt * (side * 19f) + up * 4f;
+            float raise = side < 0 ? ArmAngle(ps?.LeftArmRaise ?? 6f) : ArmAngle(ps?.RightArmRaise ?? 6f);
+            float outDeg = (side < 0 ? -(ps?.LeftArmOut ?? 0f) : (ps?.RightArmOut ?? 0f)) * weight * 0.5f;
+            float elbowBend = Math.Clamp((side < 0 ? ps?.LeftElbowBend ?? 12f : ps?.RightElbowBend ?? 12f) * weight, 8f, 115f) * MathX.Rad;
+            if (walking && ps != null) raise = MathF.Max(raise, MathF.Abs(MathF.Sin(ps.WalkPhase)) * 0.35f);
+
+            var upperDir = Vector3.Normalize(-up * MathF.Cos(raise) + fwd * MathF.Sin(raise) + rgt * (side * (0.18f + MathF.Max(0, outDeg / 90f))));
+            var elbow = sh + upperDir * 28f;
+            var foreDir = Vector3.Normalize(upperDir * MathF.Cos(elbowBend) + fwd * MathF.Sin(elbowBend) + up * (MathF.Sin(elbowBend) * 0.45f) - rgt * (side * 0.15f));
+            var hand = elbow + foreDir * 26f;
+
+            r.Segment(sh, elbow, 5.5f, col);
+            r.Segment(elbow, hand, 4.5f, skin);
+            r.Sphere(hand, 4.5f, skin);
+        }
+
+        // Head + high-visibility yellow facing visor/arrow reflecting live yaw & head pitch/yaw
+        float headYaw = yaw + (ps?.HeadYaw ?? 0) * weight * 0.65f;
+        float headPitch = Math.Clamp((ps?.HeadPitch ?? 0) * weight * 0.65f, -35f, 35f);
+        var headFwd = MathX.Forward(headPitch, headYaw);
+        var headPos = eye + new Vector3(0, 0, 2);
+        r.Sphere(headPos, 10.5f, col);
+        r.Segment(headPos + headFwd * 6f, headPos + headFwd * 22f, 2.8f, ((byte)245, (byte)225, (byte)75));
+        r.Sphere(headPos + headFwd * 11f, 3.6f, ((byte)250, (byte)245, (byte)220));
     }
 
     /// <summary>Z-buffered triangle rasteriser with near-plane clipping (camera conventions as in MathX.Project).</summary>
@@ -149,6 +237,26 @@ static class Preview
                     if (fog) s *= Math.Clamp(1.15f - (1 / iz) / 1800f, 0.35f, 1f);
                     canvas.Set(x, y, ((byte)Math.Min(255, col.R * s), (byte)Math.Min(255, col.G * s), (byte)Math.Min(255, col.B * s)));
                 }
+        }
+
+        public void Segment(Vector3 a, Vector3 b, float radius, (byte, byte, byte) col)
+        {
+            var axis = b - a;
+            float len = axis.Length();
+            if (len < 1e-3f) return;
+            var dir = axis / len;
+            var refUp = MathF.Abs(dir.Z) < 0.92f ? Vector3.UnitZ : Vector3.UnitX;
+            var u = Vector3.Normalize(Vector3.Cross(dir, refUp)) * radius;
+            var v = Vector3.Cross(dir, u);
+            const int N = 6;
+            for (int i = 0; i < N; i++)
+            {
+                float a0 = 2f * MathF.PI * i / N, a1 = 2f * MathF.PI * (i + 1) / N;
+                var o0 = u * MathF.Cos(a0) + v * MathF.Sin(a0);
+                var o1 = u * MathF.Cos(a1) + v * MathF.Sin(a1);
+                Tri(a + o0, a + o1, b + o1, col, false);
+                Tri(a + o0, b + o1, b + o0, col, false);
+            }
         }
 
         public void Cylinder(Vector3 baseCentre, float height, float radius, (byte, byte, byte) col)

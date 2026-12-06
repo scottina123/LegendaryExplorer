@@ -42,13 +42,14 @@ static class Checker
             {
                 string partner = Scene.Partner(np, s.Subject);
                 var fails = new Dictionary<string, int>();
+                bool hasWalk = np.Gestures.Values.Any(g => g.Keys.Any(k => k.Why is "walk" or "turn"));
                 for (float t = s.Start; t <= s.End - 0.05f; t += 0.25f)
                 {
                     var pose = Scene.CamAt(s, t);
                     var bodies = scene.BodiesAt(np, t);
                     if (!bodies.At.ContainsKey(s.Subject)) { fails["subject not placed"] = 1; break; }
                     if (partner != null && !bodies.At.ContainsKey(partner)) partner = null;
-                    if (!solver.Valid(pose, s.Subject, partner, s.Type, bodies, out string why)) fails[why] = fails.GetValueOrDefault(why) + 1;
+                    if (!solver.Valid(pose, s.Subject, partner, s.Type, bodies, out string why, allowTurning: hasWalk)) fails[why] = fails.GetValueOrDefault(why) + 1;
                 }
                 foreach (var (why, n) in fails) res.Hard.Add($"{np.Id} {s.Start:0.0}-{s.End:0.0}s {s.Size} {s.Type} on {s.Subject}: {why} ({n} samples)");
                 float dur = s.End - s.Start;
@@ -62,6 +63,9 @@ static class Checker
                 }
             }
             if (np.Shots.Count > 1) Add("cutsPerSecond", (np.Shots.Count - 1) / np.Length);
+            if (!string.IsNullOrWhiteSpace(np.Text) && np.Length >= 3.0f && np.Speaker != null
+                && !np.Shots.Any(s => s.Subject.Equals(np.Speaker, StringComparison.OrdinalIgnoreCase) || s.Type == "two"))
+                res.Warnings.Add($"{np.Id}: speaker {np.Speaker} is never shown during a {np.Length:0.0}s line");
             if (!string.IsNullOrWhiteSpace(np.Text) && np.Gestures.TryGetValue(np.Speaker ?? "", out var sg))
             {
                 var on = sg.Keys.Where(k => k.Why != "walk").Select(k => k.T).OrderBy(x => x).ToList();
@@ -82,18 +86,44 @@ static class Checker
                     if (d is < 90 or > 112) res.Hard.Add($"{np.Id}: {mo.Kind} pair {d:0} cm apart (BioWare: 98-109)");
                     if (face > 12 || aim > 12) res.Hard.Add($"{np.Id}: {mo.Kind} pair not face to face ({face:0} deg off opposite, A {aim:0} deg off B)");
                 }
+                foreach (var tag in new[] { tagA, tagB })
+                    if (np.Gestures.TryGetValue(tag, out var mg) && mg.Keys.FirstOrDefault(k => k.Why == mo.Kind) is { } mk && mk.BlendIn > 0.06f)
+                        res.Warnings.Add($"{np.Id}: {mo.Kind} on {tag} has BlendIn={mk.BlendIn:0.00}s (use 0s with TerminateAll to prevent slide-pull)");
                 if (mo.FadeOut && np.Fade == null) res.Hard.Add($"{np.Id}: fade to black missing");
             }
             if (np.Novelty is { Distance: < 0.35f } nv) res.CloseToBioWare.Add($"{np.Id}: shot pattern {nv.Distance:0.00} from {nv.Nearest}");
-            // Walks: the visible body must stay on clear floor.
+            // Walks: the visible body must stay on clear floor and face along its travel direction.
             foreach (var (actor, g) in np.Gestures)
-                if (g.Keys.Any(k => k.Why == "walk") && scene.Geo != null)
-                    for (float t = 0; t <= np.Length; t += 0.2f)
+            {
+                if (g.Keys.FirstOrDefault(k => k.Why == "walk") is { } wk)
+                {
+                    if (scene.Geo != null)
+                        for (float t = 0; t <= np.Length; t += 0.2f)
+                        {
+                            var o = scene.BodiesAt(np, t).At[actor].Origin;
+                            if (scene.Geo.Floor(o + new Vector3(0, 0, 40), 300) is not { } f || MathF.Abs(f - (o.Z - 88)) > 15)
+                            { res.Hard.Add($"{np.Id}: {actor}'s walk leaves the floor at {t:0.0}s ({o.X:0},{o.Y:0})"); break; }
+                        }
+                    bool isExitTurn = wk.Anim.Contains("ExitTurn", StringComparison.OrdinalIgnoreCase);
+                    float t0 = wk.T + (isExitTurn ? 0.85f : 0.08f), t1 = MathF.Min(np.Length, t0 + 0.60f);
+                    if (t1 > t0 + 0.1f)
                     {
-                        var o = scene.BodiesAt(np, t).At[actor].Origin;
-                        if (scene.Geo.Floor(o + new Vector3(0, 0, 40), 300) is not { } f || MathF.Abs(f - (o.Z - 88)) > 15)
-                        { res.Hard.Add($"{np.Id}: {actor}'s walk leaves the floor at {t:0.0}s ({o.X:0},{o.Y:0})"); break; }
+                        var b0 = scene.BodiesAt(np, t0); var b1 = scene.BodiesAt(np, t1);
+                        if (b0.At.TryGetValue(actor, out var p0) && b1.At.TryGetValue(actor, out var p1) && MathX.FlatDist(p0.Origin, p1.Origin) > 15f)
+                        {
+                            float travelYaw = MathX.YawOf(p1.Origin - p0.Origin);
+                            float faceOff = MathF.Abs(MathX.Wrap(b0.Yaw.GetValueOrDefault(actor) - travelYaw));
+                            if (faceOff > 85f) res.Hard.Add($"{np.Id}: {actor} walks {faceOff:0} deg off facing direction");
+                            else if (faceOff > 62f) res.Warnings.Add($"{np.Id}: {actor} starts walk {faceOff:0} deg off travel direction");
+                        }
                     }
+                }
+                // Kinematic check: warn if speaker nods on a question line.
+                if (actor.Equals(np.Speaker, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(np.Text) && np.Text.Contains('?'))
+                    foreach (var k in g.Keys.Where(k => k.Why is not ("walk" or "turn")))
+                        if (AnimCatalog.Get(k.Set, k.Anim, style) is { } meta && meta.Tags.Contains("head_nod"))
+                            res.Warnings.Add($"{np.Id}: speaker {actor} plays head-nod clip {k.Set}.{k.Anim} on a question line");
+            }
         }
         foreach (var (k, list) in values)
         {
@@ -134,9 +164,19 @@ static class Checker
         var conv = new ConversationExtended(convExport);
         conv.LoadConversation(null, false);
         var starts = DialogueReader.ConvStarts(conv);
-        var listed = pcc.Exports.Where(e => e.ClassName == "BioDynamicAnimSet")
-            .SelectMany(d => d.GetProperty<ArrayProperty<ObjectProperty>>("Sequences") ?? new("x")).Select(o => o.ResolveToEntry(pcc)?.ObjectName.Instanced)
-            .Where(n => n != null).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in pcc.Exports.Where(e => e.ClassName == "BioDynamicAnimSet"))
+        {
+            string set = d.GetProperty<NameProperty>("m_nmOrigSetName")?.Value.Instanced ?? "";
+            foreach (var o in d.GetProperty<ArrayProperty<ObjectProperty>>("Sequences") ?? new("x"))
+                if (o.ResolveToEntry(pcc) is IEntry entry)
+                {
+                    listed.Add(entry.ObjectName.Instanced);
+                    if (entry is ExportEntry e && e.GetProperty<NameProperty>("SequenceName")?.Value.Instanced is { } sn)
+                        listed.Add($"{set}.{sn}");
+                }
+        }
+        bool HasClip(string set, string anim) => listed.Contains(Clips.ObjectName(set, anim)) || listed.Contains($"{set}.{anim}");
         foreach (var np in plan.Nodes.Where(n => !n.Keep))
         {
             var node = np.Id[0] == 'E' ? conv.EntryList[int.Parse(np.Id[1..])] : conv.ReplyList[int.Parse(np.Id[1..])];
@@ -150,7 +190,16 @@ static class Checker
                     else if (o.ResolveToEntry(pcc) is ExportEntry tr && tr.Parent != g) res.Package.Add($"{np.Id}: track {tr.ObjectName.Instanced} is not parented to its group {GroupName(g)}");
             var dir = groups.FirstOrDefault(g => g.ClassName == "InterpGroupDirector");
             var cuts = dir == null ? [] : Tracks(dir).Where(t => t.ClassName == "InterpTrackDirector").SelectMany(t => t.GetProperty<ArrayProperty<StructProperty>>("CutTrack") ?? new("x")).ToList();
-            if (cuts.Count != np.Shots.Count) res.Package.Add($"{np.Id}: {cuts.Count} cuts written for {np.Shots.Count} shots");
+            // Collapse same-camera wheel-reply reinforcement keys (t <= 0.2s) before comparing shot count.
+            int logicalCuts = 0;
+            for (int ci = 0; ci < cuts.Count; ci++)
+            {
+                bool reinforce = ci > 0 && (cuts[ci].GetProp<FloatProperty>("Time")?.Value ?? 99) <= 0.2f
+                    && string.Equals(cuts[ci].GetProp<NameProperty>("TargetCamGroup")?.Value.Instanced,
+                                     cuts[ci - 1].GetProp<NameProperty>("TargetCamGroup")?.Value.Instanced, StringComparison.OrdinalIgnoreCase);
+                if (!reinforce) logicalCuts++;
+            }
+            if (logicalCuts != np.Shots.Count) res.Package.Add($"{np.Id}: {logicalCuts} cuts written for {np.Shots.Count} shots");
             foreach (var c in cuts)
                 if (c.GetProp<NameProperty>("TargetCamGroup")?.Value.Instanced is { } cam && !names.Contains(cam)) res.Package.Add($"{np.Id}: director cuts to {cam}, which is not a group");
             foreach (var t in groups.SelectMany(Tracks).Where(t => t.ClassName == "BioEvtSysTrackSetFacing"))
@@ -168,9 +217,9 @@ static class Checker
                 foreach (var g in t.GetProperty<ArrayProperty<StructProperty>>("m_aGestures") ?? new("x"))
                     foreach (var (sk, ak) in new[] { ("nmGestureSet", "nmGestureAnim"), ("nmPoseSet", "nmPoseAnim"), ("nmTransitionSet", "nmTransitionAnim") })
                         if (g.GetProp<NameProperty>(sk)?.Value.Instanced is { } set && set != "None" && g.GetProp<NameProperty>(ak)?.Value.Instanced is { } anim
-                            && !listed.Contains(Clips.ObjectName(set, anim))) res.Package.Add($"{np.Id}: clip {set}.{anim} is not in any BioDynamicAnimSet");
+                            && !HasClip(set, anim)) res.Package.Add($"{np.Id}: clip {set}.{anim} is not in any BioDynamicAnimSet");
                 if (t.GetProperty<NameProperty>("nmStartingPoseSet")?.Value.Instanced is { } ps && ps != "None"
-                    && !listed.Contains(Clips.ObjectName(ps, t.GetProperty<NameProperty>("nmStartingPoseAnim")?.Value.Instanced ?? ""))) res.Package.Add($"{np.Id}: idle {ps} is not in any BioDynamicAnimSet");
+                    && !HasClip(ps, t.GetProperty<NameProperty>("nmStartingPoseAnim")?.Value.Instanced ?? "")) res.Package.Add($"{np.Id}: idle {ps} is not in any BioDynamicAnimSet");
             }
         }
         // Every entry that leads to the wheel needs a matinee, or actors fall off their marks while it is up.

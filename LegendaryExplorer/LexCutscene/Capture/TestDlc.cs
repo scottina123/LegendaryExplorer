@@ -20,6 +20,10 @@ sealed class CaptureScene
     public Dictionary<string, string> Choices = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Where the player spawns before the conversation places everyone.</summary>
     public Vector3 Start;
+    /// <summary>Optional fast-capture start node (e.g. "E44" or "R69"): jumps straight to this node.</summary>
+    public string StartNode;
+    /// <summary>Optional fast-capture node count limit (0 = play entire path to end).</summary>
+    public int MaxNodes;
 }
 
 /// <summary>
@@ -41,6 +45,7 @@ static class TestDlc
         public string Dir;
         public List<string> Files = new();
         public List<string> Path = new();   // node ids in play order (one visit each)
+        public HashSet<string> ZeroLength = new(StringComparer.OrdinalIgnoreCase); // trampoline entries stripped to 0s
         public List<string> Notes = new();
     }
 
@@ -132,6 +137,13 @@ static class TestDlc
         var lsClass = EntryImporter.EnsureClassIsInFile(map, "LevelStreamingKismet", rop);
         var streaming = new ArrayProperty<ObjectProperty>("StreamingLevels");
         var levels = scene.Levels.Append(scene.Main).Select(Path.GetFileNameWithoutExtension).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // Normandy conversations cut to Cam1/cam2/Cam3... which live in BioD_Nor.pcc; include it automatically so
+        // captures of Normandy levels never silently stay on the gameplay camera.
+        if (levels.Any(l => l.Contains("_Nor_", StringComparison.OrdinalIgnoreCase))
+            && !levels.Contains("BioD_Nor", StringComparer.OrdinalIgnoreCase))
+        {
+            levels.Insert(0, "BioD_Nor");
+        }
         foreach (var lv in levels)
         {
             var ls = new ExportEntry(map, world, map.GetNextIndexedName("LevelStreamingKismet"),
@@ -240,6 +252,54 @@ static class TestDlc
             return false;
         }
 
+        // Optional fast-capture jump: start directly at StartNode (E# or R#).
+        int? forcedStartEntry = null;
+        if (!string.IsNullOrWhiteSpace(scene.StartNode))
+        {
+            string sn = scene.StartNode.Trim().ToUpperInvariant();
+            if (sn.Length >= 2 && sn[0] == 'E' && int.TryParse(sn[1..], out int se) && se >= 0 && se < entries.Count)
+            {
+                forcedStartEntry = se;
+                entries[se].Properties.AddOrReplaceProp(new IntProperty(-1, "nConditionalFunc"));
+                entries[se].Properties.AddOrReplaceProp(new IntProperty(0, "nConditionalParam"));
+                entries[se].Properties.AddOrReplaceProp(new BoolProperty(false, "bFireConditional"));
+                props.AddOrReplaceProp(new ArrayProperty<IntProperty>([new IntProperty(se)], "m_StartingList"));
+                res.Notes.Add($"fast-capture: jumped directly to {sn}");
+            }
+            else if (sn.Length >= 2 && sn[0] == 'R' && int.TryParse(sn[1..], out int sr) && sr >= 0 && sr < replies.Count)
+            {
+                // Find an entry that already links to sr (or fall back to the first starting entry and retarget a cloned link).
+                // Keep its real nExportID intact: ME3 requires the starting entry to have a valid matinee export ID to enter conversation mode.
+                int pe = -1; StructProperty pickLink = null;
+                for (int e = 0; e < entries.Count && pe < 0; e++)
+                    foreach (var l in Links(e))
+                        if (l.GetProp<IntProperty>("nIndex")?.Value == sr) { pe = e; pickLink = l; break; }
+                if (pe < 0)
+                {
+                    pe = props.GetProp<ArrayProperty<IntProperty>>("m_StartingList")?.FirstOrDefault()?.Value ?? 0;
+                    pickLink = entries.SelectMany((_, ei) => Links(ei)).FirstOrDefault()?.DeepClone()
+                               ?? throw new UsageException($"fast-capture: cannot link entry to {sn}");
+                    pickLink.Properties.AddOrReplaceProp(new IntProperty(sr, "nIndex"));
+                }
+                pickLink.Properties.AddOrReplaceProp(new StringRefProperty(0, "srParaphrase"));
+                pickLink.Properties.AddOrReplaceProp(new StrProperty("", "sParaphrase"));
+                pickLink.Properties.AddOrReplaceProp(new EnumProperty("REPLY_CATEGORY_DEFAULT", "EReplyCategory", MEGame.LE3, "Category"));
+                entries[pe].Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>([pickLink], "ReplyListNew"));
+                entries[pe].Properties.AddOrReplaceProp(new IntProperty(-1, "nConditionalFunc"));
+                entries[pe].Properties.AddOrReplaceProp(new IntProperty(0, "nConditionalParam"));
+                entries[pe].Properties.AddOrReplaceProp(new BoolProperty(false, "bFireConditional"));
+                replies[sr].Properties.AddOrReplaceProp(new IntProperty(-1, "nConditionalFunc"));
+                replies[sr].Properties.AddOrReplaceProp(new IntProperty(0, "nConditionalParam"));
+                replies[sr].Properties.AddOrReplaceProp(new BoolProperty(false, "bFireConditional"));
+                forcedStartEntry = pe;
+                // Lead-in entry pe plays first so the conversation stage & actor marks initialize cleanly, then R# plays.
+                // Count R# (not pe) as node 1 toward MaxNodes.
+                props.AddOrReplaceProp(new ArrayProperty<IntProperty>([new IntProperty(pe)], "m_StartingList"));
+                res.Notes.Add($"fast-capture: lead-in E{pe} -> {sn}");
+            }
+            else throw new UsageException($"fast-capture: invalid StartNode '{scene.StartNode}' (expected E# or R#)");
+        }
+
         for (int e = 0; e < entries.Count; e++)
         {
             var links = Links(e);
@@ -254,21 +314,40 @@ static class TestDlc
             entries[e].Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>([pick], "ReplyListNew"));
             res.Notes.Add($"E{e}: plays R{Idx(pick)}");
         }
-        conv.WriteProperties(props);
 
         // The path the linearised conversation takes (first start node, first entry of each reply).
+        // When MaxNodes > 0, cut the chain cleanly right after MaxNodes played nodes so LE3 finishes quickly.
         var startList = props.GetProp<ArrayProperty<IntProperty>>("m_StartingList");
-        int? cur = startList?.FirstOrDefault()?.Value;
+        int? cur = forcedStartEntry ?? startList?.FirstOrDefault()?.Value;
         var visited = new HashSet<int>();
+        int kept = 0;
+        bool skipFirstEntryCount = !string.IsNullOrWhiteSpace(scene.StartNode) && scene.StartNode.Trim().StartsWith("R", StringComparison.OrdinalIgnoreCase);
         while (cur is int ce && visited.Add(ce))
         {
-            res.Path.Add("E" + ce);
+            string eid = "E" + ce;
+            res.Path.Add(eid);
+            if (!(skipFirstEntryCount && res.Path.Count == 1)) kept++;
+            if (scene.MaxNodes > 0 && kept >= scene.MaxNodes)
+            {
+                entries[ce].Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>("ReplyListNew"));
+                res.Notes.Add($"fast-capture: truncated after {eid} ({kept} nodes)");
+                break;
+            }
             var l = Links(ce).FirstOrDefault();
             if (l == null) break;
             int r = l.GetProp<IntProperty>("nIndex").Value;
-            res.Path.Add("R" + r);
+            string rid = "R" + r;
+            res.Path.Add(rid);
+            kept++;
+            if (scene.MaxNodes > 0 && kept >= scene.MaxNodes)
+            {
+                replies[r].Properties.AddOrReplaceProp(new ArrayProperty<IntProperty>("EntryList"));
+                res.Notes.Add($"fast-capture: truncated after {rid} ({kept} nodes)");
+                break;
+            }
             cur = Next(replies[r]).Cast<int?>().FirstOrDefault();
         }
+        conv.WriteProperties(props);
         string path = Path.Combine(Cooked, Path.GetFileName(scene.Loc));
         pcc.Save(path);
         return path;

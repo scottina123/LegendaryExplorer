@@ -25,13 +25,19 @@ static class Verbs
           check --plan <plan.json>
               Hard + style + novelty validation of a plan.
           preview --plan <plan.json> [--node E3] --out <dir>
-              Rendered view per shot (geometry + actors) and a contact sheet.
-          capture --scene <scene.json> [--out <dir>] [--seconds 120] [--fps 8] | capture --cleanup
-              Play the scene in LE3 (test DLC + LEX interop ASI) and record the game window: frames and a sheet per node.
+              Rendered view per shot (geometry + articulated 3D actors) + contact sheet + interactive storyboard.html.
+          storyboard --plan <plan.json> [--preview <dir>] [--capture <dir>] [--check] [--out storyboard.html]
+              Generate an interactive HTML storyboard with shots, measured animation kinematics, and 5% polish overrides.
+          capture --scene <scene.json> [--node E44|R69] [--count n] [--out <dir>] [--seconds auto] [--fps 8] | capture --cleanup
+              Play the scene (or a fast single-node slice) in LE3 and record frames + contact sheets.
           capture-sheet --capture <capture dir> --from <s> --to <s> [--step 0.5] [--width 320] [--out <png>]
               Contact sheet of a recorded capture between two times.
           clip --set <AnimSet> --anim <Sequence> [--step 0.25]
               Root-bone path and yaw of a clip over time (cm, degrees; x forward, y right), for planning walks.
+          anim-catalog build [--limit 350] | anim-catalog query [--tag ...] [--mood ...] [--role ...] [--max-arm-energy ...] [--no-nod]
+              Build or query measured bone-kinematics + BioWare corpus metadata for LE3 animations.
+          search-anims --query <keywords> [--skeleton HMM|HMF] [--min-length 0] [--limit 50]
+              Search all indexed LE3 AnimSequences across the entire game so any clip can be imported and used.
           mcp
               Serve these verbs as MCP tools on stdio.
         """;
@@ -119,14 +125,27 @@ static class Verbs
                 string outDir = a.Get("out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(planPath)), "preview");
                 return Json.Write(Gen.Preview.Run(plan, outDir, a.Get("node")));
             }
+            case "storyboard":
+            {
+                string planPath = a.Require("plan");
+                var plan = Json.ReadFile<Gen.Plan>(planPath);
+                string baseDir = Path.GetDirectoryName(Path.GetFullPath(planPath));
+                string previewDir = a.Get("preview") ?? (Directory.Exists(Path.Combine(baseDir, "preview")) ? Path.Combine(baseDir, "preview") : null);
+                string captureDir = a.Get("capture");
+                string outPath = a.Get("out") ?? Path.Combine(baseDir, "storyboard.html");
+                Gen.CheckResult chk = a.Flag("check") ? Gen.Checker.Run(plan) : null;
+                return Json.Write(Gen.Storyboard.Generate(plan, outPath, previewDir, captureDir, chk));
+            }
             case "capture":
             {
                 if (a.Flag("cleanup")) return Json.Write(new { removed = Capture.TestDlc.Remove() });
                 string scenePath = a.Require("scene");
                 var scene = Json.ReadFile<Capture.CaptureScene>(scenePath);
+                if (a.Get("node") is { } nodeId) scene.StartNode = nodeId;
+                if (a.Get("count") is { } cnt) scene.MaxNodes = int.Parse(cnt);
                 if (a.Flag("build-only")) return Json.Write(Capture.TestDlc.Build(scene));
                 string outDir = a.Get("out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(scenePath)), "capture");
-                var res = Capture.Capturer.Run(scene, outDir, a.Float("seconds", 120), a.Float("fps", 8), m => Console.Error.WriteLine(m));
+                var res = Capture.Capturer.Run(scene, outDir, a.Float("seconds", 0), a.Float("fps", 8), m => Console.Error.WriteLine(m));
                 File.WriteAllText(Path.Combine(outDir, "capture.json"), Json.Write(res));
                 return Json.Write(res);
             }
@@ -139,6 +158,29 @@ static class Verbs
             }
             case "clip":
                 return Json.Write(Gen.Clips.Describe(a.Require("set"), a.Require("anim"), a.Float("step", 0.25f)));
+            case "anim-catalog":
+            {
+                string sub = a.Positional.FirstOrDefault() ?? "query";
+                if (sub == "build")
+                    return Json.Write(Gen.AnimCatalog.Build(m => Console.Error.WriteLine(m), a.Int("limit", 350)));
+                if (sub == "query")
+                {
+                    float? maxArm = a.Get("max-arm-energy") is { } hi ? float.Parse(hi, System.Globalization.CultureInfo.InvariantCulture) : null;
+                    float? minArm = a.Get("min-arm-energy") is { } lo ? float.Parse(lo, System.Globalization.CultureInfo.InvariantCulture) : null;
+                    return Json.Write(Gen.AnimCatalog.Query(
+                        tag: a.Get("tag"),
+                        mood: a.Get("mood"),
+                        role: a.Get("role"),
+                        maxArmEnergy: maxArm,
+                        minArmEnergy: minArm,
+                        noNod: a.Flag("no-nod"),
+                        inPlaceOnly: !a.Flag("all-motion"),
+                        limit: a.Int("limit", 30)));
+                }
+                throw new UsageException("anim-catalog build | anim-catalog query");
+            }
+            case "search-anims":
+                return Json.Write(Gen.Clips.SearchCatalog(a.Require("query"), a.Get("skeleton"), a.Float("min-length", 0), (int)a.Float("limit", 50)));
             default:
                 throw new UsageException($"unknown verb '{verb}'");
         }
@@ -176,7 +218,9 @@ static class Verbs
             string cat = n.Category != null ? $" [{n.Category.Replace("REPLY_CATEGORY_", "")}]" : "";
             string len = n.InterpData == null ? "no matinee" : $"{n.Length:0.0}s";
             string speech = n.Phrases is { Count: > 0 } ? $" speech {string.Join(" ", n.Phrases.Select(p => $"{p.Start:0.0}-{p.End:0.0}"))}" : "";
-            sb.AppendLine($"{n.Id,-5} {n.Speaker,-14} -> {n.Listener,-14} {len,-10}{cat} \"{n.Text}\"{speech}");
+            string lead = n.Phrases is { Count: > 0 } && n.Phrases[0].Start >= 1.2f ? $" [lead-in {n.Phrases[0].Start:0.1}s]" : "";
+            string dirNote = !string.IsNullOrWhiteSpace(n.StageDirection) ? $"  ({n.StageDirection.Trim()})" : "";
+            sb.AppendLine($"{n.Id,-5} {n.Speaker,-14} -> {n.Listener,-14} {len,-10}{cat}{lead} \"{n.Text}\"{speech}{dirNote}");
             if (n.Paraphrase != null && n.IsReply) sb.AppendLine($"      wheel: \"{n.Paraphrase}\"");
             if (n.Next.Count > 0) sb.AppendLine($"      next: {string.Join(", ", n.Next)}{(n.LoopsBack ? "  (loops back)" : "")}");
             foreach (var nx in n.Next) queue.Enqueue(nx);

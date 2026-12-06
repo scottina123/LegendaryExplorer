@@ -33,7 +33,11 @@ sealed class Compiler
     Dictionary<int, ExportEntry> starts;
     readonly Dictionary<string, float> boneYaw = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<IEntry> trash = new();
-    ExportEntry tCamGroup, tMove, tFov, tDirGroup, tDirector, tDof, tGesture, tFacing, tLookAt, tFade, tBlack;
+    ExportEntry tCamGroup, tMove, tFov, tDirGroup, tDirector, tNearClip, tDof, tGesture, tFacing, tLookAt, tFade, tBlack, tLightingGroup;
+    bool tNearClipFromPcc;
+    readonly List<ExportEntry> tLightingTracks = new();
+    readonly Dictionary<int, float[]> rigLumCache = new();
+    readonly Dictionary<string, float> lastActorYaw = new(StringComparer.OrdinalIgnoreCase);
     List<string> camNames;
     void Log(string s) { res.Log.Add(s); Console.Error.WriteLine(s); }
     void Warn(string s) { res.Warnings.Add(s); Console.Error.WriteLine("warning: " + s); }
@@ -149,13 +153,32 @@ sealed class Compiler
             FindTemplates();
             var created = CreateMissingMatinees();
             var firstNodes = new HashSet<string>(FirstGenerated());
+            bool convDirty = false;
+            var entryList = conv.BioConvo.GetProp<ArrayProperty<StructProperty>>("m_EntryList");
             foreach (var np in plan.Nodes.Where(n => !n.Keep))
             {
                 var interp = created.GetValueOrDefault(np.Id) ?? Interp(np.Id);
                 if (interp == null) { Warn($"{np.Id}: no matinee to write into"); continue; }
                 WriteNode(np, interp, firstNodes.Contains(np.Id));
+                // On silent dialogue-wheel hubs, ME3 activates its procedural BioCameraBehaviorConversation while
+                // waiting for the player; bumping nCameraIntimacy from 1 (tight ECU) to 2 (personal) prevents the
+                // procedural wheel camera from clipping into a nearby partner when actors stand close together.
+                if (np.IsWheelHub && string.IsNullOrWhiteSpace(np.Text) && np.Id[0] == 'E' && entryList != null)
+                {
+                    int idx = int.Parse(np.Id[1..]);
+                    if (idx >= 0 && idx < entryList.Count)
+                    {
+                        int cur = entryList[idx].Properties.GetProp<IntProperty>("nCameraIntimacy")?.Value ?? 0;
+                        if (cur == 1)
+                        {
+                            entryList[idx].Properties.AddOrReplaceProp(new IntProperty(2, "nCameraIntimacy"));
+                            convDirty = true;
+                        }
+                    }
+                }
                 res.Nodes++;
             }
+            if (convDirty) conv.Export.WriteProperties(conv.BioConvo);
             EnsureClips();
             RemovePlayerHides();
             CleanPreload();
@@ -196,11 +219,23 @@ sealed class Compiler
         tFov = allTracks.FirstOrDefault(x => x.t.ClassName == "InterpTrackFloatProp" && x.t.GetProperty<StructProperty>("FloatTrack")?.GetProp<ArrayProperty<StructProperty>>("Points")?.Count > 0).t;
         (tDirGroup, tDirector) = allTracks.FirstOrDefault(x => x.t.ClassName == "InterpTrackDirector" && x.t.GetProperty<ArrayProperty<StructProperty>>("CutTrack")?.Count > 0);
         tDof = Has("BioEvtSysTrackDOF", "m_aDOFData");
+        tNearClip = Has("SFXInterpTrackSetPlayerNearClipPlane", "m_aNearClipKeyData");
+        tNearClipFromPcc = tNearClip != null;
         tGesture = Has("BioEvtSysTrackGesture", "m_aGestures");
         tFacing = Has("BioEvtSysTrackSetFacing", "m_aFacingKeys");
         tLookAt = Has("BioEvtSysTrackLookAt", "m_aLookAtKeys");
         tFade = allTracks.FirstOrDefault(x => x.t.ClassName == "InterpTrackFade").t;
         tBlack = allTracks.FirstOrDefault(x => x.t.ClassName == "SFXInterpTrackBlackScreen" && x.t.GetProperty<ArrayProperty<StructProperty>>("m_aBlackScreenKeyData")?.Count > 0).t;
+        // Find a cinematic lighting group from this conversation (if any) so we can keep faces consistently lit across nodes.
+        var convInterps = plan.Nodes.Select(n => Interp(n.Id)).Where(i => i != null).Distinct().ToList();
+        var lightGroup = convInterps.SelectMany(Groups).FirstOrDefault(g => Tracks(g).Any(t => t.ClassName == "BioEvtSysTrackLighting" && (t.GetProperty<ArrayProperty<StructProperty>>("m_aLightingKeys")?.Count ?? 0) > 0))
+                         ?? allGroups.FirstOrDefault(g => Tracks(g).Any(t => t.ClassName == "BioEvtSysTrackLighting" && (t.GetProperty<ArrayProperty<StructProperty>>("m_aLightingKeys")?.Count ?? 0) > 0));
+        if (lightGroup != null)
+        {
+            tLightingGroup = lightGroup;
+            foreach (var lt in Tracks(lightGroup).Where(t => t.ClassName == "BioEvtSysTrackLighting" && (t.GetProperty<ArrayProperty<StructProperty>>("m_aLightingKeys")?.Count ?? 0) > 0))
+                tLightingTracks.Add(lt);
+        }
         if (plan.Nodes.Any(n => n.Fade != null && !n.Keep) && (tFade == null || tBlack == null))
             throw new InvalidOperationException("a fade to black needs an InterpTrackFade and a keyed SFXInterpTrackBlackScreen in the package to copy");
         ExportEntry Has(string cls, string array) => allTracks.FirstOrDefault(x => x.t.ClassName == cls && x.t.GetProperty<ArrayProperty<StructProperty>>(array)?.Count > 0 && x.t.GetProperty<ArrayProperty<StructProperty>>("m_aTrackKeys")?.Count > 0).t;
@@ -221,7 +256,15 @@ sealed class Compiler
             .Select(g => g.GetProperty<NameProperty>("m_nmSFXFindActor")?.Value.Instanced)
             .Where(n => n is { Length: > 0 } && n != "None" && n != "Player" && n != "Owner")
             .GroupBy(n => n, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Select(g => g.Key).Take(6).ToList();
-        if (camNames.Count == 0) { camNames = ["Cam1", "Cam2", "Cam3"]; Warn("no camera find-actor names in the package's matinees: using Cam1-3"); }
+        if (camNames.Count == 0) { camNames = ["cam2", "Cam3", "Cam1"]; Warn("no camera find-actor names in the package's matinees: using cam2/Cam3/Cam1"); }
+        else if (camNames.Count > 1 && camNames[0].Equals("Cam1", StringComparison.OrdinalIgnoreCase))
+        {
+            // Prefer cam2/Cam3 ahead of Cam1 when multiple stage cameras exist: some DLC/mod levels (e.g. Normandy
+            // cabin extras) place a second CameraActor tagged Cam1, whereas cam2/Cam3 are unambiguous.
+            string first = camNames[0];
+            camNames.RemoveAt(0);
+            camNames.Add(first);
+        }
         Log($"camera groups: {string.Join(", ", camNames)}");
     }
 
@@ -345,7 +388,17 @@ sealed class Compiler
             var tracks = new List<ExportEntry>();
             if (np.ActorKeys.TryGetValue(actor, out var ak) && ak.Count > 0)
             {
-                var modes = ak.Select((k, i) => i > 0 && i < ak.Count - 1 ? "CIM_Linear" : "CIM_Constant").ToList();
+                // Position changes (delayed follow-walks) and mocap 180-turn keys must step atomically with CIM_Constant
+                // so the root-motion clip itself performs the travel/rotation; only plain in-place turns use CIM_Linear.
+                var turnTimes = np.Gestures.TryGetValue(actor, out var gpTurn)
+                    ? gpTurn.Keys.Where(g => g.Why == "turn").Select(g => g.T).ToList()
+                    : [];
+                var modes = ak.Select((k, i) =>
+                    i < ak.Count - 1
+                    && Vector3.Distance(V(ak[i].Pos), V(ak[i + 1].Pos)) < 1f
+                    && MathF.Abs(MathX.Wrap(ak[i].Yaw - ak[i + 1].Yaw)) > 0.5f
+                    && !turnTimes.Any(tt => MathF.Abs(tt - ak[i + 1].T) < 0.02f)
+                        ? "CIM_Linear" : "CIM_Constant").ToList();
                 tracks.Add(MakeMove(interp, ak.Select(k => (k.T, V(k.Pos), new Vector3(0, 0, k.Yaw))).ToList(), modes));
             }
             if (np.Gestures.TryGetValue(actor, out var gp))
@@ -353,7 +406,11 @@ sealed class Compiler
                 tracks.Add(MakeGesture(interp, actor, gp));
                 res.Gestures += gp.Keys.Count;
             }
-            if (tLookAt != null && np.LookAt.TryGetValue(actor, out var target)) tracks.Add(MakeLookAt(interp, FindActorName(actor), FindActorName(target)));
+            if (tLookAt != null && np.LookAt.TryGetValue(actor, out var target))
+            {
+                if (target.Equals("none", StringComparison.OrdinalIgnoreCase)) tracks.Add(MakeLookAtOff(interp, FindActorName(actor)));
+                else tracks.Add(MakeLookAt(interp, FindActorName(actor), FindActorName(target)));
+            }
             else if (resetLookAts && tLookAt != null) tracks.Add(MakeLookAtOff(interp, FindActorName(actor)));
             if (tracks.Count > 0) newGroups.Add(MakeGroup(tCamGroup, interp, FindActorName(actor), FindActorName(actor), tracks));
         }
@@ -379,16 +436,53 @@ sealed class Compiler
         }
         foreach (var (cam, keys) in perCam)
         {
-            var modes = keys.Select(k => k.Hold ? "CIM_Constant" : "CIM_CurveAutoClamped").ToList();
+            // Linear camera interpolation matches Scene.CamAt exactly and prevents S-curve snaps on held shots.
+            var modes = keys.Select(k => k.Hold ? "CIM_Constant" : "CIM_Linear").ToList();
             var move = MakeMove(interp, keys.Select(k => (k.T, k.Pos, k.Rot)).ToList(), modes);
             var fov = MakeFov(interp, keys.Select(k => (k.T, k.Fov)).ToList(), modes);
             newGroups.Add(MakeGroup(tCamGroup, interp, cam, cam, [move, fov]));
         }
+        foreach (var actor in plan.Actors.Keys)
+        {
+            if (np.ActorKeys.TryGetValue(actor, out var akYaw) && akYaw.Count > 0) lastActorYaw[actor] = akYaw[^1].Yaw;
+            else if (np.Facing.TryGetValue(actor, out var fkYaw) && fkYaw.Count > 0) lastActorYaw[actor] = fkYaw[^1].Yaw;
+        }
         newGroups.AddRange(keptGroups);
+        // Tune and propagate cinematic actor lighting so faces are evenly front-3/4 lit for the actual blocking.
+        if (plan.Spec?.Lighting != false)
+        {
+            var existingLights = keptGroups.SelectMany(Tracks).Where(t => t.ClassName == "BioEvtSysTrackLighting").ToList();
+            if (existingLights.Count > 0)
+            {
+                foreach (var lt in existingLights) TuneLightingTrack(lt, np);
+            }
+            else if (tLightingGroup != null && tLightingTracks.Count > 0)
+            {
+                var clonedLights = tLightingTracks.Select(lt => MakeLighting(interp, lt, np)).ToList();
+                var lg = EntryCloner.CloneEntry(tLightingGroup, newParentUIndex: interp.UIndex);
+                Rename(lg);
+                var lProps = lg.GetProperties();
+                lProps.AddOrReplaceProp(new ArrayProperty<ObjectProperty>(clonedLights.Select(t => new ObjectProperty(t)).ToList(), "InterpTracks"));
+                lg.WriteProperties(lProps);
+                foreach (var t in clonedLights) t.Parent = lg;
+                newGroups.Add(lg);
+            }
+        }
 
+        // On dialogue-wheel replies, ME3's BioCameraBehaviorConversation exits wheel-wait after frame 0 and can
+        // overwrite a single t=0 director cut. Adding reinforcing cut keys at 0.05s and 0.15s guarantees the directed
+        // camera immediately locks in without any visible hitch.
+        if (np.AfterWheel && cuts.Count > 0 && cuts[0].T <= 0.01f)
+        {
+            float nextCut = cuts.Count > 1 ? cuts[1].T : np.Length;
+            string cam0 = cuts[0].Cam;
+            if (nextCut > 0.25f) cuts.Insert(1, (0.15f, cam0));
+            if (nextCut > 0.12f) cuts.Insert(1, (0.05f, cam0));
+        }
         var dirGroup = EntryCloner.CloneEntry(tDirGroup, newParentUIndex: interp.UIndex);
         Rename(dirGroup);
         var dirTracks = new List<ExportEntry> { MakeDirector(interp, cuts) };
+        if (MakeNearClip(dirGroup, np.AfterWheel, np.Length) is { } nearClipTrack) dirTracks.Add(nearClipTrack);
         if (tDof != null && np.Dof.Count > 0) dirTracks.Add(MakeDof(interp, np.Dof));
         if (np.Fade != null)
         {
@@ -404,12 +498,12 @@ sealed class Compiler
         SetTracks(dirGroup, dirTracks);
         newGroups.Add(dirGroup);
         SetGroups(interp, newGroups);
-        if (np.CreateMatinee) interp.WriteProperty(new FloatProperty(np.Length, "InterpLength"));
+        if (np.CreateMatinee || (np.Moment != null && np.Fade != null)) interp.WriteProperty(new FloatProperty(np.Length, "InterpLength"));
     }
 
     static bool DrivesOurs(ExportEntry t, string groupActor, HashSet<string> actorNames)
     {
-        if (t.ClassName is "BioEvtSysTrackSwitchCamera" or "InterpTrackDirector" or "BioEvtSysTrackDOF") return true;
+        if (t.ClassName is "BioEvtSysTrackSwitchCamera" or "InterpTrackDirector" or "BioEvtSysTrackDOF" or "SFXInterpTrackSetPlayerNearClipPlane") return true;
         if (t.ClassName is not ("BioEvtSysTrackGesture" or "BioEvtSysTrackSetFacing" or "BioEvtSysTrackLookAt" or "InterpTrackMove" or "BioEvtSysTrackProp")) return false;
         string find = t.GetProperty<NameProperty>("m_nmFindActor")?.Value.Instanced;
         return actorNames.Contains(find is { Length: > 0 } && find != "None" ? find : groupActor);
@@ -515,6 +609,66 @@ sealed class Compiler
         return CloneWith(tDirector, parent, props);
     }
 
+    /// <summary>
+    /// Forces PlayerCamera's near-clip plane back to Unreal's 10 cm default. Dialogue wheels activate
+    /// SFXModule_Conversation (m_fNearClip = 170 cm), which otherwise stays stuck on wheel-reply nodes and slices
+    /// close-up faces/bodies when the director cuts directly to a stage camera.
+    /// </summary>
+    ExportEntry MakeNearClip(ExportEntry dirGroup, bool afterWheel, float length)
+    {
+        bool reuseImported = false;
+        if (tNearClip == null)
+        {
+            string cooked = Path.Combine(Env.BioGame, "CookedPCConsole");
+            foreach (var cand in new[] { "BioD_Nor_204Kro001_Intro_LOC_INT.pcc", "BioD_Cat003_780FinalConvos_LOC_INT.pcc", "BioD_ProEar_120WalkA_LOC_INT.pcc", "BioD_End001_110LoadInterior_LOC_INT.pcc" })
+            {
+                string path = Path.Combine(cooked, cand);
+                if (!File.Exists(path)) continue;
+                using var srcPkg = MEPackageHandler.OpenMEPackage(path, forceLoadFromDisk: true);
+                var src = srcPkg.Exports.FirstOrDefault(e => e.ClassName == "SFXInterpTrackSetPlayerNearClipPlane"
+                    && (e.GetProperty<ArrayProperty<StructProperty>>("m_aNearClipKeyData")?.Count ?? 0) > 0
+                    && (e.GetProperty<ArrayProperty<StructProperty>>("m_aTrackKeys")?.Count ?? 0) > 0);
+                if (src == null) continue;
+                EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.CloneAllDependencies, src, pcc, dirGroup, true, new RelinkerOptionsPackage(), out IEntry imported);
+                tNearClip = (ExportEntry)imported;
+                Rename(tNearClip);
+                reuseImported = true;
+                Log($"imported SFXInterpTrackSetPlayerNearClipPlane template from {cand}");
+                break;
+            }
+            if (tNearClip == null)
+            {
+                Warn("no SFXInterpTrackSetPlayerNearClipPlane template found in game files: near-clip plane reset not written");
+                return null;
+            }
+        }
+
+        var times = new List<float> { 0f };
+        if (afterWheel)
+        {
+            if (length > 0.12f) times.Add(0.05f);
+            if (length > 0.25f) times.Add(0.15f);
+            if (length > 0.45f) times.Add(0.30f);
+        }
+        var props = tNearClip.GetProperties().DeepClone();
+        var dTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aNearClipKeyData")[0];
+        var kTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys")[0];
+        props.AddOrReplaceProp(new ArrayProperty<StructProperty>(times.Select(_ =>
+        {
+            var d = dTpl.DeepClone();
+            d.Properties.AddOrReplaceProp(new FloatProperty(10f, "m_fValue"));
+            d.Properties.AddOrReplaceProp(new BoolProperty(false, "m_bUseDefaultValue"));
+            return d;
+        }).ToList(), "m_aNearClipKeyData"));
+        props.AddOrReplaceProp(TrackKeys(kTpl, "PlayerNearClip", times));
+        if (reuseImported && !tNearClipFromPcc)
+        {
+            tNearClip.WriteProperties(props);
+            return tNearClip;
+        }
+        return CloneWith(tNearClip, dirGroup, props);
+    }
+
     static ArrayProperty<StructProperty> TrackKeys(StructProperty tpl, string keyName, IEnumerable<float> times) =>
         new(times.Select(t =>
         {
@@ -566,18 +720,191 @@ sealed class Compiler
             sp.AddOrReplaceProp(new FloatProperty(g.BlendIn, "fStartBlendDuration"));
             sp.AddOrReplaceProp(new FloatProperty(g.BlendOut, "fEndBlendDuration"));
             sp.AddOrReplaceProp(new FloatProperty(g.Weight, "fWeight"));
+            sp.AddOrReplaceProp(new FloatProperty(0, "fTransBlendTime"));
             sp.AddOrReplaceProp(new BoolProperty(g.OneShot, "bOneShotAnim"));
             sp.AddOrReplaceProp(new BoolProperty(g.PlayUntilNext, "bPlayUntilNext"));
             sp.AddOrReplaceProp(new BoolProperty(false, "bChainToPrevious"));
+            sp.AddOrReplaceProp(new BoolProperty(g.TerminateAll, "bTerminateAllGestures"));
+            sp.AddOrReplaceProp(new BoolProperty(false, "bSnapToPose"));
+            sp.AddOrReplaceProp(new BoolProperty(false, "bUseDynAnimSets"));
             return s;
         }).ToList(), "m_aGestures"));
         props.AddOrReplaceProp(TrackKeys(kTpl, "Gesture", gp.Keys.Select(g => g.T)));
         props.AddOrReplaceProp(new NameProperty(gp.StartPoseSet ?? "None", "nmStartingPoseSet"));
         props.AddOrReplaceProp(new NameProperty(gp.StartPoseAnim ?? "None", "nmStartingPoseAnim"));
-        props.AddOrReplaceProp(new FloatProperty(0, "m_fStartPoseOffset"));
+        props.AddOrReplaceProp(new FloatProperty(gp.StartPoseOffset, "m_fStartPoseOffset"));
+        props.AddOrReplaceProp(new BoolProperty(true, "m_bUseDynamicAnimsets"));
         props.AddOrReplaceProp(new NameProperty(actor, "m_nmFindActor"));
         props.AddOrReplaceProp(new StrProperty($"Gesture -- {actor}", "TrackTitle"));
         return CloneWith(tGesture, parent, props);
+    }
+
+    ExportEntry MakeLighting(ExportEntry parent, ExportEntry template, NodePlan np)
+    {
+        var props = template.GetProperties().DeepClone();
+        var keys = props.GetProp<ArrayProperty<StructProperty>>("m_aLightingKeys");
+        var tkeys = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys");
+        if (keys is { Count: > 0 } && tkeys is { Count: > 0 })
+        {
+            var firstKey = keys[0].DeepClone();
+            props.AddOrReplaceProp(new ArrayProperty<StructProperty>([firstKey], "m_aLightingKeys"));
+            props.AddOrReplaceProp(TrackKeys(tkeys[0], "Lighting", [0f]));
+        }
+        TuneLightingProps(props, np);
+        return CloneWith(template, parent, props);
+    }
+
+    void TuneLightingTrack(ExportEntry track, NodePlan np)
+    {
+        var props = track.GetProperties().DeepClone();
+        if (TuneLightingProps(props, np)) track.WriteProperties(props);
+    }
+
+    /// <summary>
+    /// Re-orients BioEvtSysTrackLighting's SFXLightRig about Z using LE3's exact SH rotation so each actor receives
+    /// balanced 3/4 Rembrandt key lighting on their face regardless of how the scene was re-blocked, lifting dim rigs
+    /// and adding a subtle rim light if absent.
+    /// </summary>
+    bool TuneLightingProps(PropertyCollection props, NodePlan np)
+    {
+        string findActor = props.GetProp<NameProperty>("m_nmFindActor")?.Value.Instanced;
+        if (string.IsNullOrEmpty(findActor)) return false;
+        string actorKey = findActor.Equals("Player", StringComparison.OrdinalIgnoreCase) ? "Player"
+            : findActor.Equals("Owner", StringComparison.OrdinalIgnoreCase) ? plan.OwnerTag
+            : plan.Actors.Keys.FirstOrDefault(k => k.Equals(findActor, StringComparison.OrdinalIgnoreCase));
+        if (actorKey == null || !TryActorYaw(np, actorKey, out float actorYaw)) return false;
+
+        var keys = props.GetProp<ArrayProperty<StructProperty>>("m_aLightingKeys");
+        if (keys == null || keys.Count == 0) return false;
+        bool changed = false;
+        foreach (var k in keys)
+        {
+            var rigRef = k.Properties.GetProp<ObjectProperty>("LightRig");
+            if (rigRef == null || rigRef.Value <= 0) continue;
+            var sh = GetRigLuminanceSH(rigRef.Value);
+            if (sh == null) continue;
+
+            var (bestDeg, faceLum, l0) = SolveOptimalRigOrientation(sh, actorYaw);
+            k.Properties.AddOrReplaceProp(new FloatProperty(bestDeg, "LightRigOrientation"));
+
+            // Gently lift dim rigs (e.g. Shep_Cabin, L0=0.13) so neither actor drops into crushed shadows against
+            // bright backgrounds, matching BioWare's Normandy cabin fill/bounce scales.
+            if (faceLum > 0.03f && faceLum < 0.28f)
+            {
+                float keyBoost = Math.Clamp(0.28f / faceLum, 1f, 1.65f);
+                BoostScale(k.Properties, "KeyLight_Scale_Red", "KeyLight_Scale_Green", "KeyLight_Scale_Blue", keyBoost);
+            }
+            if (l0 < 0.18f)
+            {
+                BoostScale(k.Properties, "FillLight_Scale_Red", "FillLight_Scale_Green", "FillLight_Scale_Blue", 2.0f);
+                float bounce = k.Properties.GetProp<FloatProperty>("BouncedLightingIntensity")?.Value ?? 0.3f;
+                if (bounce < 0.55f) k.Properties.AddOrReplaceProp(new FloatProperty(0.55f, "BouncedLightingIntensity"));
+                float wrap = k.Properties.GetProp<FloatProperty>("WrapLightingIndirectMultiplier")?.Value ?? 1f;
+                if (wrap < 1.35f) k.Properties.AddOrReplaceProp(new FloatProperty(1.35f, "WrapLightingIndirectMultiplier"));
+            }
+
+            // Add subtle rim separation if the template turned rim lighting off completely.
+            float rim = k.Properties.GetProp<FloatProperty>("RimLightScale")?.Value ?? 0f;
+            if (rim < 0.05f)
+            {
+                k.Properties.AddOrReplaceProp(new FloatProperty(0.45f, "RimLightScale"));
+                k.Properties.AddOrReplaceProp(new FloatProperty(-28f, "RimLightYaw"));
+                k.Properties.AddOrReplaceProp(new FloatProperty(25f, "RimLightPitch"));
+            }
+            changed = true;
+        }
+        return changed;
+    }
+
+    bool TryActorYaw(NodePlan np, string actorKey, out float yaw)
+    {
+        if (np.ActorKeys.TryGetValue(actorKey, out var ak) && ak.Count > 0) { yaw = ak[^1].Yaw; return true; }
+        if (np.Facing.TryGetValue(actorKey, out var fk) && fk.Count > 0) { yaw = fk[^1].Yaw; return true; }
+        return lastActorYaw.TryGetValue(actorKey, out yaw);
+    }
+
+    static void BoostScale(PropertyCollection p, string rName, string gName, string bName, float targetMin)
+    {
+        float r = p.GetProp<FloatProperty>(rName)?.Value ?? 1f;
+        float g = p.GetProp<FloatProperty>(gName)?.Value ?? 1f;
+        float b = p.GetProp<FloatProperty>(bName)?.Value ?? 1f;
+        float cur = MathF.Max(r, MathF.Max(g, b));
+        if (cur <= 0.01f || cur >= targetMin) return;
+        float mult = targetMin / cur;
+        p.AddOrReplaceProp(new FloatProperty(MathF.Round(r * mult, 3), rName));
+        p.AddOrReplaceProp(new FloatProperty(MathF.Round(g * mult, 3), gName));
+        p.AddOrReplaceProp(new FloatProperty(MathF.Round(b * mult, 3), bName));
+    }
+
+    float[] GetRigLuminanceSH(int uIndex)
+    {
+        if (rigLumCache.TryGetValue(uIndex, out var cached)) return cached;
+        if (pcc.GetEntry(uIndex) is not ExportEntry rig || rig.GetProperty<StructProperty>("LightEnvironment") is not { } env)
+        {
+            rigLumCache[uIndex] = null;
+            return null;
+        }
+        float[] r = ReadShChannel(env, "R"), g = ReadShChannel(env, "G"), b = ReadShChannel(env, "B");
+        var lum = new float[9];
+        for (int i = 0; i < 9; i++) lum[i] = 0.30f * r[i] + 0.59f * g[i] + 0.11f * b[i];
+        rigLumCache[uIndex] = lum;
+        return lum;
+
+        static float[] ReadShChannel(StructProperty rgb, string name)
+        {
+            var ch = new float[9];
+            if (rgb.Properties.GetProp<StructProperty>(name) is { } sub)
+                foreach (var f in sub.Properties.OfType<FloatProperty>())
+                    if (f.Name == "V" && f.StaticArrayIndex >= 0 && f.StaticArrayIndex < 9) ch[f.StaticArrayIndex] = f.Value;
+            return ch;
+        }
+    }
+
+    static (float Deg, float FaceLum, float L0) SolveOptimalRigOrientation(float[] sh, float actorYawDeg)
+    {
+        float bestScore = float.NegativeInfinity, bestDeg = 0f, bestFace = 0.2f;
+        Span<float> rot = stackalloc float[9];
+        const float elev = 22f * MathX.Rad;
+        (float ez, float er) = MathF.SinCos(elev);
+        for (int deg = 0; deg < 360; deg += 5)
+        {
+            // LE3's exact SH rotation about Z (matching BioLightRig.RotateZ, RVA 0xb6050).
+            float a = deg * MathX.Rad;
+            (float s, float c) = MathF.SinCos(a);
+            (float s2, float c2) = MathF.SinCos(2f * a);
+            rot[0] = sh[0];
+            rot[1] = sh[1] * c - sh[2] * s;
+            rot[2] = sh[2];
+            rot[3] = sh[3] * c + sh[1] * s;
+            rot[4] = sh[4] * c2 - sh[8] * s2;
+            rot[5] = sh[5] * c - sh[6] * s;
+            rot[6] = sh[6];
+            rot[7] = sh[7] * c + sh[5] * s;
+            rot[8] = sh[8] * c2 + sh[4] * s2;
+
+            // Evaluate SH irradiance across the front of the face and both cheeks (3/4 Rembrandt balance).
+            float iF = EvalSH(rot, actorYawDeg, er, ez);
+            float iR = EvalSH(rot, actorYawDeg + 35f, er, ez);
+            float iL = EvalSH(rot, actorYawDeg - 35f, er, ez);
+            float score = iF + 0.50f * MathF.Min(iR, iL) + 0.30f * MathF.Max(iR, iL);
+            if (score > bestScore) { bestScore = score; bestDeg = deg; bestFace = MathF.Max(iF, 0.5f * (iR + iL)); }
+        }
+        return (bestDeg, bestFace, sh[0]);
+
+        static float EvalSH(ReadOnlySpan<float> rot, float yawDeg, float er, float ez)
+        {
+            (float sy, float cy) = MathF.SinCos(yawDeg * MathX.Rad);
+            float vx = er * cy, vy = er * sy, vz = ez;
+            return 0.28209479f * rot[0]
+                 - 0.48860299f * vy * rot[1]
+                 + 0.48860299f * vz * rot[2]
+                 - 0.48860299f * vx * rot[3]
+                 + 1.0925480f * vx * vy * rot[4]
+                 - 1.0925480f * vy * vz * rot[5]
+                 + (0.94617593f * vz * vz - 0.31539199f) * rot[6]
+                 - 1.0925480f * vx * vz * rot[7]
+                 + 0.54627401f * (vx * vx - vy * vy) * rot[8];
+        }
     }
 
     /// <summary>Screen fade 0 -> 1 between two times (BioWare's ending fade).</summary>
@@ -680,30 +1007,37 @@ sealed class Compiler
             .SelectMany(g => g.Keys.Select(k => (k.Set, k.Anim)).Concat(g.Keys.Where(k => k.TransSet != null).Select(k => (Set: k.TransSet, Anim: k.TransAnim)))
                 .Concat(g.StartPoseSet != null ? [(g.StartPoseSet, g.StartPoseAnim)] : []))
             .Where(c => c.Set != null && c.Anim != null).Distinct().ToList();
-        var dyn = pcc.Exports.Where(e => e.ClassName == "BioDynamicAnimSet").ToList();
+        var seqExp = conv.Sequence as ExportEntry;
+        var dyn = pcc.Exports.Where(e => e.ClassName == "BioDynamicAnimSet" && (seqExp == null || e.Parent == seqExp)).ToList();
         var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in dyn)
         {
-            string set = d.GetProperty<NameProperty>("m_nmOrigSetName")?.Value.Instanced;
+            string set = d.GetProperty<NameProperty>("m_nmOrigSetName")?.Value.Instanced ?? "";
             foreach (var o in d.GetProperty<ArrayProperty<ObjectProperty>>("Sequences") ?? new("x"))
-                if (o.ResolveToEntry(pcc) is { } e) listed.Add(e.ObjectName.Instanced);
+                if (o.ResolveToEntry(pcc) is IEntry entry)
+                {
+                    listed.Add(entry.ObjectName.Instanced);
+                    if (entry is ExportEntry e && e.GetProperty<NameProperty>("SequenceName")?.Value.Instanced is { } sn)
+                        listed.Add($"{set}.{sn}");
+                }
         }
         foreach (var (set, anim) in wanted)
         {
             string name = Clips.ObjectName(set, anim);
-            if (listed.Contains(name)) continue;
+            if (listed.Contains(name) || listed.Contains($"{set}.{anim}")) continue;
             try
             {
                 var (src, owner) = Clips.Find(pcc, set, anim);
-                try { AddClipToSet(set, src, owner != null); }
+                try { AddClipToSet(set, anim, src, owner != null); }
                 finally { owner?.Dispose(); }
                 listed.Add(name);
+                listed.Add($"{set}.{anim}");
             }
             catch (Exception e) { Warn($"clip {set}.{anim}: {e.Message} (the gesture will not play)"); }
         }
     }
 
-    void AddClipToSet(string set, ExportEntry seq, bool import)
+    void AddClipToSet(string set, string anim, ExportEntry seq, bool import)
     {
         IEntry clip = seq;
         if (import)
@@ -712,23 +1046,38 @@ sealed class Compiler
             EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.CloneAllDependencies, seq, pcc, parent, true, new RelinkerOptionsPackage(), out clip);
             res.ClipsImported++;
         }
-        var dyn = pcc.Exports.FirstOrDefault(e => e.ClassName == "BioDynamicAnimSet" && e.GetProperty<NameProperty>("m_nmOrigSetName")?.Value.Instanced == set);
+        var seqExp = conv.Sequence as ExportEntry;
+        var dyn = pcc.Exports.FirstOrDefault(e => e.ClassName == "BioDynamicAnimSet"
+            && (seqExp == null || e.Parent == seqExp)
+            && e.GetProperty<NameProperty>("m_nmOrigSetName")?.Value.Instanced.Equals(set, StringComparison.OrdinalIgnoreCase) == true);
         if (dyn == null)
         {
-            var template = pcc.Exports.FirstOrDefault(e => e.ClassName == "BioDynamicAnimSet") ?? throw new InvalidOperationException("no BioDynamicAnimSet in the package to copy");
-            dyn = EntryCloner.CloneEntry(template);
+            var template = pcc.Exports.FirstOrDefault(e => e.ClassName == "BioDynamicAnimSet" && (seqExp == null || e.Parent == seqExp))
+                           ?? pcc.Exports.FirstOrDefault(e => e.ClassName == "BioDynamicAnimSet")
+                           ?? throw new InvalidOperationException("no BioDynamicAnimSet in the package to copy");
+            dyn = EntryCloner.CloneEntry(template, newParentUIndex: seqExp?.UIndex ?? template.idxLink);
             dyn.ObjectName = new NameReference("KIS_DYN_" + set, 0);
             var props = dyn.GetProperties();
             props.AddOrReplaceProp(new NameProperty(set, "m_nmOrigSetName"));
             props.AddOrReplaceProp(new ArrayProperty<ObjectProperty>("Sequences"));
             if (((ExportEntry)clip).GetProperty<ObjectProperty>("m_pBioAnimSetData") is { } data) props.AddOrReplaceProp(new ObjectProperty(data.Value, "m_pBioAnimSetData"));
             dyn.WriteProperties(props);
+            // Register new BioDynamicAnimSet in the conversation Sequence's m_aSFXSharedAnimsets so LE3 loads it at runtime.
+            if (seqExp != null)
+            {
+                var shared = seqExp.GetProperty<ArrayProperty<ObjectProperty>>("m_aSFXSharedAnimsets") ?? new("m_aSFXSharedAnimsets");
+                if (!shared.Any(o => o.Value == dyn.UIndex))
+                {
+                    shared.Add(new ObjectProperty(dyn));
+                    seqExp.WriteProperty(shared);
+                }
+            }
         }
         var seqs = dyn.GetProperty<ArrayProperty<ObjectProperty>>("Sequences") ?? new("Sequences");
         seqs.Add(new ObjectProperty(clip));
         dyn.WriteProperty(seqs);
         res.ClipsListed++;
-        Log($"clip {set}.{clip.ObjectName.Instanced[(set.Length + 1)..]} {(import ? "imported" : "listed")}");
+        Log($"clip {set}.{anim} {(import ? "imported" : "listed")}");
     }
 
     IEntry EnsurePackagePath(string path)

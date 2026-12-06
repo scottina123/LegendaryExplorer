@@ -29,16 +29,79 @@ sealed class Scene
         {
             if (!np.ActorKeys.TryGetValue(actor, out var keys) || keys.Count == 0) continue;
             var k0 = keys[0];
-            Vector3 o = new(k0.Pos[0], k0.Pos[1], k0.Pos[2]);
             var walk = np.Gestures.TryGetValue(actor, out var g) ? g.Keys.FirstOrDefault(k => k.Why == "walk") : null;
-            if (walk != null && Root(walk.Set, walk.Anim) is { } c)
+            var turn = g?.Keys.FirstOrDefault(k => k.Why == "turn");
+            var settle = g?.Keys.FirstOrDefault(k => k.Why is "turn" or "walk_settle");
+            Vector3 o;
+            float liveYaw = keys.LastOrDefault(k => k.T <= t + 1e-3f)?.Yaw ?? k0.Yaw;
+            bool exitTurnWalk = walk != null && walk.Anim.Contains("ExitTurn", StringComparison.OrdinalIgnoreCase);
+
+            if (exitTurnWalk)
             {
-                float ct = walk.StartOffset + Math.Max(0, t - walk.T) * walk.Rate;
-                if (ct < c.Length) o += MathX.Local(new Vector3(c.At(ct), 0), k0.Yaw);
+                float arrT = settle?.T ?? (keys.Count > 1 ? keys[1].T : np.Length);
+                if (t < walk.T - 1e-3f)
+                {
+                    o = new(k0.Pos[0], k0.Pos[1], k0.Pos[2]);
+                    liveYaw = k0.Yaw;
+                }
+                else if (t < arrT - 1e-3f)
+                {
+                    var kWalk = keys.LastOrDefault(k => k.T <= walk.T + 1e-3f) ?? k0;
+                    o = new(kWalk.Pos[0], kWalk.Pos[1], kWalk.Pos[2]);
+                    if (Root(walk.Set, walk.Anim) is { } c)
+                    {
+                        float ct = Math.Clamp((t - walk.T) * walk.Rate, 0f, c.Length);
+                        o += MathX.Local(new Vector3(c.At(ct), 0), kWalk.Yaw);
+                        liveYaw = MathX.Wrap(kWalk.Yaw + c.YawAt(ct));
+                    }
+                }
+                else
+                {
+                    var kArr = keys.FirstOrDefault(k => k.T >= arrT - 1e-3f) ?? keys[^1];
+                    o = new(kArr.Pos[0], kArr.Pos[1], kArr.Pos[2]);
+                    var kEnd = keys[^1];
+                    if (turn == null && kEnd.T > kArr.T + 1e-3f)
+                    {
+                        float u = Math.Clamp((t - kArr.T) / (kEnd.T - kArr.T), 0f, 1f);
+                        liveYaw = MathX.Wrap(kArr.Yaw + MathX.Wrap(kEnd.Yaw - kArr.Yaw) * u);
+                    }
+                    else liveYaw = kArr.Yaw;
+                    if (turn != null && Root(turn.TransSet ?? turn.Set, turn.TransAnim ?? turn.Anim) is { } tc)
+                    {
+                        float tt = (t - turn.T) * turn.Rate;
+                        if (tt >= 0 && tt < tc.Length) liveYaw = MathX.Wrap(kArr.Yaw + tc.YawAt(tt));
+                    }
+                }
+            }
+            else if (walk != null && walk.T > 0.01f && t < walk.T - 1e-3f)
+            {
+                o = new(k0.Pos[0], k0.Pos[1], k0.Pos[2]);
+                liveYaw = k0.Yaw;
+            }
+            else
+            {
+                var kBase = walk != null && walk.T > 0.01f
+                    ? (keys.FirstOrDefault(k => k.T >= walk.T - 1e-3f) ?? k0)
+                    : k0;
+                o = new(kBase.Pos[0], kBase.Pos[1], kBase.Pos[2]);
+                if (walk != null && Root(walk.Set, walk.Anim) is { } c)
+                {
+                    float ct = walk.StartOffset + Math.Max(0, t - walk.T) * walk.Rate;
+                    if (ct < c.Length)
+                    {
+                        o += MathX.Local(new Vector3(c.At(ct), 0), kBase.Yaw);
+                        liveYaw = MathX.Wrap(kBase.Yaw + c.YawAt(ct));
+                    }
+                }
+                if (turn != null && t >= turn.T - 1e-3f && Root(turn.TransSet ?? turn.Set, turn.TransAnim ?? turn.Anim) is { } tc)
+                {
+                    var kTurn = keys.FirstOrDefault(k => k.T >= turn.T - 1e-3f) ?? keys[^1];
+                    float tt = (t - turn.T) * turn.Rate;
+                    if (tt < tc.Length) liveYaw = MathX.Wrap(kTurn.Yaw + tc.YawAt(tt));
+                }
             }
             b.At[actor] = (o, o + new Vector3(0, 0, info.Eye));
-            // Mid-walk the clip turns the body and the final turn ends on the last key: no facing known (as in the planner).
-            if (walk == null || t >= keys[^1].T - 1e-3f) b.Yaw[actor] = keys.LastOrDefault(k => k.T <= t + 1e-3f)?.Yaw ?? k0.Yaw;
+            b.Yaw[actor] = liveYaw;
         }
         return b;
     }
