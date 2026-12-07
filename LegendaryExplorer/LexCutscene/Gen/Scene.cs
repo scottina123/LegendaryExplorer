@@ -99,6 +99,13 @@ sealed class Scene
                     float tt = (t - turn.T) * turn.Rate;
                     if (tt < tc.Length) liveYaw = MathX.Wrap(kTurn.Yaw + tc.YawAt(tt));
                 }
+                if (walk == null && g != null && !string.IsNullOrEmpty(g.StartPoseSet) && !string.IsNullOrEmpty(g.StartPoseAnim)
+                    && g.StartPoseAnim.Contains("HoldHand", StringComparison.OrdinalIgnoreCase)
+                    && Root(g.StartPoseSet, g.StartPoseAnim) is { } pc)
+                {
+                    var off = pc.At(0);
+                    if (off.Length() > 4f) o += MathX.Local(new Vector3(off, 0), liveYaw);
+                }
             }
             b.At[actor] = (o, o + new Vector3(0, 0, info.Eye));
             b.Yaw[actor] = liveYaw;

@@ -21,8 +21,8 @@ sealed partial class Planner
     // the camera's offset to the scene's side of the line, up is camera height relative to eyes.
     static readonly SetupClass[] Classes =
     [
-        new("ots", "ots", 34, 0.36f, 0.16f, d => (-d / 2 - (60 + 0.32f * d), 46 + 0.10f * d, 4f)),
-        new("two", "two", 36, 0.34f, 0.18f, d => (-0.95f * d, 58 + 0.95f * d, -3f)),
+        new("ots", "ots", 34, 0.36f, 0.16f, d => (-d / 2 - (125 + 0.30f * d), 62 + 0.14f * d, 4f)),
+        new("two", "two", 36, 0.34f, 0.18f, d => (-0.90f * d, 76 + 1.05f * d, -3f)),
         new("inside", "single", 32, 0.24f, 0.08f, d => (float.NaN, float.NaN, -2f)),
         new("side", "single", 32, 0.28f, 0.12f, d => (-0.26f * d, 124, -4f)),
         new("clean", "single", 30, 0.28f, 0.14f, d => (-0.68f * d, 72, -5f)),
@@ -43,22 +43,22 @@ sealed partial class Planner
     readonly Dictionary<string, int> setupUse = new();
     readonly Dictionary<string, string> lastReject = new();          // class@subject@side -> why the formula's setup failed
 
-    /// <summary>Longer lenses for closer beats, as BioWare shoots cabin romance & intimate dialogue (FOV 28-34).</summary>
+    /// <summary>Longer lenses for closer beats, as BioWare shoots cabin romance & intimate dialogue (FOV 26-34).</summary>
     static float LensFov(string cls, string intimacy, float fov) => cls == "wide" ? fov : intimacy switch
     {
-        "intimate" => cls == "two" ? 32 : 28,
-        "close" => cls == "two" ? 34 : 30,
+        "intimate" => cls == "two" ? 32 : cls == "ots" ? 26 : 28,
+        "close" => cls == "two" ? 34 : cls == "ots" ? 28 : 30,
         "personal" => MathF.Min(fov, 32),
         _ => fov,
     };
 
-    Bank SolveBank(string where, string a, string b, Bodies bodies, string intimacy)
+    Bank SolveBank(string where, string a, string b, Bodies bodies, string intimacy, bool cache = true)
     {
-        string key = where + "|" + intimacy;
-        if (banks.TryGetValue(key, out var bank)) return bank;
-        string pair = string.Join("|", new[] { a, b }.Order(StringComparer.Ordinal));
         Vector3 eA = bodies.Eye(a), eB = bodies.Eye(b);
         float d = MathX.FlatDist(eA, eB);
+        string key = $"{where}|{intimacy}|{(int)MathF.Round(d / 10f) * 10}";
+        if (cache && banks.TryGetValue(key, out var bank)) return bank;
+        string pair = string.Join("|", new[] { a, b }.Order(StringComparer.Ordinal));
         Bank Build(int side)
         {
             var bk = new Bank { Where = where, Side = side, D = d };
@@ -74,7 +74,7 @@ sealed partial class Planner
             bank = n.Setups.Count > p.Setups.Count ? n : p;
             sceneSide[pair] = bank.Side;
         }
-        banks[key] = bank;
+        if (cache) banks[key] = bank;
         var missing = Classes.SelectMany(c => new[] { a, b }.Where(x => !bank.Setups.Any(st => st.Class == c.Name && st.Subject == x)).Select(x => $"{c.Name}@{x} ({lastReject.GetValueOrDefault(c.Name + "@" + x + "@" + bank.Side) ?? "?"})")).ToList();
         plan.Notes.Add($"camera bank for {where} ({intimacy}, {d:0} cm apart, side {bank.Side}): {bank.Setups.Count} setups" + (missing.Count > 0 ? "; none for " + string.Join(", ", missing) : ""));
         return bank;
@@ -149,7 +149,7 @@ sealed partial class Planner
         {
             yield return (1, 1, 0, 0);
             foreach (float kp in new[] { 1f, 1.25f, 1.55f, 0.85f, 1.9f })
-                foreach (float k in new[] { 1f, 0.92f, 1.12f, 1.25f, 0.82f })
+                foreach (float k in new[] { 1f, 0.92f, 1.12f, 1.25f, 1.42f, 0.82f })
                     foreach (float along in new[] { 0f, 0.35f, -0.35f })
                         foreach (float up in new[] { 0f, 6f, -6f })
                             yield return (k, kp, along, up);
@@ -193,9 +193,9 @@ sealed partial class Planner
 
         spec.Directions.TryGetValue(n.Id, out var dir);
         float arrive = walks.Count > 0 ? walks.Values.Max(w => w.Arrive) : 0;
-        var settled = bodiesAt(MathF.Min(L, arrive + 0.6f));
+        var settled = bodiesAt(walks.Count > 0 ? L : 0);
         string where = string.Join(";", cast.Select(c => st.At[c]));
-        var bank = SolveBank(where, cast[0], cast.Count > 1 ? cast[1] : listener, settled, np.Intimacy);
+        var bank = SolveBank(where, cast[0], cast.Count > 1 ? cast[1] : listener, settled, np.Intimacy, cache: walks.Count == 0);
         if (bank.Setups.Count == 0) throw new InvalidOperationException($"{n.Id}: no camera setup is valid for this staging (marks too close to walls?)");
         bool newBank = st.EndCam == null || st.EndSetup == null || !bank.Setups.Any(s => s.Id == st.EndSetup);
 
@@ -217,9 +217,10 @@ sealed partial class Planner
         // Cut plan: (time, subject, forcedClass).
         var cuts = new List<(float T, string Subject, string ForcedClass)>();
         bool canHold = !newBank && walks.Count == 0 && !st.EndHeld && st.EndSubject is { } es && (es == speaker || es == listener);
-        // Silent wheel-hub nodes (<= 1.5s) always hold when possible to avoid awkward 1-second flash-cuts before choices.
-        bool silentHub = string.IsNullOrWhiteSpace(n.Text) && L <= 1.5f;
-        bool wantHold = dir?.Hold ?? (canHold && (silentHub || (rng.Chance(holdRate) && (st.EndSubject == speaker || L >= 2.8f || string.IsNullOrWhiteSpace(n.Text)))));
+        // Silent wheel-hub nodes (<= 1.5s) frame both actors in a cinematic two-shot so the dialogue wheel opens on a
+        // warm couple composition (backed by matching BioStage static wheel cameras) instead of a single face close-up.
+        bool silentHub = np.IsWheelHub && string.IsNullOrWhiteSpace(n.Text) && L <= 1.5f;
+        bool wantHold = dir?.Hold ?? (!silentHub && canHold && (rng.Chance(holdRate) && (st.EndSubject == speaker || L >= 2.8f || string.IsNullOrWhiteSpace(n.Text))));
         bool hold = canHold && wantHold && dir?.Focus == null && dir?.Size == null;
 
         bool longLeadIn = walks.Count == 0 && np.SpeechStart >= 1.8f && np.SpeechStart < L - 1.3f && !string.IsNullOrWhiteSpace(n.Text);
@@ -232,6 +233,11 @@ sealed partial class Planner
                 : MathF.Abs(MathX.Wrap(w.Yaw - w.FinalYaw)) > 0.5f ? MathF.Min(w.Arrive + 0.9f, L) : w.Arrive);
             if (settledAt + 0.25f < L - 1.4f)
                 cuts.Add((MathF.Round(settledAt + 0.25f, 3), speaker, null));
+        }
+        else if (np.IsWheelHub && dir?.Focus == null)
+        {
+            hold = false;
+            cuts.Add((0, speaker, "wheel"));
         }
         else if (longLeadIn && dir?.Focus == null)
         {
@@ -292,6 +298,7 @@ sealed partial class Planner
             }
         }
 
+        bool beforeWheel = LeadsToWheelHub(n);
         string prevId = st.EndSetup;
         string prevState = st.EndState;
         int consecSingles = st.ConsecutiveSingles;
@@ -311,9 +318,22 @@ sealed partial class Planner
                 shot = SolveWalkShot(bank, cuts[i].Subject, cuts[i].Subject == speaker ? listener : speaker, t0, t1, bodiesAt, arrive);
                 prevId = shot.Setup;
             }
+            else if (cuts[i].ForcedClass == "wheel")
+            {
+                string other = cuts[i].Subject == speaker ? listener : speaker;
+                shot = SolveWheelShot(bank, cuts[i].Subject, other, settled, np.Intimacy, t0, t1, st.EndCam);
+                prevId = shot.Setup;
+            }
             else
             {
                 string wantClass = cuts[i].ForcedClass;
+                // On the final shot immediately before a dialogue wheel, end on a tighter OTS/single rather than a
+                // standard two-shot so opening the wider two-shot dialogue wheel is a crisp cut instead of a jump cut.
+                if (wantClass == null && beforeWheel && i == cuts.Count - 1 && dir?.Focus == null)
+                {
+                    if (bank.Setups.Any(s => s.Subject == cuts[i].Subject && s.Class == "ots")) wantClass = "ots";
+                    else if (bank.Setups.Any(s => s.Subject == cuts[i].Subject && s.Class == "inside")) wantClass = "inside";
+                }
                 string wantSize = i == 0 ? dir?.Size : null;
                 var setup = PickSetup(bank, cuts[i].Subject, role, prevId, prevState, intraNode: i > 0, opening: np.Beat != st.Beat && i == 0, intensity, consecSingles, allowedSizes, np.Mood, wantClass, wantSize);
                 string forcedMove = i == 0 ? dir?.Move : null;
@@ -479,6 +499,136 @@ sealed partial class Planner
                  ?? bank.Setups.FirstOrDefault(s => s.Type == "single" && s.Subject == walker)
                  ?? bank.Setups[0];
         return MoveShot(fb, t0, t1, bodiesAt, "static", "social", 0.35f, "static");
+    }
+
+    bool LeadsToWheelHub(NodeInfo n)
+    {
+        foreach (var nx in n.Next)
+        {
+            var next = doc.Node(nx);
+            if (next == null) continue;
+            if (next.Next.Count > 1) return true;
+            if (next.Length <= 0.1f && string.IsNullOrWhiteSpace(next.Text))
+                foreach (var nx2 in next.Next)
+                    if (doc.Node(nx2)?.Next.Count > 1) return true;
+        }
+        return false;
+    }
+
+    float MinWallClearance(Vector3 pos)
+    {
+        if (geo == null) return 150f;
+        float minD = 200f;
+        foreach (float dz in new[] { 0f, -20f })
+        {
+            var o = new Vector3(pos.X, pos.Y, pos.Z + dz);
+            for (int a = 0; a < 360; a += 22)
+            {
+                var hit = geo.Raycast(o, o + MathX.Dir(a) * 200f);
+                if (hit is { } h && h.Dist < minD) minD = h.Dist;
+            }
+        }
+        return minD;
+    }
+
+    /// <summary>
+    /// Solves an open-space, cinematic two-shot specifically for a dialogue wheel hub (backed by BioStage static
+    /// cameras): prioritizes generous 360-degree wall/prop clearance (so co-loaded room props never occlude the
+    /// BioStage camera and trigger ME3's Shepard-face fallback) and a distinct angle/scale relative to standard
+    /// dialogue two-shots (eliminating awkward jump cuts when the wheel opens).
+    /// </summary>
+    ShotPlan SolveWheelShot(Bank bank, string subject, string other, Bodies bodies, string intimacy, float t0, float t1, Pose prevCam)
+    {
+        Vector3 eS = bodies.Eye(subject), eO = bodies.Eye(other);
+        float spacing = MathX.FlatDist(eS, eO);
+        Vector3 mid = (eS + eO) / 2f;
+        float topZ = MathF.Max(eS.Z, eO.Z);
+        string pair = string.Join("|", new[] { subject, other }.Order(StringComparer.Ordinal));
+        string lineA = pair.Split('|')[0];
+        Vector3 xAxis = MathX.Flat(eS - eO);
+        Vector3 canon = xAxis.LengthSquared() > 1 ? Vector3.Normalize(lineA == subject ? -xAxis : xAxis) : Vector3.UnitX;
+        Vector3 perp = new Vector3(-canon.Y, canon.X, 0) * bank.Side;
+
+        var markPts = plan.Marks.Values.Select(m => new Vector3(m.Pos[0], m.Pos[1], m.Pos[2])).ToList();
+        Vector3 roomCenter = markPts.Count > 0 ? markPts.Aggregate(Vector3.Zero, (a, b) => a + b) / markPts.Count : mid;
+        var bankTwos = bank.Setups.Where(s => s.Class == "two").ToList();
+
+        var candidates = new List<(Pose Pose, string Id, float Score)>();
+
+        void Eval(Pose pose, string id)
+        {
+            if (!solver.Valid(pose, subject, other, "two", bodies, out _)) return;
+            var pS = MathX.Project(pose.Pos, pose.Pitch, pose.Yaw, pose.Fov, eS);
+            var pO = MathX.Project(pose.Pos, pose.Pitch, pose.Yaw, pose.Fov, eO);
+            if (pS == null || pO == null) return;
+            if (MathF.Abs(pS.Value.X) > 0.72f || MathF.Abs(pO.Value.X) > 0.72f) return;
+
+            float clear = MinWallClearance(pose.Pos);
+            float roomDist = MathX.FlatDist(pose.Pos, roomCenter);
+            float camYawFromMid = MathX.YawOf(pose.Pos - mid);
+
+            // Measure separation from standard bank "two" cameras and the preceding line's ending camera.
+            float minBankAng = bankTwos.Count > 0
+                ? bankTwos.Min(bt => MathF.Abs(MathX.Wrap(camYawFromMid - MathX.YawOf(bt.Pose.Pos - mid))))
+                : 45f;
+            float minBankPos = bankTwos.Count > 0
+                ? bankTwos.Min(bt => MathX.FlatDist(pose.Pos, bt.Pose.Pos))
+                : 100f;
+            float prevAng = prevCam != null ? MathF.Abs(MathX.Wrap(camYawFromMid - MathX.YawOf(prevCam.Pos - mid))) : 45f;
+
+            // Strong wall/prop clearance preference so BioStage never rejects the camera against wall props.
+            float score = MathF.Min(clear, 145f) * 2.4f;
+            if (clear < 75f) score -= (75f - clear) * 6.5f;
+            score -= roomDist * 0.35f;
+
+            // Distinctness: reward wider breathing framing (FOV 36-41) and clear angular/distance separation.
+            if (pose.Fov >= 36f && pose.Fov <= 42f) score += 28f;
+            score += MathF.Min(minBankAng, 45f) * 1.1f;
+            score += MathF.Min(prevAng, 55f) * 0.9f;
+            if (minBankPos < 45f && MathF.Abs(pose.Fov - 34f) < 3f) score -= 55f; // avoid 10cm jump cut!
+
+            // Balanced horizontal framing of both actors.
+            float span = MathF.Abs(pS.Value.X - pO.Value.X);
+            if (span >= 0.45f && span <= 1.20f) score += 20f;
+            candidates.Add((pose, id, score));
+        }
+
+        // 1. Dedicated open-space wheel two-shots across the bank's side (preserving the 180-degree line).
+        Vector3 aimPt = mid - new Vector3(0, 0, 5f);
+        foreach (float angOff in new[] { 0f, -18f, 18f, -34f, 34f, -48f, 48f })
+        {
+            float rad = angOff * MathX.Rad;
+            Vector3 dir = perp * MathF.Cos(rad) + canon * MathF.Sin(rad);
+            float baseDist = Math.Clamp(165f + 1.05f * spacing, 220f, 330f);
+            foreach (float dist in new[] { baseDist * 1.12f, baseDist * 1.28f, baseDist * 0.98f, baseDist * 1.42f })
+                foreach (float fov in new[] { 38f, 36f, 40f, 34f })
+                    foreach (float dz in new[] { -4f, 2f, -10f })
+                    {
+                        var pos = new Vector3(mid.X + dir.X * dist, mid.Y + dir.Y * dist, topZ + dz);
+                        Eval(CameraSolver.Aim(pos, aimPt, 0f, 0.16f, fov), "wheel_two@" + subject);
+                    }
+        }
+
+        // 2. Also include valid bank wide/two setups so we always have a safe fallback.
+        foreach (var s in bank.Setups.Where(s => s.Class is "wide" or "two"))
+            Eval(s.Pose, "wheel_" + s.Id);
+
+        if (candidates.Count > 0)
+        {
+            var best = candidates.OrderByDescending(c => c.Score).First();
+            float dist = Vector3.Distance(best.Pose.Pos, mid);
+            var shot = new ShotPlan
+            {
+                Start = MathF.Round(t0, 3), End = MathF.Round(t1, 3), Subject = subject, Type = "two",
+                Size = SizeOf(best.Pose.Fov, dist), Move = "static", Setup = best.Id,
+                Screen = [0f, 0.16f], Fov = best.Pose.Fov, FovEnd = best.Pose.Fov,
+            };
+            shot.Keys.Add(Key(t0, best.Pose));
+            return shot;
+        }
+
+        var fallback = bank.Setups.FirstOrDefault(s => s.Class == "two") ?? bank.Setups[0];
+        return MoveShot(fallback, t0, t1, bodiesAt: _ => bodies, "static", intimacy, 0.4f, "static");
     }
 
     float SnapToGap(NodeInfo n, float t, float L)

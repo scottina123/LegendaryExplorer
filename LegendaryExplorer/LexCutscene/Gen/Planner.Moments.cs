@@ -18,18 +18,34 @@ namespace LexCutscene.Gen;
 /// </summary>
 sealed partial class Planner
 {
-    const float KissSpacing = 100, KissEnterOffset = 0.0f, KissDefaultRate = 0.78f, KissActiveEnd = 6.7f;
+    const float KissSpacing = 100, HoldHandsSpacing = 100, CheekTouchSpacing = 76;
+    const float KissEnterOffset = 0.0f, KissFromHoldHandsOffset = 2.75f, KissDefaultRate = 0.78f, KissActiveEnd = 6.7f, KissFromHoldActiveEnd = 7.75f;
+    const float CheekTouchRootForwardCm = 9.5f, CheekTouchPartnerLeanCm = 2.0f, CheekTouchShoulderScale = 0.93f, CheekTouchPartnerHeadLeanDeg = 14f, CheekTouchDefaultRate = 0.85f;
 
     static readonly Dictionary<string, (string Set, string Enter, string Idle)[]> PairClips = new(StringComparer.OrdinalIgnoreCase)
     {
         ["kiss"] = [("HMM_2P_KissMale", "2P_Kissing_Male_Female_A_Enter", "2P_Kissing_Male_Female_A_Idle"),
                     ("HMF_2P_Main", "2P_Kissing_Male_Female_B_Enter", "2P_Kissing_Male_Female_B_Idle")],
+        ["hold_hands"] = [("HMM_2P_HoldingHands", "2P_HoldHand_A_Enter", "2P_HoldHand_A_Idle"),
+                          ("HMM_2P_HoldingHands", "2P_HoldHand_B_Enter", "2P_HoldHand_B_Idle")],
+        // HMF_2P_GarrusRomance.HandToCheek_A plays cleanly on Player (both HMF & HMM); partner uses a synthesized
+        // gentle cheek-lean derived from HMM_DP_StandingDefault.DL_NeutralPose01 synchronized 1:1 to HandToCheek_A
+        // (6.57s) so non-Player HMM henchmen lean warmly into the toucher's palm across entry + continuation nodes.
+        ["cheek_touch"] = [("HMF_2P_GarrusRomance", "HandToCheek_A", null),
+                           ("HMM_DP_StandingDefault", "DL_NeutralPose01", null)],
+    };
+
+    static float DefaultMomentSpacing(string kind) => (kind ?? "").ToLowerInvariant() switch
+    {
+        "cheek_touch" => CheekTouchSpacing,
+        "hold_hands" => HoldHandsSpacing,
+        _ => KissSpacing,
     };
 
     static (string Set, string Enter, string Idle)[] ResolveMomentClips(MomentSpec m)
     {
         if (!string.IsNullOrEmpty(m.ASet) && !string.IsNullOrEmpty(m.AAnim) && !string.IsNullOrEmpty(m.BSet) && !string.IsNullOrEmpty(m.BAnim))
-            return [(m.ASet, m.AAnim, m.AIdle ?? m.AAnim), (m.BSet, m.BAnim, m.BIdle ?? m.BAnim)];
+            return [(m.ASet, m.AAnim, m.AIdle), (m.BSet, m.BAnim, m.BIdle)];
         if (PairClips.TryGetValue(m.Kind ?? "", out var clips)) return clips;
         throw new UsageException($"moment {m.Node}: unknown kind '{m.Kind}' (known: {string.Join(", ", PairClips.Keys)})");
     }
@@ -41,16 +57,24 @@ sealed partial class Planner
         {
             if (doc.Node(m.Node) == null) throw new UsageException($"moment: no node {m.Node}");
             var clips = ResolveMomentClips(m);
-            float spacing = m.Spacing > 0 ? m.Spacing : KissSpacing;
+            float spacing = m.Spacing > 0 ? m.Spacing : DefaultMomentSpacing(m.Kind);
             foreach (var c in clips)
-                foreach (var anim in new[] { c.Enter, c.Idle }.Distinct())
+                foreach (var anim in new[] { c.Enter, c.Idle }.Where(x => !string.IsNullOrEmpty(x)).Distinct())
                     if (!Clips.Exists(c.Set, anim)) throw new UsageException($"moment {m.Node}: clip {c.Set}.{anim} is not in the animation index");
             string a = ResolveTag(m.A), b = ResolveTag(m.B);
             var beat = beats[beatOf[m.Node]];
-            string MarkOf(string tag) =>
-                beat.Walks.LastOrDefault(w => ResolveTag(w.Who) == tag)?.To
-                ?? beat.Blocking?.FirstOrDefault(k => ResolveTag(k.Key) == tag).Value
-                ?? throw new UsageException($"moment {m.Node}: its beat must place {tag} (blocking or a walk) so the pair can be staged");
+            string MarkOf(string tag)
+            {
+                if (beat.Walks.LastOrDefault(w => ResolveTag(w.Who) == tag)?.To is { } wm) return wm;
+                if (beat.Blocking?.FirstOrDefault(k => ResolveTag(k.Key) == tag).Value is { } bm) return bm;
+                // Fall back to the latest preceding beat's blocking/walk so sub-beats don't need duplicate blocking.
+                for (int bi = beatOf[m.Node] - 1; bi >= 0; bi--)
+                {
+                    if (beats[bi].Walks.LastOrDefault(w => ResolveTag(w.Who) == tag)?.To is { } pw) return pw;
+                    if (beats[bi].Blocking?.FirstOrDefault(k => ResolveTag(k.Key) == tag).Value is { } pb) return pb;
+                }
+                throw new UsageException($"moment {m.Node}: its beat must place {tag} (blocking or a walk) so the pair can be staged");
+            }
             var mA = marks[MarkOf(a)]; var mB = marks[MarkOf(b)];
             if (mA == mB) throw new UsageException($"moment {m.Node}: {a} and {b} are on the same mark");
             var dir = MathX.Flat(mB.Pos - mA.Pos);
@@ -71,9 +95,9 @@ sealed partial class Planner
 
     /// <summary>
     /// Romantic couple coverage on the scene's side of the 180-degree line:
-    /// 1) intimate cue shot on the speaker,
-    /// 2) smooth, slow push-in + gentle arc on the couple's midpoint as they embrace,
-    /// 3) tender pull-out + slight crane-up into fade to black.
+    /// - for kiss/fade-out moments: cue close-up -> slow push-in/arc on midpoint -> tender pull-out/crane-up into fade;
+    /// - for mid-scene moments (hold_hands, cheek_touch): continuous intimate couple two-shot (with slow push-in/arc)
+    ///   so the viewer clearly sees their hands clasp or Shepard's hand caress James's cheek.
     /// </summary>
     void PlanMomentShots(NodeInfo n, NodePlan np, FlowState st, MomentSpec m, Func<float, Bodies> bodiesAt)
     {
@@ -81,35 +105,12 @@ sealed partial class Planner
         string a = ResolveTag(m.A), b = ResolveTag(m.B);
         string speaker = n.Speaker, listener = n.Listener != n.Speaker ? n.Listener : cast.FirstOrDefault(c => c != n.Speaker);
         np.Moment = m.Kind;
-        bool defaultKiss = m.Kind.Equals("kiss", StringComparison.OrdinalIgnoreCase) && m.ASet == null;
-        float kissRate = defaultKiss ? KissDefaultRate : 1f;
-        float startOff = m.StartOffset ?? KissEnterOffset;
-        // Cut from the cue close-up right when the embrace starts so the partner never snaps into the cue close-up.
-        float c1 = MathF.Round(Math.Clamp(MathF.Max(at, np.SpeechEnd + 0.15f), 1.0f, MathF.Max(1.0f, L * 0.25f)), 3);
-        if (m.FadeOut)
-        {
-            if (defaultKiss)
-            {
-                // Time the fade-to-black squarely inside the active kiss climax (2P_Kissing_Male_Female_Enter is 8.23s:
-                // 0..2.4s step-in, 2.4..6.7s continuous active kiss, 6.7..8.23s settle into static idle). At 0.78x rate,
-                // active kissing runs ~4.1s..9.6s so fading 6.9..9.5s finishes cleanly during the kiss with zero freeze or loop.
-                float activeEnd = c1 + (KissActiveEnd - startOff) / kissRate;
-                float fe = MathF.Round(MathF.Min(L - 0.4f, activeEnd), 3);
-                float fs = MathF.Round(MathF.Max(c1 + 3.8f, fe - 2.6f), 3);
-                np.Fade = [fs, fe];
-                // Trim excess dead black-screen tail after fade completes (never cutting off speech).
-                float idealLen = MathF.Round(MathF.Max(np.SpeechEnd + 1.0f, fe + 0.8f), 3);
-                if (idealLen < L - 0.5f) L = np.Length = idealLen;
-            }
-            else
-            {
-                float fe = MathF.Round(L - 0.4f, 3), fs = MathF.Round(MathF.Max(at + 3.5f, fe - 2.8f), 3);
-                np.Fade = [fs, fe];
-            }
-        }
-
-        float c2 = np.Fade != null ? MathF.Round(MathF.Max(c1 + 3.4f, np.Fade[0] - 1.6f), 3) : L;
-        if (L - c2 < 2.6f) c2 = L;
+        bool isKiss = m.Kind.Equals("kiss", StringComparison.OrdinalIgnoreCase);
+        bool defaultKiss = isKiss && m.ASet == null;
+        bool fromHoldHands = isKiss && st.HeldPairPose.Values.Any(p => p.Contains("HoldHand", StringComparison.OrdinalIgnoreCase));
+        float kissRate = m.Rate ?? (defaultKiss ? KissDefaultRate : 1f);
+        float startOff = m.StartOffset ?? (fromHoldHands ? KissFromHoldHandsOffset : KissEnterOffset);
+        float activeClipEnd = fromHoldHands ? KissFromHoldActiveEnd : KissActiveEnd;
 
         var bodies = bodiesAt(at);
         string where = string.Join(";", cast.Select(c => st.At[c]));
@@ -117,31 +118,74 @@ sealed partial class Planner
         string pair = string.Join("|", new[] { a, b }.Order(StringComparer.Ordinal));
         int side = sceneSide.GetValueOrDefault(pair, bank.Side != 0 ? bank.Side : 1);
 
-        // Shot 1: Intimate cue shot on the speaker delivering the line ("Come here.").
-        var cueSetup = bank.Setups.FirstOrDefault(s => s.Subject == speaker && s.Class == "inside")
-                       ?? bank.Setups.FirstOrDefault(s => s.Subject == speaker && s.Class == "clean")
-                       ?? bank.Setups.FirstOrDefault(s => s.Subject == speaker)
-                       ?? bank.Setups[0];
-        var shot1 = MoveShot(cueSetup, 0, c1, bodiesAt, "calm", "intimate", 0.92f, c1 >= 1.5f ? "push" : "static");
-        shot1.Role = "speaker";
-        np.Shots.Add(shot1);
-
-        // Shot 2: Intimate couple two-shot with slow romantic push-in + gentle arc on their midpoint.
-        var coupleShot = SolveCoupleShot(a, b, speaker, side, bodies, c1, c2, fov: 32f, pullAway: false)
-                         ?? MoveShot(bank.Setups.FirstOrDefault(s => s.Class == "two") ?? bank.Setups[0], c1, c2, bodiesAt, "calm", "intimate", 0.96f, "push");
-        coupleShot.Role = coupleShot.Subject == speaker ? "speaker" : "listener";
-        np.Shots.Add(coupleShot);
-
-        // Shot 3: Tender pull-out + slight crane-up into the fade to black.
-        if (c2 < L)
+        if (!isKiss && !m.FadeOut)
         {
-            var fadeShot = SolveCoupleShot(a, b, speaker, side, bodies, c2, L, fov: 36f, pullAway: true)
-                           ?? MoveShot(bank.Setups.FirstOrDefault(s => s.Class is "two" or "wide") ?? bank.Setups[0], c2, L, bodiesAt, "calm", "close", 0.95f, "drift");
-            fadeShot.Role = fadeShot.Subject == speaker ? "speaker" : "listener";
-            np.Shots.Add(fadeShot);
+            // Mid-scene romantic moment (hold_hands or cheek_touch):
+            // - cheek_touch uses a tight, intimate 3/4 portrait two-shot favoring the speaker (so R50 frames Shepard
+            //   3/4 as she cups James's cheek and E61 reverses to a warm 3/4 on James's face with her hand on his cheek,
+            //   never a flat 90-degree side profile);
+            // - hold_hands covers both actors clasping hands in a warm two-shot with gentle push-in + arc.
+            bool isCheek = m.Kind.Equals("cheek_touch", StringComparison.OrdinalIgnoreCase);
+            bool receiverSpeaking = isCheek && speaker == b;
+            float fov = isCheek ? (receiverSpeaking ? 25f : 27f) : 35f;
+            var shot = SolveCoupleShot(a, b, speaker, side, bodies, 0, L, fov, pullAway: false, preferThreeQuarter: isCheek, favorActor: isCheek ? b : null)
+                       ?? MoveShot(bank.Setups.FirstOrDefault(s => s.Class == "two") ?? bank.Setups[0], 0, L, bodiesAt, "calm", "intimate", 0.94f, "push");
+            shot.Role = shot.Subject == speaker ? "speaker" : "listener";
+            np.Shots.Add(shot);
+            np.Notes.Add($"{m.Kind}: paired performance from {at:0.0}s" + (m.HoldUntil != null ? $" (held until {m.HoldUntil})" : ""));
+        }
+        else
+        {
+            // Cut from the cue close-up right when the embrace starts so the partner never snaps into the cue close-up.
+            float c1 = MathF.Round(Math.Clamp(MathF.Max(at, np.SpeechEnd + 0.15f), 1.0f, MathF.Max(1.0f, L * 0.25f)), 3);
+            if (m.FadeOut)
+            {
+                if (defaultKiss)
+                {
+                    float activeEnd = c1 + (activeClipEnd - startOff) / kissRate;
+                    float fe = MathF.Round(MathF.Min(L - 0.4f, activeEnd), 3);
+                    float fs = MathF.Round(MathF.Max(c1 + (fromHoldHands ? 3.4f : 3.8f), fe - 2.6f), 3);
+                    np.Fade = [fs, fe];
+                    float idealLen = MathF.Round(MathF.Max(np.SpeechEnd + 1.0f, fe + 0.8f), 3);
+                    if (idealLen < L - 0.5f) L = np.Length = idealLen;
+                }
+                else
+                {
+                    float fe = MathF.Round(L - 0.4f, 3), fs = MathF.Round(MathF.Max(at + 3.5f, fe - 2.8f), 3);
+                    np.Fade = [fs, fe];
+                }
+            }
+
+            float c2 = np.Fade != null ? MathF.Round(MathF.Max(c1 + (fromHoldHands ? 2.4f : 3.4f), np.Fade[0] - 1.5f), 3) : L;
+            if (L - c2 < 2.2f) c2 = L;
+
+            // Shot 1: Intimate cue shot on the speaker delivering the line ("Come here.").
+            var cueSetup = bank.Setups.FirstOrDefault(s => s.Subject == speaker && s.Class == "inside")
+                           ?? bank.Setups.FirstOrDefault(s => s.Subject == speaker && s.Class == "clean")
+                           ?? bank.Setups.FirstOrDefault(s => s.Subject == speaker)
+                           ?? bank.Setups[0];
+            var shot1 = MoveShot(cueSetup, 0, c1, bodiesAt, "calm", "intimate", 0.92f, c1 >= 1.5f ? "push" : "static");
+            shot1.Role = "speaker";
+            np.Shots.Add(shot1);
+
+            // Shot 2: Intimate couple two-shot with slow romantic push-in + gentle arc on their midpoint.
+            var coupleShot = SolveCoupleShot(a, b, speaker, side, bodies, c1, c2, fov: 32f, pullAway: false)
+                             ?? MoveShot(bank.Setups.FirstOrDefault(s => s.Class == "two") ?? bank.Setups[0], c1, c2, bodiesAt, "calm", "intimate", 0.96f, "push");
+            coupleShot.Role = coupleShot.Subject == speaker ? "speaker" : "listener";
+            np.Shots.Add(coupleShot);
+
+            // Shot 3: Tender pull-out + slight crane-up into the fade to black.
+            if (c2 < L)
+            {
+                var fadeShot = SolveCoupleShot(a, b, speaker, side, bodies, c2, L, fov: 36f, pullAway: true)
+                               ?? MoveShot(bank.Setups.FirstOrDefault(s => s.Class is "two" or "wide") ?? bank.Setups[0], c2, L, bodiesAt, "calm", "close", 0.95f, "drift");
+                fadeShot.Role = fadeShot.Subject == speaker ? "speaker" : "listener";
+                np.Shots.Add(fadeShot);
+            }
+
+            np.Notes.Add($"{m.Kind}: enter clips from {at:0.0}s" + (fromHoldHands ? $" (blended from hold_hands at offset {startOff:0.2}s)" : "") + (np.Fade != null ? $", fade to black {np.Fade[0]:0.0}-{np.Fade[1]:0.0}s and the screen stays black" : ""));
         }
 
-        np.Notes.Add($"{m.Kind}: enter clips from {at:0.0}s" + (np.Fade != null ? $", fade to black {np.Fade[0]:0.0}-{np.Fade[1]:0.0}s and the screen stays black" : ""));
         var last = np.Shots[^1];
         st.EndHeld = false;
         st.EndSetup = last.Setup; st.EndSubject = last.Subject; st.EndLength = L;
@@ -152,7 +196,7 @@ sealed partial class Planner
         FinishDof(np, bodiesAt);
     }
 
-    ShotPlan SolveCoupleShot(string a, string b, string speaker, int side, Bodies bodies, float t0, float t1, float fov, bool pullAway)
+    ShotPlan SolveCoupleShot(string a, string b, string speaker, int side, Bodies bodies, float t0, float t1, float fov, bool pullAway, bool preferThreeQuarter = false, string favorActor = null)
     {
         Vector3 eA = bodies.Eye(a), eB = bodies.Eye(b);
         float spacing = MathX.FlatDist(eA, eB);
@@ -162,35 +206,54 @@ sealed partial class Planner
         Vector3 canon = MathX.Flat(bodies.Eye(lineA == a ? b : a) - bodies.Eye(lineA));
         if (canon.LengthSquared() < 1) return null;
         canon = Vector3.Normalize(canon);
-        Vector3 perp = new Vector3(-canon.Y, canon.X, 0) * side;
 
         float dur = t1 - t0;
-        string subject = speaker == a || speaker == b ? speaker : a;
+        string subject = favorActor ?? (speaker == a || speaker == b ? speaker : a);
         string partner = subject == a ? b : a;
-        Vector3 aimPt = new(mid.X, mid.Y, topZ - 5f);
-        float sy = pullAway ? 0.16f : 0.18f;
-        // Analytically size camera distance so both actors sit comfortably around ±0.52 of the frame width.
-        float idealDist = (spacing * 0.5f / (pullAway ? 0.45f : 0.56f)) / MathF.Tan(fov * MathX.Rad / 2);
-        float[] distRange = [idealDist, idealDist * 1.15f, idealDist * 0.9f, idealDist * 1.32f];
+        string favored = favorActor ?? subject;
+        Vector3 aimPt = preferThreeQuarter
+            ? Vector3.Lerp(mid, bodies.Eye(favored), 0.16f) with { Z = topZ - 6f }
+            : new Vector3(mid.X, mid.Y, topZ - 5f);
+        float sy = pullAway ? 0.16f : preferThreeQuarter ? 0.22f : 0.18f;
+
+        // When preferThreeQuarter is true, angle off the perpendicular toward the non-favored actor's side so the
+        // favored actor's face and cheek touch are unobstructed in 3/4 view. When the toucher is speaking (favored !=
+        // speaker), use a balanced 24-34 deg 3/4 angle so both faces and the hand contact read clearly; when the
+        // receiver speaks, push deeper to 40-46 deg for an intimate 3/4 close-up on their reaction.
+        float qSign = favored == lineA ? 1f : -1f;
+        bool tightReceiver = preferThreeQuarter && favored == speaker;
+        float[] angOrder = !preferThreeQuarter
+            ? [0f, 15f, -15f, 28f, -28f]
+            : tightReceiver
+                ? [qSign * 42f, qSign * 46f, qSign * 36f, qSign * 30f, -qSign * 36f, 20f, 0f]
+                : [qSign * 28f, qSign * 24f, qSign * 34f, qSign * 18f, qSign * 40f, 15f, 0f];
 
         foreach (int useSide in new[] { side, -side })
         {
             Vector3 usePerp = new Vector3(-canon.Y, canon.X, 0) * useSide;
-            foreach (float dist in distRange)
+            foreach (float angOff in angOrder)
             {
-                foreach (float angOff in new[] { 0f, 15f, -15f, 28f, -28f })
+                float rad = angOff * MathX.Rad;
+                Vector3 dir = usePerp * MathF.Cos(rad) + canon * MathF.Sin(rad);
+                // Analytically size camera distance for the foreshortened 3/4 span so both faces stay lush & intimate.
+                float projSpan = MathF.Max(36f, spacing * MathF.Cos(MathF.Abs(rad)));
+                float targetFill = pullAway ? 0.45f : preferThreeQuarter ? 0.48f : 0.56f;
+                float idealDist = (projSpan * 0.5f / targetFill) / MathF.Tan(fov * MathX.Rad / 2);
+                float[] distRange = [idealDist, idealDist * 1.15f, idealDist * 0.9f, idealDist * 1.32f];
+
+                foreach (float dist in distRange)
                 {
-                    float rad = angOff * MathX.Rad;
-                    Vector3 dir = usePerp * MathF.Cos(rad) + canon * MathF.Sin(rad);
-                    Vector3 basePos = new(mid.X + dir.X * dist, mid.Y + dir.Y * dist, topZ + (pullAway ? -2f : -4f));
+                    Vector3 basePos = new(mid.X + dir.X * dist, mid.Y + dir.Y * dist, topZ + (pullAway ? -2f : preferThreeQuarter ? -5f : -4f));
                     Vector3 toMid = Vector3.Normalize(aimPt - basePos);
                     Vector3 lateral = Vector3.Normalize(new Vector3(-toMid.Y, toMid.X, 0));
 
-                    // Silky-slow romantic camera move (~4.5-6.5 cm/s) with subtle optical push/pull.
+                    // Silky-slow romantic camera move (~4.0-6.0 cm/s) with subtle optical push/pull.
                     Vector3 delta = pullAway
                         ? -toMid * Math.Clamp(dur * 5.2f, 16f, 30f) + new Vector3(0, 0, Math.Clamp(dur * 2.4f, 7f, 15f))
-                        : toMid * Math.Clamp(dur * 4.2f, 18f, 34f) + lateral * Math.Clamp(dur * 4.0f, 16f, 32f);
-                    float fovEnd = pullAway ? MathF.Min(42f, fov + 2f) : MathF.Max(26f, fov - 2.5f);
+                        : preferThreeQuarter
+                            ? toMid * Math.Clamp(dur * 3.8f, 12f, 24f) + lateral * (qSign * Math.Clamp(dur * 4.2f, 12f, 24f))
+                            : toMid * Math.Clamp(dur * 4.2f, 18f, 34f) + lateral * Math.Clamp(dur * 4.0f, 16f, 32f);
+                    float fovEnd = pullAway ? MathF.Min(42f, fov + 2f) : MathF.Max(23f, fov - 2.5f);
 
                     Pose pA = CameraSolver.Aim(basePos - delta * 0.45f, aimPt, 0, sy, fov);
                     Pose pB = CameraSolver.Aim(basePos + delta * 0.55f, aimPt, 0, sy, fovEnd);
@@ -204,7 +267,8 @@ sealed partial class Planner
                     {
                         Start = MathF.Round(t0, 3), End = MathF.Round(t1, 3), Subject = subject, Type = "two",
                         Size = SizeOf(fov, dist), Move = pullAway ? "pull_out+crane_up" : "push_in+arc",
-                        Setup = (pullAway ? "couple_pull@" : "couple_push@") + subject, Screen = [0, sy], Fov = fov, FovEnd = fovEnd,
+                        Setup = (pullAway ? "couple_pull@" : preferThreeQuarter ? "couple_34@" : "couple_push@") + subject,
+                        Screen = [0, sy], Fov = fov, FovEnd = fovEnd,
                     };
                     shot.Keys.Add(Key(t0, pA));
                     shot.Keys.Add(Key(t1, pB));
@@ -220,33 +284,130 @@ sealed partial class Planner
     /// LookAt so head-tracking never fights the embrace. Never chains repeated TransAnim keys (LE3 always plays
     /// nmTransitionAnim from t=0 regardless of fStartOffset, which would restart the embrace from the beginning).
     /// </summary>
-    void PlanMomentPerformance(NodePlan np, MomentSpec m)
+    void PlanMomentPerformance(NodePlan np, MomentSpec m, FlowState st)
     {
         var clips = ResolveMomentClips(m);
         string[] tags = [ResolveTag(m.A), ResolveTag(m.B)];
-        // Fire the paired animation on the cut into the couple two-shot so neither actor snaps into the cue close-up.
-        float fireAt = np.Shots.Count >= 2 ? np.Shots[1].Start : m.At;
-        float startOff = m.StartOffset ?? KissEnterOffset;
-        float rate = m.Kind.Equals("kiss", StringComparison.OrdinalIgnoreCase) && m.ASet == null ? KissDefaultRate : 1f;
+        bool isKiss = m.Kind.Equals("kiss", StringComparison.OrdinalIgnoreCase);
+        bool isHoldHands = m.Kind.Equals("hold_hands", StringComparison.OrdinalIgnoreCase);
+        bool isCheekTouch = m.Kind.Equals("cheek_touch", StringComparison.OrdinalIgnoreCase);
+        bool fromHoldHands = isKiss && st.HeldPairPose.Values.Any(p => p.Contains("HoldHand", StringComparison.OrdinalIgnoreCase));
+        bool holdPose = m.HoldPose ?? (!isCheekTouch && clips.All(c => !string.IsNullOrEmpty(c.Idle)));
+
+        float fireAt = isKiss && np.Shots.Count >= 2 ? np.Shots[1].Start : m.At;
+        float rate = m.Rate ?? (isKiss && m.ASet == null ? KissDefaultRate : isHoldHands ? 1.04f : isCheekTouch ? CheekTouchDefaultRate : 1f);
+
         for (int i = 0; i < 2; i++)
         {
             var (set, enter, idle) = clips[i];
+            float startOff = i == 0
+                ? (m.StartOffset ?? (isCheekTouch ? 0.95f : fromHoldHands ? KissFromHoldHandsOffset : KissEnterOffset))
+                : (m.BStartOffset ?? (isCheekTouch ? 0.0f : m.StartOffset ?? (fromHoldHands ? KissFromHoldHandsOffset : KissEnterOffset)));
             var gp = np.Gestures.TryGetValue(tags[i], out var g) ? g : np.Gestures[tags[i]] = new GesturePlan();
-            // Match BioWare's 2P_Kissing_Male_Female staging: start from neutral DL_Idle (matching frame 0 of the
-            // enter clip) and fire with fStartBlendDuration = 0 + bTerminateAllGestures = true so LE3 never slides
-            // root bones across the floor during blend-in.
-            gp.StartPoseSet = "HMM_DL_StandingDefault";
-            gp.StartPoseAnim = "DL_Idle";
-            gp.StartPoseOffset = 0f;
-            gp.Keys.RemoveAll(k => k.T > fireAt - 0.8f);
-            gp.Keys.Add(new GestureKey
+
+            if (fromHoldHands && st.HeldPairPose.TryGetValue(tags[i], out var prevPair) && SplitClip(prevPair) is { } ppc)
             {
-                T = fireAt, TransSet = set, TransAnim = enter, Set = set, Anim = idle, Pose = true,
-                Rate = rate, StartOffset = startOff, BlendIn = 0f, BlendOut = 0.5f, Weight = 1, TerminateAll = true,
-                Why = $"{m.Kind} ({(i == 0 ? "A" : "B")} role)",
-            });
-            // Disable engine LookAt during paired animations so automatic head-tracking never twists necks during the kiss.
+                // Seamless hand-holding -> kiss handoff: stay in 2P_HoldHand_Idle during the cue CU (0..fireAt) with
+                // clear eye contact, then fire a Pose=true transition using a compiled AnimSequence that smoothly
+                // bridges from 2P_HoldHand_Idle frame 0 straight into 2P_Kissing_Enter at t=2.75s without letting go.
+                gp.StartPoseSet = ppc.Set;
+                gp.StartPoseAnim = ppc.Anim;
+                gp.StartPoseOffset = 0f;
+                gp.Keys.Clear();
+                gp.Keys.Add(new GestureKey
+                {
+                    T = fireAt, TransSet = set, TransAnim = enter, Set = set, Anim = idle, Pose = true,
+                    BridgeFromSet = ppc.Set, BridgeFromAnim = ppc.Anim, BridgeDuration = 0.60f,
+                    TrimStart = startOff,
+                    Rate = rate, StartOffset = 0f, BlendIn = 0f, BlendOut = 0.5f, Weight = 1f, TerminateAll = true,
+                    Why = $"{m.Kind} ({(i == 0 ? "A" : "B")} role)",
+                });
+            }
+            else if (holdPose && !string.IsNullOrEmpty(idle))
+            {
+                // BioWare pose-transition staging (kiss from standing or hold_hands enter): start from neutral DL_Idle
+                // and fire with fStartBlendDuration = 0 + bTerminateAllGestures = true so LE3 never slides root bones.
+                gp.StartPoseSet = "HMM_DL_StandingDefault";
+                gp.StartPoseAnim = "DL_Idle";
+                gp.StartPoseOffset = 0f;
+                gp.Keys.RemoveAll(k => k.T > fireAt - 0.8f);
+                gp.Keys.Add(new GestureKey
+                {
+                    T = fireAt, TransSet = set, TransAnim = enter, Set = set, Anim = idle, Pose = true,
+                    TrimStart = startOff > 0.05f ? startOff : 0f,
+                    Rate = rate, StartOffset = 0f, BlendIn = 0f, BlendOut = 0.5f, Weight = 1f, TerminateAll = true,
+                    Why = $"{m.Kind} ({(i == 0 ? "A" : "B")} role)",
+                });
+            }
+            else
+            {
+                // One-shot paired gesture (e.g. cheek_touch): bake smooth forward reach, shoulder height tuning, and
+                // exact start-trim into a derived AnimSequence so the palm meets the partner's cheek softly without
+                // triggering UE3 pawn encroachment or down-and-up snapping across continuation nodes.
+                gp.StartPoseSet = "HMM_DL_StandingDefault";
+                gp.StartPoseAnim = "DL_Idle";
+                gp.StartPoseOffset = 0f;
+                gp.Keys.Clear();
+                bool isContinuation = isCheekTouch && (m.StartOffset ?? 0f) > 2.0f;
+                float aTrim = m.StartOffset ?? 0.95f;
+                float useTrim = isCheekTouch ? (i == 0 ? startOff : aTrim) : startOff;
+                float clipT = fireAt;
+                if (isContinuation && isCheekTouch)
+                {
+                    // Continuation across node boundary: BOTH toucher and leaning partner use Pose=true with
+                    // TransAnim -> DL_Idle at BlendIn=0 so LE3 holds the cheek-touch & head-lean seamlessly across the
+                    // cut and releases both in unison back into DL_Idle.
+                    gp.Keys.Add(new GestureKey
+                    {
+                        T = clipT, TransSet = set, TransAnim = enter,
+                        Set = "HMM_DL_StandingDefault", Anim = "DL_Idle", Pose = true,
+                        TrimStart = useTrim > 0.05f ? useTrim : 0f,
+                        TargetLengthSec = i == 1 ? 6.567f : 0f,
+                        RootForwardCm = i == 0 ? (m.RootForwardCm ?? CheekTouchRootForwardCm) : CheekTouchPartnerLeanCm,
+                        ShoulderScale = i == 0 ? (m.ShoulderScale ?? CheekTouchShoulderScale) : 0f,
+                        HeadLeanDeg = i == 1 ? CheekTouchPartnerHeadLeanDeg : 0f,
+                        Rate = rate, StartOffset = 0f,
+                        BlendIn = 0f, BlendOut = 0.45f, Weight = 1f,
+                        TerminateAll = true,
+                        Why = $"{m.Kind} ({(i == 0 ? "A" : "B")} role)",
+                    });
+                }
+                else
+                {
+                    gp.Keys.Add(new GestureKey
+                    {
+                        T = clipT, Set = set, Anim = enter, Pose = false,
+                        TrimStart = useTrim > 0.05f ? useTrim : 0f,
+                        TargetLengthSec = isCheekTouch && i == 1 ? 6.567f : 0f,
+                        RootForwardCm = isCheekTouch ? (i == 0 ? (m.RootForwardCm ?? CheekTouchRootForwardCm) : CheekTouchPartnerLeanCm) : 0f,
+                        ShoulderScale = isCheekTouch && i == 0 ? (m.ShoulderScale ?? CheekTouchShoulderScale) : 0f,
+                        HeadLeanDeg = isCheekTouch && i == 1 ? CheekTouchPartnerHeadLeanDeg : 0f,
+                        Rate = rate, StartOffset = 0f,
+                        BlendIn = 0.30f,
+                        BlendOut = isCheekTouch ? 0.45f : 0.35f,
+                        Weight = 1f,
+                        PlayUntilNext = false, TerminateAll = true,
+                        Why = $"{m.Kind} ({(i == 0 ? "A" : "B")} role)",
+                    });
+                }
+            }
+            // Disable LookAt during paired moments (including cheek_touch) so head-tracking never overrides the
+            // partner's tender cheek-lean into the toucher's palm.
             np.LookAt[tags[i]] = "none";
+        }
+
+        // Persist the paired idle pose across following nodes if HoldUntil is set (e.g. hold_hands until R69 kiss).
+        if (!string.IsNullOrEmpty(m.HoldUntil) && holdPose)
+        {
+            st.HeldPairUntil = m.HoldUntil;
+            for (int i = 0; i < 2; i++)
+                if (!string.IsNullOrEmpty(clips[i].Idle))
+                    st.HeldPairPose[tags[i]] = $"{clips[i].Set}.{clips[i].Idle}";
+        }
+        else if (isKiss)
+        {
+            st.HeldPairPose.Clear();
+            st.HeldPairUntil = null;
         }
     }
 }

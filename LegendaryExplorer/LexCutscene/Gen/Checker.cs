@@ -72,22 +72,24 @@ static class Checker
                 Add("gestureDensity.speaker", on.Count / np.Length);
                 for (int i = 1; i < on.Count; i++) Add("gestureInterval.speaker", on[i] - on[i - 1]);
             }
-            // Paired moments: BioWare's placement for the clip pair (98-109 cm, face to face within 10 degrees).
+            // Paired moments: BioWare's placement for the clip pair (kiss/hold_hands: 98-109 cm, cheek_touch: ~65 cm, face to face).
             if (np.Moment != null && plan.Spec?.Moments.FirstOrDefault(m => m.Node == np.Id) is { } mo)
             {
                 string tagA = mo.A.Equals("Owner", StringComparison.OrdinalIgnoreCase) ? plan.OwnerTag : mo.A, tagB = mo.B.Equals("Owner", StringComparison.OrdinalIgnoreCase) ? plan.OwnerTag : mo.B;
-                var bodies = scene.BodiesAt(np, mo.At);
-                if (!bodies.At.TryGetValue(tagA, out var pa) || !bodies.At.TryGetValue(tagB, out var pb)) res.Hard.Add($"{np.Id}: {mo.Kind} actors are not both placed");
+                if (!np.ActorKeys.TryGetValue(tagA, out var ka) || ka.Count == 0 || !np.ActorKeys.TryGetValue(tagB, out var kb) || kb.Count == 0)
+                    res.Hard.Add($"{np.Id}: {mo.Kind} actors are not both placed");
                 else
                 {
-                    float d = MathX.FlatDist(pa.Origin, pb.Origin);
-                    float face = MathF.Abs(MathX.Wrap(bodies.Yaw.GetValueOrDefault(tagA) - bodies.Yaw.GetValueOrDefault(tagB) - 180));
-                    float aim = MathF.Abs(MathX.Wrap(bodies.Yaw.GetValueOrDefault(tagA) - MathX.YawOf(pb.Origin - pa.Origin)));
-                    if (d is < 90 or > 112) res.Hard.Add($"{np.Id}: {mo.Kind} pair {d:0} cm apart (BioWare: 98-109)");
+                    Vector3 pa = new(ka[0].Pos[0], ka[0].Pos[1], ka[0].Pos[2]), pb = new(kb[0].Pos[0], kb[0].Pos[1], kb[0].Pos[2]);
+                    float d = MathX.FlatDist(pa, pb);
+                    float expect = mo.Spacing > 0 ? mo.Spacing : mo.Kind.Equals("cheek_touch", StringComparison.OrdinalIgnoreCase) ? 76f : 100f;
+                    float face = MathF.Abs(MathX.Wrap(ka[0].Yaw - kb[0].Yaw - 180));
+                    float aim = MathF.Abs(MathX.Wrap(ka[0].Yaw - MathX.YawOf(pb - pa)));
+                    if (MathF.Abs(d - expect) > 12f) res.Hard.Add($"{np.Id}: {mo.Kind} pair {d:0} cm apart (expected ~{expect:0} cm)");
                     if (face > 12 || aim > 12) res.Hard.Add($"{np.Id}: {mo.Kind} pair not face to face ({face:0} deg off opposite, A {aim:0} deg off B)");
                 }
                 foreach (var tag in new[] { tagA, tagB })
-                    if (np.Gestures.TryGetValue(tag, out var mg) && mg.Keys.FirstOrDefault(k => k.Why == mo.Kind) is { } mk && mk.BlendIn > 0.06f)
+                    if (np.Gestures.TryGetValue(tag, out var mg) && mg.Keys.FirstOrDefault(k => k.Why.StartsWith(mo.Kind, StringComparison.OrdinalIgnoreCase)) is { } mk && mk.Pose && mk.TransAnim != null && mk.BlendIn > 0.06f)
                         res.Warnings.Add($"{np.Id}: {mo.Kind} on {tag} has BlendIn={mk.BlendIn:0.00}s (use 0s with TerminateAll to prevent slide-pull)");
                 if (mo.FadeOut && np.Fade == null) res.Hard.Add($"{np.Id}: fade to black missing");
             }
@@ -190,11 +192,11 @@ static class Checker
                     else if (o.ResolveToEntry(pcc) is ExportEntry tr && tr.Parent != g) res.Package.Add($"{np.Id}: track {tr.ObjectName.Instanced} is not parented to its group {GroupName(g)}");
             var dir = groups.FirstOrDefault(g => g.ClassName == "InterpGroupDirector");
             var cuts = dir == null ? [] : Tracks(dir).Where(t => t.ClassName == "InterpTrackDirector").SelectMany(t => t.GetProperty<ArrayProperty<StructProperty>>("CutTrack") ?? new("x")).ToList();
-            // Collapse same-camera wheel-reply reinforcement keys (t <= 0.2s) before comparing shot count.
+            // Collapse same-camera wheel-reply reinforcement keys (t <= 0.40s) before comparing shot count.
             int logicalCuts = 0;
             for (int ci = 0; ci < cuts.Count; ci++)
             {
-                bool reinforce = ci > 0 && (cuts[ci].GetProp<FloatProperty>("Time")?.Value ?? 99) <= 0.2f
+                bool reinforce = ci > 0 && (cuts[ci].GetProp<FloatProperty>("Time")?.Value ?? 99) <= 0.40f
                     && string.Equals(cuts[ci].GetProp<NameProperty>("TargetCamGroup")?.Value.Instanced,
                                      cuts[ci - 1].GetProp<NameProperty>("TargetCamGroup")?.Value.Instanced, StringComparison.OrdinalIgnoreCase);
                 if (!reinforce) logicalCuts++;

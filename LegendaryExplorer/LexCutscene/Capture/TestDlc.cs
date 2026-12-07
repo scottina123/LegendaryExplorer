@@ -305,7 +305,12 @@ static class TestDlc
             var links = Links(e);
             if (links.Count <= 1) continue;
             int Idx(StructProperty l) => l.GetProp<IntProperty>("nIndex").Value;
-            StructProperty pick = scene.Choices.TryGetValue("E" + e, out var want)
+            if (scene.Choices.TryGetValue("E" + e, out var want) && want.Equals("WHEEL", StringComparison.OrdinalIgnoreCase))
+            {
+                res.Notes.Add($"E{e}: kept dialogue wheel open ({links.Count} choices)");
+                continue;
+            }
+            StructProperty pick = want != null
                 ? links.FirstOrDefault(l => "R" + Idx(l) == want) ?? throw new UsageException($"choice E{e}={want}: not a reply of E{e}")
                 : links.FirstOrDefault(l => !LoopsTo(Idx(l), e)) ?? links[0];
             pick.Properties.AddOrReplaceProp(new StringRefProperty(0, "srParaphrase"));
@@ -333,7 +338,9 @@ static class TestDlc
                 res.Notes.Add($"fast-capture: truncated after {eid} ({kept} nodes)");
                 break;
             }
-            var l = Links(ce).FirstOrDefault();
+            var curLinks = Links(ce);
+            if (curLinks.Count > 1) break; // wheel intentionally kept open
+            var l = curLinks.FirstOrDefault();
             if (l == null) break;
             int r = l.GetProp<IntProperty>("nIndex").Value;
             string rid = "R" + r;

@@ -253,8 +253,9 @@ sealed class CameraSolver(Geometry geo, StyleModel style, Rng rng)
             if (eyeDist < 75) { why = "camera too close to actor head"; return false; }
             if (tag == subject) continue;
             // Non-subject actor clearance: generous protection against clipping through a partner's hair, shoulder, or face.
-            float minNonSubjHoriz = type == "ots" ? 76f : 84f;
-            float minNonSubjEye = type == "ots" ? 82f : 88f;
+            // OTS cameras stay >= 175 cm from the foreground partner so even ME3's 170 cm wheel near-clip can never slice them.
+            float minNonSubjHoriz = type == "ots" ? 175f : 112f;
+            float minNonSubjEye = type == "ots" ? 178f : 118f;
             if (horiz < minNonSubjHoriz && inBodyZ) { why = "camera clips foreground partner"; return false; }
             if (eyeDist < minNonSubjEye) { why = "camera clips foreground partner's head"; return false; }
             // Another person between the camera and the subject's face or chest (head sphere, then the body column).
@@ -289,7 +290,7 @@ sealed class CameraSolver(Geometry geo, StyleModel style, Rng rng)
             switch (type)
             {
                 case "two":
-                    if (pScr is not { } q || MathF.Abs(q.X) > 0.88f || q.Y < -0.7f || q.Y > 0.95f) { why = "two-shot loses the partner"; return false; }
+                    if (MathF.Abs(s.X) > 0.78f || pScr is not { } q || MathF.Abs(q.X) > 0.78f || q.Y < -0.7f || q.Y > 0.95f) { why = "two-shot loses the partner"; return false; }
                     // Both people whole: the partner's head must keep clean headroom.
                     if (MathX.Project(p.Pos, p.Pitch, p.Yaw, p.Fov, eP + new Vector3(0, 0, 16.5f)) is not { } top || top.Y > 0.94f) { why = "two-shot crops the partner's head"; return false; }
                     break;

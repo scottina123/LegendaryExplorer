@@ -57,15 +57,21 @@ sealed class MarkSpec
 sealed class MomentSpec
 {
     public string Node;
-    public string Kind = "kiss";   // kiss: HMM_2P_KissMale A (leads) + HMF_2P_Main B
-    public string A = "Owner";     // the actor in the A role (BioWare gives it to the male partner)
+    public string Kind = "kiss";   // kiss | hold_hands | cheek_touch (or custom ASet/AAnim + BSet/BAnim)
+    public string A = "Owner";     // the actor in the A role (BioWare gives kiss/hold_hands A to the male partner; cheek_touch A to the toucher)
     public string B = "Player";    // the actor in the B role
     public float At = 1.0f;        // seconds into the node when the enter clip starts
     public bool FadeOut;           // fade to black over the end of the node and hold black after it
     public string ASet, AAnim, AIdle;  // optional custom AssetDB/game clip overrides for actor A
     public string BSet, BAnim, BIdle;  // optional custom AssetDB/game clip overrides for actor B
-    public float Spacing;              // optional paired spacing override in cm (default 100)
-    public float? StartOffset;         // optional enter clip start offset override in seconds (default 0)
+    public float Spacing;              // optional paired spacing override in cm (default by kind: kiss/hold_hands=100, cheek_touch=65)
+    public float? StartOffset;         // optional actor A enter clip start offset override in seconds
+    public float? BStartOffset;        // optional actor B enter clip start offset override in seconds
+    public float? Rate;                // optional playback rate override
+    public string HoldUntil;           // keep the paired idle pose active across following nodes until this node ID (e.g. hold_hands until R69 kiss)
+    public bool? HoldPose;             // true: pose transition into Idle (kiss/hold_hands); false: one-shot gesture (cheek_touch)
+    public float? RootForwardCm;       // optional smooth forward Root.X reach envelope in cm (e.g. cheek_touch without pawn encroachment)
+    public float? ShoulderScale;       // optional shoulder elevation attenuation (0..1, e.g. 0.93 lowers Garrus-height reach to human cheek)
 }
 
 sealed class BeatSpec
@@ -82,8 +88,8 @@ sealed class BeatSpec
     public string Notes;
 }
 
-/// <summary>Who walks to which mark, in which node (default: the beat's first node). At (seconds, default 0) delays the walk start inside the node (e.g. a partner following ~1s after the lead walker).</summary>
-sealed class WalkSpec { public string Who, To, Node; public float At; }
+/// <summary>Who walks to which mark, in which node (default: the beat's first node). At (seconds, default 0) delays the walk start inside the node (e.g. a partner following ~1s after the lead walker). NoTurn keeps the actor's walk-arrival facing without chaining a post-walk turn.</summary>
+sealed class WalkSpec { public string Who, To, Node; public float At; public bool NoTurn; }
 
 /// <summary>The generated cutscene: every value the compiler writes, plus the reasoning the checker reports.</summary>
 sealed class Plan
@@ -141,6 +147,7 @@ sealed class GesturePlan
 {
     public string StartPoseSet, StartPoseAnim;
     public float StartPoseOffset;
+    public float StartPoseRate = 1f; // < 1 slows looping standing idle poses via a derived AnimSequence
     public List<GestureKey> Keys = new();
 }
 
@@ -152,6 +159,14 @@ sealed class GestureKey
     public bool Pose;
     public float Rate = 1, StartOffset, BlendIn = 0.2f, BlendOut = 0.25f, Weight = 1;
     public bool OneShot, PlayUntilNext, TerminateAll;
+    public string BridgeFromSet, BridgeFromAnim; // synthesize a derived AnimSequence smoothly bridging from this pose's frame 0 into TransAnim/Anim
+    public float BridgeDuration;                 // bridge blend duration in seconds (default 0.60s when BridgeFromAnim is set)
+    public float TrimStart;                      // bake exact start-time trim into a derived AnimSequence (works on Pose=true TransAnim too)
+    public float RootForwardCm;                  // smooth forward Root.X reach envelope (cm) baked into a derived AnimSequence
+    public float ShoulderScale;                  // optional shoulder elevation attenuation relative to frame 0 (e.g. 0.93)
+    public float HeadLeanDeg;                    // optional smooth head/neck tilt (+deg = right cheek lean) baked into a derived AnimSequence
+    public float TargetLengthSec;                // optional timeline length (s) before TrimStart so paired partner clips sync 1:1
+    public float TurnAlignDeg;                   // retarget a mocap turn clip's Root yaw curve to start at TurnAlignDeg and end at 0 (DL_Idle)
     public string Why;
 }
 

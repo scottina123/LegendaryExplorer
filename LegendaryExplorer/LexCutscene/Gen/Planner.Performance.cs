@@ -16,7 +16,7 @@ sealed partial class Planner
         ["neutral"] = [("HMM_DL_StandingDefault", "DL_Idle"), ("HMM_DP_StandingDefault", "DL_NeutralPose03")],
         ["relaxed"] = [("HMM_DP_StandingDefault", "DL_NeutralPose03"), ("HMM_DP_StandingDefault", "DL_NeutralPose04"), ("HMM_DL_StandingDefault", "DL_Idle")],
         ["open"] = [("HMM_DP_StandingDefault", "DL_NeutralPose01"), ("HMM_DP_StandingDefault", "DL_NeutralPose03"), ("HMM_DL_StandingDefault", "DL_Idle")],
-        ["attentive"] = [("HMM_DP_StepForward", "DP_StepForwardIdle"), ("HMM_DP_StandingDefault", "DL_NeutralPose03"), ("HMM_DL_StandingDefault", "DL_Idle")],
+        ["attentive"] = [("HMM_DP_StandingDefault", "DL_NeutralPose04"), ("HMM_DP_StandingDefault", "DL_NeutralPose01"), ("HMM_DL_StandingDefault", "DL_Idle")],
         ["step_forward"] = [("HMM_DP_StepForward", "DP_StepForwardIdle"), ("HMM_DL_StandingDefault", "DL_Idle")],
         ["arms_crossed"] = [("HMM_DP_ArmsCross", "DP_ArmsCrossedIdle"), ("HMM_DL_StandingDefault", "DL_Idle")],
         ["hands_behind"] = [("HMM_DP_HandsBehindBack", "DL_HandsBehindBackIdle"), ("HMM_DL_StandingDefault", "DL_Idle")],
@@ -246,17 +246,28 @@ sealed partial class Planner
             }
             // Always set StartingPose (even when a walk begins at t=0, matching 100% of BioWare walk tracks) so LE3
             // never drops un-blended channels or post-clip frames into the skeleton's reference A-pose.
+            bool inHeldPair = st.HeldPairPose.TryGetValue(a, out var heldPair) && SplitClip(heldPair) != null;
             if (walks.ContainsKey(a) && Clips.Exists("HMM_DL_StandingDefault", "DL_Idle"))
             {
                 gp.StartPoseSet = "HMM_DL_StandingDefault";
                 gp.StartPoseAnim = "DL_Idle";
                 gp.StartPoseOffset = MathF.Round(st.PosePhase.GetValueOrDefault(a), 2);
             }
+            else if (inHeldPair && SplitClip(heldPair) is { } hpc)
+            {
+                gp.StartPoseSet = hpc.Set;
+                gp.StartPoseAnim = hpc.Anim;
+                gp.StartPoseOffset = MathF.Round(st.PosePhase.GetValueOrDefault(a) % 4.4f, 2);
+                np.LookAt[a] = "none";
+            }
             else if (st.Pose.TryGetValue(a, out var pose) && SplitClip(pose) is { } pc)
             {
                 gp.StartPoseSet = pc.Set;
                 gp.StartPoseAnim = pc.Anim;
                 gp.StartPoseOffset = MathF.Round(st.PosePhase.GetValueOrDefault(a), 2);
+                // Slow standing idle fidgets/weight-sways so actors look calm and grounded instead of restless.
+                if (pc.Anim.Contains("NeutralPose", StringComparison.OrdinalIgnoreCase) || pc.Anim.Equals("DL_Idle", StringComparison.OrdinalIgnoreCase))
+                    gp.StartPoseRate = (np.Intimacy is "intimate" or "close" || beat.Pacing is "slow" or "measured" || np.Mood is "tender" or "warm" or "sad") ? 0.68f : 0.78f;
             }
             st.PosePhase[a] = (st.PosePhase.GetValueOrDefault(a) + L) % 4.8f;
 
@@ -283,8 +294,10 @@ sealed partial class Planner
             if (latest <= free + 0.05f) continue;
 
             // Compute on-screen intervals for this actor so primary acting lands on camera.
+            // While holding hands (inHeldPair), restrict acting to subtle head/eye clips (ecuOnly = true) so
+            // arm/torso gestures never pull the actors' clasped hands apart.
             var visible = VisibleWindows(np, a);
-            bool ecuOnly = visible.Count > 0 && visible.All(v => v.Size == "ECU");
+            bool ecuOnly = inHeldPair || (visible.Count > 0 && visible.All(v => v.Size == "ECU"));
 
             var onsets = new List<(float T, string Cue, string Why)>();
             if (role == "speaker")
@@ -338,7 +351,7 @@ sealed partial class Planner
                     else
                         t = Math.Clamp(np.SpeechStart + 0.5f + rng.Float() * 0.6f, free, latest);
 
-                    string cue = explicitCue ?? (quiet >= 2 && rng.Chance(0.55f) ? "weight_shift" : "listener");
+                    string cue = explicitCue ?? (!inHeldPair && quiet >= 2 && rng.Chance(0.55f) ? "weight_shift" : "listener");
                     onsets.Add((t, cue, explicitCue != null ? $"directed ({explicitCue})" : "listener reaction"));
                 }
             }
@@ -352,7 +365,7 @@ sealed partial class Planner
                 bool allowNod = isDirect || (string.Equals(cue, "affirm", StringComparison.OrdinalIgnoreCase) && !n.Text.Contains('?'));
                 bool allowShake = isDirect || string.Equals(cue, "negate", StringComparison.OrdinalIgnoreCase);
 
-                var (clip, meta) = PickCuratedClip(a, cue, np.Mood, np.Intimacy, role, ecuAtT && explicitCue == null, allowNod, allowShake);
+                var (clip, meta) = PickCuratedClip(a, cue, np.Mood, np.Intimacy, role, (inHeldPair || ecuAtT) && explicitCue == null, allowNod, allowShake, strictHeadOnly: inHeldPair && explicitCue == null);
                 if (clip == null) continue;
                 float clipLen = Clips.Length(clip.Set, clip.Anim);
                 if (float.IsNaN(clipLen) || clipLen <= 0) clipLen = 2.5f;
@@ -367,18 +380,35 @@ sealed partial class Planner
                     blendIn = MathX.Lerp(blendIn, meta.CorpusBlendIn, 0.4f);
                     blendOut = MathX.Lerp(blendOut, meta.CorpusBlendOut, 0.4f);
                 }
-                // Restrain amplitude in intimate/close scenes and on listeners so acting reads as sincere, not theatrical.
+                // Restrain amplitude and slow playback on fidget/idle/listener clips and intimate beats so acting reads
+                // as calm, unhurried, and grounded rather than fidgety.
+                bool isFidget = role == "listener" || cue is "weight_shift" or "listener"
+                    || clip.Anim.Contains("WeightShift", StringComparison.OrdinalIgnoreCase)
+                    || clip.Anim.Contains("Listening", StringComparison.OrdinalIgnoreCase)
+                    || clip.Anim.Contains("Adjust", StringComparison.OrdinalIgnoreCase)
+                    || clip.Anim.Contains("Looking_", StringComparison.OrdinalIgnoreCase)
+                    || clip.Anim.Contains("PoseBreaker", StringComparison.OrdinalIgnoreCase);
                 if (np.Intimacy is "intimate" or "close" && family == "soft") weight = MathF.Min(weight, 0.68f);
-                if (role == "listener" && !isDirect) weight = MathF.Min(weight, 0.62f);
+                if (role == "listener" && !isDirect) weight = MathF.Min(weight, np.Intimacy is "intimate" or "close" ? 0.52f : 0.60f);
                 if (meta != null && meta.ArmEnergy >= 55f && np.Intimacy is "intimate" or "close" && !isDirect)
                     weight = MathF.Min(weight, 0.56f);
+                if (isFidget && !isDirect)
+                {
+                    blendIn = MathF.Min(0.40f, blendIn + 0.08f);
+                    blendOut = MathF.Min(0.50f, blendOut + 0.10f);
+                }
+                float playRate = isFidget && !isDirect
+                    ? 0.66f + rng.Float() * 0.10f
+                    : (np.Intimacy is "intimate" or "close" || np.Mood is "tender" or "warm" or "sad") && !isDirect
+                        ? 0.78f + rng.Float() * 0.10f
+                        : 0.88f + rng.Float() * 0.10f;
 
                 gp.Keys.Add(new GestureKey
                 {
                     T = MathF.Round(t, 3),
                     Set = clip.Set,
                     Anim = clip.Anim,
-                    Rate = MathF.Round(0.95f + rng.Float() * 0.1f, 3),
+                    Rate = MathF.Round(playRate, 3),
                     BlendIn = MathF.Round(blendIn, 3),
                     BlendOut = MathF.Round(blendOut, 3),
                     Weight = MathF.Round(weight, 3),
@@ -517,7 +547,7 @@ sealed partial class Planner
     static ShotPlan ShotAt(NodePlan np, float t) =>
         np.Shots.LastOrDefault(s => s.Start <= t + 0.02f) ?? np.Shots.FirstOrDefault();
 
-    (CuratedClip Clip, AnimMeta Meta) PickCuratedClip(string actor, string cue, string mood, string intimacy, string role, bool tightOnly, bool allowNod, bool allowShake)
+    (CuratedClip Clip, AnimMeta Meta) PickCuratedClip(string actor, string cue, string mood, string intimacy, string role, bool tightOnly, bool allowNod, bool allowShake, bool strictHeadOnly = false)
     {
         // Support direct "AnimSet.Sequence" overrides from per-node spec directions so any AssetDatabase clip can be cast.
         if (cue != null && SplitClip(cue) is { } direct && Clips.Exists(direct.Set, direct.Anim))
@@ -529,7 +559,8 @@ sealed partial class Planner
         if (!SemanticClips.TryGetValue(cue ?? "talk_subtle", out var pool))
             pool = SemanticClips["talk_subtle"];
 
-        float maxArm = tightOnly ? 22f
+        float maxArm = strictHeadOnly ? 12f
+            : tightOnly ? 22f
             : role == "listener" ? (intimacy is "intimate" or "close" ? 38f : 48f)
             : intimacy == "intimate" ? (mood is "angry" or "tense" ? 72f : 62f)
             : intimacy == "close" ? (mood is "tender" or "warm" or "sad" ? 70f : 76f)
@@ -543,6 +574,7 @@ sealed partial class Planner
             foreach (var c in src)
             {
                 if (tightOnly && !c.TightSafe) continue;
+                if (strictHeadOnly && !c.Set.Equals("HMM_DL_HeadGesture", StringComparison.OrdinalIgnoreCase) && !c.Anim.Contains("HeadOnly", StringComparison.OrdinalIgnoreCase)) continue;
                 string id = c.Set + "." + c.Anim;
                 if (badClips.Contains(id) || recent.Contains(id)) continue;
                 if (!Clips.Exists(c.Set, c.Anim)) { badClips.Add(id); continue; }

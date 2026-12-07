@@ -38,6 +38,8 @@ sealed class Compiler
     readonly List<ExportEntry> tLightingTracks = new();
     readonly Dictionary<int, float[]> rigLumCache = new();
     readonly Dictionary<string, float> lastActorYaw = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<GestureKey, string> derivedAnims = new();
+    readonly Dictionary<GesturePlan, string> derivedStartPoses = new();
     List<string> camNames;
     void Log(string s) { res.Log.Add(s); Console.Error.WriteLine(s); }
     void Warn(string s) { res.Warnings.Add(s); Console.Error.WriteLine("warning: " + s); }
@@ -133,10 +135,293 @@ sealed class Compiler
             Log($"stage bone {m.Bone} -> mark {name} ({want.X:0},{want.Y:0}); was ({worldPos[i].X:0},{worldPos[i].Y:0})");
             sk.RefSkeleton[i].Position = local;
         }
+        WriteWheelCameras(main, stage, sk, info);
         target.WriteBinary(sk);
         comp.WriteProperty(new ObjectProperty(target, "SkeletalMesh"));
+        if (stage.Archetype is ExportEntry stageArch && stageArch.FileRef == main && main.Exports.Count(e => e.Archetype == stageArch) == 1)
+        {
+            var archComp = stageArch.GetProperty<ObjectProperty>("m_pMeshComp")?.ResolveToEntry(main) as ExportEntry
+                           ?? main.Exports.FirstOrDefault(e => e.Parent == stageArch && e.ClassName == "SkeletalMeshComponent");
+            archComp?.WriteProperty(new ObjectProperty(target, "SkeletalMesh"));
+        }
         main.Save();
         Log($"stage {plan.StageTag}: bones moved on {target.InstancedFullPath}; {comp.InstancedFullPath}.SkeletalMesh set to it");
+    }
+
+    /// <summary>
+    /// Writes static BioStage wheel cameras (Cam{PlayerNode}_{PartnerNode}_{Intimacy}) onto the stage's unique
+    /// SkeletalMesh and BioStage m_aCameraList (both property and ME3 binary) so dialogue wheels display cinematic
+    /// two-shots of both actors instead of falling back to ME3's default Shepard face close-up.
+    /// </summary>
+    void WriteWheelCameras(IMEPackage main, ExportEntry stage, SkeletalMesh sk, StageInfo info)
+    {
+        var hubs = plan.Nodes.Where(n => !n.Keep && n.IsWheelHub && n.Shots.Count > 0).ToList();
+        if (hubs.Count == 0 || sk.RefSkeleton.Length == 0) return;
+
+        // Match BioStageEditor.xaml.cs / StageBoneOriginResolver.cs exact stage + root bone transform.
+        static int DegToUru(float deg) => (int)MathF.Round(deg * 65536f / 360f);
+        Matrix4x4 stageTransform = new Rotator(0, DegToUru(info.Yaw), 0).ToRotationMatrix() * Matrix4x4.CreateTranslation(info.Origin);
+        Matrix4x4 rootLocal = Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(sk.RefSkeleton[0].Orientation)) * Matrix4x4.CreateTranslation(sk.RefSkeleton[0].Position);
+        Matrix4x4 parentWorld = rootLocal * stageTransform;
+        if (!Matrix4x4.Invert(parentWorld, out Matrix4x4 worldToParent)) return;
+        if (!Matrix4x4.Decompose(parentWorld, out _, out Quaternion parentRot, out _)) return;
+        Matrix4x4 parentRotMat = Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(parentRot));
+        if (!Matrix4x4.Invert(parentRotMat, out Matrix4x4 invParentRot)) return;
+
+        // Collect existing m_aCameraList entries from stage or its archetype so kept nodes preserve their cameras.
+        var arch = stage.Archetype as ExportEntry;
+        var camArray = stage.GetProperty<ArrayProperty<StructProperty>>("m_aCameraList")?.DeepClone()
+                       ?? arch?.GetProperty<ArrayProperty<StructProperty>>("m_aCameraList")?.DeepClone()
+                       ?? new ArrayProperty<StructProperty>("m_aCameraList");
+        var stageBin = ObjectBinary.From<BioStage>(stage) ?? BioStage.Create();
+        if (stageBin.CameraList.Count == 0 && arch != null)
+        {
+            var archBin = ObjectBinary.From<BioStage>(arch);
+            if (archBin != null)
+                foreach (var kv in archBin.CameraList) stageBin.CameraList.Add(kv.Key, kv.Value.DeepClone());
+        }
+        var existingTags = new HashSet<string>(
+            camArray.Select(c => c.GetProp<NameProperty>("nmCameraTag")?.Value.Instanced).Where(s => !string.IsNullOrEmpty(s)),
+            StringComparer.OrdinalIgnoreCase);
+
+        static string BoneNum(string bone)
+        {
+            if (string.IsNullOrEmpty(bone) || !bone.StartsWith("node", StringComparison.OrdinalIgnoreCase)) return null;
+            string digits = bone[4..];
+            return digits.Length > 0 && digits.All(char.IsDigit) ? digits : null;
+        }
+
+        // Collect free non-skinned bone slots ALREADY inside RefSkeleton (0..N-1) so we NEVER append bones beyond
+        // LOD0.RequiredBones (which causes UE3 UpdateSkelPose to leave SpaceBases uninitialized and teleport static
+        // wheel cameras outside the level) and NEVER mutate LODModels[i].RequiredBones.
+        var usedStageBones = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in plan.Marks.Values)
+            if (!string.IsNullOrEmpty(m.Bone)) usedStageBones.Add(m.Bone);
+        foreach (var n in plan.Nodes)
+            foreach (var list in n.Facing.Values)
+                foreach (var f in list)
+                    if (!string.IsNullOrEmpty(f.Bone)) usedStageBones.Add(f.Bone);
+
+        var skinnedIndices = new HashSet<int> { 0 };
+        if (sk.LODModels != null)
+        {
+            foreach (var lod in sk.LODModels)
+            {
+                if (lod.ActiveBoneIndices != null)
+                    foreach (ushort bi in lod.ActiveBoneIndices) skinnedIndices.Add(bi);
+                if (lod.Chunks != null)
+                    foreach (var ch in lod.Chunks)
+                        if (ch.BoneMap != null)
+                            foreach (ushort bi in ch.BoneMap) skinnedIndices.Add(bi);
+            }
+        }
+
+        // Prioritize existing Cam* bones first, then unused non-skinned Pup*/node* bones inside 0..RefSkeleton.Length-1.
+        var freeSlots = Enumerable.Range(1, sk.RefSkeleton.Length - 1)
+            .Where(i => !skinnedIndices.Contains(i) && !usedStageBones.Contains(sk.RefSkeleton[i].Name.Instanced))
+            .OrderBy(i => sk.RefSkeleton[i].Name.Instanced.StartsWith("Cam", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(i => i)
+            .ToList();
+
+        // Group unique (pNum, oNum) wheel stagings so duplicate hubs sharing the same staging (e.g. E88 & E89) share slots.
+        var uniqueHubs = new List<(NodePlan Hub, string PNum, string ONum, string PBone, string OBone)>();
+        var seenPairs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var hub in hubs)
+        {
+            string pBone = hub.Facing.TryGetValue("Player", out var pf) && pf.Count > 0 ? pf[^1].Bone : null;
+            string oTag = plan.OwnerTag ?? plan.Actors.Keys.FirstOrDefault(k => !k.Equals("Player", StringComparison.OrdinalIgnoreCase));
+            string oBone = oTag != null && hub.Facing.TryGetValue(oTag, out var of) && of.Count > 0 ? of[^1].Bone : null;
+            string pNum = BoneNum(pBone), oNum = BoneNum(oBone);
+            if (pNum == null || oNum == null) continue;
+            if (seenPairs.Add($"{pNum}_{oNum}")) uniqueHubs.Add((hub, pNum, oNum, pBone, oBone));
+        }
+        if (uniqueHubs.Count == 0) return;
+
+        // Build prioritized tag assignments round-robin across hubs: primary Player_Owner (_1 and _2) plus single-actor
+        // Player_0 (_1 and _2, matching BioWare's Cam{N}_0_{I} convention) before reverse Owner_Player tags so limited
+        // non-skinned bone slots cover both paired and fallback wheel lookups for every staging.
+        var assignments = new List<(string Tag, NodePlan Hub, string PBone, string OBone)>();
+        var wantedTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Func<string, string, string>[] patterns =
+        [
+            (p, o) => $"Cam{p}_{o}_1",
+            (p, o) => $"Cam{p}_0_1",
+            (p, o) => $"Cam{p}_{o}_2",
+            (p, o) => $"Cam{p}_0_2",
+            (p, o) => $"Cam{o}_{p}_1",
+            (p, o) => $"Cam{o}_{p}_2",
+        ];
+        foreach (var pat in patterns)
+            foreach (var uh in uniqueHubs)
+            {
+                string tag = pat(uh.PNum, uh.ONum);
+                if (wantedTags.Add(tag)) assignments.Add((tag, uh.Hub, uh.PBone, uh.OBone));
+            }
+
+        // Remove any repurposed original Cam* tags from camArray/stageBin so stale entries aren't left orphaned.
+        int slotCursor = 0;
+        var repurposedIndices = new HashSet<int>();
+        var replacedOldNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var placed = new List<(int BoneIdx, string Tag, NodePlan Hub)>();
+
+        foreach (var (tag, hub, _, _) in assignments)
+        {
+            int existingIdx = Array.FindIndex(sk.RefSkeleton, b => b.Name.Instanced.Equals(tag, StringComparison.OrdinalIgnoreCase));
+            int targetIdx;
+            if (existingIdx > 0 && !skinnedIndices.Contains(existingIdx))
+            {
+                targetIdx = existingIdx;
+                freeSlots.Remove(existingIdx);
+            }
+            else if (slotCursor < freeSlots.Count)
+            {
+                targetIdx = freeSlots[slotCursor++];
+                replacedOldNames.Add(sk.RefSkeleton[targetIdx].Name.Instanced);
+            }
+            else
+            {
+                break; // Never append past LOD0.RequiredBones!
+            }
+            repurposedIndices.Add(targetIdx);
+            placed.Add((targetIdx, tag, hub));
+        }
+        if (placed.Count == 0) return;
+
+        // Clean out entries whose original bones were repurposed, then write the fresh BioStageCamera entries.
+        var keptPropCams = camArray.Where(c =>
+        {
+            string t = c.GetProp<NameProperty>("nmCameraTag")?.Value.Instanced ?? "";
+            return !replacedOldNames.Contains(t) && !placed.Any(x => x.Tag.Equals(t, StringComparison.OrdinalIgnoreCase));
+        }).ToList();
+        camArray = new ArrayProperty<StructProperty>(keptPropCams, "m_aCameraList");
+        var freshBin = BioStage.Create();
+        foreach (var kv in stageBin.CameraList)
+            if (!replacedOldNames.Contains(kv.Key.Instanced) && !placed.Any(x => x.Tag.Equals(kv.Key.Instanced, StringComparison.OrdinalIgnoreCase)))
+                freshBin.CameraList.Add(kv.Key, kv.Value);
+        stageBin = freshBin;
+
+        foreach (var (targetIdx, tag, hub) in placed)
+        {
+            var shot = hub.Shots[^1];
+            var camKey = shot.Keys[^1];
+            Vector3 camPos = V(camKey.Pos);
+            float pitch = camKey.Rot[1], yaw = camKey.Rot[2], fov = camKey.Fov;
+            float focusDist = hub.Dof is { Count: > 0 } ? Math.Clamp(hub.Dof[^1].Focus, 120f, 300f) : 220f;
+            float focusInner = 80f;
+
+            Vector3 localPos = Vector3.Transform(camPos, worldToParent);
+            Matrix4x4 desiredWorld = new Rotator(DegToUru(pitch), DegToUru(yaw), 0).ToRotationMatrix();
+            Quaternion localRot = Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(desiredWorld * invParentRot));
+
+            // UE3 splits trailing "_<n>" into FName(base, n+1) at runtime (e.g. "Cam3_2_1" -> ("Cam3_2", 2));
+            // writing ("Cam3_2_1", 0) fails FName equality inside ME3's BioStage camera lookup.
+            var nameRef = NameReference.FromInstancedString(tag);
+            main.FindNameOrAdd(nameRef.Name);
+            sk.RefSkeleton[targetIdx].Name = nameRef;
+            sk.RefSkeleton[targetIdx].Position = localPos;
+            sk.RefSkeleton[targetIdx].Orientation = localRot;
+            sk.RefSkeleton[targetIdx].ParentIndex = 0;
+
+            PropertyCollection MakeCamProps(bool includeTag)
+            {
+                var dofProps = new PropertyCollection
+                {
+                    new FloatProperty(focusInner, "fFocusInnerRadius"),
+                    new FloatProperty(focusDist, "fFocusDistance"),
+                    new BoolProperty(true, "bEnable"),
+                };
+                var props = new PropertyCollection
+                {
+                    new StructProperty("BioStageDOFData", dofProps, "tDOFData")
+                };
+                if (includeTag) props.Add(new NameProperty(nameRef, "nmCameraTag"));
+                props.Add(new FloatProperty(fov, "fFov"));
+                props.Add(new FloatProperty(10f, "fNearPlane"));
+                props.Add(new FloatProperty(0f, "fHeightDelta"));
+                props.Add(new FloatProperty(0f, "fPitchDelta"));
+                props.Add(new FloatProperty(0f, "fYawDelta"));
+                props.Add(new BoolProperty(true, "bDisableHeightAdjustment"));
+                return props;
+            }
+            camArray.Add(new StructProperty("BioStageCamera", MakeCamProps(true)));
+            stageBin.CameraList.Add(nameRef, MakeCamProps(false));
+        }
+        foreach (var uh in uniqueHubs)
+        {
+            var camKey = uh.Hub.Shots[^1].Keys[^1];
+            Log($"wheel cameras for {uh.Hub.Id} ({uh.PBone}/{uh.OBone}): two-shot FOV {camKey.Fov:0.0} at ({camKey.Pos[0]:0},{camKey.Pos[1]:0},{camKey.Pos[2]:0})");
+        }
+
+        // Reparent any children of repurposed bones cleanly to root (0), keeping RefSkeleton.Length & LOD0 untouched.
+        for (int i = 0; i < sk.RefSkeleton.Length; i++)
+        {
+            if (i > 0 && repurposedIndices.Contains(sk.RefSkeleton[i].ParentIndex)) sk.RefSkeleton[i].ParentIndex = 0;
+            sk.RefSkeleton[i].NumChildren = 0;
+        }
+        sk.NameIndexMap.Clear();
+        for (int i = 0; i < sk.RefSkeleton.Length; i++)
+        {
+            int p = sk.RefSkeleton[i].ParentIndex;
+            if (i > 0 && p >= 0 && p < sk.RefSkeleton.Length) sk.RefSkeleton[p].NumChildren++;
+            sk.NameIndexMap[sk.RefSkeleton[i].Name] = i;
+        }
+        stage.WriteProperty(camArray);
+        stage.WriteBinary(stageBin);
+        if (arch != null && arch.FileRef == main && main.Exports.Count(e => e.Archetype == arch) == 1)
+        {
+            arch.WriteProperty(camArray.DeepClone());
+            arch.WriteBinary(stageBin);
+        }
+        Log($"wrote {placed.Count} in-place static wheel cameras to {stage.ObjectName.Instanced} ({sk.RefSkeleton.Length} stage bones preserved)");
+        DisableBackgroundSceneCaptures(main);
+    }
+
+    /// <summary>
+    /// Guards static BioStage wheel cameras against stray active SceneCapture2DActors in co-loaded cabin mods
+    /// (e.g. Project Variety's BioD_Nor_104CabinExtras SceneCapCam), whose 512x512 RTT_Global_512 leaks onto screen
+    /// (0,0) in LE3 whenever a static BioStage camera activates. Safe no-op when no matching actor exists.
+    /// </summary>
+    void DisableBackgroundSceneCaptures(IMEPackage main)
+    {
+        const string comment = "LexCut: disable stray SceneCapCam during wheel cameras";
+        var starts = main.Exports.Where(e => e.ClassName.EndsWith("StartConversation")
+            && e.GetProperty<ObjectProperty>("Conv")?.ResolveToEntry(main)?.ObjectName.Instanced
+                .Equals(plan.Conversation, StringComparison.OrdinalIgnoreCase) == true).ToList();
+        int wired = 0;
+        foreach (var sc in starts)
+        {
+            var seq = KismetHelper.GetParentSequence(sc);
+            if (seq == null) continue;
+            var ops = (seq.GetProperty<ArrayProperty<ObjectProperty>>("SequenceObjects") ?? new("x"))
+                .Select(o => o.ResolveToEntry(main) as ExportEntry).Where(o => o != null).ToList();
+            if (ops.Any(o => o.ClassName == "SeqAct_Toggle" && o.GetProperty<ArrayProperty<StrProperty>>("m_aObjComment")?.Any(c => c.Value == comment) == true))
+                continue;
+
+            var preds = new List<(ExportEntry Op, string OutDesc)>();
+            foreach (var o in ops)
+            {
+                var outs = o.GetProperty<ArrayProperty<StructProperty>>("OutputLinks");
+                if (outs == null) continue;
+                foreach (var ol in outs)
+                {
+                    var links = ol.GetProp<ArrayProperty<StructProperty>>("Links");
+                    if (links == null || !links.Any(l => l.GetProp<ObjectProperty>("LinkedOp")?.Value == sc.UIndex)) continue;
+                    string desc = ol.GetProp<StrProperty>("LinkDesc")?.Value ?? "Out";
+                    preds.Add((o, desc));
+                }
+            }
+            if (preds.Count == 0) continue;
+
+            var toggle = SequenceObjectCreator.CreateSequenceObject(seq, "SeqAct_Toggle");
+            toggle.WriteProperty(new ArrayProperty<StrProperty>([new StrProperty(comment)], "m_aObjComment"));
+            var findVar = SequenceObjectCreator.CreateSequenceObject(seq, "BioSeqVar_ObjectFindByTag");
+            findVar.WriteProperty(new StrProperty("SceneCapCam", "m_sObjectTagToFind"));
+            KismetHelper.CreateVariableLink(toggle, "Target", findVar);
+            foreach (var (pred, outDesc) in preds)
+                KismetHelper.CreateOutputLink(pred, outDesc, toggle, 1); // InputLinks[1] = Turn Off
+            wired++;
+        }
+        if (wired > 0) Log($"wired {wired} SceneCapCam Turn-Off guard(s) for {plan.Conversation}");
     }
 
     // ------------------------------------------------------------------ conversation
@@ -152,6 +437,8 @@ sealed class Compiler
             starts = DialogueReader.ConvStarts(conv);
             FindTemplates();
             var created = CreateMissingMatinees();
+            EnsureClips();
+            PrepareDerivedClips();
             var firstNodes = new HashSet<string>(FirstGenerated());
             bool convDirty = false;
             var entryList = conv.BioConvo.GetProp<ArrayProperty<StructProperty>>("m_EntryList");
@@ -160,16 +447,15 @@ sealed class Compiler
                 var interp = created.GetValueOrDefault(np.Id) ?? Interp(np.Id);
                 if (interp == null) { Warn($"{np.Id}: no matinee to write into"); continue; }
                 WriteNode(np, interp, firstNodes.Contains(np.Id));
-                // On silent dialogue-wheel hubs, ME3 activates its procedural BioCameraBehaviorConversation while
-                // waiting for the player; bumping nCameraIntimacy from 1 (tight ECU) to 2 (personal) prevents the
-                // procedural wheel camera from clipping into a nearby partner when actors stand close together.
-                if (np.IsWheelHub && string.IsNullOrWhiteSpace(np.Text) && np.Id[0] == 'E' && entryList != null)
+                // On dialogue-wheel hubs, set nCameraIntimacy = 2 so ME3's BioCameraBehaviorConversation selects our
+                // static BioStage Cam{P}_{O}_2 two-shot camera rather than a tight single close-up on Shepard.
+                if (np.IsWheelHub && np.Id[0] == 'E' && entryList != null)
                 {
                     int idx = int.Parse(np.Id[1..]);
                     if (idx >= 0 && idx < entryList.Count)
                     {
                         int cur = entryList[idx].Properties.GetProp<IntProperty>("nCameraIntimacy")?.Value ?? 0;
-                        if (cur == 1)
+                        if (cur != 2)
                         {
                             entryList[idx].Properties.AddOrReplaceProp(new IntProperty(2, "nCameraIntimacy"));
                             convDirty = true;
@@ -179,7 +465,6 @@ sealed class Compiler
                 res.Nodes++;
             }
             if (convDirty) conv.Export.WriteProperties(conv.BioConvo);
-            EnsureClips();
             RemovePlayerHides();
             CleanPreload();
             res.Trashed = trash.Count;
@@ -388,8 +673,9 @@ sealed class Compiler
             var tracks = new List<ExportEntry>();
             if (np.ActorKeys.TryGetValue(actor, out var ak) && ak.Count > 0)
             {
-                // Position changes (delayed follow-walks) and mocap 180-turn keys must step atomically with CIM_Constant
-                // so the root-motion clip itself performs the travel/rotation; only plain in-place turns use CIM_Linear.
+                // Position changes (delayed follow-walks) and mocap 180-turn keys step atomically with CIM_Constant
+                // so the root-motion clip itself performs the travel/rotation; plain in-place turns use smooth
+                // CIM_CurveAutoClamped ease-in/ease-out so actors never jerk or jitter when turning to face each other.
                 var turnTimes = np.Gestures.TryGetValue(actor, out var gpTurn)
                     ? gpTurn.Keys.Where(g => g.Why == "turn").Select(g => g.T).ToList()
                     : [];
@@ -398,7 +684,7 @@ sealed class Compiler
                     && Vector3.Distance(V(ak[i].Pos), V(ak[i + 1].Pos)) < 1f
                     && MathF.Abs(MathX.Wrap(ak[i].Yaw - ak[i + 1].Yaw)) > 0.5f
                     && !turnTimes.Any(tt => MathF.Abs(tt - ak[i + 1].T) < 0.02f)
-                        ? "CIM_Linear" : "CIM_Constant").ToList();
+                        ? "CIM_CurveAutoClamped" : "CIM_Constant").ToList();
                 tracks.Add(MakeMove(interp, ak.Select(k => (k.T, V(k.Pos), new Vector3(0, 0, k.Yaw))).ToList(), modes));
             }
             if (np.Gestures.TryGetValue(actor, out var gp))
@@ -470,12 +756,12 @@ sealed class Compiler
         }
 
         // On dialogue-wheel replies, ME3's BioCameraBehaviorConversation exits wheel-wait after frame 0 and can
-        // overwrite a single t=0 director cut. Adding reinforcing cut keys at 0.05s and 0.15s guarantees the directed
-        // camera immediately locks in without any visible hitch.
+        // overwrite an early director cut. Reinforce through 0.35s so the directed camera locks in cleanly.
         if (np.AfterWheel && cuts.Count > 0 && cuts[0].T <= 0.01f)
         {
             float nextCut = cuts.Count > 1 ? cuts[1].T : np.Length;
             string cam0 = cuts[0].Cam;
+            if (nextCut > 0.45f) cuts.Insert(1, (0.35f, cam0));
             if (nextCut > 0.25f) cuts.Insert(1, (0.15f, cam0));
             if (nextCut > 0.12f) cuts.Insert(1, (0.05f, cam0));
         }
@@ -648,7 +934,12 @@ sealed class Compiler
         {
             if (length > 0.12f) times.Add(0.05f);
             if (length > 0.25f) times.Add(0.15f);
-            if (length > 0.45f) times.Add(0.30f);
+            if (length > 0.45f) times.Add(0.35f);
+            if (length > 0.85f) times.Add(0.70f);
+        }
+        else if (length > 0.20f)
+        {
+            times.Add(0.10f);
         }
         var props = tNearClip.GetProperties().DeepClone();
         var dTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aNearClipKeyData")[0];
@@ -656,7 +947,7 @@ sealed class Compiler
         props.AddOrReplaceProp(new ArrayProperty<StructProperty>(times.Select(_ =>
         {
             var d = dTpl.DeepClone();
-            d.Properties.AddOrReplaceProp(new FloatProperty(10f, "m_fValue"));
+            d.Properties.AddOrReplaceProp(new FloatProperty(5f, "m_fValue"));
             d.Properties.AddOrReplaceProp(new BoolProperty(false, "m_bUseDefaultValue"));
             return d;
         }).ToList(), "m_aNearClipKeyData"));
@@ -707,15 +998,20 @@ sealed class Compiler
         var kTpl = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys")[0];
         props.AddOrReplaceProp(new ArrayProperty<StructProperty>(gp.Keys.Select(g =>
         {
+            string derived = derivedAnims.GetValueOrDefault(g);
+            bool derivedOnTrans = derived != null && g.Pose && g.TransAnim != null;
+            string gestureAnim = !g.Pose ? (derived ?? g.Anim) : "None";
+            string transAnim = derivedOnTrans ? derived : (g.TransAnim ?? "None");
+            float startOff = derived != null && (g.TrimStart > 0.05f || g.BridgeFromAnim != null) ? 0f : g.StartOffset;
             var s = gTpl.DeepClone(); var sp = s.Properties;
             sp.AddOrReplaceProp(new NameProperty(g.Pose ? g.Set : "None", "nmPoseSet"));
             sp.AddOrReplaceProp(new NameProperty(g.Pose ? g.Anim : "None", "nmPoseAnim"));
             sp.AddOrReplaceProp(new NameProperty(g.Pose ? "None" : g.Set, "nmGestureSet"));
-            sp.AddOrReplaceProp(new NameProperty(g.Pose ? "None" : g.Anim, "nmGestureAnim"));
+            sp.AddOrReplaceProp(new NameProperty(gestureAnim, "nmGestureAnim"));
             sp.AddOrReplaceProp(new NameProperty(g.TransSet ?? "None", "nmTransitionSet"));
-            sp.AddOrReplaceProp(new NameProperty(g.TransAnim ?? "None", "nmTransitionAnim"));
+            sp.AddOrReplaceProp(new NameProperty(transAnim, "nmTransitionAnim"));
             sp.AddOrReplaceProp(new FloatProperty(g.Rate, "fPlayRate"));
-            sp.AddOrReplaceProp(new FloatProperty(g.StartOffset, "fStartOffset"));
+            sp.AddOrReplaceProp(new FloatProperty(startOff, "fStartOffset"));
             sp.AddOrReplaceProp(new FloatProperty(0, "fEndOffset"));
             sp.AddOrReplaceProp(new FloatProperty(g.BlendIn, "fStartBlendDuration"));
             sp.AddOrReplaceProp(new FloatProperty(g.BlendOut, "fEndBlendDuration"));
@@ -731,7 +1027,7 @@ sealed class Compiler
         }).ToList(), "m_aGestures"));
         props.AddOrReplaceProp(TrackKeys(kTpl, "Gesture", gp.Keys.Select(g => g.T)));
         props.AddOrReplaceProp(new NameProperty(gp.StartPoseSet ?? "None", "nmStartingPoseSet"));
-        props.AddOrReplaceProp(new NameProperty(gp.StartPoseAnim ?? "None", "nmStartingPoseAnim"));
+        props.AddOrReplaceProp(new NameProperty(derivedStartPoses.GetValueOrDefault(gp) ?? gp.StartPoseAnim ?? "None", "nmStartingPoseAnim"));
         props.AddOrReplaceProp(new FloatProperty(gp.StartPoseOffset, "m_fStartPoseOffset"));
         props.AddOrReplaceProp(new BoolProperty(true, "m_bUseDynamicAnimsets"));
         props.AddOrReplaceProp(new NameProperty(actor, "m_nmFindActor"));
@@ -1004,7 +1300,9 @@ sealed class Compiler
     void EnsureClips()
     {
         var wanted = plan.Nodes.SelectMany(n => n.Gestures.Values)
-            .SelectMany(g => g.Keys.Select(k => (k.Set, k.Anim)).Concat(g.Keys.Where(k => k.TransSet != null).Select(k => (Set: k.TransSet, Anim: k.TransAnim)))
+            .SelectMany(g => g.Keys.Select(k => (k.Set, k.Anim))
+                .Concat(g.Keys.Where(k => k.TransSet != null).Select(k => (Set: k.TransSet, Anim: k.TransAnim)))
+                .Concat(g.Keys.Where(k => k.BridgeFromSet != null && k.BridgeFromAnim != null).Select(k => (Set: k.BridgeFromSet, Anim: k.BridgeFromAnim)))
                 .Concat(g.StartPoseSet != null ? [(g.StartPoseSet, g.StartPoseAnim)] : []))
             .Where(c => c.Set != null && c.Anim != null).Distinct().ToList();
         var seqExp = conv.Sequence as ExportEntry;
@@ -1078,6 +1376,344 @@ sealed class Compiler
         dyn.WriteProperty(seqs);
         res.ClipsListed++;
         Log($"clip {set}.{anim} {(import ? "imported" : "listed")}");
+    }
+
+    /// <summary>
+    /// Synthesizes derived AnimSequence exports for GestureKeys that request pose bridging (e.g. hold_hands -> kiss
+    /// without dropping hands), exact start-trimming (including Pose=true TransAnims where LE3 ignores fStartOffset),
+    /// forward Root.X reach envelopes (for close contact beyond pawn collision radius), or shoulder elevation tuning.
+    /// </summary>
+    void PrepareDerivedClips()
+    {
+        var keys = plan.Nodes.Where(n => !n.Keep).SelectMany(n => n.Gestures.Values).SelectMany(g => g.Keys)
+            .Where(k => k.BridgeFromAnim != null || k.TrimStart > 0.05f || MathF.Abs(k.RootForwardCm) > 0.1f || k.ShoulderScale > 0.01f || MathF.Abs(k.HeadLeanDeg) > 0.5f || k.TargetLengthSec > 0.1f || MathF.Abs(k.TurnAlignDeg) > 1f)
+            .ToList();
+        var slowPoses = plan.Nodes.Where(n => !n.Keep).SelectMany(n => n.Gestures.Values)
+            .Where(g => !string.IsNullOrEmpty(g.StartPoseSet) && !string.IsNullOrEmpty(g.StartPoseAnim) && g.StartPoseRate is > 0.2f and < 0.98f)
+            .ToList();
+        if (keys.Count == 0 && slowPoses.Count == 0) return;
+
+        var seqExp = conv.Sequence as ExportEntry;
+        var built = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        ExportEntry FindAnimInPcc(string set, string anim, bool importIfMissing = false)
+        {
+            string objName = Clips.ObjectName(set, anim);
+            var dyn = pcc.Exports.FirstOrDefault(e => e.ClassName == "BioDynamicAnimSet"
+                && (seqExp == null || e.Parent == seqExp)
+                && e.GetProperty<NameProperty>("m_nmOrigSetName")?.Value.Instanced.Equals(set, StringComparison.OrdinalIgnoreCase) == true);
+            if (dyn != null)
+            {
+                foreach (var o in dyn.GetProperty<ArrayProperty<ObjectProperty>>("Sequences") ?? new("x"))
+                    if (o.ResolveToEntry(pcc) is ExportEntry exp
+                        && (exp.ObjectName.Instanced.Equals(objName, StringComparison.OrdinalIgnoreCase)
+                            || exp.GetProperty<NameProperty>("SequenceName")?.Value.Instanced.Equals(anim, StringComparison.OrdinalIgnoreCase) == true))
+                        return exp;
+            }
+            var local = pcc.Exports.FirstOrDefault(e => e.ClassName == "AnimSequence"
+                && (e.ObjectName.Instanced.Equals(objName, StringComparison.OrdinalIgnoreCase)
+                    || e.GetProperty<NameProperty>("SequenceName")?.Value.Instanced.Equals(anim, StringComparison.OrdinalIgnoreCase) == true));
+            if (local != null || !importIfMissing) return local;
+
+            // Source clip may be an ImportEntry (e.g. HMM_DL_StandingDefault.DL_Idle from BIOG_HMM_DL_A); import a
+            // local export copy from the game files so we can clone and derive from it cleanly.
+            try
+            {
+                var (src, owner) = Clips.Find(pcc, set, anim);
+                try
+                {
+                    if (owner == null) return src;
+                    var parent = EnsurePackagePath(src.ParentInstancedFullPath);
+                    EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.CloneAllDependencies, src, pcc, parent, true, new RelinkerOptionsPackage(), out IEntry imported);
+                    return imported as ExportEntry;
+                }
+                finally { owner?.Dispose(); }
+            }
+            catch { return null; }
+        }
+
+        // Synthesize calm, slower-paced looping standing idle StartPoses (stretching SequenceLength cleanly).
+        foreach (var gp in slowPoses)
+        {
+            int pct = Math.Clamp((int)MathF.Round(gp.StartPoseRate * 100), 30, 95);
+            string derivedAnim = $"{gp.StartPoseAnim}_LC_Sp{pct}";
+            string cacheKey = $"{gp.StartPoseSet}.{derivedAnim}";
+            if (built.TryGetValue(cacheKey, out var existing)) { derivedStartPoses[gp] = existing; continue; }
+
+            var srcExp = FindAnimInPcc(gp.StartPoseSet, gp.StartPoseAnim, importIfMissing: true);
+            if (srcExp == null) continue;
+            try
+            {
+                var cloned = EntryCloner.CloneEntry(srcExp);
+                cloned.ObjectName = new NameReference($"{gp.StartPoseSet}_{derivedAnim}", 0);
+                var seq = ObjectBinary.From<AnimSequence>(cloned);
+                seq.DecompressAnimationData();
+                if (seq.NumFrames < 2 || seq.SequenceLength <= 0.05f) { trash.Add(cloned); continue; }
+                seq.SequenceLength = MathF.Round(seq.SequenceLength / (pct / 100f), 4);
+                seq.Name = new NameReference(derivedAnim, 0);
+                seq.CompressedAnimationData = [];
+                var newProps = seq.CompressAnimationDataAndUpdateProperties();
+                cloned.WritePropertiesAndBinary(newProps, seq);
+                AddClipToSet(gp.StartPoseSet, derivedAnim, cloned, import: false);
+                built[cacheKey] = derivedAnim;
+                derivedStartPoses[gp] = derivedAnim;
+                Log($"derived slow idle {gp.StartPoseSet}.{derivedAnim} ({seq.NumFrames}f, {seq.SequenceLength:0.00}s, {pct}%)");
+            }
+            catch (Exception e)
+            {
+                Warn($"derived slow idle {gp.StartPoseSet}.{derivedAnim}: {e.Message}");
+            }
+        }
+
+        foreach (var k in keys)
+        {
+            bool onTrans = k.Pose && !string.IsNullOrEmpty(k.TransSet) && !string.IsNullOrEmpty(k.TransAnim);
+            string set = onTrans ? k.TransSet : k.Set;
+            string anim = onTrans ? k.TransAnim : k.Anim;
+            if (string.IsNullOrEmpty(set) || string.IsNullOrEmpty(anim)) continue;
+
+            var parts = new List<string>();
+            if (!string.IsNullOrEmpty(k.BridgeFromAnim)) parts.Add($"Br{Math.Clamp((int)MathF.Round((k.BridgeDuration > 0 ? k.BridgeDuration : 0.60f) * 100), 10, 999)}");
+            if (k.TrimStart > 0.05f) parts.Add($"T{(int)MathF.Round(k.TrimStart * 100)}");
+            if (MathF.Abs(k.RootForwardCm) > 0.1f) parts.Add($"R{(int)MathF.Round(k.RootForwardCm * 10)}");
+            if (k.ShoulderScale > 0.01f) parts.Add($"S{(int)MathF.Round(k.ShoulderScale * 100)}");
+            if (MathF.Abs(k.HeadLeanDeg) > 0.5f) parts.Add($"HL{(int)MathF.Round(k.HeadLeanDeg)}");
+            if (k.TargetLengthSec > 0.1f) parts.Add($"L{(int)MathF.Round(k.TargetLengthSec * 100)}");
+            if (MathF.Abs(k.TurnAlignDeg) > 1f) parts.Add($"TA{(int)MathF.Round(k.TurnAlignDeg)}");
+            string suffix = string.Join("_", parts);
+            string derivedAnim = $"{anim}_LC_{suffix}";
+            string cacheKey = $"{set}.{derivedAnim}";
+            if (built.TryGetValue(cacheKey, out var existing)) { derivedAnims[k] = existing; continue; }
+
+            var srcExp = FindAnimInPcc(set, anim, importIfMissing: true);
+            if (srcExp == null) { Warn($"derived clip {set}.{derivedAnim}: source {set}.{anim} not found in package"); continue; }
+
+            AnimSequence fromSeq = null;
+            if (!string.IsNullOrEmpty(k.BridgeFromSet) && !string.IsNullOrEmpty(k.BridgeFromAnim))
+            {
+                var fromExp = FindAnimInPcc(k.BridgeFromSet, k.BridgeFromAnim, importIfMissing: true);
+                if (fromExp != null)
+                {
+                    fromSeq = ObjectBinary.From<AnimSequence>(fromExp);
+                    fromSeq.DecompressAnimationData();
+                }
+                else Warn($"derived clip {set}.{derivedAnim}: bridge source {k.BridgeFromSet}.{k.BridgeFromAnim} not found");
+            }
+
+            try
+            {
+                var cloned = EntryCloner.CloneEntry(srcExp);
+                cloned.ObjectName = new NameReference($"{set}_{derivedAnim}", 0);
+                var seq = ObjectBinary.From<AnimSequence>(cloned);
+                seq.DecompressAnimationData();
+                int nFrames = seq.NumFrames;
+                if (k.TargetLengthSec > 0.1f) seq.SequenceLength = k.TargetLengthSec;
+                float seqLen = seq.SequenceLength;
+                if (nFrames < 2 || seqLen <= 0.01f) { trash.Add(cloned); continue; }
+
+                // 1. Optional smooth forward Root.X reach envelope (bell curve over [0.12..0.34] -> [0.34..0.70] -> [0.70..0.92]).
+                if (MathF.Abs(k.RootForwardCm) > 0.1f)
+                {
+                    int rIdx = seq.Bones.FindIndex(b => b.Equals("Root", StringComparison.OrdinalIgnoreCase));
+                    if (rIdx >= 0 && rIdx < seq.RawAnimationData.Count)
+                    {
+                        var rt = seq.RawAnimationData[rIdx];
+                        if (rt.Positions.Count == 1)
+                            rt.Positions = Enumerable.Repeat(rt.Positions[0], nFrames).ToList();
+                        if (rt.Positions.Count >= nFrames)
+                        {
+                            float baseX = rt.Positions[0].X;
+                            for (int f = 0; f < nFrames; f++)
+                            {
+                                float u = f / (float)(nFrames - 1);
+                                float env = SmoothBell(u, 0.12f, 0.34f, 0.70f, 0.92f);
+                                if (env <= 0f) continue;
+                                var pos = rt.Positions[f];
+                                // When reaching forward (+), also cancel any backward Root.X drift in the source mocap.
+                                float pullback = k.RootForwardCm > 0 ? MathF.Max(0f, baseX - pos.X) : 0f;
+                                pos.X += (k.RootForwardCm + pullback) * env;
+                                rt.Positions[f] = pos;
+                            }
+                        }
+                    }
+                }
+
+                // 2. Optional shoulder elevation attenuation relative to neutral frame 0 (lowers high arm reaches cleanly).
+                if (k.ShoulderScale > 0.01f && k.ShoulderScale < 0.999f)
+                {
+                    foreach (var boneName in new[] { "LeftShoulder", "RightShoulder" })
+                    {
+                        int bi = seq.Bones.FindIndex(b => b.Equals(boneName, StringComparison.OrdinalIgnoreCase));
+                        if (bi < 0 || bi >= seq.RawAnimationData.Count) continue;
+                        var tr = seq.RawAnimationData[bi];
+                        if (tr.Rotations.Count < 2) continue;
+                        var q0 = tr.Rotations[0];
+                        for (int f = 1; f < tr.Rotations.Count; f++)
+                            tr.Rotations[f] = Quaternion.Normalize(Quaternion.Slerp(q0, tr.Rotations[f], k.ShoulderScale));
+                    }
+                }
+
+                // 2b. Optional smooth head/neck cheek-lean envelope (+deg around local +X tilts right cheek into palm).
+                if (MathF.Abs(k.HeadLeanDeg) > 0.5f)
+                {
+                    foreach (var (boneName, share) in new[] { ("Head", 1.0f), ("Neck", 0.35f) })
+                    {
+                        int bi = seq.Bones.FindIndex(b => b.Equals(boneName, StringComparison.OrdinalIgnoreCase));
+                        if (bi < 0 || bi >= seq.RawAnimationData.Count) continue;
+                        var tr = seq.RawAnimationData[bi];
+                        if (tr.Rotations.Count == 1)
+                            tr.Rotations = Enumerable.Repeat(tr.Rotations[0], nFrames).ToList();
+                        if (tr.Rotations.Count < nFrames) continue;
+                        for (int f = 0; f < nFrames; f++)
+                        {
+                            float u = f / (float)(nFrames - 1);
+                            float env = SmoothBell(u, 0.16f, 0.36f, 0.72f, 0.92f);
+                            if (env <= 0f) continue;
+                            float rad = k.HeadLeanDeg * share * env * MathX.Rad;
+                            var tilt = Quaternion.CreateFromAxisAngle(Vector3.UnitX, rad);
+                            tr.Rotations[f] = Quaternion.Normalize(Quaternion.Multiply(tilt, tr.Rotations[f]));
+                        }
+                    }
+                }
+
+                // 2c. Optional Root yaw retargeting for mocap turn clips (e.g. DL_Turn90L/R_Enter -> toStandingDefault):
+                // remaps the clip's natural mocap yaw progression to start at TurnAlignDeg (matching the walk's arrival
+                // facing with zero snap) and land cleanly at 0 deg (matching DL_Idle on FinalYaw).
+                if (MathF.Abs(k.TurnAlignDeg) > 1f)
+                {
+                    int rIdx = seq.Bones.FindIndex(b => b.Equals("Root", StringComparison.OrdinalIgnoreCase));
+                    if (rIdx >= 0 && rIdx < seq.RawAnimationData.Count)
+                    {
+                        var rt = seq.RawAnimationData[rIdx];
+                        if (rt.Rotations.Count == 1) rt.Rotations = Enumerable.Repeat(rt.Rotations[0], nFrames).ToList();
+                        if (rt.Positions.Count == 1) rt.Positions = Enumerable.Repeat(rt.Positions[0], nFrames).ToList();
+                        if (rt.Rotations.Count >= nFrames)
+                        {
+                            static float UnrealYawOf(Quaternion q) =>
+                                MathX.Wrap(-MathF.Atan2(2f * (q.W * q.Z + q.X * q.Y), 1f - 2f * (q.Y * q.Y + q.Z * q.Z)) * MathX.Deg);
+
+                            float rawYaw0 = UnrealYawOf(rt.Rotations[0]);
+                            float rawYawEnd = UnrealYawOf(rt.Rotations[nFrames - 1]);
+                            float rawSpan = MathX.Wrap(rawYawEnd - rawYaw0);
+                            for (int f = 0; f < nFrames; f++)
+                            {
+                                float rawYaw = UnrealYawOf(rt.Rotations[f]);
+                                float p = MathF.Abs(rawSpan) > 5f
+                                    ? Math.Clamp(MathX.Wrap(rawYaw - rawYaw0) / rawSpan, 0f, 1f)
+                                    : f / (float)(nFrames - 1);
+                                float wantYaw = k.TurnAlignDeg * (1f - p);
+                                float dYaw = MathX.Wrap(wantYaw - rawYaw);
+                                // UE3 bone quaternions are right-handed relative to Unreal +Yaw (CW), so +dYaw rotates by -dYaw around +Z.
+                                var qDelta = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -dYaw * MathX.Rad);
+                                rt.Rotations[f] = Quaternion.Normalize(Quaternion.Multiply(qDelta, rt.Rotations[f]));
+                                if (f < rt.Positions.Count)
+                                {
+                                    var pos = rt.Positions[f];
+                                    var rotXY = MathX.Local(new Vector3(pos.X, pos.Y, 0), dYaw);
+                                    rt.Positions[f] = new Vector3(rotXY.X, rotXY.Y, pos.Z);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Optional pose bridge + start trim (creates a seamless start from BridgeFrom frame 0 into TrimStart..end).
+                int startFrame = k.TrimStart > 0.05f ? Math.Clamp((int)MathF.Round(k.TrimStart / seqLen * (nFrames - 1)), 0, nFrames - 2) : 0;
+                if (fromSeq != null || startFrame > 0)
+                {
+                    int newFrames = nFrames - startFrame;
+                    float fps = (nFrames - 1) / seqLen;
+                    float bridgeDur = k.BridgeDuration > 0.05f ? k.BridgeDuration : 0.60f;
+                    int bridgeFrames = fromSeq != null ? Math.Clamp((int)MathF.Round(bridgeDur * fps), 6, Math.Max(6, newFrames - 2)) : 0;
+                    var fromBoneMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    if (fromSeq != null)
+                        for (int i = 0; i < fromSeq.Bones.Count; i++) fromBoneMap[fromSeq.Bones[i]] = i;
+
+                    for (int bi = 0; bi < seq.RawAnimationData.Count; bi++)
+                    {
+                        var tr = seq.RawAnimationData[bi];
+                        AnimTrack ftr = (fromSeq != null && bi < seq.Bones.Count && fromBoneMap.TryGetValue(seq.Bones[bi], out int fbi) && fbi < fromSeq.RawAnimationData.Count)
+                            ? fromSeq.RawAnimationData[fbi] : null;
+
+                        if (tr.Positions.Count > 0)
+                        {
+                            bool canBridgePos = ftr != null && ftr.Positions.Count > 0 && bridgeFrames > 0;
+                            if (tr.Positions.Count == 1 && (!canBridgePos || Vector3.Distance(ftr.Positions[0], tr.Positions[0]) < 0.01f))
+                            {
+                                // Keep single constant position key untouched.
+                            }
+                            else
+                            {
+                                var np = new List<Vector3>(newFrames);
+                                for (int i = 0; i < newFrames; i++)
+                                {
+                                    Vector3 toP = tr.Positions[Math.Min(startFrame + i, tr.Positions.Count - 1)];
+                                    if (canBridgePos && i < bridgeFrames)
+                                    {
+                                        float u = i / (float)(bridgeFrames - 1);
+                                        float a = u * u * (3f - 2f * u);
+                                        toP = Vector3.Lerp(ftr.Positions[0], toP, a);
+                                    }
+                                    np.Add(toP);
+                                }
+                                tr.Positions = np;
+                            }
+                        }
+
+                        if (tr.Rotations.Count > 0)
+                        {
+                            bool canBridgeRot = ftr != null && ftr.Rotations.Count > 0 && bridgeFrames > 0;
+                            if (tr.Rotations.Count == 1 && (!canBridgeRot || MathF.Abs(Quaternion.Dot(ftr.Rotations[0], tr.Rotations[0])) > 0.9999f))
+                            {
+                                // Keep single constant rotation key untouched.
+                            }
+                            else
+                            {
+                                var nr = new List<Quaternion>(newFrames);
+                                for (int i = 0; i < newFrames; i++)
+                                {
+                                    Quaternion toR = tr.Rotations[Math.Min(startFrame + i, tr.Rotations.Count - 1)];
+                                    if (canBridgeRot && i < bridgeFrames)
+                                    {
+                                        float u = i / (float)(bridgeFrames - 1);
+                                        float a = u * u * (3f - 2f * u);
+                                        toR = Quaternion.Normalize(Quaternion.Slerp(ftr.Rotations[0], toR, a));
+                                    }
+                                    nr.Add(toR);
+                                }
+                                tr.Rotations = nr;
+                            }
+                        }
+                    }
+
+                    seq.NumFrames = newFrames;
+                    seq.SequenceLength = MathF.Round((newFrames - 1) / fps, 4);
+                }
+
+                seq.Name = new NameReference(derivedAnim, 0);
+                // Clear compressed buffer so CompressAnimationDataAndUpdateProperties encodes our edited RawAnimationData.
+                seq.CompressedAnimationData = [];
+                var newProps = seq.CompressAnimationDataAndUpdateProperties();
+                cloned.WritePropertiesAndBinary(newProps, seq);
+                AddClipToSet(set, derivedAnim, cloned, import: false);
+                built[cacheKey] = derivedAnim;
+                derivedAnims[k] = derivedAnim;
+                Log($"derived clip {set}.{derivedAnim} ({seq.NumFrames}f, {seq.SequenceLength:0.00}s)");
+            }
+            catch (Exception e)
+            {
+                Warn($"derived clip {set}.{derivedAnim}: {e.Message}");
+            }
+        }
+
+        static float SmoothBell(float u, float t0, float t1, float t2, float t3)
+        {
+            if (u <= t0 || u >= t3) return 0f;
+            if (u < t1) { float x = (u - t0) / (t1 - t0); return x * x * (3f - 2f * x); }
+            if (u <= t2) return 1f;
+            float y = (t3 - u) / (t3 - t2);
+            return y * y * (3f - 2f * y);
+        }
     }
 
     IEntry EnsurePackagePath(string path)

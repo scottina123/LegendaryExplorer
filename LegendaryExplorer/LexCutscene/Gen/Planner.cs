@@ -21,10 +21,10 @@ sealed partial class Planner
     sealed class WalkPlan
     {
         public string Who, From, To, Set, Anim; public RootCurve Clip;
-        public bool AnchorAtStart;
+        public bool AnchorAtStart, NoTurn;
         public float At, Offset, ClipEnd, Rate, Arrive, Yaw, FinalYaw, StartYaw;
         public string TurnSet, TurnAnim; public RootCurve TurnClip;
-        public float TurnRate, TurnEnd;
+        public float TurnRate, TurnEnd, TurnAlignDeg;
         public Vector3 StartPos, Dest;
         public Vector3 Visual(float t)
         {
@@ -46,8 +46,16 @@ sealed partial class Planner
             if (TurnClip != null && t < TurnEnd)
             {
                 float tt = (t - Arrive) * TurnRate;
+                if (MathF.Abs(TurnAlignDeg) > 1f)
+                {
+                    float y0 = TurnClip.YawAt(0), yEnd = TurnClip.YawAt(TurnClip.Length);
+                    float span = MathX.Wrap(yEnd - y0);
+                    float p = MathF.Abs(span) > 5f ? Math.Clamp(MathX.Wrap(TurnClip.YawAt(tt) - y0) / span, 0f, 1f) : Math.Clamp(tt / MathF.Max(0.1f, TurnClip.Length), 0f, 1f);
+                    return MathX.Wrap(FinalYaw + TurnAlignDeg * (1f - p));
+                }
                 return MathX.Wrap(FinalYaw + TurnClip.YawAt(tt));
             }
+            if (NoTurn && AnchorAtStart) return MathX.Wrap(Yaw + Clip.YawAt(ClipEnd));
             return FinalYaw;
         }
     }
@@ -59,12 +67,16 @@ sealed partial class Planner
         public Dictionary<string, int> Sides = new();       // actor pair -> camera side of the line
         public Dictionary<string, string> Pose = new();     // actor -> "Set.Anim" idle
         public Dictionary<string, float> PosePhase = new(); // actor -> continuous idle start offset
+        public Dictionary<string, string> HeldPairPose = new(); // actor -> persistent paired idle (e.g. hold_hands until kiss)
+        public string HeldPairUntil;
         public Pose EndCam; public string EndState, EndSubject; public int Beat = -1; public bool EndHeld;
         public string EndSetup; public float EndLength; public List<CamKey> EndKeys; public ShotPlan EndShot;
         public int ConsecutiveSingles, BeatNodeIndex;
         public FlowState Copy() => new()
         {
-            At = new(At), Sides = new(Sides), Pose = new(Pose), PosePhase = new(PosePhase), EndCam = EndCam?.Clone(), EndState = EndState, EndSubject = EndSubject, Beat = Beat, EndHeld = EndHeld,
+            At = new(At), Sides = new(Sides), Pose = new(Pose), PosePhase = new(PosePhase),
+            HeldPairPose = new(HeldPairPose), HeldPairUntil = HeldPairUntil,
+            EndCam = EndCam?.Clone(), EndState = EndState, EndSubject = EndSubject, Beat = Beat, EndHeld = EndHeld,
             EndSetup = EndSetup, EndLength = EndLength, EndKeys = EndKeys, EndShot = EndShot, ConsecutiveSingles = ConsecutiveSingles, BeatNodeIndex = BeatNodeIndex,
         };
     }
@@ -326,8 +338,12 @@ sealed partial class Planner
     void AllocateBones()
     {
         // Pinned marks keep their bone where it is (kept nodes stand actors on it); the rest take the free bones.
+        // Prefer numbered Node{N} bones ahead of Pup* bones so ME3's BioStage static wheel cameras (Cam{P}_{O}_{I})
+        // match our actor marks cleanly whenever a dialogue wheel opens.
         var pinned = marks.Values.Where(m => m.Pinned).Select(m => m.Bone).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var free = doc.Stage.Bones.Where(b => b.IsNode && !pinned.Contains(b.Name)).Select(b => b.Name).ToList();
+        var free = doc.Stage.Bones.Where(b => b.IsNode && !pinned.Contains(b.Name))
+            .OrderBy(b => b.Name.StartsWith("node", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .Select(b => b.Name).ToList();
         var order = marks.Values.Where(m => !m.Pinned).OrderBy(m => m.Name.StartsWith("auto_") ? 0 : 1).ToList();
         if (order.Count > free.Count)
             throw new UsageException($"{order.Count} marks but the stage {doc.Stage.Tag} has only {free.Count} actor bones ({string.Join(", ", free)}): use fewer marks");
@@ -426,7 +442,7 @@ sealed partial class Planner
         {
             string tag = ResolveTag(w.Who);
             string from = start.At.GetValueOrDefault(tag);
-            var wp = from == null || from == w.To ? null : PlanWalk(tag, from, w.To, w.At, start, st, np, walks, walkAt);
+            var wp = from == null || from == w.To ? null : PlanWalk(tag, from, w.To, w.At, w.NoTurn, start, st, np, walks, walkAt);
             if (wp != null) walks[tag] = wp;
         }
         if (walks.Count > 0) st.EndCam = null;
@@ -483,6 +499,7 @@ sealed partial class Planner
                             TransSet = w.TurnSet, TransAnim = w.TurnAnim,
                             Set = "HMM_DL_StandingDefault", Anim = "DL_Idle",
                             Pose = true,
+                            TurnAlignDeg = MathF.Round(w.TurnAlignDeg, 1),
                             Rate = MathF.Round(w.TurnRate, 3), StartOffset = 0f,
                             BlendIn = 0f, BlendOut = 0.1f, Weight = 1f, TerminateAll = true,
                             Why = "turn",
@@ -490,18 +507,20 @@ sealed partial class Planner
                     }
                     else
                     {
-                        // Land on Dest at the exact world yaw the walk clip finished facing (zero rotation pop),
-                        // then linearly settle into FinalYaw while blending into standing DL_Idle.
+                        // Land on Dest at the exact arrival frame via BOTH SetFacing (moves pawn to stage bone w.To)
+                        // and BlendIn=0 on walk_settle (zero root-offset blend jitter), then smoothly ease into
+                        // FinalYaw via InterpTrackMove + matching SetFacing so BioStage never locks the torso sideways.
                         key.Add(new() { T = arrT, Pos = MathX.A(w.Dest), Yaw = MathF.Round(arrYaw, 1) });
-                        if (MathF.Abs(MathX.Wrap(w.FinalYaw - arrYaw)) > 2f && arrT < np.Length - 0.15f)
+                        facingList.Add(new() { T = arrT, Mark = w.To, Bone = marks[w.To].Bone, Yaw = MathF.Round(arrYaw, 1) });
+                        if (!w.NoTurn && MathF.Abs(MathX.Wrap(w.FinalYaw - arrYaw)) > 2f && arrT < np.Length - 0.25f)
                         {
-                            float settleEnd = MathF.Round(MathF.Min(arrT + 0.7f, np.Length - 0.05f), 3);
+                            float turnStart = MathF.Round(MathF.Min(arrT + 0.08f, np.Length - 0.20f), 3);
+                            float settleEnd = MathF.Round(MathF.Min(turnStart + 0.85f, np.Length - 0.05f), 3);
+                            if (turnStart > arrT + 0.02f)
+                                key.Add(new() { T = turnStart, Pos = MathX.A(w.Dest), Yaw = MathF.Round(arrYaw, 1) });
                             key.Add(new() { T = settleEnd, Pos = MathX.A(w.Dest), Yaw = MathF.Round(w.FinalYaw, 1) });
                             facingList.Add(new() { T = settleEnd, Mark = w.To, Bone = marks[w.To].Bone, Yaw = MathF.Round(w.FinalYaw, 1) });
-                        }
-                        else
-                        {
-                            facingList.Add(new() { T = arrT, Mark = w.To, Bone = marks[w.To].Bone, Yaw = MathF.Round(w.FinalYaw, 1) });
+                            w.TurnEnd = settleEnd;
                         }
                         np.Gestures[a].Keys.Add(new GestureKey
                         {
@@ -509,7 +528,7 @@ sealed partial class Planner
                             Set = "HMM_DL_StandingDefault", Anim = "DL_Idle",
                             Pose = true,
                             Rate = 1f, StartOffset = 0f,
-                            BlendIn = 0.35f, BlendOut = 0.1f, Weight = 1f, TerminateAll = true,
+                            BlendIn = 0f, BlendOut = 0.1f, Weight = 1f, TerminateAll = true,
                             Why = "walk_settle",
                         });
                     }
@@ -575,8 +594,14 @@ sealed partial class Planner
             foreach (var a in cast)
             {
                 Vector3 o = walks.TryGetValue(a, out var w) ? w.Visual(t) : marks[st.At[a]].Pos;
+                float aYaw = w != null ? w.VisualYaw(t) : yaw[a];
+                if (w == null && st.HeldPairPose.TryGetValue(a, out var hp) && SplitClip(hp) is { } hpc && Clips.Root(hpc.Set, hpc.Anim) is { } rc)
+                {
+                    var off = rc.At(0);
+                    if (off.Length() > 4f) o += MathX.Local(new Vector3(off, 0), aYaw);
+                }
                 bodies.At[a] = (o, o + new Vector3(0, 0, actors[a].Eye));
-                bodies.Yaw[a] = w != null ? w.VisualYaw(t) : yaw[a];
+                bodies.Yaw[a] = aYaw;
             }
             return bodies;
         }
@@ -588,7 +613,12 @@ sealed partial class Planner
             foreach (var (lk, lv) in nd.LookAt)
                 np.LookAt[ResolveTag(lk)] = lv.Equals("none", StringComparison.OrdinalIgnoreCase) ? "none" : ResolveTag(lv);
         PlanPerformance(n, np, st, beat, newBeat, walks);
-        if (moment != null) PlanMomentPerformance(np, moment);
+        if (moment != null) PlanMomentPerformance(np, moment, st);
+        else if (!string.IsNullOrEmpty(st.HeldPairUntil) && n.Id.Equals(st.HeldPairUntil, StringComparison.OrdinalIgnoreCase))
+        {
+            st.HeldPairPose.Clear();
+            st.HeldPairUntil = null;
+        }
         np.Novelty = Novelty(np, yaw);
         st.Beat = b;
         return (np, st);
@@ -864,7 +894,7 @@ sealed partial class Planner
     /// destination for the whole node and the clip's root motion carries the visible body from the previous mark.
     /// The clip, start offset and facing are searched so the visible start lands on the previous mark along clear floor.
     /// </summary>
-    WalkPlan PlanWalk(string who, string from, string to, float at, FlowState startState, FlowState st, NodePlan np, Dictionary<string, WalkPlan> earlierWalks, Dictionary<string, float> nodeWalkAt)
+    WalkPlan PlanWalk(string who, string from, string to, float at, bool noTurn, FlowState startState, FlowState st, NodePlan np, Dictionary<string, WalkPlan> earlierWalks, Dictionary<string, float> nodeWalkAt)
     {
         at = MathF.Max(0f, at);
         string skel = actors[who].Skeleton;
@@ -945,7 +975,7 @@ sealed partial class Planner
                 if (!Clips.Exists(turnSet, anim)) continue;
                 var c = Clips.Root(turnSet, anim);
                 if (c == null || c.T.Length < 4 || c.At(0).Length() > 15f) continue;
-                for (float yaw = startYaw - 18f; yaw <= startYaw + 18f; yaw += 1.5f)
+                for (float yaw = startYaw - 12f; yaw <= startYaw + 12f; yaw += 1.5f)
                 {
                     for (float stopT = 1.0f; stopT <= c.Length; stopT += 0.05f)
                     {
@@ -953,7 +983,7 @@ sealed partial class Planner
                         float miss = MathX.FlatDist(endPos, B);
                         reach = MathF.Min(reach, miss);
                         if (miss > 22f) continue;
-                        float cost = miss + 0.65f * MathF.Abs(MathX.Wrap(yaw - startYaw));
+                        float cost = miss + 1.15f * MathF.Abs(MathX.Wrap(yaw - startYaw));
                         if (cost >= foundCost) continue;
                         bool ok = true;
                         for (float ct = 0; ct <= stopT && ok; ct += 0.15f)
@@ -1001,21 +1031,40 @@ sealed partial class Planner
             best = SearchExitTurn();
             if (best != null)
             {
-                float arrYaw = MathX.Wrap(best.Yaw + best.Clip.YawAt(best.ClipEnd));
-                float endDiff = MathF.Abs(MathX.Wrap(wantYaw - arrYaw));
-                if (endDiff >= 110f && np.Length - at >= 4.0f)
+                best.NoTurn = noTurn;
+                if (!noTurn)
                 {
-                    string turnSet = $"{skel}_DL_Turns";
+                    float arrYaw = MathX.Wrap(best.Yaw + best.Clip.YawAt(best.ClipEnd));
                     float signedTurn = MathX.Wrap(wantYaw - arrYaw);
-                    string prefTurn = signedTurn >= 0 ? "DL_Turn180R_toStandingDefault" : "DL_Turn180L_toStandingDefault";
-                    string altTurn = signedTurn >= 0 ? "DL_Turn180L_toStandingDefault" : "DL_Turn180R_toStandingDefault";
-                    string turnAnim = Clips.Exists(turnSet, prefTurn) ? prefTurn : Clips.Exists(turnSet, altTurn) ? altTurn : null;
-                    if (turnAnim != null)
+                    float endDiff = MathF.Abs(signedTurn);
+                    string turnSet = $"{skel}_DL_Turns";
+                    if (endDiff >= 110f && np.Length - at >= 4.0f)
                     {
-                        needsTurn180 = true;
-                        best.TurnSet = turnSet;
-                        best.TurnAnim = turnAnim;
-                        best.TurnClip = Clips.Root(turnSet, turnAnim);
+                        string prefTurn = signedTurn >= 0 ? "DL_Turn180R_toStandingDefault" : "DL_Turn180L_toStandingDefault";
+                        string altTurn = signedTurn >= 0 ? "DL_Turn180L_toStandingDefault" : "DL_Turn180R_toStandingDefault";
+                        string turnAnim = Clips.Exists(turnSet, prefTurn) ? prefTurn : Clips.Exists(turnSet, altTurn) ? altTurn : null;
+                        if (turnAnim != null)
+                        {
+                            needsTurn180 = true;
+                            best.TurnSet = turnSet;
+                            best.TurnAnim = turnAnim;
+                            best.TurnClip = Clips.Root(turnSet, turnAnim);
+                        }
+                    }
+                    else if (endDiff >= 32f && np.Length - at >= 2.6f)
+                    {
+                        // Medium post-walk turn (32-110 deg): chain BioWare's real 90-degree mocap foot-pivot turn
+                        // (DL_Turn90L/R_Enter, 1.43s) retargeted via TurnAlignDeg so frame 0 matches arrival facing
+                        // and the final frame plants cleanly at 0 deg (DL_Idle) with zero torso twist or foot sliding.
+                        string prefTurn = signedTurn >= 0 ? "DL_Turn90R_Enter" : "DL_Turn90L_Enter";
+                        if (Clips.Exists(turnSet, prefTurn))
+                        {
+                            needsTurn180 = true;
+                            best.TurnSet = turnSet;
+                            best.TurnAnim = prefTurn;
+                            best.TurnClip = Clips.Root(turnSet, prefTurn);
+                            best.TurnAlignDeg = MathX.Wrap(arrYaw - wantYaw);
+                        }
                     }
                 }
             }
@@ -1056,20 +1105,26 @@ sealed partial class Planner
         if (needsTurn180)
         {
             float turnLen = Clips.Length(best.TurnSet, best.TurnAnim);
-            if (float.IsNaN(turnLen) || turnLen <= 0) turnLen = 3.17f;
+            if (float.IsNaN(turnLen) || turnLen <= 0) turnLen = MathF.Abs(best.TurnAlignDeg) > 1f ? 1.43f : 3.17f;
             float avail = MathF.Max(2.2f, np.Length - at - 0.15f);
-            // Share the node naturally between the walk and the 180-degree foot-pivot turn so both complete in-node.
-            float totalRaw = remaining + turnLen;
-            float pace = Math.Clamp(totalRaw / avail, 0.96f, 1.32f);
-            best.Rate = pace;
+            // Keep cabin strolls calm and unhurried (~0.84-0.96x) while giving the foot-pivot turn enough time to
+            // finish cleanly inside the node without feeling rushed.
+            float desiredWalkRate = best.AnchorAtStart && (np.Mood is "tender" or "warm" || director.Name == "bioware_romance") ? 0.86f : 0.94f;
+            float minWalkRate = Math.Clamp((remaining + turnLen * 0.78f) / avail, 0.82f, 1.12f);
+            best.Rate = MathF.Max(desiredWalkRate, MathF.Min(minWalkRate, 0.96f));
             best.Arrive = at + remaining / best.Rate;
-            best.TurnRate = Math.Clamp(turnLen / MathF.Max(1.8f, np.Length - best.Arrive - 0.1f), 0.96f, 1.38f);
+            float turnAvail = MathF.Max(turnLen * 0.78f, np.Length - best.Arrive - 0.12f);
+            best.TurnRate = MathF.Abs(best.TurnAlignDeg) > 1f
+                ? Math.Clamp(turnLen / MathF.Min(turnAvail, turnLen * 1.12f), 0.88f, 1.22f)
+                : Math.Clamp(turnLen / MathF.Max(1.8f, np.Length - best.Arrive - 0.1f), 0.92f, 1.28f);
             best.TurnEnd = best.Arrive + turnLen / best.TurnRate;
         }
         else
         {
-            // Natural pace: play at authored speed unless the remaining window after w.At is a little short or long for it.
-            best.Rate = Math.Clamp(remaining / MathF.Max(1f, np.Length - at - 0.6f), 0.92f, 1.15f);
+            // Calm, unhurried pace for intimate/romance strolls (~0.82-0.92x); natural 0.90-1.10x otherwise.
+            float loRate = best.AnchorAtStart && (np.Mood is "tender" or "warm" || director.Name == "bioware_romance") ? 0.82f : 0.90f;
+            float hiRate = best.AnchorAtStart && (np.Mood is "tender" or "warm" || director.Name == "bioware_romance") ? 0.94f : 1.12f;
+            best.Rate = Math.Clamp(remaining / MathF.Max(1f, np.Length - at - 0.6f), loRate, hiRate);
             best.Arrive = at + remaining / best.Rate;
             best.TurnEnd = best.Arrive;
         }
