@@ -87,6 +87,12 @@ static class Env
         if (GameFiles.TryGetValue(name, out var all)) return all[0];
         throw new FileNotFoundException($"package not found in the game: {nameOrPath}");
     }
+
+    public static string TryResolvePackage(string nameOrPath)
+    {
+        try { return ResolvePackage(nameOrPath); }
+        catch { return null; }
+    }
 }
 
 /// <summary>Minimal --key value / --flag parser.</summary>

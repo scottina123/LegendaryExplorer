@@ -88,8 +88,8 @@ sealed class BeatSpec
     public string Notes;
 }
 
-/// <summary>Who walks to which mark, in which node (default: the beat's first node). At (seconds, default 0) delays the walk start inside the node (e.g. a partner following ~1s after the lead walker). NoTurn keeps the actor's walk-arrival facing without chaining a post-walk turn.</summary>
-sealed class WalkSpec { public string Who, To, Node; public float At; public bool NoTurn; }
+/// <summary>Who walks to which mark, in which node (default: the beat's first node). At (seconds, default 0) delays the walk start inside the node (e.g. a partner following ~1s after the lead walker). NoTurn overrides the automatic post-walk turn heuristic (null = auto: skip unnecessary turns when a walker already arrives within ~65 deg facing their partner).</summary>
+sealed class WalkSpec { public string Who, To, Node; public float At; public bool? NoTurn; }
 
 /// <summary>The generated cutscene: every value the compiler writes, plus the reasoning the checker reports.</summary>
 sealed class Plan

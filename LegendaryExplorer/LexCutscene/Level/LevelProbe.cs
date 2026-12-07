@@ -1,4 +1,7 @@
 using System.Numerics;
+using LegendaryExplorerCore.GameFilesystem;
+using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Unreal;
 using LexCutscene.Dialogue;
 using LexCutscene.Util;
 
@@ -8,6 +11,8 @@ sealed class ProbeResult
 {
     public float[] Center; public float Radius, FloorZ, PawnZ;
     public List<string> Packages = new(), Notes = new();
+    public List<string> SiblingLevels = new();
+    public List<string> SceneCaptures = new();
     public List<Spot> Spots = new();
     public List<NamedPoint> NavPoints = new(), StageBones = new();
     public string Map; public float CmPerPixel;
@@ -24,12 +29,39 @@ static class LevelProbe
 {
     public const float PawnAboveFloor = 88; // pawn origin height over the floor
 
-    public static ProbeResult Run(List<string> packages, Vector3 around, float radius, List<GeoExclude> excludes, string outDir, StageInfo stage = null, Geometry geo = null)
+    public static ProbeResult Run(List<string> packages, Vector3 around, float radius, List<GeoExclude> excludes, string outDir, StageInfo stage = null, Geometry geo = null, bool includeSiblings = false)
     {
-        geo ??= Geometry.Load(packages, around, radius, excludes);
-        var res = new ProbeResult { Center = MathX.A(around), Radius = radius, Packages = packages };
+        var siblings = DiscoverSiblings(packages);
+        var loadList = includeSiblings
+            ? packages.Concat(siblings).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            : packages;
+        geo ??= Geometry.Load(loadList, around, radius, excludes);
+        var res = new ProbeResult { Center = MathX.A(around), Radius = radius, Packages = loadList, SiblingLevels = siblings };
         res.Notes.AddRange(geo.Notes);
         res.Notes.Add($"{geo.Meshes.Count} mesh instances, {geo.Tris.Count} triangles, {geo.NavPoints.Count} navigation points within {radius} cm");
+        if (siblings.Count > 0 && !includeSiblings)
+            res.Notes.Add($"sibling dressing levels available (pass --include-siblings to probe their props): {string.Join(", ", siblings)}");
+        // Scan loaded packages + discovered sibling dressing levels for active SceneCapture2DActors (e.g. Project Variety's
+        // SceneCapCam) whose RTT can bleed onto static BioStage wheel cameras if not guarded.
+        foreach (var pkg in loadList.Concat(siblings).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            string resolved = Env.TryResolvePackage(pkg);
+            if (resolved == null) continue;
+            try
+            {
+                using var pcc = Env.Open(resolved);
+                foreach (var sc in pcc.Exports.Where(e => e.ClassName == "SceneCapture2DActor" && !e.IsDefaultObject))
+                {
+                    if (sc.GetProperty<BoolProperty>("bHidden")?.Value == true) continue;
+                    string tag = sc.GetProperty<NameProperty>("Tag")?.Value.Instanced ?? sc.ObjectName.Instanced;
+                    string entry = $"{Path.GetFileName(resolved)}: {sc.ObjectName.Instanced} (Tag={tag})";
+                    res.SceneCaptures.Add(entry);
+                }
+            }
+            catch { }
+        }
+        if (res.SceneCaptures.Count > 0)
+            res.Notes.Add($"WARNING: active SceneCapture2DActor(s) found ({string.Join("; ", res.SceneCaptures)}) — Compiler.WriteWheelCameras guards SceneCapCam automatically");
         // Reference storey: the floor under the conversation's own stage marks when known (BioWare put people there),
         // else under the probe centre.
         var markFloors = (stage?.Bones.Where(b => b.IsNode) ?? []).Select(b => geo.Floor(b.World + new Vector3(0, 0, 150), 400)).OfType<float>().OrderBy(z => z).ToList();
@@ -79,6 +111,45 @@ static class LevelProbe
             map.Canvas.Save(res.Map);
         }
         return res;
+    }
+
+    /// <summary>Finds co-loaded sibling BioD_* / BioA_* dressing packages for the same area/room (e.g. BioA_Nor_100Cabin -> BioD_Nor_100cabin, BioD_Nor_103CabinExtras...).</summary>
+    public static List<string> DiscoverSiblings(IEnumerable<string> packages)
+    {
+        var given = packages.Select(p => Path.GetFileNameWithoutExtension(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var prefixes = new List<(string Area, string RoomWord)>();
+        foreach (var name in given)
+        {
+            var parts = name.Split('_');
+            if (parts.Length < 3 || !(parts[0].Equals("BioA", StringComparison.OrdinalIgnoreCase) || parts[0].Equals("BioD", StringComparison.OrdinalIgnoreCase)))
+                continue;
+            string area = parts[1];
+            string room = parts[2];
+            // Extract trailing alphabetic room keyword (e.g. "100Cabin" -> "Cabin") and numeric prefix ("100").
+            string word = new string(room.SkipWhile(char.IsDigit).ToArray());
+            if (word.Length >= 4) prefixes.Add((area, word));
+        }
+        if (prefixes.Count == 0) return [];
+        Env.InitLib();
+        var loaded = MELoadedFiles.GetFilesLoadedInGame(MEGame.LE3, includeModDLC: true);
+        var found = new List<string>();
+        foreach (var fn in loaded.Keys)
+        {
+            if (!fn.EndsWith(".pcc", StringComparison.OrdinalIgnoreCase) || fn.Contains("_LOC_", StringComparison.OrdinalIgnoreCase)) continue;
+            string stem = Path.GetFileNameWithoutExtension(fn);
+            if (given.Contains(stem)) continue;
+            var parts = stem.Split('_');
+            if (parts.Length < 3 || !(parts[0].Equals("BioD", StringComparison.OrdinalIgnoreCase) || parts[0].Equals("BioA", StringComparison.OrdinalIgnoreCase))) continue;
+            if (stem.Contains("Conv", StringComparison.OrdinalIgnoreCase) || stem.Contains("Rom", StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var (area, word) in prefixes)
+                if (parts[1].Equals(area, StringComparison.OrdinalIgnoreCase) && parts[2].Contains(word, StringComparison.OrdinalIgnoreCase))
+                {
+                    found.Add(fn);
+                    break;
+                }
+        }
+        found.Sort(StringComparer.OrdinalIgnoreCase);
+        return found;
     }
 
     static Vector3 V(float[] a) => new(a[0], a[1], a[2]);

@@ -94,19 +94,48 @@ sealed class GameRunner : IDisposable
         w.Flush();
     }
 
-    /// <summary>Grabs frames for the given time, handing each (seconds since start, frame) to the sink.</summary>
-    public void Record(double seconds, double fps, Action<double, Frame> sink)
+    /// <summary>Grabs frames for the given time, handing each (seconds since start, frame) to the sink and firing optional timed callbacks.</summary>
+    public void Record(double seconds, double fps, Action<double, Frame> sink, Action<double> onTick = null)
     {
         var sw = Stopwatch.StartNew();
         double step = 1.0 / fps, next = 0;
         while (sw.Elapsed.TotalSeconds < seconds && !proc.HasExited)
         {
             double t = sw.Elapsed.TotalSeconds;
-            if (t < next) { Thread.Sleep(Math.Max(1, (int)((next - t) * 1000) - 1)); continue; }
+            onTick?.Invoke(t);
+            if (t < next) { Thread.Sleep(Math.Max(1, Math.Min(25, (int)((next - t) * 1000) - 1))); continue; }
             next += step;
             if (Grab() is { } f) sink(t, f);
         }
     }
+
+    /// <summary>Posts a synthetic key press (space, enter, up, down, left, right, 1-9, esc) to the LE3 game window.</summary>
+    public void SendKey(string key)
+    {
+        if (hwnd == IntPtr.Zero || string.IsNullOrWhiteSpace(key)) return;
+        ushort vk = key.Trim().ToLowerInvariant() switch
+        {
+            "space" or "skip" => 0x20,
+            "enter" or "return" => 0x0D,
+            "esc" or "escape" => 0x1B,
+            "up" or "w" => 0x26,
+            "down" or "s" => 0x28,
+            "left" or "a" => 0x25,
+            "right" or "d" => 0x27,
+            "1" => 0x31, "2" => 0x32, "3" => 0x33, "4" => 0x34, "5" => 0x35, "6" => 0x36,
+            _ => key.Length == 1 ? (ushort)char.ToUpperInvariant(key[0]) : (ushort)0,
+        };
+        if (vk == 0) return;
+        uint scan = MapVirtualKey(vk, 0);
+        IntPtr lDown = (IntPtr)(1 | (scan << 16));
+        IntPtr lUp = (IntPtr)(1 | (scan << 16) | (1u << 30) | (1u << 31));
+        PostMessage(hwnd, 0x0100, (IntPtr)vk, lDown); // WM_KEYDOWN
+        Thread.Sleep(55);
+        PostMessage(hwnd, 0x0101, (IntPtr)vk, lUp);   // WM_KEYUP
+    }
+
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
     public Frame Grab() => Frame.FromWindow(hwnd);
 

@@ -1,4 +1,5 @@
 using System.Numerics;
+using LexCutscene.Dialogue;
 using LexCutscene.Util;
 
 namespace LexCutscene.Gen;
@@ -15,6 +16,7 @@ static class Preview
     public static object Run(Plan plan, string outDir, string node)
     {
         var scene = Scene.Load(plan);
+        var wheelChoices = LoadWheelChoices(plan);
         Directory.CreateDirectory(outDir);
         var colours = new Dictionary<string, (byte, byte, byte)>();
         int ci = 0;
@@ -28,7 +30,8 @@ static class Preview
                 var s = np.Shots[i];
                 foreach (var (tag, t) in new[] { ("a", s.Start + 0.02f), ("b", (s.Start + s.End) / 2), ("c", s.End - 0.05f) })
                 {
-                    var c = Render(scene, np, s, t, 768, 432, colours, $"{np.Id} shot {i + 1} {s.Size} {s.Type} on {s.Subject} {s.Move} t={t:0.0}s");
+                    var c = Render(scene, np, s, t, 768, 432, colours, $"{np.Id} shot {i + 1} {s.Size} {s.Type} on {s.Subject} {s.Move} t={t:0.0}s",
+                        np.IsWheelHub ? wheelChoices.GetValueOrDefault(np.Id) : null);
                     string path = Path.Combine(outDir, $"{np.Id}_shot{i + 1}{tag}.png");
                     c.Save(path); written.Add(path);
                 }
@@ -46,12 +49,13 @@ static class Preview
             for (int k = 0; k < chunk.Count; k++)
             {
                 var (n, s, i) = chunk[k];
-                var c = Render(scene, n, s, (s.Start + s.End) / 2, W, H, colours, null);
+                var c = Render(scene, n, s, (s.Start + s.End) / 2, W, H, colours, null,
+                    n.IsWheelHub ? wheelChoices.GetValueOrDefault(n.Id) : null);
                 c.Save(Path.Combine(framesDir, $"{n.Id}_s{i + 1}.png"));
                 int x = (k % Cols) * W, y = (k / Cols) * (H + 14);
                 sheet.Paste(c, x, y + 14);
                 string text = n.Text is { Length: > 30 } tx ? tx[..29] + "~" : n.Text ?? "";
-                sheet.Text(x + 2, y + 3, $"{n.Id} {i + 1}/{n.Shots.Count} {s.Size} {s.Type} {Short(s.Subject)} {(s.Move != "static" ? "MOVE " : "")}{text}", (230, 230, 230), 1, false);
+                sheet.Text(x + 2, y + 3, $"{n.Id} {i + 1}/{n.Shots.Count} {(n.IsWheelHub ? "[WHEEL] " : "")}{s.Size} {s.Type} {Short(s.Subject)} {(s.Move != "static" ? "MOVE " : "")}{text}", (230, 230, 230), 1, false);
             }
             string path = Path.Combine(outDir, $"sheet_{page + 1:00}.png");
             sheet.Save(path); written.Add(path);
@@ -63,7 +67,7 @@ static class Preview
 
     static string Short(string s) => s is { Length: > 10 } ? s[..10] : s;
 
-    public static Canvas Render(Scene scene, NodePlan np, ShotPlan shot, float t, int w, int h, Dictionary<string, (byte, byte, byte)> colours, string label)
+    public static Canvas Render(Scene scene, NodePlan np, ShotPlan shot, float t, int w, int h, Dictionary<string, (byte, byte, byte)> colours, string label, List<(string Category, string Text)> wheelChoices = null)
     {
         var pose = Scene.CamAt(shot, t);
         var r = new Raster(w, h, pose);
@@ -83,8 +87,79 @@ static class Preview
             DrawFigure(r, origin, eye, yaw, col, ps, weight, walking);
         }
         var canvas = r.ToCanvas();
+        if (np.IsWheelHub) DrawWheelOverlay(canvas, wheelChoices);
         if (label != null) canvas.Text(4, 4, label, (240, 240, 240));
         return canvas;
+    }
+
+    static Dictionary<string, List<(string Category, string Text)>> LoadWheelChoices(Plan plan)
+    {
+        var map = new Dictionary<string, List<(string Category, string Text)>>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (string.IsNullOrWhiteSpace(plan.Pcc) || !File.Exists(Env.ResolvePackage(plan.Pcc))) return map;
+            var doc = DialogueReader.Read(plan.Pcc, plan.Conversation, plan.Main);
+            foreach (var hub in plan.Nodes.Where(n => n.IsWheelHub))
+            {
+                var dn = doc.Node(hub.Id);
+                if (dn == null || dn.Next.Count <= 1) continue;
+                var list = new List<(string Category, string Text)>();
+                foreach (var rid in dn.Next)
+                    if (doc.Node(rid) is { } rn)
+                        list.Add((rn.Category ?? "", !string.IsNullOrWhiteSpace(rn.Paraphrase) ? rn.Paraphrase : rn.Text ?? rid));
+                if (list.Count > 0) map[hub.Id] = list;
+            }
+        }
+        catch { /* preview works without dialogue choices */ }
+        return map;
+    }
+
+    /// <summary>Draws a mock ME3 dialogue wheel overlay at the bottom center of wheel-hub preview frames.</summary>
+    static void DrawWheelOverlay(Canvas c, List<(string Category, string Text)> choices)
+    {
+        int cx = c.W / 2, cy = c.H - Math.Max(20, c.H / 9);
+        float rx = Math.Max(14f, c.W * 0.045f), ry = rx * 0.52f;
+        // Subtle dark vignette strip behind wheel text so labels stay readable
+        for (int y = Math.Max(0, cy - (int)ry - 16); y < c.H; y++)
+            for (int x = 0; x < c.W; x++) c.Blend(x, y, (8, 12, 18), 0.42f);
+        // Wheel ring (blue ellipse)
+        for (int s = 0; s < 36; s++)
+        {
+            float a0 = s * MathF.PI * 2f / 36f, a1 = (s + 1) * MathF.PI * 2f / 36f;
+            c.Line(cx + MathF.Cos(a0) * rx, cy + MathF.Sin(a0) * ry, cx + MathF.Cos(a1) * rx, cy + MathF.Sin(a1) * ry, (70, 165, 245), 2);
+        }
+        c.Disc(cx, cy, Math.Max(3f, ry * 0.35f), (25, 45, 70));
+        c.Text(c.W - 58, 4, "WHEEL", (110, 200, 255), 1, true);
+        if (choices == null || choices.Count == 0) return;
+
+        string Trim(string s, int max) => s.Length > max ? s[..(max - 1)] + "~" : s;
+        int maxChars = c.W >= 600 ? 28 : 17;
+        foreach (var (cat, txt) in choices)
+        {
+            string label = Trim(txt, maxChars);
+            int tx, ty;
+            if (cat.Contains("INVESTIGATE", StringComparison.OrdinalIgnoreCase))
+            {
+                tx = Math.Max(4, cx - (int)rx - 12 - label.Length * 6); ty = cy - 4;
+                c.Line(cx - rx, cy, cx - rx - 10, cy, (140, 210, 255), 1);
+            }
+            else if (cat.Contains("DISAGREE", StringComparison.OrdinalIgnoreCase) || cat.Contains("RENEGADE", StringComparison.OrdinalIgnoreCase))
+            {
+                tx = Math.Min(c.W - label.Length * 6 - 4, cx + (int)rx + 12); ty = Math.Min(c.H - 10, cy + (int)ry + 2);
+                c.Line(cx + rx * 0.8f, cy + ry * 0.5f, tx - 3, ty + 4, (245, 115, 105), 1);
+            }
+            else if (cat.Contains("AGREE", StringComparison.OrdinalIgnoreCase) || cat.Contains("PARAGON", StringComparison.OrdinalIgnoreCase))
+            {
+                tx = Math.Min(c.W - label.Length * 6 - 4, cx + (int)rx + 12); ty = Math.Max(4, cy - (int)ry - 10);
+                c.Line(cx + rx * 0.8f, cy - ry * 0.5f, tx - 3, ty + 4, (120, 205, 255), 1);
+            }
+            else
+            {
+                tx = Math.Min(c.W - label.Length * 6 - 4, cx + (int)rx + 12); ty = cy - 4;
+                c.Line(cx + rx, cy, tx - 3, ty + 4, (170, 220, 255), 1);
+            }
+            c.Text(tx, ty, label, (235, 245, 255), 1, false);
+        }
     }
 
     static (PoseSample Pose, float Weight, bool Walking) ActivePose(NodePlan np, string actor, float t)

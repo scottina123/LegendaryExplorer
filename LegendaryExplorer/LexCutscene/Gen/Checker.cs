@@ -2,6 +2,7 @@ using System.Numerics;
 using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LexCutscene.Dialogue;
 using LexCutscene.Style;
 using LexCutscene.Util;
@@ -50,8 +51,38 @@ static class Checker
                     if (!bodies.At.ContainsKey(s.Subject)) { fails["subject not placed"] = 1; break; }
                     if (partner != null && !bodies.At.ContainsKey(partner)) partner = null;
                     if (!solver.Valid(pose, s.Subject, partner, s.Type, bodies, out string why, allowTurning: hasWalk)) fails[why] = fails.GetValueOrDefault(why) + 1;
+                    // Near-clip capsule check against every placed actor.
+                    foreach (var (act, (orig, eye)) in bodies.At)
+                    {
+                        if (pose.Pos.Z >= orig.Z - 75f && pose.Pos.Z <= eye.Z + 18f)
+                        {
+                            float hd = MathX.FlatDist(pose.Pos, orig);
+                            if (hd < 30f) fails[$"camera inside {act}'s body ({hd:0} cm)"] = fails.GetValueOrDefault($"camera inside {act}'s body ({hd:0} cm)") + 1;
+                        }
+                    }
                 }
                 foreach (var (why, n) in fails) res.Hard.Add($"{np.Id} {s.Start:0.0}-{s.End:0.0}s {s.Size} {s.Type} on {s.Subject}: {why} ({n} samples)");
+                // Dual-height (FemShep HMF vs MaleShep HMM) headroom check when Player is framed.
+                if (s.Subject.Equals("Player", StringComparison.OrdinalIgnoreCase) || (s.Type == "two" && string.Equals(partner, "Player", StringComparison.OrdinalIgnoreCase)))
+                {
+                    float tm = (s.Start + s.End) / 2f;
+                    var poseM = Scene.CamAt(s, tm);
+                    var bodiesM = scene.BodiesAt(np, tm);
+                    if (bodiesM.At.TryGetValue("Player", out var pb))
+                    {
+                        foreach (var (label, eyeOff) in new[] { ("FemShep", 71f), ("MaleShep", 77f) })
+                        {
+                            var crown = new Vector3(pb.Origin.X, pb.Origin.Y, pb.Origin.Z + eyeOff + 12f);
+                            var chin = new Vector3(pb.Origin.X, pb.Origin.Y, pb.Origin.Z + eyeOff - 14f);
+                            var cp = MathX.Project(poseM.Pos, poseM.Pitch, poseM.Yaw, poseM.Fov, crown);
+                            var np2 = MathX.Project(poseM.Pos, poseM.Pitch, poseM.Yaw, poseM.Fov, chin);
+                            if (cp == null || np2 == null)
+                                res.Warnings.Add($"{np.Id} {s.Size} {s.Type}: Player head off-screen at {label} height");
+                            else if (MathF.Abs(cp.Value.X) > 0.96f || cp.Value.Y > 0.97f || np2.Value.Y < -0.97f)
+                                res.Warnings.Add($"{np.Id} {s.Size} {s.Type}: Player head cropped at {label} height (sx={cp.Value.X:0.00}, top={cp.Value.Y:0.00})");
+                        }
+                    }
+                }
                 float dur = s.End - s.Start;
                 Add("shotLength", dur);
                 if (s.Keys.Count > 1 && dur > 0.3f)
@@ -91,7 +122,50 @@ static class Checker
                 foreach (var tag in new[] { tagA, tagB })
                     if (np.Gestures.TryGetValue(tag, out var mg) && mg.Keys.FirstOrDefault(k => k.Why.StartsWith(mo.Kind, StringComparison.OrdinalIgnoreCase)) is { } mk && mk.Pose && mk.TransAnim != null && mk.BlendIn > 0.06f)
                         res.Warnings.Add($"{np.Id}: {mo.Kind} on {tag} has BlendIn={mk.BlendIn:0.00}s (use 0s with TerminateAll to prevent slide-pull)");
+                // Two-actor FK contact validation for primary cheek_touch moments (skip lowering continuation tails) across HMF & HMM heights.
+                if (mo.Kind.Equals("cheek_touch", StringComparison.OrdinalIgnoreCase)
+                    && (mo.StartOffset ?? 0f) <= 2.0f
+                    && np.ActorKeys.TryGetValue(tagA, out var cka) && cka.Count > 0
+                    && np.ActorKeys.TryGetValue(tagB, out var ckb) && ckb.Count > 0
+                    && np.Gestures.TryGetValue(tagA, out var cga)
+                    && cga.Keys.FirstOrDefault(k => k.Why.StartsWith("cheek_touch", StringComparison.OrdinalIgnoreCase)) is { } ckaKey)
+                {
+                    float sp = MathX.FlatDist(V(cka[0].Pos), V(ckb[0].Pos));
+                    string aSet = ckaKey.TransSet ?? ckaKey.Set;
+                    string aAnim = ckaKey.TransAnim ?? ckaKey.Anim;
+                    float fwd = ckaKey.RootForwardCm;
+                    float sh = ckaKey.ShoulderScale > 0 ? ckaKey.ShoulderScale : 1f;
+                    var ckbKey = np.Gestures.TryGetValue(tagB, out var cgb) ? cgb.Keys.FirstOrDefault(k => k.Why.StartsWith("cheek_touch", StringComparison.OrdinalIgnoreCase)) : null;
+                    float bLean = ckbKey?.RootForwardCm ?? 0f;
+                    float bHead = ckbKey?.HeadLeanDeg ?? 0f;
+                    float recvH = plan.Actors.TryGetValue(tagB, out var bi) && bi.Skeleton.Equals("HMF", StringComparison.OrdinalIgnoreCase) ? ContactSolver.HmfHeadZ : ContactSolver.HmmHeadZ;
+                    var heights = tagA.Equals("Player", StringComparison.OrdinalIgnoreCase)
+                        ? new[] { ("FemShep", ContactSolver.HmfHeadZ), ("MaleShep", ContactSolver.HmmHeadZ) }
+                        : new[] { (tagA, plan.Actors.TryGetValue(tagA, out var ai) && ai.Skeleton.Equals("HMF", StringComparison.OrdinalIgnoreCase) ? ContactSolver.HmfHeadZ : ContactSolver.HmmHeadZ) };
+                    foreach (var (lbl, th) in heights)
+                    {
+                        var ev = ContactSolver.EvaluateCheekTouch(aSet, aAnim, ckaKey.TrimStart, sp, fwd, sh, bLean, bHead, th, recvH);
+                        if (!ev.Available) continue;
+                        if (ev.DistToHeadCenterCm < 7.0f)
+                            res.Warnings.Add($"{np.Id}: cheek_touch clips partner head on {lbl} (palm {ev.DistToHeadCenterCm:0.0} cm from head center)");
+                        else if (ev.DistToCheekCm > 10.5f)
+                            res.Warnings.Add($"{np.Id}: cheek_touch palm misses cheek on {lbl} by {ev.DistToCheekCm:0.0} cm");
+                    }
+                }
                 if (mo.FadeOut && np.Fade == null) res.Hard.Add($"{np.Id}: fade to black missing");
+            }
+            // Stationary InterpTrackMove yaw-spin check: flag large in-place rotations without a walk/turn clip.
+            foreach (var (actor, akeys) in np.ActorKeys)
+            {
+                if (akeys.Count < 2) continue;
+                bool hasWalkOrTurn = np.Gestures.TryGetValue(actor, out var ag) && ag.Keys.Any(k => k.Why is "walk" or "turn");
+                for (int ki = 1; ki < akeys.Count; ki++)
+                {
+                    float dist = MathX.FlatDist(V(akeys[ki - 1].Pos), V(akeys[ki].Pos));
+                    float dyaw = MathF.Abs(MathX.Wrap(akeys[ki].Yaw - akeys[ki - 1].Yaw));
+                    if (dist < 5f && dyaw > 20f && !hasWalkOrTurn)
+                        res.Warnings.Add($"{np.Id}: {actor} spins {dyaw:0} deg in place ({akeys[ki - 1].T:0.1}-{akeys[ki].T:0.1}s) without a turn clip");
+                }
             }
             if (np.Novelty is { Distance: < 0.35f } nv) res.CloseToBioWare.Add($"{np.Id}: shot pattern {nv.Distance:0.00} from {nv.Nearest}");
             // Walks: the visible body must stay on clear floor and face along its travel direction.
@@ -127,6 +201,7 @@ static class Checker
                             res.Warnings.Add($"{np.Id}: speaker {actor} plays head-nod clip {k.Set}.{k.Anim} on a question line");
             }
         }
+        CheckJumpCuts(plan, res);
         foreach (var (k, list) in values)
         {
             if (!style.Metrics.TryGetValue(k, out var p) || p.N == 0) continue;
@@ -145,6 +220,51 @@ static class Checker
 
     static Vector3 V(float[] a) => new(a[0], a[1], a[2]);
 
+    /// <summary>Flags subtle jump cuts between consecutive conversation nodes (including predecessor -> wheel hub).</summary>
+    static void CheckJumpCuts(Plan plan, CheckResult res)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(plan.Pcc) || !File.Exists(Env.ResolvePackage(plan.Pcc))) return;
+            var doc = DialogueReader.Read(plan.Pcc, plan.Conversation, plan.Main);
+            var byId = plan.Nodes.Where(n => !n.Keep && n.Shots.Count > 0).ToDictionary(n => n.Id, StringComparer.OrdinalIgnoreCase);
+            string StagingKey(NodePlan np) => string.Join("|", np.Facing.OrderBy(k => k.Key).Select(k => $"{k.Key}={(k.Value.Count > 0 ? k.Value[^1].Bone : "")}"));
+
+            foreach (var n in doc.Nodes)
+            {
+                if (!byId.TryGetValue(n.Id, out var pred)) continue;
+                // Follow through 0-length auto-continue nodes (like R83 -> E92, R88 -> E88) to find the real next shot.
+                var targets = new List<NodePlan>();
+                foreach (var nxId in n.Next)
+                {
+                    if (byId.TryGetValue(nxId, out var direct)) targets.Add(direct);
+                    else if (doc.Node(nxId) is { } mid)
+                        foreach (var nx2 in mid.Next)
+                            if (byId.TryGetValue(nx2, out var indirect)) targets.Add(indirect);
+                }
+                var endKey = pred.Shots[^1].Keys[^1];
+                Vector3 p0 = V(endKey.Pos);
+                Vector3 f0 = MathX.Forward(endKey.Rot[1], endKey.Rot[2]);
+                string st0 = StagingKey(pred);
+                foreach (var next in targets)
+                {
+                    if (next.Id == pred.Id || StagingKey(next) != st0) continue;
+                    var startKey = next.Shots[0].Keys[0];
+                    Vector3 p1 = V(startKey.Pos);
+                    Vector3 f1 = MathX.Forward(startKey.Rot[1], startKey.Rot[2]);
+                    float dPos = Vector3.Distance(p0, p1);
+                    float dAng = MathF.Acos(Math.Clamp(Vector3.Dot(f0, f1), -1f, 1f)) * MathX.Deg;
+                    float dFov = MathF.Abs(startKey.Fov - endKey.Fov);
+                    // Ignore intentional camera holds (identical setup) and clear cuts (>= 24 deg or >= 45 cm or >= 5 deg FOV).
+                    bool intentionalHold = !next.IsWheelHub && dPos < 4f && dAng < 2f && dFov < 1f;
+                    if (!intentionalHold && dPos < 45f && dAng < 24f && dFov < 5f)
+                        res.Warnings.Add($"{pred.Id} -> {next.Id}{(next.IsWheelHub ? " (wheel)" : "")}: jump cut (dPos={dPos:0} cm, dAng={dAng:0} deg, dFov={dFov:0.0})");
+                }
+            }
+        }
+        catch { /* optional check when dialogue package is not present */ }
+    }
+
     /// <summary>Reads the compiled package back: broken references, director cuts to missing groups, unknown bones, unlisted clips.</summary>
     static void CheckPackage(Plan plan, string loc, string main, CheckResult res)
     {
@@ -160,6 +280,53 @@ static class Checker
                 if (stage != null && DialogueReader.ReadStageActor(stage).Bones.FirstOrDefault(b => b.Name.Equals(mk.Bone, StringComparison.OrdinalIgnoreCase)) is { } bone
                     && MathX.FlatDist(bone.World, V(mk.Pos)) > 2)
                     res.Package.Add($"stage bone {mk.Bone} is {MathX.FlatDist(bone.World, V(mk.Pos)):0} cm from mark {name}: the stage edit did not take");
+            // Post-compile BioStage static wheel camera validator: verify LOD0.RequiredBones safety, UE3 FName
+            // trailing-number splitting, archetype/instance SkeletalMesh parity, and paired + fallback Cam tags.
+            if (stage != null && plan.Nodes.Any(n => !n.Keep && n.IsWheelHub && n.Shots.Count > 0))
+            {
+                var comp = stage.GetProperty<ObjectProperty>("m_pMeshComp")?.ResolveToEntry(m) as ExportEntry
+                           ?? m.Exports.FirstOrDefault(e => e.Parent == stage && e.ClassName == "SkeletalMeshComponent");
+                var skExp = comp?.GetProperty<ObjectProperty>("SkeletalMesh")?.ResolveToEntry(m) as ExportEntry;
+                if (skExp == null)
+                    res.Package.Add($"BioStage {plan.StageTag}: missing SkeletalMesh on {comp?.ObjectName.Instanced}");
+                else
+                {
+                    if (stage.Archetype is ExportEntry stageArch && stageArch.FileRef == m && m.Exports.Count(e => e.Archetype == stageArch) == 1)
+                    {
+                        var archComp = stageArch.GetProperty<ObjectProperty>("m_pMeshComp")?.ResolveToEntry(m) as ExportEntry
+                                       ?? m.Exports.FirstOrDefault(e => e.Parent == stageArch && e.ClassName == "SkeletalMeshComponent");
+                        var archSk = archComp?.GetProperty<ObjectProperty>("SkeletalMesh")?.ResolveToEntry(m) as ExportEntry;
+                        if (archSk != skExp)
+                            res.Package.Add($"BioStage {plan.StageTag}: archetype mesh ({archSk?.ObjectName.Instanced}) differs from instance mesh ({skExp.ObjectName.Instanced})");
+                    }
+                    var sk = ObjectBinary.From<SkeletalMesh>(skExp);
+                    int reqBones = sk.LODModels is { Length: > 0 } ? sk.LODModels[0].RequiredBones.Length : 0;
+                    if (reqBones > 0 && sk.RefSkeleton.Length > reqBones)
+                        res.Package.Add($"BioStage {plan.StageTag}: RefSkeleton has {sk.RefSkeleton.Length} bones > LOD0.RequiredBones ({reqBones}) - static wheel cameras will teleport outside the level");
+                    var camProps = stage.GetProperty<ArrayProperty<StructProperty>>("m_aCameraList") ?? new("m_aCameraList");
+                    var stageBin = ObjectBinary.From<BioStage>(stage);
+                    var skNames = sk.RefSkeleton.ToDictionary(b => b.Name.Instanced, b => b.Name, StringComparer.OrdinalIgnoreCase);
+                    var propNames = camProps.Select(c => c.GetProp<NameProperty>("nmCameraTag")?.Value).Where(n => n.HasValue).ToDictionary(n => n.Value.Instanced, n => n.Value, StringComparer.OrdinalIgnoreCase);
+                    var binNames = stageBin.CameraList.Keys.ToDictionary(k => k.Instanced, k => k, StringComparer.OrdinalIgnoreCase);
+                    static string BoneNum(string b) => !string.IsNullOrEmpty(b) && b.StartsWith("node", StringComparison.OrdinalIgnoreCase) && b.Length > 4 && b[4..].All(char.IsDigit) ? b[4..] : null;
+                    string oTag = plan.OwnerTag ?? plan.Actors.Keys.FirstOrDefault(k => !k.Equals("Player", StringComparison.OrdinalIgnoreCase));
+                    foreach (var hub in plan.Nodes.Where(n => !n.Keep && n.IsWheelHub && n.Shots.Count > 0))
+                    {
+                        string pNum = BoneNum(hub.Facing.TryGetValue("Player", out var pf) && pf.Count > 0 ? pf[^1].Bone : null);
+                        string oNum = BoneNum(oTag != null && hub.Facing.TryGetValue(oTag, out var of) && of.Count > 0 ? of[^1].Bone : null);
+                        if (pNum == null || oNum == null) continue;
+                        foreach (var tag in new[] { $"Cam{pNum}_{oNum}_1", $"Cam{pNum}_0_1" })
+                        {
+                            if (!skNames.TryGetValue(tag, out var skn)) res.Package.Add($"{hub.Id}: BioStage mesh missing wheel camera bone {tag}");
+                            else if (skn.Number == 0) res.Package.Add($"{hub.Id}: BioStage bone {tag} has FName Number=0 (must use FromInstancedString for ME3 lookup)");
+                            if (!propNames.TryGetValue(tag, out var pn) || !binNames.TryGetValue(tag, out var bn))
+                                res.Package.Add($"{hub.Id}: BioStage m_aCameraList/binary missing wheel camera {tag}");
+                            else if (pn.Number == 0 || bn.Number == 0)
+                                res.Package.Add($"{hub.Id}: BioStage camera {tag} has FName Number=0");
+                        }
+                    }
+                }
+            }
         }
         using var pcc = MEPackageHandler.OpenMEPackage(loc, forceLoadFromDisk: true);
         var convExport = pcc.Exports.First(e => e.ClassName == "BioConversation" && e.ObjectName.Instanced.Equals(plan.Conversation, StringComparison.OrdinalIgnoreCase));

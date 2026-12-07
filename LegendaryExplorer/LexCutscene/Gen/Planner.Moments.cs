@@ -50,6 +50,48 @@ sealed partial class Planner
         throw new UsageException($"moment {m.Node}: unknown kind '{m.Kind}' (known: {string.Join(", ", PairClips.Keys)})");
     }
 
+    readonly Dictionary<string, ContactSolver.CheekSolveResult> cheekSolves = new(StringComparer.OrdinalIgnoreCase);
+
+    float HeadHeightOf(string tag)
+    {
+        if (actors.TryGetValue(tag, out var ai))
+            return ai.Skeleton.Equals("HMF", StringComparison.OrdinalIgnoreCase) ? ContactSolver.HmfHeadZ : ContactSolver.HmmHeadZ;
+        return ContactSolver.HmmHeadZ;
+    }
+
+    ContactSolver.CheekSolveResult GetCheekSolve(MomentSpec m, string a, string b, (string Set, string Enter, string Idle)[] clips)
+    {
+        if (cheekSolves.TryGetValue(m.Node, out var cached)) return cached;
+        // Continuation cheek_touch nodes (startOffset > 2s, lowering hand off the cheek) must reuse the primary
+        // touch node's solved spacing/reach/shoulder-scale so the hand stays locked seamlessly across the cut.
+        if ((m.StartOffset ?? 0f) > 2.0f)
+        {
+            var primary = spec.Moments.FirstOrDefault(x => x != m
+                && x.Kind.Equals("cheek_touch", StringComparison.OrdinalIgnoreCase)
+                && (x.StartOffset ?? 0f) <= 2.0f
+                && ResolveTag(x.A).Equals(a, StringComparison.OrdinalIgnoreCase)
+                && ResolveTag(x.B).Equals(b, StringComparison.OrdinalIgnoreCase));
+            if (primary != null)
+            {
+                var pSolve = GetCheekSolve(primary, a, b, ResolveMomentClips(primary));
+                cheekSolves[m.Node] = pSolve;
+                return pSolve;
+            }
+        }
+        bool isPlayer = a.Equals("Player", StringComparison.OrdinalIgnoreCase);
+        float startOff = m.StartOffset ?? 0.95f;
+        var res = ContactSolver.SolveCheekTouch(
+            clips[0].Set, clips[0].Enter, startOff,
+            m.Spacing > 0 ? m.Spacing : null,
+            m.RootForwardCm, m.ShoulderScale,
+            CheekTouchPartnerLeanCm, CheekTouchPartnerHeadLeanDeg,
+            checkBothGenders: isPlayer,
+            toucherHeadZ: HeadHeightOf(a),
+            receiverHeadZ: HeadHeightOf(b));
+        cheekSolves[m.Node] = res;
+        return res;
+    }
+
     /// <summary>Puts each moment's two actors at the clip pair's spacing, face to face, for the whole beat it happens in.</summary>
     void StageMoments()
     {
@@ -57,11 +99,12 @@ sealed partial class Planner
         {
             if (doc.Node(m.Node) == null) throw new UsageException($"moment: no node {m.Node}");
             var clips = ResolveMomentClips(m);
-            float spacing = m.Spacing > 0 ? m.Spacing : DefaultMomentSpacing(m.Kind);
+            string a = ResolveTag(m.A), b = ResolveTag(m.B);
+            ContactSolver.CheekSolveResult fkSolve = m.Kind.Equals("cheek_touch", StringComparison.OrdinalIgnoreCase) ? GetCheekSolve(m, a, b, clips) : null;
+            float spacing = m.Spacing > 0 ? m.Spacing : fkSolve?.Spacing ?? DefaultMomentSpacing(m.Kind);
             foreach (var c in clips)
                 foreach (var anim in new[] { c.Enter, c.Idle }.Where(x => !string.IsNullOrEmpty(x)).Distinct())
                     if (!Clips.Exists(c.Set, anim)) throw new UsageException($"moment {m.Node}: clip {c.Set}.{anim} is not in the animation index");
-            string a = ResolveTag(m.A), b = ResolveTag(m.B);
             var beat = beats[beatOf[m.Node]];
             string MarkOf(string tag)
             {
@@ -89,7 +132,8 @@ sealed partial class Planner
             mA.Yaw = MathF.Round(yaw, 1); mB.Yaw = MathF.Round(MathX.Wrap(yaw + 180), 1);
             mA.Facing = mB.Facing = null;
             if (!Capsule(moved.Pos)) plan.Notes.Add($"moment {m.Node}: mark {moved.Name} at {Fmt(moved.Pos)} is within a body's width of geometry (check the probe map)");
-            plan.Notes.Add($"moment {m.Node} ({m.Kind}): {a} (A) on {mA.Name}, {b} (B) on {mB.Name}, {spacing:0} cm apart face to face; {moved.Name} moved to {Fmt(moved.Pos)}");
+            string fkNote = fkSolve != null ? $" [FK: fwd={fkSolve.RootForwardCm:0.0}cm sh={fkSolve.ShoulderScale:0.00} HMF/HMM miss={fkSolve.HmfMissCm:0.0}/{fkSolve.HmmMissCm:0.0}cm head={fkSolve.MinHeadDistCm:0.0}cm]" : "";
+            plan.Notes.Add($"moment {m.Node} ({m.Kind}): {a} (A) on {mA.Name}, {b} (B) on {mB.Name}, {spacing:0} cm apart face to face; {moved.Name} moved to {Fmt(moved.Pos)}{fkNote}");
         }
     }
 
@@ -349,6 +393,9 @@ sealed partial class Planner
                 gp.StartPoseOffset = 0f;
                 gp.Keys.Clear();
                 bool isContinuation = isCheekTouch && (m.StartOffset ?? 0f) > 2.0f;
+                var fk = isCheekTouch ? GetCheekSolve(m, tags[0], tags[1], clips) : null;
+                float solveFwd = m.RootForwardCm ?? fk?.RootForwardCm ?? CheekTouchRootForwardCm;
+                float solveSh = m.ShoulderScale ?? fk?.ShoulderScale ?? CheekTouchShoulderScale;
                 float aTrim = m.StartOffset ?? 0.95f;
                 float useTrim = isCheekTouch ? (i == 0 ? startOff : aTrim) : startOff;
                 float clipT = fireAt;
@@ -363,8 +410,8 @@ sealed partial class Planner
                         Set = "HMM_DL_StandingDefault", Anim = "DL_Idle", Pose = true,
                         TrimStart = useTrim > 0.05f ? useTrim : 0f,
                         TargetLengthSec = i == 1 ? 6.567f : 0f,
-                        RootForwardCm = i == 0 ? (m.RootForwardCm ?? CheekTouchRootForwardCm) : CheekTouchPartnerLeanCm,
-                        ShoulderScale = i == 0 ? (m.ShoulderScale ?? CheekTouchShoulderScale) : 0f,
+                        RootForwardCm = i == 0 ? solveFwd : CheekTouchPartnerLeanCm,
+                        ShoulderScale = i == 0 ? solveSh : 0f,
                         HeadLeanDeg = i == 1 ? CheekTouchPartnerHeadLeanDeg : 0f,
                         Rate = rate, StartOffset = 0f,
                         BlendIn = 0f, BlendOut = 0.45f, Weight = 1f,
@@ -379,8 +426,8 @@ sealed partial class Planner
                         T = clipT, Set = set, Anim = enter, Pose = false,
                         TrimStart = useTrim > 0.05f ? useTrim : 0f,
                         TargetLengthSec = isCheekTouch && i == 1 ? 6.567f : 0f,
-                        RootForwardCm = isCheekTouch ? (i == 0 ? (m.RootForwardCm ?? CheekTouchRootForwardCm) : CheekTouchPartnerLeanCm) : 0f,
-                        ShoulderScale = isCheekTouch && i == 0 ? (m.ShoulderScale ?? CheekTouchShoulderScale) : 0f,
+                        RootForwardCm = isCheekTouch ? (i == 0 ? solveFwd : CheekTouchPartnerLeanCm) : 0f,
+                        ShoulderScale = isCheekTouch && i == 0 ? solveSh : 0f,
                         HeadLeanDeg = isCheekTouch && i == 1 ? CheekTouchPartnerHeadLeanDeg : 0f,
                         Rate = rate, StartOffset = 0f,
                         BlendIn = 0.30f,

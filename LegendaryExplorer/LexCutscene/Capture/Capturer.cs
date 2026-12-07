@@ -47,8 +47,17 @@ static class Capturer
             using var game = new GameRunner(log);
             game.Launch(TestDlc.Map);
             game.WaitForWorld();
+            if (!string.IsNullOrWhiteSpace(scene.Gender))
+            {
+                bool female = scene.Gender.StartsWith("f", StringComparison.OrdinalIgnoreCase);
+                GameRunner.Send($"CONSOLECOMMAND setbool 66 {(female ? 1 : 0)}");
+                res.Notes.Add($"set player gender plot bool 66={(female ? 1 : 0)} ({scene.Gender})");
+                Thread.Sleep(250);
+            }
             GameRunner.Send("REMOTEEVENT " + TestDlc.PlayEvent);
-            log($"sent {TestDlc.PlayEvent}; recording {seconds:0}s at {fps} fps");
+            var inputs = (scene.Inputs ?? []).OrderBy(x => x.At).ToList();
+            int nextInput = 0;
+            log($"sent {TestDlc.PlayEvent}; recording {seconds:0}s at {fps} fps" + (inputs.Count > 0 ? $" with {inputs.Count} scripted input(s)" : ""));
             // PNG encoding runs beside the grabbing so the frame rate holds.
             var queue = new BlockingCollection<(int I, double T, Frame F)>(64);
             var writers = Enumerable.Range(0, 3).Select(_ => Task.Run(() =>
@@ -60,7 +69,23 @@ static class Capturer
                 }
             })).ToArray();
             int n = 0;
-            game.Record(seconds, fps, (t, f) => queue.Add((n++, t, f)));
+            game.Record(seconds, fps, (t, f) => queue.Add((n++, t, f)), t =>
+            {
+                while (nextInput < inputs.Count && t >= inputs[nextInput].At)
+                {
+                    var inp = inputs[nextInput++];
+                    if (!string.IsNullOrWhiteSpace(inp.Command))
+                    {
+                        GameRunner.Send("CONSOLECOMMAND " + inp.Command);
+                        res.Notes.Add($"input @{t:0.2}s: cmd '{inp.Command}'");
+                    }
+                    if (!string.IsNullOrWhiteSpace(inp.Key))
+                    {
+                        game.SendKey(inp.Key);
+                        res.Notes.Add($"input @{t:0.2}s: key '{inp.Key}'");
+                    }
+                }
+            });
             queue.CompleteAdding();
             Task.WaitAll(writers);
             res.Frames = n;

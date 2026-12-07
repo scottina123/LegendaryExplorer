@@ -8,6 +8,14 @@ using LexCutscene.Util;
 
 namespace LexCutscene.Capture;
 
+/// <summary>A scripted key press or console command fired at a specific time (seconds) during capture.</summary>
+sealed class TimedInput
+{
+    public double At;
+    public string Key;      // space, enter, up, down, left, right, 1-6, esc
+    public string Command;  // optional LE3 console command sent via CONSOLECOMMAND
+}
+
 /// <summary>What to load and play for one in-game capture.</summary>
 sealed class CaptureScene
 {
@@ -24,6 +32,10 @@ sealed class CaptureScene
     public string StartNode;
     /// <summary>Optional fast-capture node count limit (0 = play entire path to end).</summary>
     public int MaxNodes;
+    /// <summary>Optional player gender override ("female" | "male") applied via plot bool 66 before starting the scene.</summary>
+    public string Gender;
+    /// <summary>Optional scripted keypresses/commands fired during recording (e.g. selecting wheel choices or testing line skips).</summary>
+    public List<TimedInput> Inputs = new();
 }
 
 /// <summary>
@@ -143,6 +155,14 @@ static class TestDlc
             && !levels.Contains("BioD_Nor", StringComparer.OrdinalIgnoreCase))
         {
             levels.Insert(0, "BioD_Nor");
+        }
+        // Casual squadmate packages (BioH_*_NC) require their base BioH_* package (holding the actual BioPawn)
+        // plus BioP_Global_NC when streamed standalone in LexCutTest.
+        foreach (var nc in levels.Where(l => l.StartsWith("BioH_", StringComparison.OrdinalIgnoreCase) && l.EndsWith("_NC", StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            string baseHench = nc[..^3];
+            if (!levels.Any(l => l.Equals(baseHench, StringComparison.OrdinalIgnoreCase)) && Env.TryResolvePackage(baseHench) != null)
+                levels.Insert(levels.IndexOf(nc), baseHench);
         }
         foreach (var lv in levels)
         {

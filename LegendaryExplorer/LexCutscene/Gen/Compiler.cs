@@ -1372,10 +1372,13 @@ sealed class Compiler
             }
         }
         var seqs = dyn.GetProperty<ArrayProperty<ObjectProperty>>("Sequences") ?? new("Sequences");
-        seqs.Add(new ObjectProperty(clip));
-        dyn.WriteProperty(seqs);
-        res.ClipsListed++;
-        Log($"clip {set}.{anim} {(import ? "imported" : "listed")}");
+        if (!seqs.Any(o => o.Value == clip.UIndex))
+        {
+            seqs.Add(new ObjectProperty(clip));
+            dyn.WriteProperty(seqs);
+            res.ClipsListed++;
+            Log($"clip {set}.{anim} {(import ? "imported" : "listed")}");
+        }
     }
 
     /// <summary>
@@ -1439,6 +1442,13 @@ sealed class Compiler
             string derivedAnim = $"{gp.StartPoseAnim}_LC_Sp{pct}";
             string cacheKey = $"{gp.StartPoseSet}.{derivedAnim}";
             if (built.TryGetValue(cacheKey, out var existing)) { derivedStartPoses[gp] = existing; continue; }
+            if (FindAnimInPcc(gp.StartPoseSet, derivedAnim) is { } alreadySlow)
+            {
+                AddClipToSet(gp.StartPoseSet, derivedAnim, alreadySlow, import: false);
+                built[cacheKey] = derivedAnim;
+                derivedStartPoses[gp] = derivedAnim;
+                continue;
+            }
 
             var srcExp = FindAnimInPcc(gp.StartPoseSet, gp.StartPoseAnim, importIfMissing: true);
             if (srcExp == null) continue;
@@ -1484,6 +1494,13 @@ sealed class Compiler
             string derivedAnim = $"{anim}_LC_{suffix}";
             string cacheKey = $"{set}.{derivedAnim}";
             if (built.TryGetValue(cacheKey, out var existing)) { derivedAnims[k] = existing; continue; }
+            if (FindAnimInPcc(set, derivedAnim) is { } alreadyDerived)
+            {
+                AddClipToSet(set, derivedAnim, alreadyDerived, import: false);
+                built[cacheKey] = derivedAnim;
+                derivedAnims[k] = derivedAnim;
+                continue;
+            }
 
             var srcExp = FindAnimInPcc(set, anim, importIfMissing: true);
             if (srcExp == null) { Warn($"derived clip {set}.{derivedAnim}: source {set}.{anim} not found in package"); continue; }

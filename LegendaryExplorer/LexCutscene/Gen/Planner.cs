@@ -894,7 +894,7 @@ sealed partial class Planner
     /// destination for the whole node and the clip's root motion carries the visible body from the previous mark.
     /// The clip, start offset and facing are searched so the visible start lands on the previous mark along clear floor.
     /// </summary>
-    WalkPlan PlanWalk(string who, string from, string to, float at, bool noTurn, FlowState startState, FlowState st, NodePlan np, Dictionary<string, WalkPlan> earlierWalks, Dictionary<string, float> nodeWalkAt)
+    WalkPlan PlanWalk(string who, string from, string to, float at, bool? noTurn, FlowState startState, FlowState st, NodePlan np, Dictionary<string, WalkPlan> earlierWalks, Dictionary<string, float> nodeWalkAt)
     {
         at = MathF.Max(0f, at);
         string skel = actors[who].Skeleton;
@@ -1031,12 +1031,18 @@ sealed partial class Planner
             best = SearchExitTurn();
             if (best != null)
             {
-                best.NoTurn = noTurn;
-                if (!noTurn)
+                float arrYaw = MathX.Wrap(best.Yaw + best.Clip.YawAt(best.ClipEnd));
+                float signedTurn = MathX.Wrap(wantYaw - arrYaw);
+                float endDiff = MathF.Abs(signedTurn);
+                float estArrive = at + best.ClipEnd / 0.86f;
+                bool isListener = !who.Equals(np.Speaker, StringComparison.OrdinalIgnoreCase);
+                // Smart default: if the walker already lands within ~65 deg of their partner (a natural 3/4 listening
+                // angle) as a listener or near the end of the node before a cut, skip extra post-walk turning so they
+                // never twist or pivot awkwardly on arrival. Explicit noTurn: true/false always wins.
+                bool skipTurn = noTurn ?? (endDiff <= 65f && (isListener || np.Length - estArrive < 2.0f));
+                best.NoTurn = skipTurn;
+                if (!skipTurn)
                 {
-                    float arrYaw = MathX.Wrap(best.Yaw + best.Clip.YawAt(best.ClipEnd));
-                    float signedTurn = MathX.Wrap(wantYaw - arrYaw);
-                    float endDiff = MathF.Abs(signedTurn);
                     string turnSet = $"{skel}_DL_Turns";
                     if (endDiff >= 110f && np.Length - at >= 4.0f)
                     {

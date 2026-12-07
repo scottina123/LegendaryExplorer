@@ -16,19 +16,21 @@ static class Verbs
               Learn BioWare's cutscene style from the cutscene corpus (one-off).
           style report [--section framing|editing|motion|performance|blocking]
               Human-readable summary of the learned style.
-          probe-level --level <pcc>[,<pcc>...] --around x,y,z [--radius 900] [--out <dir>]
-              Walkable floor, clearance and candidate marks, plus a labelled top-down PNG.
+          probe-level --level <pcc>[,<pcc>...] --around x,y,z [--radius 900] [--include-siblings] [--out <dir>]
+              Walkable floor, clearance and candidate marks, sibling dressing & SceneCapture2DActor scan, plus a top-down PNG.
           plan --spec <spec.json> [--seed n] [--variants k] [--out plan.json]
               Generate a new cutscene for the spec (no package writes).
           compile --plan <plan.json> [--out-dir <dir> | --in-place]
               Write the plan into the packages (backs them up first).
+          deploy --plan <plan.json> --dlc <DLC name or dir> [--from <out dir>] [--backup] [--dry-run]
+              Copy compiled main + LOC packages into a target DLC folder (auto-locates existing files, verifies SHA-256).
           check --plan <plan.json>
               Hard + style + novelty validation of a plan.
           preview --plan <plan.json> [--node E3] --out <dir>
               Rendered view per shot (geometry + articulated 3D actors) + contact sheet + interactive storyboard.html.
           storyboard --plan <plan.json> [--preview <dir>] [--capture <dir>] [--check] [--out storyboard.html]
               Generate an interactive HTML storyboard with shots, measured animation kinematics, and 5% polish overrides.
-          capture --scene <scene.json> [--node E44|R69] [--count n] [--out <dir>] [--seconds auto] [--fps 8] | capture --cleanup
+          capture --scene <scene.json> [--node E44|R69] [--count n] [--gender female|male] [--keys "6.5:enter,12:space"] [--out <dir>] [--seconds auto] [--fps 8] | capture --cleanup
               Play the scene (or a fast single-node slice) in LE3 and record frames + contact sheets.
           capture-sheet --capture <capture dir> --from <s> --to <s> [--step 0.5] [--width 320] [--out <png>]
               Contact sheet of a recorded capture between two times.
@@ -77,7 +79,7 @@ static class Verbs
                     : throw new UsageException("--around x,y,z (or --pcc/--conv to centre on the conversation's stage)");
                 var excludes = (a.Get("exclude") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries).Select(Level.GeoExclude.Parse).ToList();
                 string outDir = a.Get("out") ?? Path.Combine(Env.DataDir, "probe");
-                var res = Level.LevelProbe.Run(packages, around, a.Float("radius", 900), excludes, outDir, stage);
+                var res = Level.LevelProbe.Run(packages, around, a.Float("radius", 900), excludes, outDir, stage, includeSiblings: a.Flag("include-siblings"));
                 File.WriteAllText(Path.Combine(outDir, "probe.json"), Json.Write(res));
                 return Json.Write(res);
             }
@@ -107,6 +109,57 @@ static class Verbs
                 string outDir = a.Get("out-dir") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(a.Require("plan"))), "out");
                 var res = Gen.Compiler.Run(plan, outDir, inPlace);
                 return Json.Write(new { res.Loc, res.Main, res.Backups, res.Nodes, res.Shots, res.Gestures, res.MatineesCreated, res.ClipsImported, res.ClipsListed, res.Trashed, res.Warnings });
+            }
+            case "deploy":
+            {
+                string planPath = Path.GetFullPath(a.Require("plan"));
+                var plan = Json.ReadFile<Gen.Plan>(planPath);
+                string fromDir = a.Get("from") ?? Path.Combine(Path.GetDirectoryName(planPath), "out");
+                string dlcArg = a.Require("dlc");
+                string dlcDir = Directory.Exists(dlcArg) ? Path.GetFullPath(dlcArg)
+                    : Directory.Exists(Path.Combine(Env.BioGame, "DLC", dlcArg)) ? Path.GetFullPath(Path.Combine(Env.BioGame, "DLC", dlcArg))
+                    : throw new UsageException($"deploy: DLC folder '{dlcArg}' not found");
+                bool backup = a.Flag("backup");
+                bool dryRun = a.Flag("dry-run");
+                string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                var deployed = new List<object>();
+                foreach (var rawName in new[] { plan.Main, plan.Pcc }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(Path.GetFileName).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    string src = Path.Combine(fromDir, rawName);
+                    if (!File.Exists(src)) throw new UsageException($"deploy: compiled package not found: {src}");
+                    string dst = Directory.GetFiles(dlcDir, rawName, SearchOption.AllDirectories).FirstOrDefault();
+                    if (dst == null)
+                    {
+                        string cooked = Path.Combine(dlcDir, "CookedPCConsole");
+                        dst = Directory.Exists(cooked) ? Path.Combine(cooked, rawName) : Path.Combine(dlcDir, rawName);
+                    }
+                    string bakPath = null;
+                    string srcHash = Sha256(src);
+                    if (!dryRun)
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                        if (backup && File.Exists(dst))
+                        {
+                            bakPath = $"{dst}.lexcut-{stamp}.bak";
+                            File.Copy(dst, bakPath, overwrite: true);
+                        }
+                        File.Copy(src, dst, overwrite: true);
+                        string dstHash = Sha256(dst);
+                        if (!string.Equals(srcHash, dstHash, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException($"deploy: SHA-256 mismatch after copying {rawName}");
+                    }
+                    deployed.Add(new
+                    {
+                        name = rawName,
+                        source = src,
+                        destination = dst,
+                        bytes = new FileInfo(src).Length,
+                        sha256 = srcHash,
+                        verified = !dryRun,
+                        backup = bakPath,
+                    });
+                }
+                return Json.Write(new { dlc = dlcDir, dryRun, files = deployed });
             }
             case "check":
             {
@@ -143,6 +196,16 @@ static class Verbs
                 var scene = Json.ReadFile<Capture.CaptureScene>(scenePath);
                 if (a.Get("node") is { } nodeId) scene.StartNode = nodeId;
                 if (a.Get("count") is { } cnt) scene.MaxNodes = int.Parse(cnt);
+                if (a.Get("gender") is { } gen) scene.Gender = gen;
+                if (a.Get("keys") is { } keysArg)
+                {
+                    foreach (var tok in keysArg.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        var kv = tok.Split(':', 2);
+                        if (kv.Length == 2 && double.TryParse(kv[0], System.Globalization.CultureInfo.InvariantCulture, out double atSec))
+                            scene.Inputs.Add(new Capture.TimedInput { At = atSec, Key = kv[1].Trim() });
+                    }
+                }
                 if (a.Flag("build-only")) return Json.Write(Capture.TestDlc.Build(scene));
                 string outDir = a.Get("out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(scenePath)), "capture");
                 var res = Capture.Capturer.Run(scene, outDir, a.Float("seconds", 0), a.Float("fps", 8), m => Console.Error.WriteLine(m));
@@ -190,6 +253,12 @@ static class Verbs
     {
         var p = s.Split(',').Select(x => float.Parse(x.Trim(), System.Globalization.CultureInfo.InvariantCulture)).ToArray();
         return new System.Numerics.Vector3(p[0], p[1], p.Length > 2 ? p[2] : 0);
+    }
+
+    static string Sha256(string path)
+    {
+        using var fs = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs));
     }
 
     /// <summary>Writes to --out when given (returning a short note), else returns the text for stdout.</summary>
