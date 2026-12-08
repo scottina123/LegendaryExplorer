@@ -87,13 +87,48 @@ public class TextureCacheMoverTests
             Assert.AreEqual(2, TextureCacheMover.MoveToCache(secondTexture, cache, written));
 
             Assert.AreEqual(lengthAfterFirst, new FileInfo(cache).Length);
+            // Raw package mips go into an LE cache as Oodle chunks, so the cache holds less than the raw bytes.
+            Assert.IsTrue(lengthAfterFirst - 16 < expected.Take(2).Sum(m => m.Length));
             var firstMips = ((UTexture2D)ObjectBinary.From(firstTexture)).Mips;
             var secondMips = ((UTexture2D)ObjectBinary.From(secondTexture)).Mips;
             for (int i = 0; i < 2; i++)
             {
                 Assert.IsFalse(secondMips[i].IsLocallyStored);
+                Assert.AreEqual(StorageTypes.extOodle, secondMips[i].StorageType);
                 Assert.AreEqual(firstMips[i].DataOffset, secondMips[i].DataOffset);
             }
+            var readBack = new Texture2D(secondTexture).Mips.Select(m => Texture2D.GetTextureData(m, MEGame.LE3)).ToList();
+            for (int i = 0; i < expected.Count; i++)
+                CollectionAssert.AreEqual(expected[i], readBack[i]);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public void PayloadsInUseAreReusedWhenMovingIntoTheCacheAgain()
+    {
+        GlobalTest.Init();
+        string directory = NewDirectory();
+        try
+        {
+            string cache = Path.Combine(directory, "Textures_DLC_MOD_Test.tfc");
+            string firstPath = Path.Combine(directory, "First.pcc");
+            using (var first = MEPackageHandler.CreateMemoryEmptyPackage(firstPath, MEGame.LE3))
+            {
+                Assert.AreEqual(2, TextureCacheMover.MoveToCache(CreateTexture(first, "Texture2D"), cache));
+                first.Save();
+            }
+            long lengthAfterFirst = new FileInfo(cache).Length;
+
+            // A later run starts with an empty map, as a re-port does: seed it from the package already using the cache.
+            var written = new System.Collections.Generic.Dictionary<string, int>();
+            Assert.AreEqual(2, TextureCacheMover.AddPayloadsInUse(cache, [firstPath, Path.Combine(directory, "Missing.pcc")], written));
+            using var second = MEPackageHandler.CreateMemoryEmptyPackage(Path.Combine(directory, "Second.pcc"), MEGame.LE3);
+            var secondTexture = CreateTexture(second, "Texture2D");
+            var expected = new Texture2D(secondTexture).Mips.Select(m => Texture2D.GetTextureData(m, MEGame.LE3)).ToList();
+            Assert.AreEqual(2, TextureCacheMover.MoveToCache(secondTexture, cache, written));
+
+            Assert.AreEqual(lengthAfterFirst, new FileInfo(cache).Length);
             var readBack = new Texture2D(secondTexture).Mips.Select(m => Texture2D.GetTextureData(m, MEGame.LE3)).ToList();
             for (int i = 0; i < expected.Count; i++)
                 CollectionAssert.AreEqual(expected[i], readBack[i]);
@@ -150,7 +185,10 @@ public class TextureCacheMoverTests
             Assert.AreEqual("Textures_Test", savedExport.GetProperty<NameProperty>("TextureFileCacheName").Value.Name);
             Assert.AreEqual(new Guid(prefix.AsSpan(0, 16)), CommonStructs.GetGuid(savedExport.GetProperty<StructProperty>("TFCFileGuid")));
             CollectionAssert.AreEqual(prefix, File.ReadAllBytes(cache).Take(prefix.Length).ToArray());
-            Assert.AreEqual(prefix.Length + expected.Take(movedCount).Sum(m => m.Length), new FileInfo(cache).Length);
+            // LE caches store Oodle chunks, so moved LE mips are compressed on the way out; other games keep their bytes as they were.
+            bool compresses = game.IsLEGame();
+            int[] storedLengths = moved.Mips.Select((m, i) => compresses && i < movedCount ? m.CompressedSize : expected[i].Length).ToArray();
+            Assert.AreEqual(prefix.Length + storedLengths.Take(movedCount).Sum(), new FileInfo(cache).Length);
             if (mipCount == 4) Assert.IsNull(savedExport.GetProperty<BoolProperty>("NeverStream"));
             else Assert.AreEqual(mipCount == 1, savedExport.GetProperty<BoolProperty>("NeverStream").Value);
             if (moved is LightMapTexture2D lightMap) Assert.AreEqual(ELightMapFlags.LMF_None, lightMap.LightMapFlags);
@@ -162,12 +200,20 @@ public class TextureCacheMoverTests
                 Assert.AreEqual(binary.Mips[i].SizeX, moved.Mips[i].SizeX);
                 Assert.AreEqual(binary.Mips[i].SizeY, moved.Mips[i].SizeY);
                 Assert.AreEqual(binary.Mips[i].UncompressedSize, moved.Mips[i].UncompressedSize);
-                Assert.AreEqual(binary.Mips[i].CompressedSize, moved.Mips[i].CompressedSize);
                 Assert.AreEqual(i >= movedCount, moved.Mips[i].IsLocallyStored);
+                if (compresses && i < movedCount)
+                {
+                    Assert.AreEqual(StorageTypes.extOodle, moved.Mips[i].StorageType);
+                    Assert.IsTrue(moved.Mips[i].CompressedSize < binary.Mips[i].CompressedSize);
+                }
+                else
+                {
+                    Assert.AreEqual(binary.Mips[i].CompressedSize, moved.Mips[i].CompressedSize);
+                }
                 if (i < movedCount)
                 {
                     Assert.AreEqual(offset, moved.Mips[i].DataOffset);
-                    offset += expected[i].Length;
+                    offset += storedLengths[i];
                 }
                 CollectionAssert.AreEqual(expected[i], Texture2D.GetTextureData(mipInfos[i], game));
             }

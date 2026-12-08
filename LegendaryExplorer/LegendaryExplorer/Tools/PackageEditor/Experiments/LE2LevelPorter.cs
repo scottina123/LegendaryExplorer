@@ -102,6 +102,18 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             using var cache = new PackageCache();
             // Textures the files share go into the TFC once.
             var tfcPayloads = new Dictionary<string, int>();
+            if (tfcPath != null && File.Exists(tfcPath))
+            {
+                // Re-porting into an existing TFC: reuse what packages around it (including earlier ports) already point at.
+                string tfcName = Path.GetFileName(tfcPath);
+                progress?.Report($"Reading textures already in {tfcName}");
+                var users = Directory.EnumerateFiles(Path.GetDirectoryName(tfcPath)!, "*.pcc", SearchOption.AllDirectories)
+                    .Concat(Directory.EnumerateFiles(outputFolder, "*.pcc"))
+                    .Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase);
+                int reused = TextureCacheMover.AddPayloadsInUse(tfcPath, users, tfcPayloads);
+                if (reused > 0)
+                    report.Add($"{tfcName} already exists: {reused} texture payloads in it are reused rather than written again.");
+            }
             for (int i = 0; i < files.Count; i++)
             {
                 string name = Path.GetFileName(files[i]);

@@ -23,6 +23,7 @@ namespace LegendaryExplorerCore.Textures
         /// also permits moving its top mip when there are six or fewer mips (including single-mip
         /// shadow maps), without changing NeverStream or the lightmap's streaming flags.
         /// Lighting already using an external cache retains its existing resident/external split.
+        /// For LE games, raw (uncompressed) payloads are Oodle-compressed as they move, the way LE caches store them.
         /// Returns the number of relocated mips; zero leaves the export and cache unchanged.
         /// </summary>
         /// <param name="writtenPayloads">Optional, for moving many textures into one cache: the mip payloads already in it, by
@@ -56,6 +57,18 @@ namespace LegendaryExplorerCore.Textures
                 sourceCache, packagePathForLocalLookup: export.FileRef.FilePath)).ToList();
             if (payloads.Where((data, i) => data.Length != toMove[i].CompressedSize).Any())
                 throw new InvalidDataException("Cooked mip payload size does not match its header.");
+            // LE caches hold Oodle chunks (as the game's own and LEX's lightmap writer do); package-stored LE mips are raw because
+            // the package itself is compressed, so compress them on the way out instead of filling the cache with raw data.
+            if (export.Game.IsLEGame())
+            {
+                for (int i = 0; i < toMove.Count; i++)
+                {
+                    if (((int)toMove[i].StorageType & ~(int)StorageFlags.externalFile) != (int)StorageTypes.pccUnc) continue;
+                    payloads[i] = TextureCompression.CompressTexture(payloads[i], StorageTypes.extOodle);
+                    toMove[i].StorageType = StorageTypes.pccOodle;
+                    toMove[i].CompressedSize = payloads[i].Length;
+                }
+            }
 
             bool existingCache = File.Exists(targetPath);
             using var stream = new FileStream(targetPath, existingCache ? FileMode.Open : FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
@@ -107,6 +120,55 @@ namespace LegendaryExplorerCore.Textures
                 throw;
             }
             return toMove.Count;
+        }
+
+        /// <summary>
+        /// Adds the payloads that packages already use in an existing cache to a <see cref="MoveToCache"/> payload map, so moving
+        /// textures into that cache again (re-porting the same files, for example) reuses those copies instead of appending new ones.
+        /// Only mips whose texture names this cache and carries its GUID are read. Unreadable packages are skipped.
+        /// Returns the number of payloads added.
+        /// </summary>
+        public static int AddPayloadsInUse(string cachePath, IEnumerable<string> packagePaths, IDictionary<string, int> writtenPayloads)
+        {
+            if (!File.Exists(cachePath)) return 0;
+            string cacheName = Path.GetFileNameWithoutExtension(cachePath);
+            using var cache = new FileStream(cachePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (cache.Length < 16) return 0;
+            Guid cacheGuid = cache.ReadGuid();
+            var readOffsets = new HashSet<int>();
+            int added = 0;
+            foreach (string packagePath in packagePaths)
+            {
+                IMEPackage package;
+                try { package = MEPackageHandler.UnsafePartialLoad(packagePath, e => e.IsTexture()); }
+                catch { continue; }
+                using (package)
+                {
+                    if (package.Game <= MEGame.ME1) continue;
+                    foreach (var export in package.Exports)
+                    {
+                        if (!export.IsTexture() || !export.IsDataLoaded()) continue;
+                        var props = export.GetProperties();
+                        if (!string.Equals(props.GetProp<NameProperty>("TextureFileCacheName")?.Value.Name, cacheName, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        var guidProp = props.GetProp<StructProperty>("TFCFileGuid");
+                        if (guidProp != null && CommonStructs.GetGuid(guidProp) != cacheGuid) continue;
+                        UTexture2D binary;
+                        try { binary = (UTexture2D)ObjectBinary.From(export); }
+                        catch { continue; }
+                        foreach (var mip in binary.Mips)
+                        {
+                            if (mip.StorageType == StorageTypes.empty || mip.IsLocallyStored || mip.DataOffset < 16 || mip.CompressedSize <= 0
+                                || (long)mip.DataOffset + mip.CompressedSize > cache.Length || !readOffsets.Add(mip.DataOffset))
+                                continue;
+                            cache.Position = mip.DataOffset;
+                            byte[] payload = cache.ReadToBuffer(mip.CompressedSize);
+                            if (writtenPayloads.TryAdd(PayloadKey(mip.StorageType, mip.UncompressedSize, payload), mip.DataOffset)) added++;
+                        }
+                    }
+                }
+            }
+            return added;
         }
 
         /// <summary>Identifies a cooked mip payload: its compression, size and content.</summary>

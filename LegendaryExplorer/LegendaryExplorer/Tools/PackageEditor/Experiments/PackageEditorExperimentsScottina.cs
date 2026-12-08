@@ -810,7 +810,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 $"Port these LE2 files to LE3 in {outputFolder}:\n{fileList}{missingText}\n\n" +
                 "Kismet sequences and objects of LE2-only classes are left out. BioD and BioSnd files aren't ported. " +
                 "Files of the same name in the output folder are overwritten.\n\n" +
-                $"Move the ported textures into {tfcName}.tfc{(File.Exists(tfcPath) ? " (it exists already and will be added to)" : "")}?\n" +
+                $"Move the ported textures into {tfcName}.tfc{(File.Exists(tfcPath) ? " (it exists already: textures it already holds are reused, new ones are added)" : "")}?\n" +
                 "Yes: move them to the TFC.\nNo: keep them stored in the .pcc files.\nCancel: don't port.",
                 title, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
             if (answer == MessageBoxResult.Cancel)
