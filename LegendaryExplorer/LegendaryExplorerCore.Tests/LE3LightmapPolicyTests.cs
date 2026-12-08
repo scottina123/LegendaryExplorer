@@ -4,7 +4,7 @@ using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Shaders;
 using LegendaryExplorerCore.Unreal;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using static LegendaryExplorerCore.Shaders.LE3MaterialShaderCompiler;
+using static LegendaryExplorerCore.Shaders.MaterialShaderCompiler;
 
 namespace LegendaryExplorerCore.Tests;
 
@@ -35,7 +35,7 @@ public class LE3LightmapPolicyTests
         var material = package.CreateExport("Material", "Material", indexed: false);
         bool simple = policy == "FCustomSimpleLightMapTexturePolicy";
         material.WriteProperty(new BoolProperty(usage, simple ? "bUsedWithSimpleLightMaps" : "bUsedWithVectorLightMaps"));
-        var compiler = new LE3MaterialShaderCompiler(material);
+        var compiler = new MaterialShaderCompiler(material);
         string template = "/*\n%u\n" + string.Concat(Enumerable.Repeat("%s\n", 18)) + "#line %u\n*/";
         Assert.IsTrue(TryGetKnownPermutationEnvironment("TBasePassVertexShader" + policy + "F" + density + "DensityPolicy",
             "FLocalVertexFactory", out var environment));
@@ -98,7 +98,7 @@ public class LE3LightmapPolicyTests
     [DataRow("FSimpleVertexLightMapPolicy", "LinearHalfspace", "SIMPLE_VERTEX_LIGHTMAP", 1)]
     [DataRow("FSimpleVertexLightMapPolicy", "Sphere", "SIMPLE_VERTEX_LIGHTMAP", 1)]
     [DataRow("FSimpleVertexLightMapPolicy", "Constant", "SIMPLE_VERTEX_LIGHTMAP", 1)]
-    public void FoggedBasePassGatesComposeNativeFogAndLightmapPredicates(string policy, string density, string extra, int coefficients)
+    public void FoggedBasePassGatesComposeFogAndLightmapPredicates(string policy, string density, string extra, int coefficients)
     {
         string name = "TBasePassVertexShader" + policy + "F" + density + "DensityPolicy";
         foreach (var factory in GetKnownVertexFactoryRegistrations())
@@ -146,7 +146,7 @@ public class LE3LightmapPolicyTests
             bool expected = density != "Cone" && blend is EBlendMode.BLEND_Translucent or EBlendMode.BLEND_Additive or EBlendMode.BLEND_AlphaComposite &&
                 (fog || vfName == "FLocalVertexFactory");
             if (policy is "FDirectionalLightLightMapPolicy" or "FSHLightLightMapPolicy")
-                expected &= Bit(9) && !Bit(0) && !Bit(5);
+                expected &= Bit(9) && !Bit(0);
             else if (policy.StartsWith("FCustom", StringComparison.Ordinal))
             {
                 bool texture = policy.EndsWith("TexturePolicy", StringComparison.Ordinal);
@@ -187,7 +187,7 @@ public class LE3LightmapPolicyTests
         GlobalTest.Init();
         using var package = MEPackageHandler.CreateMemoryEmptyPackage("LE3DynamicCapability.pcc", MEGame.LE3);
         var material = package.CreateExport("Material", "Material", indexed: false);
-        var compiler = new LE3MaterialShaderCompiler(material);
+        var compiler = new MaterialShaderCompiler(material);
         var translation = compiler.TranslateMaterialHlsl("/*\n%u\n" + string.Concat(Enumerable.Repeat("%s\n", 18)) + "#line %u\n*/");
         Assert.IsTrue(translation.Success, string.Join("; ", translation.Errors));
         Assert.IsTrue(TryGetKnownPermutationEnvironment("TBasePassVertexShaderFDirectionalLightLightMapPolicyFNoDensityPolicy", "FLocalVertexFactory", out var environment));
@@ -248,7 +248,7 @@ public class LE3LightmapPolicyTests
     [DataRow("SHLightLightMap", "Vertex", false)]
     [DataRow("SHLightLightMap", "Pixel", false)]
     [DataRow("SHLightLightMap", "Pixel", true)]
-    public void DynamicLightmapGateRequiresKnownDynamicCapabilityLitNonDecalButNotOpaqueBlend(string policy, string stage, bool sky)
+    public void DynamicLightmapGateRequiresKnownDynamicCapabilityAndLitMaterialIncludingDecals(string policy, string stage, bool sky)
     {
         string name = $"TBasePass{stage}ShaderF{policy}Policy" + (stage == "Vertex" ? "FNoDensityPolicy" : sky ? "SkyLight" : "NoSkyLight");
         for (int flags = 0; flags < 64; flags++)
@@ -261,7 +261,7 @@ public class LE3LightmapPolicyTests
             {
                 var vf = new ShouldCacheVertexFactoryContext(staticLighting, SupportsDynamicLighting: Bit(5));
                 Assert.IsTrue(TryEvaluateKnownShaderTypeShouldCache(name, context, "FLocalVertexFactory", vf, out bool actual));
-                Assert.AreEqual(!Bit(0) && !Bit(1) && Bit(5), actual, name + "/" + flags + "/" + blend);
+                Assert.AreEqual(!Bit(0) && Bit(5), actual, name + "/" + flags + "/" + blend);
             }
         }
         Assert.IsFalse(TryEvaluateKnownShaderTypeShouldCache(name, BaseContext(), "FLocalVertexFactory", null, out _));
@@ -352,7 +352,7 @@ public class LE3LightmapPolicyTests
         var material = package.CreateExport("Material", "Material", indexed: false);
         material.WriteProperty(new BoolProperty(true, "bUsedWithVectorLightMaps"));
         material.WriteProperty(new BoolProperty(false, "bUsedWithSimpleLightMaps"));
-        var compiler = new LE3MaterialShaderCompiler(material);
+        var compiler = new MaterialShaderCompiler(material);
         var actual = compiler.BuildShouldCacheMaterialContext();
         Assert.IsTrue(actual.UsedWithVectorLightMaps);
         Assert.IsFalse(actual.UsedWithSimpleLightMaps);
@@ -371,7 +371,7 @@ public class LE3LightmapPolicyTests
         using var package = MEPackageHandler.CreateMemoryEmptyPackage("LE3CustomSimpleTextureMacro.pcc", MEGame.LE3);
         var material = package.CreateExport("Material", "Material", indexed: false);
         material.WriteProperty(new BoolProperty(usage, "bUsedWithSimpleLightMaps"));
-        var compiler = new LE3MaterialShaderCompiler(material);
+        var compiler = new MaterialShaderCompiler(material);
         string template = "/*\n%u\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n#line %u\n*/";
         var translation = compiler.TranslateMaterialHlsl(template);
         Assert.IsTrue(translation.Success, string.Join("; ", translation.Errors));
@@ -403,7 +403,7 @@ public class LE3LightmapPolicyTests
         using var package = MEPackageHandler.CreateMemoryEmptyPackage("LE3FinalMacroCleanup.pcc", MEGame.LE3);
         var material = package.CreateExport("Material", "Material", indexed: false);
         material.WriteProperty(new BoolProperty(true, "bUsedWithSimpleLightMaps"));
-        var compiler = new LE3MaterialShaderCompiler(material);
+        var compiler = new MaterialShaderCompiler(material);
         var translation = compiler.TranslateMaterialHlsl("/*\n%u\n" + string.Concat(Enumerable.Repeat("%s\n", 18)) + "#line %u\n*/");
         foreach (var factory in GetKnownVertexFactoryRegistrations())
         {

@@ -50,6 +50,7 @@ namespace LegendaryExplorerCore.Unreal.BinaryConverters
                 case "Material":
                     return From<Material>(export, packageCache, dataOffsetOverride);
                 case "MaterialInstanceConstant":
+                case "BioMaterialInstanceConstant":
                 case "MaterialInstanceTimeVarying":
                     if (export.GetProperty<BoolProperty>("bHasStaticPermutationResource")?.Value == true)
                     {
@@ -467,6 +468,7 @@ namespace LegendaryExplorerCore.Unreal.BinaryConverters
                 case "BioGamePropertyEventDispatcher":
                     return BioGamePropertyEventDispatcher.Create();
                 case "MaterialInstanceConstant":
+                case "BioMaterialInstanceConstant":
                 case "MaterialInstanceTimeVarying":
                     if (props?.GetProp<BoolProperty>("bHasStaticPermutationResource")?.Value is true)
                     {

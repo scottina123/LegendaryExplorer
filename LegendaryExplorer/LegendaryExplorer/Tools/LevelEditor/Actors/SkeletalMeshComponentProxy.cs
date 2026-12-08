@@ -38,11 +38,11 @@ public partial class SkeletalMeshComponentProxy : MeshComponentProxy
     /// <param name="previewLightingSource">Fork: for a clone's stand-in, the source's component, whose light environment settings it's lit with by a light
     /// environment of the clone's own until its commit gives it its copy (<see cref="MeshComponentProxy.PreviewLightingSource"/>)</param>
     public SkeletalMeshComponentProxy(MeshRenderContext context, ExportEntry componentExport, ActorProxy parent, PropertyCollection previewProperties = null,
-        PreviewAssets previewAssets = null, PrimitiveComponentProxy previewAnimParent = null, ExportEntry previewLightingSource = null)
+        PreviewAssets previewAssets = null, PrimitiveComponentProxy previewAnimParent = null, ExportEntry previewLightingSource = null, bool loadPreview = true)
         : base(context, componentExport, parent, previewProperties, previewAssets, previewLightingSource)
     {
         this.previewAnimParent = previewAnimParent;
-        LoadMesh();
+        if (loadPreview) LoadMesh();
     }
 
     private void LoadMesh()
@@ -94,7 +94,7 @@ public partial class SkeletalMeshComponentProxy : MeshComponentProxy
                         if (staticLighting is not null) staticLighting.IsDeleted = IsDeleted;
                     }
                 }
-                Mesh = new ModelPreview<VertexType>(context, skm, staticLighting, LOD, MaterialOverrides);
+                Mesh = new ModelPreview<VertexType>(context, skm, staticLighting, LOD, MaterialOverrides, level: Actor?.Package ?? Export.FileRef);
                 StaticLighting = staticLighting;
                 MaterialOverrides.Clear();
                 MeshIFP = meshExport.InstancedFullPath;

@@ -398,20 +398,126 @@
         </Setter>
     </Style>
 
+    <local:ColorPreviewBrushConverter x:Key="LexColorPreviewBrushConverter"/>
+    <local:EnumEqualityConverter x:Key="LexEnumEqualityConverter"/>
+
+    <!-- A ColorItem's swatch. The ItemsControl showing it has the ColorPicker as its Tag, so the swatch shows the colour as that picker would
+         (its Kind and UseSrgbPreview) and drops its tooltip when the picker's DisplayColorTooltip is off -->
     <DataTemplate x:Key="LexColorSwatchTemplate" DataType="{x:Type local:ColorItem}">
-        <Button Style="{StaticResource LexColorSwatchButtonStyle}" Tag="{Binding Color}" Background="{Binding Brush}" ToolTip="{Binding Name}"
-                AutomationProperties.Name="{Binding Name}"/>
+        <Button x:Name="Swatch" Style="{StaticResource LexColorSwatchButtonStyle}" Tag="{Binding Color}" ToolTip="{Binding Name}"
+                AutomationProperties.Name="{Binding Name}">
+            <Button.Background>
+                <MultiBinding Converter="{StaticResource LexColorPreviewBrushConverter}">
+                    <Binding Path="Color"/>
+                    <Binding Path="Tag.Kind" RelativeSource="{RelativeSource AncestorType={x:Type ItemsControl}}"/>
+                    <Binding Path="Tag.UseSrgbPreview" RelativeSource="{RelativeSource AncestorType={x:Type ItemsControl}}"/>
+                </MultiBinding>
+            </Button.Background>
+        </Button>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding Tag.DisplayColorTooltip, RelativeSource={RelativeSource AncestorType={x:Type ItemsControl}}}" Value="False">
+                <Setter TargetName="Swatch" Property="ToolTip" Value="{x:Null}"/>
+            </DataTrigger>
+        </DataTemplate.Triggers>
     </DataTemplate>
 
     <ItemsPanelTemplate x:Key="LexWrapPanelTemplate">
         <WrapPanel/>
     </ItemsPanelTemplate>
 
-    <!-- ColorCanvas: saturation/value square, hue bar, channel fields and hex box -->
+    <!-- The parts of a slider's track either side of its thumb: clicking them pages the value -->
+    <Style x:Key="LexSliderPageButtonStyle" TargetType="{x:Type RepeatButton}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type RepeatButton}">
+                    <Border Background="{TemplateBinding Background}"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A colour slider's thumb: white edged in black, like the canvas's markers, so it shows over any gradient -->
+    <Style x:Key="LexColorSliderThumbStyle" TargetType="{x:Type Thumb}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid Width="10" Height="16" Background="Transparent">
+                        <Border x:Name="Outer" Width="8" Height="14" Background="White" BorderBrush="Black" BorderThickness="1" SnapsToDevicePixels="True"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Outer" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="Outer" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                            <Setter TargetName="Outer" Property="BorderThickness" Value="2"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- A ColorCanvas channel slider drawn as its gradient: Background is the gradient, Tag what is under it (the checkerboard, for alpha) -->
+    <Style x:Key="LexColorChannelSliderStyle" TargetType="{x:Type Slider}">
+        <Setter Property="IsMoveToPointEnabled" Value="True"/>
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Height" Value="18"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Slider}">
+                    <Grid Background="Transparent" SnapsToDevicePixels="True">
+                        <Border Height="10" Margin="4,0" BorderThickness="1" ClipToBounds="True"
+                                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                Background="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}">
+                            <Rectangle Fill="{TemplateBinding Background}"/>
+                        </Border>
+                        <Track x:Name="PART_Track">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Style="{StaticResource LexSliderPageButtonStyle}"/>
+                            </Track.DecreaseRepeatButton>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="{x:Static Slider.IncreaseLarge}" Style="{StaticResource LexSliderPageButtonStyle}"/>
+                            </Track.IncreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Style="{StaticResource LexColorSliderThumbStyle}"/>
+                            </Track.Thumb>
+                        </Track>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- The exposure slider: a plain track -->
+    <Style x:Key="LexExposureSliderStyle" TargetType="{x:Type Slider}" BasedOn="{StaticResource LexColorChannelSliderStyle}">
+        <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"/>
+    </Style>
+
+    <!-- A ColorCanvas channel's number box -->
+    <Style x:Key="LexColorChannelBoxStyle" TargetType="{x:Type local:NumericUpDownBase}" BasedOn="{StaticResource {x:Type local:NumericUpDownBase}}">
+        <Setter Property="Height" Value="22"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <!-- ColorCanvas: saturation/value square and hue bar; original, new and tonemapped swatches with the colour code; RGB or HSV channel sliders,
+         bytes or (for Kind HdrFloat) linear floats; for HdrFloat an exposure bar; an eyedropper, copy and paste -->
     <Style TargetType="{x:Type local:ColorCanvas}">
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
-        <Setter Property="Width" Value="236"/>
+        <Setter Property="Width" Value="280"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type local:ColorCanvas}">
@@ -425,12 +531,10 @@
                                     <ColumnDefinition Width="18"/>
                                 </Grid.ColumnDefinitions>
                                 <Border BorderThickness="1" Margin="0,0,6,0" BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
-                                    <Grid x:Name="PART_ColorShadingCanvas" ClipToBounds="True" Cursor="Cross" Background="Transparent">
-                                        <Rectangle>
-                                            <Rectangle.Fill>
-                                                <SolidColorBrush Color="{Binding HueColor, RelativeSource={RelativeSource TemplatedParent}}"/>
-                                            </Rectangle.Fill>
-                                        </Rectangle>
+                                    <Grid x:Name="PART_ColorShadingCanvas" ClipToBounds="True" Cursor="Cross" Background="Transparent"
+                                          Focusable="True" FocusVisualStyle="{x:Null}" AutomationProperties.Name="Saturation and value"
+                                          ToolTip="Drag to pick. Shift: fine. Ctrl: lock to an axis. Arrow keys: nudge">
+                                        <Rectangle Fill="{Binding HueColor, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource LexColorToSolidBrushConverter}}"/>
                                         <Rectangle>
                                             <Rectangle.Fill>
                                                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
@@ -456,7 +560,7 @@
                                     </Grid>
                                 </Border>
                                 <Border Grid.Column="1" BorderThickness="1" BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
-                                    <Grid x:Name="PART_SpectrumBar" Cursor="Hand">
+                                    <Grid x:Name="PART_SpectrumBar" Cursor="Hand" ToolTip="Hue (mouse wheel to nudge)">
                                         <Grid.Background>
                                             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                                                 <GradientStop Offset="0" Color="#FFFF0000"/>
@@ -476,48 +580,278 @@
                                     </Grid>
                                 </Border>
                             </Grid>
-                            <Grid Margin="0,6,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition x:Name="AlphaColumn" Width="*"/>
-                                </Grid.ColumnDefinitions>
+
+                            <!-- Original | new | tonemapped swatches, and the colour code -->
+                            <DockPanel Margin="0,6,0,0">
+                                <Border x:Name="SelectedColorBorder" DockPanel.Dock="Left" Height="24" Margin="0,0,6,0" BorderThickness="1"
+                                        Background="{StaticResource LexCheckerboardBrush}"
+                                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="PART_OriginalSwatchButton" Width="24" Focusable="False" Cursor="Hand"
+                                                Background="{TemplateBinding OriginalColorBrush}"
+                                                ToolTip="Original color (click to put it back)" AutomationProperties.Name="Original color">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="{x:Type Button}">
+                                                    <Border Background="{TemplateBinding Background}" BorderThickness="0,0,1,0"
+                                                            BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                        </Button>
+                                        <Grid Width="38">
+                                            <Rectangle Fill="{TemplateBinding PreviewColorBrush}"/>
+                                            <Border x:Name="HdrBadge" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="2" Padding="2,0"
+                                                    Visibility="Collapsed" Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                                                    ToolTip="A channel is outside [0, 1]; it is shown clamped">
+                                                <TextBlock Text="HDR" FontSize="8" FontWeight="Bold"
+                                                           Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+                                            </Border>
+                                        </Grid>
+                                        <Rectangle x:Name="TonemappedSwatch" Width="24" Fill="{TemplateBinding TonemappedColorBrush}"
+                                                   ToolTip="The color after HDR tonemapping, as the viewport shows a lit scene color"/>
+                                    </StackPanel>
+                                </Border>
+                                <TextBox x:Name="PART_HexadecimalTextBox" VerticalContentAlignment="Center" AutomationProperties.Name="Color code"
+                                         Text="{Binding HexadecimalString, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                         ToolTip="#RRGGBB, #AARRGGBB, sc#a, r, g, b (linear), rgb(r, g, b), (R=..., G=..., B=..., A=...), r, g, b, or a color name. Plain numbers are bytes, or linear floats for an HDR color."/>
+                            </DockPanel>
+
+                            <!-- RGB or HSV channels; sRGB preview (HdrFloat); eyedropper, copy and paste -->
+                            <DockPanel Margin="0,6,0,4">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <ToggleButton x:Name="SrgbToggle" Content="sRGB" Height="22" Padding="5,0" Margin="0,0,6,0" Focusable="False"
+                                                  IsChecked="{Binding UseSrgbPreview, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                                  ToolTip="Checked: the linear color is shown and edited in sRGB. Unchecked: its raw linear values are shown and edited as they are"/>
+                                    <Button x:Name="PART_EyedropperButton" Width="24" Height="22" Padding="0" Margin="0,0,2,0" Focusable="False"
+                                            Visibility="{TemplateBinding ShowEyedropper, Converter={StaticResource LexBooleanToVisibilityConverter}}"
+                                            ToolTip="Pick a color from the screen (wheel: 1x1, 3x3 or 5x5 average; Esc or right-click: cancel)"
+                                            AutomationProperties.Name="Pick a color from the screen">
+                                        <Path Width="13" Height="13" Stretch="Uniform"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                              Data="M19.35,2.65C18.48,1.78 17.07,1.78 16.2,2.65L13.4,5.45L12,4.05L10.59,5.46L12.01,6.88L3,15.89V20H7.11L16.12,10.99L17.54,12.41L18.95,11L17.55,9.6L20.35,6.8C21.22,5.93 21.22,4.52 20.35,3.65L19.35,2.65M6.28,18H5V16.72L13.41,8.31L14.69,9.59L6.28,18Z"/>
+                                    </Button>
+                                    <Button x:Name="PART_CopyButton" Width="24" Height="22" Padding="0" Margin="0,0,2,0" Focusable="False"
+                                            ToolTip="Copy the color code" AutomationProperties.Name="Copy the color code">
+                                        <Path Width="12" Height="12" Stretch="Uniform"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                              Data="M19,21H8V7H19M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1Z"/>
+                                    </Button>
+                                    <Button x:Name="PART_PasteButton" Width="24" Height="22" Padding="0" Focusable="False"
+                                            ToolTip="Paste a color from the clipboard" AutomationProperties.Name="Paste a color from the clipboard">
+                                        <Path Width="12" Height="12" Stretch="Uniform"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                              Data="M19,20H5V4H7V7H17V4H19M12,2A1,1 0 0,1 13,3A1,1 0 0,1 12,4A1,1 0 0,1 11,3A1,1 0 0,1 12,2M19,2H14.82C14.4,0.84 13.3,0 12,0C10.7,0 9.6,0.84 9.18,2H5A2,2 0 0,0 3,4V20A2,2 0 0,0 5,22H19A2,2 0 0,0 21,20V4A2,2 0 0,0 19,2Z"/>
+                                    </Button>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Content="RGB" MinWidth="40" Height="22" Margin="0,0,2,0" Focusable="False"
+                                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                 IsChecked="{Binding InputMode, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, Converter={StaticResource LexEnumEqualityConverter}, ConverterParameter={x:Static local:ColorInputMode.Rgb}}"/>
+                                    <RadioButton Content="HSV" MinWidth="40" Height="22" Focusable="False"
+                                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                 IsChecked="{Binding InputMode, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, Converter={StaticResource LexEnumEqualityConverter}, ConverterParameter={x:Static local:ColorInputMode.Hsv}}"/>
+                                </StackPanel>
+                            </DockPanel>
+
+                            <!-- The channels; the triggers show the grid for the input mode and kind, and the kind's alpha -->
+                            <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <Border Grid.RowSpan="2" Width="30" Margin="0,0,4,0" BorderThickness="1"
-                                        Background="{StaticResource LexCheckerboardBrush}"
-                                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
-                                    <Border Background="{Binding SelectedColor, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource LexColorToSolidBrushConverter}}"/>
-                                </Border>
-                                <TextBlock Grid.Column="1" Text="R" HorizontalAlignment="Center"/>
-                                <TextBlock Grid.Column="2" Text="G" HorizontalAlignment="Center"/>
-                                <TextBlock Grid.Column="3" Text="B" HorizontalAlignment="Center"/>
-                                <TextBlock x:Name="AlphaLabel" Grid.Column="4" Text="A" HorizontalAlignment="Center"/>
-                                <local:ByteUpDown Grid.Row="1" Grid.Column="1" Margin="0,0,2,0" AutomationProperties.Name="Red"
-                                                  Value="{Binding R, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
-                                <local:ByteUpDown Grid.Row="1" Grid.Column="2" Margin="0,0,2,0" AutomationProperties.Name="Green"
-                                                  Value="{Binding G, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
-                                <local:ByteUpDown Grid.Row="1" Grid.Column="3" Margin="0,0,2,0" AutomationProperties.Name="Blue"
-                                                  Value="{Binding B, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
-                                <local:ByteUpDown x:Name="AlphaField" Grid.Row="1" Grid.Column="4" AutomationProperties.Name="Alpha"
-                                                  Value="{Binding A, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                <Grid x:Name="RgbByteChannels" Visibility="Collapsed">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="24"/>
+                                        <RowDefinition Height="24"/>
+                                        <RowDefinition Height="24"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="58"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Row="0" Text="R" VerticalAlignment="Center"/>
+                                    <Slider x:Name="PART_RSlider" Grid.Row="0" Grid.Column="1" Maximum="255" SmallChange="1" LargeChange="16"
+                                            Style="{StaticResource LexColorChannelSliderStyle}" Background="{TemplateBinding RSliderBrush}"
+                                            Value="{Binding R, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <local:ByteUpDown Grid.Row="0" Grid.Column="2" Style="{StaticResource LexColorChannelBoxStyle}" AutomationProperties.Name="Red"
+                                                      Value="{Binding R, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <TextBlock Grid.Row="1" Text="G" VerticalAlignment="Center"/>
+                                    <Slider x:Name="PART_GSlider" Grid.Row="1" Grid.Column="1" Maximum="255" SmallChange="1" LargeChange="16"
+                                            Style="{StaticResource LexColorChannelSliderStyle}" Background="{TemplateBinding GSliderBrush}"
+                                            Value="{Binding G, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <local:ByteUpDown Grid.Row="1" Grid.Column="2" Style="{StaticResource LexColorChannelBoxStyle}" AutomationProperties.Name="Green"
+                                                      Value="{Binding G, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <TextBlock Grid.Row="2" Text="B" VerticalAlignment="Center"/>
+                                    <Slider x:Name="PART_BSlider" Grid.Row="2" Grid.Column="1" Maximum="255" SmallChange="1" LargeChange="16"
+                                            Style="{StaticResource LexColorChannelSliderStyle}" Background="{TemplateBinding BSliderBrush}"
+                                            Value="{Binding B, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <local:ByteUpDown Grid.Row="2" Grid.Column="2" Style="{StaticResource LexColorChannelBoxStyle}" AutomationProperties.Name="Blue"
+                                                      Value="{Binding B, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                </Grid>
+                                <!-- Linear and unbounded: the sliders' ranges grow to hold the channels, and the boxes show each float exactly -->
+                                <Grid x:Name="RgbFloatChannels" Visibility="Collapsed">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="24"/>
+                                        <RowDefinition Height="24"/>
+                                        <RowDefinition Height="24"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="72"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Row="0" Text="R" VerticalAlignment="Center"/>
+                                    <Slider x:Name="PART_ScRSlider" Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="1" SmallChange="0.01" LargeChange="0.1"
+                                            Style="{StaticResource LexColorChannelSliderStyle}" Background="{TemplateBinding RSliderBrush}"/>
+                                    <local:SingleUpDown Grid.Row="0" Grid.Column="2" Increment="0.01" Style="{StaticResource LexColorChannelBoxStyle}" AutomationProperties.Name="Red"
+                                                        Value="{Binding ScR, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <TextBlock Grid.Row="1" Text="G" VerticalAlignment="Center"/>
+                                    <Slider x:Name="PART_ScGSlider" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="1" SmallChange="0.01" LargeChange="0.1"
+                                            Style="{StaticResource LexColorChannelSliderStyle}" Background="{TemplateBinding GSliderBrush}"/>
+                                    <local:SingleUpDown Grid.Row="1" Grid.Column="2" Increment="0.01" Style="{StaticResource LexColorChannelBoxStyle}" AutomationProperties.Name="Green"
+                                                        Value="{Binding ScG, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <TextBlock Grid.Row="2" Text="B" VerticalAlignment="Center"/>
+                                    <Slider x:Name="PART_ScBSlider" Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1" SmallChange="0.01" LargeChange="0.1"
+                                            Style="{StaticResource LexColorChannelSliderStyle}" Background="{TemplateBinding BSliderBrush}"/>
+                                    <local:SingleUpDown Grid.Row="2" Grid.Column="2" Increment="0.01" Style="{StaticResource LexColorChannelBoxStyle}" AutomationProperties.Name="Blue"
+                                                        Value="{Binding ScB, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                </Grid>
+                                <Grid x:Name="HsvChannels" Visibility="Collapsed">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="24"/>
+                                        <RowDefinition Height="24"/>
+                                        <RowDefinition Height="24"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="58"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Row="0" Text="H" VerticalAlignment="Center"/>
+                                    <Slider x:Name="PART_HSlider" Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="360" SmallChange="1" LargeChange="15"
+                                            Style="{StaticResource LexColorChannelSliderStyle}" Background="{TemplateBinding HSliderBrush}"
+                                            Value="{Binding Hue, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <local:DoubleUpDown Grid.Row="0" Grid.Column="2" Minimum="0" Maximum="360" Increment="1" FormatString="0.#"
+                                                        Style="{StaticResource LexColorChannelBoxStyle}" AutomationProperties.Name="Hue"
+                                                        Value="{Binding Hue, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <TextBlock Grid.Row="1" Text="S" VerticalAlignment="Center"/>
+                                    <Slider x:Name="PART_SSlider" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
+                                            Style="{StaticResource LexColorChannelSliderStyle}" Background="{TemplateBinding SSliderBrush}"
+                                            Value="{Binding Saturation, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <local:DoubleUpDown Grid.Row="1" Grid.Column="2" Minimum="0" Maximum="100" Increment="1" FormatString="0.#"
+                                                        Style="{StaticResource LexColorChannelBoxStyle}" AutomationProperties.Name="Saturation"
+                                                        Value="{Binding Saturation, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <TextBlock Grid.Row="2" Text="V" VerticalAlignment="Center"/>
+                                    <Slider x:Name="PART_VSlider" Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
+                                            Style="{StaticResource LexColorChannelSliderStyle}" Background="{TemplateBinding VSliderBrush}"
+                                            Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    <local:DoubleUpDown Grid.Row="2" Grid.Column="2" Minimum="0" Maximum="100" Increment="1" FormatString="0.#"
+                                                        Style="{StaticResource LexColorChannelBoxStyle}" AutomationProperties.Name="Value"
+                                                        Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                </Grid>
+                                <!-- Alpha, in both modes: a byte for Byte, an unbounded float for HdrFloat -->
+                                <Grid x:Name="AlphaRow" Grid.Row="1">
+                                    <Grid x:Name="ByteAlpha" Height="24">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="14"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="58"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="A" VerticalAlignment="Center"/>
+                                        <Slider x:Name="PART_OpacitySlider" Grid.Column="1" Maximum="255" SmallChange="1" LargeChange="16"
+                                                Style="{StaticResource LexColorChannelSliderStyle}" Tag="{StaticResource LexCheckerboardBrush}"
+                                                Background="{TemplateBinding ASliderBrush}"
+                                                Value="{Binding A, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                        <local:ByteUpDown Grid.Column="2" Style="{StaticResource LexColorChannelBoxStyle}" AutomationProperties.Name="Alpha"
+                                                          Value="{Binding A, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    </Grid>
+                                    <Grid x:Name="FloatAlpha" Height="24" Visibility="Collapsed">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="14"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="72"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="A" VerticalAlignment="Center"/>
+                                        <Slider x:Name="PART_ScASlider" Grid.Column="1" Minimum="0" Maximum="1" SmallChange="0.01" LargeChange="0.1"
+                                                Style="{StaticResource LexColorChannelSliderStyle}" Tag="{StaticResource LexCheckerboardBrush}"
+                                                Background="{TemplateBinding ASliderBrush}"/>
+                                        <local:SingleUpDown Grid.Column="2" Increment="0.01" Style="{StaticResource LexColorChannelBoxStyle}" AutomationProperties.Name="Alpha"
+                                                            Value="{Binding ScA, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    </Grid>
+                                </Grid>
                             </Grid>
-                            <DockPanel Margin="0,6,0,0">
-                                <TextBlock Text="Hex" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                <TextBox AutomationProperties.Name="Hexadecimal color"
-                                         Text="{Binding HexadecimalString, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
-                            </DockPanel>
+
+                            <!-- HdrFloat: exposure in stops (EV), which scales the colour by 2 to the change -->
+                            <Border x:Name="ExposureBar" Margin="0,6,0,0" Padding="4" BorderThickness="1"
+                                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="22"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="58"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="EV" VerticalAlignment="Center" ToolTip="Exposure: the color's brightness in stops (2^EV intensity multiplier)"/>
+                                        <Slider x:Name="PART_ExposureSlider" Grid.Column="1" Minimum="-4" Maximum="8" SmallChange="0.1" LargeChange="1"
+                                                Style="{StaticResource LexExposureSliderStyle}"/>
+                                        <local:DoubleUpDown Grid.Column="2" Increment="0.1" FormatString="0.###" Style="{StaticResource LexColorChannelBoxStyle}"
+                                                            AutomationProperties.Name="Exposure"
+                                                            Value="{Binding Exposure, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                                    </Grid>
+                                    <UniformGrid Columns="5" Margin="0,4,0,0">
+                                        <Button x:Name="PART_EvMinus2Button" Content="-2" Height="20" Padding="2,0" Margin="0,0,2,0" FontSize="10" Focusable="False"
+                                                ToolTip="Decrease exposure by 2 stops (0.25x)"/>
+                                        <Button x:Name="PART_EvMinus1Button" Content="-1" Height="20" Padding="2,0" Margin="1,0" FontSize="10" Focusable="False"
+                                                ToolTip="Decrease exposure by 1 stop (0.5x)"/>
+                                        <Button x:Name="PART_EvResetButton" Content="0 EV" Height="20" Padding="2,0" Margin="1,0" FontSize="10" Focusable="False"
+                                                ToolTip="Reset exposure to 0 EV (1x)"/>
+                                        <Button x:Name="PART_EvPlus1Button" Content="+1" Height="20" Padding="2,0" Margin="1,0" FontSize="10" Focusable="False"
+                                                ToolTip="Increase exposure by 1 stop (2x)"/>
+                                        <Button x:Name="PART_EvPlus2Button" Content="+2" Height="20" Padding="2,0" Margin="2,0,0,0" FontSize="10" Focusable="False"
+                                                ToolTip="Increase exposure by 2 stops (4x)"/>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="UsingAlphaChannel" Value="False">
-                            <Setter TargetName="AlphaColumn" Property="Width" Value="0"/>
-                            <Setter TargetName="AlphaLabel" Property="Visibility" Value="Collapsed"/>
-                            <Setter TargetName="AlphaField" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="AlphaRow" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                        <Trigger Property="OriginalColor" Value="{x:Null}">
+                            <Setter TargetName="PART_OriginalSwatchButton" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                        <Trigger Property="IsCurrentColorHdr" Value="True">
+                            <Setter TargetName="SelectedColorBorder" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                            <Setter TargetName="HdrBadge" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="TonemappedColorBrush" Value="{x:Null}">
+                            <Setter TargetName="TonemappedSwatch" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                        <Trigger Property="Kind" Value="Byte">
+                            <Setter TargetName="SrgbToggle" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="ExposureBar" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                        <Trigger Property="Kind" Value="HdrFloat">
+                            <Setter TargetName="ByteAlpha" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="FloatAlpha" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="InputMode" Value="Rgb"/>
+                                <Condition Property="Kind" Value="Byte"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="RgbByteChannels" Property="Visibility" Value="Visible"/>
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="InputMode" Value="Rgb"/>
+                                <Condition Property="Kind" Value="HdrFloat"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="RgbFloatChannels" Property="Visibility" Value="Visible"/>
+                        </MultiTrigger>
+                        <Trigger Property="InputMode" Value="Hsv">
+                            <Setter TargetName="HsvChannels" Property="Visibility" Value="Visible"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -525,7 +859,8 @@
         </Setter>
     </Style>
 
-    <!-- ColorPicker: a themed ToggleButton showing the colour, opening a palette and a ColorCanvas -->
+    <!-- ColorPicker: a themed ToggleButton showing the colour, opening a tabbed drop-down: the ColorCanvas with pinned and recent colours, and a
+         palette of standard, available and recent colours -->
     <Style TargetType="{x:Type local:ColorPicker}">
         <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
@@ -552,7 +887,14 @@
                                            Text="{TemplateBinding SelectedColorText}"/>
                                 <Border BorderThickness="1" Background="{StaticResource LexCheckerboardBrush}" MinWidth="16"
                                         BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}">
-                                    <Border Background="{Binding SelectedColor, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource LexColorToSolidBrushConverter}}"/>
+                                    <Grid>
+                                        <Border Background="{TemplateBinding PreviewColorBrush}"/>
+                                        <Border x:Name="HdrBadge" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="1" Padding="2,0"
+                                                Visibility="Collapsed" Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
+                                            <TextBlock Text="HDR" FontSize="8" FontWeight="Bold"
+                                                       Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+                                        </Border>
+                                    </Grid>
                                 </Border>
                             </DockPanel>
                         </ToggleButton>
@@ -560,28 +902,74 @@
                                StaysOpen="False" AllowsTransparency="True" Focusable="False"
                                IsOpen="{Binding IsOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
                             <AdornerDecorator>
-                                <Border Style="{StaticResource LexDropDownBorderStyle}" Padding="6"
+                                <Border Style="{StaticResource LexDropDownBorderStyle}" Padding="4" Width="{TemplateBinding MaxDropDownWidth}"
                                         Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
-                                    <StackPanel Width="236">
-                                        <StackPanel Visibility="{TemplateBinding ShowStandardColors, Converter={StaticResource LexBooleanToVisibilityConverter}}">
-                                            <TextBlock Text="Standard colors" Margin="0,0,0,2"/>
-                                            <ItemsControl ItemsSource="{x:Static local:ColorPicker.StandardColors}" Focusable="False"
-                                                          ItemTemplate="{StaticResource LexColorSwatchTemplate}"
-                                                          ItemsPanel="{StaticResource LexWrapPanelTemplate}"/>
-                                        </StackPanel>
-                                        <StackPanel Margin="0,6,0,0" Visibility="{TemplateBinding ShowAvailableColors, Converter={StaticResource LexBooleanToVisibilityConverter}}">
-                                            <TextBlock Text="Available colors" Margin="0,0,0,2"/>
-                                            <ScrollViewer MaxHeight="100" VerticalScrollBarVisibility="Auto" Focusable="False">
-                                                <ItemsControl ItemsSource="{x:Static local:ColorPicker.AvailableColors}" Focusable="False"
-                                                              ItemTemplate="{StaticResource LexColorSwatchTemplate}"
-                                                              ItemsPanel="{StaticResource LexWrapPanelTemplate}"/>
-                                            </ScrollViewer>
-                                        </StackPanel>
-                                        <Separator Margin="0,6"/>
-                                        <local:ColorCanvas Width="Auto"
-                                                           SelectedColor="{Binding SelectedColor, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
-                                                           UsingAlphaChannel="{TemplateBinding UsingAlphaChannel}"/>
-                                    </StackPanel>
+                                    <TabControl Padding="0">
+                                        <TabItem x:Name="CanvasTab" Header="{TemplateBinding AdvancedTabHeader}"
+                                                 IsSelected="{Binding ColorMode, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, Converter={StaticResource LexEnumEqualityConverter}, ConverterParameter={x:Static local:ColorMode.ColorCanvas}}">
+                                            <StackPanel Margin="4">
+                                                <local:ColorCanvas x:Name="PART_ColorCanvas" Width="Auto"
+                                                                   SelectedColor="{Binding SelectedColor, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                                                   OriginalColor="{Binding InitialColor, RelativeSource={RelativeSource TemplatedParent}}"
+                                                                   UsingAlphaChannel="{TemplateBinding UsingAlphaChannel}"
+                                                                   Kind="{TemplateBinding Kind}"
+                                                                   UseSrgbPreview="{Binding UseSrgbPreview, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                                                   ShowEyedropper="{TemplateBinding ShowEyedropper}"/>
+                                                <DockPanel Margin="0,6,0,0"
+                                                           Visibility="{TemplateBinding ShowPinnedColors, Converter={StaticResource LexBooleanToVisibilityConverter}}">
+                                                    <TextBlock DockPanel.Dock="Left" Text="Pinned" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                    <Button x:Name="PART_PinColorButton" DockPanel.Dock="Left" Content="+" Width="20" Height="20" Padding="0"
+                                                            Margin="0,0,4,0" VerticalAlignment="Top" Focusable="False"
+                                                            ToolTip="Pin the current color (right-click a pinned color to unpin it)"
+                                                            AutomationProperties.Name="Pin the current color"/>
+                                                    <ItemsControl x:Name="PART_PinnedColors" MinHeight="20" Focusable="False"
+                                                                  ItemsSource="{Binding PinnedColors, RelativeSource={RelativeSource TemplatedParent}}"
+                                                                  Tag="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                                                                  ItemTemplate="{StaticResource LexColorSwatchTemplate}"
+                                                                  ItemsPanel="{StaticResource LexWrapPanelTemplate}"/>
+                                                </DockPanel>
+                                                <DockPanel Margin="0,4,0,0"
+                                                           Visibility="{TemplateBinding ShowRecentColors, Converter={StaticResource LexBooleanToVisibilityConverter}}">
+                                                    <TextBlock DockPanel.Dock="Left" Text="{TemplateBinding RecentColorsHeader}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                    <ItemsControl x:Name="PART_InlineRecentColors" MinHeight="20" Focusable="False"
+                                                                  ItemsSource="{Binding RecentColors, RelativeSource={RelativeSource TemplatedParent}}"
+                                                                  Tag="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                                                                  ItemTemplate="{StaticResource LexColorSwatchTemplate}"
+                                                                  ItemsPanel="{StaticResource LexWrapPanelTemplate}"/>
+                                                </DockPanel>
+                                            </StackPanel>
+                                        </TabItem>
+                                        <TabItem x:Name="PaletteTab" Header="{TemplateBinding StandardTabHeader}"
+                                                 IsSelected="{Binding ColorMode, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, Converter={StaticResource LexEnumEqualityConverter}, ConverterParameter={x:Static local:ColorMode.ColorPalette}}">
+                                            <StackPanel Margin="4">
+                                                <StackPanel Margin="0,0,0,6"
+                                                            Visibility="{TemplateBinding ShowStandardColors, Converter={StaticResource LexBooleanToVisibilityConverter}}">
+                                                    <TextBlock Text="{TemplateBinding StandardColorsHeader}" Margin="0,0,0,2"/>
+                                                    <ItemsControl ItemsSource="{x:Static local:ColorPicker.StandardColors}" Focusable="False"
+                                                                  Tag="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                                                                  ItemTemplate="{StaticResource LexColorSwatchTemplate}"
+                                                                  ItemsPanel="{StaticResource LexWrapPanelTemplate}"/>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,0,6"
+                                                            Visibility="{TemplateBinding ShowAvailableColors, Converter={StaticResource LexBooleanToVisibilityConverter}}">
+                                                    <TextBlock Text="{TemplateBinding AvailableColorsHeader}" Margin="0,0,0,2"/>
+                                                    <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto" Focusable="False">
+                                                        <ItemsControl ItemsSource="{x:Static local:ColorPicker.AvailableColors}" Focusable="False"
+                                                                      Tag="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                                                                      ItemTemplate="{StaticResource LexColorSwatchTemplate}"
+                                                                      ItemsPanel="{StaticResource LexWrapPanelTemplate}"/>
+                                                    </ScrollViewer>
+                                                </StackPanel>
+                                                <StackPanel Visibility="{TemplateBinding ShowRecentColors, Converter={StaticResource LexBooleanToVisibilityConverter}}">
+                                                    <TextBlock Text="{TemplateBinding RecentColorsHeader}" Margin="0,0,0,2"/>
+                                                    <ItemsControl ItemsSource="{Binding RecentColors, RelativeSource={RelativeSource TemplatedParent}}" Focusable="False"
+                                                                  MinHeight="20" Tag="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                                                                  ItemTemplate="{StaticResource LexColorSwatchTemplate}"
+                                                                  ItemsPanel="{StaticResource LexWrapPanelTemplate}"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </TabItem>
+                                    </TabControl>
                                 </Border>
                             </AdornerDecorator>
                         </Popup>
@@ -592,6 +980,13 @@
                         </Trigger>
                         <Trigger Property="DisplayColorAndName" Value="True">
                             <Setter TargetName="ColorName" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="IsCurrentColorHdr" Value="True">
+                            <Setter TargetName="HdrBadge" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="ShowTabHeaders" Value="False">
+                            <Setter TargetName="CanvasTab" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="PaletteTab" Property="Visibility" Value="Collapsed"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

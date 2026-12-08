@@ -14,8 +14,8 @@ using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Metadata = LegendaryExplorerCore.Shaders.LE3MaterialShaderCompiler.TextureCompilationMetadata;
-using Dimension = LegendaryExplorerCore.Shaders.LE3MaterialShaderCompiler.TextureDimension;
+using Metadata = LegendaryExplorerCore.Shaders.MaterialShaderCompiler.TextureCompilationMetadata;
+using Dimension = LegendaryExplorerCore.Shaders.MaterialShaderCompiler.TextureDimension;
 
 namespace LegendaryExplorer.Tests.Tools.MaterialShaderCompilation;
 
@@ -241,7 +241,7 @@ public class LE3MaterialRecompilerIntegrationTests
         using var package = MEPackageHandler.OpenMEPackage(path, forceLoadFromDisk: true);
         var cache = new PackageCache();
         var sources = LE3ShaderSourceSnapshot.FromDirectory(LE3MaterialRecompiler.DefaultShaderDirectory, 1252);
-        var service = new MaterialShaderCompilationService(new MaterialShaderCompilationOptions { Enabled = true, MaxDegreeOfParallelism = 16 });
+        var service = new MaterialShaderCompilationService(new MaterialShaderCompilationOptions { Enabled = true, MaxParallelJobs = 16 });
         int strippedVisible = 0, strippedTextures = 0, differsFromShipping = 0, failed = 0, accepted = 0, matching = 0;
         var mismatches = new List<string>();
         foreach (var material in package.Exports.Where(e => e.ClassName == "Material" && !e.IsDefaultObject))

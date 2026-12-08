@@ -69,7 +69,6 @@
     "interpreter_limitarraypropertysize": "False",
     "interpreter_advanceddisplay": "True",
     "interpreter_colorize": "False",
-    "interpreter_showlinearcolorwheel": "True",
     "interpreter_hidetopselector": "False",
     "soundpanel_loopaudio": "False",
     "global_propertyparsing_parseunknownarraytypeasobject": "True",

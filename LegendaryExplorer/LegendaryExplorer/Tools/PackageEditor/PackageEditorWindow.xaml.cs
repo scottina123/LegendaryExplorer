@@ -1797,6 +1797,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 case "LevelEditor":
                     ShowAndActivateTool(new LevelEditor.LevelEditor(exp));
                     break;
+                case "MaterialEditor":
+                    if (MaterialEditor.MaterialGraphDocument.Supports(exp))
+                    {
+                        MaterialEditor.MaterialEditorWindow.Open(exp);
+                    }
+                    break;
                 case "SFXGalaxyEditor":
                     if (TryGetSFXGalaxyEditorTargetExport(exp, out var galaxyMapTarget))
                     {
@@ -2176,6 +2182,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         return exp.ClassName is "Level" or "World" || exp.IsA("Actor") || (exp.ClassName is "StaticMeshComponent" && exp.Parent?.ClassName is "StaticMeshCollectionActor");
                     case "SFXGalaxyEditor":
                         return TryGetSFXGalaxyEditorTargetExport(exp, out _);
+                    case "MaterialEditor":
+                        return MaterialEditor.MaterialGraphDocument.Supports(exp);
                 }
             }
 
@@ -6166,6 +6174,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             ExportLoaders[MorphEditorTab_MorphEditor] = MorphEditor_Tab;
             ExportLoaders[JPEXLauncherTab_JPEXLauncher] = JPEXLauncher_Tab;
             ExportLoaders[TlkEditorTab_TlkEditor] = TlkEditor_Tab;
+            ExportLoaders[MaterialGraphEditorTab_MaterialGraphLoader] = MaterialGraphEditor_Tab;
             ExportLoaders[MaterialEditorTab_MaterialEditorExportLoader] = MaterialEditor_Tab;
             ExportLoaders[MaterialViewerTab_MaterialExportLoader] = MaterialViewer_Tab;
             ExportLoaders[ScriptTab_UnrealScriptIDE] = Script_Tab;
@@ -6215,6 +6224,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (JPEXLauncherTab_JPEXLauncher?.CanClose() == false) return;
             JPEXLauncherTab_JPEXLauncher?.ClearPackageDrafts();
+            if (!MaterialGraphEditorTab_MaterialGraphLoader.ConfirmLeave(null)) return;
             // Todo: Maybe prompt if there are pending changes to the current package?
             var packageFilePath = package.FilePath;
             try
@@ -6249,6 +6259,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (JPEXLauncherTab_JPEXLauncher?.CanClose() == false) return;
             JPEXLauncherTab_JPEXLauncher?.ClearPackageDrafts();
+            if (!MaterialGraphEditorTab_MaterialGraphLoader.ConfirmLeave(null)) return;
             // Todo: Maybe prompt if there are pending changes to the current package?
             try
             {
@@ -6623,6 +6634,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             ScheduleLiveFilter();
             TabItem selectedEditorTab = EditorTabs?.SelectedItem as TabItem;
+            MaterialGraphEditorTab_MaterialGraphLoader.PackageChanged(updates);
 
             List<PackageChange> changes = updates.ConvertAll(x => x.Change);
             if (changes.Any(x => x.HasFlag(PackageChange.Name)))
@@ -7268,6 +7280,14 @@ namespace LegendaryExplorer.Tools.PackageEditor
         /// <param name="isRefresh">true if this is just a refresh of the currently-loaded export</param>
         private void Preview(bool isRefresh = false)
         {
+            // Leaving the material being edited drops its edits that haven't been applied: if the user doesn't agree, it's selected again
+            if (!MaterialGraphEditorTab_MaterialGraphLoader.ConfirmLeave(TryGetSelectedEntry(out IEntry next) ? next : null))
+            {
+                int material = MaterialGraphEditorTab_MaterialGraphLoader.EditedMaterial.UIndex;
+                Dispatcher.BeginInvoke(() => GoToNumber(material));
+                return;
+            }
+
             if (!TryGetSelectedEntry(out IEntry selectedEntry))
             {
                 ClearPreviewPane();
@@ -8587,8 +8607,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         protected override void OnClosing(CancelEventArgs e)
         {
-            // Draft checks precede WPFBase's Closing handlers, which remove bindings.
-            if (ExportLoaders.Keys.Any(loader => !loader.CanClose()))
+            // Draft checks precede WPFBase's Closing handlers, which remove bindings and tear the window down once it lets it close.
+            if (ExportLoaders.Keys.Any(loader => !loader.CanClose()) || !MaterialGraphEditorTab_MaterialGraphLoader.ConfirmLeave(null))
             {
                 e.Cancel = true;
                 LegendaryExplorer.MainWindow.LEXMainWindow.IsAllowedToClose = false;
@@ -9472,12 +9492,6 @@ namespace LegendaryExplorer.Tools.PackageEditor
             Task.Run(() => ShaderCacheManipulator.CompactSeekFreeShaderCaches(Pcc)).ContinueWithOnUIThread(_ => IsBusy = false);
         }
 
-        private void InterpreterWPF_LinearColorWheel_MenuItem_Click(object sender, RoutedEventArgs e)
-        {
-            Settings.Interpreter_ShowLinearColorWheel =
-                !Settings.Interpreter_ShowLinearColorWheel;
-        }
-
         private void ShowExportMetadataInTree_Clicked(object sender, RoutedEventArgs e)
         {
             Settings.PackageEditor_ShowTreeEntrySubText =
@@ -9680,6 +9694,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         public void LoadFileFromStream(Stream packageStream, string associatedFilePath, int goToIndex = 0, string goToEntry = null)
         {
+            if (!MaterialGraphEditorTab_MaterialGraphLoader.ConfirmLeave(null)) return;
             // Todo: Maybe prompt if there are pending changes to the current package?
             try
             {

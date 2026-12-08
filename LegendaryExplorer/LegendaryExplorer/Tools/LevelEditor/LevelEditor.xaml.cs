@@ -69,16 +69,6 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         private set => SetProperty(ref _game, value);
     }
 
-    private ActorProxy selectedActor;
-    public ActorProxy SelectedActor
-    {
-        get => selectedActor;
-        set
-        {
-            SelectActor(value, true);
-        }
-    }
-
     private bool isDirty;
     public bool IsDirty
     {
@@ -154,10 +144,20 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
 
     /// <summary>
     /// Nothing else is changing the scene or reading it in the background: no preview refresh, file load or save (which read packages and the scene
-    /// on other threads while the window stays responsive), history step or scene edit is in progress. Undo, redo and commit wait for this
+    /// on other threads while the window stays responsive), history step or scene edit is in progress, and the material editor isn't open (its session is
+    /// one undo step, once it closes), nor is what it saved still to be given to what it was opened for. Undo, redo and commit wait for this
     /// </summary>
-    private bool CanMutateScene => CanEditScene && !IsBusy && !PreviewRefreshInProgress && !loadingBakePreview && !_isApplyingUndoRedo
+    private bool CanMutateScene => SceneIsIdle && !IsMaterialEditing;
+
+    //nothing is changing the scene or reading it in the background: what giving what the material editor saved waits for (GiveChosenMaterial), and copying
+    //an actor, which only reads the level
+    private bool SceneIsIdle => CanEditScene && !IsBusy && !PreviewRefreshInProgress && !loadingBakePreview && !_isApplyingUndoRedo
         && !UndoHistory.IsExecuting && !RenderContext.IsEditingScene;
+
+    /// <summary>Why the scene can't be changed now (<see cref="CanMutateScene"/>), for an edit that's refused; null if it can</summary>
+    private string SceneMutationRefusal => CanMutateScene ? null
+        : IsMaterialEditing ? MaterialEditingRefusal
+        : "Wait for the current operation (such as saving or refreshing the preview) to finish, then try again.";
     private bool loadingBakePreview;
 
     public LevelEditor() : this(false) { }
@@ -209,6 +209,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         PendingChanges = [new CollectionContainer { Collection = PendingChangesView }, new CollectionContainer { Collection = pendingDeletionActors }];
         ((INotifyCollectionChanged)PendingChangesView).CollectionChanged += (_, _) => OnPendingChangeCountChanged();
         pendingDeletionActors.CollectionChanged += (_, _) => OnPendingChangeCountChanged();
+        Actors.CollectionChanged += (_, _) => OnPropertyChanged(nameof(OutlinerActorCountText));
         OpenFiles.CollectionChanged += (_, _) =>
         {
             UpdatePlacementOptions();
@@ -236,7 +237,10 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         UndoHistory.PropertyChanged += UndoHistory_PropertyChanged;
         //(an undone paste a dropped step held may have been the last user of its copied actor)
         UndoHistory.Dropped += ReleaseUnused;
-        assetPackages = new AssetPackages(this);
+        // What's edited with a color picker while it's open is one step
+        var pickers = new ColorPickerEdits(this);
+        UndoHistory.ContinuousEdit = () => pickers.Current;
+        assetPackages = new AssetPackages(RenderContext);
         // What this window has of the copied actors is its own. It shares the clipboard with the other windows from when it's shown until it has closed
         // (a window that's never shown never closes)
         copiedActors = new CopiedActors(this);
@@ -289,7 +293,12 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         RenderContext.CullingFrustum = UseFrustumCulling ? viewFrustum : null;
         RenderContext.ShowHidden = ShowHidden;
         PrepareForkVisibility();
-        RenderContext.OutlinedHitID = ShowSelectionOutline && selectedActor is not null ? selectedActor.HitID : -1;
+        outlinedHitIds.Clear();
+        if (ShowSelectionOutline)
+        {
+            foreach (ActorProxy selected in RenderContext.SelectedActors) outlinedHitIds.Add(selected.HitID);
+        }
+        RenderContext.SetOutlinedHitIDs(outlinedHitIds);
         visibleActors.Clear();
         foreach (ActorProxy actor in RenderContext.DrawList_3D)
         {
@@ -299,20 +308,9 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             ? [RenderPass.Base, RenderPass.Hair, RenderPass.Lighting, RenderPass.Decals, RenderPass.Translucent, RenderPass.Collision]
             : [RenderPass.Base, RenderPass.Hair, RenderPass.Lighting, RenderPass.Decals, RenderPass.Translucent];
 
-        foreach (RenderPass pass in passes)
-        {
-            DoRenderPass(pass);
-            if (pass is RenderPass.Lighting)
-            {
-                //draws the queued light passes, then light environments' shadows, which darken the lit scene but not translucency
-                RenderContext.EndLightingPass();
-            }
-            else if (pass is RenderPass.Translucent)
-            {
-                //fork: the queued particle and lens flare draws, against the scene's depth
-                RenderContext.EndTranslucentPass();
-            }
-        }
+        //(after the Lighting pass, the queued light passes are drawn, then light environments' shadows, which darken the lit scene but not translucency;
+        //fork: after the Translucent pass, the queued particle and lens flare draws, against the scene's depth)
+        RenderContext.RenderPasses(passes, doRenderPass ??= DoRenderPass);
 
         //fork: navigation overlay, the selected actor's preview animation label, and the volume being drawn or edited
         RenderForkOverlays();
@@ -321,6 +319,10 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
 
     //the frame's actors, which every render pass goes through
     private readonly List<ActorProxy> visibleActors = [];
+    //reused per frame to avoid allocating a hit-ID list when updating selection outlines
+    private readonly List<int> outlinedHitIds = [];
+    //(DoRenderPass, made once rather than each frame)
+    private Action<RenderPass> doRenderPass;
 
     void DoRenderPass(RenderPass pass)
     {
@@ -331,8 +333,8 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         {
             int hitID = actor.HitID;
             RenderContext.CurrentHitTestId = new Vector3((hitID & 0xFF) / 255f, ((hitID >> 8) & 0xFF) / 255f, ((hitID >> 16) & 0xFF) / 255f);
-            // Fork: the actor stays selected for material picking, but isn't tinted while its live material editor is open: the tint obscures the result
-            if (actor == selectedActor && !IsLevelMaterialEditorOpen)
+            //(not while the material editor is open: the selection is often what its edits are seen on. Fork: nor while the actor's live material editor is)
+            if (RenderContext.IsActorSelected(actor) && !IsMaterialEditing && !IsLevelMaterialEditorOpen)
             {
                 RenderContext.RenderFlags |= LevelEditorRenderContext.ShaderFlags.Selected;
             }
@@ -341,19 +343,13 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         }
     }
 
-    private void ViewportActorSelect(ActorProxy actor)
-    {
-        if (actor is null) SelectActor(null, false);
-        else SelectAndRevealActor(actor, false);
-    }
-
     /// <summary>Opens the outliner's actor menu over the viewport, for an actor right-clicked there</summary>
     private void ViewportActorMenu(ActorProxy actor)
     {
         //(after the release has finished routing, so the menu taking the mouse doesn't interrupt the viewport's handling of it)
         Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
-            if (actor != selectedActor || IsDrawingVolume) return;
+            if (!RenderContext.IsActorSelected(actor) || IsDrawingVolume) return;
             //where its Paste puts a copy
             viewportMenuPoint = Mouse.GetPosition(SceneViewer);
             //fork: the menu is built for the actor: upstream's actions, and the fork's property, lighting, mesh, Lightmass and editor actions
@@ -362,63 +358,6 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             menu.Placement = PlacementMode.MousePoint;
             menu.IsOpen = true;
         });
-    }
-
-    private void SelectActor(ActorProxy actor, bool focus)
-    {
-        // A handle drag belongs to the light it started on, so it's recorded before the gizmo moves to another
-        if (actor != selectedActor)
-        {
-            RenderContext.LightGizmo.EndDrag();
-            RenderContext.SplineGizmo.EndDrag();
-        }
-        var prev = selectedActor;
-        RenderContext.SelectedActor = actor;
-        if (SetProperty(ref selectedActor, actor, nameof(SelectedActor)))
-        {
-            if (prev is not null)
-            {
-                prev.PropertyChanged -= OnActorPropertyChanged;
-            }
-            if (prev is ILightProxy { Light: { } prevLight })
-            {
-                prevLight.PropertyChanged -= OnSelectedLightChanged;
-            }
-            if (selectedActor is not null)
-            {
-                selectedActor.PropertyChanged += OnActorPropertyChanged;
-                _preEditSnapshot = selectedActor.SnapshotTransform();
-            }
-            else
-            {
-                _preEditSnapshot = null;
-            }
-            _preEditLightSettings = null;
-            if (selectedActor is ILightProxy { Light: { } light })
-            {
-                light.PropertyChanged += OnSelectedLightChanged;
-                _preEditLightSettings = light.Settings;
-            }
-            RenderContext.LightGizmo.Attach = selectedActor as ILightProxy;
-            OnPropertyChanged(nameof(SelectedLight));
-            OnPropertyChanged(nameof(IsLightSelected));
-            OnPropertyChanged(nameof(SelectedDecal));
-            OnPropertyChanged(nameof(IsDecalSelected));
-            SelectedDecal?.RefreshFilterCandidates();
-            RenderContext.SplineGizmo.Attach = selectedActor as SplineActorProxy;
-            OnPropertyChanged(nameof(SelectedSpline));
-            OnPropertyChanged(nameof(IsSplineSelected));
-            RefreshMeshChoices();
-            RefreshLightingDiagnostics();
-            RefreshCommandStates();
-            OnForkSelectionChanged();
-        }
-        RenderContext.TransformWidget.Attach = selectedActor is { CanEditTransform: true, HasSpatialRepresentation: true }
-            ? selectedActor : null;
-        if (focus && selectedActor is { HasSpatialRepresentation: true })
-        {
-            FocusOnBounds(selectedActor.GetBounds());
-        }
     }
 
     //UE3's editor viewports are top, front, side and perspective. Shipping levels with views mostly have a camera only in the perspective one
@@ -580,9 +519,10 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             .SelectMany(index => CreateActorViews(level.Export.FileRef.GetUExport(index), owningFile)).ToList();
         HashSet<string> ignoredActorClasses = actors.Where(a => a.Coverage.Representation == ActorRepresentation.Unsupported)
             .Select(a => a.Export.ClassName).ToHashSet();
+        var actorsByExport = ActorProxy.BuildExportLookup(actors);
         foreach (var actor in actors)
         {
-            actor.ResolveAttachment(actors);
+            actor.ResolveAttachment(actorsByExport);
         }
         if (CreateLevelModelView(level, owningFile) is { } bsp) actors.Add(bsp);
 
@@ -597,40 +537,61 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
     /// The views of one of a level's actors: a collection actor's are its components', but not those whose deletion is pending (their views are out of
     /// the scene, which undo can bring back)
     /// </summary>
-    private List<ActorProxy> CreateActorViews(ExportEntry actorExport, OpenLevelFile owningFile)
+    private List<ActorProxy> CreateActorViews(ExportEntry actorExport, OpenLevelFile owningFile, IReadOnlySet<ExportEntry> pendingDeletions = null)
     {
-        List<ActorProxy> views = actorExport.ClassName is "StaticMeshCollectionActor" or "StaticLightCollectionActor"
-            ? ActorProxy.CreateCollection(this, actorExport).ToList()
+        bool isCollection = actorExport.ClassName is "StaticMeshCollectionActor" or "StaticLightCollectionActor";
+        List<ActorProxy> views = isCollection
+            ? ActorProxy.CreateCollection(this, actorExport)
             : ActorProxy.Create(this, actorExport) is { } actor ? [actor] : [];
-        var pending = owningFile.PendingDeletions.Select(d => d.Actor.Export).ToHashSet();
-        foreach (var view in views.Where(v => v.CollectionOwner is not null && pending.Contains(v.Export)).ToList())
+        if (isCollection && (pendingDeletions is not null ? pendingDeletions.Count > 0 : owningFile.PendingDeletions.Count > 0))
         {
-            views.Remove(view);
-            view.Dispose();
+            var pending = pendingDeletions ?? owningFile.PendingDeletions.Select(d => d.Actor.Export).ToHashSet();
+            views.RemoveAll(v =>
+            {
+                if (v.CollectionOwner is null || !pending.Contains(v.Export)) return false;
+                v.Dispose();
+                return true;
+            });
         }
         foreach (var view in views) view.OwningFile = owningFile;
         return views;
     }
 
     /// <summary>
-    /// Replaces the views of a collection and its members with views of them as the package has them, if it still has it. Members' uncommitted edits
-    /// and undo steps go with their views
+    /// Replaces the views of collections and their members with views of them as the package has them, for those it still has, in one remove and one
+    /// add. Members' uncommitted edits and undo steps go with their views
     /// </summary>
     /// <returns>The new views</returns>
-    private List<ActorProxy> RebuildCollection(ExportEntry collection, OpenLevelFile file)
+    private List<ActorProxy> RebuildCollections(IReadOnlySet<ExportEntry> collections, OpenLevelFile file)
     {
+        if (collections.Count == 0) return [];
+        var removed = new List<ActorProxy>();
         for (int i = file.Actors.Count - 1; i >= 0; i--)
         {
-            if (file.Actors[i].Export == collection || file.Actors[i].CollectionOwner == collection)
+            var actor = file.Actors[i];
+            if (actor.Export is not null && collections.Contains(actor.Export)
+                || actor.CollectionOwner is { } owner && collections.Contains(owner))
             {
                 //(a caller that reselects it does so by its export)
-                if (file.Actors[i] == SelectedActor) SelectedActor = null;
-                RenderContext.Registry.Invalidate(file.Actors[i].Export);
-                RemoveActor(file.Actors[i]);
+                removed.Add(actor);
             }
         }
-        var views = file.Package.GetEntry(collection.UIndex) is ExportEntry newCollection ? CreateActorViews(newCollection, file) : [];
-        foreach (var view in views) AddActor(view, false);
+        foreach (var actor in removed)
+        {
+            RenderContext.Registry.Invalidate(actor.Export);
+        }
+        RemoveActors(removed);
+
+        var pending = file.PendingDeletions.Count > 0 ? file.PendingDeletions.Select(d => d.Actor.Export).ToHashSet() : null;
+        var views = new List<ActorProxy>();
+        foreach (var collection in collections)
+        {
+            if (file.Package.GetEntry(collection.UIndex) is ExportEntry newCollection)
+            {
+                views.AddRange(CreateActorViews(newCollection, file, pending));
+            }
+        }
+        AddActors(views, sort: false);
         return views;
     }
 
@@ -651,56 +612,204 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
 
     public void RemoveActor(ActorProxy actor)
     {
-        if (Actors.Remove(actor))
+        if (actor is not null) RemoveActors([actor]);
+    }
+
+    public void RemoveActors(IReadOnlyList<ActorProxy> actors)
+    {
+        if (actors is not { Count: > 0 }) return;
+        List<ActorProxy> removing;
+        List<ActorProxy> remaining = null;
+        HashSet<ActorProxy> removingSet = null;
+        if (actors.Count == 1)
         {
-            actor.Detach();
-            actor.OwningFile?.Actors.Remove(actor);
-            RenderContext.RemoveActor(actor);
-            actor.Dispose();
+            var single = actors[0];
+            if (single is null || !Actors.Contains(single)) return;
+            removing = [single];
         }
+        else
+        {
+            var candidates = actors.Where(a => a is not null).ToHashSet();
+            if (candidates.Count == 0) return;
+            if (candidates.Count == 1)
+            {
+                var single = candidates.First();
+                if (!Actors.Contains(single)) return;
+                removing = [single];
+            }
+            else
+            {
+                removing = new List<ActorProxy>(Math.Min(candidates.Count, Actors.Count));
+                foreach (var existing in Actors)
+                {
+                    if (candidates.Contains(existing)) removing.Add(existing);
+                }
+                if (removing.Count == 0) return;
+                if (removing.Count > 1)
+                {
+                    removingSet = removing.ToHashSet();
+                    remaining = new List<ActorProxy>(Actors.Count - removing.Count);
+                    foreach (var existing in Actors)
+                    {
+                        if (!removingSet.Contains(existing)) remaining.Add(existing);
+                    }
+                }
+            }
+        }
+
+        RemoveFromSelection(removingSet is not null ? removingSet : removing);
+        MutateActors(() =>
+        {
+            if (removing.Count == 1) Actors.Remove(removing[0]);
+            else Actors.ReplaceAll(remaining);
+        });
+        foreach (var actor in removing) actor.Detach();
+        if (removing.Count == 1)
+        {
+            removing[0].OwningFile?.Actors.Remove(removing[0]);
+        }
+        else
+        {
+            foreach (var group in removing.Where(a => a.OwningFile is not null).GroupBy(a => a.OwningFile))
+            {
+                group.Key.Actors.ReplaceAll([.. group.Key.Actors.Where(a => !removingSet.Contains(a))]);
+            }
+        }
+        RenderContext.RemoveActors(removing);
+        foreach (var actor in removing) actor.Dispose();
     }
 
     public void AddActor(ActorProxy actor, bool sort = true)
     {
-        if (!Actors.Contains(actor))
-        {
-            Actors.Add(actor);
-            actor.ResolveAttachment(Actors);
-            actor.OwningFile?.Actors.Add(actor);
-            RenderContext.AddActor(actor);
-            if (sort)
-            {
-                Actors.Sort(a => a.SortIndex);
-            }
-        }
+        if (actor is not null) AddActors([actor], sort);
     }
 
-    //a scene edit has already drawn the view and made it one of its file's actors
-    void IActorEditorContext.OnViewAttached(ActorProxy view)
+    public void AddActors(IReadOnlyList<ActorProxy> actors, bool sort = true)
     {
-        if (Actors.Contains(view)) return;
-        Actors.Add(view);
-        view.ResolveAttachment(Actors);
-        view.OwningFile?.ReattachTo([view]);
-        Actors.Sort(a => a.SortIndex);
-        //back in the scene, its light is too
-        if (view is ILightProxy light) OnLightEdited(light);
+        if (actors is not { Count: > 0 }) return;
+        List<ActorProxy> adding;
+        if (actors.Count == 1)
+        {
+            var single = actors[0];
+            if (single is null || Actors.Contains(single)) return;
+            adding = [single];
+        }
+        else
+        {
+            var existing = Actors.ToHashSet();
+            adding = new List<ActorProxy>(actors.Count);
+            foreach (var actor in actors)
+            {
+                if (actor is not null && existing.Add(actor)) adding.Add(actor);
+            }
+            if (adding.Count == 0) return;
+        }
+
+        MutateActors(() =>
+        {
+            if (sort)
+            {
+                var sorted = new List<ActorProxy>(Actors.Count + adding.Count);
+                sorted.AddRange(Actors);
+                sorted.AddRange(adding);
+                sorted.Sort((a, b) => a.SortIndex.CompareTo(b.SortIndex));
+                Actors.ReplaceAll(sorted);
+            }
+            else if (adding.Count == 1)
+            {
+                Actors.Add(adding[0]);
+            }
+            else
+            {
+                Actors.AddRange(adding);
+            }
+
+            Dictionary<ExportEntry, ActorProxy> byExport = null;
+            foreach (var actor in adding)
+            {
+                if (!actor.HasBaseProperty) continue;
+                if (adding.Count == 1) actor.ResolveAttachment(Actors);
+                else actor.ResolveAttachment(byExport ??= ActorProxy.BuildExportLookup(Actors));
+            }
+
+            if (adding.Count == 1)
+            {
+                adding[0].OwningFile?.Actors.Add(adding[0]);
+            }
+            else
+            {
+                foreach (var group in adding.Where(a => a.OwningFile is not null).GroupBy(a => a.OwningFile))
+                {
+                    group.Key.Actors.AddRange(group);
+                }
+            }
+
+            RenderContext.AddActors(adding);
+        });
+    }
+
+    //a scene edit has already drawn the views and made them their files' actors
+    void IActorEditorContext.OnViewsAttached(IReadOnlyList<ActorProxy> views)
+    {
+        var added = views.Except(Actors).ToList();
+        if (added.Count == 0) return;
+        MutateActors(() =>
+        {
+            var sorted = new List<ActorProxy>(Actors.Count + added.Count);
+            sorted.AddRange(Actors);
+            sorted.AddRange(added);
+            sorted.Sort((a, b) => a.SortIndex.CompareTo(b.SortIndex));
+            Actors.ReplaceAll(sorted);
+
+            Dictionary<ExportEntry, ActorProxy> byExport = null;
+            foreach (var view in added)
+            {
+                if (!view.HasBaseProperty) continue;
+                if (added.Count == 1) view.ResolveAttachment(Actors);
+                else view.ResolveAttachment(byExport ??= ActorProxy.BuildExportLookup(Actors));
+            }
+            foreach (var group in added.Where(v => v.OwningFile is not null).GroupBy(v => v.OwningFile))
+            {
+                group.Key.ReattachTo(group.ToArray());
+            }
+        });
+        foreach (var light in added.OfType<ILightProxy>()) OnLightEdited(light);
         UpdateGlobalDirtyState();
     }
 
-    //the view isn't disposed: the scene edit's caller (an undo step) can attach it again
-    void IActorEditorContext.OnViewDetached(ActorProxy view)
+    //the views aren't disposed: the scene edit's caller (an undo step) can attach them again. The scene edit deselected them first (Deselect)
+    void IActorEditorContext.OnViewsDetached(IReadOnlyList<ActorProxy> views)
     {
-        if (!Actors.Remove(view)) return;
-        if (SelectedActor == view) SelectedActor = null;
-        view.Detach();
-        //out of the scene (pending deletion), its light no longer lights it
-        if (view is ILightProxy light) OnLightEdited(light);
+        var going = views.ToHashSet();
+        var removed = Actors.Where(going.Contains).ToList();
+        if (removed.Count == 0) return;
+        //(one goes as a removal, which the Outliner applies as it is; more, in one pass over the list, which the Outliner regroups once)
+        MutateActors(() =>
+        {
+            if (removed.Count == 1) Actors.Remove(removed[0]);
+            else Actors.ReplaceAll([.. Actors.Where(a => !going.Contains(a))]);
+        });
+        foreach (var view in removed)
+        {
+            view.Detach();
+            if (view is ILightProxy light) OnLightEdited(light);
+        }
         UpdateGlobalDirtyState();
     }
 
     //without focusing the camera, which would also throw off a drag that's moving the selection
-    void IActorEditorContext.Select(ActorProxy actor) => ViewportActorSelect(actor);
+    void IActorEditorContext.Select(IReadOnlyList<ActorProxy> actors)
+    {
+        SetSelection(actors, focus: false);
+        if (RenderContext.PrimarySelectedActor is { } primary)
+        {
+            if (!ActorFilter(primary)) ActorFilter_TextBox.Clear();
+            RevealActorInOutliner(primary);
+        }
+    }
+
+    //(leaving the Outliner's scroll and filter as they are)
+    void IActorEditorContext.Deselect(IReadOnlyCollection<ActorProxy> actors) => RemoveFromSelection(actors);
 
     #endregion
 
@@ -727,6 +836,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
     public ICommand RedoCommand { get; set; }
     public ICommand DeleteActorCommand { get; set; }
     public ICommand UpgradeActorCommand { get; set; }
+    public ICommand BakeSelectedActorsCommand { get; set; }
     public ICommand DuplicateActorCommand { get; set; }
     public ICommand CopyActorCommand { get; set; }
     /// <summary>Pastes the copied actor (<see cref="PasteActor"/>). Its parameter is the menu it's chosen from, if any</summary>
@@ -760,12 +870,27 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         }
         if (Keyboard.Modifiers != ModifierKeys.None) return;
         //wherever focus is, if no control used the key
-        if (e.Key is Key.Escape && (placing is not null || sculpting is not null))
+        if (e.Key is Key.Escape)
         {
-            EndPlacement();
-            EndSculpting();
-            e.Handled = true;
-            return;
+            if (RenderContext.IsDragging)
+            {
+                CancelViewportDrag();
+                e.Handled = true;
+                return;
+            }
+            if (placing is not null || sculpting is not null)
+            {
+                EndPlacement();
+                EndSculpting();
+                e.Handled = true;
+                return;
+            }
+            if (Keyboard.FocusedElement is not (TextBoxBase or PasswordBox or ComboBox { IsEditable: true }) && HasSelection)
+            {
+                ClearSelection();
+                e.Handled = true;
+                return;
+            }
         }
         if (Keyboard.FocusedElement is TextBoxBase or PasswordBox or ComboBox { IsEditable: true }) return;
 
@@ -774,7 +899,8 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             Key.F => FocusSelectedCommand,
             Key.L => ToggleLocalCoordsCommand,
             Key.NumPad5 => ToggleOrthoViewCommand,
-            Key.Delete => DeleteActorCommand,
+            //(with nothing selected, the key is left for whatever else wants it)
+            Key.Delete when HasSelection => DeleteActorCommand,
             _ => null
         };
         if (command?.CanExecute(null) == true)
@@ -828,12 +954,13 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         LoadRelatedLevelsCommand = new GenericCommand(LoadRelatedLevels, () => CanEditScene && PackageIsLoaded());
         FocusSelectedCommand = new GenericCommand(() =>
         {
-            if (SelectedActor is not null)
+            if (PrimarySelectedActor is { } primary)
             {
-                SelectAndRevealActor(SelectedActor, false);
-                FocusOnBounds(SelectedActor.GetBounds());
+                if (!ActorFilter(primary)) ActorFilter_TextBox.Clear();
+                RevealActorInOutliner(primary);
+                FocusOnSelectionBounds();
             }
-        }, () => PackageIsLoaded() && SelectedActor is { HasSpatialRepresentation: true });
+        }, () => PackageIsLoaded() && RenderContext.SelectedActors.Any(a => a.HasSpatialRepresentation));
         ToggleLocalCoordsCommand = new GenericCommand(() => { CancelViewportDrag(); UseLocalCoordsForWidget = !UseLocalCoordsForWidget; }, PackageIsLoaded);
         OpenInPackageEditorCommand = new GenericCommand(() =>
         {
@@ -847,15 +974,14 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         OpenRecentSetCommand = new RelayCommand(obj => { if (obj is RecentFileSet set) OpenRecentFileSet(set); });
         UndoCommand = new GenericCommand(Undo);
         RedoCommand = new GenericCommand(Redo);
-        DeleteActorCommand = new RelayCommand(DeleteActor, parameter => CanMutateScene
-            && (parameter as ActorProxy ?? SelectedActor) is { DeleteRefusal: null });
-        DuplicateActorCommand = new RelayCommand(DuplicateActor, parameter => CanMutateScene
-            && (parameter as ActorProxy ?? SelectedActor) is { DuplicateRefusal: null });
-        // (enabled by CanCopy and CanPaste, which their refusals notify)
+        // The actor menu's items are enabled by what it found when it opened (UpdateContextMenuState), and Copy and Paste by CanPaste, which its refusal
+        // notifies: checking every selected actor's refusals whenever WPF asks would be slow, and WPF doesn't ask when they change. What they run checks again
+        DeleteActorCommand = new RelayCommand(DeleteActor);
+        DuplicateActorCommand = new RelayCommand(DuplicateActor);
         CopyActorCommand = new RelayCommand(parameter => CopyActor(parameter));
         PasteActorCommand = new RelayCommand(parameter => PasteActor(parameter as ContextMenu));
-        UpgradeActorCommand = new RelayCommand(UpgradeActor, parameter => CanMutateScene
-            && (parameter as ActorProxy ?? SelectedActor) is { UpgradeRefusal: null });
+        UpgradeActorCommand = new RelayCommand(UpgradeActor);
+        BakeSelectedActorsCommand = new RelayCommand(parameter => OpenLightmassBakerForActors(ResolveActionTargets(parameter)));
         ToggleOrthoViewCommand = new GenericCommand(() => IsOrthographicView = !IsOrthographicView);
         FocusFileCommand = new RelayCommand(parameter =>
         {
@@ -963,19 +1089,95 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
 
     #region Lightmass Baker
 
+    private const string BakeSelectedDefaultToolTip =
+        "Opens the Lightmass Baker pre-filtered to bake only the selected actors in editable files (all other actors and files only cast shadows and bounce light).";
+
+    private void BuildMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        string refusal = IsMaterialEditing ? MaterialEditingRefusal : PlanSelectedActorBake(OpenFiles, RenderContext.SelectedActors, RenderContext.PackageCache).Refusal;
+        BuildMenuCanBakeSelected = CanEditScene && refusal is null;
+        BuildMenuBakeSelectedToolTip = refusal ?? BakeSelectedDefaultToolTip;
+        OnPropertyChanged(nameof(BuildMenuCanBakeSelected));
+        OnPropertyChanged(nameof(BuildMenuBakeSelectedToolTip));
+    }
+
+    private bool CanStartLightmassBaker()
+    {
+        if (OpenFiles.Count is 0) return false;
+        //(it's told which files it may write, which none are meanwhile)
+        if (IsMaterialEditing)
+        {
+            MessageBox.Show(this, MaterialEditingRefusal, "Bake Lighting");
+            return false;
+        }
+        return true;
+    }
+
+    private bool ConfirmDirtyFilesForLightmassBaker()
+    {
+        if (!IsDirty && !OpenFiles.Any(f => !f.IsReadOnly && f.Package.IsModified)) return true;
+        return MessageBox.Show(this,
+            "The Lightmass Baker bakes files from disk: you must save changes you wish to be part of the bake, and this editor won't show the new lighting until the files are reopened. Open the baker anyway?",
+            "Bake Lighting", MessageBoxButton.OKCancel) == MessageBoxResult.OK;
+    }
+
     private void OpenInLightmassBaker_Click(object sender, RoutedEventArgs e)
     {
-        if (OpenFiles.Count is 0) return;
-        if (IsDirty || OpenFiles.Any(f => !f.IsReadOnly && f.Package.IsModified))
+        if (!CanStartLightmassBaker() || !ConfirmDirtyFilesForLightmassBaker()) return;
+        new LightmassBaker.LightmassBakerWindow(OpenFiles.Select(f => (f.FilePath, !f.IsReadOnly))) { AssignmentPolicy = AssignmentPolicy }.Show();
+    }
+
+    private void BakeSelectedActorsInLightmassBaker_Click(object sender, RoutedEventArgs e) =>
+        OpenLightmassBakerForActors(RenderContext.SelectedActors);
+
+    private void OpenLightmassBakerForActors(IReadOnlyList<ActorProxy> targets)
+    {
+        if (!CanStartLightmassBaker()) return;
+        var (files, _, refusal) = PlanSelectedActorBake(OpenFiles, targets, RenderContext.PackageCache);
+        if (refusal is not null)
         {
-            if (MessageBox.Show(this, "The Lightmass Baker bakes the files as saved on disk, so uncommitted and unsaved changes here aren't part of the bake, " +
-                                      "and this editor won't show the new lighting until the files are reopened. Open the baker anyway?",
-                    "Bake Lighting", MessageBoxButton.OKCancel) != MessageBoxResult.OK)
+            MessageBox.Show(this, refusal, "Bake Lighting");
+            return;
+        }
+        if (!ConfirmDirtyFilesForLightmassBaker()) return;
+        new LightmassBaker.LightmassBakerWindow(files) { AssignmentPolicy = AssignmentPolicy }.Show();
+    }
+
+    /// <summary>
+    /// The Lightmass Baker's files for baking the selected actors: every open file, for its shadows and bounced light, of which only the files of
+    /// selected actors it can bake (<see cref="BakeInputs.ReceivesBakedLighting"/>) are baked, each with those actors (by InstancedFullPath) as its
+    /// actor filter. The baker reads the files on disk, so a selection with a draft, or a bakeable actor in a file with unsaved changes, is refused;
+    /// so is one with a bakeable actor in a read-only file, which it can't bake
+    /// </summary>
+    internal static (List<(string Path, bool Editable, IReadOnlyList<string> Actors)> Files, int BakeableCount, string Refusal)
+        PlanSelectedActorBake(IReadOnlyList<OpenLevelFile> openFiles, IReadOnlyList<ActorProxy> targets, PackageCache cache)
+    {
+        if (targets is not { Count: > 0 }) return ([], 0, "Select one or more actors first.");
+        if (targets.Any(actor => actor.IsDraft))
+            return ([], 0, "Commit and save the selected actors first: the Lightmass Baker bakes them as they're saved on disk.");
+        var unsaved = new HashSet<OpenLevelFile>();
+        var readOnly = new HashSet<OpenLevelFile>();
+        var byFile = new Dictionary<OpenLevelFile, List<string>>();
+        foreach (var actor in targets.Distinct())
+        {
+            if (actor.OwningFile is not { } file || !BakeInputs.ReceivesBakedLighting(actor, cache)) continue;
+            if (file.IsReadOnly) readOnly.Add(file);
+            else if (file.Package.IsModified) unsaved.Add(file);
+            else
             {
-                return;
+                if (!byFile.TryGetValue(file, out var paths)) byFile[file] = paths = [];
+                paths.Add(actor.Export.InstancedFullPath);
             }
         }
-        new LightmassBaker.LightmassBakerWindow(OpenFiles.Select(f => (f.FilePath, !f.IsReadOnly))) { AssignmentPolicy = AssignmentPolicy }.Show();
+        static string Names(IEnumerable<OpenLevelFile> files) => string.Join(", ", files.Select(f => Path.GetFileName(f.FilePath)));
+        if (unsaved.Count > 0)
+            return ([], 0, $"Save {Names(unsaved)} first: the Lightmass Baker bakes the selected actors as they're saved on disk.");
+        if (readOnly.Count > 0)
+            return ([], 0, $"Some of the selected actors are in read-only files ({Names(readOnly)}), which can't be baked: deselect them first.");
+        int count = byFile.Values.Sum(p => p.Count);
+        if (count == 0)
+            return ([], 0, "None of the selected actors receive baked static lighting (select static meshes, spline meshes, terrain, or BSP).");
+        return (openFiles.Select(f => (f.FilePath, byFile.ContainsKey(f), (IReadOnlyList<string>)byFile.GetValueOrDefault(f))).ToList(), count, null);
     }
 
     #endregion
@@ -1006,7 +1208,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
 
     private void ActorContextMenu_Opened(object sender, RoutedEventArgs e)
     {
-        ((sender as FrameworkElement)?.DataContext as ActorProxy)?.NotifyRefusals();
+        UpdateContextMenuState((sender as FrameworkElement)?.DataContext as ActorProxy);
         NotifyPasteRefusal();
     }
 
@@ -1050,11 +1252,19 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         }
     }
 
-    private void OnWidgetDragComplete(ActorProxy actor, TransformSnapshot before, TransformSnapshot after)
+    private void OnWidgetDragComplete(IReadOnlyList<(ActorProxy Actor, TransformSnapshot Before, TransformSnapshot After)> changes)
     {
-        if (before.Equals(after)) return;
-        UndoHistory.Push(new TransformAction(actor, before, after, $"Drag {actor.ActorName}"));
-        _preEditSnapshot = after;
+        if (changes is null || changes.Count == 0) return;
+        if (changes.Count == 1)
+        {
+            var (actor, before, after) = changes[0];
+            UndoHistory.Push(new TransformAction(actor, before, after, $"Drag {actor.ActorName}"));
+            if (actor == selectedActor) _preEditSnapshot = after;
+        }
+        else
+        {
+            UndoHistory.Push(new MultiTransformAction(changes, $"Drag {changes.Count} actors"));
+        }
         RefreshSelectedPropertiesPreview();
     }
 
@@ -1092,7 +1302,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         RenderContext.PackageCache.PackageUpdated -= QueuePreviewUpdate;
         RenderContext.UpdateScene -= UpdateScene;
         RenderContext.RenderScene -= RenderScene;
-        RenderContext.SelectActor -= ViewportActorSelect;
+        RenderContext.ActorPicked -= ViewportActorPicked;
         RenderContext.ActorMenuRequested -= ViewportActorMenu;
         RenderContext.RightClickViewport -= OnViewportRightClickViewport;
 
@@ -1110,7 +1320,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
     {
         RenderContext.UpdateScene += UpdateScene;
         RenderContext.RenderScene += RenderScene;
-        RenderContext.SelectActor += ViewportActorSelect;
+        RenderContext.ActorPicked += ViewportActorPicked;
         RenderContext.ActorMenuRequested += ViewportActorMenu;
         RenderContext.RightClickViewport += OnViewportRightClickViewport;
 
@@ -1181,6 +1391,18 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         }
     }
 
+    /// <summary>Whether time-based material effects move in the viewport (<see cref="Scene3D.MeshRenderContext.MaterialTimeTicks"/>)</summary>
+    public bool MaterialTimeTicks
+    {
+        get => RenderContext.MaterialTimeTicks;
+        set
+        {
+            if (RenderContext.MaterialTimeTicks == value) return;
+            RenderContext.MaterialTimeTicks = value;
+            OnPropertyChanged();
+        }
+    }
+
     private bool _isOrthographicView;
     public bool IsOrthographicView
     {
@@ -1212,10 +1434,17 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
 
     private void ResetUncommittedChanges_Click(object sender, RoutedEventArgs e)
     {
+        if (IsMaterialEditing)
+        {
+            MessageBox.Show(this, MaterialEditingRefusal, "Reset confirmation");
+            return;
+        }
         if (IsDirty && MessageBox.Show("Are you sure you want to reset uncommitted changes?", "Reset confirmation", MessageBoxButton.YesNo) is MessageBoxResult.Yes)
         {
             foreach (var file in OpenFiles)
             {
+                //(first, so what's reloaded is drawn without them; its material sessions' undo steps are orphaned with them)
+                DiscardMaterialsOf(file);
                 ReloadFile(file);
             }
             UndoHistory.RemoveOrphaned();
@@ -1272,6 +1501,8 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
     {
         if (_busyCount > 0) _busyCount--;
         UpdateIsBusy();
+        //(once what ended it has finished)
+        if (pendingMaterialChoice is not null) Dispatcher.InvokeAsync(GiveChosenMaterial);
     }
 
     // Files whose packages are being saved. Tracked by file rather than counted, so that a save whose end is never reported

@@ -49,7 +49,9 @@ namespace LegendaryExplorer.SharedUI.Bases
         public ICommand OpenCurrentFileLocationCommand { get; }
         public ICommand CopyCurrentFileNameCommand { get; }
 
-        protected WPFBase(string memoryTrackerName, bool submitTelemetry = true)
+        /// <param name="followAppTheme">Upstream's switch for windows that style themselves. Fork: unused, since the fork's own dark mode
+        /// (NotifyPropertyChangedWindowBase) themes every window</param>
+        protected WPFBase(string memoryTrackerName, bool submitTelemetry = true, bool followAppTheme = true)
         {
             OpenCurrentFileLocationCommand = new GenericCommand(OpenCurrentFileLocation, CanOpenCurrentFileLocation);
             CopyCurrentFileNameCommand = new GenericCommand(CopyCurrentFileName, CanCopyCurrentFileName);

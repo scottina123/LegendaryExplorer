@@ -3226,7 +3226,7 @@ public partial class GalaxyMapEditor : WPFBase, ISceneRenderContextConfigurable,
             _currentLevelObjects.Add(newProxy);
             CurrentObjects.Add(newProxy);
             SortCurrentObjectsForList();
-            RenderContext.AddActor(newProxy);
+            RenderContext.AddActors([newProxy]);
             if (!RenderContext.DrawList_UI.Contains(_iconOverlay))
                 RenderContext.DrawList_UI.Add(_iconOverlay);
         }
@@ -3289,7 +3289,9 @@ public partial class GalaxyMapEditor : WPFBase, ISceneRenderContextConfigurable,
         _allObjects.Remove(objToDelete);
         _currentLevelObjects.Remove(objToDelete);
         CurrentObjects.Remove(objToDelete);
-        RenderContext.RemoveActor(objToDelete);
+        RenderContext.RemoveActors([objToDelete]);
+        if (RenderContext.IsActorSelected(objToDelete)) RenderContext.SetSelection(RenderContext.SelectedActors.Where(a => a != objToDelete));
+        if (RenderContext.TransformWidget.Attach == objToDelete) RenderContext.TransformWidget.Attach = null;
         objToDelete.Dispose();
 
         EntryPruner.TrashEntryAndDescendants(exportToDelete);

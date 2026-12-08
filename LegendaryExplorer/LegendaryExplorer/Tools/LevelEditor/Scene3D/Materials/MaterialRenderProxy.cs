@@ -19,7 +19,11 @@ namespace LegendaryExplorer.Tools.LevelEditor.Scene3D;
 public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
 {
     internal const string VERTEX_FACTORY_TYPE_NAME = "FLocalVertexFactory";
+    internal const string GpuSkinVertexFactoryTypeName = "FGPUSkinVertexFactory";
+    internal const string GpuSkinMorphVertexFactoryTypeName = "FGPUSkinMorphVertexFactory";
     internal const string TerrainVertexFactoryTypeName = "FTerrainVertexFactory";
+    private static readonly string[] LocalFallbackVertexFactoryTypes = [GpuSkinVertexFactoryTypeName, GpuSkinMorphVertexFactoryTypeName];
+    private static readonly string[] MeshVertexFactoryPreference = [VERTEX_FACTORY_TYPE_NAME, .. LocalFallbackVertexFactoryTypes];
     internal string VertexFactoryType { get; set; } = VERTEX_FACTORY_TYPE_NAME;
 
     // Fork: VFX (particles, beams/trails, mesh emitters) and lens flares draw through this proxy with their own vertex factories
@@ -28,8 +32,8 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
     public ParticleVertexFactoryRenderParameters ParticleFactoryParameters { get; } = new();
     /// <summary>How visible a lens flare's source is (FMaterialPixelShaderParameters.OcclusionPercentage)</summary>
     public float LensFlareOcclusion { get; set; } = 1f;
-    /// <summary>The vertex streams the vertex factory's shaders read, for <see cref="MeshRenderContext.GetCachedVertexShader"/>. Null for FLocalVertexFactory's</summary>
-    internal InputElement[] VertexInputElements { get; }
+    /// <summary>The vertex streams the vertex factory's shaders read, for <see cref="MeshRenderContext.GetCachedVertexShader"/>. Null for FLocalVertexFactory's, populated for FGPUSkinVertexFactory's</summary>
+    internal InputElement[] VertexInputElements { get; private set; }
 
     /// <summary>Where a material's shaders are cached: the package to look in first, and the key (see <see cref="ShaderCacheManipulator.GetShaderMapId"/>)</summary>
     private sealed record ShaderMapSource(IMEPackage Package, StaticParameterSet Id, string Name);
@@ -94,6 +98,86 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
     /// Every shader type that <see cref="SelectShaders"/> can choose from, for primitives without a static light-map
     /// </summary>
     internal static readonly string[] ShaderTypeNames = GetShaderTypeNames(ELightMapType.LMT_None);
+
+    /// <summary>
+    /// Which mesh vertex factory the renderer will draw with from <paramref name="targets"/>: FLocalVertexFactory if it has a usable base pass pair,
+    /// otherwise FGPUSkinVertexFactory, then FGPUSkinMorphVertexFactory. Returns FLocalVertexFactory if none are present.
+    /// </summary>
+    internal static string SelectMeshVertexFactory(IEnumerable<(string ShaderTypeName, string VertexFactoryTypeName)> targets)
+    {
+        Dictionary<string, HashSet<string>> shadersByFactory = null;
+        foreach ((string shaderTypeName, string vertexFactoryTypeName) in targets)
+        {
+            if (vertexFactoryTypeName is not null && ShaderTypeNames.Contains(shaderTypeName))
+            {
+                shadersByFactory ??= new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+                if (!shadersByFactory.TryGetValue(vertexFactoryTypeName, out HashSet<string> shaders))
+                {
+                    shadersByFactory[vertexFactoryTypeName] = shaders = new HashSet<string>(StringComparer.Ordinal);
+                }
+                shaders.Add(shaderTypeName);
+            }
+        }
+        if (shadersByFactory is not null)
+        {
+            foreach (string factory in MeshVertexFactoryPreference)
+            {
+                if (shadersByFactory.TryGetValue(factory, out HashSet<string> shaders) && HasUsableBasePassPair(shaders))
+                    return factory;
+            }
+        }
+        return VERTEX_FACTORY_TYPE_NAME;
+    }
+
+    private static bool HasUsableBasePassPair(HashSet<string> shaderTypes)
+    {
+        foreach (BasePassShaderTypes pair in LitShaderTypes)
+            if (shaderTypes.Contains(pair.VertexShaderType) && shaderTypes.Contains(pair.PixelShaderType))
+                return true;
+        foreach (BasePassShaderTypes pair in UnlitShaderTypes)
+            if (shaderTypes.Contains(pair.VertexShaderType) && shaderTypes.Contains(pair.PixelShaderType))
+                return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a material's asset preview (<see cref="AssetPreviewScene"/>, a light-map-less surface with no level lights) can draw with this shader:
+    /// one of the base pass and shadow depth shaders <see cref="LoadShaders"/> reads, for <paramref name="meshVertexFactory"/>
+    /// (FLocalVertexFactory by default, or the GPU skin fallback chosen by <see cref="SelectMeshVertexFactory"/>). Light pass shaders are only for level lights
+    /// </summary>
+    internal static bool IsAssetPreviewShader(string shaderTypeName, string vertexFactoryTypeName,
+        string meshVertexFactory = VERTEX_FACTORY_TYPE_NAME) => vertexFactoryTypeName == meshVertexFactory &&
+        (ShaderTypeNames.Contains(shaderTypeName) || shaderTypeName is ShadowDepthVertexShaderType or ShadowDepthPixelShaderType);
+
+    internal const string DecalVertexFactoryTypeName = "FLocalDecalVertexFactory";
+
+    /// <summary>
+    /// Whether the Level Editor's renderer can draw a level's meshes, decals and lights with this shader of a material's: a base pass shader for any
+    /// light-map type (<see cref="LoadShaders"/>), a shadow depth shader, a light pass for a point, spot or directional light with any static shadowing
+    /// (<see cref="GetLightShaders"/>), the SH light pass (<see cref="GetSHLightPassShaders"/>) or a modulated shadow mesh shader
+    /// (<see cref="GetModShadowMeshShaders"/>), for a mesh (<paramref name="meshVertexFactory"/>) or a decal (FLocalDecalVertexFactory); or, of the material's own shaders,
+    /// its light function's (<see cref="GetLightFunctionPixelShader"/>). Terrain is drawn with its own material resource, compiled apart from its materials'.
+    /// What a level preview of a material's edit compiles: far fewer than its whole shader set
+    /// </summary>
+    internal static bool IsLevelEditorShader(string shaderTypeName, string vertexFactoryTypeName,
+        string meshVertexFactory = VERTEX_FACTORY_TYPE_NAME) => vertexFactoryTypeName is null
+        ? shaderTypeName == LightFunctionShaderType
+        : (vertexFactoryTypeName == meshVertexFactory || vertexFactoryTypeName == DecalVertexFactoryTypeName)
+          && LevelEditorShaderTypeNames.Contains(shaderTypeName);
+
+    private const string LightFunctionShaderType = "FLightFunctionPixelShader";
+
+    private static readonly HashSet<string> LevelEditorShaderTypeNames =
+    [
+        .. Enum.GetValues<ELightMapType>().SelectMany(GetShaderTypeNames),
+        ShadowDepthVertexShaderType, ShadowDepthPixelShaderType,
+        .. from light in new[] { "FSpotLightPolicy", "FDirectionalLightPolicy", "FPointLightPolicy" }
+           from shadowing in new[] { "FShadowTexturePolicy", "FSignedDistanceFieldShadowTexturePolicy", "FShadowVertexBufferPolicy", "FNoStaticShadowingPolicy" }
+           from stage in new[] { "TLightVertexShader", "TLightPixelShader" }
+           select $"{stage}{light}{shadowing}",
+        "TLightVertexShaderFSphericalHarmonicLightPolicyFNoStaticShadowingPolicy", "TLightPixelShaderFSphericalHarmonicLightPolicyFNoStaticShadowingPolicy",
+        "FModShadowMeshVertexShader", "FModShadowMeshPixelShader"
+    ];
 
     private static string[] GetShaderTypeNames(ELightMapType lightMapType) => GetLightMapShaderTypes(lightMapType).Concat(LitShaderTypes).Concat(UnlitShaderTypes)
         .SelectMany(types => new[] { types.VertexShaderType, types.PixelShaderType })
@@ -205,6 +289,10 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
     private readonly Dictionary<string, float> ScalarParameterValues = [];
     private readonly Dictionary<string, LinearColor> VectorParameterValues = [];
     private readonly Dictionary<string, string> TextureParameterValues = [];
+    // A time-varying instance's parameters that play a curve, which give ScalarParameterValues and VectorParameterValues their values each frame
+    private readonly List<TimeVaryingParameter<float>> ScalarCurves = [];
+    private readonly List<TimeVaryingParameter<Vector3>> VectorCurves = [];
+    private uint CurvesFrameNumber = uint.MaxValue;
     private readonly List<string> Uniform2DTextureExpressions = [];
     public Dictionary<string, PreviewTextureCache.TextureEntry> TextureMap;
     private MaterialShaderMap ShaderMap;
@@ -334,7 +422,8 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
     /// </summary>
     public string LoadedGameShaderError => AttemptedShaderLoad ? gameShaderError : null;
 
-    public MaterialRenderProxy(MeshRenderContext context, ExportEntry export) : base(export, context.PackageCache, true)
+    /// <param name="level">The level it's drawn in, whose uncommitted materials are drawn in their originals' places (<see cref="MeshRenderContext.MaterialSubstitutes"/>); null for none</param>
+    public MaterialRenderProxy(MeshRenderContext context, ExportEntry export, IMEPackage level = null) : base(export, context.PackageCache, true, SubstituteIn(context, level))
     {
         Context = context;
         MaterialExport = export; //fork: live material editing
@@ -345,6 +434,9 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
         }
     }
 
+    private static Func<ExportEntry, ExportEntry, ExportEntry> SubstituteIn(MeshRenderContext context, IMEPackage level) =>
+        level is null ? null : (material, child) => context.SubstituteMaterial(material, level, child);
+
     /// <summary>
     /// A material resource the engine compiles from other materials, rather than one read from a material export: a terrain's FTerrainMaterialResource.
     /// Its shaders are cached under the resource's ID. Its parameters come from <paramref name="parameterMaterials"/>, the first to set one winning
@@ -354,7 +446,7 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
     /// <param name="package">The package the resource is in: its textures' indices are into it, and its shaders are looked for in its shader cache first</param>
     internal MaterialRenderProxy(MeshRenderContext context, string name, IMEPackage package, MaterialResource resource, string vertexFactoryType,
         InputElement[] vertexInputElements, IEnumerable<(string Name, IEntry Texture)> textureParameters, IEnumerable<ExportEntry> parameterMaterials)
-        : base(package.Game, name)
+        : base(package.Game, name, SubstituteIn(context, package))
     {
         Context = context;
         VertexFactoryType = vertexFactoryType;
@@ -536,14 +628,38 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
             //the shadow depth shaders are read in the same lookup, when the material has any to use (see PrepareShadowShaders)
             string[] shadowShaderTypes = !CastsShadowDepth ? [] : CastsMaskedShadow ? [ShadowDepthVertexShaderType, ShadowDepthPixelShaderType]
                 : HasUndisplacedVertices ? [] : [ShadowDepthVertexShaderType];
+            string[] requestedShaderTypes = [.. GetShaderTypeNames(LightMapType), .. shadowShaderTypes];
             (ShaderMap, Shader[] shaders) = ShaderCacheManipulator.GetMaterialShaderMapAndShaders(mat.Package, mat.Id, Context.GetSeekFreeShaderCache,
-                vertexFactoryShaders: true, [.. GetShaderTypeNames(LightMapType), .. shadowShaderTypes], VertexFactoryType);
+                vertexFactoryShaders: true, requestedShaderTypes, VertexFactoryType);
+            (UnrealVertexShader, UnrealPixelShader) = SelectShaders(shaders, IsUnlit, LightMapType, out bool usesLightMap);
+            // Some cooked skeletal-only materials (e.g. CombinedEffect_* materials) lack FLocalVertexFactory shaders; fall back to GPU skin factories
+            if ((UnrealVertexShader is null || UnrealPixelShader is null) && ShaderMap is not null && VertexFactoryType == VERTEX_FACTORY_TYPE_NAME)
+            {
+                foreach (string fallbackFactory in LocalFallbackVertexFactoryTypes)
+                {
+                    if (!ShaderMap.MeshShaderMaps.Any(m => m.VertexFactoryType.Name == fallbackFactory))
+                    {
+                        continue;
+                    }
+                    (_, Shader[] fallbackShaders) = ShaderCacheManipulator.GetMaterialShaderMapAndShaders(mat.Package, mat.Id, Context.GetSeekFreeShaderCache,
+                        vertexFactoryShaders: true, requestedShaderTypes, fallbackFactory);
+                    (Shader fallbackVs, Shader fallbackPs) = SelectShaders(fallbackShaders, IsUnlit, LightMapType, out bool fallbackUsesLightMap);
+                    if (fallbackVs is not null && fallbackPs is not null)
+                    {
+                        VertexFactoryType = fallbackFactory;
+                        VertexInputElements = LEEffect.GpuSkinInputElements;
+                        shaders = fallbackShaders;
+                        (UnrealVertexShader, UnrealPixelShader) = (fallbackVs, fallbackPs);
+                        usesLightMap = fallbackUsesLightMap;
+                        break;
+                    }
+                }
+            }
             SelectionColorIndex = Array.FindIndex(ShaderMap?.UniformPixelVectorExpressions ?? [],
                 expression => expression is MaterialUniformExpressionVectorParameter { ParameterName.Instanced: "SelectionColor" });
             ShadowDepthVertexShader = shaders.FirstOrDefault(shader => shader?.ShaderType.Name == ShadowDepthVertexShaderType);
             ShadowDepthPixelShader = shaders.FirstOrDefault(shader => shader?.ShaderType.Name == ShadowDepthPixelShaderType);
 
-            (UnrealVertexShader, UnrealPixelShader) = SelectShaders(shaders, IsUnlit, LightMapType, out bool usesLightMap);
             UsesLightMap = usesLightMap;
             if (usesLightMap)
             {
@@ -712,7 +828,11 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
                 //its shader map may lack only the base pass shaders that error is about, so the shadow shaders were still looked for
                 string baseShaderProblem = gameShaderError is null ? "" : $" (its other game shaders: {gameShaderError})";
                 (Shader vertex, Shader pixel) shaders = (ShadowDepthVertexShader, ShadowDepthPixelShader);
-                bool usable = shaders.vertex is TShadowDepthVertexShader { VertexFactoryParameters.Parameters: FLocalVertexFactoryShaderParameters };
+                bool usable = shaders.vertex is TShadowDepthVertexShader
+                {
+                    VertexFactoryParameters.Parameters: FLocalVertexFactoryShaderParameters
+                        or FGPUSkinVertexFactoryShaderParameters and not FGPUSkinDecalVertexFactoryShaderParameters
+                };
                 if (CastsMaskedShadow)
                 {
                     if (usable && shaders.pixel is TShadowDepthPixelShader ps)
@@ -814,7 +934,7 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
                     try
                     {
                         (_, Shader[] shaders) = ShaderCacheManipulator.GetMaterialShaderMapAndShaders(LightShaderMapOwner.Package, LightShaderMapOwner.Id,
-                            Context.GetSeekFreeShaderCache, vertexFactoryShaders: false, ["FLightFunctionPixelShader"]);
+                            Context.GetSeekFreeShaderCache, vertexFactoryShaders: false, [LightFunctionShaderType]);
                         LightFunctionPixelShader = shaders[0];
                     }
                     catch (Exception e)
@@ -834,15 +954,18 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
 
         if (!Game.IsLEGame()) return;
 
-        //The most derived value wins (UMaterialInstanceConstant::Get*ParameterValue); a null texture defers to the parent
+        //The most derived value wins (UMaterialInstanceConstant::Get*ParameterValue); a null texture defers to the parent. A time-varying instance's
+        //value with a curve is the curve's, once it's activated
         if (props.GetProp<ArrayProperty<StructProperty>>("ScalarParameterValues") is { } scalarValues)
         {
             foreach (StructProperty scalarValue in scalarValues)
             {
                 if (scalarValue.GetProp<NameProperty>("ParameterName") is { } paramNameProp
-                    && scalarValue.GetProp<FloatProperty>("ParameterValue") is { } valProp)
+                    && scalarValue.GetProp<FloatProperty>("ParameterValue") is { } valProp
+                    && ScalarParameterValues.TryAdd(paramNameProp.Value.Instanced, valProp.Value)
+                    && TimeVaryingParameter<float>.Read(paramNameProp.Value.Instanced, scalarValue, Game) is { } curve)
                 {
-                    ScalarParameterValues.TryAdd(paramNameProp.Value.Instanced, valProp.Value);
+                    ScalarCurves.Add(curve);
                 }
             }
         }
@@ -851,9 +974,11 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
             foreach (StructProperty vectorValue in vectorValues)
             {
                 if (vectorValue.GetProp<NameProperty>("ParameterName") is { } paramNameProp
-                    && vectorValue.GetProp<StructProperty>("ParameterValue") is { } valProp)
+                    && vectorValue.GetProp<StructProperty>("ParameterValue") is { } valProp
+                    && VectorParameterValues.TryAdd(paramNameProp.Value.Instanced, CommonStructs.GetLinearColor(valProp))
+                    && TimeVaryingParameter<Vector3>.Read(paramNameProp.Value.Instanced, vectorValue, Game) is { } curve)
                 {
-                    VectorParameterValues.TryAdd(paramNameProp.Value.Instanced, CommonStructs.GetLinearColor(valProp));
+                    VectorCurves.Add(curve);
                 }
             }
         }
@@ -958,16 +1083,33 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
         return (CachedPixelScalarParameters, CachedPixelVectorParameters, CachedTexture2DParameters, CachedCubeTextureParameters);
     }
 
+    //the curves' values at this frame (FMaterialInstanceTimeVaryingResource::GetScalarValue, GetVectorValue)
+    private void UpdateCurves(MeshRenderContext context)
+    {
+        if (CurvesFrameNumber == context.NumFrames || ScalarCurves.Count + VectorCurves.Count == 0) return;
+        CurvesFrameNumber = context.NumFrames;
+        // (as if activated at 0, as the game plays them once they auto-activate, or script starts them)
+        float sinceActivated = context.MaterialTime;
+        foreach (var curve in ScalarCurves) ScalarParameterValues[curve.Name] = curve.Evaluate(sinceActivated);
+        foreach (var curve in VectorCurves)
+        {
+            var color = curve.Evaluate(sinceActivated);
+            // (a curve has no alpha: the game gives it 0)
+            VectorParameterValues[curve.Name] = new LinearColor(color.X, color.Y, color.Z, 0);
+        }
+    }
+
     private void UpdateUniformVertexParameters(MeshRenderContext context)
     {
         if (CachedVertexFrameNumber == context.NumFrames) return;
+        UpdateCurves(context);
         CachedVertexFrameNumber = context.NumFrames;
         CachedVertexScalarParameters.Clear();
         CachedVertexVectorParameters.Clear();
 
         var uniformContext = new UniformExpressionRenderContext(
             ScalarParameterValues, VectorParameterValues,
-            context.Time, context.Time, GetFlipBookTextureOffset, GetFlipBookTextureScale);
+            context.MaterialTime, context.MaterialTime, GetFlipBookTextureOffset, GetFlipBookTextureScale);
 
         UpdateExpressions(uniformContext,
             ShaderMap.UniformVertexVectorExpressions, ShaderMap.UniformVertexScalarExpressions,
@@ -977,6 +1119,7 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
     private void UpdateUniformPixelParameters(MeshRenderContext context)
     {
         if (CachedPixelFrameNumber == context.NumFrames) return;
+        UpdateCurves(context);
         CachedPixelFrameNumber = context.NumFrames;
         CachedPixelScalarParameters.Clear();
         CachedPixelVectorParameters.Clear();
@@ -985,7 +1128,7 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
 
         var uniformContext = new UniformExpressionRenderContext(
             ScalarParameterValues, VectorParameterValues,
-            context.Time, context.Time, GetFlipBookTextureOffset, GetFlipBookTextureScale);
+            context.MaterialTime, context.MaterialTime, GetFlipBookTextureOffset, GetFlipBookTextureScale);
 
         UpdateExpressions(uniformContext,
             ShaderMap.UniformPixelVectorExpressions, ShaderMap.UniformPixelScalarExpressions,

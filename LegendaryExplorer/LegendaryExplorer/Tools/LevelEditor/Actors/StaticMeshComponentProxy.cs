@@ -28,12 +28,13 @@ public partial class StaticMeshComponentProxy : MeshComponentProxy
     /// <param name="previewLightingSource">Fork: for a clone's stand-in, the source's component, whose light environment settings it's lit with by a light
     /// environment of the clone's own until its commit gives it its copy (<see cref="MeshComponentProxy.PreviewLightingSource"/>)</param>
     public StaticMeshComponentProxy(MeshRenderContext context, ExportEntry componentExport, ActorProxy parent, PropertyCollection previewProperties = null,
-        ExportEntry bakedLighting = null, EditableActorLighting lighting = null, PreviewAssets previewAssets = null, ExportEntry previewLightingSource = null)
+        ExportEntry bakedLighting = null, EditableActorLighting lighting = null, PreviewAssets previewAssets = null, ExportEntry previewLightingSource = null,
+        bool loadPreview = true)
         : base(context, componentExport, parent, previewProperties, previewAssets, previewLightingSource)
     {
         this.bakedLighting = bakedLighting;
         if (lighting is not null) RestoreLighting(lighting);
-        LoadMesh();
+        if (loadPreview) LoadMesh();
     }
 
     /// <summary>The mesh it draws, as it's shown (a preview's <see cref="PreviewAssets"/> mesh). Null if it has none, or it can't be found</summary>
@@ -155,7 +156,7 @@ public partial class StaticMeshComponentProxy : MeshComponentProxy
     public string MeshChangeRefusal =>
         !CanChooseMesh ? "Only a static mesh actor's, an InterpActor's or a static mesh collection member's mesh can be chosen."
         : Actor.IsDisposed ? "It isn't in the scene."
-        : Actor.IsReadOnly ? "Its file is read-only."
+        : Actor.IsReadOnly ? OpenLevelFile.ReadOnlyRefusalOf(Actor.OwningFile)
         : Actor.PendingDeletion is not null ? "It's being deleted." : null;
 
     /// <summary>
@@ -365,17 +366,21 @@ public partial class StaticMeshComponentProxy : MeshComponentProxy
             {
                 string problem = extra ? null : material.Find(cache) is { } found ? MaterialUsage.StaticMeshProblem(found, cache, staticLighting)
                     : $"{material.Description} can't be found.";
-                rows.Add(new MeshMaterialSlot(this, i, material.Name, material.Description, IsOverride: true, extra, canChange, problem));
+                rows.Add(new MeshMaterialSlot(this, i, material.Name, material.Description, material, IsOverride: true, extra, canChange, problem));
             }
             else if (!extra)
             {
                 var own = meshSlotMaterials?[i];
-                rows.Add(new MeshMaterialSlot(this, i, own?.ObjectName.Instanced ?? "None", own?.InstancedFullPath, IsOverride: false, IsExtra: false, canChange, null));
+                rows.Add(new MeshMaterialSlot(this, i, own?.ObjectName.Instanced ?? "None", own?.InstancedFullPath, OwnSlotMaterial(own), IsOverride: false,
+                    IsExtra: false, canChange, null));
             }
-            else rows.Add(new MeshMaterialSlot(this, i, "None", null, IsOverride: true, IsExtra: true, canChange, null));
+            else rows.Add(new MeshMaterialSlot(this, i, "None", null, null, IsOverride: true, IsExtra: true, canChange, null));
         }
         return rows;
     }
+
+    //the mesh's own material in a slot, as the component's package refers to it, or null if it can't be (it's in a package with no file)
+    private AssetReference OwnSlotMaterial(IEntry own) => AssetReference.TryOf(own, Export.FileRef, RenderContext.PackageCache);
 
     /// <summary>
     /// Whether it's drawn with static lighting once committed and its level baked, so the game draws a slot whose material isn't for static lighting with
@@ -455,7 +460,7 @@ public partial class StaticMeshComponentProxy : MeshComponentProxy
     public string MaterialChangeRefusal =>
         !CanChooseMaterials ? "Only a static mesh actor's, a DynamicSMActor's or a static mesh collection member's materials can be chosen."
         : Actor.IsDisposed ? "It isn't in the scene."
-        : Actor.IsReadOnly ? "Its file is read-only."
+        : Actor.IsReadOnly ? OpenLevelFile.ReadOnlyRefusalOf(Actor.OwningFile)
         : Actor.PendingDeletion is not null ? "It's being deleted." : null;
 
     /// <summary>Whether its materials can be chosen now (<see cref="MaterialChangeRefusal"/>)</summary>
@@ -596,8 +601,9 @@ public partial class StaticMeshComponentProxy : MeshComponentProxy
                 }
                 MeshStaticLighting staticLighting = MeshStaticLighting.Create(context, Export, stm, LOD, lightingProperties,
                     ChosenMesh is not null || PreviewProperties is not null && bakedLighting is null, bakedLighting,
+                    Actor?.MemberCollection?.ClassName ?? Actor?.ClassName ?? Export.Parent?.ClassName,
                     lightingSource: PreviewLightingSource, previewInstance: PreviewLightingSource is null ? null : Actor);
-                Mesh = new ModelPreview<VertexType>(context, stm, LOD, staticLighting, MaterialOverrides, deformation);
+                Mesh = new ModelPreview<VertexType>(context, stm, LOD, staticLighting, MaterialOverrides, deformation, level: Actor?.Package ?? Export.FileRef);
                 MaterialOverrides.Clear();
                 MeshIFP = meshExport.InstancedFullPath;
                 if (staticLighting is not null)

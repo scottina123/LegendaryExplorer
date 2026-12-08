@@ -225,7 +225,7 @@ public partial class LevelEditor
         {
             Game = Game,
             FilePaths = currentPaths,
-            ReadOnlyFilePaths = OpenFiles.Where(f => f.IsReadOnly).Select(f => f.FilePath).ToList(),
+            ReadOnlyFilePaths = OpenFiles.Where(f => f.IsMarkedReadOnly).Select(f => f.FilePath).ToList(),
             Camera = camera
         });
 
@@ -278,7 +278,7 @@ public partial class LevelEditor
                 await AddLevelFile(path, i + 1, paths.Count).ConfigureAwait(true);
                 var openFile = OpenFiles.LastOrDefault(f => f.FilePath.Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase));
                 if (openFile is not null && set.ReadOnlyFilePaths.Contains(path, StringComparer.OrdinalIgnoreCase))
-                    openFile.IsReadOnly = true;
+                    openFile.SetReadOnlyDirect(true);
             }
 
             if (cameraPreset != null && OpenFiles.Count > 0)

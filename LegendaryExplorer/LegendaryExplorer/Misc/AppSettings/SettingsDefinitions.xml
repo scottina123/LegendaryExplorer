@@ -153,8 +153,6 @@
            friendlyName="Properties: Display advanced info"/>
   <setting name="Interpreter_Colorize" type="bool" defaultvalue="true" category="Export Loaders"
            friendlyName="Properties: Colorize properties"/>
-  <setting name="Interpreter_ShowLinearColorWheel" type="bool" defaultvalue="false" category="Export Loaders"
-           friendlyName="Properties: Show LinearColor picker"/>
   <setting name="Interpreter_HideTopSelector" type="bool" defaultvalue="false"/>
   
   <setting name="Soundpanel_LoopAudio" type="bool" defaultvalue="false"/>

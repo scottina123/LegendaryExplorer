@@ -14,7 +14,7 @@ using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorerCore.Unreal.BinaryConverters.Shaders;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
-using Compiler = LegendaryExplorerCore.Shaders.LE3MaterialShaderCompiler;
+using Compiler = LegendaryExplorerCore.Shaders.MaterialShaderCompiler;
 
 namespace LegendaryExplorer.Tools.MaterialShaderCompilation
 {
@@ -312,7 +312,7 @@ namespace LegendaryExplorer.Tools.MaterialShaderCompilation
                 GetTextureMetadata = GetTextureMetadata,
                 GetFontTexturePages = GetFontTexturePages,
             };
-            var resolver = new RekeyingInstanceResolver(new LE3MaterialInstanceResolver(ResolveImport), newId);
+            var resolver = new RekeyingInstanceResolver(new MaterialInstanceResolver(ResolveImport), newId);
             var baseMaterial = ResolveBase(instance).Base;
             if (baseMaterial != null && StrippedGraphProblem(baseMaterial) == null)
             {
@@ -485,7 +485,7 @@ namespace LegendaryExplorer.Tools.MaterialShaderCompilation
             {
                 Enabled = true,
                 InstanceResolver = resolver,
-                MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1)
+                MaxParallelJobs = Math.Max(1, Environment.ProcessorCount - 1)
             });
             MaterialShaderCompileResult result;
             try

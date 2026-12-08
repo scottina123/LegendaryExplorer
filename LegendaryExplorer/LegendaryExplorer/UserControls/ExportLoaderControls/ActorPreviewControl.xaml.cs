@@ -246,9 +246,12 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
         return color == LightThemeDefaultBackgroundColor || ThemeManager.IsDarkCanvasColor(color);
     }
 
+    private readonly Action<RenderPass> renderActor;
+
     public ActorPreviewControl() : base("Actor Preview")
     {
         MorphPreviewSettings.Apply(RenderContext);
+        renderActor = pass => _actor?.Render(RenderContext, pass);
         DataContext = this;
         InitializeComponent();
         SceneViewer.Context = RenderContext;
@@ -366,14 +369,7 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
         Span<RenderPass> passes = ShowCollision
             ? [RenderPass.Base, RenderPass.Hair, RenderPass.Lighting, RenderPass.Decals, RenderPass.Translucent, RenderPass.Collision]
             : [RenderPass.Base, RenderPass.Hair, RenderPass.Lighting, RenderPass.Decals, RenderPass.Translucent];
-        foreach (RenderPass pass in passes)
-        {
-            _actor?.Render(RenderContext, pass);
-            if (pass is RenderPass.Lighting)
-            {
-                RenderContext.EndLightingPass();
-            }
-        }
+        RenderContext.RenderPasses(passes, renderActor);
         RenderContext.DrawUI();
     }
 
@@ -1459,7 +1455,7 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
         IsBusy = false;
         if (_actor is not null)
         {
-            RenderContext.UnloadActors([_actor]);
+            RenderContext.RemoveActors([_actor]);
             _actor.Dispose();
             _actor = null;
         }

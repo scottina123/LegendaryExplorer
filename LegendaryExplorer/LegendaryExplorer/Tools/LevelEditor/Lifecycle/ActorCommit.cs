@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using LegendaryExplorer.Lightmaps.Game;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
 
@@ -12,6 +13,7 @@ namespace LegendaryExplorer.Tools.LevelEditor;
 /// Writes level files' pending actor edits (transforms, spline points, lights, decals, sculpted terrain, mesh lighting and chosen meshes) inside one <see cref="PackageEditScope"/>,
 /// then accepts them. Either every write lands and the actors become clean, or the packages are restored exactly and every actor keeps its pending edits.
 /// Writers change only the packages (and what <see cref="ActorProxy.AbandonCommit"/> puts back); views take on what was written in <see cref="ActorProxy.MarkClean"/>.
+/// Their uncommitted materials (<see cref="MaterialWorkspace"/>) are copied in with them.
 /// What it adds, changes or deletes that a bake reads (<see cref="BakeInputs"/>) is marked as changed since the last bake (<see cref="StaticLightingChanges"/>)
 /// </summary>
 public static class ActorCommit
@@ -42,6 +44,8 @@ public static class ActorCommit
                 // First, since it checks that nothing has changed the packages since it was prepared. A moved decal's material from another file is
                 // copied into its new package there
                 beforeActors?.Invoke();
+                // The files' uncommitted materials, before any actor's reference to one is copied in (it then finds it in the level at its path)
+                var materials = files.Where(f => f.Materials is { HasChanges: true }).Select(f => (File: f, Commit: f.Materials.BeginCommit(sources))).ToList();
                 var committing = files.SelectMany(f => f.PendingCreations.Concat(f.Actors.Where(a => a.IsDirty))).Where(a => skipped?.Contains(a) != true).Distinct().ToList();
                 // Chosen materials the game wouldn't draw aren't written: what decides that can change after they're chosen
                 foreach (var actor in committing)
@@ -51,13 +55,14 @@ public static class ActorCommit
                 }
                 // Other files' assets are copied in before anything refers to them: those of a pasted copy's source's file from its snapshot, as the copy is
                 useChosenAssets = AssetPorting.CopyIn(committing, sources, snapshots.OfFile);
-                // What a bake reads that this commit adds, changes or deletes, judged before anything is written (an edit can make one stop contributing)
-                var unbaked = files.SelectMany(f => f.PendingCreations.Concat(f.Actors.Where(a => a.HasChangesBesidesUpgrade)))
+                // What a bake reads that this commit adds, changes or deletes, judged before anything is written (an edit can make one stop contributing).
+                // Temporary clipboard capture packages are never baked, saved, or loaded in-game, so skip bake/collision/streaming work for them.
+                var unbaked = files.Where(f => !f.IsCapture).SelectMany(f => f.PendingCreations.Concat(f.Actors.Where(a => a.HasChangesBesidesUpgrade)))
                     .Where(a => skipped?.Contains(a) != true).Distinct().Where(a => BakeInputs.MayRead(a, a.Editor?.PackageCache)).ToList();
-                var unbakedLevels = files.Where(f => f.PendingDeletions.Any(d => BakeInputs.MayRead(d.Actor, d.Actor.Editor?.PackageCache)))
+                var unbakedLevels = files.Where(f => !f.IsCapture && f.PendingDeletions.Any(d => BakeInputs.MayRead(d.Actor, d.Actor.Editor?.PackageCache)))
                     .Select(f => f.LevelExport).ToList();
                 // Where the meshes this commit changes or deletes are drawn now, for the levels' texture streaming, before anything is written
-                var streaming = files.Where(f => f.LevelExport is not null).ToDictionary(f => f, f => TextureStreamingUpdate.Begin(f.LevelExport,
+                var streaming = files.Where(f => f.LevelExport is not null && !f.IsCapture).ToDictionary(f => f, f => TextureStreamingUpdate.Begin(f.LevelExport,
                     committing.Where(a => a.Export?.FileRef == f.Package).SelectMany(a => OwnComponents(a.Export))
                         .Concat(f.PendingDeletions.SelectMany(d => d.Entries)), CacheOf(f, sources)));
                 // Allocate every draft across the batch before writing any references, regardless of proxy family.
@@ -66,20 +71,27 @@ public static class ActorCommit
                     var drafts = file.PendingCreations.Where(a => skipped?.Contains(a) != true).ToArray();
                     if (drafts.Length == 0) continue;
                     var level = file.LevelExport.GetBinaryData<Level>();
+                    // Every draft's name first: copies of other files' actors are made after the rest, so none of the rest may take a name one of them has
+                    var reservedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var nextIndexByClass = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    var named = new List<(ActorProxy Draft, NameReference Name)>(drafts.Length);
                     foreach (var draft in drafts)
                     {
                         draft.BeginCommit();
                         written.Add((file, draft));
                         created.Add(draft);
-                        draft.Materialize(file.LevelExport, level, snapshots);
+                        named.Add((draft, draft.ResolveMaterializeName(file.LevelExport, reservedPaths, nextIndexByClass)));
                     }
+                    foreach (var (draft, name) in named.Where(n => !n.Draft.IsCrossFileClone)) draft.Materialize(file.LevelExport, level, name);
+                    if (named.Where(n => n.Draft.IsCrossFileClone).ToList() is { Count: > 0 } crossFile)
+                        ActorCloning.MaterializeBatchInAnotherFile(crossFile, file.LevelExport, level, snapshots);
                     file.LevelExport.WriteBinary(level);
                 }
                 foreach (var file in files) Write(file, skipped, written, created);
                 foreach (var file in files) CollectionMemberUpgrade.Apply(file);
                 // Cooked collision for the meshes and scales the written actors now have, and where they're drawn for texture streaming, as a save in UE3's
                 // editor builds them
-                foreach (var file in files.Where(f => f.LevelExport is not null))
+                foreach (var file in files.Where(f => f.LevelExport is not null && !f.IsCapture))
                 {
                     var components = written.Where(w => w.File == file).Select(w => w.Actor.Export).Where(e => e is not null).Distinct().SelectMany(OwnComponents).ToList();
                     if (components.Count > 0)
@@ -89,6 +101,10 @@ public static class ActorCommit
                 // Include references written by other participants in this commit before approving any deletion.
                 var deletionPlans = PendingActorDeletion.Revalidate(deletions);
                 ActorDeletionPlan.Apply(deletionPlans);
+                // Once every reference is written, the materials replaced and swapped are referred to no more
+                foreach (var (_, commit) in materials) commit.Finish();
+                // An actor drawn with a material that changed (its own reference to it, or its mesh's, in a slot it doesn't override) bakes differently
+                foreach (var (file, commit) in materials) unbaked.AddRange(DrawnWithChanged(file, commit));
                 // Until a bake: a deleted actor's light or shadows are still baked into its level, which is marked for it
                 foreach (var actor in unbaked) if (actor.Export is { } export) StaticLightingChanges.Mark(export);
                 foreach (var level in unbakedLevels) StaticLightingChanges.Mark(level);
@@ -123,6 +139,28 @@ public static class ActorCommit
         }
         //after the files have let go of them, so nothing is told about a disposed view
         foreach (var deletion in deletions) deletion.Accept();
+    }
+
+    //the actors of file a bake reads that are drawn with what its uncommitted materials changed (MaterialWorkspace.DrawnWith): each whose export, or one
+    //of its components, is drawn with one
+    private static IEnumerable<ActorProxy> DrawnWithChanged(OpenLevelFile file, MaterialWorkspace.Commit commit)
+    {
+        var drawn = MaterialWorkspace.DrawnWith(commit.Changed);
+        if (drawn.Count == 0) yield break;
+        var actors = new Dictionary<IEntry, ActorProxy>();
+        foreach (var actor in file.Actors.Where(a => a.Export is not null && a.PendingDeletion is null))
+        {
+            actors.TryAdd(actor.Export, actor);
+            foreach (var component in actor.Components) if (component.Export is { } export) actors.TryAdd(export, actor);
+        }
+        var found = new HashSet<ActorProxy>();
+        foreach (var user in drawn)
+            for (IEntry entry = user; entry is not null; entry = entry.Parent)
+                if (actors.TryGetValue(entry, out var actor))
+                {
+                    if (found.Add(actor) && BakeInputs.MayRead(actor, actor.Editor?.PackageCache)) yield return actor;
+                    break;
+                }
     }
 
     /// <summary>An actor's export and the components under it (a collection member's export is its component)</summary>

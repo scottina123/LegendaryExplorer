@@ -2952,7 +2952,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 TextureIndex = textureLookup.TextureIndex,
                 UScale = textureLookup.UScale,
                 VScale = textureLookup.VScale,
-                Unk = textureLookup.Unk
+                MaterialPropertyMask = textureLookup.MaterialPropertyMask
             }).ToArray() ?? [];
 
             if (game <= MEGame.ME2)

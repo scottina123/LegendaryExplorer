@@ -34,10 +34,11 @@ public abstract partial class ModelPreviewMaterial<Vertex> where Vertex : IVerte
     /// <summary>
     /// Creates a ModelPreviewMaterial that renders as close to what the given <see cref="MaterialInstanceConstantLevelEditor"/> looks like as possible. 
     /// </summary>
-    public ModelPreviewMaterial(MeshRenderContext renderContext, ExportEntry export)
+    /// <param name="level">The level it's drawn in, whose uncommitted materials are drawn in their originals' places; null for none</param>
+    public ModelPreviewMaterial(MeshRenderContext renderContext, ExportEntry export, IMEPackage level = null)
     {
         MaterialExport = export; //fork: live material editing, Rvr effect lookup
-        Material = CreateMaterial(renderContext, export);
+        Material = CreateMaterial(renderContext, export, level);
         Pass = RenderPass.Base;
     }
 
@@ -54,5 +55,5 @@ public abstract partial class ModelPreviewMaterial<Vertex> where Vertex : IVerte
     public virtual void RenderLighting(ModelPreviewLOD<Vertex> lod, ModelPreviewSection s, MeshRenderContext context) { }
 
     ///Only call from constructor
-    protected abstract MaterialInstanceConstantLevelEditor CreateMaterial(MeshRenderContext renderContext, ExportEntry export);
+    protected abstract MaterialInstanceConstantLevelEditor CreateMaterial(MeshRenderContext renderContext, ExportEntry export, IMEPackage level);
 }

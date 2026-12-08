@@ -130,8 +130,8 @@ public static class LightmassCompare
         var packages = new List<IMEPackage>();
         try
         {
-            var contextOnly = job.OpenLevels(packages, log, cancel);
-            var settings = job.BakeSettings(contextOnly);
+            var contextOnly = job.OpenLevels(packages, log, cancel, out var includedActors);
+            var settings = job.BakeSettings(contextOnly, includedActors);
             settings.Solver = LightmassSolverChoice.UdkLightmass;
             // Mappings at the allocations' own sizes, so cached references (--reference-cache) and LEX's results line up
             settings.LightmapScale = 1;

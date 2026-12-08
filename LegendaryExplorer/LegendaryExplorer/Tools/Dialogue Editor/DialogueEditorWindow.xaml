@@ -449,43 +449,43 @@
                     </MenuItem>
                     <MenuItem Header="Adjust graph color settings">
                         <TextBlock Text="Spoken Text: " />
-                        <lexui:ColorPicker x:Name="ClrPcker_Line" SelectedColorChanged="ChangeLineColor"
+                        <lexui:ColorPicker Kind="Byte" x:Name="ClrPcker_Line" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Right" />
                         <TextBlock Text="Link Text: " ToolTip="Adjust the color of the paraphrase text next to link connectors" />
                         <lexui:ColorPicker x:Name="ClrPcker_LinkText" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Stretch" ToolTip="Adjust the color of the paraphrase text next to link connectors" />
                         <Separator />
                         <TextBlock Text="Entry outline: " />
-                        <lexui:ColorPicker x:Name="ClrPcker_EntryPen" SelectedColorChanged="ChangeLineColor"
+                        <lexui:ColorPicker Kind="Byte" x:Name="ClrPcker_EntryPen" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Entry Header: " />
-                        <lexui:ColorPicker x:Name="ClrPcker_Entry" SelectedColorChanged="ChangeLineColor"
+                        <lexui:ColorPicker Kind="Byte" x:Name="ClrPcker_Entry" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Reply outline: " />
-                        <lexui:ColorPicker x:Name="ClrPcker_ReplyPen" SelectedColorChanged="ChangeLineColor"
+                        <lexui:ColorPicker Kind="Byte" x:Name="ClrPcker_ReplyPen" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Reply Header: " />
-                        <lexui:ColorPicker x:Name="ClrPcker_Reply" SelectedColorChanged="ChangeLineColor"
+                        <lexui:ColorPicker Kind="Byte" x:Name="ClrPcker_Reply" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Stretch" />
                         <Separator />
                         <TextBlock Text="Paragon Interrupt: " ToolTip="Adjust the color of Paragon Interrupt" />
-                        <lexui:ColorPicker x:Name="ClrPcker_ParaInt" SelectedColorChanged="ChangeLineColor"
+                        <lexui:ColorPicker Kind="Byte" x:Name="ClrPcker_ParaInt" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Stretch" ToolTip="Adjust the color of Paragon Interrupt" />
                         <TextBlock Text="Renegade Interrupt: " ToolTip="Adjust the color of Renegade Interrupt" />
-                        <lexui:ColorPicker x:Name="ClrPcker_RenInt" SelectedColorChanged="ChangeLineColor"
+                        <lexui:ColorPicker Kind="Byte" x:Name="ClrPcker_RenInt" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Stretch"
                                           ToolTip="Adjust the color of Renegade Interrupt" />
                         <TextBlock Text="Agree: " />
-                        <lexui:ColorPicker x:Name="ClrPcker_Agree" SelectedColorChanged="ChangeLineColor"
+                        <lexui:ColorPicker Kind="Byte" x:Name="ClrPcker_Agree" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Disagree: " />
-                        <lexui:ColorPicker x:Name="ClrPcker_Disagree" SelectedColorChanged="ChangeLineColor"
+                        <lexui:ColorPicker Kind="Byte" x:Name="ClrPcker_Disagree" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Friendly response: " />
-                        <lexui:ColorPicker x:Name="ClrPcker_Friendly" SelectedColorChanged="ChangeLineColor"
+                        <lexui:ColorPicker Kind="Byte" x:Name="ClrPcker_Friendly" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Hostile response: " />
-                        <lexui:ColorPicker x:Name="ClrPcker_Hostile" SelectedColorChanged="ChangeLineColor"
+                        <lexui:ColorPicker Kind="Byte" x:Name="ClrPcker_Hostile" SelectedColorChanged="ChangeLineColor"
                                           HorizontalAlignment="Stretch" />
                         <TextBlock Text="Connection Line: " ToolTip="Base connection line color (used when not hostile, friendly, agree, etc.)" />
                         <lexui:ColorPicker x:Name="ClrPcker_Connection" SelectedColorChanged="ChangeLineColor"

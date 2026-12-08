@@ -77,7 +77,7 @@ public class ScottinaPresetTests
         Assert.IsFalse(settings.Value<bool>("sequenceeditor_usesavedviews"));
         Assert.IsInstanceOfType<JObject>(settings["packageeditor_boundexperimentshortcuts"]);
         Assert.IsTrue(settings.Value<bool>("packageeditor_showexperiments"));
-        Assert.IsTrue(settings.Value<bool>("interpreter_showlinearcolorwheel"));
+        Assert.IsNull(settings["interpreter_showlinearcolorwheel"], "LinearColor always gets the HDR picker; the old toggle is gone.");
         Assert.AreEqual("Dark", settings.Value<string>("global_theme"));
         Assert.AreEqual("#FF202020", settings.Value<string>("meshplorer_backgroundcolor"));
         Assert.AreEqual(-14935269, settings.Value<int>("pathfindingeditor_backgroundcolor"));
@@ -145,7 +145,7 @@ public class ScottinaPresetTests
         Settings.Global_Analytics_Enabled = true;
         Settings.Global_Theme = "Light";
         Settings.SequenceEditor_MaxVarStringLength = 1;
-        Settings.Interpreter_ShowLinearColorWheel = false;
+        Settings.Interpreter_Colorize = true;
         Settings.MainWindow_CompletedInitialSetup = true;
         var directories = new Dictionary<string, string> { ["OpenPackage"] = @"C:\User\Packages" };
         var experiments = new Dictionary<string, string> { ["PackageEditor"] = "User experiment" };
@@ -173,12 +173,12 @@ public class ScottinaPresetTests
         Assert.IsFalse(Settings.Global_Analytics_Enabled);
         Assert.AreEqual("Dark", Settings.Global_Theme);
         Assert.AreEqual(40, Settings.SequenceEditor_MaxVarStringLength);
-        Assert.IsTrue(Settings.Interpreter_ShowLinearColorWheel);
+        Assert.IsFalse(Settings.Interpreter_Colorize);
         foreach (string property in new[]
                  {
                      nameof(Settings.MainWindow_Favorites), nameof(Settings.PackageEditor_ShowExperiments),
                      nameof(Settings.Global_Analytics_Enabled), nameof(Settings.Global_Theme),
-                     nameof(Settings.SequenceEditor_MaxVarStringLength), nameof(Settings.Interpreter_ShowLinearColorWheel)
+                     nameof(Settings.SequenceEditor_MaxVarStringLength), nameof(Settings.Interpreter_Colorize)
                  })
         {
             CollectionAssert.Contains(notifications, property, "Open windows need normal settings-change notifications.");

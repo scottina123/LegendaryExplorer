@@ -2586,5 +2586,15 @@ namespace LegendaryExplorerCore.Unreal
                 field = defaultValue;
             }
         }
+
+        public static ArrayProperty<T> GetOrMakeArrayOf<T>(this PropertyCollection props, NameReference name, int staticArrayIndex = 0) where T : Property
+        {
+            if (props.GetProp<ArrayProperty<T>>(name, staticArrayIndex) is { } prop)
+            {
+                return prop;
+            }
+
+            return new ArrayProperty<T>(name) { StaticArrayIndex = staticArrayIndex };
+        }
     }
 }

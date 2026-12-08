@@ -52,6 +52,9 @@ public partial class LevelEditorRenderContext
         translucentEffects.Add(new QueuedTranslucentEffect(float.IsFinite(depth) ? depth : 0, translucentEffects.Count, effect));
     }
 
+    /// <summary>The queued effects are drawn once the translucent pass ends (<see cref="MeshRenderContext.RenderPasses"/>)</summary>
+    protected override void OnTranslucentPassEnded() => EndTranslucentPass();
+
     /// <summary>Whether effects should be drawn: they draw only with the game's shaders, whose view constants each frame sets up</summary>
     internal bool CanDrawEffects => UseGameShaders;
 

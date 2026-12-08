@@ -200,12 +200,15 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                 var compatibleSources = rop.CrossPackageMap.Keys.OfType<ExportEntry>()
                     .Where(e => e.Game == destPcc.Game || (e.Game.IsLEGame3() && destPcc.Game.IsLEGame3()))
                     .GroupBy(e => e.FileRef).ToList();
-                foreach (var sources in compatibleSources)
+                if (rop.PortShaderMaps)
                 {
-                    var portingCache = ShaderCacheManipulator.GetLocalShadersForMaterials(sources.ToList(), rop.GamePathOverride);
-                    if (portingCache is not null)
+                    foreach (var sources in compatibleSources)
                     {
-                        ShaderCacheManipulator.AddShadersToFile(destPcc, portingCache);
+                        var portingCache = ShaderCacheManipulator.GetLocalShadersForMaterials(sources.ToList(), rop.GamePathOverride);
+                        if (portingCache is not null)
+                        {
+                            ShaderCacheManipulator.AddShadersToFile(destPcc, portingCache);
+                        }
                     }
                 }
                 bool allowedToPortShaders = destPcc.Game == sourcePcc.Game || (destPcc.Game.IsLEGame3() && sourcePcc.Game.IsLEGame3());
@@ -2236,36 +2239,33 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
         /// </summary>
         /// <param name="export">The export to check</param>
         /// <param name="includeLink">If the link should be included, which can sometimes pull in way more stuff than you want</param>
+        /// <param name="sharedVisited">A shared visited set. When used, this method will only return referenced entries that are not already in this set.</param>
         /// <returns></returns>
-        public static List<IEntry> GetAllReferencesOfExport(ExportEntry export, bool includeLink = false)
+        public static IEnumerable<IEntry> GetAllReferencesOfExport(ExportEntry export, bool includeLink = false, HashSet<IEntry> sharedVisited = null)
         {
-            var referencedItems = new List<IEntry>();
-            RecursiveGetDependencies(export, referencedItems, includeLink);
-            return referencedItems.Distinct().ToList();
+            var referencedEntries = new HashSet<IEntry>();
+            RecursiveGetDependencies(export, referencedEntries, includeLink, sharedVisited);
+            return referencedEntries;
         }
 
-        private static void AddEntryReference(int referenceIdx, IMEPackage package, List<IEntry> referencedItems)
+        private static void RecursiveGetDependencies(ExportEntry relinkingExport, HashSet<IEntry> referencedEntries, bool includeLink, HashSet<IEntry> sharedVisited)
         {
-            if (package.TryGetEntry(referenceIdx, out IEntry reference) && !referencedItems.Contains(reference))
-            {
-                referencedItems.Add(reference);
-            }
-        }
+            if (sharedVisited is not null && !sharedVisited.Add(relinkingExport))
+                return;
 
-        private static void RecursiveGetDependencies(ExportEntry relinkingExport, List<IEntry> referencedItems, bool includeLink)
-        {
             var localExportReferences = new List<ExportEntry>();
 
             // Compiles list of items local to this entry
             void AddReferenceLocal(int entryUIndex)
             {
-                if (relinkingExport.FileRef.TryGetUExport(entryUIndex, out ExportEntry exp) && referencedItems.All(x => x.UIndex != entryUIndex))
+                if (relinkingExport.FileRef.TryGetEntry(entryUIndex, out IEntry reference) && referencedEntries.Add(reference))
                 {
-                    // Add objects that we have not referenced yet.
-                    localExportReferences.Add(exp);
+                    if (reference is ExportEntry exp && (sharedVisited is null || !sharedVisited.Contains(exp)))
+                    {
+                        // Add objects that we have not referenced yet.
+                        localExportReferences.Add(exp);
+                    }
                 }
-                // Global add
-                AddEntryReference(entryUIndex, relinkingExport.FileRef, referencedItems);
             }
 
             if (includeLink && relinkingExport.Parent != null)
@@ -2322,7 +2322,7 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
             // We should reach out and see if we need to index others.
             foreach (var v in localExportReferences)
             {
-                RecursiveGetDependencies(v, referencedItems, true);
+                RecursiveGetDependencies(v, referencedEntries, true, sharedVisited);
             }
         }
 

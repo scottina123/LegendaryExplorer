@@ -37,7 +37,8 @@ internal sealed class ActorCloneProxy : ActorProxy
     /// <param name="source">What it's a copy of: <paramref name="saved"/>'s view, or a copy of it</param>
     /// <param name="saved">The saved actor it's a copy of, or the collection's member</param>
     /// <param name="isMember">Whether <paramref name="saved"/> is a collection's member, which is its component alone</param>
-    internal ActorCloneProxy(IActorEditorContext context, ActorRecord draft, PropertyCollection properties, ActorProxy source, ExportEntry saved, bool isMember)
+    internal ActorCloneProxy(IActorEditorContext context, ActorRecord draft, PropertyCollection properties, ActorProxy source, ExportEntry saved, bool isMember,
+        bool loadPreview = true)
         : base(context, draft, properties)
     {
         SavedSource = saved;
@@ -75,13 +76,16 @@ internal sealed class ActorCloneProxy : ActorProxy
                     if (saved.FileRef.TryGetUExport(component, out var export) && export.Parent == saved && shownBy.ContainsKey(export)) Draw(export, name);
                 }
             }
-            IsVolumetricMesh = Components.OfType<StaticMeshComponentProxy>().Any(mesh => mesh.IsVolumetric);
-            // A character's head is morphed (and fork: its hair follows it) as its source's view morphs them: BioPawnProxy, SFXSkeletalMeshActorProxy,
-            // SFXStuntActorProxy. The morph is its saved actor's MorphHead, which its commit's copy has (in another level, as its copy of it)
-            if (source.MorphedHead is { } sourceHead && drawn.GetValueOrDefault(sourceHead.CopiedFrom ?? sourceHead.Export) is SkeletalMeshComponentProxy headMesh)
+            if (loadPreview)
             {
-                var hairMesh = source.MorphedHair is { } sourceHair ? drawn.GetValueOrDefault(sourceHair.CopiedFrom ?? sourceHair.Export) as SkeletalMeshComponentProxy : null;
-                ApplyMorphFace(headMesh, hairMesh);
+                IsVolumetricMesh = Components.OfType<StaticMeshComponentProxy>().Any(mesh => mesh.IsVolumetric);
+                // A character's head is morphed (and fork: its hair follows it) as its source's view morphs them: BioPawnProxy, SFXSkeletalMeshActorProxy,
+                // SFXStuntActorProxy. The morph is its saved actor's MorphHead, which its commit's copy has (in another level, as its copy of it)
+                if (source.MorphedHead is { } sourceHead && drawn.GetValueOrDefault(sourceHead.CopiedFrom ?? sourceHead.Export) is SkeletalMeshComponentProxy headMesh)
+                {
+                    var hairMesh = source.MorphedHair is { } sourceHair ? drawn.GetValueOrDefault(sourceHair.CopiedFrom ?? sourceHair.Export) as SkeletalMeshComponentProxy : null;
+                    ApplyMorphFace(headMesh, hairMesh);
+                }
             }
             //a draft is wholly uncommitted
             UpdateDirty();
@@ -108,12 +112,13 @@ internal sealed class ActorCloneProxy : ActorProxy
             bool isStaticMesh = Is("StaticMeshComponent") && !Is("SplineMeshComponent"), isSkeletalMesh = Is("SkeletalMeshComponent");
             if (!isStaticMesh && !isSkeletalMesh && component.ClassName != "BrushComponent") return null;
             // Its values are its own (references stripped, as they'd refer to its source's objects); its mesh and materials are its source's
-            var values = EffectiveLightingProperties.ReadValues(component, cache);
+            var values = loadPreview ? EffectiveLightingProperties.ReadValues(component, cache) : [];
             //fork: placed as its source's view has it (its class's view may move it from where its values put it)
             var shownAs = shownBy.GetValueOrDefault(component);
             if (shownAs is not null) MatchTransform(values, shownAs);
             PreviewAssets Assets(string meshProperty)
             {
+                if (!loadPreview) return null;
                 var (mesh, meshPackage) = EffectiveLightingProperties.Reference(component, meshProperty, cache);
                 var (materials, materialPackage) = EffectiveLightingProperties.Inherited<ArrayProperty<ObjectProperty>>(component, "Materials", cache);
                 return new PreviewAssets(AssetReference.Of(mesh?.ResolveToEntry(meshPackage), Pcc, cache),
@@ -127,17 +132,18 @@ internal sealed class ActorCloneProxy : ActorProxy
                 // In its source's level it keeps its source's baked lighting, as its commit does; another level's lights didn't make it (ForAnotherLevel).
                 // Fork: lit with its source's light environment's settings, by one of its own (in another level too, as its copy has its own copy of it)
                 proxy = new StaticMeshComponentProxy(context.RenderContext, StandIn(StaticMeshComponent.Create()), this, values,
-                    bakedLighting: component.FileRef == Pcc ? component : null, previewAssets: Assets("StaticMesh"), previewLightingSource: component);
+                    bakedLighting: component.FileRef == Pcc ? component : null, previewAssets: Assets("StaticMesh"), previewLightingSource: component,
+                    loadPreview: loadPreview);
             }
             else if (isSkeletalMesh)
             {
                 // Drawn after the component it's transformed from, which is drawn first if it hasn't been (fork: if its source's view draws it, as the
                 // copy's view will, which takes only a drawn component's transform)
-                var parent = EffectiveLightingProperties.Reference(component, "ParentAnimComponent", cache);
+                var parent = loadPreview ? EffectiveLightingProperties.Reference(component, "ParentAnimComponent", cache) : default;
                 var animParent = parent.Property?.ResolveToEntry(parent.Package) is ExportEntry parentExport && parentExport.Parent == saved
                     && (isMember || shownBy.ContainsKey(parentExport)) ? Draw(parentExport, null) : null;
                 proxy = new SkeletalMeshComponentProxy(context.RenderContext, StandIn(), this, values, Assets("SkeletalMesh"), animParent,
-                    previewLightingSource: component);
+                    previewLightingSource: component, loadPreview: loadPreview);
             }
             else proxy = new BrushComponentProxy(context.RenderContext, StandIn(BrushComponent.Create()), this, values);
             //(as its source's view names it, which its copy's view will: a member's copy has no index in its collection yet, so none)

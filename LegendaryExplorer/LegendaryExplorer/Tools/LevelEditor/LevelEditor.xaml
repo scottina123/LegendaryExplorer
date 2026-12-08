@@ -78,7 +78,7 @@
                             <ToggleButton.Style>
                                 <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
                                     <Setter Property="ToolTip" Value="Toggle read-only — actors cannot be edited when enabled"/>
-                                    <Style.Triggers><DataTrigger Binding="{Binding Name.CanChangeReadOnly}" Value="False"><Setter Property="ToolTip" Value="Read-only is unavailable while the file has new or deleted actors to commit"/></DataTrigger></Style.Triggers>
+                                    <Style.Triggers><DataTrigger Binding="{Binding Name.CanChangeReadOnly}" Value="False"><Setter Property="ToolTip" Value="Read-only is unavailable while the file has new or deleted actors to commit"/></DataTrigger><DataTrigger Binding="{Binding Data.IsMaterialEditing, Source={StaticResource bindingProxy}}" Value="True"><Setter Property="ToolTip" Value="Every file is read-only while the Material Editor is open"/></DataTrigger></Style.Triggers>
                                 </Style>
                             </ToggleButton.Style>
                             <Grid Width="12" Height="12">
@@ -201,9 +201,13 @@
                     <Separator/>
                     <MenuItem Header="Open Selected Actor in Package Editor" Command="{Binding OpenInPackageEditorCommand}"/>
                 </MenuItem>
-                <MenuItem Header="Build" Padding="4" IsEnabled="{Binding CanEditScene}">
+                <MenuItem Header="Build" Padding="4" IsEnabled="{Binding CanEditScene}" SubmenuOpened="BuildMenu_SubmenuOpened">
                     <MenuItem Header="Bake Lighting in Lightmass Baker..." Click="OpenInLightmassBaker_Click"
                               ToolTip="Opens the UDK Lightmass Baker with the open files (read-only ones only cast shadows). It bakes the files as saved on disk."/>
+                    <MenuItem Header="Bake Selected Actors in Lightmass Baker..." Click="BakeSelectedActorsInLightmassBaker_Click"
+                              IsEnabled="{Binding BuildMenuCanBakeSelected}"
+                              ToolTip="{Binding BuildMenuBakeSelectedToolTip}"
+                              ToolTipService.ShowOnDisabled="True"/>
                     <MenuItem Header="Scottina's Lightmass Baker..." Click="ScottinaLightmassBaker_Click" IsEnabled="{Binding HasAnyFileOpen}"
                               ToolTip="Bake static lighting with the Level Editor's own baker (C# or native backend): choose the target levels and every setting, then Create Lightmass"/>
                     <Separator/>
@@ -643,6 +647,10 @@
                             <MenuItem x:Name="LightMapsMenuItem" Header="Lightmaps" IsCheckable="True" IsChecked="{Binding UseLightMaps}" IsEnabled="{Binding IsLevelLighting}" StaysOpenOnClick="True" ToolTip="Include baked texture and vertex lighting. Turn off Runtime lighting to view lightmaps alone."/>
                         </MenuItem>
                     </Menu>
+                    <ToggleButton Style="{StaticResource MaterialTimeToggle}" IsChecked="{Binding MaterialTimeTicks}" Margin="2,0,0,0"
+                                  ToolTip="Toggle time-based rendering. This does not simulate the level, just certain material effects.">
+                        <fa:ImageAwesome Icon="Solid_Stopwatch" Width="12" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                    </ToggleButton>
                     <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="How fast the camera flies, in units per second, with W A S D Q E. The scroll wheel and left or middle dragging scale with it. Hold Shift with the keys or the wheel to go ten times faster.">
                         <TextBlock Text="Camera speed" VerticalAlignment="Center" Margin="0,0,4,0"/>
@@ -667,8 +675,8 @@
                 <sharedToolControls:PackageMountWarning Package="{Binding Pcc}" />
                 <StatusBarItem HorizontalAlignment="Right">
                     <StackPanel Orientation="Horizontal">
-                        <!--the selected actor, and the file it's in-->
-                        <TextBlock Margin="0,0,12,0" ToolTip="{Binding SelectedActor.OwningFile.FilePath}"><Run Text="{Binding SelectedActor.ActorName, Mode=OneWay, TargetNullValue=''}"/><Run Text="{Binding SelectedActor.OwningFileName, Mode=OneWay, StringFormat=' ({0})', TargetNullValue=''}"/></TextBlock>
+                        <!--the selected actor(s), and file/summary info-->
+                        <TextBlock Margin="0,0,12,0" Text="{Binding StatusBarSelectionText}" ToolTip="{Binding StatusBarSelectionToolTip}"/>
                         <TextBlock Text="{Binding CurrentModeName}" Margin="0,0,12,0" Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
                                    Visibility="{Binding HasAnyFileOpen, Converter={StaticResource BoolToVisibilityConverter}}"/>
                         <TextBlock Name="StatusBar_RightSide_LastSaved" Text="{Binding Pcc.LastSaved, StringFormat='Last saved at {0}'}" Foreground="Gray"
@@ -717,11 +725,11 @@
                         </StackPanel>
                     </DockPanel>
 
-                    <TextBlock DockPanel.Dock="Bottom" Text="{Binding Actors.BindableCount, StringFormat='{}{0} actors loaded'}" Margin="5,2" FontSize="11"
+                    <TextBlock DockPanel.Dock="Bottom" Text="{Binding OutlinerActorCountText}" Margin="5,2" FontSize="11"
                                Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
                     <TextBlock DockPanel.Dock="Bottom" Text="{Binding TextBelowActors}" TextWrapping="Wrap"/>
 
-                    <ListBox DockPanel.Dock="Bottom" ItemsSource="{Binding ActorsView}" Name="MeshExportsList" SelectedItem="{Binding SelectedActor}" HorizontalContentAlignment="Stretch"
+                    <ListBox DockPanel.Dock="Bottom" ItemsSource="{Binding ActorsView}" Name="MeshExportsList" SelectionMode="Extended" SelectionChanged="MeshExportsList_SelectionChanged" HorizontalContentAlignment="Stretch"
                              VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling"
                              VirtualizingPanel.IsVirtualizingWhenGrouping="True" ScrollViewer.CanContentScroll="True"
                              IsVisibleChanged="MeshExportsList_IsVisibleChanged"
@@ -812,6 +820,9 @@
                             </DataTemplate>
                             <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                                 <Setter Property="Padding" Value="0"/>
+                                <!--upstream's multi-selection: a click on a selected row, and a right-click keeping the selection for its menu-->
+                                <EventSetter Event="PreviewMouseLeftButtonDown" Handler="ActorRow_PreviewMouseLeftButtonDown"/>
+                                <EventSetter Event="PreviewMouseRightButtonDown" Handler="ActorRow_PreviewMouseRightButtonDown"/>
                             </Style>
                         </ListBox.Resources>
                     </ListBox>
@@ -952,8 +963,24 @@
                         <TextBlock Text="{Binding SelectedActor.CoverageLabel}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                         <TextBlock Text="{Binding SelectedActor.CoverageReason}" TextWrapping="Wrap" FontSize="11"
                                    Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
-                        <TextBlock Text="Read-only package" Foreground="{StaticResource EditorDirty}" Margin="0,3,0,0"
-                                   Visibility="{Binding SelectedActor.OwningFile.IsReadOnly, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"/>
+                        <TextBlock Foreground="{StaticResource EditorDirty}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                   Visibility="{Binding SelectedActor.OwningFile.IsReadOnly, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}">
+                            <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Text" Value="Read-only package"/><Style.Triggers><DataTrigger Binding="{Binding IsMaterialEditing}" Value="True"><Setter Property="Text" Value="Editing is disabled while the Material Editor is open"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                    <!--upstream's multi-selection summary-->
+                    <StackPanel Margin="7,5,7,0" Visibility="{Binding IsMultiSelection, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock Text="{Binding SelectionSummaryTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding SelectionSummaryTypes}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding SelectionSummaryFiles}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                        <TextBlock Text="{Binding SelectionPivotLabel}" FontSize="11" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                        <TextBlock Text="{Binding SelectionReadOnlyNote}" Foreground="{StaticResource EditorDirty}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                   Visibility="{Binding SelectionReadOnlyNote, Converter={StaticResource NullVisibilityConverter}}"/>
+                        <TextBlock Text="{Binding SelectionNonTransformableNote}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                   Visibility="{Binding SelectionNonTransformableNote, Converter={StaticResource NullVisibilityConverter}}"/>
                     </StackPanel>
                     <GroupBox Header="Camera" Margin="5,5,5,0" BorderThickness="2" Padding="5"
                               IsEnabled="{Binding HasAnyFileOpen}"

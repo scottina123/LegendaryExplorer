@@ -16,12 +16,12 @@ using LegendaryExplorerCore.Unreal.ObjectInfo;
 namespace LegendaryExplorerCore.Shaders
 {
     /// <summary>
-    /// LE3 material compilation entry point. Graph analysis and the first exact HLSL expression subset
+    /// LE material compilation entry point. Graph analysis and the first exact HLSL expression subset
     /// are intentionally independent of the game's cooked material resource and shader cache: those do
     /// not contain the authored graph. Compile planning, D3D bytecode compilation and reflection are
     /// supported separately; shader-map construction still requires verified serialization rules.
     /// </summary>
-    public sealed class LE3MaterialShaderCompiler
+    public sealed class MaterialShaderCompiler
     {
         // FMaterial::CompileProperty order in LE3 MassEffect3.exe 11.3.2, as called by
         // FHLSLMaterialTranslator::Translate (0x7ff74ab58be0). Do not include other authored
@@ -39,12 +39,87 @@ namespace LegendaryExplorerCore.Shaders
         private readonly Func<ImportEntry, ExportEntry> resolveTextureImport;
         private readonly Func<IEntry, TextureCompilationMetadata> getTextureMetadata;
         private readonly Func<IEntry, IReadOnlyList<IEntry>> getFontTexturePages;
+        private readonly Func<string, string, IEntry> resolveDefaultObject;
+
+        private static bool IsSupportedGame(MEGame game) => game.IsLEGame();
+
+        private static bool IsSameGameFamily(MEGame a, MEGame b) => a == b || (a.IsLEGame3() && b.IsLEGame3());
+
+        /// <summary>Expression classes with runtime translation handlers, for the material editor's palette.</summary>
+        public static bool HasExpressionTranslator(string className) => className.StartsWith("MaterialExpression", StringComparison.Ordinal) &&
+            TranslatedExpressions.Contains(className["MaterialExpression".Length..]);
+
+        private static readonly HashSet<string> TranslatedExpressions = new(StringComparer.Ordinal)
+        {
+            "Abs", "Add", "AntialiasedTextureMask", "AppendVector", "BumpOffset", "CameraVector", "CameraWorldPosition",
+            "Ceil", "Clamp", "ComponentMask", "Constant", "Constant2Vector", "Constant3Vector", "Constant4Vector",
+            "ConstantBiasScale", "ConstantClamp", "Cosine", "CrossProduct", "Custom", "CustomTexture", "DepthBiasBlend",
+            "DepthBiasedAlpha", "DepthBiasedBlend", "DeriveNormalZ", "Desaturation", "DestColor", "DestDepth", "Distance",
+            "Divide", "DotProduct", "DynamicParameter", "FlipBookSample", "Floor", "FluidNormal", "Fmod",
+            "FoliageImpulseDirection", "FoliageNormalizedRotationAxisAndAngle", "FontSample", "FontSampleParameter",
+            "Frac", "Fresnel", "If", "LensFlareIntensity", "LensFlareOcclusion", "LensFlareRadialDistance",
+            "LensFlareRayDistance", "LensFlareSourceDistance", "LightVector", "LightmapUVs", "LightmassReplace",
+            "LinearInterpolate", "MeshEmitterDynamicParameter", "MeshEmitterVertexColor", "MeshSubUV", "MeshSubUVBlend",
+            "Multiply", "Normalize", "ObjectOrientation", "ObjectRadius", "ObjectWorldPosition", "OcclusionPercentage",
+            "OneMinus", "Panner", "ParticleMacroUV", "ParticleSubUV", "PerInstanceRandom", "PixelDepth", "Power",
+            "ReflectionVector", "RotateAboutAxis", "Rotator", "ScalarParameter", "SceneDepth", "SceneTexture",
+            "ScreenPosition", "Sine", "SphereMask", "SquareRoot", "StaticComponentMaskParameter", "StaticSwitchParameter",
+            "Subtract", "TextureCoordinate", "TextureSample", "TextureSampleParameter", "TextureSampleParameter2D",
+            "TextureSampleParameterCube", "TextureSampleParameterMeshSubUV", "TextureSampleParameterMeshSubUVBlend",
+            "TextureSampleParameterMovie", "TextureSampleParameterNormal", "TextureSampleParameterSubUV", "Time",
+            "Transform", "TransformPosition", "TwoSidedSign", "VectorParameter", "VertexColor", "WindDirectionAndSpeed",
+            "WorldNormal", "WorldPosition"
+        };
+
+        /// <summary>These outputs select components of the same translated vector through ExpressionInput's mask.</summary>
+        public static bool HasChannelOutputs(string className) => GetOutputCount(className) > 1;
+
+        /// <summary>Number of outputs declared by LE3's native material expressions (GetOutputs).</summary>
+        public static int GetOutputCount(string className) => className switch
+        {
+            "MaterialExpressionAntialiasedTextureMask" => 1,
+            "MaterialExpressionDynamicParameter" or "MaterialExpressionMeshEmitterDynamicParameter" or
+                "MaterialExpressionDepthBiasBlend" => 4,
+            "MaterialExpressionVertexColor" or "MaterialExpressionVectorParameter" or "MaterialExpressionMeshEmitterVertexColor" or
+                "BioMaterialExpressionKeyedFlipbook" or "BioMaterialExpressionWound" or "MaterialExpressionSceneTexture" or
+                "MaterialExpressionDestColor" or "MaterialExpressionDepthBiasedBlend" => 5,
+            _ => GlobalUnrealObjectInfo.IsA(className, "MaterialExpressionTextureSample", MEGame.LE3) ||
+                 GlobalUnrealObjectInfo.IsA(className, "MaterialExpressionFontSample", MEGame.LE3) ? 5 : 1
+        };
 
         public enum TextureDimension
         {
             Texture2D,
             TextureCube
         }
+
+        // The objects LE3's Engine.pcc class defaults set these expressions' Texture to. An expression that doesn't set its own has its class's, as the
+        // game loads it, so it compiles with that texture (LE3MaterialClassDefaultsTests checks them against Engine.pcc)
+        private static readonly Dictionary<string, (string Path, string ClassName)> ClassDefaultTextures = new(StringComparer.Ordinal)
+        {
+            ["MaterialExpressionAntialiasedTextureMask"] = ("EngineResources.DefaultTexture", "Texture2D"),
+            ["MaterialExpressionTextureSampleParameter2D"] = ("EngineResources.DefaultTexture", "Texture2D"),
+            ["MaterialExpressionTextureSampleParameterCube"] = ("EngineResources.DefaultTextureCube", "TextureCube"),
+            ["MaterialExpressionTextureSampleParameterMeshSubUV"] = ("EngineResources.DefaultTexture", "Texture2D"),
+            ["MaterialExpressionTextureSampleParameterMeshSubUVBlend"] = ("EngineResources.DefaultTexture", "Texture2D"),
+            ["MaterialExpressionTextureSampleParameterNormal"] = ("EngineMaterials.DefaultNormal", "Texture2D"),
+            ["MaterialExpressionTextureSampleParameterSubUV"] = ("EngineResources.DefaultTexture", "Texture2D"),
+        };
+
+        /// <summary>The texture an expression of the class has when it doesn't set its own Texture: its class default's path and class; null for None</summary>
+        public static (string Path, string ClassName)? GetClassDefaultTexture(string expressionClass) =>
+            ClassDefaultTextures.TryGetValue(expressionClass, out var texture) ? texture : null;
+
+        /// <summary>
+        /// The sampler a texture compiles to, as UE3's UTexture::GetMaterialType gives it: a cube for TextureCube and TextureRenderTargetCube; 2D for
+        /// Texture2D and its subclasses, TextureRenderTarget2D, TextureMovie, Texture2DComposite and Texture2DDynamic. Null for any other class,
+        /// which no texture sample takes
+        /// </summary>
+        public static TextureDimension? GetMaterialTextureDimension(IEntry texture) =>
+            texture.IsA("TextureCube") || texture.IsA("TextureRenderTargetCube") ? TextureDimension.TextureCube
+            : texture.IsA("Texture2D") || texture.IsA("TextureRenderTarget2D") || texture.IsA("TextureMovie") || texture.IsA("Texture2DComposite") ||
+              texture.IsA("Texture2DDynamic") ? TextureDimension.Texture2D
+            : null;
 
         /// <summary>
         /// Immutable metadata used by the current texture translation subset. Contains no export,
@@ -59,9 +134,11 @@ namespace LegendaryExplorerCore.Shaders
             public Vector4 UnpackMax { get; }
             /// <summary>Optional effective per-texture flipbook UV scale, without animation or image payloads.</summary>
             public Vector2? FlipBookScale { get; }
+            /// <summary>Optional cooked pixel format enum name (e.g. <c>PF_G8</c>) used by LE2 single-channel unpack.</summary>
+            public string Format { get; }
 
             public TextureCompilationMetadata(TextureDimension dimension, string compressionSettings = "TC_Default",
-                Vector4? unpackMin = null, Vector4? unpackMax = null, Vector2? flipBookScale = null)
+                Vector4? unpackMin = null, Vector4? unpackMax = null, Vector2? flipBookScale = null, string format = null)
             {
                 if (!Enum.IsDefined(dimension)) throw new ArgumentOutOfRangeException(nameof(dimension));
                 ArgumentException.ThrowIfNullOrWhiteSpace(compressionSettings);
@@ -70,10 +147,11 @@ namespace LegendaryExplorerCore.Shaders
                 UnpackMin = unpackMin ?? Vector4.Zero;
                 UnpackMax = unpackMax ?? Vector4.One;
                 FlipBookScale = flipBookScale;
+                Format = format;
             }
 
             /// <summary>
-            /// Snapshots an already-read LE3 property collection; does not access an export's data.
+            /// Snapshots an already-read LE2/LE3 property collection; does not access an export's data.
             /// Missing properties have the same defaults as the loaded-export translation path.
             /// The caller is responsible for supplying the correct effective texture properties.
             /// </summary>
@@ -83,7 +161,8 @@ namespace LegendaryExplorerCore.Shaders
                 ArgumentNullException.ThrowIfNull(properties);
                 return new TextureCompilationMetadata(dimension,
                     properties.GetProp<EnumProperty>("CompressionSettings")?.Value.Name ?? "TC_Default",
-                    ReadRange("UnpackMin", 0f), ReadRange("UnpackMax", 1f), flipBookScale);
+                    ReadRange("UnpackMin", 0f), ReadRange("UnpackMax", 1f), flipBookScale,
+                    properties.GetProp<EnumProperty>("Format")?.Value.Name);
 
                 Vector4 ReadRange(string name, float fallback) => new(
                     properties.GetProp<FloatProperty>(name, 0)?.Value ?? fallback,
@@ -93,18 +172,17 @@ namespace LegendaryExplorerCore.Shaders
             }
 
             /// <summary>
-            /// Compatibility adapter for an already-loaded LE3 texture export. Reads properties once,
-            /// without parsing texture binary/mips or loading an unloaded export.
+            /// Compatibility adapter for an already-loaded LE3 texture export of a class a texture sample takes
+            /// (<see cref="GetMaterialTextureDimension"/>). Reads properties once, without parsing texture binary/mips or loading an unloaded export.
             /// </summary>
             public static TextureCompilationMetadata FromExport(ExportEntry texture)
             {
                 ArgumentNullException.ThrowIfNull(texture);
-                if (!texture.Game.IsLEGame3() || (!texture.IsA("Texture2D") && !texture.IsA("TextureCube")))
-                    throw new ArgumentException("An LE3 Texture2D or TextureCube export is required.", nameof(texture));
+                if (!IsSupportedGame(texture.Game) || GetMaterialTextureDimension(texture) is not { } dimension)
+                    throw new ArgumentException("An LE2/LE3 texture export of a class a texture sample takes is required.", nameof(texture));
                 if (!texture.IsDataLoaded())
                     throw new InvalidOperationException("Texture export data is not loaded; supply texture compilation metadata instead.");
-                return FromProperties(texture.IsA("TextureCube") ? TextureDimension.TextureCube : TextureDimension.Texture2D,
-                    texture.GetProperties());
+                return FromProperties(dimension, texture.GetProperties());
             }
         }
 
@@ -131,11 +209,11 @@ namespace LegendaryExplorerCore.Shaders
                 ExportEntry requestedMaterialInstance = null, IEntry engineDefaultTexture = null, IEntry worldDefaultTexture = null)
             {
                 ArgumentNullException.ThrowIfNull(baseMaterial);
-                if (!baseMaterial.Game.IsLEGame3() || !baseMaterial.IsA("Material"))
-                    throw new ArgumentException("An LE3 base Material export is required.", nameof(baseMaterial));
-                if (requestedMaterialInstance != null && (!requestedMaterialInstance.Game.IsLEGame3() ||
+                if (!IsSupportedGame(baseMaterial.Game) || !baseMaterial.IsA("Material"))
+                    throw new ArgumentException("An LE2/LE3 base Material export is required.", nameof(baseMaterial));
+                if (requestedMaterialInstance != null && (!IsSameGameFamily(requestedMaterialInstance.Game, baseMaterial.Game) ||
                     !requestedMaterialInstance.IsA("MaterialInstance")))
-                    throw new ArgumentException("The optional requested export must be an LE3 MaterialInstance.", nameof(requestedMaterialInstance));
+                    throw new ArgumentException("The optional requested export must be a MaterialInstance for the same game.", nameof(requestedMaterialInstance));
                 ValidateDefaultTextureReference(baseMaterial, engineDefaultTexture, nameof(engineDefaultTexture));
                 ValidateDefaultTextureReference(baseMaterial, worldDefaultTexture, nameof(worldDefaultTexture));
                 BaseMaterial = baseMaterial;
@@ -166,19 +244,24 @@ namespace LegendaryExplorerCore.Shaders
         /// <param name="getFontTexturePages">Optional authoritative font-page metadata provider.
         /// Returns atlas texture references in this graph's table; null pages use worldDefaultTexture.
         /// Null results fail with no automatic font loading or provider fallback.</param>
-        public LE3MaterialShaderCompiler(ExportEntry material, StaticParameterSet staticParameters = null,
+        /// <param name="resolveDefaultObject">Optional: the base graph's package's entry for an object a class defaults an expression's reference to
+        /// (<see cref="GetClassDefaultTexture"/>), by path and class, which it may add as an import. Without it, or when it gives none, the package's own
+        /// entry is used, if it has one.</param>
+        public MaterialShaderCompiler(ExportEntry material, StaticParameterSet staticParameters = null,
             Func<ImportEntry, ExportEntry> resolveTextureImport = null,
             Func<IEntry, TextureCompilationMetadata> getTextureMetadata = null, IEntry engineDefaultTexture = null,
-            IEntry worldDefaultTexture = null, Func<IEntry, IReadOnlyList<IEntry>> getFontTexturePages = null)
+            IEntry worldDefaultTexture = null, Func<IEntry, IReadOnlyList<IEntry>> getFontTexturePages = null,
+            Func<string, string, IEntry> resolveDefaultObject = null)
             : this(new ResolvedMaterialCompilationInput(material, staticParameters, engineDefaultTexture: engineDefaultTexture,
-                worldDefaultTexture: worldDefaultTexture), resolveTextureImport, getTextureMetadata, getFontTexturePages)
+                worldDefaultTexture: worldDefaultTexture), resolveTextureImport, getTextureMetadata, getFontTexturePages, resolveDefaultObject)
         {
         }
 
-        public LE3MaterialShaderCompiler(ResolvedMaterialCompilationInput input,
+        public MaterialShaderCompiler(ResolvedMaterialCompilationInput input,
             Func<ImportEntry, ExportEntry> resolveTextureImport = null,
             Func<IEntry, TextureCompilationMetadata> getTextureMetadata = null,
-            Func<IEntry, IReadOnlyList<IEntry>> getFontTexturePages = null)
+            Func<IEntry, IReadOnlyList<IEntry>> getFontTexturePages = null,
+            Func<string, string, IEntry> resolveDefaultObject = null)
         {
             CompilationInput = input ?? throw new ArgumentNullException(nameof(input));
             material = input.BaseMaterial;
@@ -186,6 +269,7 @@ namespace LegendaryExplorerCore.Shaders
             this.resolveTextureImport = resolveTextureImport;
             this.getTextureMetadata = getTextureMetadata;
             this.getFontTexturePages = getFontTexturePages;
+            this.resolveDefaultObject = resolveDefaultObject;
         }
 
         private static void ValidateDefaultTextureReference(ExportEntry baseMaterial, IEntry texture, string argumentName)
@@ -260,11 +344,14 @@ namespace LegendaryExplorerCore.Shaders
             /// LE3 SM5 compile jobs reject it; SM5 native FMaterial::Compile always selects float.</summary>
             public bool UsesHalfTypes { get; internal init; }
             internal ExportEntry Material { get; init; }
-            internal LE3MaterialShaderCompiler Compiler { get; init; }
+            internal MaterialShaderCompiler Compiler { get; init; }
             public ResolvedMaterialCompilationInput CompilationInput { get; internal init; }
             public GraphAnalysis Graph { get; internal init; }
             public IReadOnlyDictionary<string, string> PropertyCode { get; internal init; }
             public IReadOnlyList<string> Errors { get; internal init; }
+            /// <summary>For each of <see cref="Errors"/>, at the same index, the expression whose compilation reported it: null for the graph's
+            /// and the material's own errors</summary>
+            public IReadOnlyList<ExportEntry> ErrorExpressions { get; internal init; } = [];
             public IReadOnlyList<MaterialUniformExpression> UniformPixelVectorExpressions { get; internal init; } = [];
             public IReadOnlyList<MaterialUniformExpression> UniformPixelScalarExpressions { get; internal init; } = [];
             public IReadOnlyList<MaterialUniformExpressionTexture> Uniform2DTextureExpressions { get; internal init; } = [];
@@ -405,10 +492,40 @@ namespace LegendaryExplorerCore.Shaders
         /// Global shader types are excluded; this inventory does not establish a complete native
         /// required shader set, especially with the separately recovered factory subset.</summary>
         public static IReadOnlyList<ShaderTypeRegistration> GetKnownShaderTypeRegistrations()
-            => Array.AsReadOnly(KnownShaderTypes.Values.OrderBy(r => r.Name, StringComparer.Ordinal).ToArray());
+            => GetKnownShaderTypeRegistrations(MEGame.LE3);
+
+        /// <summary>Observed static material-shader registrations for <paramref name="game"/> (LE1, LE2 or LE3).</summary>
+        public static IReadOnlyList<ShaderTypeRegistration> GetKnownShaderTypeRegistrations(MEGame game)
+            => Array.AsReadOnly(KnownShaderTypes.Values
+                .Where(r => game switch
+                {
+                    MEGame.LE1 => IsLE1ShaderType(r.Name),
+                    MEGame.LE2 => IsLE2ShaderType(r.Name),
+                    _ => true
+                })
+                .OrderBy(r => r.Name, StringComparer.Ordinal).ToArray());
+
+        private static bool IsLE1ShaderType(string name) =>
+            IsLE2ShaderType(name) &&
+            name is not ("TLightPixelShaderFSFXPointLightPolicyFNoStaticShadowingPolicy" or
+                         "TLightVertexShaderFSFXPointLightPolicyFNoStaticShadowingPolicy");
+
+        private static bool IsLE2ShaderType(string name) =>
+            name is not ("FSFXWorldNormalVertexShader" or "FSFXWorldNormalPixelShader") &&
+            !name.Contains("FCustomSimple", StringComparison.Ordinal) &&
+            !name.Contains("FCustomVector", StringComparison.Ordinal) &&
+            !name.Contains("FConeDensityPolicy", StringComparison.Ordinal) &&
+            !((name.StartsWith("TLightVertexShaderFSphericalHarmonicLightPolicy", StringComparison.Ordinal) ||
+               name.StartsWith("TLightPixelShaderFSphericalHarmonicLightPolicy", StringComparison.Ordinal)) &&
+              !name.EndsWith("FNoStaticShadowingPolicy", StringComparison.Ordinal));
 
         /// <summary>Recovered vertex-factory subset; not the engine's complete registration list.</summary>
         public static IReadOnlyList<VertexFactoryRegistration> GetKnownVertexFactoryRegistrations() => KnownVertexFactories;
+
+        public static IReadOnlyList<VertexFactoryRegistration> GetKnownVertexFactoryRegistrations(MEGame game)
+            => game == MEGame.LE1
+                ? Array.AsReadOnly(KnownVertexFactories.Where(f => f.Name != "FLensFlareVertexFactory").ToArray())
+                : KnownVertexFactories;
 
         /// <summary>Observed static factory registrations for the targeted LE3 binary, including
         /// unimplemented factories and the non-material LocalShadow registration. Metadata only:
@@ -1414,8 +1531,8 @@ namespace LegendaryExplorerCore.Shaders
         public const uint CapturedDefaultCompileFlags = (1u << 12) | (1u << 15);
         public const uint PreferFlowControlCompileFlag = 1u << 10;
 
-        // Native ab52280 excludes precisely blend modes0,1,5 from the translucent family.
-        private static bool IsTranslucentBlend(EBlendMode blend)
+        /// <summary>UE3's IsTranslucentBlendMode. Native ab52280 excludes precisely blend modes 0, 1 and 5 from the translucent family</summary>
+        public static bool IsTranslucentBlend(EBlendMode blend)
             => blend is not (EBlendMode.BLEND_Opaque or EBlendMode.BLEND_Masked or EBlendMode.BLEND_SoftMasked);
 
         /// <summary>
@@ -1583,7 +1700,9 @@ namespace LegendaryExplorerCore.Shaders
                         shouldCache = false;
                         return false;
                     }
-                    shouldCache = supportsDynamicLighting && !materialContext.IsUnlit && !materialContext.UsedWithDecals;
+                    //SirCxyrtyx 11/20/26: although the decomp LE3 indicates these should not be cached for decals,
+                    //the shipped shadercache has them, so I'm erring on the side of too many shaders rather than too few.
+                    shouldCache = supportsDynamicLighting && !materialContext.IsUnlit;// && !materialContext.UsedWithDecals;
                     return true;
                 case "FHitProxyVertexShader":
                 case "FHitProxyPixelShader":
@@ -2044,6 +2163,10 @@ namespace LegendaryExplorerCore.Shaders
             return false;
         }
 
+        /// <summary>How errors name an expression: within the material being compiled, which whoever reads them already knows</summary>
+        private string ExpressionLabel(ExportEntry expression) =>
+            expression.idxLink == material.UIndex ? expression.ObjectName.Instanced : expression.InstancedFullPath;
+
         /// <summary>
         /// Resolve material inputs and expression links, following only the active branch of a static
         /// switch. A valid graph may still contain an expression whose Compile virtual has not been
@@ -2142,7 +2265,7 @@ namespace LegendaryExplorerCore.Shaders
                 if (visited.Contains(expression.UIndex)) return;
                 if (!active.Add(expression.UIndex))
                 {
-                    errors.Add($"Expression cycle at {expression.InstancedFullPath}.");
+                    errors.Add($"Expression cycle at {ExpressionLabel(expression)}.");
                     return;
                 }
 
@@ -2151,7 +2274,7 @@ namespace LegendaryExplorerCore.Shaders
                 {
                     int index = input.GetProp<ObjectProperty>("Expression")?.Value ?? 0;
                     if (index == 0) continue;
-                    var child = Resolve(index, expression.InstancedFullPath + "." + input.Name.Instanced);
+                    var child = Resolve(index, ExpressionLabel(expression) + "." + input.Name.Instanced);
                     if (child != null) Visit(child);
                 }
 
@@ -2272,6 +2395,8 @@ namespace LegendaryExplorerCore.Shaders
             ArgumentException.ThrowIfNullOrEmpty(materialTemplate);
             var graph = AnalyzeGraphCore(includeMaterialResourceInputs);
             var errors = new List<string>(graph.Errors);
+            // By index in errors: the innermost expression compiling when it was reported (CompileExpression)
+            var errorExpressions = new Dictionary<int, ExportEntry>();
             var propertyCode = new Dictionary<string, string>(StringComparer.Ordinal);
             var effectiveMaterialProperties = EffectiveMaterialProperties();
             bool forceFloatTexCoords = resourceForcesFloatUsage || effectiveMaterialProperties.GetProp<BoolProperty>("bForceFullPrecision")?.Value == true;
@@ -2407,7 +2532,7 @@ namespace LegendaryExplorerCore.Shaders
             }
 
             string materialHlsl = null;
-            if (includeMaterialResourceInputs && (usesSceneDepth || usesSceneColor))
+            if (includeMaterialResourceInputs && material.Game != MEGame.LE1 && (usesSceneDepth || usesSceneColor))
             {
                 string blendName = effectiveMaterialProperties.GetProp<EnumProperty>("BlendMode")?.Value.Name ?? "BLEND_Opaque";
                 if (!Enum.TryParse<EBlendMode>(blendName, out var blend) || !Enum.IsDefined(blend))
@@ -2430,7 +2555,7 @@ namespace LegendaryExplorerCore.Shaders
                 {
                     string uniformDeclarations = BuildUniformDeclarations(numericType, uniformPixelVectors.Count,
                         uniformPixelScalars.Count, uniform2DTextures.Count, uniformCubeTextures.Count,
-                        uniformVertexVectors.Count, uniformVertexScalars.Count);
+                        uniformVertexVectors.Count, uniformVertexScalars.Count, packedScalars: material.Game is not (MEGame.LE1 or MEGame.LE2));
                     // Custom implementations follow the uniform/sampler declarations in the same slot.
                     uniformDeclarations += string.Concat(customExpressionImplementations.Select(implementation => implementation + "\r\n\r\n"));
                     materialHlsl = ApplyMaterialTemplate(materialTemplate, propertyCode, numUserTexCoords, numericType,
@@ -2455,6 +2580,7 @@ namespace LegendaryExplorerCore.Shaders
                 Graph = graph,
                 PropertyCode = propertyCode,
                 Errors = errors,
+                ErrorExpressions = errors.Select((_, i) => errorExpressions.GetValueOrDefault(i)).ToArray(),
                 UniformPixelVectorExpressions = new ReadOnlyCollection<MaterialUniformExpression>(uniformPixelVectors),
                 UniformPixelScalarExpressions = new ReadOnlyCollection<MaterialUniformExpression>(uniformPixelScalars),
                 Uniform2DTextureExpressions = new ReadOnlyCollection<MaterialUniformExpressionTexture>(uniform2DTextures),
@@ -2476,7 +2602,7 @@ namespace LegendaryExplorerCore.Shaders
             CodeValue VectorParameter(NameReference name, LinearColor defaultValue)
             {
                 var uniform = uniformExpressionPool.OfType<MaterialUniformExpressionVectorParameter>()
-                    .FirstOrDefault(p => p.ParameterName == name && LE3UniformExpressionComparer.ColorIdentical(p.DefaultValue, defaultValue));
+                    .FirstOrDefault(p => p.ParameterName == name && UniformExpressionComparer.ColorIdentical(p.DefaultValue, defaultValue));
                 if (uniform == null)
                 {
                     uniform = new MaterialUniformExpressionVectorParameter
@@ -2491,7 +2617,7 @@ namespace LegendaryExplorerCore.Shaders
             CodeValue ScalarParameter(NameReference name, float defaultValue)
             {
                 var uniform = uniformExpressionPool.OfType<MaterialUniformExpressionScalarParameter>()
-                    .FirstOrDefault(p => p.ParameterName == name && LE3UniformExpressionComparer.FloatIdentical(p.DefaultValue, defaultValue));
+                    .FirstOrDefault(p => p.ParameterName == name && UniformExpressionComparer.FloatIdentical(p.DefaultValue, defaultValue));
                 if (uniform == null)
                 {
                     uniform = new MaterialUniformExpressionScalarParameter
@@ -2613,7 +2739,10 @@ namespace LegendaryExplorerCore.Shaders
                 int width = (int)a.Type + (int)b.Type;
                 if (width > 4)
                 {
-                    // Native yields MCT_Unknown, not a truncated vector.
+                    // Native yields MCT_Unknown (INDEX_NONE), not a truncated vector.
+                    // Shipping LE2 materials rely on silent INDEX_NONE propagation falling back to the
+                    // material property default; keep LE3 strict unless observed in LE3.
+                    if (material.Game is MEGame.LE1 or MEGame.LE2) return IndexNoneValue;
                     errors.Add($"{source} AppendVector produces {width} components; only 2-4 are supported.");
                     return null;
                 }
@@ -2724,27 +2853,27 @@ namespace LegendaryExplorerCore.Shaders
                 CodeValue bias = one;
                 if (biasInput?.GetProp<ObjectProperty>("Expression")?.Value is not (null or 0))
                 {
-                    var input = CompileInput(biasInput, expression.InstancedFullPath + ".Bias", statements, cache);
+                    var input = CompileInput(biasInput, ExpressionLabel(expression) + ".Bias", statements, cache);
                     if (input == null) return null;
-                    bias = CompileArithmetic(one, input, "Subtract", expression.InstancedFullPath, statements);
+                    bias = CompileArithmetic(one, input, "Subtract", ExpressionLabel(expression), statements);
                     if (bias == null) return null;
                 }
                 var scale = Constant(properties.GetProp<FloatProperty>("BiasScale")?.Value ?? 1f);
-                var scaledBias = CompileArithmetic(bias, scale, "Multiply", expression.InstancedFullPath, statements);
+                var scaledBias = CompileArithmetic(bias, scale, "Multiply", ExpressionLabel(expression), statements);
                 if (scaledBias == null) return null;
-                var threshold = CompileArithmetic(destDepth, scaledBias, "Subtract", expression.InstancedFullPath, statements);
-                var delta = CompileArithmetic(destDepth, pixelDepth, "Subtract", expression.InstancedFullPath, statements);
+                var threshold = CompileArithmetic(destDepth, scaledBias, "Subtract", ExpressionLabel(expression), statements);
+                var delta = CompileArithmetic(destDepth, pixelDepth, "Subtract", ExpressionLabel(expression), statements);
                 if (threshold == null || delta == null) return null;
-                var ratio = CompileArithmetic(delta, scaledBias, "Divide", expression.InstancedFullPath, statements);
+                var ratio = CompileArithmetic(delta, scaledBias, "Divide", ExpressionLabel(expression), statements);
                 if (ratio == null) return null;
-                var amount = CompileClamp(ratio, zero, one, expression.InstancedFullPath, statements);
+                var amount = CompileClamp(ratio, zero, one, ExpressionLabel(expression), statements);
                 if (amount == null) return null;
-                var blended = CompileLerp(color, sample, amount, expression.InstancedFullPath, statements);
+                var blended = CompileLerp(color, sample, amount, ExpressionLabel(expression), statements);
                 if (blended == null) return null;
                 // Translator If permits explicit Float1 comparisons. The separate If
                 // expression's exact MCT_Float input validation does not belong here.
-                var inner = CompileIf(destDepth, pixelDepth, blended, blended, color, expression.InstancedFullPath, statements);
-                return inner == null ? null : CompileIf(pixelDepth, threshold, inner, inner, sample, expression.InstancedFullPath, statements);
+                var inner = CompileIf(destDepth, pixelDepth, blended, blended, color, ExpressionLabel(expression), statements);
+                return inner == null ? null : CompileIf(pixelDepth, threshold, inner, inner, sample, ExpressionLabel(expression), statements);
             }
 
             string CoerceSceneCoordinates(CodeValue coordinates)
@@ -2809,10 +2938,12 @@ namespace LegendaryExplorerCore.Shaders
             }
 
             CodeValue CompileTextureUnpack(CodeValue sample, string normalHelper, float[] unpackMin,
-                float[] unpackMax, List<string> statements)
+                float[] unpackMax, List<string> statements, string pixelFormat = null)
             {
                 if (sample == null) return null;
                 string unpackedLocal = sample.Code;
+                if (material.Game is MEGame.LE1 or MEGame.LE2 && pixelFormat == "PF_G8")
+                    unpackedLocal = $"{unpackedLocal}.rrrr";
                 bool canonicalNormal = normalHelper != null &&
                     unpackMin[0] == -1f && unpackMin[1] == -1f && unpackMin[2] == -1f && unpackMin[3] == 0f &&
                     unpackMax[0] == 1f && unpackMax[1] == 1f && unpackMax[2] == 1f && unpackMax[3] == 1f;
@@ -2880,9 +3011,10 @@ namespace LegendaryExplorerCore.Shaders
                 }
 
                 int outputIndex = input.GetProp<IntProperty>("OutputIndex")?.Value ?? 0;
-                if (outputIndex != 0)
+                if (outputIndex != 0 &&
+                    (outputIndex < 1 || outputIndex >= GetOutputCount(expression.ClassName) || !ReadInputMaskFlag(input, "Mask")))
                 {
-                    errors.Add($"{source} selects output {outputIndex} on {expression.InstancedFullPath}; multiple outputs are not supported yet.");
+                    errors.Add($"{source} selects output {outputIndex} on {ExpressionLabel(expression)}; multiple outputs are not supported yet.");
                     return null;
                 }
                 var value = CompileExpression(expression, outputIndex, source, statements, cache);
@@ -2912,6 +3044,7 @@ namespace LegendaryExplorerCore.Shaders
                 Dictionary<(int UIndex, int OutputIndex), CodeValue> cache)
             {
                 if (cache.TryGetValue((expression.UIndex, outputIndex), out var existing)) return existing;
+                int firstError = errors.Count;
                 try
                 {
                     return CompileExpressionCore(expression, outputIndex, source, statements, cache);
@@ -2924,11 +3057,16 @@ namespace LegendaryExplorerCore.Shaders
                     foreach (var input in expression.GetProperties().OfType<StructProperty>()
                                  .Where(p => p.StructType == "ExpressionInput" && p.GetProp<ObjectProperty>("Expression")?.Value is > 0))
                     {
-                        try { CompileInput(input, expression.InstancedFullPath, statements, cache, allowTexture: true); }
+                        try { CompileInput(input, ExpressionLabel(expression), statements, cache, allowTexture: true); }
                         catch (IndexNoneSignal) { }
                     }
                     cache[(expression.UIndex, outputIndex)] = IndexNoneValue;
                     return IndexNoneValue;
+                }
+                finally
+                {
+                    // Its inputs' expressions finished first, and claimed theirs
+                    for (int i = firstError; i < errors.Count; i++) errorExpressions.TryAdd(i, expression);
                 }
             }
 
@@ -2936,6 +3074,17 @@ namespace LegendaryExplorerCore.Shaders
                 Dictionary<(int UIndex, int OutputIndex), CodeValue> cache)
             {
                 var properties = expression.GetProperties();
+                // (the game loads an expression with its class's defaults, a texture included)
+                if (properties.GetProp<ObjectProperty>("Texture") == null && GetClassDefaultTexture(expression.ClassName) is { } byDefault)
+                {
+                    var texture = resolveDefaultObject?.Invoke(byDefault.Path, byDefault.ClassName) ?? material.FileRef.FindEntry(byDefault.Path, byDefault.ClassName);
+                    if (texture == null || !ReferenceEquals(texture.FileRef, material.FileRef))
+                    {
+                        errors.Add($"{ExpressionLabel(expression)} doesn't set its Texture, and its class defaults it to {byDefault.Path}, which the material's package has no entry for.");
+                        return null;
+                    }
+                    properties.Add(new ObjectProperty(texture.UIndex, "Texture"));
+                }
                 CodeValue value;
 
                 switch (expression.ClassName)
@@ -2961,7 +3110,7 @@ namespace LegendaryExplorerCore.Shaders
                             errors.Add("Missing Transform input vector");
                             return null;
                         }
-                        var vector = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var vector = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         if (vector == null) return null;
                         if (compilingVertexProperty)
                         {
@@ -2988,7 +3137,7 @@ namespace LegendaryExplorerCore.Shaders
                         };
                         if (sourceName == null || targetName == null)
                         {
-                            errors.Add($"{expression.InstancedFullPath}: invalid Transform coordinate space {sourceSpace} -> {targetSpace}.");
+                            errors.Add($"{ExpressionLabel(expression)}: invalid Transform coordinate space {sourceSpace} -> {targetSpace}.");
                             return null;
                         }
                         if (sourceName == targetName)
@@ -3018,7 +3167,7 @@ namespace LegendaryExplorerCore.Shaders
                             errors.Add("Missing Transform Position input vector");
                             return null;
                         }
-                        var vector = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var vector = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         if (vector == null) return null;
                         if (compilingVertexProperty)
                         {
@@ -3036,7 +3185,7 @@ namespace LegendaryExplorerCore.Shaders
                         if (space == null) return null;
                         if (space != "TRANSFORMPOS_World")
                         {
-                            errors.Add($"{expression.InstancedFullPath}: invalid TransformPosition coordinate space {space}.");
+                            errors.Add($"{ExpressionLabel(expression)}: invalid TransformPosition coordinate space {space}.");
                             return null;
                         }
                         // Native ab58100 uses CoerceParameter(Float4,false), not an implicit append.
@@ -3146,7 +3295,7 @@ namespace LegendaryExplorerCore.Shaders
                         CodeValue coordinates = null;
                         if (input?.GetProp<ObjectProperty>("Expression")?.Value is not (null or 0))
                         {
-                            coordinates = CompileInput(input, expression.InstancedFullPath + ".Coordinates", statements, cache);
+                            coordinates = CompileInput(input, ExpressionLabel(expression) + ".Coordinates", statements, cache);
                             if (coordinates == null) return null;
                         }
                         if (compilingVertexProperty)
@@ -3175,7 +3324,7 @@ namespace LegendaryExplorerCore.Shaders
                         CodeValue coordinates = null;
                         if (input?.GetProp<ObjectProperty>("Expression")?.Value is not (null or 0))
                         {
-                            coordinates = CompileInput(input, expression.InstancedFullPath + ".Coordinates", statements, cache);
+                            coordinates = CompileInput(input, ExpressionLabel(expression) + ".Coordinates", statements, cache);
                             if (coordinates == null) return null;
                         }
                         if (compilingVertexProperty)
@@ -3224,7 +3373,7 @@ namespace LegendaryExplorerCore.Shaders
                         {
                             var input = properties.GetProp<StructProperty>(name);
                             return input?.GetProp<ObjectProperty>("Expression")?.Value is not (null or 0)
-                                ? CompileInput(input, expression.InstancedFullPath + "." + name, statements, cache)
+                                ? CompileInput(input, ExpressionLabel(expression) + "." + name, statements, cache)
                                 : fallback();
                         }
 
@@ -3240,9 +3389,9 @@ namespace LegendaryExplorerCore.Shaders
                             return null;
                         }
                         if (!blend && alpha != null && (alpha.NativeNumericType & 1) == 0)
-                            alpha = ComponentMask(alpha, true, false, false, false, expression.InstancedFullPath + ".Alpha");
+                            alpha = ComponentMask(alpha, true, false, false, false, ExpressionLabel(expression) + ".Alpha");
                         if (blend && rgb?.NativeNumericType == 8)
-                            rgb = ComponentMask(rgb, true, true, true, false, expression.InstancedFullPath + ".RGB");
+                            rgb = ComponentMask(rgb, true, true, true, false, ExpressionLabel(expression) + ".RGB");
                         if (compilingVertexProperty)
                         {
                             errors.Add("Invalid node used in vertex shader input!");
@@ -3251,7 +3400,10 @@ namespace LegendaryExplorerCore.Shaders
                         // Unlike Alpha, Blend's missing Bias passes INDEX_NONE, not 0.5.
                         // Surface that withheld native result as an actionable managed error.
                         if (blend && bias == null && properties.GetProp<StructProperty>("Bias")?.GetProp<ObjectProperty>("Expression")?.Value is null or 0)
-                            errors.Add(expression.InstancedFullPath + ".Bias is not connected.");
+                        {
+                            if (material.Game == MEGame.LE1) return IndexNoneValue;
+                            errors.Add(ExpressionLabel(expression) + ".Bias is not connected.");
+                        }
                         if (alpha == null || bias == null || blend && rgb == null) return null;
 
                         if (!blend) usesSceneDepth = true;
@@ -3267,7 +3419,7 @@ namespace LegendaryExplorerCore.Shaders
                         string local = $"Local{localIndex++}";
                         statements.Add($"\t{DescribeType(type)} {local} = DepthBiased{(blend ? "Blend" : "Alpha")}(Parameters,{sourceCode},{biasCode},{scaleCode});\r\n");
                         value = new CodeValue(type, local, true, ExplicitNativeNumericType: blend ? 4 : 1);
-                        if (blend) value = CompileAppend(value, alpha, expression.InstancedFullPath);
+                        if (blend) value = CompileAppend(value, alpha, ExpressionLabel(expression));
                         break;
                     }
                     case "MaterialExpressionTime":
@@ -3328,10 +3480,10 @@ namespace LegendaryExplorerCore.Shaders
                             _ => -1
                         };
                         if (propertyId < 0)
-                        { errors.Add($"{expression.InstancedFullPath}.BaseProperty is not a supported property identifier."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)}.BaseProperty is not a supported property identifier."); return null; }
                         var authoredInput = properties.GetProp<Property>("Input");
                         if (authoredInput != null && authoredInput is not ObjectProperty)
-                        { errors.Add($"{expression.InstancedFullPath}.Input requires a direct expression object reference."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)}.Input requires a direct expression object reference."); return null; }
                         var input = BioBasePropertyInput(properties);
                         if (input.GetProp<ObjectProperty>("Expression").Value == 0)
                         {
@@ -3345,7 +3497,7 @@ namespace LegendaryExplorerCore.Shaders
                             };
                             break;
                         }
-                        var compiled = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var compiled = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         if (compiled == null) return null;
                         MaterialValueType? target = propertyId switch
                         {
@@ -3357,7 +3509,7 @@ namespace LegendaryExplorerCore.Shaders
                         {
                             // ForceCast accesses the original chunk before rejecting Unknown (0x40).
                             _ = compiled.Code;
-                            errors.Add($"{expression.InstancedFullPath}.BaseProperty {propertyId} has an unsupported connected cast type.");
+                            errors.Add($"{ExpressionLabel(expression)}.BaseProperty {propertyId} has an unsupported connected cast type.");
                             return null;
                         }
                         value = ForceCastAccessed(compiled, target.Value);
@@ -3384,14 +3536,14 @@ namespace LegendaryExplorerCore.Shaders
                         int textureUIndex = properties.GetProp<ObjectProperty>("GrimeTex")?.Value ?? 0;
                         if (textureUIndex == 0) { errors.Add("Missing default textures"); return null; }
                         if (!material.FileRef.TryGetEntry(textureUIndex, out var texture) || texture == null || !texture.IsA("Texture2D"))
-                        { errors.Add($"{expression.InstancedFullPath}.GrimeTex requires a Texture2D reference."); return null; }
-                        if (ReadCompilationMetadata(texture, expression.InstancedFullPath) == null) return null;
+                        { errors.Add($"{ExpressionLabel(expression)}.GrimeTex requires a Texture2D reference."); return null; }
+                        if (ReadCompilationMetadata(texture, ExpressionLabel(expression)) == null) return null;
                         NameReference textureName = properties.GetProp<NameProperty>("GrimeTexParamName")?.Value ?? "Tex__Grime";
                         // Registration precedes the input visit; sampler packing remains lazy.
                         MaterialUniformExpressionTexture uniform = null;
                         if (compilingVertexProperty) errors.Add("Invalid node used in vertex shader input!");
                         else uniform = CompileTextureUniform(textureUIndex, true, textureName);
-                        var compiled = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var compiled = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         NameReference scaleName = properties.GetProp<NameProperty>("GrimeScaleParamName")?.Value ?? "Scalar__Grime";
                         var scale = ScalarParameter(scaleName, 0f);
                         var coordinates = CompileDefaultTextureCoordinate(statements);
@@ -3400,10 +3552,10 @@ namespace LegendaryExplorerCore.Shaders
                         // This composition calls the raw sampler, without texture unpacking.
                         sample = ForceCastAccessed(sample, compiled.Type, compiled.NativeNumericType);
                         if (sample == null) return null;
-                        var grime = CompileArithmetic(compiled, sample, "Multiply", expression.InstancedFullPath, statements);
-                        var rgb = ComponentMask(compiled, true, true, true, false, expression.InstancedFullPath);
+                        var grime = CompileArithmetic(compiled, sample, "Multiply", ExpressionLabel(expression), statements);
+                        var rgb = ComponentMask(compiled, true, true, true, false, ExpressionLabel(expression));
                         if (grime == null || rgb == null) return null;
-                        value = CompileLerp(rgb, grime, scale, expression.InstancedFullPath, statements);
+                        value = CompileLerp(rgb, grime, scale, ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -3415,37 +3567,37 @@ namespace LegendaryExplorerCore.Shaders
                         int textureUIndex = properties.GetProp<ObjectProperty>("FlipTex")?.Value ?? 0;
                         if (textureUIndex == 0) { errors.Add("Missing KeyedFlipbook Texture"); return null; }
                         if (!material.FileRef.TryGetEntry(textureUIndex, out var texture) || texture == null || !texture.IsA("Texture2D"))
-                        { errors.Add($"{expression.InstancedFullPath}.FlipTex requires a Texture2D reference."); return null; }
-                        if (ReadCompilationMetadata(texture, expression.InstancedFullPath) == null) return null;
+                        { errors.Add($"{ExpressionLabel(expression)}.FlipTex requires a Texture2D reference."); return null; }
+                        if (ReadCompilationMetadata(texture, ExpressionLabel(expression)) == null) return null;
                         var uniform = CompileTextureUniform(textureUIndex, false, NameReference.None);
                         int rows = properties.GetProp<IntProperty>("FlipTexRows")?.Value ?? 1;
                         int columns = properties.GetProp<IntProperty>("FlipTexCols")?.Value ?? 1;
                         var columnCount = Constant(columns);
                         var coordInput = properties.GetProp<StructProperty>("Coord");
                         var coord = coordInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0
-                            ? CompileInput(coordInput, expression.InstancedFullPath + ".Coord", statements, cache)
+                            ? CompileInput(coordInput, ExpressionLabel(expression) + ".Coord", statements, cache)
                             : CompileDefaultTextureCoordinate(statements);
                         if (coordInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0 && coord != null)
                             coord = ForceCastAccessed(coord, MaterialValueType.Vector2);
-                        var time = CompileInput(timeInput, expression.InstancedFullPath + ".Time", statements, cache);
+                        var time = CompileInput(timeInput, ExpressionLabel(expression) + ".Time", statements, cache);
                         if (time != null) time = ForceCastAccessed(time, MaterialValueType.Scalar);
                         if (coord == null || time == null) return null;
                         var reciprocal = Vector(MaterialValueType.Vector2, [1f / columns, 1f / rows]);
-                        var indexProduct = CompileArithmetic(Constant(unchecked(rows * columns)), time, "Multiply", expression.InstancedFullPath, statements);
+                        var indexProduct = CompileArithmetic(Constant(unchecked(rows * columns)), time, "Multiply", ExpressionLabel(expression), statements);
                         if (indexProduct == null) return null;
                         var index = CompileUnary(indexProduct, "Floor", statements);
                         // Native argument evaluation computes the Y quotient before BIOMod/X.
-                        var quotient = CompileArithmetic(index, columnCount, "Divide", expression.InstancedFullPath, statements);
+                        var quotient = CompileArithmetic(index, columnCount, "Divide", ExpressionLabel(expression), statements);
                         if (quotient == null) return null;
                         var y = CompileUnary(quotient, "Floor", statements);
                         var x = CompileBioMod(index, columnCount, statements);
                         if (x == null) return null;
-                        var tile = CompileAppend(x, y, expression.InstancedFullPath);
+                        var tile = CompileAppend(x, y, ExpressionLabel(expression));
                         if (tile == null) return null;
-                        var offset = CompileArithmetic(reciprocal, tile, "Multiply", expression.InstancedFullPath, statements);
-                        var scaledCoord = CompileArithmetic(coord, reciprocal, "Multiply", expression.InstancedFullPath, statements);
+                        var offset = CompileArithmetic(reciprocal, tile, "Multiply", ExpressionLabel(expression), statements);
+                        var scaledCoord = CompileArithmetic(coord, reciprocal, "Multiply", ExpressionLabel(expression), statements);
                         if (offset == null || scaledCoord == null) return null;
-                        var uv = CompileArithmetic(scaledCoord, offset, "Add", expression.InstancedFullPath, statements);
+                        var uv = CompileArithmetic(scaledCoord, offset, "Add", ExpressionLabel(expression), statements);
                         if (uv == null) return null;
                         value = CompileRawTextureSample(uniform, false, uv, statements);
                         if (value == null) return null;
@@ -3462,7 +3614,7 @@ namespace LegendaryExplorerCore.Shaders
                         {
                             var input = properties.GetProp<StructProperty>(name);
                             return input?.GetProp<ObjectProperty>("Expression")?.Value is > 0
-                                ? CompileInput(input, expression.InstancedFullPath + "." + name, statements, cache)
+                                ? CompileInput(input, ExpressionLabel(expression) + "." + name, statements, cache)
                                 : fallback();
                         }
                         // All three input expressions are visited before the native error checks.
@@ -3494,7 +3646,7 @@ namespace LegendaryExplorerCore.Shaders
                     {
                         var normalInput = properties.GetProp<StructProperty>("Normal");
                         var normal = normalInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0
-                            ? CompileInput(normalInput, expression.InstancedFullPath + ".Normal", statements, cache)
+                            ? CompileInput(normalInput, ExpressionLabel(expression) + ".Normal", statements, cache)
                             : Vector(MaterialValueType.Vector3, [0f, 0f, 1f]);
                         if (normal == null) { errors.Add("Missing input Normal"); return null; }
                         string normalCode = CoerceNumericOperand(normal, MaterialValueType.Vector3);
@@ -3524,9 +3676,9 @@ namespace LegendaryExplorerCore.Shaders
                         var input = properties.GetProp<StructProperty>("Input");
                         if (input?.GetProp<ObjectProperty>("Expression")?.Value is not > 0)
                         { errors.Add("Missing SpecPower Input"); return null; }
-                        var compiled = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var compiled = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         if (compiled == null) return null;
-                        value = CompileArithmetic(compiled, Constant(100), "Multiply", expression.InstancedFullPath, statements);
+                        value = CompileArithmetic(compiled, Constant(100), "Multiply", ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -3539,8 +3691,8 @@ namespace LegendaryExplorerCore.Shaders
                             if (input?.GetProp<ObjectProperty>("Expression")?.Value is not > 0)
                             { errors.Add($"Missing SineSubtend input {name}"); return null; }
                         }
-                        var a = CompileInput(aInput, expression.InstancedFullPath + ".A", statements, cache);
-                        var b = CompileInput(bInput, expression.InstancedFullPath + ".B", statements, cache);
+                        var a = CompileInput(aInput, ExpressionLabel(expression) + ".A", statements, cache);
+                        var b = CompileInput(bInput, ExpressionLabel(expression) + ".B", statements, cache);
                         if (a == null || b == null) return null;
                         // The native callback accesses A before coercing B to A's native type.
                         string left = a.Code;
@@ -3584,7 +3736,7 @@ namespace LegendaryExplorerCore.Shaders
                         float a = meshEmitter || defaultValue == null ? 1f : defaultValue.GetProp<FloatProperty>("A")?.Value ?? 0f;
                         var uniform = uniformExpressionPool.OfType<MaterialUniformExpressionVectorParameter>()
                             .FirstOrDefault(candidate => candidate.ParameterName == parameterName &&
-                                                         LE3UniformExpressionComparer.ColorIdentical(candidate.DefaultValue, new(r, g, b, a)));
+                                                         UniformExpressionComparer.ColorIdentical(candidate.DefaultValue, new(r, g, b, a)));
                         if (uniform == null)
                         {
                             uniform = new MaterialUniformExpressionVectorParameter
@@ -3610,7 +3762,7 @@ namespace LegendaryExplorerCore.Shaders
                         // Native ab150f0 visits UV BEFORE validating/registering the texture.
                         var coordinatesInput = properties.GetProp<StructProperty>("Coordinates");
                         var coordinates = coordinatesInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0
-                            ? CompileInput(coordinatesInput, expression.InstancedFullPath + ".Coordinates", statements, cache)
+                            ? CompileInput(coordinatesInput, ExpressionLabel(expression) + ".Coordinates", statements, cache)
                             : CompileDefaultTextureCoordinate(statements);
                         if (coordinates == null) return null;
                         NameReference parameterName = properties.GetProp<NameProperty>("ParameterName")?.Value ?? "None";
@@ -3621,7 +3773,7 @@ namespace LegendaryExplorerCore.Shaders
                             errors.Add($"AAMasked Param2D '{parameterName.Instanced}'> Requires Texture2D");
                             return null;
                         }
-                        if (ReadCompilationMetadata(texture, expression.InstancedFullPath) == null) return null;
+                        if (ReadCompilationMetadata(texture, ExpressionLabel(expression)) == null) return null;
                         var channelProperty = properties.GetProp<Property>("Channel");
                         int channel = channelProperty switch
                         {
@@ -3633,7 +3785,7 @@ namespace LegendaryExplorerCore.Shaders
                         };
                         if (channel < 0)
                         {
-                            errors.Add($"{expression.InstancedFullPath}.Channel must be a texture color-channel enum or byte.");
+                            errors.Add($"{ExpressionLabel(expression)}.Channel must be a texture color-channel enum or byte.");
                             return null;
                         }
                         bool isParameter = !string.Equals(parameterName.Name, "None", StringComparison.OrdinalIgnoreCase);
@@ -3647,14 +3799,16 @@ namespace LegendaryExplorerCore.Shaders
                         string textureName = $"Texture2D_{textureIndex}";
                         string channelCode = channelConstant.Code, thresholdCode = threshold.Code, coordinateCode = coordinates.Code;
                         string local = $"Local{localIndex++}";
-                        statements.Add($"\t{numericType} {local} = AntialiasedTextureMask({textureName},{textureName}Sampler,{coordinateCode},{thresholdCode},{channelCode});\r\n");
+                        statements.Add(material.Game is MEGame.LE1 or MEGame.LE2
+                            ? $"\t{numericType} {local} = AntialiasedTextureMask({textureName},{coordinateCode},{thresholdCode},{channelCode});\r\n"
+                            : $"\t{numericType} {local} = AntialiasedTextureMask({textureName},{textureName}Sampler,{coordinateCode},{thresholdCode},{channelCode});\r\n");
                         value = new CodeValue(MaterialValueType.Scalar, local, true);
                         break;
                     }
                     case "MaterialExpressionComment":
                     case "MaterialExpressionCompound":
                     case "MaterialExpressionParameter":
-                        errors.Add($"{expression.InstancedFullPath}: {expression.ClassName} has no runtime compile implementation (native INDEX_NONE).");
+                        errors.Add($"{ExpressionLabel(expression)}: {expression.ClassName} has no runtime compile implementation (native INDEX_NONE).");
                         return null;
                     case "MaterialExpressionFlipBookSample":
                     {
@@ -3664,15 +3818,15 @@ namespace LegendaryExplorerCore.Shaders
                         { errors.Add("FlipBookSample> Missing input texture"); return null; }
                         if (!texture.IsA("TextureFlipBook"))
                         { errors.Add("FlipBookSample> Texture is not a FlipBook"); return null; }
-                        var metadata = ReadCompilationMetadata(texture, expression.InstancedFullPath);
+                        var metadata = ReadCompilationMetadata(texture, ExpressionLabel(expression));
                         if (metadata == null) return null;
                         if (metadata.FlipBookScale is not Vector2 flipBookScale)
-                        { errors.Add($"{expression.InstancedFullPath} requires effective FlipBookScale in texture compilation metadata."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)} requires effective FlipBookScale in texture compilation metadata."); return null; }
                         if (!float.IsFinite(flipBookScale.X) || !float.IsFinite(flipBookScale.Y))
-                        { errors.Add($"{expression.InstancedFullPath} has nonfinite FlipBookScale, which is not supported."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)} has nonfinite FlipBookScale, which is not supported."); return null; }
                         string normalHelper = TextureNormalHelper(metadata.CompressionSettings);
                         if (!IsSupportedUnpackCompression(metadata.CompressionSettings, normalHelper))
-                        { errors.Add($"{expression.InstancedFullPath} uses unsupported CompressionSettings={metadata.CompressionSettings}."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)} uses unsupported CompressionSettings={metadata.CompressionSettings}."); return null; }
                         MaterialUniformExpressionTexture uniform = null;
                         if (compilingVertexProperty) errors.Add("Invalid node used in vertex shader input!");
                         else uniform = CompileTextureUniform(textureUIndex, false, NameReference.None);
@@ -3681,19 +3835,19 @@ namespace LegendaryExplorerCore.Shaders
                         var input = authoredCoordinates as StructProperty;
                         CodeValue coordinates;
                         if (authoredCoordinates != null && input == null)
-                        { errors.Add($"{expression.InstancedFullPath}.Coordinates requires an expression input."); coordinates = null; }
+                        { errors.Add($"{ExpressionLabel(expression)}.Coordinates requires an expression input."); coordinates = null; }
                         else coordinates = input?.GetProp<ObjectProperty>("Expression")?.Value is not (null or 0)
-                            ? CompileInput(input, expression.InstancedFullPath + ".Coordinates", statements, cache)
+                            ? CompileInput(input, ExpressionLabel(expression) + ".Coordinates", statements, cache)
                             : CompileDefaultTextureCoordinate(statements);
-                        var scaled = coordinates == null ? null : CompileArithmetic(scale, coordinates, "Multiply", expression.InstancedFullPath, statements);
+                        var scaled = coordinates == null ? null : CompileArithmetic(scale, coordinates, "Multiply", ExpressionLabel(expression), statements);
                         var offset = CompileFlipBookOffset(textureUIndex);
-                        var masked = offset == null ? null : ComponentMask(offset, true, true, false, false, expression.InstancedFullPath);
-                        var uv = scaled == null || masked == null ? null : CompileArithmetic(scaled, masked, "Add", expression.InstancedFullPath, statements);
+                        var masked = offset == null ? null : ComponentMask(offset, true, true, false, false, ExpressionLabel(expression));
+                        var uv = scaled == null || masked == null ? null : CompileArithmetic(scaled, masked, "Add", ExpressionLabel(expression), statements);
                         var sample = CompileRawTextureSample(uniform, false, uv, statements);
                         if (sample == null) return null;
                         value = CompileTextureUnpack(sample, normalHelper,
                             [metadata.UnpackMin.X, metadata.UnpackMin.Y, metadata.UnpackMin.Z, metadata.UnpackMin.W],
-                            [metadata.UnpackMax.X, metadata.UnpackMax.Y, metadata.UnpackMax.Z, metadata.UnpackMax.W], statements);
+                            [metadata.UnpackMax.X, metadata.UnpackMax.Y, metadata.UnpackMax.Z, metadata.UnpackMax.W], statements, metadata.Format);
                         break;
                     }
                     case "MaterialExpressionFontSample":
@@ -3702,30 +3856,30 @@ namespace LegendaryExplorerCore.Shaders
                         int fontUIndex = (properties.GetProp<Property>("Font") as ObjectProperty)?.Value ?? 0;
                         material.FileRef.TryGetEntry(fontUIndex, out var font);
                         if (font == null)
-                        { errors.Add($"{expression.InstancedFullPath}: Missing input Font"); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)}: Missing input Font"); return null; }
                         if (!font.IsA("Font"))
-                        { errors.Add($"{expression.InstancedFullPath}.Font requires a Font reference."); return null; }
-                        var pages = ReadFontTexturePages(font, expression.InstancedFullPath);
+                        { errors.Add($"{ExpressionLabel(expression)}.Font requires a Font reference."); return null; }
+                        var pages = ReadFontTexturePages(font, ExpressionLabel(expression));
                         if (pages == null) return null;
                         var pageProperty = properties.GetProp<Property>("FontTexturePage");
                         if (pageProperty != null && pageProperty is not IntProperty)
-                        { errors.Add($"{expression.InstancedFullPath}.FontTexturePage must be an integer."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)}.FontTexturePage must be an integer."); return null; }
                         int page = (pageProperty as IntProperty)?.Value ?? 0;
                         if (page < 0 || page >= pages.Length)
-                        { errors.Add($"{expression.InstancedFullPath}: Invalid font page {page}. Max allowed is {pages.Length}"); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)}: Invalid font page {page}. Max allowed is {pages.Length}"); return null; }
                         if (invalidFontPageReferences.TryGetValue(fontUIndex, out var invalidPages) && invalidPages.Contains(page))
-                        { errors.Add($"{expression.InstancedFullPath} font {font.InstancedFullPath}.Textures[{page}] has an invalid reference."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)} font {font.InstancedFullPath}.Textures[{page}] has an invalid reference."); return null; }
                         var texture = pages[page] ?? CompilationInput.WorldDefaultTexture;
                         if (texture == null)
-                        { errors.Add($"{expression.InstancedFullPath} requires a caller-resolved WorldDefaultTexture for its null font page."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)} requires a caller-resolved WorldDefaultTexture for its null font page."); return null; }
                         if (!ReferenceEquals(texture.FileRef, material.FileRef) ||
                             !material.FileRef.TryGetEntry(texture.UIndex, out var registeredPage) || !ReferenceEquals(texture, registeredPage) ||
                             (!texture.IsA("Texture2D") && !texture.IsA("TextureRenderTarget2D")))
-                        { errors.Add($"{expression.InstancedFullPath} requires a registered 2D font-page texture in the base material package."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)} requires a registered 2D font-page texture in the base material package."); return null; }
                         TextureCompilationMetadata metadata = null;
                         if (!compilingVertexProperty)
                         {
-                            metadata = ReadCompilationMetadata(texture, expression.InstancedFullPath);
+                            metadata = ReadCompilationMetadata(texture, ExpressionLabel(expression));
                             if (metadata == null) return null;
                         }
                         NameReference parameterName = properties.GetProp<NameProperty>("ParameterName")?.Value ?? NameReference.None;
@@ -3742,9 +3896,9 @@ namespace LegendaryExplorerCore.Shaders
                         float[] max = [metadata.UnpackMax.X, metadata.UnpackMax.Y, metadata.UnpackMax.Z, metadata.UnpackMax.W];
                         var scale = Vector(MaterialValueType.Vector4, max.Zip(min, (upper, lower) => upper - lower).ToArray());
                         var offset = Vector(MaterialValueType.Vector4, min);
-                        var scaled = CompileArithmetic(sample, scale, "Multiply", expression.InstancedFullPath, statements);
+                        var scaled = CompileArithmetic(sample, scale, "Multiply", ExpressionLabel(expression), statements);
                         if (scaled == null) return null;
-                        value = CompileArithmetic(scaled, offset, "Add", expression.InstancedFullPath, statements);
+                        value = CompileArithmetic(scaled, offset, "Add", ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -3753,12 +3907,12 @@ namespace LegendaryExplorerCore.Shaders
                         var coordinates = CompileDefaultTextureCoordinate(statements);
                         var offset = ForceCastAccessed(VectorParameter("DetailCoordOffset", LinearColor.Black), MaterialValueType.Vector2);
                         var scale = ForceCastAccessed(VectorParameter("DetailCoordScale", LinearColor.Black), MaterialValueType.Vector2);
-                        var shifted = coordinates == null ? null : CompileArithmetic(coordinates, offset, "Subtract", expression.InstancedFullPath, statements);
-                        var uv = shifted == null ? null : CompileArithmetic(shifted, scale, "Multiply", expression.InstancedFullPath, statements);
+                        var shifted = coordinates == null ? null : CompileArithmetic(coordinates, offset, "Subtract", ExpressionLabel(expression), statements);
+                        var uv = shifted == null ? null : CompileArithmetic(shifted, scale, "Multiply", ExpressionLabel(expression), statements);
                         var texture = CompilationInput.EngineDefaultTexture;
                         if (texture == null)
-                        { errors.Add($"{expression.InstancedFullPath} requires a caller-resolved EngineDefaultTexture reference."); return null; }
-                        if (!compilingVertexProperty && ReadCompilationMetadata(texture, expression.InstancedFullPath) == null) return null;
+                        { errors.Add($"{ExpressionLabel(expression)} requires a caller-resolved EngineDefaultTexture reference."); return null; }
+                        if (!compilingVertexProperty && ReadCompilationMetadata(texture, ExpressionLabel(expression)) == null) return null;
                         MaterialUniformExpressionTexture uniform = null;
                         if (compilingVertexProperty) errors.Add("Invalid node used in vertex shader input!");
                         else uniform = CompileTextureUniform(texture.UIndex, true, "FluidDetailNormal");
@@ -3766,12 +3920,12 @@ namespace LegendaryExplorerCore.Shaders
                         var sample = CompileRawTextureSample(uniform, false, uv, statements);
                         if (sample == null) return null;
                         var xy = ForceCastAccessed(sample, MaterialValueType.Vector2);
-                        var squared = CompileDot(xy, xy, expression.InstancedFullPath, statements);
+                        var squared = CompileDot(xy, xy, ExpressionLabel(expression), statements);
                         if (squared == null) return null;
-                        var remainder = CompileArithmetic(Constant(1f), squared, "Subtract", expression.InstancedFullPath, statements);
+                        var remainder = CompileArithmetic(Constant(1f), squared, "Subtract", ExpressionLabel(expression), statements);
                         if (remainder == null) return null;
                         var z = CompileUnary(remainder, "SquareRoot", statements);
-                        var appended = CompileAppend(xy, z, expression.InstancedFullPath);
+                        var appended = CompileAppend(xy, z, ExpressionLabel(expression));
                         if (appended == null) return null;
                         value = ForceCastAccessed(appended, MaterialValueType.Vector3);
                         break;
@@ -3793,11 +3947,11 @@ namespace LegendaryExplorerCore.Shaders
                                 : $"Mesh SubUV{(blend ? " Blend" : "")} missing texture");
                             return null;
                         }
-                        var metadata = ReadCompilationMetadata(texture, expression.InstancedFullPath);
+                        var metadata = ReadCompilationMetadata(texture, ExpressionLabel(expression));
                         if (metadata == null) return null;
                         string normalHelper = TextureNormalHelper(metadata.CompressionSettings);
                         if (!IsSupportedUnpackCompression(metadata.CompressionSettings, normalHelper))
-                        { errors.Add($"{expression.InstancedFullPath} uses unsupported CompressionSettings={metadata.CompressionSettings}."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)} uses unsupported CompressionSettings={metadata.CompressionSettings}."); return null; }
                         NameReference parameterName = properties.GetProp<NameProperty>("ParameterName")?.Value ?? NameReference.None;
                         MaterialUniformExpressionTexture uniform = null;
                         if (compilingVertexProperty) errors.Add("Invalid node used in vertex shader input!");
@@ -3812,7 +3966,7 @@ namespace LegendaryExplorerCore.Shaders
                         }
                         CodeValue MaskedParameter(string name, bool blue = false) => ComponentMask(
                             VectorParameter(name, name == "TextureScaleParameter" ? LinearColor.White : LinearColor.Black),
-                            !blue, !blue, blue, false, expression.InstancedFullPath);
+                            !blue, !blue, blue, false, ExpressionLabel(expression));
                         CodeValue offset, scale;
                         // Single-frame packs offset first; blended compiles scale first.
                         if (blend) { scale = MaskedParameter("TextureScaleParameter"); offset = MaskedParameter("TextureOffsetParameter"); }
@@ -3823,20 +3977,20 @@ namespace LegendaryExplorerCore.Shaders
                             var input = authoredCoordinates as StructProperty;
                             CodeValue coordinates;
                             if (authoredCoordinates != null && input == null)
-                            { errors.Add($"{expression.InstancedFullPath}.Coordinates requires an expression input."); coordinates = null; }
+                            { errors.Add($"{ExpressionLabel(expression)}.Coordinates requires an expression input."); coordinates = null; }
                             else coordinates = input?.GetProp<ObjectProperty>("Expression")?.Value is not (null or 0)
-                                ? CompileInput(input, expression.InstancedFullPath + ".Coordinates", statements, cache)
+                                ? CompileInput(input, ExpressionLabel(expression) + ".Coordinates", statements, cache)
                                 : CompileDefaultTextureCoordinate(statements);
                             var scaled = coordinates == null || scale == null ? null
-                                : CompileArithmetic(coordinates, scale, "Multiply", expression.InstancedFullPath, statements);
+                                : CompileArithmetic(coordinates, scale, "Multiply", ExpressionLabel(expression), statements);
                             var uv = scaled == null || frameOffset == null ? null
-                                : CompileArithmetic(scaled, frameOffset, "Add", expression.InstancedFullPath, statements);
+                                : CompileArithmetic(scaled, frameOffset, "Add", ExpressionLabel(expression), statements);
                             return CompileRawTextureSample(uniform, false, uv, statements);
                         }
                         var a = Frame(offset);
                         if (!blend)
                         {
-                            value = CompileTextureUnpack(a, normalHelper, unpackMin, unpackMax, statements);
+                            value = CompileTextureUnpack(a, normalHelper, unpackMin, unpackMax, statements, metadata.Format);
                             if (value == null) return null;
                             break;
                         }
@@ -3847,14 +4001,14 @@ namespace LegendaryExplorerCore.Shaders
                             // Mesh blending calls the normal helper directly: no affine recovery.
                             if (normalHelper != null)
                                 return CompileTextureUnpack(sample, normalHelper, [-1f, -1f, -1f, 0f], [1f, 1f, 1f, 1f], statements);
-                            var product = CompileArithmetic(sample, unpackScale, "Multiply", expression.InstancedFullPath, statements);
-                            return product == null ? null : CompileArithmetic(product, unpackOffset, "Add", expression.InstancedFullPath, statements);
+                            var product = CompileArithmetic(sample, unpackScale, "Multiply", ExpressionLabel(expression), statements);
+                            return product == null ? null : CompileArithmetic(product, unpackOffset, "Add", ExpressionLabel(expression), statements);
                         }
                         a = UnpackFrame(a);
                         b = UnpackFrame(b);
                         var alpha = MaskedParameter("TextureOffsetParameter", true);
                         if (a == null || b == null || alpha == null) return null;
-                        value = CompileLerp(a, b, alpha, expression.InstancedFullPath, statements);
+                        value = CompileLerp(a, b, alpha, ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -3871,11 +4025,11 @@ namespace LegendaryExplorerCore.Shaders
                             errors.Add(parameterized ? "ParameterSubUV> Requires a valid Texture2D" : "Missing ParticleSubUV input texture");
                             return null;
                         }
-                        var metadata = ReadCompilationMetadata(texture, expression.InstancedFullPath);
+                        var metadata = ReadCompilationMetadata(texture, ExpressionLabel(expression));
                         if (metadata == null) return null;
                         string normalHelper = TextureNormalHelper(metadata.CompressionSettings);
                         if (!IsSupportedUnpackCompression(metadata.CompressionSettings, normalHelper))
-                        { errors.Add($"{expression.InstancedFullPath} uses unsupported CompressionSettings={metadata.CompressionSettings}."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)} uses unsupported CompressionSettings={metadata.CompressionSettings}."); return null; }
                         NameReference parameterName = properties.GetProp<NameProperty>("ParameterName")?.Value ?? NameReference.None;
                         MaterialUniformExpressionTexture uniform = null;
                         if (compilingVertexProperty)
@@ -3895,12 +4049,12 @@ namespace LegendaryExplorerCore.Shaders
                             CompileDefaultTextureCoordinate(statements, parameterized ? 0u : 1u), statements);
                         float[] unpackMin = [metadata.UnpackMin.X, metadata.UnpackMin.Y, metadata.UnpackMin.Z, metadata.UnpackMin.W];
                         float[] unpackMax = [metadata.UnpackMax.X, metadata.UnpackMax.Y, metadata.UnpackMax.Z, metadata.UnpackMax.W];
-                        var a = CompileTextureUnpack(sampleA, normalHelper, unpackMin, unpackMax, statements);
-                        var b = CompileTextureUnpack(sampleB, normalHelper, unpackMin, unpackMax, statements);
+                        var a = CompileTextureUnpack(sampleA, normalHelper, unpackMin, unpackMax, statements, metadata.Format);
+                        var b = CompileTextureUnpack(sampleB, normalHelper, unpackMin, unpackMax, statements, metadata.Format);
                         var coordinates = CompileDefaultTextureCoordinate(statements, 2u);
-                        var alpha = coordinates == null ? null : ComponentMask(coordinates, true, false, false, false, expression.InstancedFullPath);
+                        var alpha = coordinates == null ? null : ComponentMask(coordinates, true, false, false, false, ExpressionLabel(expression));
                         if (a == null || b == null || alpha == null) return null;
-                        value = CompileLerp(a, b, alpha, expression.InstancedFullPath, statements);
+                        value = CompileLerp(a, b, alpha, ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -3909,16 +4063,16 @@ namespace LegendaryExplorerCore.Shaders
                         int textureUIndex = properties.GetProp<ObjectProperty>("Texture")?.Value ?? 0;
                         material.FileRef.TryGetEntry(textureUIndex, out var texture);
                         if (texture?.ClassName != "TextureMovie")
-                        { errors.Add($"{expression.InstancedFullPath}> Requires TextureMovie"); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)}> Requires TextureMovie"); return null; }
                         TextureCompilationMetadata metadata = null;
                         if (!compilingVertexProperty)
                         {
-                            metadata = ReadCompilationMetadata(texture, expression.InstancedFullPath);
+                            metadata = ReadCompilationMetadata(texture, ExpressionLabel(expression));
                             if (metadata == null) return null;
                         }
                         string normalHelper = metadata == null ? null : TextureNormalHelper(metadata.CompressionSettings);
                         if (metadata != null && !IsSupportedUnpackCompression(metadata.CompressionSettings, normalHelper))
-                        { errors.Add($"{expression.InstancedFullPath} uses unsupported CompressionSettings={metadata.CompressionSettings}."); return null; }
+                        { errors.Add($"{ExpressionLabel(expression)} uses unsupported CompressionSettings={metadata.CompressionSettings}."); return null; }
                         NameReference parameterName = properties.GetProp<NameProperty>("ParameterName")?.Value ?? NameReference.None;
                         MaterialUniformExpressionTexture uniform = null;
                         if (compilingVertexProperty) errors.Add("Invalid node used in vertex shader input!");
@@ -3926,13 +4080,13 @@ namespace LegendaryExplorerCore.Shaders
                             !string.Equals(parameterName.Name, "None", StringComparison.OrdinalIgnoreCase), parameterName);
                         var input = properties.GetProp<StructProperty>("Coordinates");
                         var coordinates = input?.GetProp<ObjectProperty>("Expression")?.Value is not (null or 0)
-                            ? CompileInput(input, expression.InstancedFullPath + ".Coordinates", statements, cache)
+                            ? CompileInput(input, ExpressionLabel(expression) + ".Coordinates", statements, cache)
                             : CompileDefaultTextureCoordinate(statements);
                         var sample = CompileRawTextureSample(uniform, false, coordinates, statements);
                         if (sample == null) return null;
                         value = CompileTextureUnpack(sample, normalHelper,
                             [metadata.UnpackMin.X, metadata.UnpackMin.Y, metadata.UnpackMin.Z, metadata.UnpackMin.W],
-                            [metadata.UnpackMax.X, metadata.UnpackMax.Y, metadata.UnpackMax.Z, metadata.UnpackMax.W], statements);
+                            [metadata.UnpackMax.X, metadata.UnpackMax.Y, metadata.UnpackMax.Z, metadata.UnpackMax.W], statements, metadata.Format);
                         break;
                     }
                     case "MaterialExpressionTextureSample":
@@ -3950,19 +4104,20 @@ namespace LegendaryExplorerCore.Shaders
                         }
 
                         int textureUIndex = properties.GetProp<ObjectProperty>("Texture")?.Value ?? 0;
+                        // (any texture: render targets and movies sample as 2D textures)
                         if (textureUIndex == 0 || !material.FileRef.TryGetEntry(textureUIndex, out var texture) ||
-                            texture == null || (!texture.IsA("Texture2D") && !texture.IsA("TextureCube")))
+                            texture == null || GetMaterialTextureDimension(texture) is not { } dimension)
                         {
                             errors.Add("TextureSample> Missing input texture");
                             return null;
                         }
 
-                        var metadata = ReadCompilationMetadata(texture, expression.InstancedFullPath);
+                        var metadata = ReadCompilationMetadata(texture, ExpressionLabel(expression));
                         if (metadata == null) return null;
                         float[] unpackMin = [metadata.UnpackMin.X, metadata.UnpackMin.Y, metadata.UnpackMin.Z, metadata.UnpackMin.W];
                         float[] unpackMax = [metadata.UnpackMax.X, metadata.UnpackMax.Y, metadata.UnpackMax.Z, metadata.UnpackMax.W];
 
-                        bool isCube = texture.IsA("TextureCube");
+                        bool isCube = dimension == TextureDimension.TextureCube;
                         bool isParameter = expression.ClassName != "MaterialExpressionTextureSample" && !depthBiasBlend;
                         NameReference parameterName = properties.GetProp<NameProperty>("ParameterName")?.Value ?? "None";
                         // Generic parameter Compile checks the NAME_None index, not its number.
@@ -3991,7 +4146,7 @@ namespace LegendaryExplorerCore.Shaders
                         // it samples normally and always applies the affine tail, even for [-1,1].
                         if (!IsSupportedUnpackCompression(compression, normalHelper))
                         {
-                            errors.Add($"{expression.InstancedFullPath} uses CompressionSettings={compression}, which is not supported by the current texture path.");
+                            errors.Add($"{ExpressionLabel(expression)} uses CompressionSettings={compression}, which is not supported by the current texture path.");
                             return null;
                         }
 
@@ -4001,7 +4156,7 @@ namespace LegendaryExplorerCore.Shaders
                         CodeValue coordinates;
                         if (coordinatesInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0)
                         {
-                            coordinates = CompileInput(coordinatesInput, expression.InstancedFullPath + ".Coordinates",
+                            coordinates = CompileInput(coordinatesInput, ExpressionLabel(expression) + ".Coordinates",
                                 statements, cache);
                             if (coordinates == null) return null;
                         }
@@ -4022,7 +4177,7 @@ namespace LegendaryExplorerCore.Shaders
                         // coordinate samples may acquire both before the outer texture.
                         var sample = CompileRawTextureSample(uniform, isCube, coordinates, statements);
                         if (sample == null) return null;
-                        value = CompileTextureUnpack(sample, normalHelper, unpackMin, unpackMax, statements);
+                        value = CompileTextureUnpack(sample, normalHelper, unpackMin, unpackMax, statements, metadata.Format);
                         if (depthBiasBlend)
                         {
                             value = CompileDepthBiasBlend(expression, properties, value, statements, cache);
@@ -4049,10 +4204,10 @@ namespace LegendaryExplorerCore.Shaders
                             return null;
                         }
 
-                        var a = CompileInput(aInput, expression.InstancedFullPath + ".A", statements, cache);
-                        var b = CompileInput(bInput, expression.InstancedFullPath + ".B", statements, cache);
+                        var a = CompileInput(aInput, ExpressionLabel(expression) + ".A", statements, cache);
+                        var b = CompileInput(bInput, ExpressionLabel(expression) + ".B", statements, cache);
                         if (a == null || b == null) return null;
-                        value = CompileArithmetic(a, b, operation, expression.InstancedFullPath, statements);
+                        value = CompileArithmetic(a, b, operation, ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -4079,9 +4234,9 @@ namespace LegendaryExplorerCore.Shaders
                         // LE3 creates the scale before visiting Input; 0x40c90fdb is the
                         // shipping binary's float32 2*pi. Reuse the actual Mul callback path.
                         var scale = period > 0f ? Constant(6.2831855f / period) : null;
-                        var x = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var x = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         if (x == null) return null;
-                        if (scale != null) x = CompileArithmetic(x, scale, "Multiply", expression.InstancedFullPath, statements);
+                        if (scale != null) x = CompileArithmetic(x, scale, "Multiply", ExpressionLabel(expression), statements);
                         if (x == null) return null;
                         value = CompileTrig(x, cosine, statements);
                         break;
@@ -4097,9 +4252,9 @@ namespace LegendaryExplorerCore.Shaders
                         // LE3 0x7ff74ab17920 visits Input before Constant(1), then Sub(1,X).
                         // Do not replace the scalar constant with a replicated vector on the
                         // uniform CPU path: shipping scalar constants retain only R.
-                        var x = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var x = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         if (x == null) return null;
-                        value = CompileArithmetic(Constant(1f), x, "Subtract", expression.InstancedFullPath, statements);
+                        value = CompileArithmetic(Constant(1f), x, "Subtract", ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -4111,10 +4266,10 @@ namespace LegendaryExplorerCore.Shaders
                             // Native ab179a0 creates each speed before visiting Time, including zero.
                             var speed = Constant(properties.GetProp<FloatProperty>(speedName)?.Value ?? 0f);
                             var time = timeInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0
-                                ? CompileInput(timeInput, expression.InstancedFullPath + ".Time", statements, cache)
+                                ? CompileInput(timeInput, ExpressionLabel(expression) + ".Time", statements, cache)
                                 : CompileTime(false);
                             if (time == null) return null;
-                            var product = CompileArithmetic(time, speed, "Multiply", expression.InstancedFullPath, statements);
+                            var product = CompileArithmetic(time, speed, "Multiply", ExpressionLabel(expression), statements);
                             return product == null ? null : CompilePeriodicHint(product);
                         }
                         var x = CompileOffset("SpeedX");
@@ -4123,12 +4278,12 @@ namespace LegendaryExplorerCore.Shaders
                         if (y == null) return null;
                         var coordinateInput = properties.GetProp<StructProperty>("Coordinate");
                         var coordinate = coordinateInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0
-                            ? CompileInput(coordinateInput, expression.InstancedFullPath + ".Coordinate", statements, cache)
+                            ? CompileInput(coordinateInput, ExpressionLabel(expression) + ".Coordinate", statements, cache)
                             : CompileDefaultTextureCoordinate(statements);
                         if (coordinate == null) return null;
-                        var offset = CompileAppend(x, y, expression.InstancedFullPath);
+                        var offset = CompileAppend(x, y, ExpressionLabel(expression));
                         if (offset == null) return null;
-                        value = CompileArithmetic(offset, coordinate, "Add", expression.InstancedFullPath, statements);
+                        value = CompileArithmetic(offset, coordinate, "Add", ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -4140,29 +4295,29 @@ namespace LegendaryExplorerCore.Shaders
                             // Native ab17e40 creates Speed BEFORE visiting Time on both paths.
                             var speed = Constant(properties.GetProp<FloatProperty>("Speed")?.Value ?? .25f);
                             var time = timeInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0
-                                ? CompileInput(timeInput, expression.InstancedFullPath + ".Time", statements, cache) : CompileTime(false);
+                                ? CompileInput(timeInput, ExpressionLabel(expression) + ".Time", statements, cache) : CompileTime(false);
                             if (time == null) return null;
-                            var angle = CompileArithmetic(time, speed, "Multiply", expression.InstancedFullPath, statements);
+                            var angle = CompileArithmetic(time, speed, "Multiply", ExpressionLabel(expression), statements);
                             return angle == null ? null : CompileTrig(angle, cosine, statements);
                         }
                         var cos = Angle(true); if (cos == null) return null;
                         var sin = Angle(false); if (sin == null) return null;
-                        var negativeSin = CompileArithmetic(Constant(-1f), sin, "Multiply", expression.InstancedFullPath, statements);
+                        var negativeSin = CompileArithmetic(Constant(-1f), sin, "Multiply", ExpressionLabel(expression), statements);
                         if (negativeSin == null) return null;
-                        var row0 = CompileAppend(cos, negativeSin, expression.InstancedFullPath); if (row0 == null) return null;
-                        var row1 = CompileAppend(sin, cos, expression.InstancedFullPath); if (row1 == null) return null;
+                        var row0 = CompileAppend(cos, negativeSin, ExpressionLabel(expression)); if (row0 == null) return null;
+                        var row1 = CompileAppend(sin, cos, ExpressionLabel(expression)); if (row1 == null) return null;
                         var center = Vector(MaterialValueType.Vector2, [properties.GetProp<FloatProperty>("CenterX")?.Value ?? .5f,
                             properties.GetProp<FloatProperty>("CenterY")?.Value ?? .5f]);
                         var coordinateInput = properties.GetProp<StructProperty>("Coordinate");
                         var coordinate = coordinateInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0
-                            ? CompileInput(coordinateInput, expression.InstancedFullPath + ".Coordinate", statements, cache) : CompileDefaultTextureCoordinate(statements);
+                            ? CompileInput(coordinateInput, ExpressionLabel(expression) + ".Coordinate", statements, cache) : CompileDefaultTextureCoordinate(statements);
                         if (coordinate == null) return null;
                         CodeValue Project(CodeValue row, bool mask)
                         {
-                            var xy = mask ? ComponentMask(coordinate, true, true, false, false, expression.InstancedFullPath) : coordinate;
+                            var xy = mask ? ComponentMask(coordinate, true, true, false, false, ExpressionLabel(expression)) : coordinate;
                             if (xy == null) return null;
-                            var offset = CompileArithmetic(xy, center, "Subtract", expression.InstancedFullPath, statements);
-                            return offset == null ? null : CompileDot(row, offset, expression.InstancedFullPath, statements);
+                            var offset = CompileArithmetic(xy, center, "Subtract", ExpressionLabel(expression), statements);
+                            return offset == null ? null : CompileDot(row, offset, ExpressionLabel(expression), statements);
                         }
                         // Both masked projections are emitted before checking the coordinate
                         // width, even when the non-float3 path later discards their results.
@@ -4170,15 +4325,15 @@ namespace LegendaryExplorerCore.Shaders
                         var y = Project(row1, true); if (y == null) return null;
                         CodeValue blue = null;
                         if (coordinate.Type == MaterialValueType.Vector3)
-                            blue = ComponentMask(coordinate, false, false, true, false, expression.InstancedFullPath);
+                            blue = ComponentMask(coordinate, false, false, true, false, ExpressionLabel(expression));
                         else
                         {
                             x = Project(row0, false); if (x == null) return null;
                             y = Project(row1, false); if (y == null) return null;
                         }
-                        var rotated = CompileAppend(x, y, expression.InstancedFullPath); if (rotated == null) return null;
-                        var shifted = CompileArithmetic(rotated, center, "Add", expression.InstancedFullPath, statements); if (shifted == null) return null;
-                        value = coordinate.Type == MaterialValueType.Vector3 ? blue == null ? null : CompileAppend(shifted, blue, expression.InstancedFullPath) : shifted;
+                        var rotated = CompileAppend(x, y, ExpressionLabel(expression)); if (rotated == null) return null;
+                        var shifted = CompileArithmetic(rotated, center, "Add", ExpressionLabel(expression), statements); if (shifted == null) return null;
+                        value = coordinate.Type == MaterialValueType.Vector3 ? blue == null ? null : CompileAppend(shifted, blue, ExpressionLabel(expression)) : shifted;
                         if (value == null) return null;
                         break;
                     }
@@ -4193,19 +4348,19 @@ namespace LegendaryExplorerCore.Shaders
                         // Native ab152d0 visits coordinates first and has no HeightRatioInput.
                         var coordinateInput = properties.GetProp<StructProperty>("Coordinate");
                         var coordinate = coordinateInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0
-                            ? CompileInput(coordinateInput, expression.InstancedFullPath + ".Coordinate", statements, cache)
+                            ? CompileInput(coordinateInput, ExpressionLabel(expression) + ".Coordinate", statements, cache)
                             : CompileDefaultTextureCoordinate(statements);
                         if (coordinate == null) return null;
                         // Shipping Engine.pcc CDO stores HeightRatio=.05 and ReferencePlane=.5.
                         float ratio = properties.GetProp<FloatProperty>("HeightRatio")?.Value ?? 0.05f;
                         float plane = properties.GetProp<FloatProperty>("ReferencePlane")?.Value ?? 0.5f;
                         var reference = Constant(-(plane * ratio));
-                        var height = CompileInput(heightInput, expression.InstancedFullPath + ".Height", statements, cache);
+                        var height = CompileInput(heightInput, ExpressionLabel(expression) + ".Height", statements, cache);
                         if (height == null) return null;
                         height = ForceCastAccessed(height, MaterialValueType.Scalar);
-                        var scaledHeight = CompileArithmetic(Constant(ratio), height, "Multiply", expression.InstancedFullPath, statements);
+                        var scaledHeight = CompileArithmetic(Constant(ratio), height, "Multiply", ExpressionLabel(expression), statements);
                         if (scaledHeight == null) return null;
-                        var offset = CompileArithmetic(scaledHeight, reference, "Add", expression.InstancedFullPath, statements);
+                        var offset = CompileArithmetic(scaledHeight, reference, "Add", ExpressionLabel(expression), statements);
                         if (offset == null) return null;
                         if (compilingVertexProperty)
                         {
@@ -4213,9 +4368,9 @@ namespace LegendaryExplorerCore.Shaders
                             return null;
                         }
                         var camera = new CodeValue(MaterialValueType.Vector2, "Parameters.TangentCameraVector.rg", true);
-                        var displaced = CompileArithmetic(camera, offset, "Multiply", expression.InstancedFullPath, statements);
+                        var displaced = CompileArithmetic(camera, offset, "Multiply", ExpressionLabel(expression), statements);
                         if (displaced == null) return null;
-                        value = CompileArithmetic(displaced, coordinate, "Add", expression.InstancedFullPath, statements);
+                        value = CompileArithmetic(displaced, coordinate, "Add", ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -4228,19 +4383,19 @@ namespace LegendaryExplorerCore.Shaders
                             return null;
                         }
                         // Native ab16100: Color, Constant3(weights), Dot, optional Percent, Lerp.
-                        var color = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var color = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         if (color == null) return null;
                         var factors = properties.GetProp<StructProperty>("LuminanceFactors")?.Properties;
                         var weights = Vector(MaterialValueType.Vector3, [factors?.GetProp<FloatProperty>("R")?.Value ?? 0.3f,
                             factors?.GetProp<FloatProperty>("G")?.Value ?? 0.59f, factors?.GetProp<FloatProperty>("B")?.Value ?? 0.11f]);
-                        var grey = CompileDot(color, weights, expression.InstancedFullPath, statements);
+                        var grey = CompileDot(color, weights, ExpressionLabel(expression), statements);
                         if (grey == null) return null;
                         var percentInput = properties.GetProp<StructProperty>("Percent");
                         if (percentInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0)
                         {
-                            var percent = CompileInput(percentInput, expression.InstancedFullPath + ".Percent", statements, cache);
+                            var percent = CompileInput(percentInput, ExpressionLabel(expression) + ".Percent", statements, cache);
                             if (percent == null) return null;
-                            value = CompileLerp(color, grey, percent, expression.InstancedFullPath, statements);
+                            value = CompileLerp(color, grey, percent, ExpressionLabel(expression), statements);
                             if (value == null) return null;
                         }
                         else value = grey;
@@ -4251,7 +4406,7 @@ namespace LegendaryExplorerCore.Shaders
                         // Native ab16cc0: Normal + scalar Exponent only; no ExponentIn.
                         var normalInput = properties.GetProp<StructProperty>("Normal");
                         var normal = normalInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0
-                            ? CompileInput(normalInput, expression.InstancedFullPath + ".Normal", statements, cache)
+                            ? CompileInput(normalInput, ExpressionLabel(expression) + ".Normal", statements, cache)
                             : Vector(MaterialValueType.Vector3, [0f, 0f, 1f]);
                         if (normal == null) return null;
                         if (compilingVertexProperty)
@@ -4260,12 +4415,12 @@ namespace LegendaryExplorerCore.Shaders
                             return null;
                         }
                         var camera = new CodeValue(MaterialValueType.Vector3, "Parameters.TangentCameraVector", true);
-                        var dot = CompileDot(normal, camera, expression.InstancedFullPath, statements);
+                        var dot = CompileDot(normal, camera, ExpressionLabel(expression), statements);
                         if (dot == null) return null;
                         string maxLocal = $"Local{localIndex++}";
                         statements.Add($"\t{numericType} {maxLocal} = max({Constant(0f).Code},{dot.Code});\r\n");
                         var difference = CompileArithmetic(Constant(1f), new CodeValue(MaterialValueType.Scalar, maxLocal, true),
-                            "Subtract", expression.InstancedFullPath, statements);
+                            "Subtract", ExpressionLabel(expression), statements);
                         // Shipping Engine.pcc CDO stores Exponent=3.
                         var exponent = Constant(properties.GetProp<FloatProperty>("Exponent")?.Value ?? 3f);
                         string exponentCode = exponent.Code, baseCode = difference.Code;
@@ -4287,7 +4442,7 @@ namespace LegendaryExplorerCore.Shaders
                             errors.Add(operation == "SquareRoot" ? "Missing square root input" : $"Missing {operation} input");
                             return null;
                         }
-                        var x = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var x = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         if (x == null) return null;
                         value = CompileUnary(x, operation, statements);
                         break;
@@ -4302,9 +4457,9 @@ namespace LegendaryExplorerCore.Shaders
                             { errors.Add("Missing RotateAboutAxis input " + names[i]); return null; }
                         }
                         // Native ab17d50 validates axis/pivot/position, then visits in reverse.
-                        var position = CompileInput(inputs[2], expression.InstancedFullPath + ".Position", statements, cache);
-                        var pivot = CompileInput(inputs[1], expression.InstancedFullPath + ".PositionOnAxis", statements, cache);
-                        var axis = CompileInput(inputs[0], expression.InstancedFullPath + ".NormalizedRotationAxisAndAngle", statements, cache);
+                        var position = CompileInput(inputs[2], ExpressionLabel(expression) + ".Position", statements, cache);
+                        var pivot = CompileInput(inputs[1], ExpressionLabel(expression) + ".PositionOnAxis", statements, cache);
+                        var axis = CompileInput(inputs[0], ExpressionLabel(expression) + ".NormalizedRotationAxisAndAngle", statements, cache);
                         if (position == null || pivot == null || axis == null) return null;
                         // +250 ab54150 uses CoerceParameter, not truncating ForceCast.
                         string positionCode = CoerceNumericOperand(position, MaterialValueType.Vector3);
@@ -4374,8 +4529,8 @@ namespace LegendaryExplorerCore.Shaders
                         { errors.Add("Missing LightmassReplace input Lightmass"); return null; }
                         // Native ab16fb0 visits BOTH inputs before +228 returns Realtime.
                         // Do not short-circuit the Lightmass branch: its flags/errors count.
-                        var realtime = CompileInput(realtimeInput, expression.InstancedFullPath + ".Realtime", statements, cache);
-                        var lightmass = CompileInput(lightmassInput, expression.InstancedFullPath + ".Lightmass", statements, cache);
+                        var realtime = CompileInput(realtimeInput, ExpressionLabel(expression) + ".Realtime", statements, cache);
+                        var lightmass = CompileInput(lightmassInput, ExpressionLabel(expression) + ".Lightmass", statements, cache);
                         if (realtime == null || lightmass == null) return null;
                         value = realtime;
                         break;
@@ -4390,12 +4545,12 @@ namespace LegendaryExplorerCore.Shaders
                         }
                         // Native ab156e0 creates Scale before visiting Input, then Bias.
                         var scale = Constant(properties.GetProp<FloatProperty>("Scale")?.Value ?? .5f);
-                        var x = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var x = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         if (x == null) return null;
                         var bias = Constant(properties.GetProp<FloatProperty>("Bias")?.Value ?? 1f);
-                        var shifted = CompileArithmetic(bias, x, "Add", expression.InstancedFullPath, statements);
+                        var shifted = CompileArithmetic(bias, x, "Add", ExpressionLabel(expression), statements);
                         if (shifted == null) return null;
-                        value = CompileArithmetic(shifted, scale, "Multiply", expression.InstancedFullPath, statements);
+                        value = CompileArithmetic(shifted, scale, "Multiply", ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -4406,12 +4561,12 @@ namespace LegendaryExplorerCore.Shaders
                         if (aInput?.GetProp<ObjectProperty>("Expression")?.Value is not > 0) { errors.Add("Missing input A"); return null; }
                         if (bInput?.GetProp<ObjectProperty>("Expression")?.Value is not > 0) { errors.Add("Missing input B"); return null; }
                         // Native ab16200 visits A then B and composes Sub, Dot, SquareRoot.
-                        var a = CompileInput(aInput, expression.InstancedFullPath + ".A", statements, cache);
-                        var b = CompileInput(bInput, expression.InstancedFullPath + ".B", statements, cache);
+                        var a = CompileInput(aInput, ExpressionLabel(expression) + ".A", statements, cache);
+                        var b = CompileInput(bInput, ExpressionLabel(expression) + ".B", statements, cache);
                         if (a == null || b == null) return null;
-                        var delta = CompileArithmetic(a, b, "Subtract", expression.InstancedFullPath, statements);
+                        var delta = CompileArithmetic(a, b, "Subtract", ExpressionLabel(expression), statements);
                         if (delta == null) return null;
-                        var squared = CompileDot(delta, delta, expression.InstancedFullPath, statements);
+                        var squared = CompileDot(delta, delta, ExpressionLabel(expression), statements);
                         if (squared == null) return null;
                         value = CompileUnary(squared, "SquareRoot", statements);
                         break;
@@ -4424,17 +4579,17 @@ namespace LegendaryExplorerCore.Shaders
                             errors.Add("Missing input normal xy vector whose z should be derived.");
                             return null;
                         }
-                        var xy = CompileInput(input, expression.InstancedFullPath + ".InXY", statements, cache);
+                        var xy = CompileInput(input, ExpressionLabel(expression) + ".InXY", statements, cache);
                         if (xy == null) return null;
                         // Native ab16010: ForceCast(default flags), Dot, Sub(1,dot), sqrt,
                         // AppendVector, ForceCast(default flags). No saturate/epsilon guard.
                         xy = ForceCastAccessed(xy, MaterialValueType.Vector2);
-                        var squared = CompileDot(xy, xy, expression.InstancedFullPath, statements);
+                        var squared = CompileDot(xy, xy, ExpressionLabel(expression), statements);
                         if (squared == null) return null;
-                        var remainder = CompileArithmetic(Constant(1f), squared, "Subtract", expression.InstancedFullPath, statements);
+                        var remainder = CompileArithmetic(Constant(1f), squared, "Subtract", ExpressionLabel(expression), statements);
                         if (remainder == null) return null;
                         var z = CompileUnary(remainder, "SquareRoot", statements);
-                        var appended = CompileAppend(xy, z, expression.InstancedFullPath);
+                        var appended = CompileAppend(xy, z, ExpressionLabel(expression));
                         if (appended == null) return null;
                         value = ForceCastAccessed(appended, MaterialValueType.Vector3);
                         break;
@@ -4450,12 +4605,12 @@ namespace LegendaryExplorerCore.Shaders
                         // LE3 0x7ff74ab17870: visit V once, then Dot(V,V), SquareRoot,
                         // Div(V,length). This is not the HLSL normalize intrinsic. Preserve
                         // the same callbacks' uniform trees, CPU lanes and lazy access order.
-                        var x = CompileInput(input, expression.InstancedFullPath + ".VectorInput", statements, cache);
+                        var x = CompileInput(input, ExpressionLabel(expression) + ".VectorInput", statements, cache);
                         if (x == null) return null;
-                        var dot = CompileDot(x, x, expression.InstancedFullPath, statements);
+                        var dot = CompileDot(x, x, ExpressionLabel(expression), statements);
                         if (dot == null) return null;
                         var length = CompileUnary(dot, "SquareRoot", statements);
-                        value = CompileArithmetic(x, length, "Divide", expression.InstancedFullPath, statements);
+                        value = CompileArithmetic(x, length, "Divide", ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -4473,12 +4628,12 @@ namespace LegendaryExplorerCore.Shaders
                         }
                         // Native Compile 0x7ff74ab16800 checks A then B, but visits B
                         // before A. Callback +a8 retains A's type and coerces B first.
-                        var b = CompileInput(bInput, expression.InstancedFullPath + ".B", statements, cache);
-                        var a = CompileInput(aInput, expression.InstancedFullPath + ".A", statements, cache);
+                        var b = CompileInput(bInput, ExpressionLabel(expression) + ".B", statements, cache);
+                        var a = CompileInput(aInput, ExpressionLabel(expression) + ".A", statements, cache);
                         if (a == null || b == null) return null;
                         if (a.Type != b.Type && a.Type != MaterialValueType.Scalar && b.Type != MaterialValueType.Scalar)
                         {
-                            errors.Add($"{expression.InstancedFullPath}: Fmod coercion failed: {b.Type} -> {a.Type}.");
+                            errors.Add($"{ExpressionLabel(expression)}: Fmod coercion failed: {b.Type} -> {a.Type}.");
                             return null;
                         }
                         string right = CoerceBound(b, a.Type);
@@ -4514,25 +4669,25 @@ namespace LegendaryExplorerCore.Shaders
                         var maxInput = constantBounds ? null : properties.GetProp<StructProperty>("Max");
                         if (input?.GetProp<ObjectProperty>("Expression")?.Value is not > 0)
                         {
-                            errors.Add(constantBounds ? expression.InstancedFullPath + ".Input is not connected." : "Missing Clamp input");
+                            errors.Add(constantBounds ? ExpressionLabel(expression) + ".Input is not connected." : "Missing Clamp input");
                             return null;
                         }
                         // Native ConstantClamp ab157a0 creates Max, Min, then compiles Input.
                         // Shipping Engine.pcc CDO stores Max=1; Min retains the zero default.
                         var constantMax = constantBounds ? Constant(properties.GetProp<FloatProperty>("Max")?.Value ?? 1f) : null;
                         var constantMin = constantBounds ? Constant(properties.GetProp<FloatProperty>("Min")?.Value ?? 0f) : null;
-                        var x = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var x = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         bool hasMin = constantBounds || minInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0;
                         bool hasMax = constantBounds || maxInput?.GetProp<ObjectProperty>("Expression")?.Value is > 0;
-                        var min = constantBounds ? constantMin : hasMin ? CompileInput(minInput, expression.InstancedFullPath + ".Min", statements, cache) : null;
-                        var max = constantBounds ? constantMax : hasMax ? CompileInput(maxInput, expression.InstancedFullPath + ".Max", statements, cache) : null;
+                        var min = constantBounds ? constantMin : hasMin ? CompileInput(minInput, ExpressionLabel(expression) + ".Min", statements, cache) : null;
+                        var max = constantBounds ? constantMax : hasMax ? CompileInput(maxInput, ExpressionLabel(expression) + ".Max", statements, cache) : null;
                         if (x == null || hasMin && min == null || hasMax && max == null) return null;
                         if (!hasMin && !hasMax)
                         {
                             value = x;
                             break;
                         }
-                        value = CompileClamp(x, min, max, expression.InstancedFullPath, statements);
+                        value = CompileClamp(x, min, max, ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -4542,29 +4697,29 @@ namespace LegendaryExplorerCore.Shaders
                         var bInput = properties.GetProp<StructProperty>("B");
                         if (aInput?.GetProp<ObjectProperty>("Expression")?.Value is not > 0) { errors.Add("Missing input A"); return null; }
                         if (bInput?.GetProp<ObjectProperty>("Expression")?.Value is not > 0) { errors.Add("Missing input B"); return null; }
-                        var a = CompileInput(aInput, expression.InstancedFullPath + ".A", statements, cache);
-                        var b = CompileInput(bInput, expression.InstancedFullPath + ".B", statements, cache);
+                        var a = CompileInput(aInput, ExpressionLabel(expression) + ".A", statements, cache);
+                        var b = CompileInput(bInput, ExpressionLabel(expression) + ".B", statements, cache);
                         if (a == null || b == null) return null;
                         // Native ab182b0 uses the existing callbacks in this order. The stored
                         // hardness is scaled directly, with no (1-hardness) transformation.
-                        var delta = CompileArithmetic(a, b, "Subtract", expression.InstancedFullPath, statements);
+                        var delta = CompileArithmetic(a, b, "Subtract", ExpressionLabel(expression), statements);
                         if (delta == null) return null;
-                        var squared = CompileDot(delta, delta, expression.InstancedFullPath, statements);
+                        var squared = CompileDot(delta, delta, ExpressionLabel(expression), statements);
                         if (squared == null) return null;
                         var distance = CompileUnary(squared, "SquareRoot", statements);
                         float radius = properties.GetProp<FloatProperty>("AttenuationRadius")?.Value ?? 256f;
                         float hardness = (properties.GetProp<FloatProperty>("HardnessPercent")?.Value ?? 100f) * .01f;
                         // MAXSS chooses its second operand (epsilon) on equality/unordered.
                         var inverseRadius = Constant(1f / (radius > .00001f ? radius : .00001f));
-                        var normalized = CompileArithmetic(distance, inverseRadius, "Multiply", expression.InstancedFullPath, statements);
+                        var normalized = CompileArithmetic(distance, inverseRadius, "Multiply", ExpressionLabel(expression), statements);
                         if (normalized == null) return null;
-                        var inverted = CompileArithmetic(Constant(1f), normalized, "Subtract", expression.InstancedFullPath, statements);
+                        var inverted = CompileArithmetic(Constant(1f), normalized, "Subtract", ExpressionLabel(expression), statements);
                         if (inverted == null) return null;
                         var inverseHardness = Constant(1f / (hardness > .00001f ? hardness : .00001f));
-                        var shape = CompileArithmetic(inverted, inverseHardness, "Multiply", expression.InstancedFullPath, statements);
+                        var shape = CompileArithmetic(inverted, inverseHardness, "Multiply", ExpressionLabel(expression), statements);
                         if (shape == null) return null;
                         var max = Constant(1f); var min = Constant(0f);
-                        value = CompileClamp(shape, min, max, expression.InstancedFullPath, statements);
+                        value = CompileClamp(shape, min, max, ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -4580,8 +4735,8 @@ namespace LegendaryExplorerCore.Shaders
                                 return null;
                             }
                         }
-                        var @base = CompileInput(baseInput, expression.InstancedFullPath + ".Base", statements, cache);
-                        var exponent = CompileInput(exponentInput, expression.InstancedFullPath + ".Exponent", statements, cache);
+                        var @base = CompileInput(baseInput, ExpressionLabel(expression) + ".Base", statements, cache);
+                        var exponent = CompileInput(exponentInput, ExpressionLabel(expression) + ".Exponent", statements, cache);
                         if (@base == null || exponent == null) return null;
                         // Coercing to MCT_Float=0xf keeps any numeric vector code unchanged.
                         string right = exponent.Code;
@@ -4607,13 +4762,13 @@ namespace LegendaryExplorerCore.Shaders
                                 return null;
                             }
                         }
-                        var a = CompileInput(aInput, expression.InstancedFullPath + ".A", statements, cache);
-                        var b = CompileInput(bInput, expression.InstancedFullPath + ".B", statements, cache);
+                        var a = CompileInput(aInput, ExpressionLabel(expression) + ".A", statements, cache);
+                        var b = CompileInput(bInput, ExpressionLabel(expression) + ".B", statements, cache);
                         if (a == null || b == null) return null;
                         if (a.Type is not (MaterialValueType.Scalar or MaterialValueType.Vector3) ||
                             b.Type is not (MaterialValueType.Scalar or MaterialValueType.Vector3))
                         {
-                            errors.Add($"{expression.InstancedFullPath}: CrossProduct coercion to Vector3 failed for {a.Type}, {b.Type}.");
+                            errors.Add($"{ExpressionLabel(expression)}: CrossProduct coercion to Vector3 failed for {a.Type}, {b.Type}.");
                             return null;
                         }
                         string right = CoerceScalarOperand(b, MaterialValueType.Vector3);
@@ -4636,10 +4791,10 @@ namespace LegendaryExplorerCore.Shaders
                                 return null;
                             }
                         }
-                        var a = CompileInput(aInput, expression.InstancedFullPath + ".A", statements, cache);
-                        var b = CompileInput(bInput, expression.InstancedFullPath + ".B", statements, cache);
+                        var a = CompileInput(aInput, ExpressionLabel(expression) + ".A", statements, cache);
+                        var b = CompileInput(bInput, ExpressionLabel(expression) + ".B", statements, cache);
                         if (a == null || b == null) return null;
-                        value = CompileDot(a, b, expression.InstancedFullPath, statements);
+                        value = CompileDot(a, b, ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -4655,10 +4810,10 @@ namespace LegendaryExplorerCore.Shaders
                                 return null;
                             }
                         }
-                        var a = CompileInput(aInput, expression.InstancedFullPath + ".A", statements, cache);
-                        var b = CompileInput(bInput, expression.InstancedFullPath + ".B", statements, cache);
+                        var a = CompileInput(aInput, ExpressionLabel(expression) + ".A", statements, cache);
+                        var b = CompileInput(bInput, ExpressionLabel(expression) + ".B", statements, cache);
                         if (a == null || b == null) return null;
-                        value = CompileAppend(a, b, expression.InstancedFullPath);
+                        value = CompileAppend(a, b, ExpressionLabel(expression));
                         if (value == null) return null;
                         break;
                     }
@@ -4676,8 +4831,8 @@ namespace LegendaryExplorerCore.Shaders
                                 return null;
                             }
                         }
-                        var a = CompileInput(inputs[0], expression.InstancedFullPath + ".A", statements, cache);
-                        var b = CompileInput(inputs[1], expression.InstancedFullPath + ".B", statements, cache);
+                        var a = CompileInput(inputs[0], ExpressionLabel(expression) + ".A", statements, cache);
+                        var b = CompileInput(inputs[1], ExpressionLabel(expression) + ".B", statements, cache);
                         if (a == null || b == null) return null;
                         // Exact MCT_Float=0xf check. LE3's one-channel ComponentMask also returns
                         // 0xf (not MCT_Float1=1), so those masked comparisons remain valid.
@@ -4686,11 +4841,11 @@ namespace LegendaryExplorerCore.Shaders
                             errors.Add($"If input {(a.NativeNumericType != 0xf ? "A" : "B")} must be of type float.");
                             return null;
                         }
-                        var greater = CompileInput(inputs[2], expression.InstancedFullPath + ".AGreaterThanB", statements, cache);
-                        var equal = CompileInput(inputs[3], expression.InstancedFullPath + ".AEqualsB", statements, cache);
-                        var less = CompileInput(inputs[4], expression.InstancedFullPath + ".ALessThanB", statements, cache);
+                        var greater = CompileInput(inputs[2], ExpressionLabel(expression) + ".AGreaterThanB", statements, cache);
+                        var equal = CompileInput(inputs[3], ExpressionLabel(expression) + ".AEqualsB", statements, cache);
+                        var less = CompileInput(inputs[4], ExpressionLabel(expression) + ".ALessThanB", statements, cache);
                         if (greater == null || equal == null || less == null) return null;
-                        value = CompileIf(a, b, greater, equal, less, expression.InstancedFullPath, statements);
+                        value = CompileIf(a, b, greater, equal, less, ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -4707,11 +4862,11 @@ namespace LegendaryExplorerCore.Shaders
                                 return null;
                             }
                         }
-                        var a = CompileInput(aInput, expression.InstancedFullPath + ".A", statements, cache);
-                        var b = CompileInput(bInput, expression.InstancedFullPath + ".B", statements, cache);
-                        var alpha = CompileInput(alphaInput, expression.InstancedFullPath + ".Alpha", statements, cache);
+                        var a = CompileInput(aInput, ExpressionLabel(expression) + ".A", statements, cache);
+                        var b = CompileInput(bInput, ExpressionLabel(expression) + ".B", statements, cache);
+                        var alpha = CompileInput(alphaInput, ExpressionLabel(expression) + ".Alpha", statements, cache);
                         if (a == null || b == null || alpha == null) return null;
-                        value = CompileLerp(a, b, alpha, expression.InstancedFullPath, statements);
+                        value = CompileLerp(a, b, alpha, ExpressionLabel(expression), statements);
                         if (value == null) return null;
                         break;
                     }
@@ -4779,14 +4934,14 @@ namespace LegendaryExplorerCore.Shaders
                         var parameter = isStaticMask
                             ? staticParameters?.StaticComponentMaskParameters?.FirstOrDefault(p => p.ParameterName == parameterName)
                             : null;
-                        var inputValue = CompileInput(input, expression.InstancedFullPath + ".Input", statements, cache);
+                        var inputValue = CompileInput(input, ExpressionLabel(expression) + ".Input", statements, cache);
                         if (inputValue == null) return null;
                         string prefix = isStaticMask ? "Default" : "";
                         value = ComponentMask(inputValue,
                             parameter?.R ?? properties.GetProp<BoolProperty>(prefix + "R")?.Value == true,
                             parameter?.G ?? properties.GetProp<BoolProperty>(prefix + "G")?.Value == true,
                             parameter?.B ?? properties.GetProp<BoolProperty>(prefix + "B")?.Value == true,
-                            parameter?.A ?? properties.GetProp<BoolProperty>(prefix + "A")?.Value == true, expression.InstancedFullPath);
+                            parameter?.A ?? properties.GetProp<BoolProperty>(prefix + "A")?.Value == true, ExpressionLabel(expression));
                         if (value == null) return null;
                         break;
                     }
@@ -4802,7 +4957,7 @@ namespace LegendaryExplorerCore.Shaders
                             break;
                         }
                         // Selected static inputs pass chunks through unchanged, including textures.
-                        value = CompileInput(selectedInput, expression.InstancedFullPath, statements, cache, allowTexture: true);
+                        value = CompileInput(selectedInput, ExpressionLabel(expression), statements, cache, allowTexture: true);
                         if (value == null) return null;
                         break;
                     }
@@ -4825,7 +4980,7 @@ namespace LegendaryExplorerCore.Shaders
                         else if (texture.IsA("Texture2D") || texture.IsA("TextureRenderTarget2D") || texture.IsA("TextureMovie")) isCube = false;
                         else
                         {
-                            errors.Add($"{expression.InstancedFullPath} references {texture.ClassName}, which is not a supported CustomTexture class.");
+                            errors.Add($"{ExpressionLabel(expression)} references {texture.ClassName}, which is not a supported CustomTexture class.");
                             return null;
                         }
                         value = CompileTextureObject(textureUIndex, isCube);
@@ -4836,7 +4991,7 @@ namespace LegendaryExplorerCore.Shaders
                         if (value == null) return null;
                         break;
                     default:
-                        errors.Add($"{expression.InstancedFullPath} uses unsupported {expression.ClassName}.");
+                        errors.Add($"{ExpressionLabel(expression)} uses unsupported {expression.ClassName}.");
                         return null;
                 }
 
@@ -5047,7 +5202,7 @@ namespace LegendaryExplorerCore.Shaders
                 byte valueType = type switch { MaterialValueType.Scalar => 0xf, MaterialValueType.Vector2 => 2,
                     MaterialValueType.Vector3 => 4, _ => 8 };
                 var uniform = uniformExpressionPool.OfType<MaterialUniformExpressionConstant>()
-                    .FirstOrDefault(p => p.ValueType == valueType && LE3UniformExpressionComparer.ColorIdentical(p.Value, color));
+                    .FirstOrDefault(p => p.ValueType == valueType && UniformExpressionComparer.ColorIdentical(p.Value, color));
                 if (uniform == null)
                 {
                     uniform = new MaterialUniformExpressionConstant
@@ -5071,7 +5226,9 @@ namespace LegendaryExplorerCore.Shaders
                 {
                     int index = FindOrAddReference(stageExpressions, uniform);
                     return type == MaterialValueType.Scalar
-                        ? $"Uniform{stage}Scalars_{index / 4}.{"xyzw"[index % 4]}"
+                        ? material.Game is MEGame.LE1 or MEGame.LE2
+                            ? $"Uniform{stage}Scalar_{index}"
+                            : $"Uniform{stage}Scalars_{index / 4}.{"xyzw"[index % 4]}"
                         : $"Uniform{stage}Vector_{index}" + (type == MaterialValueType.Vector4 ? "" : type == MaterialValueType.Vector3 ? ".rgb" : ".rg");
                 }, uniform);
                 propertyUniformCodeValues.Add(uniform, value);
@@ -5182,7 +5339,7 @@ namespace LegendaryExplorerCore.Shaders
                         };
                         break;
                     default:
-                        errors.Add($"{expression.InstancedFullPath} has an unrecognized OutputType.");
+                        errors.Add($"{ExpressionLabel(expression)} has an unrecognized OutputType.");
                         return null;
                 }
 
@@ -5190,7 +5347,7 @@ namespace LegendaryExplorerCore.Shaders
                 var inputsProperty = properties.GetProp<Property>("Inputs");
                 if (inputsProperty != null && inputsProperty is not ArrayProperty<StructProperty>)
                 {
-                    errors.Add($"{expression.InstancedFullPath}.Inputs is not a CustomInput array.");
+                    errors.Add($"{ExpressionLabel(expression)}.Inputs is not a CustomInput array.");
                     return null;
                 }
                 if (inputsProperty is ArrayProperty<StructProperty> inputs)
@@ -5205,7 +5362,7 @@ namespace LegendaryExplorerCore.Shaders
                             errors.Add($"Custom material {description} missing input {slot + 1} ({inputName})");
                             return null;
                         }
-                        var argument = CompileInput(input, $"{expression.InstancedFullPath}.Inputs[{slot}]", statements, cache, allowTexture: true);
+                        var argument = CompileInput(input, $"{ExpressionLabel(expression)}.Inputs[{slot}]", statements, cache, allowTexture: true);
                         if (argument == null) return null;
                         arguments.Add((inputName, argument));
                     }
@@ -5306,7 +5463,7 @@ namespace LegendaryExplorerCore.Shaders
                 if (textureMetadata.TryGetValue(texture.UIndex, out var cached)) return cached;
                 // Cache failures as well, so repeated nodes do not retry I/O through the provider.
                 textureMetadata.Add(texture.UIndex, null);
-                TextureDimension expected = texture.IsA("TextureCube") ? TextureDimension.TextureCube : TextureDimension.Texture2D;
+                TextureDimension expected = GetMaterialTextureDimension(texture) ?? TextureDimension.Texture2D;
                 TextureCompilationMetadata metadata;
                 if (getTextureMetadata != null)
                 {
@@ -5328,10 +5485,10 @@ namespace LegendaryExplorerCore.Shaders
                     if (texture is ImportEntry import)
                     {
                         export = resolveTextureImport?.Invoke(import);
-                        if (export == null || !export.Game.IsLEGame3() ||
+                        if (export == null || !IsSupportedGame(export.Game) ||
                             !export.IsA(expected == TextureDimension.TextureCube ? "TextureCube" : "Texture2D"))
                         {
-                            errors.Add($"{source} references imported texture {texture.InstancedFullPath}; supply a resolved LE3 texture export or compilation metadata to read its unpack properties.");
+                            errors.Add($"{source} references imported texture {texture.InstancedFullPath}; supply a resolved {material.Game} texture export or compilation metadata to read its unpack properties.");
                             return null;
                         }
                     }
@@ -5356,7 +5513,7 @@ namespace LegendaryExplorerCore.Shaders
                 var property = properties.FirstOrDefault(p => p.Name == name);
                 if (property == null) return defaultValue;
                 if (property is EnumProperty coordinate) return coordinate.Value.Name;
-                errors.Add($"{expression.InstancedFullPath}.{name} must be an enum coordinate-space property.");
+                errors.Add($"{ExpressionLabel(expression)}.{name} must be an enum coordinate-space property.");
                 return null;
             }
 
@@ -5604,7 +5761,7 @@ namespace LegendaryExplorerCore.Shaders
         public ShaderCompilePlan BuildKnownSubsetCompilePlan(TranslationResult translation, MaterialResource resource,
             ShouldCacheEnvironmentContext environmentContext = null,
             Func<ResolvedMaterialCompilationInput, ShaderCompileTarget, bool?> materialResourceShouldCache = null)
-            => BuildRegisteredSubsetCompilePlan(translation, resource, GetKnownVertexFactoryRegistrations(),
+            => BuildRegisteredSubsetCompilePlan(translation, resource, GetKnownVertexFactoryRegistrations(material.Game),
                 environmentContext, materialResourceShouldCache);
 
         /// <summary>
@@ -5616,8 +5773,30 @@ namespace LegendaryExplorerCore.Shaders
         public ShaderCompilePlan BuildObservedSubsetCompilePlan(TranslationResult translation, MaterialResource resource,
             ShouldCacheEnvironmentContext environmentContext = null,
             Func<ResolvedMaterialCompilationInput, ShaderCompileTarget, bool?> materialResourceShouldCache = null)
-            => BuildRegisteredSubsetCompilePlan(translation, resource, GetObservedVertexFactoryRegistrations(),
+            => BuildRegisteredSubsetCompilePlan(translation, resource,
+                material.Game == MEGame.LE1
+                    ? Array.AsReadOnly(GetObservedVertexFactoryRegistrations().Where(f => f.Name != "FLensFlareVertexFactory").ToArray())
+                    : GetObservedVertexFactoryRegistrations(),
                 environmentContext, materialResourceShouldCache);
+
+        /// <summary>
+        /// The jobs of a successful <paramref name="plan"/> that <paramref name="keep"/> selects, for a caller that needs only some of
+        /// a material's shaders, such as a preview. Every other job is excluded; the plan's ShouldCache decisions are unchanged, so it
+        /// never selects a shader the material doesn't cache. Never a complete shader set
+        /// </summary>
+        public static ShaderCompilePlan SelectJobs(ShaderCompilePlan plan, Func<ShaderCompileTarget, bool> keep)
+        {
+            ArgumentNullException.ThrowIfNull(plan);
+            ArgumentNullException.ThrowIfNull(keep);
+            if (!plan.Success) return plan;
+            var jobs = plan.Jobs.Where(job => keep(job.Target)).ToArray();
+            return new ShaderCompilePlan
+            {
+                Translation = plan.Translation, CompilationInput = plan.CompilationInput, Jobs = Array.AsReadOnly(jobs),
+                ExcludedTargets = Array.AsReadOnly(plan.ExcludedTargets.Concat(plan.Jobs.Except(jobs).Select(job => job.Target)).ToArray()),
+                Errors = plan.Errors, Decisions = plan.Decisions
+            };
+        }
 
         private ShaderCompilePlan BuildRegisteredSubsetCompilePlan(TranslationResult translation, MaterialResource resource,
             IReadOnlyList<VertexFactoryRegistration> factories, ShouldCacheEnvironmentContext environmentContext,
@@ -5634,7 +5813,7 @@ namespace LegendaryExplorerCore.Shaders
                 Errors = Array.AsReadOnly(new[] { "Known LE3 SM5 planning requires float HLSL; half types are the native PS3-only branch." })
             };
             var candidates = new List<ShaderCompileCandidate>();
-            foreach (var shader in GetKnownShaderTypeRegistrations())
+            foreach (var shader in GetKnownShaderTypeRegistrations(material.Game))
             {
                 if (shader.IsMeshMaterial)
                 {
@@ -5820,7 +5999,7 @@ namespace LegendaryExplorerCore.Shaders
         /// </summary>
         public static UniformExpressionComparison CompareUniformExpressionsWithShaderMap(TranslationResult translation,
             MaterialShaderMap expectedMap)
-            => LE3UniformExpressionComparer.Compare(translation, expectedMap);
+            => UniformExpressionComparer.Compare(translation, expectedMap);
 
         /// <summary>
         /// Combines translated material HLSL, provisional material macros, and verified shader-type
@@ -6062,7 +6241,7 @@ namespace LegendaryExplorerCore.Shaders
                 !registration.IsMeshMaterial && target.VertexFactoryShaderFileName != null)
                 return Failure("Shader-object construction requires exact recovered shader and vertex-factory registration metadata.");
 
-            var binder = new LE3ShaderParameterBinder(compiledShader.ParameterBindings);
+            var binder = new ShaderParameterBinder(compiledShader.ParameterBindings);
             Shader shader;
             try
             {
@@ -6575,10 +6754,10 @@ namespace LegendaryExplorerCore.Shaders
             }
             catch (InvalidOperationException exception) { return Failure(exception.Message); }
             var rendererOwned = Array.AsReadOnly(binder.UnboundParameters.Where(p =>
-                LE3ShaderParameterBinder.IsRendererOwnedViewParameter(p, target.Stage)).ToArray());
+                ShaderParameterBinder.IsRendererOwnedViewParameter(p, target.Stage)).ToArray());
             var unbound = Array.AsReadOnly(binder.UnboundParameters.Where(p =>
-                !LE3ShaderParameterBinder.IsRendererOwnedViewParameter(p, target.Stage) &&
-                !LE3ShaderParameterBinder.IsNativelyUnboundDecalPixelParameter(p, target.Stage, factory.Name)).ToArray());
+                !ShaderParameterBinder.IsRendererOwnedViewParameter(p, target.Stage) &&
+                !ShaderParameterBinder.IsNativelyUnboundDecalPixelParameter(p, target.Stage, factory.Name)).ToArray());
             if (unbound.Count != 0) return new ShaderConstructionResult
             {
                 RendererOwnedParameters = rendererOwned,
@@ -7113,21 +7292,37 @@ namespace LegendaryExplorerCore.Shaders
         };
 
         private static string BuildUniformDeclarations(string numericType, int pixelVectorCount, int pixelScalarCount,
-            int texture2DCount, int textureCubeCount, int vertexVectorCount, int vertexScalarCount)
+            int texture2DCount, int textureCubeCount, int vertexVectorCount, int vertexScalarCount, bool packedScalars = true)
         {
             var declarations = new StringBuilder();
             for (int i = 0; i < pixelVectorCount; i++)
                 declarations.Append(numericType).Append("4 UniformPixelVector_").Append(i).Append(";\r\n");
-            for (int i = 0; i < (pixelScalarCount + 3) / 4; i++)
-                declarations.Append(numericType).Append("4 UniformPixelScalars_").Append(i).Append(";\r\n");
+            if (packedScalars)
+            {
+                for (int i = 0; i < (pixelScalarCount + 3) / 4; i++)
+                    declarations.Append(numericType).Append("4 UniformPixelScalars_").Append(i).Append(";\r\n");
+            }
+            else
+            {
+                for (int i = 0; i < pixelScalarCount; i++)
+                    declarations.Append(numericType).Append(" UniformPixelScalar_").Append(i).Append(";\r\n");
+            }
             for (int i = 0; i < texture2DCount; i++)
                 declarations.Append("SAMPLER2D( Texture2D_").Append(i).Append(" );\r\n");
             for (int i = 0; i < textureCubeCount; i++)
                 declarations.Append("SAMPLERCUBE( TextureCube_").Append(i).Append(" );\r\n");
             for (int i = 0; i < vertexVectorCount; i++)
                 declarations.Append(numericType).Append("4 UniformVertexVector_").Append(i).Append(";\r\n");
-            for (int i = 0; i < (vertexScalarCount + 3) / 4; i++)
-                declarations.Append(numericType).Append("4 UniformVertexScalars_").Append(i).Append(";\r\n");
+            if (packedScalars)
+            {
+                for (int i = 0; i < (vertexScalarCount + 3) / 4; i++)
+                    declarations.Append(numericType).Append("4 UniformVertexScalars_").Append(i).Append(";\r\n");
+            }
+            else
+            {
+                for (int i = 0; i < vertexScalarCount; i++)
+                    declarations.Append(numericType).Append(" UniformVertexScalar_").Append(i).Append(";\r\n");
+            }
             return declarations.ToString();
         }
 
@@ -7275,6 +7470,10 @@ namespace LegendaryExplorerCore.Shaders
                 macros.Add("MATERIAL_TWOSIDED_SEPARATE_PASS", "1");
             if (properties.GetProp<BoolProperty>("bUsedWithGammaCorrection")?.Value == true)
                 macros.Add("MATERIAL_USE_GAMMA_CORRECTION", "1");
+            if (properties.GetProp<BoolProperty>("bUsedWithScreenDoorFade")?.Value == true)
+                macros.Add("MATERIAL_USE_SCREEN_DOOR_FADE", "1");
+            if (properties.GetProp<BoolProperty>("bPerPixelCameraVector")?.Value == true)
+                macros.Add("PER_PIXEL_CAMERA_VECTOR", "1");
             // The shipping environment code is stripped. Shipping bytecode selects the one-layer branch
             // from UMaterial+0x3c0 bit5 alone (no bUsesDistortion, no connected Distortion). The base-pass
             // branch only assigns a color for translucent/additive/modulate output, so other modes never set it.
@@ -7389,8 +7588,10 @@ namespace LegendaryExplorerCore.Shaders
                     if (index != 0 && material.FileRef.TryGetEntry(index, out var entry) && entry is ExportEntry child)
                         inputs = Math.Max(inputs, Length(child, depth + 1));
                 }
-                // Depth-biased nodes read scene depth at the screen position: an independent fetch.
+                // Depth-biased nodes read scene depth at screen position and BioMaterialExpressionDirt
+                // samples GrimeTex at UV0: independent fetches whose UV does not depend on their inputs.
                 int length = expression.ClassName is "MaterialExpressionDepthBiasedAlpha" or "MaterialExpressionDepthBiasedBlend"
+                    or "BioMaterialExpressionDirt"
                     ? Math.Max(inputs, 1) : FetchesTexture(expression) ? inputs + 1 : inputs;
                 lengths[expression.UIndex] = length;
                 return length;
@@ -7398,9 +7599,53 @@ namespace LegendaryExplorerCore.Shaders
 
             // Nodes whose compile ends in a texture or scene-depth fetch.
             static bool FetchesTexture(ExportEntry expression) => expression.IsA("MaterialExpressionTextureSample") ||
-                expression.ClassName is "BioMaterialExpressionKeyedFlipbook" or "BioMaterialExpressionDirt" or
+                expression.ClassName is "BioMaterialExpressionKeyedFlipbook" or
                     "MaterialExpressionFontSample" or "MaterialExpressionFontSampleParameter" or "MaterialExpressionFluidNormal" or
                     "MaterialExpressionSceneTexture" or "MaterialExpressionDestDepth";
+        }
+
+        /// <summary>
+        /// LE2's TextureLookup.MaterialPropertyMask bitmask: EMaterialProperty bits for DiffuseColor (1&lt;&lt;5),
+        /// SpecularColor (1&lt;&lt;7), and Normal (1&lt;&lt;9) reaching each expression.
+        /// </summary>
+        internal Dictionary<int, uint> ComputeLE2TextureLookupPropertyMasks()
+        {
+            var masks = new Dictionary<int, uint>();
+            var props = material.GetProperties();
+            Mark("DiffuseColor", 1u << 5);
+            Mark("SpecularColor", 1u << 7);
+            Mark("Normal", 1u << 9);
+            return masks;
+
+            void Mark(string propertyName, uint bit)
+            {
+                int root = props.GetProp<StructProperty>(propertyName)?.GetProp<ObjectProperty>("Expression")?.Value ?? 0;
+                if (root <= 0) return;
+                var visited = new HashSet<int>();
+                var stack = new Stack<int>();
+                stack.Push(root);
+                while (stack.TryPop(out int current))
+                {
+                    if (!visited.Add(current) || !material.FileRef.TryGetEntry(current, out var entry) ||
+                        entry is not ExportEntry expression || !expression.IsA("MaterialExpression")) continue;
+                    masks[current] = masks.GetValueOrDefault(current) | bit;
+                    // UE3's TextureLookup property-chain walk traverses every FExpressionInput struct property
+                    // (including both StaticSwitchParameter branches, and excluding BioMaterialExpressionEffectMatBaseProperty's
+                    // direct ObjectProperty Input).
+                    if (expression.ClassName == "BioMaterialExpressionEffectMatBaseProperty") continue;
+                    foreach (var prop in expression.GetProperties())
+                    {
+                        if (prop is StructProperty sp && sp.GetProp<ObjectProperty>("Expression") is { Value: > 0 } op)
+                            stack.Push(op.Value);
+                        else if (prop is ArrayProperty<StructProperty> arr)
+                        {
+                            foreach (var item in arr)
+                                if (item.GetProp<StructProperty>("Input")?.GetProp<ObjectProperty>("Expression") is { Value: > 0 } iop)
+                                    stack.Push(iop.Value);
+                        }
+                    }
+                }
+            }
         }
 
         private IEnumerable<StructProperty> EnumerateSelectedInputs(ExportEntry expression, PropertyCollection properties)

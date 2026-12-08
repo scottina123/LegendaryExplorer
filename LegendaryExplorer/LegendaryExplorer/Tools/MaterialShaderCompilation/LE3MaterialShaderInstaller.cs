@@ -47,9 +47,9 @@ namespace LegendaryExplorer.Tools.MaterialShaderCompilation
             IReadOnlyList<int> textures = MapTextures(translation, targetPackage);
             if (result.InstanceResolution?.PermutationOwner is { } instance)
             {
-                var instanceTextures = LE3MaterialResourceBuilder.GetInstanceTextureParameterOrder(translation)
+                var instanceTextures = MaterialResourceBuilder.GetInstanceTextureParameterOrder(translation)
                     .Select(name => EffectiveTextureParameter(result.InstanceResolution.Chain, name, targetPackage)).ToArray();
-                var resource = LE3MaterialResourceBuilder.Build(translation, id, textures, instanceTextures);
+                var resource = MaterialResourceBuilder.Build(translation, id, textures, instanceTextures);
                 var binary = ObjectBinary.From<MaterialInstance>(instance);
                 binary.SM3StaticParameterSet = map.StaticParameters;
                 binary.SM3StaticPermutationResource = resource;
@@ -57,7 +57,7 @@ namespace LegendaryExplorer.Tools.MaterialShaderCompilation
             }
             else
             {
-                var resource = LE3MaterialResourceBuilder.Build(translation, id, textures);
+                var resource = MaterialResourceBuilder.Build(translation, id, textures);
                 var binary = ObjectBinary.From<Material>(owner);
                 binary.SM3MaterialResource = resource;
                 owner.WriteBinary(binary);
@@ -67,7 +67,7 @@ namespace LegendaryExplorer.Tools.MaterialShaderCompilation
             RemoveUnusedLocalMap(targetPackage, oldKey, map.StaticParameters);
         }
 
-        private static IReadOnlyList<int> MapTextures(LE3MaterialShaderCompiler.TranslationResult translation, IMEPackage targetPackage)
+        private static IReadOnlyList<int> MapTextures(MaterialShaderCompiler.TranslationResult translation, IMEPackage targetPackage)
         {
             if (ReferenceEquals(translation.CompilationInput.BaseMaterial.FileRef, targetPackage)) return translation.UniformExpressionTextures;
             // Recovered code's textures are the recompiled material's own cooked list: already UIndexes in its (the target) package
@@ -75,7 +75,7 @@ namespace LegendaryExplorer.Tools.MaterialShaderCompilation
             // The base Material lives in another package (an instance of an imported parent): refer to the same textures
             // from the instance's package, adding imports where it has none.
             var source = translation.CompilationInput.BaseMaterial.FileRef;
-            return LE3MaterialResourceBuilder.GetUniformExpressionTexturePaths(translation)
+            return MaterialResourceBuilder.GetUniformExpressionTexturePaths(translation)
                 .Select(path => (targetPackage.FindEntry(path) ??
                                  EntryImporter.GetOrAddCrossImportOrPackage(path, source, targetPackage, new RelinkerOptionsPackage()))?.UIndex
                                 ?? throw new InvalidOperationException($"Cannot reference texture {path} from {targetPackage.FilePath}."))

@@ -53,7 +53,7 @@ public sealed class DecalComponentProxy : PrimitiveComponentProxy
             {
                 return receivers.Count == 0
                     ? "No receiving triangles in the projection volume: it's committed with none, until it's moved onto a static mesh."
-                    : "Projected onto loaded static meshes. Committing copies their baked vertex lighting and shadows onto it, as the game does.";
+                    : "Projected onto loaded static meshes. Committing copies their baked vertex lighting and shadows onto it.";
             }
             if (!HasReprojectedReceivers) return "Move, rotate or resize to reproject onto loaded static meshes. A projection must belong to one package.";
             if (receivers.Count == 0) return "No receiving triangles in the projection volume. Committing removes the old projected surfaces.";
@@ -641,7 +641,7 @@ public sealed class DecalComponentProxy : PrimitiveComponentProxy
         {
             r.LightingSource = r.Source.DecalReceiverLOD;
             lighting = MeshStaticLighting.CreateDecal(context, Export, r.Data, r.LightingSource?.StaticLighting);
-            r.Mesh = ModelPreview<LEVertex>.CreateDecal(context, mesh, material, lighting);
+            r.Mesh = ModelPreview<LEVertex>.CreateDecal(context, mesh, material, lighting, owner?.Package ?? Export.FileRef);
             r.Mesh.LODs[0].LightEnvironment = r.LightingSource?.LightEnvironment;
             r.Mesh.LODs[0].LightEnvironmentPrimitive = r.LightingSource?.LightEnvironmentPrimitive;
         }

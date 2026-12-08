@@ -297,7 +297,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         #region Declarations
         // v19.0: Index BioConversation stage directions for every game.
         // v20.0 (upstream v10.0): Meshes, materials and particle systems record their instanced full path, and materials their class and parent's path, for the Level Editor's asset pickers.
-        public const string dbCurrentBuild = "20.0"; //If changes are made that invalidate old databases edit this.
+        // v21.0 (upstream v11): Texture picks require full paths and class names.
+        public const string dbCurrentBuild = "21.0"; //If changes are made that invalidate old databases edit this.
 
         private int previousView { get; set; }
         private readonly ConditionalWeakTable<ConvoLine, LineUsageExpansionState> _lineUsageExpansionStates = new();

@@ -110,7 +110,8 @@ public partial class LevelEditor
         e.Handled = true;
         if (actor is null) return;
 
-        SelectActor(actor, false);
+        //(a row of the selection keeps it, so the menu's actions are for every selected actor, as upstream's are)
+        if (!RenderContext.IsActorSelected(actor)) SelectActor(actor, false);
         var contextMenu = BuildActorContextMenu(actor);
         contextMenu.PlacementTarget = fe;
         contextMenu.Placement = PlacementMode.MousePoint;
@@ -174,6 +175,8 @@ public partial class LevelEditor
             actor.NotifyRefusals();
             NotifyPasteRefusal();
         };
+        //upstream's actions apply to the whole selection when the actor is in it (ResolveActionTargets): their headers and refusals say so
+        UpdateContextMenuState(actor);
         ExportEntry actorExport = actor.Export;
         bool canEdit = CanEditScene && !actor.IsReadOnly;
 
@@ -202,22 +205,28 @@ public partial class LevelEditor
         // Upstream's actions
         if (CanEditScene)
         {
-            contextMenu.Items.Add(CommandMenuItem("Delete Actor", DeleteActorCommand, actor, actor.DeleteRefusal, "Delete",
-                "Removes the actor when changes are committed (the fork's Trash Actor)"));
-            contextMenu.Items.Add(CommandMenuItem("Duplicate", DuplicateActorCommand, actor, actor.DuplicateRefusal, null,
-                "A copy next to it, committed with the other changes (the fork's Clone Tree). Alt-drag a gizmo axis to duplicate while moving"));
+            var deleteItem = CommandMenuItem(MenuDeleteHeader, DeleteActorCommand, actor, MenuDeleteRefusal, "Delete",
+                "Removes the actor when changes are committed (the fork's Trash Actor)");
+            deleteItem.IsEnabled = MenuCanDelete;
+            contextMenu.Items.Add(deleteItem);
+            var duplicateItem = CommandMenuItem(MenuDuplicateHeader, DuplicateActorCommand, actor, MenuDuplicateRefusal, null,
+                "A copy next to it, committed with the other changes (the fork's Clone Tree). Alt-drag a gizmo axis to duplicate while moving");
+            duplicateItem.IsEnabled = MenuCanDuplicate;
+            contextMenu.Items.Add(duplicateItem);
             //the viewport menu offers Duplicate only (Ctrl+C still copies); the outliner keeps Copy for pasting into another window
             if (!viewportPoint.HasValue)
             {
-                var copyItem = CommandMenuItem("Copy", CopyActorCommand, actor, actor.CopyRefusal, "Ctrl+C", null);
-                copyItem.IsEnabled = actor.CanCopy;
+                var copyItem = CommandMenuItem(MenuCopyHeader, CopyActorCommand, actor, MenuCopyRefusal, "Ctrl+C", null);
+                copyItem.IsEnabled = MenuCanCopy;
                 contextMenu.Items.Add(copyItem);
             }
             contextMenu.Items.Add(PasteMenuItem(contextMenu));
-            if (actor.IsCollectionMember)
+            if (MenuShowUpgrade)
             {
-                contextMenu.Items.Add(CommandMenuItem("Upgrade to Actor", UpgradeActorCommand, actor, actor.UpgradeRefusal, null,
-                    "Makes this collection member an actor of its own (the StaticMeshActor or light it was cooked from) now. If it has other uncommitted changes, it's made one when changes are committed"));
+                var upgradeItem = CommandMenuItem(MenuUpgradeHeader, UpgradeActorCommand, actor, MenuUpgradeRefusal, null,
+                    "Makes this collection member an actor of its own (the StaticMeshActor or light it was cooked from) now. If it has other uncommitted changes, it's made one when changes are committed");
+                upgradeItem.IsEnabled = MenuCanUpgrade;
+                contextMenu.Items.Add(upgradeItem);
             }
             contextMenu.Items.Add(new Separator());
         }
@@ -260,6 +269,16 @@ public partial class LevelEditor
                 if (actor.Export is { } export) OpenInPackageEditor(export);
             };
             contextMenu.Items.Add(openPEItem);
+        }
+
+        // Upstream's bake of the selected actors in the Lightmass Baker window (GPU, CPU or UDK Lightmass), apart from Scottina's Generate Lightmass
+        if (CanEditScene)
+        {
+            var bakeSelectedItem = CommandMenuItem($"{MenuBakeSelectedHeader.TrimEnd('.')} in Lightmass Baker...",
+                BakeSelectedActorsCommand, actor, MenuBakeSelectedRefusal, null,
+                "Lightmass Baker (not Scottina's): opens it to bake only the selected actors in their saved files, while every other actor and open file only casts shadows and bounces light");
+            bakeSelectedItem.IsEnabled = MenuCanBakeSelected;
+            contextMenu.Items.Add(bakeSelectedItem);
         }
 
         if (actorExport is null || !CanEditScene) return contextMenu;
@@ -311,9 +330,9 @@ public partial class LevelEditor
             {
                 var generateLightmassMenu = new MenuItem
                 {
-                    Header = "Generate Lightmass",
+                    Header = "Generate Lightmass (Scottina's Baker)",
                     IsEnabled = canEdit && !IsBusy,
-                    ToolTip = "The Level Editor's own static lighting baker (Create Lightmass), for this actor"
+                    ToolTip = "Scottina's Lightmass Baker, the Level Editor's own static lighting baker (Create Lightmass), for this actor. Not the Lightmass Baker window: see Bake Lighting in Lightmass Baker"
                 };
                 generateLightmassMenu.Items.Add(BuildActorLightmassResolutionMenu(actor,
                     "Automatic (detail-aware)", StaticLightingMappingMode.Automatic,
@@ -855,7 +874,7 @@ public partial class LevelEditor
         List<ActorProxy> rebuilt;
         if (oldActor.CollectionOwner is { } collection)
         {
-            rebuilt = RebuildCollection(collection, file);
+            rebuilt = RebuildCollections(new HashSet<ExportEntry> { collection }, file);
         }
         else
         {

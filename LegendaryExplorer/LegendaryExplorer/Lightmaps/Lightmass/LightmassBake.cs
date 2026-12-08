@@ -213,7 +213,7 @@ public static class LightmassBake
         cancel.ThrowIfCancellationRequested();
         if (!scene.Mappings.Any())
         {
-            log("Nothing to bake: no compatible lightmap or shadow-only mappings in these levels.");
+            log("Nothing to bake: no compatible lightmap or shadow-only mappings matched in these levels.");
             return result;
         }
         result.ExportTime = timer.Elapsed;
@@ -303,7 +303,7 @@ public static class LightmassBake
             ini = DuplicatingIni.LoadIni(Path.Combine(settings.UdkBinaries, "..", "Engine", "Config", "BaseLightmass.ini"));
         }
         else ini = LightmassDefaultIni.Load();
-        if (settings.BioWareLightmassSettings && game == MEGame.LE3) ini.ApplyBioWareOverrides();
+        if (settings.BioWareLightmassSettings && game.IsLEGame3()) ini.ApplyBioWareOverrides();
         return ini;
     }
 
@@ -583,7 +583,7 @@ public static class LightmassBake
         // A lightmap of a level's own that a mapping Lightmass failed or delivered nothing for, or whose result couldn't be applied
         var unfinished = source.Unfinished
             .Concat(scene.Mappings.Where(m => !result.Results.ContainsKey(m.Guid)).SelectMany(m => m.OutputTargets).Select(t => t.Owner.FileRef)).ToHashSet();
-        result.ClearedMarks.UnionWith(ClearMarks(levels, settings.Scene.ContextOnly, scene.UnreadPrimitives > 0, unfinished, log));
+        result.ClearedMarks.UnionWith(ClearMarks(levels, settings.Scene.ContextOnly, scene.UnreadPrimitives > 0, unfinished, log, scene.SubsetBaked));
     }
 
     /// <summary>The static meshes whose LOD 0 got new lighting, each with its mesh's LOD 0: their decals copy it (<see cref="DecalReceiverLighting"/>)</summary>
@@ -597,11 +597,12 @@ public static class LightmassBake
     /// as it is now. A level whose own lightmap kept its original lighting (<paramref name="unfinishedLevels"/>) isn't finished, and none is if the scene
     /// couldn't read a primitive (<paramref name="unreadPrimitives"/>), which is then missing from every level's shadows and bounced light. A lightmap kept by
     /// design (an incompatible allocation, say) doesn't count: no bake would change it. A context-only level's own changes aren't baked into it. A light's
-    /// mark is in its own level, so one that reaches another level that wasn't rebaked is cleared all the same: the marks are a reminder, not a guarantee
+    /// mark is in its own level, so one that reaches another level that wasn't rebaked is cleared all the same: the marks are a reminder, not a guarantee.
+    /// A level baked with an actor filter (<paramref name="subsetBaked"/>) clears only the marks of the listed actors that got a mapping to bake
     /// </summary>
     /// <returns>The levels whose marks were cleared</returns>
     public static List<IMEPackage> ClearMarks(IEnumerable<IMEPackage> levels, IReadOnlySet<IMEPackage> contextOnly, bool unreadPrimitives,
-        IReadOnlySet<IMEPackage> unfinishedLevels, Action<string> log)
+        IReadOnlySet<IMEPackage> unfinishedLevels, Action<string> log, IReadOnlyDictionary<IMEPackage, HashSet<ExportEntry>> subsetBaked = null)
     {
         var cleared = new List<IMEPackage>();
         if (unreadPrimitives)
@@ -612,6 +613,12 @@ public static class LightmassBake
         foreach (var level in levels.Where(l => !contextOnly.Contains(l)))
         {
             if (unfinishedLevels.Contains(level)) log($"{level.FileNameNoExtension}: some of its lighting wasn't baked, so what's changed since its last bake stays marked.");
+            else if (subsetBaked?.GetValueOrDefault(level) is { } baked)
+            {
+                if (StaticLightingChanges.Clear(baked)) cleared.Add(level);
+                if (level.Exports.Any(StaticLightingChanges.IsMarked))
+                    log($"{level.FileNameNoExtension}: only the selected actors were baked, so the rest of what's changed since its last bake stays marked.");
+            }
             else if (StaticLightingChanges.ClearAll(level)) cleared.Add(level);
         }
         return cleared;
@@ -640,7 +647,7 @@ public static class LightmassBakeReport
     public static string Summary(LightmassBakeResult result, bool preview = false)
     {
         int mappings = result.Scene?.Mappings.Count() ?? 0;
-        if (mappings == 0) return "There was nothing to bake: none of the baked files have compatible lightmap or shadow-only mappings.";
+        if (mappings == 0) return "There was nothing to bake: none of the baked files or selected actors have compatible lightmap or shadow-only mappings.";
         var lines = new List<string>
         {
             $"{result.SolverName} baked {result.Results.Count} of {mappings} mappings in {result.LightmassTime:hh\\:mm\\:ss}" +

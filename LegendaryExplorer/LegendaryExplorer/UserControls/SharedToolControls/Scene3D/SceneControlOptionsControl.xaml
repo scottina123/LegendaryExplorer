@@ -55,7 +55,7 @@
                    Grid.Row="3"
                    VerticalAlignment="Center"/>
 
-        <lexui:ColorPicker x:Name="Background_ColorPicker"
+        <lexui:ColorPicker Kind="Byte" x:Name="Background_ColorPicker"
                           UsingAlphaChannel="False"
                           SelectedColor="{Binding BackgroundColor}"
                           Grid.Row="3"

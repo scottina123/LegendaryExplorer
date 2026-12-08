@@ -16,7 +16,8 @@ public enum PreviewShape
 {
     Sphere,
     Cube,
-    Plane
+    Plane,
+    Screen
 }
 
 /// <summary>
@@ -26,17 +27,37 @@ public enum PreviewShape
 public sealed class AssetPreviewScene : IDisposable
 {
     public MeshRenderContext Context { get; } = new() { UseGameShaders = true, BackgroundColor = System.Windows.Media.Color.FromRgb(58, 58, 58) };
+    internal bool IsUpdatingPreview => hasPending || loadingShaders;
     private ModelPreview<LEVertex> model;
     //the radius the camera frames, or 0 for the model's bounds'
     private float framedRadius, pendingFramedRadius;
+    private Func<Matrix4x4> pendingTransform;
     //what to show next, made when the device exists (UpdateScene), since the control creates it once it's loaded
     private Func<ModelPreview<LEVertex>> pending;
+    private Action beforeNextModel;
     private bool hasPending;
+    private bool isScreen, pendingIsScreen;
+    //(made once, rather than a closure each frame)
+    private readonly Action<RenderPass> renderModel;
+    private float screenSplit = 0.5f;
+    private bool preserveCameraOnReplace;
     private bool loadingShaders;
     private bool disposed;
 
-    public AssetPreviewScene()
+    /// <summary>
+    /// Normalized horizontal split position in [0, 1] for <see cref="PreviewShape.Screen"/>: pixels to the left show the unfiltered backdrop,
+    /// pixels to the right show the material overlay. 0 shows the filtered material across the whole viewport.
+    /// </summary>
+    public float ScreenSplit
     {
+        get => screenSplit;
+        set => screenSplit = Math.Clamp(value, 0f, 1f);
+    }
+
+    public AssetPreviewScene(bool gameShadersOnly = false)
+    {
+        renderModel = pass => model?.Render(pass, Context, 0);
+        Context.RequireGameShaders = gameShadersOnly;
         Context.Camera.FirstPerson = false;
         Context.UpdateScene += OnUpdateScene;
         Context.RenderScene += OnRenderScene;
@@ -49,8 +70,16 @@ public sealed class AssetPreviewScene : IDisposable
         return mesh.LODModels.Length == 0 ? null : new ModelPreview<LEVertex>(Context, mesh, 0);
     }, 0);
 
+    /// <summary>Shows existing geometry with selected material substitutions, without changing its package.</summary>
+    internal void ShowMesh(Func<MeshRenderContext, ModelPreview<LEVertex>> create, Func<Matrix4x4> transform,
+        Action beforeReplace = null, bool preserveCamera = false) =>
+        Show(() => create(Context), 0, beforeReplace, preserveCamera, transform);
+
+    /// <summary>Shows nothing, as of the next frame. <paramref name="beforeReplace"/> runs then, once what's shown now has been let go</summary>
+    public void ShowNothing(Action beforeReplace = null) => Show(null, 0, beforeReplace);
+
     /// <summary>Shows a material on a shape</summary>
-    public void ShowMaterial(IEntry material, PreviewShape shape) => Show(() =>
+    public void ShowMaterial(IEntry material, PreviewShape shape, Action beforeReplace = null, bool preserveCamera = false) => Show(() =>
     {
         var (vertices, triangles) = Geometry(shape);
         return ModelPreview<LEVertex>.CreateSurface(Context, new Mesh<LEVertex>(Context.Device, triangles, vertices), material, null);
@@ -60,7 +89,7 @@ public sealed class AssetPreviewScene : IDisposable
         //a square of side 200; its tilted bounding box's sphere is far larger
         PreviewShape.Plane => Radius * MathF.Sqrt(2),
         _ => 0
-    });
+    }, beforeReplace, preserveCamera, screen: shape is PreviewShape.Screen);
 
     /// <summary>
     /// Shows nothing, at once. Then, if the context holds more than <paramref name="maxPackages"/> packages (an asset's file, and those its imports
@@ -69,7 +98,11 @@ public sealed class AssetPreviewScene : IDisposable
     public void Clear(int maxPackages)
     {
         pending = null;
+        pendingTransform = null;
+        beforeNextModel = null;
         hasPending = false;
+        isScreen = false;
+        pendingIsScreen = false;
         model?.Dispose();
         model = null;
         Context.ErrorText = null;
@@ -101,34 +134,47 @@ public sealed class AssetPreviewScene : IDisposable
     }
 
     //a bounding box's sphere is larger than a sphere or plane in it, so they're framed by their own size
-    private void Show(Func<ModelPreview<LEVertex>> make, float radius)
+    private void Show(Func<ModelPreview<LEVertex>> make, float radius, Action beforeReplace = null, bool preserveCamera = false, Func<Matrix4x4> transform = null, bool screen = false)
     {
+        // Keep a queued initial/shape framing request even if a material refresh replaces it before the next frame.
+        preserveCameraOnReplace = preserveCamera && (hasPending ? preserveCameraOnReplace : model != null);
         pending = make;
+        beforeNextModel = beforeReplace;
         pendingFramedRadius = radius;
+        pendingTransform = transform;
+        pendingIsScreen = screen;
         hasPending = true;
     }
 
     private void OnUpdateScene(object sender, float deltaTime)
     {
-        if (!hasPending || Context.Device is null) return;
+        if (!hasPending || Context.Device is null || (Context.RequireGameShaders && loadingShaders)) return;
         hasPending = false;
         var make = pending;
+        var beforeReplace = beforeNextModel;
+        var transform = pendingTransform;
+        isScreen = pendingIsScreen;
         pending = null;
+        pendingTransform = null;
+        beforeNextModel = null;
+        pendingIsScreen = false;
         framedRadius = pendingFramedRadius;
         model?.Dispose();
         model = null;
         Context.ErrorText = null;
         try
         {
+            beforeReplace?.Invoke();
+            var localToWorld = transform?.Invoke() ?? Matrix4x4.Identity;
             model = make?.Invoke();
+            model?.UpdateLocalToWorld(localToWorld);
         }
         catch (Exception e)
         {
             Context.ErrorText = $"Couldn't preview it: {e.Message}";
         }
         if (model is null) return;
-        model.UpdateLocalToWorld(Matrix4x4.Identity);
-        Frame(model.LODs[0].Mesh.TransformedBounds);
+        if (!preserveCameraOnReplace) Frame(model.LODs[0].Mesh.TransformedBounds);
         LoadShaders();
     }
 
@@ -174,11 +220,32 @@ public sealed class AssetPreviewScene : IDisposable
     {
         //(drawing it would load them on this thread)
         if (loadingShaders) return;
-        foreach (RenderPass pass in Passes)
+        if (isScreen && model is not null)
         {
-            model?.Render(pass, Context, 0);
-            if (pass is RenderPass.Lighting) Context.EndLightingPass();
+            Context.BeginScreenPreview(screenSplit);
+            model.UpdateLocalToWorld(ScreenQuadTransform(Context.Camera));
         }
+        Context.RenderPasses(Passes, renderModel);
+    }
+
+    /// <summary>
+    /// Places the unit screen quad (<see cref="PreviewShape.Screen"/>) perpendicular to the camera so its corners land at NDC (-1, 1)..(1, -1)
+    /// and its UV0 spans (0, 0) top-left to (1, 1) bottom-right regardless of viewport aspect or camera movement.
+    /// </summary>
+    internal static Matrix4x4 ScreenQuadTransform(SceneCamera camera)
+    {
+        float distance = MathF.Max(camera.ZNear * 10f, 100f);
+        float halfHeight = distance * MathF.Tan(camera.FOV * 0.5f);
+        float halfWidth = halfHeight * camera.aspect;
+        Vector3 right = camera.CameraRight * halfWidth;
+        Vector3 up = camera.CameraUp * halfHeight;
+        Vector3 forward = camera.CameraForward;
+        Vector3 center = camera.EyePosition + forward * distance;
+        return new Matrix4x4(
+            right.X, right.Y, right.Z, 0,
+            up.X, up.Y, up.Z, 0,
+            forward.X, forward.Y, forward.Z, 0,
+            center.X, center.Y, center.Z, 1);
     }
 
     private const int Segments = 48, Rings = 24;
@@ -188,7 +255,8 @@ public sealed class AssetPreviewScene : IDisposable
 
     /// <summary>
     /// A shape to show a material on, around the origin: a UV sphere of radius 100, its texture once around and once from top to bottom; a cube
-    /// of side 140, the texture once on each face, upright on its sides; or a square of side 200, facing the camera as it starts out, the texture upright
+    /// of side 140, the texture once on each face, upright on its sides; a square of side 200, facing the camera as it starts out, the texture upright;
+    /// or, for <see cref="PreviewShape.Screen"/>, a square of side 2 facing -Z, the texture upright, which <see cref="ScreenQuadTransform"/> fits to the viewport
     /// </summary>
     public static (List<LEVertex> Vertices, List<Triangle> Triangles) Geometry(PreviewShape shape)
     {
@@ -230,6 +298,9 @@ public sealed class AssetPreviewScene : IDisposable
                     Vector3 uDirection = Vector3.Cross(vDirection, normal);
                     AddQuad(vertices, triangles, normal * 70, normal, uDirection * 140, vDirection * 140);
                 }
+                break;
+            case PreviewShape.Screen:
+                AddQuad(vertices, triangles, Vector3.Zero, -Vector3.UnitZ, Vector3.UnitX * 2, -Vector3.UnitY * 2);
                 break;
             default:
                 var camera = new SceneCamera { Pitch = DefaultPitch, Yaw = DefaultYaw };

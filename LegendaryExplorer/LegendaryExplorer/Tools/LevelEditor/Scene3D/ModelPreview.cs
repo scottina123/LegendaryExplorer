@@ -30,7 +30,9 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
     private readonly PreviewTextureCache.TextureEntry FallbackDiffTexture;
 
     /// <param name="lightMapType">The type of static light-map the mesh has. Determines which of the material's shaders are used</param>
-    public LEShaderPreviewMaterial(MeshRenderContext renderContext, ExportEntry export, ELightMapType lightMapType, bool decal = false) : base(renderContext, export)
+    /// <param name="level">The level it's drawn in, whose uncommitted materials are drawn in their originals' places; null for none</param>
+    public LEShaderPreviewMaterial(MeshRenderContext renderContext, ExportEntry export, ELightMapType lightMapType, bool decal = false, IMEPackage level = null)
+        : base(renderContext, export, level)
     {
         foreach (IEntry textureEntry in Material.Textures)
         {
@@ -44,7 +46,7 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
             }
         }
         var mat = (MaterialRenderProxy)Material;
-        if (decal) mat.VertexFactoryType = "FLocalDecalVertexFactory";
+        if (decal) mat.VertexFactoryType = MaterialRenderProxy.DecalVertexFactoryTypeName;
         mat.TextureMap = TextureMap;
         mat.QueueGameShaderLoad(lightMapType);
         if (TexturedPreviewMaterial.FindDiffuse(export, Material) is IEntry diffEntry)
@@ -182,6 +184,13 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
                     material.MarkGameShadersFailed(e);
                 }
             }
+            if (context.RequireGameShaders)
+            {
+                if (!material.AwaitsGameShaderLoad)
+                    context.ErrorText = material.GameShaderError ?? "Game shaders cannot draw this material on the selected shape.";
+                return;
+            }
+
             //(not while it waits for its shaders to be loaded in the background, which this mustn't do in its place)
             if (!LoggedFallback && !material.AwaitsGameShaderLoad && !material.CanRenderWithGameShaders)
             {
@@ -190,7 +199,7 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
             }
         }
         // A diffuse-only rectangle is not a valid fallback for a decal's opacity/projection.
-        if (lod.Mesh.Decal is null)
+        if (!context.RequireGameShaders && lod.Mesh.Decal is null)
             context.RenderMeshWithDefaultEffect(lod.Mesh, s, FallbackDiffTexture?.GetView(context.TexturePixels(lod.Mesh.TransformedBounds)));
     }
 
@@ -231,7 +240,7 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
         if (vertexShader is null || pixelShader is null)
             return false;
         PixelShader ps = context.GetCachedPixelShader(pixelShader.Guid, pixelShader.ShaderByteCode);
-        (VertexShader vs, InputLayout inputLayout) = context.GetCachedVertexShader(vertexShader.Guid, vertexShader.ShaderByteCode);
+        (VertexShader vs, InputLayout inputLayout) = context.GetCachedVertexShader(vertexShader.Guid, vertexShader.ShaderByteCode, material.VertexInputElements);
         effect.PrepDraw(context.ImmediateContext, vs, ps, inputLayout, context.GetCachedBlendState(BlendDescription));
         //light-map UVs and samples. Unbound if there aren't any, since the shaders won't read them
         context.ImmediateContext.InputAssembler.SetVertexBuffers(MeshStaticLighting.VertexStreamSlot,
@@ -292,7 +301,7 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
             context.ImmediateContext.OutputMerger.SetDepthStencilState(context.LightPassDepthState);
             context.SetMeshRasterizerState(material.IsTwoSided, mesh.LocalToWorld.GetDeterminant() < 0);
             PixelShader ps = context.GetCachedPixelShader(pixelShader.Guid, pixelShader.ShaderByteCode);
-            (VertexShader vs, InputLayout inputLayout) = context.GetCachedVertexShader(vertexShader.Guid, vertexShader.ShaderByteCode);
+            (VertexShader vs, InputLayout inputLayout) = context.GetCachedVertexShader(vertexShader.Guid, vertexShader.ShaderByteCode, material.VertexInputElements);
             effect.PrepDraw(context.ImmediateContext, vs, ps, inputLayout, context.GetCachedBlendState(AdditiveBlendDescription));
             material.UpdateSHLightPassShaderParams(effect.VertexShaderConstantBuffer, effect.PixelShaderConstantBuffer, context, mesh, vertexShader, pixelShader,
                 incidentLighting);
@@ -392,7 +401,7 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
             context.ImmediateContext.OutputMerger.SetDepthStencilState(context.LightPassDepthState);
             context.SetMeshRasterizerState(material.IsTwoSided, mesh.LocalToWorld.GetDeterminant() < 0);
             PixelShader ps = context.GetCachedPixelShader(pixelShader.Guid, pixelShader.ShaderByteCode);
-            (VertexShader vs, InputLayout inputLayout) = context.GetCachedVertexShader(vertexShader.Guid, vertexShader.ShaderByteCode);
+            (VertexShader vs, InputLayout inputLayout) = context.GetCachedVertexShader(vertexShader.Guid, vertexShader.ShaderByteCode, material.VertexInputElements);
             if (mesh.Decal is { } decal) context.SetDecalRasterizerState(decal, material.IsTwoSided, mesh.LocalToWorld.GetDeterminant() < 0);
             // The base pass already applied (1 - opacity) to the receiver. Extra translucent decal passes
             // multiply only the light contribution by opacity, preserving destination color and alpha.
@@ -429,9 +438,9 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
         material.MarkGameShadersFailed(e);
     }
 
-    protected override MaterialInstanceConstantLevelEditor CreateMaterial(MeshRenderContext renderContext, ExportEntry export)
+    protected override MaterialInstanceConstantLevelEditor CreateMaterial(MeshRenderContext renderContext, ExportEntry export, IMEPackage level)
     {
-        return new MaterialRenderProxy(renderContext, export);
+        return new MaterialRenderProxy(renderContext, export, level);
     }
 }
 
@@ -440,10 +449,11 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
 /// </summary>
 public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertexBase
 {
-    internal static ModelPreview<LEVertex> CreateDecal(MeshRenderContext context, Mesh<LEVertex> mesh, ExportEntry material, MeshStaticLighting lighting)
+    /// <param name="level">The decal's level, whose uncommitted materials are drawn in their originals' places</param>
+    internal static ModelPreview<LEVertex> CreateDecal(MeshRenderContext context, Mesh<LEVertex> mesh, ExportEntry material, MeshStaticLighting lighting, IMEPackage level)
     {
         var result = new ModelPreview<LEVertex>(context, mesh);
-        result.Materials.Add(material.InstancedFullPath, new LEShaderPreviewMaterial(context, material, lighting?.LightMapType ?? ELightMapType.LMT_None, decal: true)
+        result.Materials.Add(material.InstancedFullPath, new LEShaderPreviewMaterial(context, material, lighting?.LightMapType ?? ELightMapType.LMT_None, decal: true, level)
             { Pass = RenderPass.Decals });
         result.LODs[0].StaticLighting = lighting;
         result.LODs[0].Sections.Add(new(material.InstancedFullPath, 0, (uint)mesh.Triangles.Count, castsShadow: false));
@@ -454,13 +464,14 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
     /// A null material leaves the section unmaterialed, which only wireframe views draw.
     /// </summary>
     /// <param name="lighting">The surface's lighting. The preview takes ownership of it</param>
-    internal static ModelPreview<LEVertex> CreateSurface(MeshRenderContext context, Mesh<LEVertex> mesh, IEntry material, MeshStaticLighting lighting)
+    /// <param name="level">The level it's in, whose uncommitted materials are drawn in their originals' places; null for none</param>
+    internal static ModelPreview<LEVertex> CreateSurface(MeshRenderContext context, Mesh<LEVertex> mesh, IEntry material, MeshStaticLighting lighting, IMEPackage level = null)
     {
         var result = new ModelPreview<LEVertex>(context, mesh);
         string materialName = null;
         if (material is not null)
         {
-            result.AddMaterial(context, material, lighting?.LightMapType ?? ELightMapType.LMT_None);
+            result.AddMaterial(context, material, lighting?.LightMapType ?? ELightMapType.LMT_None, level);
             if (result.Materials.ContainsKey(material.InstancedFullPath)) materialName = material.InstancedFullPath;
         }
         var sections = result.LODs[0].Sections;
@@ -562,7 +573,7 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
     /// <param name="staticLighting">A component's precomputed lighting for this LOD. The preview takes ownership of it</param>
     /// <param name="deformation">For a spline mesh: its deformation, applied to the vertices (in component space)</param>
     public ModelPreview(MeshRenderContext renderContext, StaticMesh m, int selectedLOD, MeshStaticLighting staticLighting = null,
-        IReadOnlyList<IEntry> materialOverrides = null, SplineMeshDeformation deformation = null)
+        IReadOnlyList<IEntry> materialOverrides = null, SplineMeshDeformation deformation = null, Func<IEntry, IEntry> remapMaterial = null, IMEPackage level = null)
     {
         RenderContext = renderContext;
         if (selectedLOD < 0)  //PREVIEW BUG WORKAROUND
@@ -616,13 +627,14 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
                 ? materialOverrides[element.MaterialIndex]
                 : null;
             matEntry ??= m.Export.FileRef.GetEntry(element.Material);
+            if (remapMaterial is not null) matEntry = remapMaterial(matEntry);
             if (matEntry is null)
             {
                 sections.Add(new ModelPreviewSection(null, element.FirstIndex, element.NumTriangles, element.bEnableShadowCasting));
             }
             else
             {
-                AddMaterial(renderContext, matEntry, staticLighting?.LightMapType ?? ELightMapType.LMT_None);
+                AddMaterial(renderContext, matEntry, staticLighting?.LightMapType ?? ELightMapType.LMT_None, level);
                 sections.Add(new ModelPreviewSection(matEntry.InstancedFullPath, element.FirstIndex, element.NumTriangles, element.bEnableShadowCasting));
             }
         }
@@ -718,7 +730,7 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
     /// <param name="staticLighting">For level meshes lit by level lighting: the lighting of LOD <paramref name="lightingLOD"/>, the one that's rendered</param>
     /// <param name="loadOnlyFirstLod">Fork: build only LOD 0 (stage previews)</param>
     public ModelPreview(MeshRenderContext renderContext, SkeletalMesh m, MeshStaticLighting staticLighting = null, int lightingLOD = 0, IReadOnlyList<IEntry> materialOverrides = null,
-        bool loadOnlyFirstLod = false)
+        bool loadOnlyFirstLod = false, Func<IEntry, IEntry> remapMaterial = null, IMEPackage level = null)
     {
         RenderContext = renderContext;
         var mats = new string[m.Materials.Length];
@@ -728,10 +740,11 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
             IEntry matEntry = materialOverrides is not null && i < materialOverrides.Count
                 ? materialOverrides[i] : null;
             matEntry ??= m.Export.FileRef.GetEntry(m.Materials[i]);
+            if (remapMaterial is not null) matEntry = remapMaterial(matEntry);
             if (matEntry is not null)
             {
                 mats[i] = matEntry.InstancedFullPath;
-                AddMaterial(renderContext, matEntry);
+                AddMaterial(renderContext, matEntry, level: level);
             }
         }
 
@@ -805,7 +818,8 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
     /// Adds a <see cref="ModelPreviewMaterial"/> to this model, or adds another reference of any conflicting material.
     /// </summary>
     /// <returns>Fork: false if the material couldn't be found</returns>
-    internal bool AddMaterial(MeshRenderContext renderContext, IEntry matEntry, ELightMapType lightMapType = ELightMapType.LMT_None)
+    //(level: the one it's drawn in, whose uncommitted materials are drawn in their originals' places; null for none)
+    internal bool AddMaterial(MeshRenderContext renderContext, IEntry matEntry, ELightMapType lightMapType = ELightMapType.LMT_None, IMEPackage level = null)
     {
         if (matEntry is null) return false;
         string ifp = matEntry.InstancedFullPath;
@@ -827,7 +841,7 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
                     worldVertMats.Add(ifp, new TexturedPreviewMaterial(renderContext, matExport));
                     break;
                 case Dictionary<string, ModelPreviewMaterial<LEVertex>> leVertMats:
-                    leVertMats.Add(ifp, new LEShaderPreviewMaterial(renderContext, matExport, lightMapType));
+                    leVertMats.Add(ifp, new LEShaderPreviewMaterial(renderContext, matExport, lightMapType, level: level));
                     break;
             }
         }

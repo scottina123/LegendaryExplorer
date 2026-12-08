@@ -376,6 +376,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             "BioCreatureSoundSet",
             "BioDynamicAnimSet",
             "BioGestureRuntimeData",
+            "BioMaterialInstanceConstant",
             "BioMorphFace",
             "BioOutcomeMap",
             "BioPawn",
@@ -1296,6 +1297,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             subNodes.AddRange(StartMaterialScan(data, ref binarystart));
                             break;
                         case "MaterialInstanceConstant":
+                        case "BioMaterialInstanceConstant":
                         case "MaterialInstanceTimeVarying":
                             subNodes.AddRange(StartMaterialInstanceScan(data, ref binarystart));
                             break;
