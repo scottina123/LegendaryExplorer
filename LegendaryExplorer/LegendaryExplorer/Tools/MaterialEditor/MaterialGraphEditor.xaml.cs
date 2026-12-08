@@ -907,6 +907,8 @@ public partial class MaterialGraphEditor : UserControl, IDisposable, INotifyProp
     }
 
     private void DetailsFilter_Changed(object sender, RoutedEventArgs e) => FilterDetails();
+    //(the search box is a WatermarkTextBox from this assembly: its XAML handler must take the event's exact argument type)
+    private void DetailsSearch_TextChanged(object sender, TextChangedEventArgs e) => FilterDetails();
 
     private void CustomInputName_KeyDown(object sender, KeyEventArgs e)
     {

@@ -585,6 +585,7 @@ public static class ToolSet
         set.Add(new Tool
         {
             name = "Material Editor",
+            Abbreviation = "mat",
             type = typeof(Tools.MaterialEditor.MaterialEditorWindow),
             icon = Application.Current.FindResource("iconMaterialEditor") as ImageSource,
             open = () =>

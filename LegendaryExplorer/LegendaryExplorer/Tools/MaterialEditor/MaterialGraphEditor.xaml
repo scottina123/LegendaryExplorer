@@ -599,7 +599,7 @@
                                     <TextBlock Text="Modified" />
                                 </StackPanel>
                             </ToggleButton>
-                            <lexui:WatermarkTextBox x:Name="DetailsSearch" Watermark="Search properties" TextChanged="DetailsFilter_Changed"
+                            <lexui:WatermarkTextBox x:Name="DetailsSearch" Watermark="Search properties" TextChanged="DetailsSearch_TextChanged"
                                                    AutomationProperties.Name="Search properties" />
                         </DockPanel>
                         <TextBlock x:Name="DetailsEmpty" DockPanel.Dock="Top" Margin="9,4,9,0" Foreground="{StaticResource EditorMuted}"
