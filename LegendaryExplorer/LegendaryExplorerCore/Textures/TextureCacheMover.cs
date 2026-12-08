@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
@@ -23,7 +25,10 @@ namespace LegendaryExplorerCore.Textures
         /// Lighting already using an external cache retains its existing resident/external split.
         /// Returns the number of relocated mips; zero leaves the export and cache unchanged.
         /// </summary>
-        public static int MoveToCache(ExportEntry export, string targetPath)
+        /// <param name="writtenPayloads">Optional, for moving many textures into one cache: the mip payloads already in it, by
+        /// <see cref="PayloadKey"/>, to their offsets. An identical payload points at the existing copy instead of being written
+        /// again; new payloads are added. Use one dictionary per cache, filled only by this method.</param>
+        public static int MoveToCache(ExportEntry export, string targetPath, IDictionary<string, int> writtenPayloads = null)
         {
             if (!export.IsTexture() || export.Game <= MEGame.ME1)
                 throw new ArgumentException("A ME2/ME3/LE texture is required.", nameof(export));
@@ -63,14 +68,28 @@ namespace LegendaryExplorerCore.Textures
                 throw new IOException("The destination TFC would exceed the supported 2 GiB offset range.");
 
             byte[] originalExport = export.Data;
+            var addedPayloads = new List<string>();
             try
             {
                 stream.Position = originalLength;
                 for (int i = 0; i < toMove.Count; i++)
                 {
                     var mip = toMove[i];
-                    mip.DataOffset = checked((int)stream.Position);
-                    stream.Write(payloads[i]);
+                    string key = writtenPayloads != null ? PayloadKey(mip.StorageType, mip.UncompressedSize, payloads[i]) : null;
+                    if (key != null && writtenPayloads.TryGetValue(key, out int existingOffset))
+                    {
+                        mip.DataOffset = existingOffset;
+                    }
+                    else
+                    {
+                        mip.DataOffset = checked((int)stream.Position);
+                        stream.Write(payloads[i]);
+                        if (key != null)
+                        {
+                            writtenPayloads[key] = mip.DataOffset;
+                            addedPayloads.Add(key);
+                        }
+                    }
                     mip.StorageType |= (StorageTypes)StorageFlags.externalFile;
                     mip.Mip = [];
                 }
@@ -84,9 +103,14 @@ namespace LegendaryExplorerCore.Textures
             {
                 export.Data = originalExport;
                 stream.SetLength(originalLength);
+                foreach (string key in addedPayloads) writtenPayloads.Remove(key);
                 throw;
             }
             return toMove.Count;
         }
+
+        /// <summary>Identifies a cooked mip payload: its compression, size and content.</summary>
+        public static string PayloadKey(StorageTypes storageType, int uncompressedSize, byte[] payload) =>
+            $"{(int)storageType & ~(int)StorageFlags.externalFile}:{uncompressedSize}:{Convert.ToHexString(SHA256.HashData(payload))}";
     }
 }

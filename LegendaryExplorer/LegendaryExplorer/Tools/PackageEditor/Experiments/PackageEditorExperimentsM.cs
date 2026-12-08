@@ -3871,7 +3871,7 @@ defaultproperties
             Debug.WriteLine($"Position: 0x{(stream.Position):X8}");
         }
 
-        private static void ConvertCover(IMEPackage srcPackage, IMEPackage destPackage)
+        internal static void ConvertCover(IMEPackage srcPackage, IMEPackage destPackage)
         {
             var levelDestExp = destPackage.FindExport("TheWorld.PersistentLevel");
             var destLevel = ObjectBinary.From<Level>(levelDestExp);

@@ -1226,6 +1226,11 @@ namespace LegendaryExplorer.UserControls.PackageEditorControls
             PackageEditorExperimentsScottina.MoveLargePackageStoredTexturesToTfc(GetPEWindow());
         }
 
+        private void PortLE2LevelToLE3_Click(object sender, RoutedEventArgs e)
+        {
+            PackageEditorExperimentsScottina.PortLE2LevelToLE3(GetPEWindow());
+        }
+
         private void MoveDlcModTextureReferencesToCurrentDlcTfc_Click(object sender, RoutedEventArgs e)
         {
             PackageEditorExperimentsScottina.MoveDlcModTextureReferencesToCurrentDlcTfc(GetPEWindow());

@@ -739,6 +739,141 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 });
         }
 
+        /// <summary>
+        /// Ports an LE2 BioP and the BioA files it streams (not BioD/BioSnd) to new LE3 levels in a chosen folder, without Kismet or
+        /// LE2-only classes, recompiling the ported materials. Asks once whether the ported textures go to a TFC or stay in the packages.
+        /// </summary>
+        public static async void PortLE2LevelToLE3(PackageEditorWindow pew)
+        {
+            const string title = "Port LE2 level to LE3";
+            var fileDialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Select the LE2 BioP to port",
+                Filter = "LE2 persistent level (BioP_*.pcc)|BioP_*.pcc|Package files (*.pcc)|*.pcc",
+            };
+            if (DirectoryMemory.ShowDialog(fileDialog, pew, LE2Directory.CookedPCPath) != true)
+                return;
+            string bioPPath = fileDialog.FileName;
+
+            var optionsDialog = new LE2LevelPortOptionsDialog(pew, bioPPath);
+            if (optionsDialog.ShowDialog() != true)
+                return;
+            var options = new LE2LevelPorter.PortOptions(optionsDialog.UseHighestMountedFiles, optionsDialog.CreateAndShowWeapons,
+                optionsDialog.UseCasualAppearance);
+
+            var folderDialog = new CommonOpenFileDialog
+            {
+                IsFolderPicker = true,
+                EnsurePathExists = true,
+                Title = "Select the folder for the ported LE3 files"
+            };
+            if (DirectoryMemory.ShowDialog(folderDialog, pew) != CommonFileDialogResult.Ok)
+                return;
+            string outputFolder = folderDialog.FileName;
+
+            List<string> bioAPaths;
+            List<string> missing;
+            pew.BusyText = "Finding the level's BioA files";
+            pew.IsBusy = true;
+            try
+            {
+                (bioPPath, bioAPaths, missing) = await Task.Run(() =>
+                {
+                    string bioP = options.UseHighestMountedFiles ? LE2LevelPorter.HighestMounted(bioPPath) : bioPPath;
+                    return (bioP, LE2LevelPorter.FindBioAFiles(bioP, options.UseHighestMountedFiles, out var notFound), notFound);
+                });
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(pew, e.Message, title, MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+            finally
+            {
+                pew.IsBusy = false;
+            }
+
+            var sources = new List<string> { bioPPath };
+            sources.AddRange(bioAPaths);
+            if (sources.Any(s => string.Equals(Path.GetDirectoryName(Path.GetFullPath(s)), Path.GetFullPath(outputFolder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
+            {
+                MessageBox.Show(pew, "The output folder holds LE2 files being ported, which the port would overwrite. Choose another folder.",
+                    title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string tfcName = GetPortTfcName(outputFolder, Path.GetFileNameWithoutExtension(bioPPath));
+            string tfcPath = Path.Combine(GetCookedFolder(outputFolder), tfcName + ".tfc");
+            string fileList = string.Join("\n", sources.Select(s => $"  {Path.GetFileName(s)}  ({GetGameFolderLabel(s)})"));
+            string missingText = missing.Count > 0 ? $"\n\nNot found, so not ported: {string.Join(", ", missing)}" : "";
+            var answer = MessageBox.Show(pew,
+                $"Port these LE2 files to LE3 in {outputFolder}:\n{fileList}{missingText}\n\n" +
+                "Kismet sequences and objects of LE2-only classes are left out. BioD and BioSnd files aren't ported. " +
+                "Files of the same name in the output folder are overwritten.\n\n" +
+                $"Move the ported textures into {tfcName}.tfc{(File.Exists(tfcPath) ? " (it exists already and will be added to)" : "")}?\n" +
+                "Yes: move them to the TFC.\nNo: keep them stored in the .pcc files.\nCancel: don't port.",
+                title, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Cancel)
+                return;
+            if (answer == MessageBoxResult.No)
+                tfcPath = null;
+
+            pew.BusyText = "Porting level";
+            pew.IsBusy = true;
+            List<string> report;
+            try
+            {
+                var progress = new Progress<string>(text => pew.BusyText = text);
+                report = await Task.Run(() => LE2LevelPorter.Port(bioPPath, bioAPaths, outputFolder, tfcPath, options, progress));
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(pew, e.FlattenException(), title, MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+            finally
+            {
+                pew.IsBusy = false;
+            }
+
+            new ListDialog(report, title,
+                $"Ported {sources.Count} files to {outputFolder}. Bake LE3 lighting for the level: LE2 lightmaps and shadow maps don't light it correctly in LE3.",
+                pew).Show();
+        }
+
+        /// <summary>Where a package comes from: its DLC folder, BioGame for the base game, or its folder otherwise.</summary>
+        private static string GetGameFolderLabel(string path)
+        {
+            var folder = Directory.GetParent(path);
+            return folder?.Name.Equals(MEDirectories.CookedName(MEGame.LE2), StringComparison.OrdinalIgnoreCase) == true && folder.Parent != null
+                ? folder.Parent.Name
+                : folder?.FullName ?? path;
+        }
+
+        private static string GetPortTfcName(string outputFolder, string bioPName)
+        {
+            for (var directory = new DirectoryInfo(outputFolder); directory != null; directory = directory.Parent)
+            {
+                if (!directory.Name.StartsWith("DLC_", StringComparison.OrdinalIgnoreCase)) continue;
+                string name = $"Textures_{directory.Name}";
+                bool bioWares = MEDirectories.BasegameTFCs(MEGame.LE3).Contains(name, StringComparer.OrdinalIgnoreCase)
+                                || MEDirectories.OfficialDLC(MEGame.LE3).Any(dlc => $"Textures_{dlc}".Equals(name, StringComparison.OrdinalIgnoreCase));
+                return bioWares ? $"Textures_{bioPName}" : name;
+            }
+            return $"Textures_{bioPName}";
+        }
+
+        private static string GetCookedFolder(string folder)
+        {
+            string cookedName = MEDirectories.CookedName(MEGame.LE3);
+            for (var directory = new DirectoryInfo(folder); directory != null; directory = directory.Parent)
+            {
+                if (directory.Name.Equals(cookedName, StringComparison.OrdinalIgnoreCase))
+                    return directory.FullName;
+            }
+            return folder;
+        }
+
         public static void MoveLargePackageStoredTexturesToTfc(PackageEditorWindow pew)
         {
             if (pew?.Pcc == null)

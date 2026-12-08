@@ -68,6 +68,40 @@ public class TextureCacheMoverTests
     }
 
     [TestMethod]
+    public void IdenticalPayloadsAreWrittenOnceWithASharedPayloadMap()
+    {
+        GlobalTest.Init();
+        string directory = NewDirectory();
+        try
+        {
+            using var first = MEPackageHandler.CreateMemoryEmptyPackage(Path.Combine(directory, "First.pcc"), MEGame.LE3);
+            using var second = MEPackageHandler.CreateMemoryEmptyPackage(Path.Combine(directory, "Second.pcc"), MEGame.LE3);
+            var firstTexture = CreateTexture(first, "Texture2D");
+            var secondTexture = CreateTexture(second, "Texture2D");
+            var expected = new Texture2D(firstTexture).Mips.Select(m => Texture2D.GetTextureData(m, MEGame.LE3)).ToList();
+            string cache = Path.Combine(directory, "Textures_DLC_MOD_Test.tfc");
+            var written = new System.Collections.Generic.Dictionary<string, int>();
+
+            Assert.AreEqual(2, TextureCacheMover.MoveToCache(firstTexture, cache, written));
+            long lengthAfterFirst = new FileInfo(cache).Length;
+            Assert.AreEqual(2, TextureCacheMover.MoveToCache(secondTexture, cache, written));
+
+            Assert.AreEqual(lengthAfterFirst, new FileInfo(cache).Length);
+            var firstMips = ((UTexture2D)ObjectBinary.From(firstTexture)).Mips;
+            var secondMips = ((UTexture2D)ObjectBinary.From(secondTexture)).Mips;
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.IsFalse(secondMips[i].IsLocallyStored);
+                Assert.AreEqual(firstMips[i].DataOffset, secondMips[i].DataOffset);
+            }
+            var readBack = new Texture2D(secondTexture).Mips.Select(m => Texture2D.GetTextureData(m, MEGame.LE3)).ToList();
+            for (int i = 0; i < expected.Count; i++)
+                CollectionAssert.AreEqual(expected[i], readBack[i]);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
     [DataRow("ShadowMapTexture2D", 1, MEGame.ME3)]
     [DataRow("ShadowMapTexture2D", 4, MEGame.ME3)]
     [DataRow("ShadowMapTexture2D", 8, MEGame.ME3)]
