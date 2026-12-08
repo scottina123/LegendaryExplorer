@@ -350,13 +350,7 @@ public partial class LevelEditor
                 contextMenu.Items.Add(generateLightmassMenu);
             }
 
-            var stripLightMapItem = new MenuItem { Header = "Strip LightMap (EXPERIMENTAL)", IsEnabled = canEdit };
-            stripLightMapItem.Click += (_, _) => StripStaticMeshComponentLightmap(actor, smcExport);
-            contextMenu.Items.Add(stripLightMapItem);
-
-            var stripShadowMapItem = new MenuItem { Header = "Strip ShadowMap (EXPERIMENTAL)", IsEnabled = canEdit };
-            stripShadowMapItem.Click += (_, _) => StripStaticMeshComponentShadowmap(actor, smcExport);
-            contextMenu.Items.Add(stripShadowMapItem);
+            AddStripStaticLightingItems(contextMenu, actor);
 
             var replaceMeshItem = new MenuItem
             {
@@ -366,6 +360,11 @@ public partial class LevelEditor
             };
             replaceMeshItem.Click += (_, _) => ReplaceStaticMesh(actor, smcExport);
             contextMenu.Items.Add(replaceMeshItem);
+        }
+        else
+        {
+            //(the clicked actor has no static mesh, but other selected actors may)
+            AddStripStaticLightingItems(contextMenu, actor);
         }
 
         var skeletalMeshComponents = GetSkeletalMeshComponentExports(actor);
@@ -753,23 +752,38 @@ public partial class LevelEditor
             .Distinct()
             .ToList();
 
-    private void StripStaticMeshComponentLightmap(ActorProxy actor, ExportEntry componentExport)
+    /// <summary>
+    /// Strip LightMap / Strip ShadowMap, for the clicked actor or, when it's part of a multi-selection, every selected actor with a static mesh
+    /// (the targets upstream's Delete and Duplicate use: <see cref="ResolveActionTargets"/>). Read-only actors are left out
+    /// </summary>
+    private void AddStripStaticLightingItems(ContextMenu contextMenu, ActorProxy clicked)
     {
-        if (componentExport is null) return;
-        WriteMenuFlag(() =>
-        {
-            SelectActor(actor, false);
-            PackageEditorExperimentsM.StripLightmap(componentExport);
-        });
+        var components = ResolveActionTargets(clicked)
+            .Where(target => !target.IsReadOnly && target.Export is not null)
+            .Select(GetStaticMeshComponentExport)
+            .Where(export => export is not null)
+            .Distinct()
+            .ToList();
+        if (components.Count == 0) return;
+
+        string actors = components.Count > 1 ? $" from {components.Count} Actors" : "";
+        bool canEdit = CanEditScene;
+        var stripLightMapItem = new MenuItem { Header = $"Strip LightMap{actors} (EXPERIMENTAL)", IsEnabled = canEdit };
+        stripLightMapItem.Click += (_, _) => StripStaticLighting(clicked, components, PackageEditorExperimentsM.StripLightmap);
+        contextMenu.Items.Add(stripLightMapItem);
+
+        var stripShadowMapItem = new MenuItem { Header = $"Strip ShadowMap{actors} (EXPERIMENTAL)", IsEnabled = canEdit };
+        stripShadowMapItem.Click += (_, _) => StripStaticLighting(clicked, components, PackageEditorExperimentsM.StripShadowmap);
+        contextMenu.Items.Add(stripShadowMapItem);
     }
 
-    private void StripStaticMeshComponentShadowmap(ActorProxy actor, ExportEntry componentExport)
+    private void StripStaticLighting(ActorProxy clicked, IReadOnlyList<ExportEntry> components, Action<ExportEntry> strip)
     {
-        if (componentExport is null) return;
         WriteMenuFlag(() =>
         {
-            SelectActor(actor, false);
-            PackageEditorExperimentsM.StripShadowmap(componentExport);
+            //(a single actor is selected as before; a multi-selection is kept)
+            if (ResolveActionTargets(clicked).Count == 1) SelectActor(clicked, false);
+            foreach (ExportEntry component in components) strip(component);
         });
     }
 
