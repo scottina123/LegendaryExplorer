@@ -1,4 +1,5 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Threading;
 using LegendaryExplorerCore.Gammtek.Extensions.Collections.Generic;
 using LegendaryExplorerCore.Packages;
@@ -6,10 +7,106 @@ using LegendaryExplorerCore.Unreal;
 
 namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 {
+    /// <summary>
+    /// Accumulates per-class usages and top-level property descriptors locally for one package
+    /// without locking, then flushes once per distinct class into <see cref="ConcurrentAssetDB"/>.
+    /// </summary>
+    internal sealed class PackageClassBatch
+    {
+        public sealed class LocalClassEntry
+        {
+            public readonly string ClassName;
+            public readonly List<ClassUsage> Usages = new();
+            public readonly Dictionary<long, int> Properties = new();
+
+            public LocalClassEntry(string className)
+            {
+                ClassName = className;
+            }
+        }
+
+        private readonly List<LocalClassEntry> _entries = new();
+
+        public LocalClassEntry CreateEntry(string className)
+        {
+            var entry = new LocalClassEntry(className);
+            _entries.Add(entry);
+            return entry;
+        }
+
+        public void FlushTo(IMEPackage pcc, ConcurrentAssetDB db, bool isMod)
+        {
+            IReadOnlyList<string> names = pcc.Names;
+            foreach (LocalClassEntry local in _entries)
+            {
+                if (local.Usages.Count == 0)
+                {
+                    continue;
+                }
+
+                string className = local.ClassName;
+                lock (db.ClassLocks.GetOrAdd(className, static _ => new Lock()))
+                {
+                    if (!db.GeneratedClasses.TryGetValue(className, out ConcurrentAssetDB.ScanTimeClassRecord classRecord))
+                    {
+                        classRecord = new ConcurrentAssetDB.ScanTimeClassRecord { Class = className, IsModOnly = isMod };
+                        db.GeneratedClasses[className] = classRecord;
+                    }
+
+                    classRecord.Usages.AddRange(local.Usages);
+
+                    foreach (var (propKey, typeIdx) in local.Properties)
+                    {
+                        int nameIdx = (int)(propKey >> 32);
+                        int num = (int)propKey;
+                        string propName = names[nameIdx];
+                        string instancedPropName = num == 0 ? propName : new NameReference(propName, num).Instanced;
+                        if (!classRecord.PropertyRecords.ContainsKey(instancedPropName))
+                        {
+                            classRecord.PropertyRecords.Add(instancedPropName, new PropertyRecord(instancedPropName, names[typeIdx]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     class ClassScanner : AssetScanner
     {
         public ClassScanner() : base()
         {
+        }
+
+        public static void ScanClassDefinition(ExportScanInfo e, ConcurrentAssetDB db)
+        {
+            var newClassRecord = new ConcurrentAssetDB.ScanTimeClassRecord(e.Export.ObjectName, e.FileKey, e.Export.UIndex, e.Export.SuperClassName) { IsModOnly = e.IsMod };
+            var classUsage = new ClassUsage(e.FileKey, e.Export.UIndex, false, e.IsMod);
+            var objectNameInstanced = e.ObjectNameInstanced;
+
+            lock (db.ClassLocks.GetOrAdd(objectNameInstanced, static _ => new Lock()))
+            {
+                if (db.GeneratedClasses.TryGetValue(objectNameInstanced, out ConcurrentAssetDB.ScanTimeClassRecord oldVal))
+                {
+                    if (oldVal.DefinitionFile < 0) //fake classrecord, created when a usage was found
+                    {
+                        newClassRecord.Usages.AddRange(oldVal.Usages);
+                        newClassRecord.Usages.Add(classUsage);
+                        newClassRecord.PropertyRecords.AddRange(oldVal.PropertyRecords);
+                        newClassRecord.IsModOnly = e.IsMod & oldVal.IsModOnly;
+                        db.GeneratedClasses[objectNameInstanced] = newClassRecord;
+                    }
+                    else
+                    {
+                        oldVal.Usages.Add(classUsage);
+                        oldVal.IsModOnly &= e.IsMod;
+                    }
+                }
+                else
+                {
+                    newClassRecord.Usages.Add(classUsage);
+                    db.GeneratedClasses[objectNameInstanced] = newClassRecord;
+                }
+            }
         }
 
         public override void ScanExport(ExportScanInfo e, ConcurrentAssetDB db, AssetDBScanOptions options)
@@ -17,13 +114,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             if (e.ClassName != "Class")
             {
                 IMEPackage pcc = e.Export.FileRef;
-                var data = e.Export.DataReadOnly;
-                int pos = e.Export.GetPropertyStart();
+                var data = e.DataReadOnly;
+                int pos = e.PropertyStart;
                 bool modernEngineVersion = pcc.Game >= MEGame.ME3 || pcc.Platform == MEPackage.GamePlatform.PS3;
                 var classUsage = new ClassUsage(e.FileKey, e.Export.UIndex, e.IsDefault, e.IsMod);
 
-                //providing a lambda that returns a new Lock prevents 100s of MBs of allocations,
-                //since a static lambda is allocated once, then cached
                 lock (db.ClassLocks.GetOrAdd(e.ClassName, static _ => new Lock()))
                 {
                     if (!db.GeneratedClasses.TryGetValue(e.ClassName, out ConcurrentAssetDB.ScanTimeClassRecord classRecord))
@@ -33,15 +128,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     }
                     classRecord.Usages.Add(classUsage);
 
-                    /* ExportScanInfo:Properties is lazy-loaded, since it is one of the most expensive parts of AssetDatabase generation.
-                     * But lazy-loading is pointless if we get properties here, since this is run on every non-Class export.
-                     * Luckily, we don't actually need the full PropertyCollection here, just the name and type of the top-level properties.
-                     * Those can be read with a simple manual parse.
-                     * This could be done outside the lock, but that would create a LOT of garbage,
-                     * since more than 99% of PropertyRecords will be repeats, and only within the lock can we check if they already exist.
-                     * This is a pretty fast loop, so avoiding the allocations is a greater performance boost than spending less time in the lock
-                     */
-                    while (pos + 8 < data.Length)
+                    while (pos + 8 <= data.Length)
                     {
                         string propName = pcc.GetNameEntry(MemoryMarshal.Read<int>(data[pos..]));
                         pos += 4;
@@ -52,6 +139,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         }
                         if (propName == "None")
                         {
+                            e.PropsEnd = pos + 4;
                             break;
                         }
                         if (propName == "Tag")
@@ -94,34 +182,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             }
             else
             {
-                var newClassRecord = new ConcurrentAssetDB.ScanTimeClassRecord(e.Export.ObjectName, e.FileKey, e.Export.UIndex, e.Export.SuperClassName) { IsModOnly = e.IsMod };
-                var classUsage = new ClassUsage(e.FileKey, e.Export.UIndex, false, e.IsMod);
-                var objectNameInstanced = e.ObjectNameInstanced;
-
-                lock (db.ClassLocks.GetOrAdd(objectNameInstanced, new Lock()))
-                {
-                    if (db.GeneratedClasses.TryGetValue(objectNameInstanced, out ConcurrentAssetDB.ScanTimeClassRecord oldVal))
-                    {
-                        if (oldVal.DefinitionFile < 0) //fake classrecord, created when a usage was found
-                        {
-                            newClassRecord.Usages.AddRange(oldVal.Usages);
-                            newClassRecord.Usages.Add(classUsage);
-                            newClassRecord.PropertyRecords.AddRange(oldVal.PropertyRecords);
-                            newClassRecord.IsModOnly = e.IsMod & oldVal.IsModOnly;
-                            db.GeneratedClasses[objectNameInstanced] = newClassRecord;
-                        }
-                        else
-                        {
-                            oldVal.Usages.Add(classUsage);
-                            oldVal.IsModOnly &= e.IsMod;
-                        }
-                    }
-                    else
-                    {
-                        newClassRecord.Usages.Add(classUsage);
-                        db.GeneratedClasses[objectNameInstanced] = newClassRecord;
-                    }
-                }
+                ScanClassDefinition(e, db);
             }
         }
     }

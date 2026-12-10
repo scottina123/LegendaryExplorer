@@ -402,6 +402,21 @@ namespace LegendaryExplorerCore.Packages
         public Stream OpenExportDataStream(ExportEntry exportEntry);
 
         /// <summary>
+        /// Reads an export's pre-property binary and tagged properties (through the terminating None) directly from
+        /// the underlying stream into <paramref name="buffer"/> (replacing it from <see cref="System.Buffers.ArrayPool{T}.Shared"/>
+        /// when larger capacity is needed), skipping any trailing binary payload on large exports.
+        /// Returns the number of bytes populated in <paramref name="buffer"/>, or -1 if the export cannot be
+        /// read as property-only (such as non-native endian) and the caller should fall back to <see cref="LoadExport(ExportEntry, bool)"/>.
+        /// </summary>
+        public int ReadExportPropertiesIntoBuffer(ExportEntry exportEntry, ref byte[] buffer, out int propStart, out int propsEnd, out bool isFullData, int precomputedPropStart = -1);
+
+        /// <summary>
+        /// Reads bytes from <paramref name="exportEntry"/> starting at <paramref name="exportRelativeOffset"/>
+        /// directly from the underlying stream without loading the full export data into memory.
+        /// </summary>
+        public int ReadExportBytes(ExportEntry exportEntry, int exportRelativeOffset, Span<byte> destination);
+
+        /// <summary>
         /// Unloads export data from memory. Optionally can unload parent exports as well, up until the first import encountered.
         /// </summary>
         /// <param name="uIndex">The export uindex to unload</param>

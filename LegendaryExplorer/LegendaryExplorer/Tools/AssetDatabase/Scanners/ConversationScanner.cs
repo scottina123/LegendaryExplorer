@@ -139,7 +139,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             var conversationName = convEntry.ObjectName.Instanced;
             var packageName = e.FileName;
             var exportIndex = e.Export.UIndex;
-            var ownerFriendlyName = ResolveFriendlyOwnerName(e.Export.FileRef, ownerObjectRef);
+            var ownerFriendlyName = ResolveFriendlyOwnerName(e, e.Export.FileRef, ownerObjectRef);
 
             db.GeneratedConvo.AddOrUpdate(GetConversationLookupKey(conversationName),
                                          _ => new Conversation(conversationName,
@@ -175,7 +175,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                                          });
         }
 
-        private static string ResolveFriendlyOwnerName(IMEPackage package, int ownerObjectRef)
+        private static string ResolveFriendlyOwnerName(ExportScanInfo e, IMEPackage package, int ownerObjectRef)
         {
             if (package == null || ownerObjectRef <= 0 || !package.TryGetUExport(ownerObjectRef, out var ownerVar))
             {
@@ -186,7 +186,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             {
                 case "SeqVar_Object":
                 {
-                    var objValue = ownerVar.GetProperty<ObjectProperty>("ObjValue");
+                    var objValue = e.GetOtherExportProperties(ownerVar)?.GetProp<ObjectProperty>("ObjValue");
                     if (objValue == null || objValue.Value <= 0 || !package.TryGetEntry(objValue.Value, out var actorEntry))
                     {
                         return null;
@@ -194,7 +194,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 
                     if (actorEntry is ExportEntry actorExport)
                     {
-                        var actorTag = actorExport.GetProperty<NameProperty>("Tag")?.Value.Instanced;
+                        var actorTag = e.GetOtherExportProperties(actorExport)?.GetProp<NameProperty>("Tag")?.Value.Instanced;
                         if (!string.IsNullOrWhiteSpace(actorTag))
                         {
                             return actorTag;
@@ -202,7 +202,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 
                         if (actorExport.HasArchetype && actorExport.Archetype is ExportEntry archetype)
                         {
-                            var archetypeTag = archetype.GetProperty<NameProperty>("Tag")?.Value.Instanced;
+                            var archetypeTag = e.GetOtherExportProperties(archetype)?.GetProp<NameProperty>("Tag")?.Value.Instanced;
                             if (!string.IsNullOrWhiteSpace(archetypeTag))
                             {
                                 return archetypeTag;
@@ -214,7 +214,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 }
                 case "BioSeqVar_ObjectFindByTag":
                 {
-                    var tagProperty = ownerVar.GetProperty<Property>("m_sObjectTagToFind");
+                    var tagProperty = e.GetOtherExportProperties(ownerVar)?.GetProp<Property>("m_sObjectTagToFind");
                     var tagName = tagProperty switch
                     {
                         NameProperty nameProperty => nameProperty.Value.Instanced,

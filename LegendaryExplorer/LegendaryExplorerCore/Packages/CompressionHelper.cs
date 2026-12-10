@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -534,14 +535,20 @@ namespace LegendaryExplorerCore.Packages
                 return _position;
             }
 
+            private bool _disposed;
+
             protected override void Dispose(bool disposing)
             {
-                // Segment is not rented from Memory Manager
-                // Disabled 06/18/2022 by Mgamerz
-                //if (disposing)
-                //{
-                //    MemoryManager.ReturnByteArray(Segment);
-                //}
+                if (!_disposed && disposing)
+                {
+                    _disposed = true;
+                    byte[] segment = Segment;
+                    Segment = null;
+                    if (segment is not null)
+                    {
+                        ArrayPool<byte>.Shared.Return(segment);
+                    }
+                }
             }
 
             public override void Write(byte[] buffer, int offset, int count) => throw new InvalidOperationException("This stream is read-only!");
@@ -626,7 +633,7 @@ namespace LegendaryExplorerCore.Packages
                 segStartPos = firstChunkOffset = Chunks.MinBy(x => x.uncompressedOffset).uncompressedOffset;
                 var fullUncompressedSize = Chunks.Sum(x => x.uncompressedSize);
                 _length = fullUncompressedSize + firstChunkOffset;
-                Segment = new byte[maxBlockSize];
+                Segment = ArrayPool<byte>.Shared.Rent(maxBlockSize);
             }
 
             protected override void MoveToNextBlockAndDecompress()
@@ -659,7 +666,7 @@ namespace LegendaryExplorerCore.Packages
         private sealed class PackageDecompressionFileStream : PackageDecompressionStreamBase
         {
             private readonly FileStream BaseStream;
-            private readonly byte[] compressedBlock;
+            private byte[] compressedBlock;
 
             //filestream position must be immediately after numchunks. Should only be used for PC ME games. No console or UDK
             public PackageDecompressionFileStream(FileStream fs, int maxUncompressedBlockSize, UnrealPackageFile.CompressionType compressionType, int numChunks)
@@ -676,8 +683,8 @@ namespace LegendaryExplorerCore.Packages
                     UnrealPackageFile.CompressionType.LZMA => maxUncompressedBlockSize * 2,
                     _ => throw new ArgumentOutOfRangeException(nameof(compressionType), compressionType, null)
                 };
-                compressedBlock = new byte[maxCompressedBlockSize];
-                Segment = new byte[maxUncompressedBlockSize];
+                compressedBlock = ArrayPool<byte>.Shared.Rent(maxCompressedBlockSize);
+                Segment = ArrayPool<byte>.Shared.Rent(maxUncompressedBlockSize);
 
                 Chunks = new List<Chunk>(numChunks);
                 for (int i = 0; i < numChunks; i++)
@@ -750,6 +757,20 @@ namespace LegendaryExplorerCore.Packages
                 BaseStream.JumpTo(chunk.compressedOffset + blockstart);
                 BaseStream.Read(datain);
                 return datain;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    byte[] comp = compressedBlock;
+                    compressedBlock = null;
+                    if (comp is not null)
+                    {
+                        ArrayPool<byte>.Shared.Return(comp);
+                    }
+                }
+                base.Dispose(disposing);
             }
         }
     }

@@ -39,7 +39,7 @@ internal sealed class BioMorphScanner : AssetScanner
 
         ExportEntry materialOverride = e.Properties.GetProp<ObjectProperty>("m_oMaterialOverrides")?
             .ResolveToEntry(e.Export.FileRef) as ExportEntry;
-        PropertyCollection materialProperties = materialOverride?.GetProperties();
+        PropertyCollection materialProperties = e.GetOtherExportProperties(materialOverride);
         BioMorphScalarRecord[] scalarOverrides = materialProperties?
             .GetProp<ArrayProperty<StructProperty>>("m_aScalarOverrides")?
             .Select(scalar => new BioMorphScalarRecord(

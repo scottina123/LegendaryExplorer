@@ -35,7 +35,7 @@ internal sealed class BioPlanetScanner : AssetScanner
 
         var scalars = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         var vectors = new Dictionary<string, BioPlanetVectorParameterRecord>(StringComparer.OrdinalIgnoreCase);
-        ReadMaterialOverrides(material, scalars, vectors, []);
+        ReadMaterialOverrides(e, material, scalars, vectors, []);
         if (scalars.Count == 0 && vectors.Count == 0)
         {
             return;
@@ -57,7 +57,7 @@ internal sealed class BioPlanetScanner : AssetScanner
         db.GeneratedBioPlanetMaterials.TryAdd($"{e.FileKey}:{e.Export.UIndex}:{(byte)layer}", profile);
     }
 
-    private static void ReadMaterialOverrides(ExportEntry material,
+    private static void ReadMaterialOverrides(ExportScanInfo e, ExportEntry material,
         IDictionary<string, float> scalars,
         IDictionary<string, BioPlanetVectorParameterRecord> vectors,
         HashSet<int> visited)
@@ -67,32 +67,46 @@ internal sealed class BioPlanetScanner : AssetScanner
             return;
         }
 
-        if (material.GetProperty<ObjectProperty>("Parent")?.ResolveToEntry(material.FileRef)
-            is ExportEntry parent)
+        PropertyCollection materialProps = e.GetOtherExportProperties(material);
+        if (materialProps is null)
         {
-            ReadMaterialOverrides(parent, scalars, vectors, visited);
+            return;
         }
 
-        foreach (ScalarParameter parameter in ScalarParameter.GetScalarParameters(material, true) ?? [])
+        if (materialProps.GetProp<ObjectProperty>("Parent")?.ResolveToEntry(material.FileRef)
+            is ExportEntry parent)
         {
-            if (IsValidParameter(parameter.ParameterName) && float.IsFinite(parameter.ParameterValue))
+            ReadMaterialOverrides(e, parent, scalars, vectors, visited);
+        }
+
+        if (materialProps.GetProp<ArrayProperty<StructProperty>>("ScalarParameterValues") is { } scalarProps)
+        {
+            foreach (StructProperty sp in scalarProps)
             {
-                scalars[parameter.ParameterName] = parameter.ParameterValue;
+                ScalarParameter parameter = ScalarParameter.FromStruct(sp);
+                if (IsValidParameter(parameter.ParameterName) && float.IsFinite(parameter.ParameterValue))
+                {
+                    scalars[parameter.ParameterName] = parameter.ParameterValue;
+                }
             }
         }
 
-        foreach (VectorParameter parameter in VectorParameter.GetVectorParameters(material, true) ?? [])
+        if (materialProps.GetProp<ArrayProperty<StructProperty>>("VectorParameterValues") is { } vectorProps)
         {
-            // CFVector4 follows the existing Material Editor layout: W=R, X=G, Y=B, Z=A.
-            float r = parameter.ParameterValue.W;
-            float g = parameter.ParameterValue.X;
-            float b = parameter.ParameterValue.Y;
-            float a = parameter.ParameterValue.Z;
-            if (IsValidParameter(parameter.ParameterName)
-                && float.IsFinite(r) && float.IsFinite(g) && float.IsFinite(b) && float.IsFinite(a))
+            foreach (StructProperty vp in vectorProps)
             {
-                vectors[parameter.ParameterName] = new BioPlanetVectorParameterRecord(
-                    parameter.ParameterName, r, g, b, a);
+                VectorParameter parameter = VectorParameter.FromStruct(vp);
+                // CFVector4 follows the existing Material Editor layout: W=R, X=G, Y=B, Z=A.
+                float r = parameter.ParameterValue.W;
+                float g = parameter.ParameterValue.X;
+                float b = parameter.ParameterValue.Y;
+                float a = parameter.ParameterValue.Z;
+                if (IsValidParameter(parameter.ParameterName)
+                    && float.IsFinite(r) && float.IsFinite(g) && float.IsFinite(b) && float.IsFinite(a))
+                {
+                    vectors[parameter.ParameterName] = new BioPlanetVectorParameterRecord(
+                        parameter.ParameterName, r, g, b, a);
+                }
             }
         }
     }

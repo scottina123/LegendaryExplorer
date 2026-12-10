@@ -49,7 +49,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 
             // Most exports hold no string refs, and parsing every export's properties is one of the most expensive
             // parts of database generation. Parse only the exports whose property headers show they can hold one.
-            if (!StringRefPropertyProbe.MayContainStringRefs(e.Export))
+            bool mayContainStringRefs = e.HasPrecomputedStringRefProbe
+                ? e.MayContainStringRefs
+                : StringRefPropertyProbe.MayContainStringRefs(e.Export, e.DataReadOnly, e.PropertyStart);
+            if (!mayContainStringRefs)
             {
                 return;
             }
@@ -95,6 +98,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 
         private static void ScanCodexMap(ExportScanInfo e, ConcurrentAssetDB db)
         {
+            e.EnsureFullExportLoaded();
             var codexMap = ObjectBinary.From<BioCodexMap>(e.Export);
             foreach (var section in codexMap.Sections)
             {
@@ -111,6 +115,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 
         private static void ScanQuestMap(ExportScanInfo e, ConcurrentAssetDB db)
         {
+            e.EnsureFullExportLoaded();
             var questMap = ObjectBinary.From<BioQuestMap>(e.Export);
             foreach (var quest in questMap.Quests)
             {

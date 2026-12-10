@@ -66,7 +66,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             }
        
             // Don't inventory BMICs or actor-specific MICs.
-            if (e.Export.IsA("MaterialInstance") && e.ClassName != "BioMaterialInstanceConstant" && e.Export.GetRootName() != "TheWorld")
+            if (e.IsMaterialInstance && e.ClassName != "BioMaterialInstanceConstant" && e.Export.GetRootName() != "TheWorld")
             {
                 if (e.Export.ObjectName == e.Export.ClassName)
                     return; // Not unique. We do not use instancing here.
@@ -117,13 +117,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
         private (List<MatSetting> Settings, string[] UsedOn, string ParentMaterialKey) GetMaterialSettings(ExportScanInfo e, ConcurrentAssetDB db)
         {
             var mSets = new List<MatSetting>();
-            var usedOn = GetMaterialUsageTargets(e.Properties.OfType<BoolProperty>());
-            var parentMaterialKey = GetParentMaterialKey(e.Export);
+            var props = e.Properties;
+            var usedOn = GetMaterialUsageTargets(props.OfType<BoolProperty>());
+            var parentMaterialKey = GetParentMaterialKey(e.Export, props);
 
             if (e.ClassName == "Material" && !db.GeneratedMats.ContainsKey(e.ObjectNameInstanced) &&
                 !e.IsDefault) //Run material settings
             {
-                foreach (var p in e.Properties)
+                foreach (var p in props)
                 {
                     TryCreateMatFilter(p, e, db);
                     MatSetting pSet;
@@ -135,7 +136,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                             if (param.Value > 0)
                             {
                                 var exprsn = e.Export.FileRef.GetUExport(param.Value);
-                                var exprsnProps = exprsn.GetProperties();
+                                var exprsnProps = e.GetOtherExportProperties(exprsn);
                                 var paramName = "n/a";
                                 var paramNameProp = exprsnProps.GetProp<NameProperty>("ParameterName");
                                 if (paramNameProp != null)
@@ -197,29 +198,41 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 }
             }
 
-            if (e.Export.IsA("MaterialInstance"))
+            if (e.IsMaterialInstance)
             {
                 // Get the parent mat.
-                var parent = e.Export.GetProperty<ObjectProperty>("Parent");
+                var parent = props.GetProp<ObjectProperty>("Parent");
                 if (parent != null && e.Export.FileRef.TryGetEntry(parent.Value, out var entry))
                 {
                     mSets.Add(new MatSetting("Parent", parent.Name, null));
                 }
 
-                foreach (var scalarParameter in ScalarParameter.GetScalarParameters(e.Export, true) ?? [])
+                if (props.GetProp<ArrayProperty<StructProperty>>("ScalarParameterValues") is { } scalarProps)
                 {
-                    mSets.Add(new MatSetting("ScalarParameter", scalarParameter.ParameterName, scalarParameter.ParameterValue.ToString()));
+                    foreach (var sp in scalarProps)
+                    {
+                        var scalarParameter = ScalarParameter.FromStruct(sp);
+                        mSets.Add(new MatSetting("ScalarParameter", scalarParameter.ParameterName, scalarParameter.ParameterValue.ToString()));
+                    }
                 }
 
-                foreach (var vectorParameter in VectorParameter.GetVectorParameters(e.Export, true) ?? [])
+                if (props.GetProp<ArrayProperty<StructProperty>>("VectorParameterValues") is { } vectorProps)
                 {
-                    var linearColor = $"R:{vectorParameter.ParameterValue.W} G:{vectorParameter.ParameterValue.X} B:{vectorParameter.ParameterValue.Y} A:{vectorParameter.ParameterValue.Z}";
-                    mSets.Add(new MatSetting("VectorParameter", vectorParameter.ParameterName, linearColor));
+                    foreach (var vp in vectorProps)
+                    {
+                        var vectorParameter = VectorParameter.FromStruct(vp);
+                        var linearColor = $"R:{vectorParameter.ParameterValue.W} G:{vectorParameter.ParameterValue.X} B:{vectorParameter.ParameterValue.Y} A:{vectorParameter.ParameterValue.Z}";
+                        mSets.Add(new MatSetting("VectorParameter", vectorParameter.ParameterName, linearColor));
+                    }
                 }
 
-                foreach (var textureParameter in TextureParameter.GetTextureParameters(e.Export, true) ?? [])
+                if (props.GetProp<ArrayProperty<StructProperty>>("TextureParameterValues") is { } textureProps)
                 {
-                    mSets.Add(new MatSetting("TextureParameterValue", textureParameter.ParameterName, GetReferencedTextureName(textureParameter.ParameterValue, e.Export.FileRef)));
+                    foreach (var tp in textureProps)
+                    {
+                        var textureParameter = TextureParameter.FromStruct(tp);
+                        mSets.Add(new MatSetting("TextureParameterValue", textureParameter.ParameterName, GetReferencedTextureName(textureParameter.ParameterValue, e.Export.FileRef)));
+                    }
                 }
 
                 mSets.Add(new MatSetting("IsInstance", "true", null));
@@ -228,10 +241,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             return (mSets, usedOn, parentMaterialKey);
         }
 
-        private static string GetParentMaterialKey(ExportEntry export)
+        private static string GetParentMaterialKey(ExportEntry export, PropertyCollection props)
         {
-            var parentProperty = export.GetProperty<ObjectProperty>("Parent")
-                                 ?? export.GetProperty<ObjectProperty>("m_pBaseMaterial");
+            var parentProperty = props.GetProp<ObjectProperty>("Parent")
+                                 ?? props.GetProp<ObjectProperty>("m_pBaseMaterial");
             if (parentProperty == null || parentProperty.Value == 0)
             {
                 return null;

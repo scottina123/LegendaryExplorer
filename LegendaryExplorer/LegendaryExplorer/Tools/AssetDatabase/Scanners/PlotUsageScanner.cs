@@ -98,6 +98,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     break;
                 case "BioStateEventMap":
                 {
+                    e.EnsureFullExportLoaded();
                     BioStateEventMap map = ObjectBinary.From<BioStateEventMap>(e.Export);
                     foreach (var evt in map.StateEvents)
                     {
@@ -137,6 +138,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     // The data in this codex map does not seem to be used in game. IDs are not in bool table
                     if (e.Export.ObjectName.Name == "DataManualMap") break;
 
+                    e.EnsureFullExportLoaded();
                     BioCodexMap codexMap = ObjectBinary.From<BioCodexMap>(e.Export);
                     foreach (var page in codexMap.Pages)
                     {
@@ -146,6 +148,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 }
                 case "BioQuestMap":
                 {
+                    e.EnsureFullExportLoaded();
                     BioQuestMap questMap = ObjectBinary.From<BioQuestMap>(e.Export);
                     foreach (var quest in questMap.Quests)
                     {

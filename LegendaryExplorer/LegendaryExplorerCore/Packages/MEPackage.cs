@@ -8,6 +8,7 @@ using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using Newtonsoft.Json;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -15,6 +16,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using static LegendaryExplorerCore.Unreal.UnrealFlags;
@@ -164,6 +166,7 @@ namespace LegendaryExplorerCore.Packages
             public bool OnlyHeader;
             public Func<ExportEntry, bool> DataLoadPredicate;
             public bool LazyLoad;
+            public bool ReadOnlyScan;
         }
 
         public static Func<PackageLoadParameters, MEPackage> RegisterStreamLoader()
@@ -524,14 +527,25 @@ namespace LegendaryExplorerCore.Packages
             //read namelist
             inStream.JumpTo(NameOffset);
             names = new List<string>(NameCount);
-            nameLookupTable.EnsureCapacity(NameCount);
+            bool buildNameLookup = !parameters.ReadOnlyScan;
+            if (buildNameLookup)
+            {
+                nameLookupTable.EnsureCapacity(NameCount);
+            }
+            else
+            {
+                nameLookupTableNeedsBuild = true;
+            }
             if (Game > MEGame.ME2 && inStream is CompressionHelper.PackageDecompressionStreamBase packageDecompressionStream)
             {
                 for (int i = 0; i < NameCount; i++)
                 {
                     string name = packageDecompressionStream.ReadUnrealStringLittleEndianFast();
                     names.Add(name);
-                    nameLookupTable[name] = i;
+                    if (buildNameLookup)
+                    {
+                        nameLookupTable[name] = i;
+                    }
                 }
             }
             else
@@ -540,7 +554,10 @@ namespace LegendaryExplorerCore.Packages
                 {
                     string name = packageReader.ReadUnrealString();
                     names.Add(name);
-                    nameLookupTable[name] = i;
+                    if (buildNameLookup)
+                    {
+                        nameLookupTable[name] = i;
+                    }
                     if (Game == MEGame.ME1 && Platform != GamePlatform.PS3)
                         inStream.Skip(8);
                     else if (Game == MEGame.ME2 && Platform != GamePlatform.PS3)
@@ -553,11 +570,12 @@ namespace LegendaryExplorerCore.Packages
             imports = new List<ImportEntry>(ImportCount);
 
             //explicitly creating the delegate outside the loop avoids allocating a new delegate for every import
-            var importChangedHandler = new PropertyChangedEventHandler(importChanged);
+            bool attachChangeHandlers = MEPackageHandler.GlobalSharedCacheEnabled && !parameters.ReadOnlyScan;
+            PropertyChangedEventHandler importChangedHandler = attachChangeHandlers ? new PropertyChangedEventHandler(importChanged) : null;
             for (int i = 0; i < ImportCount; i++)
             {
                 var imp = new ImportEntry(this, packageReader) { Index = i };
-                if (MEPackageHandler.GlobalSharedCacheEnabled)
+                if (attachChangeHandlers)
                 {
                     imp.PropertyChanged += importChangedHandler; // If packages are not shared there is no point to attaching this
                 }
@@ -569,11 +587,11 @@ namespace LegendaryExplorerCore.Packages
             exports = new List<ExportEntry>(ExportCount);
 
             //explicitly creating the delegate outside the loop avoids allocating a new delegate for every import
-            var exportChangedHandler = new PropertyChangedEventHandler(exportChanged);
+            PropertyChangedEventHandler exportChangedHandler = attachChangeHandlers ? new PropertyChangedEventHandler(exportChanged) : null;
             for (int i = 0; i < ExportCount; i++)
             {
                 var e = new ExportEntry(this, packageReader, false) { Index = i };
-                if (MEPackageHandler.GlobalSharedCacheEnabled)
+                if (attachChangeHandlers)
                 {
                     e.PropertyChanged += exportChangedHandler; // If packages are not shared there is no point to attaching this
                 }
@@ -614,6 +632,7 @@ namespace LegendaryExplorerCore.Packages
             if (parameters.LazyLoad)
             {
                 decompressionStream = inStream;
+                ownsDecompressionStream = wasOriginallyCompressed;
             }
             else
             {
@@ -630,7 +649,7 @@ namespace LegendaryExplorerCore.Packages
                 }
             }
 
-            if (Game.IsLEGame())
+            if (!parameters.ReadOnlyScan && Game.IsLEGame())
             {
                 //read from the original stream here, as this data is not part of the compressed data and will always be little endian
                 try
@@ -693,8 +712,8 @@ namespace LegendaryExplorerCore.Packages
                 Localization = filePath.GetUnrealLocalization();
             }
 
-            //Allocate the lookup table. It is initialized on an if-needed basis.
-            EntryLookupTable = new CaseInsensitiveDictionary<IEntry>(ExportCount + ImportCount);
+            //Allocate the lookup table with 0 capacity. Capacity is ensured in RebuildLookupTable() if/when needed.
+            EntryLookupTable = new CaseInsensitiveDictionary<IEntry>();
 #if AZURE
             if (platformNeedsResolved)
             {
@@ -1555,6 +1574,17 @@ namespace LegendaryExplorerCore.Packages
 
         //is only set when lazy loading
         private readonly Stream decompressionStream;
+        private readonly bool ownsDecompressionStream;
+        private bool decompressionStreamDisposed;
+
+        protected override void DisposeCore()
+        {
+            if (ownsDecompressionStream && !decompressionStreamDisposed)
+            {
+                decompressionStreamDisposed = true;
+                decompressionStream?.Dispose();
+            }
+        }
 
         Stream ILazyLoadPackage.OpenExportDataStream(ExportEntry export)
         {
@@ -1564,6 +1594,200 @@ namespace LegendaryExplorerCore.Packages
             if (decompressionStream is null)
                 throw new InvalidOperationException("Export stream views require a lazy-loaded package.");
             return new BoundedReadOnlyStream(decompressionStream, export.DataOffset, export.DataSize);
+        }
+
+        int ILazyLoadPackage.ReadExportPropertiesIntoBuffer(ExportEntry export, ref byte[] buffer, out int propStart, out int propsEnd, out bool isFullData, int precomputedPropStart)
+        {
+            const int SmallExportFullReadThreshold = 4096;
+
+            if (decompressionStream is null)
+            {
+                throw new InvalidOperationException("Property-only buffer reads require a lazy-loaded package.");
+            }
+
+            if (!Endian.IsNative)
+            {
+                propStart = 0;
+                propsEnd = -1;
+                isFullData = false;
+                return -1;
+            }
+
+            if (export.IsClass)
+            {
+                propStart = 4;
+                propsEnd = 4;
+                isFullData = false;
+                return 0;
+            }
+
+            int dataSize = export.DataSize;
+            if (dataSize <= 0)
+            {
+                propStart = 0;
+                propsEnd = 0;
+                isFullData = true;
+                return 0;
+            }
+
+            decompressionStream.JumpTo(export.DataOffset);
+
+            if (dataSize <= SmallExportFullReadThreshold)
+            {
+                EnsureBufferCapacity(ref buffer, dataSize, 0);
+                decompressionStream.ReadExactly(buffer.AsSpan(0, dataSize));
+                propStart = precomputedPropStart >= 0 ? precomputedPropStart : export.GetPropertyStart(buffer.AsSpan(0, dataSize));
+                propsEnd = -1;
+                isFullData = true;
+                return dataSize;
+            }
+
+            // Large export: read pre-property binary and walk top-level property headers directly from the stream,
+            // stopping immediately after the terminating "None" so unused binary payloads are never read or decompressed.
+            if (precomputedPropStart >= 0)
+            {
+                propStart = precomputedPropStart;
+                if (propStart > dataSize)
+                {
+                    EnsureBufferCapacity(ref buffer, dataSize, 0);
+                    decompressionStream.ReadExactly(buffer.AsSpan(0, dataSize));
+                    propsEnd = -1;
+                    isFullData = true;
+                    return dataSize;
+                }
+                if (propStart > 0)
+                {
+                    EnsureBufferCapacity(ref buffer, propStart, 0);
+                    decompressionStream.ReadExactly(buffer.AsSpan(0, propStart));
+                }
+            }
+            else
+            {
+                EnsureBufferCapacity(ref buffer, 64, 0);
+                decompressionStream.ReadExactly(buffer.AsSpan(0, 4));
+                propStart = export.GetPropertyStart(buffer.AsSpan(0, 4));
+                if (propStart < 4 || propStart > dataSize)
+                {
+                    EnsureBufferCapacity(ref buffer, dataSize, 4);
+                    decompressionStream.ReadExactly(buffer.AsSpan(4, dataSize - 4));
+                    propsEnd = -1;
+                    isFullData = true;
+                    return dataSize;
+                }
+
+                if (propStart > 4)
+                {
+                    EnsureBufferCapacity(ref buffer, propStart, 4);
+                    decompressionStream.ReadExactly(buffer.AsSpan(4, propStart - 4));
+                }
+            }
+
+            bool modernEngineVersion = Game >= MEGame.ME3 || Platform == GamePlatform.PS3;
+            int pos = propStart;
+            while (pos + 8 <= dataSize)
+            {
+                EnsureBufferCapacity(ref buffer, pos + 24, pos);
+                decompressionStream.ReadExactly(buffer.AsSpan(pos, 8));
+                int nameIdx = MemoryMarshal.Read<int>(buffer.AsSpan(pos));
+                if (!IsName(nameIdx))
+                {
+                    return ReadRemainingExportBytes(ref buffer, pos + 8, dataSize, out propsEnd, out isFullData);
+                }
+
+                string propName = names[nameIdx];
+                if (propName == "None")
+                {
+                    propsEnd = pos + 8;
+                    export.SetPropsEndOffset(propsEnd);
+                    isFullData = propsEnd == dataSize;
+                    return propsEnd;
+                }
+
+                if (pos + 24 > dataSize)
+                {
+                    return ReadRemainingExportBytes(ref buffer, pos + 8, dataSize, out propsEnd, out isFullData);
+                }
+
+                decompressionStream.ReadExactly(buffer.AsSpan(pos + 8, 16));
+                int typeIdx = MemoryMarshal.Read<int>(buffer.AsSpan(pos + 8));
+                int size = MemoryMarshal.Read<int>(buffer.AsSpan(pos + 16));
+                if (!IsName(typeIdx) || size < 0)
+                {
+                    return ReadRemainingExportBytes(ref buffer, pos + 24, dataSize, out propsEnd, out isFullData);
+                }
+
+                string propType = names[typeIdx];
+                int extra = propType switch
+                {
+                    "StructProperty" => 8,
+                    "BoolProperty" => modernEngineVersion ? 1 : 4,
+                    "ByteProperty" => modernEngineVersion ? 8 : 0,
+                    _ => 0
+                };
+                long valueLen = (long)size + extra;
+                if (pos + 24 + valueLen > dataSize)
+                {
+                    return ReadRemainingExportBytes(ref buffer, pos + 24, dataSize, out propsEnd, out isFullData);
+                }
+
+                int intValueLen = (int)valueLen;
+                if (intValueLen > 0)
+                {
+                    EnsureBufferCapacity(ref buffer, pos + 24 + intValueLen, pos + 24);
+                    decompressionStream.ReadExactly(buffer.AsSpan(pos + 24, intValueLen));
+                }
+
+                pos += 24 + intValueLen;
+            }
+
+            return ReadRemainingExportBytes(ref buffer, pos, dataSize, out propsEnd, out isFullData);
+        }
+
+        private int ReadRemainingExportBytes(ref byte[] buffer, int bytesAlreadyRead, int dataSize, out int propsEnd, out bool isFullData)
+        {
+            if (bytesAlreadyRead < dataSize)
+            {
+                EnsureBufferCapacity(ref buffer, dataSize, bytesAlreadyRead);
+                decompressionStream.ReadExactly(buffer.AsSpan(bytesAlreadyRead, dataSize - bytesAlreadyRead));
+            }
+            propsEnd = -1;
+            isFullData = true;
+            return dataSize;
+        }
+
+        int ILazyLoadPackage.ReadExportBytes(ExportEntry export, int exportRelativeOffset, Span<byte> destination)
+        {
+            if (decompressionStream is null)
+            {
+                throw new InvalidOperationException("Direct export byte reads require a lazy-loaded package.");
+            }
+            if (exportRelativeOffset < 0 || exportRelativeOffset >= export.DataSize || destination.IsEmpty)
+            {
+                return 0;
+            }
+            int toRead = Math.Min(destination.Length, export.DataSize - exportRelativeOffset);
+            decompressionStream.JumpTo(export.DataOffset + exportRelativeOffset);
+            decompressionStream.ReadExactly(destination[..toRead]);
+            return toRead;
+        }
+
+        private static void EnsureBufferCapacity(ref byte[] buffer, int required, int preserveLength)
+        {
+            if (buffer is not null && buffer.Length >= required)
+            {
+                return;
+            }
+            int newSize = Math.Max(required, buffer is null ? 65536 : buffer.Length * 2);
+            byte[] next = ArrayPool<byte>.Shared.Rent(newSize);
+            if (buffer is not null)
+            {
+                if (preserveLength > 0)
+                {
+                    buffer.AsSpan(0, preserveLength).CopyTo(next);
+                }
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+            buffer = next;
         }
 
         ExportEntry ILazyLoadPackage.LoadExport(ExportEntry export, bool loadParents)

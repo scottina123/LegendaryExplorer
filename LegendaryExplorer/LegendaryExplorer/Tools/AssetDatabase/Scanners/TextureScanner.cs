@@ -58,6 +58,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                             texgrp = texgrp.Replace("_", string.Empty);
                             if (options.ScanCRC)
                             {
+                                e.EnsureFullExportLoaded();
                                 cRC = Texture2D.GetTextureCRC(e.Export).ToString("X8");
                             }
                         }

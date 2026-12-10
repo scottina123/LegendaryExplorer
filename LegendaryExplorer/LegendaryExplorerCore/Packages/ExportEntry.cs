@@ -921,6 +921,27 @@ namespace LegendaryExplorerCore.Packages
             return props;
         }
 
+        /// <summary>
+        /// Parses properties from an external buffer slice holding at least bytes [0..length) of this export's data,
+        /// without requiring <see cref="Data"/> to be allocated on the export.
+        /// </summary>
+        public PropertyCollection GetPropertiesFromBuffer(byte[] data, int offset, int length, int propStartPos)
+        {
+            if (IsClass)
+            {
+                return new PropertyCollection { EndOffset = 4, IsImmutable = true };
+            }
+
+            IEntry parsingClass = IsDefaultObject ? Class : this;
+            var stream = new MemoryStream(data, offset, length, writable: false);
+            stream.Position = propStartPos;
+            var props = PropertyCollection.ReadProps(this, stream, ClassName, false, true, parsingClass, null);
+            propsEndOffset = props.EndOffset;
+            return props;
+        }
+
+        internal void SetPropsEndOffset(int endOffset) => propsEndOffset = endOffset;
+
         public void WriteProperties(PropertyCollection props)
         {
             MemoryStream ms = MemoryManager.GetMemoryStream(_data.Length);
@@ -965,6 +986,11 @@ namespace LegendaryExplorerCore.Packages
 
         public int GetPropertyStart()
         {
+            return GetPropertyStart(DataReadOnly);
+        }
+
+        internal int GetPropertyStart(ReadOnlySpan<byte> prePropBytes)
+        {
             if (HasStack)
             {
                 return StackLength;
@@ -972,13 +998,12 @@ namespace LegendaryExplorerCore.Packages
 
             int start = 0;
 
-
             if (!IsDefaultObject && this.IsA("Component") || (Game == MEGame.UDK && ClassName.EndsWith("Component")))
             {
                 if (Game >= MEGame.ME3 && ClassName == "DominantDirectionalLightComponent" || ClassName == "DominantSpotLightComponent")
                 {
                     //DominantLightShadowMap, which goes before everything for some reason
-                    int count = EndianReader.ToInt32(_data, 0, _fileRef.Endian);
+                    int count = EndianReader.ToInt32(prePropBytes, 0, _fileRef.Endian);
                     start += count * 2 + 4;
                 }
                 start += 4; //TemplateOwnerClass

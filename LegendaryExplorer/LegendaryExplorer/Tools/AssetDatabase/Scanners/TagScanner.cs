@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using LegendaryExplorerCore.Packages;
@@ -6,22 +7,76 @@ using LegendaryExplorerCore.Unreal;
 
 namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 {
-    internal sealed class TagScanner : AssetScanner
+    internal sealed class TagScanner : AssetScanner, IDisposable
     {
         private readonly Dictionary<int, string> _directTags = [];
         private readonly Dictionary<int, PropertyCollection> _parsedProperties = [];
         private readonly List<ScopedExport> _scopedExports = [];
+        private readonly List<int> _objRefs = [];
+        private readonly PackageNameTableInfo _nameTable;
+        // 0 = unknown, 1 = not in scope, 2 = under PersistentLevel or Sequence
+        private readonly byte[] _scopeCache;
+        private byte[] _propSlab;
+        private int _propSlabLength;
+
+        public TagScanner(IMEPackage package = null, PackageNameTableInfo nameTable = null)
+        {
+            _nameTable = nameTable;
+            if (package is not null)
+            {
+                _scopeCache = new byte[package.ExportCount + 1];
+            }
+        }
+
+        public List<int> ObjectRefBuffer => _objRefs;
+
+        public bool IsExportInReferenceScope(ExportEntry export) =>
+            !export.IsDefaultObject && IsUnderPersistentLevelOrSequence(export);
 
         public override void ScanExport(ExportScanInfo e, ConcurrentAssetDB db, AssetDBScanOptions options)
         {
             bool isInReferenceScope = !e.IsDefault && IsUnderPersistentLevelOrSequence(e.Export);
+            ScanExportStructured(e, db, isInReferenceScope, hasTagRef: false, refStart: 0, refEnd: 0, needsFallback: isInReferenceScope);
+        }
+
+        public void ScanExportStructured(
+            ExportScanInfo e,
+            ConcurrentAssetDB db,
+            bool isInReferenceScope,
+            bool hasTagRef,
+            int refStart,
+            int refEnd,
+            bool needsFallback)
+        {
             if (isInReferenceScope)
             {
-                _scopedExports.Add(new ScopedExport(e.Export, e.FileKey, e.IsDlc, e.IsMod, e.ObjectNameInstanced, e.ClassName));
+                bool hasRefs = refEnd > refStart;
+                bool hasCandidateProps = hasTagRef || hasRefs || needsFallback;
+                bool hasExportArchetype = e.Export.idxArchetype > 0;
+                if (hasCandidateProps || hasExportArchetype)
+                {
+                    int propStart = e.PropertyStart;
+                    int slabOffset = 0;
+                    int propEnd = 0;
+                    if (hasCandidateProps && !e.HasParsedProperties)
+                    {
+                        ReadOnlySpan<byte> data = e.DataReadOnly;
+                        propEnd = e.PropsEnd >= 0 ? Math.Min(e.PropsEnd, data.Length) : data.Length;
+                        slabOffset = CopyToPropSlab(data[..propEnd]);
+                    }
+                    else if (hasCandidateProps)
+                    {
+                        _parsedProperties[e.Export.UIndex] = e.Properties;
+                    }
+
+                    _scopedExports.Add(new ScopedExport(
+                        e.Export, e.FileKey, e.IsDlc, e.IsMod,
+                        propStart, slabOffset, propEnd,
+                        hasTagRef, refStart, refEnd, needsFallback));
+                }
             }
 
-            // ClassScanner already performs a cheap raw parse of the top-level property headers.
-            // Only materialize properties here when it found an actual Tag declaration.
+            // Unified property walk already detected whether a top-level Tag property exists.
             if (!e.HasTopLevelTagProperty)
             {
                 return;
@@ -57,26 +112,34 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             // Resolve effective tags once per package. Following a reference now becomes a dictionary
             // lookup instead of repeatedly deserializing the referenced export and its archetype chain.
             var effectiveTags = new Dictionary<int, string>(_directTags);
-            foreach (ExportEntry export in package.Exports)
+            if (_directTags.Count > 0)
             {
-                if (TryResolveEffectiveTag(export, effectiveTags, out string tag))
+                foreach (ExportEntry export in package.Exports)
                 {
-                    effectiveTags[export.UIndex] = tag;
+                    if (export.idxArchetype > 0 && TryResolveEffectiveTag(export, effectiveTags, out string tag))
+                    {
+                        effectiveTags[export.UIndex] = tag;
+                    }
                 }
             }
 
-            bool[] isTagReferenceName = GetTagReferenceNameFlags(package);
-            bool hasTagReferenceNames = Array.IndexOf(isTagReferenceName, true) >= 0;
-            // Lookup by UIndex: FindPotentialReferences checks every byte offset of the property data,
-            // so it uses arrays rather than hashing each value.
-            bool[] hasEffectiveTag = new bool[package.ExportCount + 1];
-            foreach (int uIndex in effectiveTags.Keys)
+            bool[] isTagReferenceName = _nameTable?.IsTagReferenceName ?? GetTagReferenceNameFlags(package);
+            bool hasTagReferenceNames = _nameTable?.HasTagReferenceNames ?? (Array.IndexOf(isTagReferenceName, true) >= 0);
+            bool[] hasEffectiveTag = null;
+            bool hasAnyEffectiveTag = effectiveTags.Count > 0;
+            if (hasAnyEffectiveTag)
             {
-                if (uIndex > 0 && uIndex < hasEffectiveTag.Length)
+                hasEffectiveTag = new bool[package.ExportCount + 1];
+                foreach (int uIndex in effectiveTags.Keys)
                 {
-                    hasEffectiveTag[uIndex] = true;
+                    if (uIndex > 0 && uIndex < hasEffectiveTag.Length)
+                    {
+                        hasEffectiveTag[uIndex] = true;
+                    }
                 }
             }
+
+            bool isNativeEndian = package.Endian.IsNative;
 
             foreach (ScopedExport scopedExport in _scopedExports)
             {
@@ -86,21 +149,47 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 }
 
                 string archetypeTag = null;
-                bool hasArchetypeTag = scopedExport.Export.Archetype is ExportEntry archetype
+                bool hasArchetypeTag = hasAnyEffectiveTag
+                                       && scopedExport.Export.idxArchetype > 0
+                                       && scopedExport.Export.Archetype is ExportEntry archetype
                                        && TryResolveEffectiveTag(archetype, effectiveTags, out archetypeTag);
 
-                (bool hasTagReferenceCandidate, bool hasObjectReferenceCandidate) =
-                    FindPotentialReferences(scopedExport.Export, isTagReferenceName, hasTagReferenceNames, hasEffectiveTag, effectiveTags.Count > 0);
+                bool hasTagReferenceCandidate;
+                bool hasObjectReferenceCandidate;
+                if (scopedExport.NeedsFallback)
+                {
+                    (hasTagReferenceCandidate, hasObjectReferenceCandidate) =
+                        FindPotentialReferences(scopedExport, _propSlab, isNativeEndian, isTagReferenceName, hasTagReferenceNames, hasEffectiveTag, hasAnyEffectiveTag);
+                }
+                else
+                {
+                    hasTagReferenceCandidate = scopedExport.HasTagRef;
+                    hasObjectReferenceCandidate = false;
+                    if (hasAnyEffectiveTag)
+                    {
+                        for (int i = scopedExport.RefStart; i < scopedExport.RefEnd; i++)
+                        {
+                            if (hasEffectiveTag[_objRefs[i]])
+                            {
+                                hasObjectReferenceCandidate = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
                 if (!hasArchetypeTag && !hasTagReferenceCandidate && !hasObjectReferenceCandidate)
                 {
                     continue;
                 }
 
+                string objectName = scopedExport.Export.ObjectName.Instanced;
+                string className = scopedExport.Export.ClassName;
                 var indexedUsages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (hasArchetypeTag)
                 {
                     AddUsage(db, archetypeTag,
-                        CreateUsage(scopedExport, TagUsageContext.ArchetypeReference, "Archetype"), indexedUsages);
+                        CreateUsage(scopedExport, objectName, className, TagUsageContext.ArchetypeReference, "Archetype"), indexedUsages);
                 }
 
                 if (!hasTagReferenceCandidate && !hasObjectReferenceCandidate)
@@ -113,7 +202,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 {
                     if (!_parsedProperties.TryGetValue(scopedExport.Export.UIndex, out properties))
                     {
-                        properties = scopedExport.Export.GetProperties();
+                        properties = scopedExport.Export.IsDataLoaded()
+                            ? scopedExport.Export.GetProperties(propStartPos: scopedExport.PropStart)
+                            : scopedExport.Export.GetPropertiesFromBuffer(_propSlab, scopedExport.SlabOffset, scopedExport.SlabLength, scopedExport.PropStart);
                     }
                 }
                 catch
@@ -123,14 +214,54 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 
                 if (hasTagReferenceCandidate)
                 {
-                    ScanTagProperties(properties, scopedExport, db, indexedUsages);
+                    ScanTagProperties(properties, scopedExport, objectName, className, db, indexedUsages);
                 }
 
                 if (hasObjectReferenceCandidate)
                 {
-                    ScanObjectReferences(properties, effectiveTags, scopedExport, db, indexedUsages);
+                    ScanObjectReferences(properties, effectiveTags, scopedExport, objectName, className, db, indexedUsages);
                 }
             }
+        }
+
+        public void Dispose()
+        {
+            if (_propSlab is not null)
+            {
+                ArrayPool<byte>.Shared.Return(_propSlab);
+                _propSlab = null;
+                _propSlabLength = 0;
+            }
+        }
+
+        private int CopyToPropSlab(ReadOnlySpan<byte> bytes)
+        {
+            int len = bytes.Length;
+            if (len == 0)
+            {
+                return 0;
+            }
+
+            int required = _propSlabLength + len;
+            if (_propSlab is null || required > _propSlab.Length)
+            {
+                int newSize = Math.Max(required, _propSlab is null ? 65536 : _propSlab.Length * 2);
+                byte[] next = ArrayPool<byte>.Shared.Rent(newSize);
+                if (_propSlab is not null)
+                {
+                    if (_propSlabLength > 0)
+                    {
+                        _propSlab.AsSpan(0, _propSlabLength).CopyTo(next);
+                    }
+                    ArrayPool<byte>.Shared.Return(_propSlab);
+                }
+                _propSlab = next;
+            }
+
+            int offset = _propSlabLength;
+            bytes.CopyTo(_propSlab.AsSpan(offset, len));
+            _propSlabLength = required;
+            return offset;
         }
 
         private bool TryResolveEffectiveTag(ExportEntry export, Dictionary<int, string> effectiveTags, out string tag)
@@ -151,7 +282,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
         }
 
         private static (bool HasTagReference, bool HasObjectReference) FindPotentialReferences(
-            ExportEntry export,
+            ScopedExport scopedExport,
+            byte[] propSlab,
+            bool isNativeEndian,
             bool[] isTagReferenceName,
             bool checkTagReferences,
             bool[] hasEffectiveTag,
@@ -162,36 +295,33 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 return (false, false);
             }
 
-            // propsEnd() uses a lightweight header walk on native-endian packages. For uncommon
-            // non-native packages, retain the exact behavior by allowing the full property scan.
-            if (!export.FileRef.Endian.IsNative)
+            if (!isNativeEndian)
             {
                 return (checkTagReferences, checkObjectReferences);
             }
 
-            ReadOnlySpan<byte> data = export.DataReadOnly;
-            int start = export.GetPropertyStart();
-            int end;
-            try
-            {
-                end = Math.Min(export.propsEnd(), data.Length);
-            }
-            catch
+            int start = scopedExport.PropStart;
+            int end = scopedExport.SlabLength;
+            if (propSlab is null || start >= end)
             {
                 return (checkTagReferences, checkObjectReferences);
             }
 
+            ReadOnlySpan<byte> data = propSlab.AsSpan(scopedExport.SlabOffset + start, end - start);
             bool hasTagReference = false;
             bool hasObjectReference = false;
-            for (int pos = start; pos + sizeof(int) <= end; pos++)
+            int tagNameLen = isTagReferenceName.Length;
+            int effTagLen = hasEffectiveTag?.Length ?? 0;
+
+            for (int pos = 0; pos + sizeof(int) <= data.Length; pos++)
             {
                 int value = MemoryMarshal.Read<int>(data[pos..]);
-                if (!hasTagReference && (uint)value < (uint)isTagReferenceName.Length && isTagReferenceName[value])
+                if (!hasTagReference && checkTagReferences && (uint)value < (uint)tagNameLen && isTagReferenceName[value])
                 {
                     hasTagReference = true;
                 }
 
-                if (!hasObjectReference && value > 0 && value < hasEffectiveTag.Length && hasEffectiveTag[value])
+                if (!hasObjectReference && checkObjectReferences && (uint)value < (uint)effTagLen && hasEffectiveTag[value])
                 {
                     hasObjectReference = true;
                 }
@@ -216,18 +346,64 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             return flags;
         }
 
-        private static bool IsUnderPersistentLevelOrSequence(ExportEntry export)
+        private bool IsUnderPersistentLevelOrSequence(ExportEntry export)
         {
-            for (IEntry ancestor = export.Parent; ancestor is not null; ancestor = ancestor.Parent)
+            if (_scopeCache is null)
             {
-                if (string.Equals(ancestor.ObjectName.Name, "PersistentLevel", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(ancestor.ClassName, "Sequence", StringComparison.OrdinalIgnoreCase))
+                for (IEntry ancestor = export.Parent; ancestor is not null; ancestor = ancestor.Parent)
                 {
-                    return true;
+                    if (string.Equals(ancestor.ObjectName.Name, "PersistentLevel", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(ancestor.ClassName, "Sequence", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            int uIndex = export.UIndex;
+            if ((uint)uIndex < (uint)_scopeCache.Length)
+            {
+                byte cached = _scopeCache[uIndex];
+                if (cached != 0)
+                {
+                    return cached == 2;
                 }
             }
 
-            return false;
+            bool result = false;
+            IEntry parent = export.Parent;
+            if (parent is not null)
+            {
+                if (string.Equals(parent.ObjectName.Name, "PersistentLevel", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(parent.ClassName, "Sequence", StringComparison.OrdinalIgnoreCase))
+                {
+                    result = true;
+                }
+                else if (parent is ExportEntry parentExport)
+                {
+                    result = IsUnderPersistentLevelOrSequence(parentExport);
+                }
+                else
+                {
+                    for (IEntry ancestor = parent.Parent; ancestor is not null; ancestor = ancestor.Parent)
+                    {
+                        if (string.Equals(ancestor.ObjectName.Name, "PersistentLevel", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(ancestor.ClassName, "Sequence", StringComparison.OrdinalIgnoreCase))
+                        {
+                            result = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if ((uint)uIndex < (uint)_scopeCache.Length)
+            {
+                _scopeCache[uIndex] = result ? (byte)2 : (byte)1;
+            }
+
+            return result;
         }
 
         private static string GetTag(PropertyCollection properties)
@@ -240,13 +416,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             return properties?.GetProp<StrProperty>("Tag")?.Value;
         }
 
-        // The scans below build a property's reference path only when it is recorded, or when a struct below it
-        // holds something that will be: building a path for every property allocated gigabytes of unused strings.
-        // They visit properties in the same order as before, so the first usage of each tag is unchanged.
-
         private static void ScanTagProperties(
             PropertyCollection properties,
             ScopedExport e,
+            string objectName,
+            string className,
             ConcurrentAssetDB db,
             HashSet<string> indexedUsages,
             string prefix = null)
@@ -263,15 +437,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 switch (property)
                 {
                     case NameProperty nameProperty when IsTagReferenceProperty(propertyName):
-                        AddUsage(db, nameProperty.Value.Instanced, CreateUsage(e, TagUsageContext.TagPropertyReference, GetReference(prefix, propertyName)), indexedUsages);
+                        AddUsage(db, nameProperty.Value.Instanced, CreateUsage(e, objectName, className, TagUsageContext.TagPropertyReference, GetReference(prefix, propertyName)), indexedUsages);
                         break;
                     case StrProperty stringProperty when IsTagReferenceProperty(propertyName):
-                        AddUsage(db, stringProperty.Value, CreateUsage(e, TagUsageContext.TagPropertyReference, GetReference(prefix, propertyName)), indexedUsages);
+                        AddUsage(db, stringProperty.Value, CreateUsage(e, objectName, className, TagUsageContext.TagPropertyReference, GetReference(prefix, propertyName)), indexedUsages);
                         break;
                     case StructProperty structProperty:
                         if (HasTagReferenceProperties(structProperty.Properties))
                         {
-                            ScanTagProperties(structProperty.Properties, e, db, indexedUsages, GetReference(prefix, propertyName));
+                            ScanTagProperties(structProperty.Properties, e, objectName, className, db, indexedUsages, GetReference(prefix, propertyName));
                         }
                         break;
                     case ArrayProperty<NameProperty> nameArray when IsTagReferenceProperty(propertyName):
@@ -279,7 +453,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         string reference = GetReference(prefix, propertyName);
                         for (int i = 0; i < nameArray.Count; i++)
                         {
-                            AddUsage(db, nameArray[i].Value.Instanced, CreateUsage(e, TagUsageContext.TagPropertyReference, $"{reference}[{i}]"), indexedUsages);
+                            AddUsage(db, nameArray[i].Value.Instanced, CreateUsage(e, objectName, className, TagUsageContext.TagPropertyReference, $"{reference}[{i}]"), indexedUsages);
                         }
                         break;
                     }
@@ -288,7 +462,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         string reference = GetReference(prefix, propertyName);
                         for (int i = 0; i < stringArray.Count; i++)
                         {
-                            AddUsage(db, stringArray[i].Value, CreateUsage(e, TagUsageContext.TagPropertyReference, $"{reference}[{i}]"), indexedUsages);
+                            AddUsage(db, stringArray[i].Value, CreateUsage(e, objectName, className, TagUsageContext.TagPropertyReference, $"{reference}[{i}]"), indexedUsages);
                         }
                         break;
                     }
@@ -300,7 +474,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                             if (HasTagReferenceProperties(structArray[i].Properties))
                             {
                                 reference ??= GetReference(prefix, propertyName);
-                                ScanTagProperties(structArray[i].Properties, e, db, indexedUsages, $"{reference}[{i}]");
+                                ScanTagProperties(structArray[i].Properties, e, objectName, className, db, indexedUsages, $"{reference}[{i}]");
                             }
                         }
                         break;
@@ -309,9 +483,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             }
         }
 
-        /// <summary>
-        /// True if <see cref="ScanTagProperties"/> could record a usage from <paramref name="properties"/>.
-        /// </summary>
         private static bool HasTagReferenceProperties(PropertyCollection properties)
         {
             if (properties is null)
@@ -351,6 +522,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             PropertyCollection properties,
             Dictionary<int, string> effectiveTags,
             ScopedExport e,
+            string objectName,
+            string className,
             ConcurrentAssetDB db,
             HashSet<string> indexedUsages,
             string prefix = null)
@@ -367,19 +540,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     case ObjectProperty objectProperty when objectProperty.Value != 0:
                         if (effectiveTags.TryGetValue(objectProperty.Value, out string objectTag))
                         {
-                            AddUsage(db, objectTag, CreateUsage(e, TagUsageContext.ObjectReference, GetReference(prefix, property.Name.Name)), indexedUsages);
+                            AddUsage(db, objectTag, CreateUsage(e, objectName, className, TagUsageContext.ObjectReference, GetReference(prefix, property.Name.Name)), indexedUsages);
                         }
                         break;
                     case DelegateProperty delegateProperty when delegateProperty.Value.ContainingObjectUIndex != 0:
                         if (effectiveTags.TryGetValue(delegateProperty.Value.ContainingObjectUIndex, out string delegateTag))
                         {
-                            AddUsage(db, delegateTag, CreateUsage(e, TagUsageContext.ObjectReference, GetReference(prefix, property.Name.Name)), indexedUsages);
+                            AddUsage(db, delegateTag, CreateUsage(e, objectName, className, TagUsageContext.ObjectReference, GetReference(prefix, property.Name.Name)), indexedUsages);
                         }
                         break;
                     case StructProperty structProperty:
                         if (HasTaggedObjectReference(structProperty.Properties, effectiveTags))
                         {
-                            ScanObjectReferences(structProperty.Properties, effectiveTags, e, db, indexedUsages, GetReference(prefix, property.Name.Name));
+                            ScanObjectReferences(structProperty.Properties, effectiveTags, e, objectName, className, db, indexedUsages, GetReference(prefix, property.Name.Name));
                         }
                         break;
                     case ArrayProperty<ObjectProperty> objectArray:
@@ -390,7 +563,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                             if (objectArray[i].Value != 0 && effectiveTags.TryGetValue(objectArray[i].Value, out string elementTag))
                             {
                                 reference ??= GetReference(prefix, property.Name.Name);
-                                AddUsage(db, elementTag, CreateUsage(e, TagUsageContext.ObjectReference, $"{reference}[{i}]"), indexedUsages);
+                                AddUsage(db, elementTag, CreateUsage(e, objectName, className, TagUsageContext.ObjectReference, $"{reference}[{i}]"), indexedUsages);
                             }
                         }
                         break;
@@ -403,7 +576,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                             if (HasTaggedObjectReference(structArray[i].Properties, effectiveTags))
                             {
                                 reference ??= GetReference(prefix, property.Name.Name);
-                                ScanObjectReferences(structArray[i].Properties, effectiveTags, e, db, indexedUsages, $"{reference}[{i}]");
+                                ScanObjectReferences(structArray[i].Properties, effectiveTags, e, objectName, className, db, indexedUsages, $"{reference}[{i}]");
                             }
                         }
                         break;
@@ -412,9 +585,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             }
         }
 
-        /// <summary>
-        /// True if <see cref="ScanObjectReferences"/> could record a usage from <paramref name="properties"/>.
-        /// </summary>
         private static bool HasTaggedObjectReference(PropertyCollection properties, Dictionary<int, string> effectiveTags)
         {
             if (properties is null)
@@ -463,8 +633,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
         private static TagUsage CreateUsage(ExportScanInfo e, TagUsageContext context, string reference) =>
             new(e.FileKey, e.Export.UIndex, e.IsDlc, e.IsMod, e.ObjectNameInstanced, e.ClassName, context, reference);
 
-        private static TagUsage CreateUsage(ScopedExport e, TagUsageContext context, string reference) =>
-            new(e.FileKey, e.Export.UIndex, e.IsDlc, e.IsMod, e.ObjectName, e.ClassName, context, reference);
+        private static TagUsage CreateUsage(ScopedExport e, string objectName, string className, TagUsageContext context, string reference) =>
+            new(e.FileKey, e.Export.UIndex, e.IsDlc, e.IsMod, objectName, className, context, reference);
 
         private static string NormalizeTag(string tag)
         {
@@ -500,7 +670,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             int FileKey,
             bool IsDlc,
             bool IsMod,
-            string ObjectName,
-            string ClassName);
+            int PropStart,
+            int SlabOffset,
+            int SlabLength,
+            bool HasTagRef,
+            int RefStart,
+            int RefEnd,
+            bool NeedsFallback);
     }
 }

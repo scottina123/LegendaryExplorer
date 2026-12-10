@@ -1624,14 +1624,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             string tempDbPath = $"{CurrentDBPath}.{Guid.NewGuid():N}.tmp";
             try
             {
-                await using (var fileStream = new FileStream(tempDbPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await using (var fileStream = new FileStream(tempDbPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 65536))
                 {
                     using (var archive = new ZipArchive(fileStream, ZipArchiveMode.Create, true))
                     {
                         string build = dbCurrentBuild.Trim(' ', '*', '.');
-                        ZipArchiveEntry archiveEntry = archive.CreateEntry($"MasterDB.{CurrentGame}_{build}.bin");
+                        ZipArchiveEntry archiveEntry = archive.CreateEntry($"MasterDB.{CurrentGame}_{build}.bin", CompressionLevel.Fastest);
                         await using Stream entryStream = archiveEntry.Open();
-                        await Task.Run(() => BinaryConverter.Serialize(CurrentDataBase, entryStream));
+                        await using var bufferedStream = new BufferedStream(entryStream, 65536);
+                        await Task.Run(() =>
+                        {
+                            BinaryConverter.Serialize(CurrentDataBase, bufferedStream);
+                            bufferedStream.Flush();
+                        });
                     }
                 }
 
@@ -7169,16 +7174,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         }
 
         /// <summary>
-        /// How many packages to scan at once. Each scan holds a whole package's export data in memory, so the count is
-        /// limited by the memory that is free when the scan starts (about 1 GB per scan) as well as the processor
-        /// count. It never drops below the old fixed limit of 4 (fewer on machines with fewer processors), and never
-        /// goes above 16: past that, garbage collection takes up the extra time and scans get no faster.
+        /// How many packages to scan at once. Property-only lazy scanning keeps per-package memory low (~300-400 MB
+        /// peak per concurrent scan), so the count scales with available physical memory and processor count up to 24
+        /// (past ~24 threads, GC and shared dictionary contention eat up further gains).
         /// </summary>
         private static int GetScanThreadCount()
         {
-            const long bytesPerScan = 1024L * 1024 * 1024;
+            const long bytesPerScan = 384L * 1024 * 1024;
             int minimum = Math.Clamp(Environment.ProcessorCount, 1, 4);
-            int maximum = Math.Clamp(Environment.ProcessorCount, 1, 16);
+            int maximum = Math.Clamp(Environment.ProcessorCount, 1, 24);
             try
             {
                 var status = new MemoryStatusEx { dwLength = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryStatusEx>() };
@@ -7301,6 +7305,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             IsBusy = true;
             BusyHeader = $"Generating database for {game}";
+            int completedFiles = 0;
+            int totalFiles = fileKeys.Count;
+            OverallProgressMaximum = totalFiles;
+            long lastUiUpdateTick = 0;
             ProcessingQueue = new ActionBlock<SingleFileScanner>(x =>
             {
                 if (x.DumpCanceled)
@@ -7308,17 +7316,30 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     return;
                 }
                 x.DumpPackageFile(game, GeneratedDB);
-                Application.Current.Dispatcher.InvokeAsync(() =>
+                int done = Interlocked.Increment(ref completedFiles);
+                long now = Environment.TickCount64;
+                long prev = Volatile.Read(ref lastUiUpdateTick);
+                // Throttle UI updates to ~10 Hz (plus final file) so ConcurrentDictionary.Count locks and taskbar
+                // COM calls do not contend with worker threads when scanning hundreds of packages per second.
+                if (done == totalFiles || (now - prev >= 100 && Interlocked.CompareExchange(ref lastUiUpdateTick, now, prev) == prev))
                 {
-                    string currentStatus = $"Scanning {OverallProgressValue}/{OverallProgressMaximum} files";
-                    if (_isGeneratingAllDatabases)
+                    string progressSummary = GeneratedDB.GetProgressString();
+                    Application.Current.Dispatcher.InvokeAsync(() =>
                     {
-                        SetAllGamesScanStatus(game, currentStatus);
-                    }
+                        if (done < OverallProgressValue)
+                        {
+                            return;
+                        }
+                        OverallProgressValue = done;
+                        string currentStatus = $"Scanning {done}/{totalFiles} files";
+                        if (_isGeneratingAllDatabases)
+                        {
+                            SetAllGamesScanStatus(game, currentStatus);
+                        }
 
-                    BusyText = $"{game}: {currentStatus}\n\n{GeneratedDB.GetProgressString()}";
-                    OverallProgressValue++; //Concurrency 
-                });
+                        BusyText = $"{game}: {currentStatus}\n\n{progressSummary}";
+                    });
+                }
             }, new ExecutionDataflowBlockOptions { MaxDegreeOfParallelism = GetScanThreadCount() });
 
             AllDumpingItems = new List<SingleFileScanner>();

@@ -196,6 +196,21 @@ namespace LegendaryExplorerCore.Packages
         // Used to make name lookups quick when doing a contains operation as this method is called
         // quite often
         protected readonly CaseInsensitiveDictionary<int> nameLookupTable = new();
+        protected bool nameLookupTableNeedsBuild;
+
+        protected void EnsureNameLookupTable()
+        {
+            if (nameLookupTableNeedsBuild)
+            {
+                nameLookupTableNeedsBuild = false;
+                nameLookupTable.Clear();
+                nameLookupTable.EnsureCapacity(names.Count);
+                for (int i = 0; i < names.Count; i++)
+                {
+                    nameLookupTable[names[i]] = i;
+                }
+            }
+        }
 
         protected List<string> names;
         public IReadOnlyList<string> Names => names;
@@ -207,6 +222,7 @@ namespace LegendaryExplorerCore.Packages
 
         public int FindNameOrAdd(string name)
         {
+            EnsureNameLookupTable();
             if (nameLookupTable.TryGetValue(name, out var index))
             {
                 return index;
@@ -225,6 +241,7 @@ namespace LegendaryExplorerCore.Packages
                 throw new Exception("Cannot add a null/empty name to the list of names for a package file.\nThis is a bug in LegendaryExplorerCore.");
             }
 
+            EnsureNameLookupTable();
             if (skipLookup || !nameLookupTable.TryGetValue(name, out var index))
             {
                 names.Add(name);
@@ -247,6 +264,7 @@ namespace LegendaryExplorerCore.Packages
             }
             if (IsName(idx) && !names[idx].Equals(newName, StringComparison.InvariantCultureIgnoreCase))
             {
+                EnsureNameLookupTable();
                 nameLookupTable.Remove(names[idx]);
                 names[idx] = newName;
                 nameLookupTable[newName] = idx;
@@ -264,6 +282,7 @@ namespace LegendaryExplorerCore.Packages
         /// <returns></returns>
         public int findName(string nameToFind)
         {
+            EnsureNameLookupTable();
             return nameLookupTable.GetValueOrDefault(nameToFind, -1);
         }
 
@@ -624,6 +643,7 @@ namespace LegendaryExplorerCore.Packages
             lock (_packageSyncObj)
             {
                 EntryLookupTable.Clear();
+                EntryLookupTable.EnsureCapacity(ExportCount + ImportCount);
                 exportsBehindImports = null;
                 //pre-order traversal of entry tree
                 //this is superior to just looping through the export and import arrays and calculating the InstancedFullPath anew for each one
@@ -1194,6 +1214,14 @@ namespace LegendaryExplorerCore.Packages
             {
                 NoLongerUsed?.Invoke(this);
             }
+            if (RefCount <= 0)
+            {
+                DisposeCore();
+            }
+        }
+
+        protected virtual void DisposeCore()
+        {
         }
         #endregion
 

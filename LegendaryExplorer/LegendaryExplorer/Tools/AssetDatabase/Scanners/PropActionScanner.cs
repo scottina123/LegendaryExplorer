@@ -36,6 +36,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 
         private static void ScanRuntimeData(ExportScanInfo e, ConcurrentAssetDB db)
         {
+            e.EnsureFullExportLoaded();
             BioGestureRuntimeData runtimeData = e.Export.GetBinaryData<BioGestureRuntimeData>();
             if (e.Export.Game.IsGame1() || runtimeData?.m_mapMeshProps is null)
             {

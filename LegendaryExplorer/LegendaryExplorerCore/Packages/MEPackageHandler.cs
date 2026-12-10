@@ -285,6 +285,16 @@ namespace LegendaryExplorerCore.Packages
         }
 
         /// <summary>
+        /// Opens a package in read-only lazy scan mode: skips shared cache registration, PropertyChanged handler wiring,
+        /// and LECL/MEM footer parsing. Caller owns <paramref name="packageStream"/> and must dispose both the returned
+        /// package and the stream when done. Returns null (or UDKPackage) if not an <see cref="ILazyLoadPackage"/>.
+        /// </summary>
+        public static IMEPackage UnsafeLazyLoadForScan(Stream packageStream, string packagePath)
+        {
+            return LoadPackage(packageStream, packagePath, useSharedCache: false, quickLoad: false, dataLoadPredicate: null, lazyLoad: true, readOnlyScan: true);
+        }
+
+        /// <summary>
         /// Essentially just <code>new MemoryStream(File.ReadAllBytes(<paramref name="filePath"/>))</code>, but with some setup that improves decompression performance 
         /// </summary>
         /// <param name="filePath"></param>
@@ -324,7 +334,7 @@ namespace LegendaryExplorerCore.Packages
             return LoadPackage(fs, pathToFile, false, true);
         }
 
-        private static IMEPackage LoadPackage(Stream stream, string filePath = null, bool useSharedCache = false, bool quickLoad = false, Func<ExportEntry, bool> dataLoadPredicate = null, bool lazyLoad = false)
+        private static IMEPackage LoadPackage(Stream stream, string filePath = null, bool useSharedCache = false, bool quickLoad = false, Func<ExportEntry, bool> dataLoadPredicate = null, bool lazyLoad = false, bool readOnlyScan = false)
         {
 #if DEBUG && !AZURE
             // This is only for net5-packagecache branch to trace package opening
@@ -394,16 +404,23 @@ namespace LegendaryExplorerCore.Packages
                     AssociatedFilePath = filePath,
                     OnlyHeader = quickLoad,
                     DataLoadPredicate = dataLoadPredicate,
-                    LazyLoad = lazyLoad
+                    LazyLoad = lazyLoad,
+                    ReadOnlyScan = readOnlyScan
                 });
-                MemoryAnalyzer.AddTrackedMemoryItem($"{pkg.Game} MEPackage {Path.GetFileName(filePath)}", new WeakReference(pkg));
+                if (MemoryAnalyzer.IsTrackingMemory)
+                {
+                    MemoryAnalyzer.AddTrackedMemoryItem($"{pkg.Game} MEPackage {Path.GetFileName(filePath)}", new WeakReference(pkg));
+                }
             }
             else if (version is UDKPackage.UDKUnrealVersion2015 or UDKPackage.UDKUnrealVersion2014 or UDKPackage.UDKUnrealVersion2011 or UDKPackage.UDKUnrealVersion2010_09 && licenseVersion == 0)
             {
                 //UDK
                 stream.Position -= 8; //reset to start
                 pkg = UDKStreamConstructorDelegate(stream, filePath);
-                MemoryAnalyzer.AddTrackedMemoryItem($"UDKPackage {Path.GetFileName(filePath)}", new WeakReference(pkg));
+                if (MemoryAnalyzer.IsTrackingMemory)
+                {
+                    MemoryAnalyzer.AddTrackedMemoryItem($"UDKPackage {Path.GetFileName(filePath)}", new WeakReference(pkg));
+                }
             }
             else
             {

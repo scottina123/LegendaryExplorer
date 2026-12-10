@@ -30,7 +30,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 else
                 {
                     string dataPropName = e.ClassName == "GFxMovieInfo" ? "RawData" : "Data";
-                    var rawData = e.Export.GetProperty<ImmutableByteArrayProperty>(dataPropName);
+                    var rawData = e.Properties.GetProp<ImmutableByteArrayProperty>(dataPropName);
                     int datasize = rawData?.Count ?? 0;
                     var NewGUI = new GUIElement(e.Export.ObjectName.Instanced, datasize, e.IsMod);
                     NewGUI.Usages.Add(new GUIUsage(e.FileKey, e.Export.UIndex, e.IsMod));

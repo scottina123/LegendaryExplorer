@@ -1,8 +1,10 @@
 ﻿using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using LegendaryExplorer.Tools.AssetDatabase.Filters;
 using System.Threading;
+using System.Threading.Tasks;
+using LegendaryExplorer.Tools.AssetDatabase.Filters;
+using LegendaryExplorerCore.Unreal;
 
 namespace LegendaryExplorer.Tools.AssetDatabase
 {
@@ -108,6 +110,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         /// </summary>
         public ConcurrentDictionary<string, Lock> ClassLocks = new();
 
+        /// <summary>
+        /// Caches parsed ME3 SFAR headers for the duration of one scan so Default.sfar is not reparsed per file.
+        /// </summary>
+        public ConcurrentDictionary<string, DLCPackage> SfarCache = new(System.StringComparer.OrdinalIgnoreCase);
+
         public void Clear()
         {
             GeneratedClasses.Clear();
@@ -133,6 +140,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             GeneratedPropActions.Clear();
             GeneratedMorphFaces.Clear();
             GeneratedBioPlanetMaterials.Clear();
+            SfarCache.Clear();
         }
 
         public string GetProgressString()
@@ -159,144 +167,145 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public AssetDB CollateDataBase()
         {
             var pdb = new AssetDB();
-            pdb.ClassRecords.Capacity = GeneratedClasses.Count;
-            foreach (ScanTimeClassRecord cr in GeneratedClasses.Values.OrderBy(x => x.Class))
-            {
-                pdb.ClassRecords.Add(new ClassRecord(cr.Class, cr.DefinitionFile, cr.DefinitionUIndex, cr.SuperClass, cr.PropertyRecords.Values.ToArray(), cr.Usages.ToArray()));
-            }
 
-            pdb.Conversations.AddRange(GeneratedConvo.Values);
+            Parallel.Invoke(
+                () =>
+                {
+                    var classRecords = new List<ClassRecord>(GeneratedClasses.Count);
+                    foreach (ScanTimeClassRecord cr in GeneratedClasses.Values.OrderBy(x => x.Class))
+                    {
+                        classRecords.Add(new ClassRecord(cr.Class, cr.DefinitionFile, cr.DefinitionUIndex, cr.SuperClass, cr.PropertyRecords.Values.ToArray(), cr.Usages.ToArray()));
+                    }
+                    pdb.ClassRecords = classRecords;
+                },
+                () =>
+                {
+                    ResolveMaterialUsageTargets();
 
-            var animsSorted = GeneratedAnims.Values.OrderBy(x => x.AnimSequence).ToList();
-            foreach (AnimationRecord anim in animsSorted)
-            {
-                anim.IsModOnly = anim.Usages.All(u => u.IsInMod);
-            }
-            pdb.Animations.AddRange(animsSorted);
+                    var matsSorted = GeneratedMats.Values.OrderBy(x => x.MaterialName).ToList();
+                    foreach (MaterialRecord mat in matsSorted)
+                    {
+                        mat.IsDLCOnly = mat.Usages.All(m => m.IsInDLC);
+                    }
+                    pdb.Materials = matsSorted;
 
-            ResolveMaterialUsageTargets();
+                    pdb.MaterialBoolSpecs = GeneratedMaterialSpecifications.Values.OrderBy(x => x.FilterName).ToList();
+                },
+                () =>
+                {
+                    var texSorted = GeneratedText.Values.OrderBy(x => x.TextureName).ToList();
+                    foreach (TextureRecord tex in texSorted)
+                    {
+                        tex.IsModOnly = tex.Usages.All(t => t.IsInMod);
+                        tex.IsDLCOnly = tex.Usages.All(t => t.IsInDLC);
+                    }
+                    pdb.Textures = texSorted;
 
-            var matsSorted = GeneratedMats.Values.OrderBy(x => x.MaterialName).ToList();
-            foreach (MaterialRecord mat in matsSorted)
-            {
-                mat.IsDLCOnly = mat.Usages.All(m => m.IsInDLC);
-            }
-            pdb.Materials.AddRange(matsSorted);
+                    var animsSorted = GeneratedAnims.Values.OrderBy(x => x.AnimSequence).ToList();
+                    foreach (AnimationRecord anim in animsSorted)
+                    {
+                        anim.IsModOnly = anim.Usages.All(u => u.IsInMod);
+                    }
+                    pdb.Animations = animsSorted;
 
-            var meshesSorted = GeneratedMeshes.Values.OrderBy(x => x.MeshName).ToList();
-            foreach (MeshRecord meshRecord in meshesSorted)
-            {
-                meshRecord.IsModOnly = meshRecord.Usages.All(m => m.IsInMod);
-            }
-            pdb.Meshes.AddRange(meshesSorted);
+                    var meshesSorted = GeneratedMeshes.Values.OrderBy(x => x.MeshName).ToList();
+                    foreach (MeshRecord meshRecord in meshesSorted)
+                    {
+                        meshRecord.IsModOnly = meshRecord.Usages.All(m => m.IsInMod);
+                    }
+                    pdb.Meshes = meshesSorted;
 
-            var particleSysSorted = GeneratedPS.Values.OrderBy(x => x.PSName).ToList();
-            foreach (ParticleSysRecord particleSysRecord in particleSysSorted)
-            {
-                particleSysRecord.IsModOnly = particleSysRecord.Usages.All(p => p.IsInMod);
-                particleSysRecord.IsDLCOnly = particleSysRecord.Usages.All(p => p.IsInDLC);
-            }
-            pdb.Particles.AddRange(particleSysSorted);
+                    var particleSysSorted = GeneratedPS.Values.OrderBy(x => x.PSName).ToList();
+                    foreach (ParticleSysRecord particleSysRecord in particleSysSorted)
+                    {
+                        particleSysRecord.IsModOnly = particleSysRecord.Usages.All(p => p.IsInMod);
+                        particleSysRecord.IsDLCOnly = particleSysRecord.Usages.All(p => p.IsInDLC);
+                    }
+                    pdb.Particles = particleSysSorted;
 
-            var texSorted = GeneratedText.Values.OrderBy(x => x.TextureName).ToList();
-            foreach (TextureRecord tex in texSorted)
-            {
-                tex.IsModOnly = tex.Usages.All(t => t.IsInMod);
-                tex.IsDLCOnly = tex.Usages.All(t => t.IsInDLC);
-            }
-            pdb.Textures.AddRange(texSorted);
+                    var guisSorted = GeneratedGUI.Values.OrderBy(x => x.GUIName).ToList();
+                    foreach (GUIElement gui in guisSorted)
+                    {
+                        gui.IsModOnly = gui.Usages.All(g => g.IsInMod);
+                    }
+                    pdb.GUIElements = guisSorted;
+                },
+                () =>
+                {
+                    pdb.GestureTracks = GeneratedGestureTracks.Values
+                        .OrderBy(x => x.TrackName, System.StringComparer.OrdinalIgnoreCase)
+                        .ToList();
 
-            var guisSorted = GeneratedGUI.Values.OrderBy(x => x.GUIName).ToList();
-            foreach (GUIElement gui in guisSorted)
-            {
-                gui.IsModOnly = gui.Usages.All(g => g.IsInMod);
-            }
-            pdb.GUIElements.AddRange(guisSorted);
+                    pdb.Lines = GeneratedLines.Values.OrderBy(x => x.StrRef).ToList();
+                    pdb.Conversations = GeneratedConvo.Values.ToList();
+                },
+                () =>
+                {
+                    var tagsSorted = GeneratedTags.Values
+                        .OrderBy(x => x.Tag, System.StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    foreach (var tag in tagsSorted)
+                    {
+                        tag.Usages = tag.Usages
+                            .OrderBy(usage => usage.FileKey)
+                            .ThenBy(usage => usage.UIndex)
+                            .ThenBy(usage => usage.Context)
+                            .ToList();
+                        tag.IsModOnly = tag.Usages.Count > 0 && tag.Usages.All(usage => usage.IsInMod);
+                    }
+                    pdb.Tags = tagsSorted;
 
-            pdb.Lines.AddRange(GeneratedLines.Values.OrderBy(x => x.StrRef).ToList());
+                    pdb.TlkStrings = GeneratedTlkStrings.Values.OrderBy(x => x.StringID).ToList();
+                },
+                () =>
+                {
+                    var sequenceEventsSorted = GeneratedSequenceEvents.Values
+                        .OrderBy(x => x.EventType)
+                        .ThenBy(x => x.SequenceEventValue, System.StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    foreach (var sequenceEvent in sequenceEventsSorted)
+                    {
+                        sequenceEvent.IsModOnly = sequenceEvent.Usages.All(u => u.IsInMod);
+                        sequenceEvent.IsDLCOnly = sequenceEvent.Usages.All(u => u.IsInDLC);
+                    }
+                    pdb.SequenceEvents = sequenceEventsSorted;
 
-            var sequenceEventsSorted = GeneratedSequenceEvents.Values
-                .OrderBy(x => x.EventType)
-                .ThenBy(x => x.SequenceEventValue, System.StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            foreach (var sequenceEvent in sequenceEventsSorted)
-            {
-                sequenceEvent.IsModOnly = sequenceEvent.Usages.All(u => u.IsInMod);
-                sequenceEvent.IsDLCOnly = sequenceEvent.Usages.All(u => u.IsInDLC);
-            }
-            pdb.SequenceEvents.AddRange(sequenceEventsSorted);
+                    var actorsSorted = GeneratedActors.Values.OrderBy(x => x.ActorName, System.StringComparer.OrdinalIgnoreCase).ToList();
+                    foreach (var actor in actorsSorted)
+                    {
+                        actor.IsModOnly = actor.Usages.All(u => u.IsInMod);
+                    }
+                    pdb.Actors = actorsSorted;
 
-            pdb.TlkStrings.AddRange(GeneratedTlkStrings.Values.OrderBy(x => x.StringID));
+                    pdb.PropActions = GeneratedPropActions.Values
+                        .OrderBy(x => x.PropName, System.StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(x => x.ActionName, System.StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(x => x.SourceFileKey)
+                        .ThenBy(x => x.SourceTrackUIndex)
+                        .ThenBy(x => x.SourceKeyIndex)
+                        .ToList();
 
-            var actorsSorted = GeneratedActors.Values.OrderBy(x => x.ActorName, System.StringComparer.OrdinalIgnoreCase).ToList();
-            foreach (var actor in actorsSorted)
-            {
-                actor.IsModOnly = actor.Usages.All(u => u.IsInMod);
-            }
-            pdb.Actors.AddRange(actorsSorted);
+                    pdb.MorphFaces = GeneratedMorphFaces.Values
+                        .OrderBy(face => face.Species)
+                        .ThenBy(face => face.BaseHeadName, System.StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(face => face.MorphName, System.StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(face => face.FileKey)
+                        .ThenBy(face => face.UIndex)
+                        .ToList();
 
-            var tagsSorted = GeneratedTags.Values
-                .OrderBy(x => x.Tag, System.StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            foreach (var tag in tagsSorted)
-            {
-                tag.Usages = tag.Usages
-                    .OrderBy(usage => usage.FileKey)
-                    .ThenBy(usage => usage.UIndex)
-                    .ThenBy(usage => usage.Context)
-                    .ToList();
-                tag.IsModOnly = tag.Usages.Count > 0 && tag.Usages.All(usage => usage.IsInMod);
-            }
-            pdb.Tags.AddRange(tagsSorted);
+                    pdb.BioPlanetMaterials = GeneratedBioPlanetMaterials.Values
+                        .OrderBy(profile => profile.Layer)
+                        .ThenBy(profile => profile.PlanetName, System.StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(profile => profile.FileKey)
+                        .ThenBy(profile => profile.PlanetUIndex)
+                        .ToList();
 
-            var gestureTracksSorted = GeneratedGestureTracks.Values
-                .OrderBy(x => x.TrackName, System.StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            pdb.GestureTracks.AddRange(gestureTracksSorted);
-
-            var propActionsSorted = GeneratedPropActions.Values
-                .OrderBy(x => x.PropName, System.StringComparer.OrdinalIgnoreCase)
-                .ThenBy(x => x.ActionName, System.StringComparer.OrdinalIgnoreCase)
-                .ThenBy(x => x.SourceFileKey)
-                .ThenBy(x => x.SourceTrackUIndex)
-                .ThenBy(x => x.SourceKeyIndex)
-                .ToList();
-            pdb.PropActions.AddRange(propActionsSorted);
-
-            var morphFacesSorted = GeneratedMorphFaces.Values
-                .OrderBy(face => face.Species)
-                .ThenBy(face => face.BaseHeadName, System.StringComparer.OrdinalIgnoreCase)
-                .ThenBy(face => face.MorphName, System.StringComparer.OrdinalIgnoreCase)
-                .ThenBy(face => face.FileKey)
-                .ThenBy(face => face.UIndex)
-                .ToList();
-            pdb.MorphFaces.AddRange(morphFacesSorted);
-
-            var bioPlanetMaterialsSorted = GeneratedBioPlanetMaterials.Values
-                .OrderBy(profile => profile.Layer)
-                .ThenBy(profile => profile.PlanetName, System.StringComparer.OrdinalIgnoreCase)
-                .ThenBy(profile => profile.FileKey)
-                .ThenBy(profile => profile.PlanetUIndex)
-                .ToList();
-            pdb.BioPlanetMaterials.AddRange(bioPlanetMaterialsSorted);
-
-            var boolsSorted = GeneratedBoolRecords.Values.OrderBy(x => x.ElementID).ToList();
-            pdb.PlotUsages.Bools.AddRange(boolsSorted);
-
-            var intsSorted = GeneratedIntRecords.Values.OrderBy(x => x.ElementID).ToList();
-            pdb.PlotUsages.Ints.AddRange(intsSorted);
-
-            var floatsSorted = GeneratedFloatRecords.Values.OrderBy(x => x.ElementID).ToList();
-            pdb.PlotUsages.Floats.AddRange(floatsSorted);
-
-            var conditionalsSorted = GeneratedConditionalRecords.Values.OrderBy(x => x.ElementID).ToList();
-            pdb.PlotUsages.Conditionals.AddRange(conditionalsSorted);
-
-            var transitionsSorted = GeneratedTransitionRecords.Values.OrderBy(x => x.ElementID).ToList();
-            pdb.PlotUsages.Transitions.AddRange(transitionsSorted);
-
-            var matFiltersSorted = GeneratedMaterialSpecifications.Values.OrderBy(x => x.FilterName).ToList();
-            pdb.MaterialBoolSpecs.AddRange(matFiltersSorted);
+                    pdb.PlotUsages.Bools = GeneratedBoolRecords.Values.OrderBy(x => x.ElementID).ToList();
+                    pdb.PlotUsages.Ints = GeneratedIntRecords.Values.OrderBy(x => x.ElementID).ToList();
+                    pdb.PlotUsages.Floats = GeneratedFloatRecords.Values.OrderBy(x => x.ElementID).ToList();
+                    pdb.PlotUsages.Conditionals = GeneratedConditionalRecords.Values.OrderBy(x => x.ElementID).ToList();
+                    pdb.PlotUsages.Transitions = GeneratedTransitionRecords.Values.OrderBy(x => x.ElementID).ToList();
+                });
 
             return pdb;
         }
