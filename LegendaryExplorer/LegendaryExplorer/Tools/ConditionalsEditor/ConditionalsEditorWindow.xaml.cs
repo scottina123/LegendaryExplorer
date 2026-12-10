@@ -7,11 +7,13 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
@@ -105,6 +107,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         private CondListEntry _draggedConditional;
         private bool _isDisplayingCondition;
         private bool _isInitializingGraphView;
+        private bool _hasDeletedEntries;
 
         public ObservableCollectionExtended<CondListEntry> Conditionals { get; } = new();
 
@@ -252,7 +255,10 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
             GraphViewControl.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(GraphView_OnEdited));
             GraphViewControl.AddHandler(ComboBox.SelectionChangedEvent, new SelectionChangedEventHandler(GraphView_OnEdited));
-            GraphViewControl.AddHandler(Button.ClickEvent, new RoutedEventHandler(GraphView_OnEdited));
+            GraphViewControl.AddHandler(Button.ClickEvent, new RoutedEventHandler(GraphView_OnButtonClicked));
+            GraphViewControl.AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler(GraphView_OnEdited));
+            GraphViewControl.AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler(GraphView_OnEdited));
+            GraphViewControl.AddHandler(ConditionDragDropBehavior.NodeDroppedEvent, new RoutedEventHandler(GraphView_OnEdited));
 
             GraphViewToggle.IsChecked = Settings.ConditionalsEditor_DefaultGraphView;
         }
@@ -312,7 +318,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             {
                 try
                 {
-                    string text = entry.Conditional.Decompile();
+                    string text = GetConditionText(entry);
                     string entryPlotPath = entry.PlotPath ?? "";
                     if (text.Contains(searchText, StringComparison.OrdinalIgnoreCase) || entryPlotPath.Contains(searchText, StringComparison.OrdinalIgnoreCase))
                     {
@@ -354,7 +360,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 {
                     _selectedCond.Conditional.Data = newData.ToArray();
                     _selectedCond.IsModified = true;
+                    _selectedCond.ClearDraft();
+                    _selectedCond.SetGraphViewModel(null, preserveGraphView: false);
                     DisplayCondition();
+                    if (_isGraphViewActive)
+                    {
+                        SwitchToGraphView();
+                    }
                 }
             }
         }
@@ -381,7 +393,10 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private void DeleteEntry()
         {
-            Conditionals.Remove(SelectedCond);
+            if (Conditionals.Remove(SelectedCond))
+            {
+                _hasDeletedEntries = true;
+            }
         }
 
         private void CloneEntry()
@@ -463,6 +478,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             //don't reset modified state on save as
             if (filePath is null)
             {
+                _hasDeletedEntries = false;
                 foreach (CondListEntry listEntry in Conditionals)
                 {
                     listEntry.IsModified = false;
@@ -712,7 +728,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private bool CanCompile()
         {
-            return SelectedCond is not null && !string.IsNullOrWhiteSpace(ConditionalTextBox.Text);
+            return SelectedCond is not null && (_isGraphViewActive || !string.IsNullOrWhiteSpace(ConditionalTextBox.Text));
         }
 
         private bool HasModifiedDrafts() => Conditionals.Any(c => c.HasDraft);
@@ -728,6 +744,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         {
             Conditionals.ClearEx();
             SelectedCond = null;
+            _hasDeletedEntries = false;
             try
             {
                 File = CNDFile.FromFile(filePath);
@@ -776,6 +793,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             Title = $"Conditionals Editor - {d.FileName}";
             Conditionals.Clear();
             SelectedCond = null;
+            _hasDeletedEntries = false;
             SaveFile();
         }
 
@@ -849,8 +867,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         {
             if (e.Cancel)
                 return;
-            if (Conditionals.Any(c => c.HasUnsavedChanges) &&
-                MessageBoxResult.No == MessageBox.Show($"{Path.GetFileName(File.FilePath) ?? "Untitled file"} has unsaved changes. Do you really want to close Conditionals Editor?",
+            if ((_hasDeletedEntries || Conditionals.Any(c => c.HasUnsavedChanges)) &&
+                MessageBoxResult.No == MessageBox.Show($"{Path.GetFileName(File?.FilePath) ?? "Untitled file"} has unsaved changes. Do you really want to close Conditionals Editor?",
                                                        "Unsaved changes", MessageBoxButton.YesNo))
             {
                 e.Cancel = true;
@@ -1096,19 +1114,19 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             {
                 GraphViewModel = graphRoot;
                 PreserveGraphView = preserveGraphView;
-                GraphViewBaselineText = graphRoot?.Serialize();
+                GraphViewBaselineText = graphRoot?.GetStateSignature();
             }
 
             public void EnsureGraphViewBaseline(ConditionGraphRootViewModel graphRoot)
             {
-                GraphViewBaselineText ??= graphRoot?.Serialize();
+                GraphViewBaselineText ??= graphRoot?.GetStateSignature();
             }
 
             public bool HasGraphViewChanges(ConditionGraphRootViewModel graphRoot)
             {
                 EnsureGraphViewBaseline(graphRoot);
-                string currentText = graphRoot?.Serialize();
-                return !string.Equals(currentText, GraphViewBaselineText, StringComparison.Ordinal);
+                string currentSignature = graphRoot?.GetStateSignature();
+                return !string.Equals(currentSignature, GraphViewBaselineText, StringComparison.Ordinal);
             }
 
             public string TryCompileText(string text, out bool error, out byte[] compiledData)
@@ -1247,23 +1265,54 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 return;
             }
 
-            if (_isGraphViewActive && SelectedCond.HasDraft && GraphViewControl.DataContext is ConditionGraphRootViewModel graphRoot)
+            if (_isGraphViewActive && GraphViewControl.DataContext is ConditionGraphRootViewModel graphRoot &&
+                (SelectedCond.HasDraft || SelectedCond.HasGraphViewChanges(graphRoot)))
             {
                 SelectedCond.SetDraftGraph(graphRoot);
             }
+        }
+
+        private void GraphView_OnButtonClicked(object sender, RoutedEventArgs e)
+        {
+            if (_isDisplayingCondition || _isInitializingGraphView || !_isGraphViewActive || SelectedCond is null)
+            {
+                return;
+            }
+
+            var entry = SelectedCond;
+            if (GraphViewControl.DataContext is not ConditionGraphRootViewModel graphRoot)
+            {
+                return;
+            }
+
+            // Button.ClickEvent fires before Button.Command executes in WPF, so defer
+            // draft detection until after the command has mutated the graph ViewModel.
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (_isGraphViewActive && ReferenceEquals(SelectedCond, entry) &&
+                    ReferenceEquals(GraphViewControl.DataContext, graphRoot))
+                {
+                    MarkGraphDraftIfChanged(entry, graphRoot);
+                }
+            });
         }
 
         private void GraphView_OnEdited(object sender, RoutedEventArgs e)
         {
             if (!_isDisplayingCondition && !_isInitializingGraphView && _isGraphViewActive && SelectedCond is not null && GraphViewControl.DataContext is ConditionGraphRootViewModel graphRoot)
             {
-                if (!SelectedCond.HasDraft && !SelectedCond.HasGraphViewChanges(graphRoot))
-                {
-                    return;
-                }
-
-                SelectedCond.SetDraftGraph(graphRoot);
+                MarkGraphDraftIfChanged(SelectedCond, graphRoot);
             }
+        }
+
+        private static void MarkGraphDraftIfChanged(CondListEntry entry, ConditionGraphRootViewModel graphRoot)
+        {
+            if (!entry.HasDraft && !entry.HasGraphViewChanges(graphRoot))
+            {
+                return;
+            }
+
+            entry.SetDraftGraph(graphRoot);
         }
 
         private void RecompileAll_Click(object sender, RoutedEventArgs e)

@@ -52,6 +52,17 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     }
 
     /// <summary>
+    /// Returns strongly-typed boolean choices [true, false] for ComboBox binding.
+    /// </summary>
+    public class BoolListConverter : IValueConverter
+    {
+        private static readonly bool[] _values = { true, false };
+
+        public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => _values;
+        public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
+    }
+
+    /// <summary>
     /// Converts a boolean to <see cref="Visibility"/>. True = Visible, False = Collapsed.
     /// </summary>
     public class BoolToVisibilityConverter : IValueConverter

@@ -13,12 +13,15 @@
         <local:ComparisonOperatorListConverter x:Key="ComparisonOperatorListConverter"/>
         <local:LogicalOperatorListConverter x:Key="LogicalOperatorListConverter"/>
         <local:ArithmeticOperatorListConverter x:Key="ArithmeticOperatorListConverter"/>
+        <local:BoolListConverter x:Key="BoolListConverter"/>
         <local:BoolToVisibilityConverter x:Key="BoolToVisConverter"/>
         <local:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisConverter"/>
         <local:TreeLineVisibilityConverter x:Key="TreeLineVisConverter"/>
         <SolidColorBrush x:Key="GraphToolbarHighlightBrush" Color="#264F78"/>
         <SolidColorBrush x:Key="GraphToolbarHighlightPressedBrush" Color="#007ACC"/>
         <SolidColorBrush x:Key="GraphToolbarHighlightForegroundBrush" Color="White"/>
+        <SolidColorBrush x:Key="GraphNegatedAccentBrush" Color="#B83B3B"/>
+        <SolidColorBrush x:Key="GraphNegatedAccentHoverBrush" Color="#D14B4B"/>
 
         <!-- Tree-branch connector wrapping each child item -->
         <DataTemplate x:Key="TreeBranchItemTemplate">
@@ -131,6 +134,54 @@
             <Setter Property="FontWeight" Value="Bold"/>
         </Style>
 
+        <Style x:Key="NegateToggleButton" TargetType="ToggleButton">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="5,2"/>
+            <Setter Property="Margin" Value="2,1"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="ToggleBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="2"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ToggleBorder" Property="Background" Value="{StaticResource GraphToolbarHighlightBrush}"/>
+                                <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="{StaticResource GraphToolbarHighlightPressedBrush}"/>
+                                <Setter Property="Foreground" Value="{StaticResource GraphToolbarHighlightForegroundBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="ToggleBorder" Property="Background" Value="{StaticResource GraphNegatedAccentBrush}"/>
+                                <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="{StaticResource GraphNegatedAccentHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{StaticResource GraphToolbarHighlightForegroundBrush}"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="ToggleBorder" Property="Background" Value="{StaticResource GraphNegatedAccentHoverBrush}"/>
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="GroupBorder" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
@@ -138,6 +189,12 @@
             <Setter Property="CornerRadius" Value="3"/>
             <Setter Property="Margin" Value="4,3"/>
             <Setter Property="Padding" Value="4,3"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsNegated}" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource GraphNegatedAccentBrush}"/>
+                    <Setter Property="BorderThickness" Value="2"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
         <!-- Leaf condition template -->
@@ -172,12 +229,9 @@
 
                     <!-- Bool value (dropdown) — shown only for Bool type -->
                     <ComboBox Style="{StaticResource SmallComboBox}" MinWidth="70"
-                              SelectedValuePath="Tag"
-                              SelectedValue="{Binding BoolValue, Mode=TwoWay}"
-                              Visibility="{Binding IsBoolType, Converter={StaticResource BoolToVisConverter}}">
-                        <ComboBoxItem Content="True" Tag="True" />
-                        <ComboBoxItem Content="False" Tag="False" />
-                    </ComboBox>
+                              ItemsSource="{Binding Source={StaticResource BoolListConverter}, Converter={StaticResource BoolListConverter}}"
+                              SelectedItem="{Binding BoolValue, Mode=TwoWay}"
+                              Visibility="{Binding IsBoolType, Converter={StaticResource BoolToVisConverter}}"/>
 
                     <!-- Numeric value — shown only for Int/Float type -->
                     <TextBox Style="{StaticResource SmallTextBox}" MinWidth="70"
@@ -185,6 +239,22 @@
                              Visibility="{Binding IsNumericType, Converter={StaticResource BoolToVisConverter}}"/>
 
                     <!-- Delete button -->
+                    <Button Style="{StaticResource DeleteButton}" Command="{Binding DeleteCommand}"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <!-- Constant boolean literal template (Bool true / Bool false) -->
+        <DataTemplate DataType="{x:Type local:ConditionBoolLiteralViewModel}">
+            <Border Margin="4,2" Padding="3,2" CornerRadius="2"
+                    Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                    local:ConditionDragDropBehavior.EnableDrag="True">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Bool" VerticalAlignment="Center" Margin="4,0" FontWeight="SemiBold"
+                               Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                    <ComboBox Style="{StaticResource SmallComboBox}" MinWidth="70"
+                              ItemsSource="{Binding Source={StaticResource BoolListConverter}, Converter={StaticResource BoolListConverter}}"
+                              SelectedItem="{Binding Value, Mode=TwoWay}"/>
                     <Button Style="{StaticResource DeleteButton}" Command="{Binding DeleteCommand}"/>
                 </StackPanel>
             </Border>
@@ -214,6 +284,33 @@
             <TextBox Style="{StaticResource SmallTextBox}" MinWidth="40"
                      Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                      FontFamily="{DynamicResource AudemusDataFont}" FontSize="{DynamicResource AudemusDataFontSize}"/>
+        </DataTemplate>
+
+        <!-- Function call expression (inline operand in comparisons) -->
+        <DataTemplate DataType="{x:Type local:FunctionExpressionViewModel}">
+            <StackPanel Orientation="Horizontal" Margin="2,1">
+                <TextBlock Text="Function" VerticalAlignment="Center" Margin="2,0,4,0"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                <TextBlock Text=":" VerticalAlignment="Center" Margin="0,0,2,0"
+                           Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                <TextBox Style="{StaticResource SmallTextBox}" MinWidth="100"
+                         Text="{Binding FunctionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="Function name"/>
+                <TextBlock Text="Value:" VerticalAlignment="Center" Margin="4,0,2,0"
+                           Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                <TextBox Style="{StaticResource SmallTextBox}" MinWidth="50"
+                         Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="Function value"/>
+                <StackPanel Orientation="Horizontal"
+                            Visibility="{Binding HasTag, Converter={StaticResource BoolToVisConverter}}">
+                    <TextBlock Text="Tag:" VerticalAlignment="Center" Margin="4,0,2,0"
+                               Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                    <TextBox Style="{StaticResource SmallTextBox}" MinWidth="60"
+                             Text="{Binding Tag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="Function tag"/>
+                </StackPanel>
+            </StackPanel>
         </DataTemplate>
 
         <!-- Arithmetic expression (group-like: + or * with nested operands) -->
@@ -273,6 +370,14 @@
                     <TextBox Style="{StaticResource SmallTextBox}" MinWidth="50"
                              Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="Function value"/>
+                    <StackPanel Orientation="Horizontal"
+                                Visibility="{Binding HasTag, Converter={StaticResource BoolToVisConverter}}">
+                        <TextBlock Text="Tag:" VerticalAlignment="Center" Margin="4,0,2,0"
+                                   Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        <TextBox Style="{StaticResource SmallTextBox}" MinWidth="60"
+                                 Text="{Binding Tag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="Function tag"/>
+                    </StackPanel>
                     <Button Style="{StaticResource DeleteButton}" Command="{Binding DeleteCommand}"/>
                 </StackPanel>
             </Border>
@@ -308,6 +413,11 @@
                         <!-- Collapse indicator -->
                         <TextBlock Text="▼" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="10"
                                    Foreground="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+
+                        <!-- Negation toggle (NOT / == false) -->
+                        <ToggleButton Style="{StaticResource NegateToggleButton}" Content="NOT"
+                                      IsChecked="{Binding IsNegated, Mode=TwoWay}"
+                                      ToolTip="Negate this group (== false)"/>
 
                         <!-- Logical operator dropdown -->
                         <ComboBox Style="{StaticResource SmallComboBox}" MinWidth="50"
@@ -363,6 +473,9 @@
             <StackPanel>
                 <!-- Root toolbar -->
                 <StackPanel Orientation="Horizontal" Margin="4">
+                    <ToggleButton Style="{StaticResource NegateToggleButton}" Content="NOT"
+                                  IsChecked="{Binding RootGroup.IsNegated, Mode=TwoWay}"
+                                  ToolTip="Negate this group (== false)"/>
                     <ComboBox Style="{StaticResource SmallComboBox}" MinWidth="50"
                               ItemsSource="{Binding Source={StaticResource LogicalOperatorListConverter}, Converter={StaticResource LogicalOperatorListConverter}}"
                               SelectedItem="{Binding RootGroup.LogicalOperator, Mode=TwoWay}"/>

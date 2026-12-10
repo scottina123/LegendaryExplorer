@@ -85,6 +85,25 @@ namespace LegendaryExplorerCore.Unreal
                         break;
                     }
 
+                case 1:
+                    {
+                        var count = BitConverter.ToUInt16(buffer, 2);
+                        for (int i = 0, j = 0; i < count; i++, j += 2)
+                        {
+                            if (count == 1)
+                                s += "-";
+                            else if (i > 0)
+                                s += " - ";
+                            int n = BitConverter.ToUInt16(buffer, j + 4) + 4;
+                            byte[] sub = new byte[buffer.Length - n];
+                            for (int k = n; k < buffer.Length; k++)
+                                sub[k - n] = buffer[k];
+                            s += CondFloat(sub);
+                        }
+
+                        break;
+                    }
+
                 case 2:
                     {
                         var count = BitConverter.ToUInt16(buffer, 2);
@@ -92,6 +111,23 @@ namespace LegendaryExplorerCore.Unreal
                         {
                             if (i > 0)
                                 s += " * ";
+                            int n = BitConverter.ToUInt16(buffer, j + 4) + 4;
+                            byte[] sub = new byte[buffer.Length - n];
+                            for (int k = n; k < buffer.Length; k++)
+                                sub[k - n] = buffer[k];
+                            s += CondFloat(sub);
+                        }
+
+                        break;
+                    }
+
+                case 3:
+                    {
+                        var count = BitConverter.ToUInt16(buffer, 2);
+                        for (int i = 0, j = 0; i < count; i++, j += 2)
+                        {
+                            if (i > 0)
+                                s += " / ";
                             int n = BitConverter.ToUInt16(buffer, j + 4) + 4;
                             byte[] sub = new byte[buffer.Length - n];
                             for (int k = n; k < buffer.Length; k++)
@@ -175,6 +211,59 @@ namespace LegendaryExplorerCore.Unreal
                         {
                             if (i > 0)
                                 s += " + ";
+                            int n = BitConverter.ToUInt16(buffer, j + 4) + 4;
+                            byte[] sub = new byte[buffer.Length - n];
+                            for (int k = n; k < buffer.Length; k++)
+                                sub[k - n] = buffer[k];
+                            s += CondInt(sub);
+                        }
+
+                        break;
+                    }
+
+                case 1:
+                    {
+                        var count = BitConverter.ToUInt16(buffer, 2);
+                        for (int i = 0, j = 0; i < count; i++, j += 2)
+                        {
+                            if (count == 1)
+                                s += "-";
+                            else if (i > 0)
+                                s += " - ";
+                            int n = BitConverter.ToUInt16(buffer, j + 4) + 4;
+                            byte[] sub = new byte[buffer.Length - n];
+                            for (int k = n; k < buffer.Length; k++)
+                                sub[k - n] = buffer[k];
+                            s += CondInt(sub);
+                        }
+
+                        break;
+                    }
+
+                case 2:
+                    {
+                        var count = BitConverter.ToUInt16(buffer, 2);
+                        for (int i = 0, j = 0; i < count; i++, j += 2)
+                        {
+                            if (i > 0)
+                                s += " * ";
+                            int n = BitConverter.ToUInt16(buffer, j + 4) + 4;
+                            byte[] sub = new byte[buffer.Length - n];
+                            for (int k = n; k < buffer.Length; k++)
+                                sub[k - n] = buffer[k];
+                            s += CondInt(sub);
+                        }
+
+                        break;
+                    }
+
+                case 3:
+                    {
+                        var count = BitConverter.ToUInt16(buffer, 2);
+                        for (int i = 0, j = 0; i < count; i++, j += 2)
+                        {
+                            if (i > 0)
+                                s += " / ";
                             int n = BitConverter.ToUInt16(buffer, j + 4) + 4;
                             byte[] sub = new byte[buffer.Length - n];
                             for (int k = n; k < buffer.Length; k++)
@@ -433,7 +522,7 @@ namespace LegendaryExplorerCore.Unreal
                                     {
                                         string tag = "";
                                         for (int i = 0; i < tagLength; i++)
-                                            function += (char)buffer[9 + functionLength + i];
+                                            tag += (char)buffer[9 + functionLength + i];
                                         s += " Tag:" + tag;
                                     }
 
@@ -623,10 +712,18 @@ namespace LegendaryExplorerCore.Unreal
                     {
                         if (!string.Equals(tokenlist[i - 1].Value, "bool", StringComparison.OrdinalIgnoreCase))
                         {
-                            string s2 = "";
-                            for (int j = i - 7; j <= i; j++)
-                                s2 += tokenlist[j].Value + " ";
-                            throw new Exception("Missing 'bool' before 'true'/'false' @:\n" + s2);
+                            // Allow unary NOT syntax: (<expr> == false)
+                            bool isUnaryNot = tokenlist[i].Value == "false"
+                                && tokenlist[i - 1].Value == "=="
+                                && i + 1 < tokenlist.Count
+                                && tokenlist[i + 1].Value == ")";
+                            if (!isUnaryNot)
+                            {
+                                string s2 = "";
+                                for (int j = i - 7; j <= i; j++)
+                                    s2 += tokenlist[j].Value + " ";
+                                throw new Exception("Missing 'bool' before 'true'/'false' @:\n" + s2);
+                            }
                         }
                     }
                 }
@@ -925,14 +1022,31 @@ namespace LegendaryExplorerCore.Unreal
                 int len = tokenlist.Count;
                 if (pos >= len - 5) return 0;
                 Token temp = tokenlist[pos + 2];
-                Token temp2 = tokenlist[pos + 5];
+                int consumed = 6;
+                string valueText;
+                if (tokenlist[pos + 5].Value == "-" && pos + 6 < len && tokenlist[pos + 6].type == 2)
+                {
+                    valueText = "-" + tokenlist[pos + 6].Value;
+                    consumed = 7;
+                }
+                else
+                {
+                    valueText = tokenlist[pos + 5].Value;
+                }
                 TreeNode t1 = new TreeNode("Function");
                 TreeNode t2 = new TreeNode(temp.Value);
-                TreeNode t3 = new TreeNode(temp2.Value);
+                TreeNode t3 = new TreeNode(valueText);
                 t1.Nodes.Add(t2);
                 t1.Nodes.Add(t3);
+                if (pos + consumed + 2 < len
+                    && tokenlist[pos + consumed].Value.CaseInsensitiveEquals("tag")
+                    && tokenlist[pos + consumed + 1].Value == ":")
+                {
+                    t1.Nodes.Add(new TreeNode(tokenlist[pos + consumed + 2].Value));
+                    consumed += 3;
+                }
                 node.Nodes.Add(t1);
-                return 6;
+                return consumed;
             }
 
             private int ReadExpression(int pos, TreeNode node)
@@ -1016,15 +1130,15 @@ namespace LegendaryExplorerCore.Unreal
                             }
                             else if (temp2.Value == "-")
                             {
-                                Token t2 = tokenlist[currpos + 1];
-                                if (t2.type == 2)
+                                if (currpos + 1 < tokenlist.Count && tokenlist[currpos + 1].type == 2)
                                 {
+                                    Token t2 = tokenlist[currpos + 1];
                                     TreeNode t = new TreeNode("value");
                                     t.Nodes.Add("-" + t2.Value);
                                     node.Nodes.Add(t);
                                     currpos += 2;
+                                    break;
                                 }
-                                break;
                             }
                             TreeNode tmp = new TreeNode(temp2.Value);
                             node.Nodes.Add(tmp);
@@ -1053,6 +1167,10 @@ namespace LegendaryExplorerCore.Unreal
                         {
                             ReadPlot(pos, node);
                             return 2;
+                        }
+                        if (temp.Value.CaseInsensitiveEquals("function"))
+                        {
+                            return ReadFunc(pos, node);
                         }
                         break;
                     case 2://Value
@@ -1216,14 +1334,21 @@ namespace LegendaryExplorerCore.Unreal
                     TreeNode t2 = node.Nodes[1];
                     string s = t1.Text;
                     short l = (short)s.Length;
+                    string tag = node.Nodes.Count > 2 ? node.Nodes[2].Text : "";
+                    short tagLen = (short)tag.Length;
                     byte[] buff = BitConverter.GetBytes(l);
-                    Cout = new byte[9 + l];
+                    byte[] tagBuff = BitConverter.GetBytes(tagLen);
+                    Cout = new byte[9 + l + tagLen];
                     Cout[0] = 0x30;
                     BinaryPrimitives.WriteInt32LittleEndian(Cout.AsSpan(1 ,4), int.Parse(t2.Text));
                     Cout[5] = buff[0];
                     Cout[6] = buff[1];
+                    Cout[7] = tagBuff[0];
+                    Cout[8] = tagBuff[1];
                     for (int i = 0; i < l; i++)
                         Cout[9 + i] = (byte)s[i];
+                    for (int i = 0; i < tagLen; i++)
+                        Cout[9 + l + i] = (byte)tag[i];
                 }
                 return Cout;
             }
@@ -1231,6 +1356,17 @@ namespace LegendaryExplorerCore.Unreal
             private static byte GetExprType(TreeNode node)
             {
                 bool isFloat = false;
+                if (node.Nodes.Count == 2 && node.Nodes[0].Text == "-")
+                {
+                    TreeNode operand = node.Nodes[1];
+                    return operand.Text switch
+                    {
+                        "plot bool" => 0,
+                        "plot float" or "value_f" => 2,
+                        "expr" => GetExprType(operand),
+                        _ => 1
+                    };
+                }
                 TreeNode operation = node.Nodes[1];
                 switch (operation.Text)
                 {
@@ -1267,6 +1403,20 @@ namespace LegendaryExplorerCore.Unreal
                 }
             }
 
+            private byte[] CodeOperand(TreeNode node) => node.Text switch
+            {
+                "plot bool" => CodePlotBool(node),
+                "plot int" => CodePlotInt(node),
+                "plot float" => CodePlotFloat(node),
+                "expr" => CodeExpr(node),
+                "bool" => CodeBool(node),
+                "value" or "value_a" => CodeIntValue(node),
+                "value_i" => CodeIntValue_i(node),
+                "value_f" => CodeIntValue_f(node),
+                "Function" => CodeFunction(node),
+                _ => Array.Empty<byte>()
+            };
+
             private byte[] CodeExpr(TreeNode node)
             {
                 byte[] Cout = new byte[0];
@@ -1290,81 +1440,51 @@ namespace LegendaryExplorerCore.Unreal
                         case "plot float":
                             Cout = CodePlotFloat(t1);
                             break;
+                        case "Function":
+                            Cout = CodeFunction(t1);
+                            break;
                     }
                 }
                 if (node.Text == "expr")
                 {
                     int n = node.Nodes.Count;
+                    if (n == 2 && node.Nodes[0].Text == "-")
+                    {
+                        byte[] operandBytes = CodeOperand(node.Nodes[1]);
+                        if (operandBytes.Length == 0) return Cout;
+                        Cout = new byte[6 + operandBytes.Length];
+                        Cout[0] = (byte)(0x50 + GetExprType(node));
+                        Cout[1] = 1;
+                        Cout[2] = 1;
+                        Cout[3] = 0;
+                        Cout[4] = 2;
+                        Cout[5] = 0;
+                        Buffer.BlockCopy(operandBytes, 0, Cout, 6, operandBytes.Length);
+                        return Cout;
+                    }
                     if (n < 3) return Cout;
                     string compare = node.Nodes[1].Text;
                     List<byte[]> Ctmp = new List<byte[]>();
                     for (int i = 0; i < (n - 1) / 2; i++)
                     {
-                        switch (node.Nodes[i * 2].Text)
-                        {
-                            case "plot bool":
-                                Ctmp.Add(CodePlotBool(node.Nodes[i * 2]));
-                                break;
-                            case "plot int":
-                                Ctmp.Add(CodePlotInt(node.Nodes[i * 2]));
-                                break;
-                            case "plot float":
-                                Ctmp.Add(CodePlotFloat(node.Nodes[i * 2]));
-                                break;
-                            case "expr":
-                                Ctmp.Add(CodeExpr(node.Nodes[i * 2]));
-                                break;
-                            case "bool":
-                                Ctmp.Add(CodeBool(node.Nodes[i * 2]));
-                                break;
-                            case "value":
-                            case "value_a":
-                                Ctmp.Add(CodeIntValue(node.Nodes[i * 2]));
-                                break;
-                            case "value_i":
-                                Ctmp.Add(CodeIntValue_i(node.Nodes[i * 2]));
-                                break;
-                            case "value_f":
-                                Ctmp.Add(CodeIntValue_f(node.Nodes[i * 2]));
-                                break;
-                            case "Function":
-                                Ctmp.Add(CodeFunction(node.Nodes[i * 2]));
-                                break;
-                        }
+                        byte[] opBytes = CodeOperand(node.Nodes[i * 2]);
+                        if (opBytes.Length > 0)
+                            Ctmp.Add(opBytes);
                         if (node.Nodes[i * 2 + 1].Text != compare)
                             return Cout;
                     }
                     bool negexp = false;
-                    switch (node.Nodes[n - 1].Text)
+                    if (node.Nodes[n - 1].Text == "false")
                     {
-                        case "plot bool":
-                            Ctmp.Add(CodePlotBool(node.Nodes[n - 1]));
-                            break;
-                        case "plot int":
-                            Ctmp.Add(CodePlotInt(node.Nodes[n - 1]));
-                            break;
-                        case "plot float":
-                            Ctmp.Add(CodePlotFloat(node.Nodes[n - 1]));
-                            break;
-                        case "expr":
-                            Ctmp.Add(CodeExpr(node.Nodes[n - 1]));
-                            break;
-                        case "bool":
-                            Ctmp.Add(CodeBool(node.Nodes[n - 1]));
-                            break;
-                        case "value":
-                        case "value_a":
-                            Ctmp.Add(CodeIntValue(node.Nodes[n - 1]));
-                            break;
-                        case "value_i":
-                            Ctmp.Add(CodeIntValue_i(node.Nodes[n - 1]));
-                            break;
-                        case "value_f":
-                            Ctmp.Add(CodeIntValue_f(node.Nodes[n - 1]));
-                            break;
-                        case "false":
-                            negexp = true;
-                            break;
+                        if (compare != "==" || Ctmp.Count != 1)
+                            return Cout;
+                        negexp = true;
+                    }
+                    else
+                    {
+                        byte[] lastBytes = CodeOperand(node.Nodes[n - 1]);
+                        if (lastBytes.Length > 0)
+                            Ctmp.Add(lastBytes);
                     }
                     int size = Ctmp.Count * 2 + 4;
                     for (int i = 0; i < Ctmp.Count; i++)
@@ -1373,8 +1493,14 @@ namespace LegendaryExplorerCore.Unreal
                     Cout[0] = (byte)(0x50 + GetExprType(node));
                     switch (compare)
                     {
+                        case "-":
+                            Cout[1] = 1;
+                            break;
                         case "*":
                             Cout[1] = 2;
+                            break;
+                        case "/":
+                            Cout[1] = 3;
                             break;
                         case "&&":
                             Cout[1] = 4;

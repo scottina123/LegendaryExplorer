@@ -53,7 +53,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     public enum ArithmeticOperator
     {
         Add,
-        Multiply
+        Subtract,
+        Multiply,
+        Divide
     }
 
     /// <summary>
@@ -72,6 +74,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         /// Serializes this node back to the text format understood by <see cref="ME3ConditionalsCompiler"/>.
         /// </summary>
         public abstract string Serialize();
+
+        /// <summary>
+        /// Produces a structural signature used for dirty-state detection in Graph View.
+        /// Distinguishes structural edits (such as empty nested groups or negation toggles)
+        /// even when <see cref="Serialize"/> produces identical text.
+        /// </summary>
+        public virtual string GetStateSignature() => $"{GetType().Name}:{Serialize()}";
     }
 
     /// <summary>
@@ -231,6 +240,42 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     }
 
     /// <summary>
+    /// ViewModel for a constant boolean literal condition ("Bool true" / "Bool false").
+    /// </summary>
+    public class ConditionBoolLiteralViewModel : ConditionNodeViewModel
+    {
+        private bool _value;
+        public bool Value
+        {
+            get => _value;
+            set => SetProperty(ref _value, value);
+        }
+
+        public ICommand DeleteCommand { get; }
+
+        public ConditionBoolLiteralViewModel()
+        {
+            DeleteCommand = new GenericCommand(Delete);
+        }
+
+        public static ConditionBoolLiteralViewModel Create(bool value, ConditionGroupViewModel parent)
+        {
+            return new ConditionBoolLiteralViewModel
+            {
+                _value = value,
+                Parent = parent
+            };
+        }
+
+        private void Delete()
+        {
+            Parent?.Children.Remove(this);
+        }
+
+        public override string Serialize() => Value ? "Bool true" : "Bool false";
+    }
+
+    /// <summary>
     /// ViewModel for a complex expression that cannot be represented as a simple comparison leaf.
     /// Displays the raw expression text as read-only within the graph structure.
     /// </summary>
@@ -364,7 +409,60 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     }
 
     /// <summary>
-    /// An arithmetic expression: (a + b + c) or (a * b * c).
+    /// A function call expression used as an operand in comparisons: Function :name Value:value [Tag:tag].
+    /// </summary>
+    public class FunctionExpressionViewModel : ExpressionNodeViewModel
+    {
+        private string _functionName = "";
+        public string FunctionName
+        {
+            get => _functionName;
+            set => SetProperty(ref _functionName, value);
+        }
+
+        private int _value;
+        public int Value
+        {
+            get => _value;
+            set => SetProperty(ref _value, value);
+        }
+
+        private string _tag;
+        public string Tag
+        {
+            get => _tag;
+            set
+            {
+                if (SetProperty(ref _tag, value))
+                {
+                    OnPropertyChanged(nameof(HasTag));
+                }
+            }
+        }
+
+        public bool HasTag => !string.IsNullOrEmpty(Tag);
+
+        public static FunctionExpressionViewModel Create(string functionName, int value, string tag = null)
+        {
+            return new FunctionExpressionViewModel
+            {
+                _functionName = functionName,
+                _value = value,
+                _tag = tag
+            };
+        }
+
+        public override string Serialize()
+        {
+            string result = $"Function :{FunctionName} Value:{Value}";
+            if (!string.IsNullOrEmpty(Tag))
+                result += $" Tag:{Tag}";
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// An arithmetic expression: (a + b), (a - b), (-a), (a * b), or (a / b).
     /// </summary>
     public class ArithmeticExpressionViewModel : ExpressionNodeViewModel
     {
@@ -388,7 +486,19 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
         public override string Serialize()
         {
-            string opStr = Operator == ArithmeticOperator.Add ? " + " : " * ";
+            if (Operator == ArithmeticOperator.Subtract && Operands.Count == 1)
+            {
+                return $"(-{Operands[0].Serialize()})";
+            }
+
+            string opStr = Operator switch
+            {
+                ArithmeticOperator.Add => " + ",
+                ArithmeticOperator.Subtract => " - ",
+                ArithmeticOperator.Multiply => " * ",
+                ArithmeticOperator.Divide => " / ",
+                _ => " + "
+            };
             return "(" + string.Join(opStr, Operands.Select(o => o.Serialize())) + ")";
         }
     }
@@ -485,8 +595,16 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         public string Tag
         {
             get => _tag;
-            set => SetProperty(ref _tag, value);
+            set
+            {
+                if (SetProperty(ref _tag, value))
+                {
+                    OnPropertyChanged(nameof(HasTag));
+                }
+            }
         }
+
+        public bool HasTag => !string.IsNullOrEmpty(Tag);
 
         public ICommand DeleteCommand { get; }
 
@@ -531,6 +649,18 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             get => _logicalOperator;
             set => SetProperty(ref _logicalOperator, value);
         }
+
+        private bool _isNegated;
+        public bool IsNegated
+        {
+            get => _isNegated;
+            set => SetProperty(ref _isNegated, value);
+        }
+
+        /// <summary>
+        /// Preserves "== Bool false" (opcode 7) vs "== false" (opcode 6 unary NOT) for round-trip fidelity.
+        /// </summary>
+        internal bool UseExplicitBoolNegation { get; set; }
 
         public ObservableCollection<ConditionNodeViewModel> Children { get; } = new();
 
@@ -590,16 +720,26 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         public override string Serialize()
         {
             if (Children.Count == 0)
-                return "Bool false";
+                return IsNegated ? "Bool true" : "Bool false";
+
+            string negRhs = UseExplicitBoolNegation ? "Bool false" : "false";
 
             if (Children.Count == 1)
             {
-                return Children[0].Serialize();
+                string single = Children[0].Serialize();
+                return IsNegated ? $"({single} == {negRhs})" : single;
             }
 
             string opStr = LogicalOperator == LogicalOperator.And ? " && " : " || ";
             var parts = Children.Select(c => c.Serialize());
-            return "(" + string.Join(opStr, parts) + ")";
+            string combined = "(" + string.Join(opStr, parts) + ")";
+            return IsNegated ? $"({combined} == {negRhs})" : combined;
+        }
+
+        public override string GetStateSignature()
+        {
+            string childrenSig = string.Join(",", Children.Select(c => c.GetStateSignature()));
+            return $"Group({LogicalOperator},Neg={IsNegated},[{childrenSig}])";
         }
 
         /// <summary>
@@ -706,6 +846,14 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             return RootGroup?.Serialize() ?? "Bool false";
         }
 
+        /// <summary>
+        /// Produces a structural signature for dirty-state comparison in Graph View.
+        /// </summary>
+        public string GetStateSignature()
+        {
+            return RootGroup?.GetStateSignature() ?? string.Empty;
+        }
+
         public bool TryValidate(out string message)
         {
             message = null;
@@ -715,16 +863,58 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
                 return false;
             }
 
+            if (RootGroup.IsNegated && RootGroup.Children.Count == 0)
+            {
+                message = "A negated group must contain at least one condition.";
+                return false;
+            }
+
             foreach (var group in EnumerateGroups(RootGroup))
             {
-                if (group.Parent != null && group.Children.Count < 2)
+                if (group.Parent != null)
                 {
-                    message = "All nested groups must contain at least two conditions. Add another condition or delete the group.";
-                    return false;
+                    if (group.IsNegated && group.Children.Count < 1)
+                    {
+                        message = "All negated nested groups must contain at least one condition. Add a condition or delete the group.";
+                        return false;
+                    }
+                    if (!group.IsNegated && group.Children.Count < 2)
+                    {
+                        message = "All nested groups must contain at least two conditions. Add another condition or delete the group.";
+                        return false;
+                    }
+                }
+
+                foreach (var child in group.Children)
+                {
+                    if (child is ConditionFunctionViewModel func && string.IsNullOrWhiteSpace(func.FunctionName))
+                    {
+                        message = "Function name cannot be empty.";
+                        return false;
+                    }
+                    if (child is ConditionComparisonViewModel cmp &&
+                        (HasEmptyFunctionName(cmp.LeftSide) || HasEmptyFunctionName(cmp.RightSide)))
+                    {
+                        message = "Function name cannot be empty.";
+                        return false;
+                    }
                 }
             }
 
             return true;
+        }
+
+        private static bool HasEmptyFunctionName(ExpressionNodeViewModel expr)
+        {
+            if (expr is FunctionExpressionViewModel func)
+            {
+                return string.IsNullOrWhiteSpace(func.FunctionName);
+            }
+            if (expr is ArithmeticExpressionViewModel arith)
+            {
+                return arith.Operands.Any(HasEmptyFunctionName);
+            }
+            return false;
         }
 
         private static IEnumerable<ConditionGroupViewModel> EnumerateGroups(ConditionGroupViewModel group)
@@ -781,13 +971,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             // Bool literal: "Bool true" / "Bool false"
             if (text.Equals("Bool true", StringComparison.OrdinalIgnoreCase))
             {
-                return ConditionLeafViewModel.Create(PlotVarType.Bool, 0,
-                    ComparisonOperator.Equal, true, "0", parent);
+                return ConditionBoolLiteralViewModel.Create(true, parent);
             }
             if (text.Equals("Bool false", StringComparison.OrdinalIgnoreCase))
             {
-                return ConditionLeafViewModel.Create(PlotVarType.Bool, 0,
-                    ComparisonOperator.Equal, false, "0", parent);
+                return ConditionBoolLiteralViewModel.Create(false, parent);
             }
 
             // Bare plot.bools[x] — treated as bool == true
@@ -808,25 +996,20 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
                 var (parts, logicalOp) = SplitByTopLevelLogical(inner);
                 if (parts != null && parts.Count > 1)
                 {
-                    var group = new ConditionGroupViewModel
-                    {
-                        LogicalOperator = logicalOp,
-                        Parent = parent
-                    };
-                    foreach (var part in parts)
-                    {
-                        var child = ParseNode(part.Trim(), group);
-                        child.Parent = group;
-                        group.Children.Add(child);
-                    }
-                    return group;
+                    return BuildGroupFromParts(parts, logicalOp, parent);
                 }
 
                 // Try comparison: "left op right"
                 var comparison = TryParseComparison(inner, parent);
                 if (comparison != null) return comparison;
 
-                // Try depth-aware comparison parsing for complex operands (e.g. arithmetic expressions)
+                // Unary logical NOT: "(<expr> == false)" or negated parenthesized group "((<group>) == Bool false)"
+                if (TryStripTrailingNegation(inner, out string negatedInner, out bool explicitBoolFalse))
+                {
+                    return ParseNegatedNode(negatedInner, parent, explicitBoolFalse);
+                }
+
+                // Try depth-aware comparison parsing for complex operands (e.g. plot-to-plot, functions, arithmetic expressions)
                 if (TrySplitAtComparisonOperator(inner, out string cmpLeft, out string cmpOp, out string cmpRight))
                 {
                     var leftExpr = ParseExpression(cmpLeft);
@@ -835,14 +1018,34 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
                 }
 
                 // Try parsing inner as a node (handles extra wrapping parens)
-                var innerResult = ParseNode(inner, parent);
-                if (innerResult is not ConditionComplexLeafViewModel)
+                if (!string.IsNullOrEmpty(inner))
                 {
-                    return innerResult;
+                    var innerResult = ParseNode(inner, parent);
+                    if (innerResult is not ConditionComplexLeafViewModel)
+                    {
+                        return innerResult;
+                    }
                 }
 
-                // Inner was complex — preserve outer parens for correct serialization
+                // Inner was complex or empty — preserve outer parens for correct serialization
                 return ConditionComplexLeafViewModel.Create(text, parent);
+            }
+
+            // Unparenthesized top-level && or || (e.g. typed in Text View or split from mixed operators)
+            var (bareParts, bareLogicalOp) = SplitByTopLevelLogical(text);
+            if (bareParts != null && bareParts.Count > 1)
+            {
+                return BuildGroupFromParts(bareParts, bareLogicalOp, parent);
+            }
+
+            // Unparenthesized simple comparison
+            var bareSimpleComparison = TryParseComparison(text, parent);
+            if (bareSimpleComparison != null) return bareSimpleComparison;
+
+            // Unparenthesized unary logical NOT
+            if (TryStripTrailingNegation(text, out string bareNegatedInner, out bool bareExplicitBoolFalse))
+            {
+                return ParseNegatedNode(bareNegatedInner, parent, bareExplicitBoolFalse);
             }
 
             // Bare plot.ints[x] != 0 (produced by decompiler for int-as-bool)
@@ -885,6 +1088,92 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             return ConditionComplexLeafViewModel.Create(text, parent);
         }
 
+        private static ConditionGroupViewModel BuildGroupFromParts(List<string> parts, LogicalOperator logicalOp, ConditionGroupViewModel parent)
+        {
+            var group = new ConditionGroupViewModel
+            {
+                LogicalOperator = logicalOp,
+                Parent = parent
+            };
+            foreach (var part in parts)
+            {
+                var child = ParseNode(part.Trim(), group);
+                child.Parent = group;
+                group.Children.Add(child);
+            }
+            return group;
+        }
+
+        private static ConditionNodeViewModel ParseNegatedNode(string innerExpr, ConditionGroupViewModel parent, bool explicitBoolFalse)
+        {
+            var child = ParseNode(innerExpr, parent);
+            if (child is ConditionGroupViewModel childGroup && !childGroup.IsNegated)
+            {
+                childGroup.IsNegated = true;
+                childGroup.UseExplicitBoolNegation = explicitBoolFalse;
+                childGroup.Parent = parent;
+                return childGroup;
+            }
+
+            var wrapper = new ConditionGroupViewModel
+            {
+                LogicalOperator = LogicalOperator.And,
+                IsNegated = true,
+                UseExplicitBoolNegation = explicitBoolFalse,
+                Parent = parent
+            };
+            child.Parent = wrapper;
+            wrapper.Children.Add(child);
+            return wrapper;
+        }
+
+        /// <summary>
+        /// Detects trailing unary logical NOT ("&lt;expr&gt; == false") or negated parenthesized expression
+        /// ("(&lt;expr&gt;) == Bool false") at depth 0.
+        /// </summary>
+        private static bool TryStripTrailingNegation(string text, out string innerExpr, out bool explicitBoolFalse)
+        {
+            int depth = 0;
+            int lastEqIndex = -1;
+            for (int i = 0; i < text.Length - 1; i++)
+            {
+                char c = text[i];
+                if (c == '(') depth++;
+                else if (c == ')') depth--;
+                else if (depth == 0 && c == '=' && text[i + 1] == '=')
+                {
+                    lastEqIndex = i;
+                    i++;
+                }
+            }
+
+            if (lastEqIndex > 0)
+            {
+                string right = text.Substring(lastEqIndex + 2).Trim();
+                string left = text.Substring(0, lastEqIndex).Trim();
+                if (left.Length > 0)
+                {
+                    if (right.Equals("false", StringComparison.OrdinalIgnoreCase))
+                    {
+                        innerExpr = left;
+                        explicitBoolFalse = false;
+                        return true;
+                    }
+                    if (Regex.IsMatch(right, @"^Bool\s+false$", RegexOptions.IgnoreCase) &&
+                        left.StartsWith("(") && FindMatchingCloseParen(left, 0) == left.Length - 1)
+                    {
+                        innerExpr = left;
+                        explicitBoolFalse = true;
+                        return true;
+                    }
+                }
+            }
+
+            innerExpr = null;
+            explicitBoolFalse = false;
+            return false;
+        }
+
         private static ConditionNodeViewModel TryParseComparison(string inner, ConditionGroupViewModel parent)
         {
             // Bool comparison: "plot.bools[x] OP Bool true" or "plot.bools[x] OP Bool false"
@@ -920,26 +1209,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             }
 
             // Float comparison: "plot.floats[x] OP fVALUE"
-            var floatMatch = Regex.Match(inner, @"^plot\.floats\[(-?\d+)\]\s*(==|!=|<=|>=|<|>)\s*f?(-?[\d.]+)$", RegexOptions.IgnoreCase);
+            var floatMatch = Regex.Match(inner, @"^plot\.floats\[(-?\d+)\]\s*(==|!=|<=|>=|<|>)\s*f?(-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)$", RegexOptions.IgnoreCase);
             if (floatMatch.Success)
             {
                 return ConditionLeafViewModel.Create(PlotVarType.Float,
                     int.Parse(floatMatch.Groups[1].Value),
                     ParseOperator(floatMatch.Groups[2].Value), false,
                     floatMatch.Groups[3].Value, parent);
-            }
-
-            // Generic comparison: "plot.TYPE[x] OP plot.TYPE[y]" — try to represent the left side
-            var genericCompMatch = Regex.Match(inner,
-                @"^plot\.(bools|ints|floats)\[(-?\d+)\]\s*(==|!=|<=|>=|<|>)\s*plot\.(bools|ints|floats)\[(-?\d+)\]$",
-                RegexOptions.IgnoreCase);
-            if (genericCompMatch.Success)
-            {
-                var leftType = ParsePlotVarType(genericCompMatch.Groups[1].Value);
-                return ConditionLeafViewModel.Create(leftType,
-                    int.Parse(genericCompMatch.Groups[2].Value),
-                    ParseOperator(genericCompMatch.Groups[3].Value), false,
-                    genericCompMatch.Groups[5].Value, parent);
             }
 
             return null;
@@ -965,54 +1241,54 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         };
 
         /// <summary>
-        /// Splits an expression string by top-level && or || (not inside parentheses).
+        /// Splits an expression string by top-level || or && (not inside parentheses).
+        /// When both appear at depth 0, splits by || first (lower precedence) so && sub-expressions group together.
         /// </summary>
         private static (List<string> parts, LogicalOperator op) SplitByTopLevelLogical(string text)
         {
+            var orParts = SplitBySpecificLogicalOperator(text, "||");
+            if (orParts is { Count: > 1 })
+            {
+                return (orParts, LogicalOperator.Or);
+            }
+
+            var andParts = SplitBySpecificLogicalOperator(text, "&&");
+            if (andParts is { Count: > 1 })
+            {
+                return (andParts, LogicalOperator.And);
+            }
+
+            return (null, LogicalOperator.And);
+        }
+
+        private static List<string> SplitBySpecificLogicalOperator(string text, string opToken)
+        {
             var parts = new List<string>();
-            LogicalOperator? detectedOp = null;
             int depth = 0;
             int start = 0;
+            bool found = false;
 
-            for (int i = 0; i < text.Length; i++)
+            for (int i = 0; i < text.Length - 1; i++)
             {
                 char c = text[i];
                 if (c == '(') depth++;
                 else if (c == ')') depth--;
-                else if (depth == 0)
+                else if (depth == 0 && text[i] == opToken[0] && text[i + 1] == opToken[1])
                 {
-                    if (i + 1 < text.Length)
-                    {
-                        string twoChar = text.Substring(i, 2);
-                        if (twoChar == "&&")
-                        {
-                            if (detectedOp == null) detectedOp = LogicalOperator.And;
-                            else if (detectedOp != LogicalOperator.And) continue; // mixed — skip
-
-                            parts.Add(text.Substring(start, i - start).Trim());
-                            i += 1; // skip second &
-                            start = i + 1;
-                        }
-                        else if (twoChar == "||")
-                        {
-                            if (detectedOp == null) detectedOp = LogicalOperator.Or;
-                            else if (detectedOp != LogicalOperator.Or) continue;
-
-                            parts.Add(text.Substring(start, i - start).Trim());
-                            i += 1;
-                            start = i + 1;
-                        }
-                    }
+                    parts.Add(text.Substring(start, i - start).Trim());
+                    i++;
+                    start = i + 1;
+                    found = true;
                 }
             }
 
-            if (detectedOp != null)
+            if (found)
             {
                 parts.Add(text.Substring(start).Trim());
-                return (parts, detectedOp.Value);
+                return parts;
             }
 
-            return (null, LogicalOperator.And);
+            return null;
         }
 
         /// <summary>
@@ -1071,7 +1347,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
         /// <summary>
         /// Parses a value-level expression into an <see cref="ExpressionNodeViewModel"/> tree.
-        /// Handles plot references, literals, and parenthesized arithmetic.
+        /// Handles plot references, functions, literals, and parenthesized arithmetic.
         /// </summary>
         private static ExpressionNodeViewModel ParseExpression(string text)
         {
@@ -1086,10 +1362,24 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
                 return PlotRefExpressionViewModel.Create(type, index);
             }
 
+            // Function call expression: "Function :name Value:value" optionally with " Tag:tag"
+            var funcMatch = Regex.Match(text, @"^Function\s*:\s*(\S+)\s+Value\s*:\s*(-?\d+)(?:\s+Tag\s*:\s*(\S+))?$", RegexOptions.IgnoreCase);
+            if (funcMatch.Success)
+            {
+                string funcName = funcMatch.Groups[1].Value;
+                int funcValue = int.Parse(funcMatch.Groups[2].Value);
+                string tag = funcMatch.Groups[3].Success ? funcMatch.Groups[3].Value : null;
+                return FunctionExpressionViewModel.Create(funcName, funcValue, tag);
+            }
+
             // Parenthesized expression (arithmetic or extra wrapping parens)
             if (text.StartsWith("(") && FindMatchingCloseParen(text, 0) == text.Length - 1)
             {
                 string inner = text.Substring(1, text.Length - 2).Trim();
+                if (string.IsNullOrEmpty(inner))
+                {
+                    return LiteralExpressionViewModel.Create(text);
+                }
 
                 // Try splitting by + at depth 0
                 var addParts = SplitByTopLevelArithmetic(inner, '+');
@@ -1097,6 +1387,14 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
                 {
                     return ArithmeticExpressionViewModel.Create(
                         ArithmeticOperator.Add, addParts.Select(p => ParseExpression(p.Trim())));
+                }
+
+                // Try splitting by binary - at depth 0
+                var subParts = SplitByTopLevelArithmetic(inner, '-');
+                if (subParts is { Count: > 1 })
+                {
+                    return ArithmeticExpressionViewModel.Create(
+                        ArithmeticOperator.Subtract, subParts.Select(p => ParseExpression(p.Trim())));
                 }
 
                 // Try splitting by * at depth 0
@@ -1107,8 +1405,34 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
                         ArithmeticOperator.Multiply, mulParts.Select(p => ParseExpression(p.Trim())));
                 }
 
-                // Extra wrapping parens
-                return ParseExpression(inner);
+                // Try splitting by / at depth 0
+                var divParts = SplitByTopLevelArithmetic(inner, '/');
+                if (divParts is { Count: > 1 })
+                {
+                    return ArithmeticExpressionViewModel.Create(
+                        ArithmeticOperator.Divide, divParts.Select(p => ParseExpression(p.Trim())));
+                }
+
+                // Unary minus expression: e.g. (-i6), (-plot.ints[5]), (-(a + b))
+                if (inner.StartsWith("-") && inner.Length > 1)
+                {
+                    string operandText = inner.Substring(1).Trim();
+                    if (!string.IsNullOrEmpty(operandText))
+                    {
+                        return ArithmeticExpressionViewModel.Create(
+                            ArithmeticOperator.Subtract, new[] { ParseExpression(operandText) });
+                    }
+                }
+
+                // Only unwrap extra wrapping parens when inner is a self-contained expression;
+                // never strip parens from unrecognized compound expressions (e.g. boolean ops).
+                var innerExpr = ParseExpression(inner);
+                if (innerExpr is not LiteralExpressionViewModel)
+                {
+                    return innerExpr;
+                }
+
+                return LiteralExpressionViewModel.Create(text);
             }
 
             // Literal (catch-all): i5, f3.5, a0, Bool true, false, etc.
@@ -1116,7 +1440,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         }
 
         /// <summary>
-        /// Splits an expression by a single-character arithmetic operator (+, *) at depth 0.
+        /// Splits an expression by a single-character arithmetic operator (+, -, *, /) at depth 0.
         /// Returns null if the operator was not found.
         /// </summary>
         private static List<string> SplitByTopLevelArithmetic(string text, char op)
@@ -1133,7 +1457,21 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
                 else if (c == ')') depth--;
                 else if (depth == 0 && c == op)
                 {
-                    parts.Add(text.Substring(start, i - start).Trim());
+                    if (op == '-')
+                    {
+                        // Ignore unary leading '-' and signed prefixes like a-1, i-5, f-3.5, 1e-5
+                        if (i == 0) continue;
+                        char prev = text[i - 1];
+                        if (!char.IsWhiteSpace(prev) && prev != ')' && prev != ']')
+                        {
+                            continue;
+                        }
+                    }
+
+                    string segment = text.Substring(start, i - start).Trim();
+                    if (segment.Length == 0) continue;
+
+                    parts.Add(segment);
                     start = i + 1;
                     found = true;
                 }
@@ -1141,8 +1479,12 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
             if (found)
             {
-                parts.Add(text.Substring(start).Trim());
-                return parts;
+                string trailing = text.Substring(start).Trim();
+                if (trailing.Length > 0)
+                {
+                    parts.Add(trailing);
+                    return parts;
+                }
             }
             return null;
         }

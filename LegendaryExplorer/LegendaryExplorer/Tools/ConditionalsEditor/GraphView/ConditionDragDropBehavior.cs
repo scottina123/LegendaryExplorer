@@ -16,6 +16,25 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         private static Point _dragStartPoint;
         private static bool _isDragging;
         private static bool _canStartDrag;
+        private static FrameworkElement _dragSourceElement;
+
+        /// <summary>
+        /// Bubbling routed event raised on the drop target after a drag-and-drop move modifies the graph.
+        /// </summary>
+        public static readonly RoutedEvent NodeDroppedEvent = EventManager.RegisterRoutedEvent(
+            "NodeDropped", RoutingStrategy.Bubble, typeof(RoutedEventHandler), typeof(ConditionDragDropBehavior));
+
+        public static void AddNodeDroppedHandler(DependencyObject d, RoutedEventHandler handler)
+        {
+            if (d is UIElement element)
+                element.AddHandler(NodeDroppedEvent, handler);
+        }
+
+        public static void RemoveNodeDroppedHandler(DependencyObject d, RoutedEventHandler handler)
+        {
+            if (d is UIElement element)
+                element.RemoveHandler(NodeDroppedEvent, handler);
+        }
 
         #region EnableDrag Attached Property
 
@@ -48,6 +67,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         private static void Element_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             _canStartDrag = false;
+            _dragSourceElement = null;
 
             // Don't start drag if clicking on a ComboBox, TextBox, CheckBox, or Button
             if (e.OriginalSource is DependencyObject source)
@@ -62,14 +82,24 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
                 }
             }
 
-            _dragStartPoint = e.GetPosition(null);
-            _isDragging = false;
-            _canStartDrag = true;
+            // PreviewMouseLeftButtonDown tunnels from outermost to innermost element,
+            // so assigning here naturally captures the innermost draggable node clicked.
+            if (sender is FrameworkElement element)
+            {
+                _dragSourceElement = element;
+                _dragStartPoint = e.GetPosition(null);
+                _isDragging = false;
+                _canStartDrag = true;
+            }
         }
 
         private static void Element_PreviewMouseMove(object sender, MouseEventArgs e)
         {
             if (!_canStartDrag || e.LeftButton != MouseButtonState.Pressed || _isDragging)
+                return;
+
+            // Only start drag from the innermost draggable element captured on mouse-down
+            if (!ReferenceEquals(sender, _dragSourceElement))
                 return;
 
             Point position = e.GetPosition(null);
@@ -84,6 +114,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
                     var data = new DataObject(DragFormat, node);
                     DragDrop.DoDragDrop(element, data, DragDropEffects.Move);
                     _isDragging = false;
+                    _canStartDrag = false;
+                    _dragSourceElement = null;
                 }
             }
         }
@@ -92,6 +124,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         {
             _isDragging = false;
             _canStartDrag = false;
+            _dragSourceElement = null;
         }
 
         #endregion
@@ -123,6 +156,47 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             }
         }
 
+        internal static ConditionGroupViewModel ResolveTargetGroup(object dataContext) =>
+            dataContext as ConditionGroupViewModel ?? (dataContext as ConditionGraphRootViewModel)?.RootGroup;
+
+        internal static bool CanDropNode(ConditionNodeViewModel dragged, ConditionGroupViewModel targetGroup)
+        {
+            if (dragged == null || targetGroup == null)
+                return false;
+
+            // Prevent dropping a group onto itself or any of its own descendants
+            if (dragged is ConditionGroupViewModel dragGroup && dragGroup.IsOrContains(targetGroup))
+                return false;
+
+            return true;
+        }
+
+        internal static bool MoveNode(ConditionNodeViewModel dragged, ConditionGroupViewModel targetGroup, int insertIndex)
+        {
+            if (!CanDropNode(dragged, targetGroup))
+                return false;
+
+            var oldParent = dragged.Parent;
+            int oldIndex = oldParent?.Children.IndexOf(dragged) ?? -1;
+
+            if (oldParent == targetGroup && oldIndex >= 0)
+            {
+                int adjustedIndex = oldIndex < insertIndex ? insertIndex - 1 : insertIndex;
+                adjustedIndex = Math.Clamp(adjustedIndex, 0, targetGroup.Children.Count - 1);
+                if (adjustedIndex == oldIndex)
+                    return false;
+
+                targetGroup.Children.Move(oldIndex, adjustedIndex);
+                return true;
+            }
+
+            oldParent?.Children.Remove(dragged);
+            dragged.Parent = targetGroup;
+            int clampedIndex = Math.Clamp(insertIndex, 0, targetGroup.Children.Count);
+            targetGroup.Children.Insert(clampedIndex, dragged);
+            return true;
+        }
+
         private static void Element_DragOver(object sender, DragEventArgs e)
         {
             e.Effects = DragDropEffects.None;
@@ -135,15 +209,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
             if (sender is FrameworkElement element)
             {
-                var targetGroup = element.DataContext as ConditionGroupViewModel;
-                if (targetGroup == null) return;
-
-                // Prevent dropping a group onto itself or its descendants
-                if (dragged is ConditionGroupViewModel dragGroup && targetGroup.IsOrContains(dragGroup))
+                var targetGroup = ResolveTargetGroup(element.DataContext);
+                if (!CanDropNode(dragged, targetGroup))
+                {
+                    e.Handled = true;
                     return;
+                }
 
-                // Prevent dropping into current parent at the exact same position (no-op)
-                // This is allowed — user might be reordering
                 e.Effects = DragDropEffects.Move;
             }
 
@@ -160,25 +232,19 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
             if (sender is FrameworkElement element)
             {
-                var targetGroup = element.DataContext as ConditionGroupViewModel;
-                if (targetGroup == null) return;
-
-                // Prevent dropping a group onto itself or its descendants
-                if (dragged is ConditionGroupViewModel dragGroup && targetGroup.IsOrContains(dragGroup))
+                var targetGroup = ResolveTargetGroup(element.DataContext);
+                if (!CanDropNode(dragged, targetGroup))
+                {
+                    e.Handled = true;
                     return;
+                }
 
-                // Remove from old parent
-                dragged.Parent?.Children.Remove(dragged);
-
-                // Determine insert position based on mouse location
+                // Determine insert position BEFORE mutating Children so indices match visual layout
                 int insertIndex = GetInsertIndex(element, e, targetGroup);
-
-                // Add to new parent
-                dragged.Parent = targetGroup;
-                if (insertIndex >= 0 && insertIndex <= targetGroup.Children.Count)
-                    targetGroup.Children.Insert(insertIndex, dragged);
-                else
-                    targetGroup.Children.Add(dragged);
+                if (MoveNode(dragged, targetGroup, insertIndex))
+                {
+                    element.RaiseEvent(new RoutedEventArgs(NodeDroppedEvent, element));
+                }
             }
 
             e.Handled = true;
