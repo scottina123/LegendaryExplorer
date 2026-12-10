@@ -914,7 +914,9 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return null;
             }
 
-            return PlotDatabases.FindPlotBoolByID(plotId, _currentGame)?.Label;
+            return PlotDatabases.TryGetUserBoolLabel(plotId, _currentGame, out string userLabel)
+                ? userLabel
+                : PlotDatabases.FindPlotBoolByID(plotId, _currentGame)?.Label;
         }
 
         private string ResolvePlotConditionalLabel(int conditionalId)

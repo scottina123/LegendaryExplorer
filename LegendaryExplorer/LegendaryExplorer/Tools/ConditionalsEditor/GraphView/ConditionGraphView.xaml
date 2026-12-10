@@ -213,8 +213,11 @@
                                Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                     <TextBox Style="{StaticResource SmallTextBox}" MinWidth="50"
                              Text="{Binding PlotIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
-                    <TextBlock Text="]" VerticalAlignment="Center" Margin="0,0,4,0"
+                    <TextBlock Text="]" VerticalAlignment="Center" Margin="0,0,2,0"
                                Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                    <Button Style="{StaticResource LinkButton}" Content="..." Padding="5,1" Margin="0,0,4,0"
+                            ToolTip="Search Asset Database / Plot Database by semantic name, BioWare name, or plot ID"
+                            Click="PickPlotForNode_Click"/>
 
                     <!-- Plot path display -->
                     <TextBlock Text="{Binding PlotPath}" VerticalAlignment="Center" Margin="4,0"
@@ -270,8 +273,11 @@
                            Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                 <TextBox Style="{StaticResource SmallTextBox}" MinWidth="50"
                          Text="{Binding PlotIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
-                <TextBlock Text="]" VerticalAlignment="Center" Margin="0,0,4,0"
+                <TextBlock Text="]" VerticalAlignment="Center" Margin="0,0,2,0"
                            Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                <Button Style="{StaticResource LinkButton}" Content="..." Padding="5,1" Margin="0,0,4,0"
+                        ToolTip="Search Asset Database / Plot Database by semantic name, BioWare name, or plot ID"
+                        Click="PickPlotForNode_Click"/>
                 <TextBlock Text="{Binding PlotPath}" VerticalAlignment="Center" Margin="4,0"
                            Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
                            TextWrapping="Wrap"

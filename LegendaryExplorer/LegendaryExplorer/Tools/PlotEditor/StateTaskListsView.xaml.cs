@@ -601,9 +601,9 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
             return StateTaskListSubtitleLookupType switch
             {
-                "bool" => PlotDatabases.FindPlotBoolByID(id, CurrentGame)?.Label ?? string.Empty,
-                "float" => PlotDatabases.FindPlotFloatByID(id, CurrentGame)?.Label ?? string.Empty,
-                "int" => PlotDatabases.FindPlotIntByID(id, CurrentGame)?.Label ?? string.Empty,
+                "bool" => PlotDatabases.TryGetUserBoolLabel(id, CurrentGame, out string bl) ? bl : PlotDatabases.FindPlotBoolByID(id, CurrentGame)?.Label ?? string.Empty,
+                "float" => PlotDatabases.TryGetUserFloatLabel(id, CurrentGame, out string fl) ? fl : PlotDatabases.FindPlotFloatByID(id, CurrentGame)?.Label ?? string.Empty,
+                "int" => PlotDatabases.TryGetUserIntLabel(id, CurrentGame, out string il) ? il : PlotDatabases.FindPlotIntByID(id, CurrentGame)?.Label ?? string.Empty,
                 _ => string.Empty
             };
         }

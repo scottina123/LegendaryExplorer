@@ -171,8 +171,10 @@ namespace LegendaryExplorer.Tools.PlotDatabase
 
         private static bool IsSemanticLabelTarget(PlotElement node) =>
             node != null && node.PlotId >= 0 &&
-            (node is PlotTransition || node is PlotConditional ||
-             node.Type is PlotElementType.Transition or PlotElementType.Consequence or PlotElementType.Conditional);
+            (node is PlotTransition || node is PlotConditional || node is PlotBool ||
+             node.Type is PlotElementType.Transition or PlotElementType.Consequence or PlotElementType.Conditional
+                 or PlotElementType.State or PlotElementType.SubState or PlotElementType.Flag
+                 or PlotElementType.Integer or PlotElementType.Float);
 
         private static bool IsTransitionNode(PlotElement node) =>
             node is PlotTransition || node?.Type is PlotElementType.Transition or PlotElementType.Consequence;
@@ -349,10 +351,7 @@ namespace LegendaryExplorer.Tools.PlotDatabase
                 return;
             }
 
-            bool isTransition = IsTransitionNode(SelectedNode);
-            bool hasUserLabel = isTransition
-                ? PlotDatabases.TryGetUserTransitionLabel(SelectedNode.PlotId, CurrentGame, out string userLabel)
-                : PlotDatabases.TryGetUserConditionalLabel(SelectedNode.PlotId, CurrentGame, out userLabel);
+            bool hasUserLabel = PlotDatabases.TryGetUserPlotLabel(SelectedNode.PlotId, SelectedNode.Type, CurrentGame, out string userLabel);
 
             _isUpdatingSemanticLabelTextBox = true;
             try
@@ -381,23 +380,11 @@ namespace LegendaryExplorer.Tools.PlotDatabase
                 return;
             }
 
-            bool isTransition = IsTransitionNode(SelectedNode);
             string edited = SemanticLabelTextBox.Text?.Trim() ?? string.Empty;
-            if (isTransition)
+            PlotDatabases.TryGetUserPlotLabel(SelectedNode.PlotId, SelectedNode.Type, CurrentGame, out string current);
+            if (!string.Equals(edited, current ?? string.Empty, StringComparison.Ordinal))
             {
-                PlotDatabases.TryGetUserTransitionLabel(SelectedNode.PlotId, CurrentGame, out string current);
-                if (!string.Equals(edited, current ?? string.Empty, StringComparison.Ordinal))
-                {
-                    ApplySemanticLabel(SelectedNode, edited);
-                }
-            }
-            else
-            {
-                PlotDatabases.TryGetUserConditionalLabel(SelectedNode.PlotId, CurrentGame, out string current);
-                if (!string.Equals(edited, current ?? string.Empty, StringComparison.Ordinal))
-                {
-                    ApplySemanticLabel(SelectedNode, edited);
-                }
+                ApplySemanticLabel(SelectedNode, edited);
             }
         }
 
@@ -408,18 +395,10 @@ namespace LegendaryExplorer.Tools.PlotDatabase
                 return;
             }
 
-            bool isTransition = IsTransitionNode(node);
-            if (isTransition)
-            {
-                PlotDatabases.SetUserTransitionLabel(node.PlotId, CurrentGame, newLabel, AppDirectories.AppDataFolder);
-            }
-            else
-            {
-                PlotDatabases.SetUserConditionalLabel(node.PlotId, CurrentGame, newLabel, AppDirectories.AppDataFolder);
-            }
+            PlotDatabases.SetUserPlotLabel(node.PlotId, node.Type, CurrentGame, newLabel, AppDirectories.AppDataFolder);
 
             string trimmed = newLabel?.Trim();
-            string kind = isTransition ? "transition" : "conditional";
+            string kind = node.Type.ToString().ToLowerInvariant();
             CurrentOverallOperationText = !string.IsNullOrEmpty(trimmed)
                 ? $"Saved semantic label '{trimmed}' for {kind} {node.PlotId}."
                 : $"Cleared semantic label for {kind} {node.PlotId}.";
@@ -434,24 +413,12 @@ namespace LegendaryExplorer.Tools.PlotDatabase
                 return;
             }
 
-            bool isTransition = IsTransitionNode(SelectedNode);
-            if (isTransition)
+            PlotDatabases.TryGetUserPlotLabel(SelectedNode.PlotId, SelectedNode.Type, CurrentGame, out string current);
+            string kind = SelectedNode.Type.ToString().ToLowerInvariant();
+            string prompt = $"Enter semantic label for {kind} {SelectedNode.PlotId} (leave blank to clear):\nFallback: {SelectedNode.Path}";
+            if (PromptDialog.Prompt(this, prompt, $"Set {SelectedNode.Type} Semantic Label", current ?? string.Empty, selectText: true) is string label)
             {
-                PlotDatabases.TryGetUserTransitionLabel(SelectedNode.PlotId, CurrentGame, out string current);
-                string prompt = $"Enter semantic label for transition {SelectedNode.PlotId} (leave blank to clear):\nFallback: {SelectedNode.Path}";
-                if (PromptDialog.Prompt(this, prompt, "Set Transition Semantic Label", current ?? string.Empty, selectText: true) is string label)
-                {
-                    ApplySemanticLabel(SelectedNode, label);
-                }
-            }
-            else
-            {
-                PlotDatabases.TryGetUserConditionalLabel(SelectedNode.PlotId, CurrentGame, out string current);
-                string prompt = $"Enter semantic label for conditional {SelectedNode.PlotId} (leave blank to clear):\nFallback: {SelectedNode.Path}";
-                if (PromptDialog.Prompt(this, prompt, "Set Conditional Semantic Label", current ?? string.Empty, selectText: true) is string label)
-                {
-                    ApplySemanticLabel(SelectedNode, label);
-                }
+                ApplySemanticLabel(SelectedNode, label);
             }
         }
 

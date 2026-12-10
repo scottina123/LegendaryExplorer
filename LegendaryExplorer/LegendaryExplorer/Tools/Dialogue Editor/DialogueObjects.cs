@@ -1519,7 +1519,7 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 Node.ConditionalPlotPath = Node.FiresConditional
                     ? PlotDatabases.FindPlotConditionalPathByID(Node.ConditionalOrBool, pcc.Game)
-                    : PlotDatabases.FindPlotBoolByID(Node.ConditionalOrBool, pcc.Game)?.Path;
+                    : PlotDatabases.FindPlotBoolPathByID(Node.ConditionalOrBool, pcc.Game);
             }
 
             if (Node.ConditionalOrBool >= 0)
@@ -1576,7 +1576,7 @@ namespace LegendaryExplorer.DialogueEditor
                     {
                         Node.ConditionalPlotPath = Node.FiresConditional
                             ? PlotDatabases.FindPlotConditionalPathByID(Node.ConditionalOrBool, pcc.Game)
-                            : PlotDatabases.FindPlotBoolByID(Node.ConditionalOrBool, pcc.Game)?.Path;
+                            : PlotDatabases.FindPlotBoolPathByID(Node.ConditionalOrBool, pcc.Game);
                     }
 
                     string displayPath = !string.IsNullOrEmpty(Node.ConditionalPlotPath)
@@ -1768,6 +1768,9 @@ namespace LegendaryExplorer.DialogueEditor
         {
             float editorX = 4;
             float editorWidth = MathF.Max(width - 8, 80);
+            bool hasPlotPickerButton = isEditable && fieldTag is "ConditionalOrBool" or "Transition";
+            const float searchButtonWidth = 18;
+            float valueEditorWidth = hasPlotPickerButton ? editorWidth - searchButtonWidth : editorWidth;
 
             var labelText = new DText($"{label} ", PlotLabelColor, false)
             {
@@ -1780,11 +1783,11 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 X = editorX + labelWidth + 4, Pickable = false,
                 ConstrainWidthToTextWidth = false,
-                Width = editorWidth - labelWidth - 8
+                Width = MathF.Max(valueEditorWidth - labelWidth - 8, 12)
             };
 
             float editorHeight = MathF.Max(18, MathF.Max(labelText.Height, valueText.Height) + 4);
-            var bounds = new RectangleF(editorX, y, editorWidth, editorHeight);
+            var bounds = new RectangleF(editorX, y, valueEditorWidth, editorHeight);
 
             // Track this field's bounds for inline editing
             PlotFieldEditorInfo fieldInfo = null;
@@ -1797,7 +1800,7 @@ namespace LegendaryExplorer.DialogueEditor
             labelText.Y = y + ((editorHeight - labelText.Height) / 2);
             valueText.Y = y + ((editorHeight - valueText.Height) / 2);
 
-            var editorBox = PPath.CreateRectangle(editorX, y, editorWidth, editorHeight);
+            var editorBox = PPath.CreateRectangle(editorX, y, valueEditorWidth, editorHeight);
             editorBox.Brush = CreateNodeBrush();
             editorBox.Pen = new Pen(Color.FromArgb(80, boxTextColor));
 
@@ -1833,6 +1836,44 @@ namespace LegendaryExplorer.DialogueEditor
             container.AddChild(editorBox);
             container.AddChild(labelText);
             container.AddChild(valueText);
+
+            if (hasPlotPickerButton)
+            {
+                bool isTransitionField = fieldTag == "Transition";
+                var searchButton = PPath.CreateRectangle(editorX + valueEditorWidth, y, searchButtonWidth, editorHeight);
+                searchButton.Brush = new SolidBrush(Color.FromArgb(30, boxTextColor));
+                searchButton.Pen = new Pen(Color.FromArgb(150, boxTextColor));
+                searchButton.MouseDown += (_, e) =>
+                {
+                    if (e.Button == MouseButtons.Left)
+                    {
+                        e.Handled = true;
+                    }
+                };
+                searchButton.Click += (_, e) =>
+                {
+                    if (e.Button != MouseButtons.Left)
+                    {
+                        return;
+                    }
+
+                    e.Handled = true;
+                    Editor?.PickNodePlotFromGraph(this, isTransitionField);
+                };
+
+                var searchLabel = new DText("...", boxTextColor)
+                {
+                    Pickable = false,
+                    ConstrainWidthToTextWidth = false,
+                    TextAlignment = StringAlignment.Center,
+                    X = editorX + valueEditorWidth,
+                    Y = y + ((editorHeight - valueText.Height) / 2),
+                    Width = searchButtonWidth
+                };
+
+                container.AddChild(searchButton);
+                container.AddChild(searchLabel);
+            }
             container.Pickable = true;
 
             y += editorHeight;

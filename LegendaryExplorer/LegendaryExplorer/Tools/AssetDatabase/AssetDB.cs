@@ -960,12 +960,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             LoadedGame = game;
             PlotElementType elementType = ElementType.ToPlotElementType();
-            SemanticLabel = ElementType switch
-            {
-                PlotRecordType.Conditional when PlotDatabases.TryGetUserConditionalLabel(ElementID, game, out string condLabel) => condLabel,
-                PlotRecordType.Transition when PlotDatabases.TryGetUserTransitionLabel(ElementID, game, out string transLabel) => transLabel,
-                _ => null
-            };
+            SemanticLabel = PlotDatabases.TryGetUserPlotLabel(ElementID, elementType, game, out string userLabel)
+                ? userLabel
+                : null;
             FallbackPath = PlotDatabases.FindPlotElementFromID(ElementID, elementType, game)?.Path;
             Path = !string.IsNullOrEmpty(SemanticLabel)
                 ? SemanticLabel
@@ -1004,21 +1001,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             MEGame effectiveGame = LoadedGame != MEGame.Unknown ? LoadedGame : fallbackGame;
-            if (effectiveGame != MEGame.Unknown)
+            if (effectiveGame != MEGame.Unknown
+                && PlotDatabases.TryGetUserPlotLabel(ElementID, ElementType.ToPlotElementType(), effectiveGame, out string liveLabel)
+                && liveLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
             {
-                if (ElementType == PlotRecordType.Conditional
-                    && PlotDatabases.TryGetUserConditionalLabel(ElementID, effectiveGame, out string liveCondLabel)
-                    && liveCondLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
-                if (ElementType == PlotRecordType.Transition
-                    && PlotDatabases.TryGetUserTransitionLabel(ElementID, effectiveGame, out string liveTransLabel)
-                    && liveTransLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
+                return true;
             }
 
             return false;

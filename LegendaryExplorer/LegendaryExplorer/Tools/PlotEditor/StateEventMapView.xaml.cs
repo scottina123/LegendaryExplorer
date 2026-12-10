@@ -11,6 +11,7 @@ using System.Windows.Input;
 using Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorerCore.Gammtek;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorer.Tools.PlotEditor.Dialogs;
@@ -874,9 +875,9 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
             return plotType switch
             {
-                "bool" => PlotDatabases.FindPlotBoolByID(id, package.Game)?.Path,
-                "int" => PlotDatabases.FindPlotIntByID(id, package.Game)?.Path,
-                "float" => PlotDatabases.FindPlotFloatByID(id, package.Game)?.Path,
+                "bool" => PlotDatabases.FindPlotBoolPathByID(id, package.Game),
+                "int" => PlotDatabases.FindPlotIntPathByID(id, package.Game),
+                "float" => PlotDatabases.FindPlotFloatPathByID(id, package.Game),
                 _ => null
             };
         }
@@ -980,6 +981,88 @@ namespace LegendaryExplorer.Tools.PlotEditor
         {
             var button = (Button)sender;
             RemoveSubstateSiblingIndex((int)button.Tag);
+        }
+
+        private void PickStateEventPlot_Click(object sender, RoutedEventArgs e)
+        {
+            if (SelectedStateEventElement == null)
+            {
+                return;
+            }
+
+            string target = (sender as FrameworkElement)?.Tag as string;
+            MEGame game = GetCurrentGame();
+            Window owner = Window.GetWindow(this);
+
+            switch (target)
+            {
+                case "Bool" when SelectedStateEventElement is BioStateEventElementBool boolEl:
+                {
+                    int? currentId = boolEl.GlobalBool >= 0 ? boolEl.GlobalBool : null;
+                    if (PlotPickerDialog.TryPickPlot(owner, game, PlotRecordType.Bool, out int pickedId, out _, currentId))
+                    {
+                        boolEl.GlobalBool = pickedId;
+                    }
+                    break;
+                }
+                case "Int" when SelectedStateEventElement is BioStateEventElementInt intEl:
+                {
+                    int? currentId = intEl.GlobalInt >= 0 ? intEl.GlobalInt : null;
+                    if (PlotPickerDialog.TryPickPlot(owner, game, PlotRecordType.Int, out int pickedId, out _, currentId))
+                    {
+                        intEl.GlobalInt = pickedId;
+                    }
+                    break;
+                }
+                case "Float" when SelectedStateEventElement is BioStateEventElementFloat floatEl:
+                {
+                    int? currentId = floatEl.GlobalFloat >= 0 ? floatEl.GlobalFloat : null;
+                    if (PlotPickerDialog.TryPickPlot(owner, game, PlotRecordType.Float, out int pickedId, out _, currentId))
+                    {
+                        floatEl.GlobalFloat = pickedId;
+                    }
+                    break;
+                }
+                case "Consequence" when SelectedStateEventElement is BioStateEventElementConsequence consEl:
+                {
+                    int? currentId = consEl.Consequence >= 0 ? consEl.Consequence : null;
+                    if (PlotPickerDialog.TryPickPlot(owner, game, PlotRecordType.Transition, out int pickedId, out _, currentId))
+                    {
+                        consEl.Consequence = pickedId;
+                    }
+                    break;
+                }
+                case "SubstateGlobalBool" when SelectedStateEventElement is BioStateEventElementSubstate subEl:
+                {
+                    int? currentId = subEl.GlobalBool >= 0 ? subEl.GlobalBool : null;
+                    if (PlotPickerDialog.TryPickPlot(owner, game, PlotRecordType.Bool, out int pickedId, out _, currentId))
+                    {
+                        subEl.GlobalBool = pickedId;
+                    }
+                    break;
+                }
+                case "SubstateParentIndex" when SelectedStateEventElement is BioStateEventElementSubstate subEl:
+                {
+                    int? currentId = subEl.ParentIndex >= 0 ? subEl.ParentIndex : null;
+                    if (PlotPickerDialog.TryPickPlot(owner, game, PlotRecordType.Bool, out int pickedId, out _, currentId))
+                    {
+                        subEl.ParentIndex = pickedId;
+                    }
+                    break;
+                }
+                case "SubstateAddSibling" when SelectedStateEventElement is BioStateEventElementSubstate subEl:
+                {
+                    if (PlotPickerDialog.TryPickPlot(owner, game, PlotRecordType.Bool, out int pickedId, out _))
+                    {
+                        if (subEl.SiblingIndices is not ObservableCollection<int>)
+                        {
+                            subEl.SiblingIndices = InitCollection(subEl.SiblingIndices);
+                        }
+                        subEl.SiblingIndices.Add(pickedId);
+                    }
+                    break;
+                }
+            }
         }
 
         private MEGame GetCurrentGame() => package?.Game ?? MEGame.LE3;
@@ -1156,11 +1239,11 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 switch((string)parameter)
                 {
                     case "bool":
-                        return PlotDatabases.FindPlotBoolByID(index, game)?.Path;
+                        return PlotDatabases.FindPlotBoolPathByID(index, game);
                     case "int":
-                        return PlotDatabases.FindPlotIntByID(index, game)?.Path;
+                        return PlotDatabases.FindPlotIntPathByID(index, game);
                     case "float":
-                        return PlotDatabases.FindPlotFloatByID(index, game)?.Path;
+                        return PlotDatabases.FindPlotFloatPathByID(index, game);
                     case "conditional":
                         return PlotDatabases.FindPlotConditionalPathByID(index, game);
                     case "transition":

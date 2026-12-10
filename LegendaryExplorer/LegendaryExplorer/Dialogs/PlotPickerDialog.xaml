@@ -1,0 +1,84 @@
+<misc:NotifyPropertyChangedWindowBase x:Class="LegendaryExplorer.Dialogs.PlotPickerDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+        Title="Select Plot Element"
+        Width="860" Height="620"
+        MinWidth="580" MinHeight="420"
+        ResizeMode="CanResizeWithGrip"
+        WindowStartupLocation="CenterOwner"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <lexui:BusyIndicator x:Name="PickerBusyIndicator" IsBusy="{Binding IsLoading, FallbackValue=False}" BusyContent="{Binding BusyText}">
+        <DockPanel Margin="8">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" LastChildFill="True">
+                <TextBlock DockPanel.Dock="Left" Text="Search:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <TextBlock DockPanel.Dock="Right" Text="{Binding MatchCountText}" Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                           VerticalAlignment="Center" Margin="8,0,0,0" />
+                <lexui:WatermarkTextBox x:Name="SearchTextBox"
+                                        Watermark="Search by semantic name, BioWare / Plot DB name, or plot ID..."
+                                        Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                        KeyDown="SearchTextBox_KeyDown"
+                                        Padding="4,2" />
+            </DockPanel>
+
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left"
+                           Text="{Binding SourceStatusText}"
+                           Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="SelectButton" Width="85" Margin="0,0,8,0" IsDefault="True" Content="Select"
+                            Click="SelectButton_Click" IsEnabled="{Binding HasSelectedEntry}" />
+                    <Button Width="85" IsCancel="True" Content="Cancel" />
+                </StackPanel>
+            </DockPanel>
+
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <TabControl Grid.Row="0"
+                            x:Name="PlotTypeTabControl"
+                            BorderThickness="0"
+                            Padding="0"
+                            SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}"
+                            SelectionChanged="PlotTypeTabControl_SelectionChanged">
+                    <TabItem Header="Bools" />
+                    <TabItem Header="Ints" />
+                    <TabItem Header="Floats" />
+                    <TabItem Header="Transitions" />
+                    <TabItem Header="Conditionals" />
+                </TabControl>
+
+                <DataGrid Grid.Row="1"
+                          x:Name="PlotsGrid"
+                          ItemsSource="{Binding ActiveItemsView}"
+                          SelectedItem="{Binding ActiveSelectedEntry, Mode=TwoWay}"
+                          IsReadOnly="True"
+                          AutoGenerateColumns="False"
+                          SelectionMode="Single"
+                          SelectionUnit="FullRow"
+                          HeadersVisibility="Column"
+                          CanUserAddRows="False"
+                          CanUserDeleteRows="False"
+                          CanUserResizeRows="False"
+                          EnableRowVirtualization="True"
+                          VirtualizingPanel.IsVirtualizing="True"
+                          VirtualizingPanel.VirtualizationMode="Recycling"
+                          MouseDoubleClick="PlotsGrid_MouseDoubleClick"
+                          PreviewKeyDown="PlotsGrid_KeyDown">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="ID" Binding="{Binding ElementID}" Width="80" />
+                        <DataGridTextColumn Header="Name (Semantic / Plot DB)" Binding="{Binding DisplayName}" Width="2*" />
+                        <DataGridTextColumn Header="BioWare / Plot DB Path" Binding="{Binding SecondaryPath}" Width="*" />
+                        <DataGridTextColumn Header="Usages" Binding="{Binding UsageCountDisplay}" Width="65" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Grid>
+        </DockPanel>
+    </lexui:BusyIndicator>
+</misc:NotifyPropertyChangedWindowBase>

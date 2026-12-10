@@ -3,7 +3,9 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows;
+using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.SharedUI.Controls;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.ConditionalsEditor;
 using LegendaryExplorer.Tools.PlotDatabase;
 using LegendaryExplorer.Tools.PlotEditor;
@@ -184,6 +186,28 @@ public class PlotTransitionLabelTests
         finally
         {
             plotEditorWindow.Close();
+        }
+
+        var plotPicker = new PlotPickerDialog(MEGame.LE3, PlotRecordType.Conditional)
+        {
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Left = -10000,
+            Top = -10000
+        };
+        try
+        {
+            Assert.AreEqual(4, plotPicker.SelectedTabIndex);
+            Assert.IsNotNull(plotPicker.FindName("SearchTextBox") as WatermarkTextBox);
+            Assert.IsNotNull(plotPicker.FindName("PlotTypeTabControl") as System.Windows.Controls.TabControl);
+            Assert.IsNotNull(plotPicker.FindName("SelectButton") as System.Windows.Controls.Button);
+            var plotsGrid = plotPicker.FindName("PlotsGrid") as System.Windows.Controls.DataGrid;
+            Assert.IsNotNull(plotsGrid, "PlotsGrid DataGrid should exist and resolve via x:Name.");
+            Assert.HasCount(4, plotsGrid.Columns);
+        }
+        finally
+        {
+            plotPicker.Close();
         }
     }
 }

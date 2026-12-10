@@ -1279,6 +1279,10 @@
                                                              Foreground="{DynamicResource IconForegroundBrush}" />
                                         </Button.Content>
                                     </Button>
+                                    <Button x:Name="PickConditionalPlotButton"
+                                            Command="{Binding PickPlotCommand}" CommandParameter="ConditionalOrBool"
+                                            Content="Search..." Padding="6,2" Margin="4,0,4,0" DockPanel.Dock="Right"
+                                            ToolTip="Search Asset Database / Plot Database for a conditional or bool by semantic name, BioWare name, or plot ID" />
                                     <TextBlock Name="Node_Text_Cnd" Text="Conditional :" FontSize="15" VerticalAlignment="Center" DockPanel.Dock="Left" />
                                     <TextBox Text="{Binding Path=SelectedDialogueNode.ConditionalOrBool}"
                                              HorizontalAlignment="Stretch" FontWeight="Bold" FontSize="15"
@@ -1315,6 +1319,10 @@
                                                              Foreground="{DynamicResource IconForegroundBrush}" />
                                         </Button.Content>
                                     </Button>
+                                    <Button x:Name="PickTransitionPlotButton"
+                                            Command="{Binding PickPlotCommand}" CommandParameter="Transition"
+                                            Content="Search..." Padding="6,2" Margin="4,0,4,0" DockPanel.Dock="Right"
+                                            ToolTip="Search Asset Database / Plot Database for a transition by semantic name, BioWare name, or plot ID" />
                                     <TextBlock Text="Transition:  " FontSize="15" VerticalAlignment="Center" DockPanel.Dock="Left" />
                                     <TextBox Name="Node_Text_Trans"
                                              Text="{Binding Path=SelectedDialogueNode.Transition}"

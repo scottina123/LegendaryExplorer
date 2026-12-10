@@ -1032,6 +1032,37 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public ICommand OpenInWindowsExplorerCommand { get; set; }
         public ICommand OpenInPlotDBCommand { get; set; }
         public ICommand OpenPEDefinitionCommand { get; set; }
+        public ICommand SetPlotSemanticLabelCommand { get; set; }
+        public ICommand ClearPlotSemanticLabelCommand { get; set; }
+
+        private PlotRecord _semanticLabelTargetRecord;
+        private bool _isUpdatingPlotSemanticLabelTextBox;
+        private bool _hasSelectedPlotSemanticLabel;
+        private string _plotSemanticLabelWatermark = "Add semantic label (saved locally without modifying game files)...";
+        private string _plotSemanticLabelToolTip;
+
+        public bool CanEditPlotSemanticLabel =>
+            currentView == 9
+            && CurrentGame != MEGame.Unknown
+            && GetSelectedPlotRecord() != null;
+
+        public bool HasSelectedPlotSemanticLabel
+        {
+            get => _hasSelectedPlotSemanticLabel;
+            set => SetProperty(ref _hasSelectedPlotSemanticLabel, value);
+        }
+
+        public string PlotSemanticLabelWatermark
+        {
+            get => _plotSemanticLabelWatermark;
+            set => SetProperty(ref _plotSemanticLabelWatermark, value);
+        }
+
+        public string PlotSemanticLabelToolTip
+        {
+            get => _plotSemanticLabelToolTip;
+            set => SetProperty(ref _plotSemanticLabelToolTip, value);
+        }
         public ICommand ChangeLocalizationCommand { get; set; }
         public ICommand BrowseAmbPerfMasterPccCommand { get; set; }
         public ICommand ClearAmbPerfMasterPccCommand { get; set; }
@@ -1229,6 +1260,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             OpenInWindowsExplorerCommand = new RelayCommand(OpenFileInWindowsExplorer, IsUsageSelected);
             OpenInPlotDBCommand = new GenericCommand(OpenInPlotDB, IsPlotElementSelected);
             OpenPEDefinitionCommand = new GenericCommand(OpenPEDefinitionInToolset, IsPlotElementSelected);
+            SetPlotSemanticLabelCommand = new GenericCommand(PromptSetPlotSemanticLabel, () => CanEditPlotSemanticLabel);
+            ClearPlotSemanticLabelCommand = new GenericCommand(ClearPlotSemanticLabel, () => CanEditPlotSemanticLabel && HasSelectedPlotSemanticLabel);
             ChangeLocalizationCommand = new RelayCommand((e) => { Localization = (MELocalization)e; });
             BrowseAmbPerfMasterPccCommand = new GenericCommand(BrowseAmbPerfMasterPcc);
             ClearAmbPerfMasterPccCommand = new GenericCommand(ClearAmbPerfMasterPcc, () => AmbPerfMasterPccPath != null);
@@ -1307,6 +1340,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
 
             _isClosing = true;
+            CommitPendingPlotSemanticLabelEdit();
             _lineSearchDebounceTimer?.Stop();
             InvalidateLineSearchIndex();
             ScottinaPreset.Applied -= OnScottinaPresetApplied;
@@ -3209,16 +3243,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     return;
                 }
 
-                bool isConditional = elementType == PlotElementType.Conditional;
-                bool isTransition = elementType is PlotElementType.Transition or PlotElementType.Consequence;
-                if (!isConditional && !isTransition)
+                List<PlotRecord> primaryList = elementType switch
+                {
+                    PlotElementType.Flag or PlotElementType.State or PlotElementType.SubState => CurrentDataBase.PlotUsages.Bools,
+                    PlotElementType.Integer => CurrentDataBase.PlotUsages.Ints,
+                    PlotElementType.Float => CurrentDataBase.PlotUsages.Floats,
+                    PlotElementType.Conditional => CurrentDataBase.PlotUsages.Conditionals,
+                    PlotElementType.Transition or PlotElementType.Consequence => CurrentDataBase.PlotUsages.Transitions,
+                    _ => null
+                };
+                if (primaryList == null)
                 {
                     return;
                 }
-
-                List<PlotRecord> primaryList = isConditional
-                    ? CurrentDataBase.PlotUsages.Conditionals
-                    : CurrentDataBase.PlotUsages.Transitions;
 
                 PlotRecord matchingRecord = primaryList.FirstOrDefault(r => r.ElementID == plotId);
                 if (matchingRecord != null)
@@ -3227,44 +3264,50 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     CollectionViewSource.GetDefaultView(primaryList)?.Refresh();
                 }
 
+                bool isConditional = elementType == PlotElementType.Conditional;
+                bool isTransition = elementType is PlotElementType.Transition or PlotElementType.Consequence;
+
                 // Refresh any PlotUsage container labels referencing this conditional or transition ID.
                 bool updatedAnySelectedUsage = false;
-                foreach (PlotRecord rec in CurrentDataBase.PlotUsages.Bools
-                             .Concat(CurrentDataBase.PlotUsages.Ints)
-                             .Concat(CurrentDataBase.PlotUsages.Floats)
-                             .Concat(CurrentDataBase.PlotUsages.Transitions)
-                             .Concat(CurrentDataBase.PlotUsages.Conditionals))
+                if (isConditional || isTransition)
                 {
-                    if (rec.Usages == null)
+                    foreach (PlotRecord rec in CurrentDataBase.PlotUsages.Bools
+                                 .Concat(CurrentDataBase.PlotUsages.Ints)
+                                 .Concat(CurrentDataBase.PlotUsages.Floats)
+                                 .Concat(CurrentDataBase.PlotUsages.Transitions)
+                                 .Concat(CurrentDataBase.PlotUsages.Conditionals))
                     {
-                        continue;
-                    }
-
-                    foreach (PlotUsage usage in rec.Usages)
-                    {
-                        if (usage.ContainerID != plotId)
+                        if (rec.Usages == null)
                         {
                             continue;
                         }
 
-                        bool contextMatches = isConditional
-                            ? usage.Context is PlotUsageContext.CndFile or PlotUsageContext.Conditional
-                            : usage.Context == PlotUsageContext.Transition;
-                        if (contextMatches)
+                        foreach (PlotUsage usage in rec.Usages)
                         {
-                            usage.LoadContainerLabel(CurrentGame);
+                            if (usage.ContainerID != plotId)
+                            {
+                                continue;
+                            }
+
+                            bool contextMatches = isConditional
+                                ? usage.Context is PlotUsageContext.CndFile or PlotUsageContext.Conditional
+                                : usage.Context == PlotUsageContext.Transition;
+                            if (contextMatches)
+                            {
+                                usage.LoadContainerLabel(CurrentGame);
+                            }
                         }
                     }
-                }
 
-                if (SelectedPlotUsages.Count > 0)
-                {
-                    foreach (PlotUsage usage in SelectedPlotUsages)
+                    if (SelectedPlotUsages.Count > 0)
                     {
-                        if (usage.ContainerID == plotId)
+                        foreach (PlotUsage usage in SelectedPlotUsages)
                         {
-                            usage.LoadContainerLabel(CurrentGame);
-                            updatedAnySelectedUsage = true;
+                            if (usage.ContainerID == plotId)
+                            {
+                                usage.LoadContainerLabel(CurrentGame);
+                                updatedAnySelectedUsage = true;
+                            }
                         }
                     }
                 }
@@ -3276,6 +3319,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     {
                         RefreshUsageView(lstbx_PlotUsages);
                     }
+                    SyncSelectedPlotSemanticLabel();
                 }
             }
 
@@ -4060,6 +4104,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         break;
                     case 9:
                         FilterWatermark = "Search (by plot ID, semantic name, or plot path)";
+                        SyncSelectedPlotSemanticLabel();
                         break;
                     case 10:
                         FilterWatermark = "Search (by event name, command text, or type)";
@@ -4467,8 +4512,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             e.Handled = true;
             if (currentView == 9)
             {
+                CommitPendingPlotSemanticLabelEdit();
                 FilterText = string.Empty;
                 Filter();
+                SyncSelectedPlotSemanticLabel();
             }
         }
 
@@ -4477,6 +4524,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             e.Handled = true;
             if (currentView == 9)
             {
+                CommitPendingPlotSemanticLabelEdit();
                 PlotRecord selectedRecord = GetSelectedPlotRecord();
                 if (selectedRecord != null)
                 {
@@ -4485,7 +4533,138 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 }
 
                 RefreshUsageView(lstbx_PlotUsages);
+                SyncSelectedPlotSemanticLabel();
             }
+        }
+
+        private void SyncSelectedPlotSemanticLabel()
+        {
+            PlotRecord selected = currentView == 9 ? GetSelectedPlotRecord() : null;
+            bool editable = CurrentGame != MEGame.Unknown && selected != null;
+            _semanticLabelTargetRecord = editable ? selected : null;
+            OnPropertyChanged(nameof(CanEditPlotSemanticLabel));
+
+            if (PlotSemanticLabelTextBox == null)
+            {
+                return;
+            }
+
+            if (!editable)
+            {
+                _isUpdatingPlotSemanticLabelTextBox = true;
+                try
+                {
+                    PlotSemanticLabelTextBox.Text = string.Empty;
+                }
+                finally
+                {
+                    _isUpdatingPlotSemanticLabelTextBox = false;
+                }
+                HasSelectedPlotSemanticLabel = false;
+                PlotSemanticLabelWatermark = "Add semantic label (saved locally without modifying game files)...";
+                PlotSemanticLabelToolTip = null;
+                CommandManager.InvalidateRequerySuggested();
+                return;
+            }
+
+            PlotElementType elementType = selected.ElementType.ToPlotElementType();
+            bool hasUserLabel = PlotDatabases.TryGetUserPlotLabel(selected.ElementID, elementType, CurrentGame, out string userLabel);
+
+            _isUpdatingPlotSemanticLabelTextBox = true;
+            try
+            {
+                PlotSemanticLabelTextBox.Text = userLabel ?? string.Empty;
+            }
+            finally
+            {
+                _isUpdatingPlotSemanticLabelTextBox = false;
+            }
+
+            HasSelectedPlotSemanticLabel = hasUserLabel;
+            string fallback = selected.FallbackPath;
+            PlotSemanticLabelWatermark = !string.IsNullOrEmpty(fallback)
+                ? $"Fallback: {fallback} (type to override locally)"
+                : "Add semantic label (saved locally without modifying game files)...";
+            PlotSemanticLabelToolTip = hasUserLabel
+                ? $"User semantic label (takes priority over BioWare / Plot Database: {fallback}) — press Enter to save"
+                : $"Using BioWare / Plot Database fallback: {fallback} — type a name and press Enter to override locally";
+            CommandManager.InvalidateRequerySuggested();
+        }
+
+        private void CommitPendingPlotSemanticLabelEdit()
+        {
+            if (_isUpdatingPlotSemanticLabelTextBox || _semanticLabelTargetRecord == null || CurrentGame == MEGame.Unknown || PlotSemanticLabelTextBox == null)
+            {
+                return;
+            }
+
+            PlotRecord target = _semanticLabelTargetRecord;
+            string edited = PlotSemanticLabelTextBox.Text?.Trim() ?? string.Empty;
+            PlotElementType elementType = target.ElementType.ToPlotElementType();
+            PlotDatabases.TryGetUserPlotLabel(target.ElementID, elementType, CurrentGame, out string currentLabel);
+            currentLabel ??= string.Empty;
+
+            if (string.Equals(edited, currentLabel, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            PlotDatabases.SetUserPlotLabel(target.ElementID, elementType, CurrentGame, edited, AppDirectories.AppDataFolder);
+        }
+
+        private void PromptSetPlotSemanticLabel()
+        {
+            PlotRecord selected = GetSelectedPlotRecord();
+            if (selected == null || CurrentGame == MEGame.Unknown)
+            {
+                return;
+            }
+
+            PlotElementType elementType = selected.ElementType.ToPlotElementType();
+            PlotDatabases.TryGetUserPlotLabel(selected.ElementID, elementType, CurrentGame, out string current);
+            string fallback = string.IsNullOrEmpty(selected.FallbackPath) ? "(none)" : selected.FallbackPath;
+            string entered = PromptDialog.Prompt(
+                this,
+                $"Enter a semantic label for {selected.ElementType} {selected.ElementID}.\nSaved locally without modifying game files.\nLeave blank to revert to BioWare / Plot Database fallback ({fallback}).",
+                $"Set {selected.ElementType} Semantic Label",
+                current ?? string.Empty,
+                selectText: true);
+            if (entered != null)
+            {
+                PlotDatabases.SetUserPlotLabel(selected.ElementID, elementType, CurrentGame, entered, AppDirectories.AppDataFolder);
+            }
+        }
+
+        private void ClearPlotSemanticLabel()
+        {
+            PlotRecord selected = GetSelectedPlotRecord();
+            if (selected == null || CurrentGame == MEGame.Unknown)
+            {
+                return;
+            }
+
+            PlotDatabases.SetUserPlotLabel(selected.ElementID, selected.ElementType.ToPlotElementType(), CurrentGame, string.Empty, AppDirectories.AppDataFolder);
+        }
+
+        private void PlotSemanticLabelTextBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                CommitPendingPlotSemanticLabelEdit();
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                SyncSelectedPlotSemanticLabel();
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+        }
+
+        private void PlotSemanticLabelTextBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            CommitPendingPlotSemanticLabelEdit();
         }
 
         private void btn_TextRenderToggle_Click(object sender, RoutedEventArgs e)

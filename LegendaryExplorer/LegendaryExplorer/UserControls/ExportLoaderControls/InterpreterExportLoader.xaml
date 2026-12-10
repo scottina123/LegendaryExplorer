@@ -223,6 +223,10 @@
                         Click="StringRefTextLookupButton_Click" VerticalAlignment="Stretch" Padding="10,0" Margin="5,0,0,0"
                         Visibility="{Binding IsStringRefSelected, Converter={StaticResource BoolToVisibilityConverter}}"
                         Style="{StaticResource {x:Type Button}}" ToolBar.OverflowMode="Never"/>
+                <Button Content="Search plot..." ToolTip="Search Asset Database / Plot Database by semantic name, BioWare name, or plot ID"
+                        Click="PlotPickerButton_Click" VerticalAlignment="Stretch" Padding="10,0" Margin="5,0,0,0"
+                        Visibility="{Binding IsPlotPropertySelected, Converter={StaticResource BoolToVisibilityConverter}}"
+                        Style="{StaticResource {x:Type Button}}" ToolBar.OverflowMode="Never"/>
                 <ContentControl Content="{Binding TreeSelectedItem}" ContentTemplate="{StaticResource VoTrackAudioActionsTemplate}" ToolBar.OverflowMode="Never"/>
                 <TextBox Name="Value_ObjectDisplay_TextBox"
                      MinWidth="320" VerticalAlignment="Center" VerticalContentAlignment="Center" ToolTip="Currently selected object reference. Double-click to pick a new one."
@@ -344,6 +348,8 @@
                                                     Click="StringRefTextLookupButton_Click" Visibility="{Binding IsStringRefProperty, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             <Button Margin="5,0,0,0" Padding="8,0" Content="Choose movie..." ToolTip="Search basegame and DLC Movies folders and preview a movie" Tag="{Binding}"
                                                     Click="MoviePickerButton_Click" Visibility="{Binding ShowMoviePicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                            <Button Margin="5,0,0,0" Padding="6,0" Content="Search plot..." ToolTip="{Binding PlotPickerToolTip}" Tag="{Binding}"
+                                                    Click="PlotPickerButton_Click" Visibility="{Binding ShowPlotPicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             <Button Margin="5,0,0,0" Padding="6,0" Content="✓" Tag="{Binding}" Click="InlineEditorConfirmButton_Click"/>
                                             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource VoTrackAudioActionsTemplate}"/>
                                             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource InlineArrayElementActionsTemplate}"/>
@@ -496,6 +502,8 @@
                                             <TextBox MinWidth="80" Text="{Binding LinkedInlineEditorValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Tag="{Binding LinkedNode}" KeyDown="InlineEditor_KeyDown" Style="{StaticResource InlineEditorTextBoxStyle}"/>
                                             <Button Margin="5,0,0,0" Padding="8,0" Content="Choose movie..." ToolTip="Search basegame and DLC Movies folders and preview a movie" Tag="{Binding LinkedNode}"
                                                     Click="MoviePickerButton_Click" Visibility="{Binding LinkedNode.ShowMoviePicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                            <Button Margin="5,0,0,0" Padding="6,0" Content="Search plot..." ToolTip="{Binding LinkedNode.PlotPickerToolTip}" Tag="{Binding LinkedNode}"
+                                                    Click="PlotPickerButton_Click" Visibility="{Binding LinkedNode.ShowPlotPicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             <Button Margin="5,0,0,0" Padding="6,0" Content="✓" Tag="{Binding LinkedNode}" Click="InlineEditorConfirmButton_Click"/>
                                         </StackPanel>
                                         <StackPanel x:Name="PropertyItem_LinkedObjectInlineEditor" Orientation="Horizontal" Margin="5,0,0,0" VerticalAlignment="Top"
@@ -571,6 +579,8 @@
                                             <TextBox MinWidth="80" Text="{Binding SecondLinkedInlineEditorValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Tag="{Binding SecondLinkedNode}" KeyDown="InlineEditor_KeyDown" Style="{StaticResource InlineEditorTextBoxStyle}"/>
                                             <Button Margin="5,0,0,0" Padding="8,0" Content="Choose movie..." ToolTip="Search basegame and DLC Movies folders and preview a movie" Tag="{Binding SecondLinkedNode}"
                                                     Click="MoviePickerButton_Click" Visibility="{Binding SecondLinkedNode.ShowMoviePicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                            <Button Margin="5,0,0,0" Padding="6,0" Content="Search plot..." ToolTip="{Binding SecondLinkedNode.PlotPickerToolTip}" Tag="{Binding SecondLinkedNode}"
+                                                    Click="PlotPickerButton_Click" Visibility="{Binding SecondLinkedNode.ShowPlotPicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             <Button Margin="5,0,0,0" Padding="6,0" Content="✓" Tag="{Binding SecondLinkedNode}" Click="InlineEditorConfirmButton_Click"/>
                                         </StackPanel>
                                         <StackPanel x:Name="PropertyItem_SecondLinkedObjectInlineEditor" Orientation="Horizontal" Margin="5,0,0,0" VerticalAlignment="Top"

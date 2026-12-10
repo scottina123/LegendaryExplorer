@@ -768,6 +768,7 @@ namespace LegendaryExplorer.DialogueEditor
         public ICommand NodeDeleteAllLinksCommand { get; set; }
         public ICommand TestPathsCommand { get; set; }
         public ICommand ClearAllPlotDataCommand { get; set; }
+        public ICommand PickPlotCommand { get; set; }
         public ICommand MakeAllDialogueSkippableCommand { get; set; }
         public ICommand MakeAllDialogueUnskippableCommand { get; set; }
         public ICommand BulkChangeConnectionStrRefCommand { get; set; }
@@ -1247,6 +1248,7 @@ namespace LegendaryExplorer.DialogueEditor
             StageDirectionsModCommand = new RelayCommand(StageDirections_Modify);
             TestPathsCommand = new GenericCommand(TestPaths);
             ClearAllPlotDataCommand = new GenericCommand(ClearAllPlotData, () => SelectedConv != null);
+            PickPlotCommand = new RelayCommand(PickDialoguePlot, _ => SelectedDialogueNode != null && Pcc != null);
             MakeAllDialogueSkippableCommand = new GenericCommand(MakeAllDialogueSkippable, () => SelectedConv != null);
             MakeAllDialogueUnskippableCommand = new GenericCommand(MakeAllDialogueUnskippable, () => SelectedConv != null);
             BulkChangeConnectionStrRefCommand = new GenericCommand(BulkChangeConnectionStrRef, () => SelectedConv != null);
@@ -2127,7 +2129,7 @@ namespace LegendaryExplorer.DialogueEditor
                 }
                 else
                 {
-                    node.ConditionalPlotPath = PlotDatabases.FindPlotBoolByID(node.ConditionalOrBool, Pcc.Game)?.Path;
+                    node.ConditionalPlotPath = PlotDatabases.FindPlotBoolPathByID(node.ConditionalOrBool, Pcc.Game);
                 }
                 node.TransitionPlotPath = PlotDatabases.FindPlotTransitionPathByID(node.Transition, Pcc.Game);
             }
@@ -2759,6 +2761,44 @@ namespace LegendaryExplorer.DialogueEditor
         public void RecreateNodesToProperties(ConversationExtended conv, bool pushtofile = true)
         {
             conv.SerializeNodes(pushtofile);
+        }
+
+        private void PickDialoguePlot(object param)
+        {
+            if (SelectedDialogueNode == null || Pcc == null)
+            {
+                return;
+            }
+
+            string targetField = param as string;
+            if (string.Equals(targetField, "Transition", StringComparison.Ordinal))
+            {
+                int? currentId = SelectedDialogueNode.Transition >= 0 ? SelectedDialogueNode.Transition : null;
+                if (PlotPickerDialog.TryPickPlot(this, Pcc.Game, PlotRecordType.Transition, out int selectedId, out _, currentId))
+                {
+                    SelectedDialogueNode.Transition = selectedId;
+                }
+            }
+            else
+            {
+                PlotRecordType initialType = SelectedDialogueNode.FiresConditional
+                    ? PlotRecordType.Conditional
+                    : PlotRecordType.Bool;
+                int? currentId = SelectedDialogueNode.ConditionalOrBool >= 0 ? SelectedDialogueNode.ConditionalOrBool : null;
+                if (PlotPickerDialog.TryPickPlot(this, Pcc.Game, initialType, out int selectedId, out PlotRecordType selectedType, currentId))
+                {
+                    if (selectedType == PlotRecordType.Conditional && !SelectedDialogueNode.FiresConditional)
+                    {
+                        SelectedDialogueNode.FiresConditional = true;
+                    }
+                    else if (selectedType == PlotRecordType.Bool && SelectedDialogueNode.FiresConditional)
+                    {
+                        SelectedDialogueNode.FiresConditional = false;
+                    }
+
+                    SelectedDialogueNode.ConditionalOrBool = selectedId;
+                }
+            }
         }
 
         private void ClearAllPlotData()
@@ -3675,7 +3715,7 @@ namespace LegendaryExplorer.DialogueEditor
                     prop.Properties.AddOrReplaceProp(nConditionalFunc);
                     node.ConditionalPlotPath = node.FiresConditional
                         ? PlotDatabases.FindPlotConditionalPathByID(node.ConditionalOrBool, Pcc.Game)
-                        : PlotDatabases.FindPlotBoolByID(node.ConditionalOrBool, Pcc.Game)?.Path;
+                        : PlotDatabases.FindPlotBoolPathByID(node.ConditionalOrBool, Pcc.Game);
                     needsPlotSectionRefresh = true;
                     break;
                 case "ConditionalParam":
@@ -3709,7 +3749,7 @@ namespace LegendaryExplorer.DialogueEditor
                     prop.Properties.AddOrReplaceProp(bFireConditional);
                     node.ConditionalPlotPath = node.FiresConditional
                         ? PlotDatabases.FindPlotConditionalPathByID(node.ConditionalOrBool, Pcc.Game)
-                        : PlotDatabases.FindPlotBoolByID(node.ConditionalOrBool, Pcc.Game)?.Path;
+                        : PlotDatabases.FindPlotBoolPathByID(node.ConditionalOrBool, Pcc.Game);
                     needsPlotSectionRefresh = true;
                     break;
                 case "IsAmbient":
@@ -8987,7 +9027,7 @@ namespace LegendaryExplorer.DialogueEditor
             node.NodeProp.Properties.AddOrReplaceProp(new BoolProperty(node.FiresConditional, "bFireConditional"));
             node.ConditionalPlotPath = node.FiresConditional
                 ? PlotDatabases.FindPlotConditionalPathByID(node.ConditionalOrBool, Pcc.Game)
-                : PlotDatabases.FindPlotBoolByID(node.ConditionalOrBool, Pcc.Game)?.Path;
+                : PlotDatabases.FindPlotBoolPathByID(node.ConditionalOrBool, Pcc.Game);
 
             IsLocalUpdate = true;
             RecreateNodesToProperties(SelectedConv);
@@ -9469,7 +9509,7 @@ namespace LegendaryExplorer.DialogueEditor
                         if (newFiresConditional)
                             node.Node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalPathByID(node.Node.ConditionalOrBool, Pcc.Game);
                         else
-                            node.Node.ConditionalPlotPath = PlotDatabases.FindPlotBoolByID(node.Node.ConditionalOrBool, Pcc.Game)?.Path;
+                            node.Node.ConditionalPlotPath = PlotDatabases.FindPlotBoolPathByID(node.Node.ConditionalOrBool, Pcc.Game);
                         changed = true;
                     }
                 }
@@ -9497,7 +9537,7 @@ namespace LegendaryExplorer.DialogueEditor
                             if (node.Node.FiresConditional)
                                 node.Node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalPathByID(newValue, Pcc.Game);
                             else
-                                node.Node.ConditionalPlotPath = PlotDatabases.FindPlotBoolByID(newValue, Pcc.Game)?.Path;
+                                node.Node.ConditionalPlotPath = PlotDatabases.FindPlotBoolPathByID(newValue, Pcc.Game);
                             changed = true;
                         }
                         break;
@@ -9557,6 +9597,75 @@ namespace LegendaryExplorer.DialogueEditor
                 DialogueNode_SelectByIndex(node.Node.NodeCount, node.Node.IsReply);
             }
             inlinePlotFieldEditClosing = false;
+        }
+
+        public void PickNodePlotFromGraph(DiagNode node, bool isTransition)
+        {
+            if (node?.Node == null || Pcc == null || SelectedConv == null)
+            {
+                return;
+            }
+
+            EndInlinePlotFieldEdit(false);
+            DialogueNode_SelectByIndex(node.Node.NodeCount, node.Node.IsReply);
+
+            bool changed = false;
+            if (isTransition)
+            {
+                int? currentId = node.Node.Transition >= 0 ? node.Node.Transition : null;
+                if (!PlotPickerDialog.TryPickPlot(this, Pcc.Game, PlotRecordType.Transition, out int selectedId, out _, currentId))
+                {
+                    return;
+                }
+
+                if (node.Node.Transition != selectedId)
+                {
+                    node.Node.Transition = selectedId;
+                    node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(selectedId, "nStateTransition"));
+                    node.Node.TransitionPlotPath = PlotDatabases.FindPlotTransitionPathByID(selectedId, Pcc.Game);
+                    changed = true;
+                }
+            }
+            else
+            {
+                PlotRecordType initialType = node.Node.FiresConditional ? PlotRecordType.Conditional : PlotRecordType.Bool;
+                int? currentId = node.Node.ConditionalOrBool >= 0 ? node.Node.ConditionalOrBool : null;
+                if (!PlotPickerDialog.TryPickPlot(this, Pcc.Game, initialType, out int selectedId, out PlotRecordType selectedType, currentId))
+                {
+                    return;
+                }
+
+                bool newFiresConditional = selectedType switch
+                {
+                    PlotRecordType.Conditional => true,
+                    PlotRecordType.Bool => false,
+                    _ => node.Node.FiresConditional
+                };
+
+                if (node.Node.FiresConditional != newFiresConditional)
+                {
+                    node.Node.FiresConditional = newFiresConditional;
+                    node.Node.NodeProp.Properties.AddOrReplaceProp(new BoolProperty(newFiresConditional, "bFireConditional"));
+                    changed = true;
+                }
+
+                if (node.Node.ConditionalOrBool != selectedId || changed)
+                {
+                    node.Node.ConditionalOrBool = selectedId;
+                    node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(selectedId, "nConditionalFunc"));
+                    node.Node.ConditionalPlotPath = node.Node.FiresConditional
+                        ? PlotDatabases.FindPlotConditionalPathByID(selectedId, Pcc.Game)
+                        : PlotDatabases.FindPlotBoolPathByID(selectedId, Pcc.Game);
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                IsLocalUpdate = true;
+                RecreateNodesToProperties(SelectedConv);
+                RefreshNodePlotSectionsInGraph(node.Node);
+            }
         }
 
         private void DialogueNode_OpenLinkEditor(object obj)

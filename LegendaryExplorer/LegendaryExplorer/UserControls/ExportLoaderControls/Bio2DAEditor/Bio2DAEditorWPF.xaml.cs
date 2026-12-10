@@ -89,7 +89,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             case "PlotID":
                                 Bio2DAInfo_CellDataAsStrType_TextBlock.Text = "Value as Plot Int Path:";
                                 Bio2DAInfo_CellDataAsStrRef_TextBlock.Text = PlotDatabases
-                                    .FindPlotIntByID(item.IntValue, CurrentLoadedExport.FileRef.Game)?.Path;
+                                    .FindPlotIntPathByID(item.IntValue, CurrentLoadedExport.FileRef.Game);
                                 break;
                             case "c_transition":
                                 Bio2DAInfo_CellDataAsStrType_TextBlock.Text = "Value as Transition Path:";

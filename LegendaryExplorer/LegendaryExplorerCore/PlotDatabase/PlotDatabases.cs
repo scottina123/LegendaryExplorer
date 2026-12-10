@@ -51,8 +51,191 @@ namespace LegendaryExplorerCore.PlotDatabase
         private static string _userTransitionLabelsAppDataFolder;
         private static bool _userTransitionLabelsLoaded;
 
+        private static readonly UserPlotLabelStore UserBoolLabelsStore = new("PlotDatabase", "user_bool_labels.json", PlotElementType.State);
+        private static readonly UserPlotLabelStore UserIntLabelsStore = new("PlotDatabase", "user_int_labels.json", PlotElementType.Integer);
+        private static readonly UserPlotLabelStore UserFloatLabelsStore = new("PlotDatabase", "user_float_labels.json", PlotElementType.Float);
+
+        private sealed class UserPlotLabelStore
+        {
+            private readonly string _subfolder;
+            private readonly string _fileName;
+            private readonly PlotElementType _elementType;
+            private readonly object _lock = new();
+            private readonly Dictionary<int, Dictionary<int, string>> _labelsByGameNumber = new();
+            private string _appDataFolder;
+            private bool _loaded;
+
+            public UserPlotLabelStore(string subfolder, string fileName, PlotElementType elementType)
+            {
+                _subfolder = subfolder;
+                _fileName = fileName;
+                _elementType = elementType;
+            }
+
+            private string GetFilePath(string appDataFolder) =>
+                string.IsNullOrWhiteSpace(appDataFolder) ? null : Path.Combine(appDataFolder, _subfolder, _fileName);
+
+            public void Load(string appDataFolder)
+            {
+                lock (_lock)
+                {
+                    _appDataFolder = appDataFolder;
+                    _loaded = true;
+                    _labelsByGameNumber.Clear();
+
+                    string filePath = GetFilePath(appDataFolder);
+                    if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        string json = File.ReadAllText(filePath);
+                        var raw = JsonConvert.DeserializeObject<Dictionary<int, Dictionary<int, string>>>(json);
+                        if (raw == null)
+                        {
+                            return;
+                        }
+
+                        foreach (var (gameNumber, labels) in raw)
+                        {
+                            if (gameNumber is < 1 or > 3 || labels == null)
+                            {
+                                continue;
+                            }
+
+                            var clean = new Dictionary<int, string>();
+                            foreach (var (id, label) in labels)
+                            {
+                                string trimmed = label?.Trim();
+                                if (!string.IsNullOrEmpty(trimmed))
+                                {
+                                    clean[id] = trimmed;
+                                }
+                            }
+
+                            if (clean.Count > 0)
+                            {
+                                _labelsByGameNumber[gameNumber] = clean;
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore malformed or inaccessible user label files.
+                    }
+                }
+            }
+
+            public bool TryGet(int id, MEGame game, out string label)
+            {
+                int gameNumber = GetConditionalLabelGameNumber(game);
+                if (gameNumber == 0)
+                {
+                    label = null;
+                    return false;
+                }
+
+                lock (_lock)
+                {
+                    if (_labelsByGameNumber.TryGetValue(gameNumber, out var labels)
+                        && labels.TryGetValue(id, out string found)
+                        && !string.IsNullOrWhiteSpace(found))
+                    {
+                        label = found;
+                        return true;
+                    }
+                }
+
+                label = null;
+                return false;
+            }
+
+            public IReadOnlyList<int> GetIDs(MEGame game)
+            {
+                int gameNumber = GetConditionalLabelGameNumber(game);
+                if (gameNumber == 0)
+                {
+                    return Array.Empty<int>();
+                }
+
+                lock (_lock)
+                {
+                    return _labelsByGameNumber.TryGetValue(gameNumber, out var labels)
+                        ? labels.Keys.ToList()
+                        : Array.Empty<int>();
+                }
+            }
+
+            public void Set(int id, MEGame game, string label, string appDataFolder = null)
+            {
+                int gameNumber = GetConditionalLabelGameNumber(game);
+                if (gameNumber == 0)
+                {
+                    return;
+                }
+
+                string trimmed = label?.Trim();
+                lock (_lock)
+                {
+                    if (!string.IsNullOrWhiteSpace(appDataFolder))
+                    {
+                        if (!_loaded || !string.Equals(_appDataFolder, appDataFolder, StringComparison.OrdinalIgnoreCase))
+                        {
+                            Load(appDataFolder);
+                        }
+                    }
+
+                    if (string.IsNullOrEmpty(trimmed))
+                    {
+                        if (_labelsByGameNumber.TryGetValue(gameNumber, out var labels))
+                        {
+                            labels.Remove(id);
+                            if (labels.Count == 0)
+                            {
+                                _labelsByGameNumber.Remove(gameNumber);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if (!_labelsByGameNumber.TryGetValue(gameNumber, out var labels))
+                        {
+                            labels = new Dictionary<int, string>();
+                            _labelsByGameNumber[gameNumber] = labels;
+                        }
+                        labels[id] = trimmed;
+                    }
+
+                    string filePath = GetFilePath(_appDataFolder);
+                    if (!string.IsNullOrEmpty(filePath))
+                    {
+                        string dir = Path.GetDirectoryName(filePath);
+                        if (!string.IsNullOrEmpty(dir))
+                        {
+                            Directory.CreateDirectory(dir);
+                        }
+                        File.WriteAllText(filePath, JsonConvert.SerializeObject(_labelsByGameNumber, Formatting.Indented));
+                    }
+                }
+
+                UserPlotLabelChanged?.Invoke(game, _elementType, id);
+            }
+
+            public void Reset()
+            {
+                lock (_lock)
+                {
+                    _labelsByGameNumber.Clear();
+                    _appDataFolder = null;
+                    _loaded = false;
+                }
+            }
+        }
+
         /// <summary>
-        /// Fired after a user semantic label for a conditional or transition is updated or cleared.
+        /// Fired after a user semantic label for a plot element is updated or cleared.
         /// </summary>
         public static event Action<MEGame, PlotElementType, int> UserPlotLabelChanged;
 
@@ -164,6 +347,22 @@ namespace LegendaryExplorerCore.PlotDatabase
 
             label = null;
             return false;
+        }
+
+        public static IReadOnlyList<int> GetUserConditionalLabelIDs(MEGame game)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            if (gameNumber == 0)
+            {
+                return Array.Empty<int>();
+            }
+
+            lock (UserConditionalLabelsLock)
+            {
+                return UserConditionalLabelsByGameNumber.TryGetValue(gameNumber, out var labels)
+                    ? labels.Keys.ToList()
+                    : Array.Empty<int>();
+            }
         }
 
         /// <summary>
@@ -344,6 +543,22 @@ namespace LegendaryExplorerCore.PlotDatabase
             return false;
         }
 
+        public static IReadOnlyList<int> GetUserTransitionLabelIDs(MEGame game)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            if (gameNumber == 0)
+            {
+                return Array.Empty<int>();
+            }
+
+            lock (UserTransitionLabelsLock)
+            {
+                return UserTransitionLabelsByGameNumber.TryGetValue(gameNumber, out var labels)
+                    ? labels.Keys.ToList()
+                    : Array.Empty<int>();
+            }
+        }
+
         /// <summary>
         /// Sets or clears a user-defined semantic label for a plot transition / state event ID and persists it to disk.
         /// </summary>
@@ -438,6 +653,120 @@ namespace LegendaryExplorerCore.PlotDatabase
             }
 
             return FindPlotTransitionByID(id, game)?.Path;
+        }
+
+        public static void LoadUserBoolLabels(string appDataFolder) => UserBoolLabelsStore.Load(appDataFolder);
+        public static bool TryGetUserBoolLabel(int id, MEGame game, out string label) => UserBoolLabelsStore.TryGet(id, game, out label);
+        public static IReadOnlyList<int> GetUserBoolLabelIDs(MEGame game) => UserBoolLabelsStore.GetIDs(game);
+        public static void SetUserBoolLabel(int id, MEGame game, string label, string appDataFolder = null) => UserBoolLabelsStore.Set(id, game, label, appDataFolder);
+        public static void ResetUserBoolLabels() => UserBoolLabelsStore.Reset();
+
+        public static string FindPlotBoolPathByID(int id, MEGame game)
+        {
+            if (TryGetUserBoolLabel(id, game, out string userLabel))
+            {
+                return userLabel;
+            }
+
+            return FindPlotBoolByID(id, game)?.Path;
+        }
+
+        public static void LoadUserIntLabels(string appDataFolder) => UserIntLabelsStore.Load(appDataFolder);
+        public static bool TryGetUserIntLabel(int id, MEGame game, out string label) => UserIntLabelsStore.TryGet(id, game, out label);
+        public static IReadOnlyList<int> GetUserIntLabelIDs(MEGame game) => UserIntLabelsStore.GetIDs(game);
+        public static void SetUserIntLabel(int id, MEGame game, string label, string appDataFolder = null) => UserIntLabelsStore.Set(id, game, label, appDataFolder);
+        public static void ResetUserIntLabels() => UserIntLabelsStore.Reset();
+
+        public static string FindPlotIntPathByID(int id, MEGame game)
+        {
+            if (TryGetUserIntLabel(id, game, out string userLabel))
+            {
+                return userLabel;
+            }
+
+            return FindPlotIntByID(id, game)?.Path;
+        }
+
+        public static void LoadUserFloatLabels(string appDataFolder) => UserFloatLabelsStore.Load(appDataFolder);
+        public static bool TryGetUserFloatLabel(int id, MEGame game, out string label) => UserFloatLabelsStore.TryGet(id, game, out label);
+        public static IReadOnlyList<int> GetUserFloatLabelIDs(MEGame game) => UserFloatLabelsStore.GetIDs(game);
+        public static void SetUserFloatLabel(int id, MEGame game, string label, string appDataFolder = null) => UserFloatLabelsStore.Set(id, game, label, appDataFolder);
+        public static void ResetUserFloatLabels() => UserFloatLabelsStore.Reset();
+
+        public static string FindPlotFloatPathByID(int id, MEGame game)
+        {
+            if (TryGetUserFloatLabel(id, game, out string userLabel))
+            {
+                return userLabel;
+            }
+
+            return FindPlotFloatByID(id, game)?.Path;
+        }
+
+        public static void LoadAllUserPlotLabels(string appDataFolder)
+        {
+            LoadUserConditionalLabels(appDataFolder);
+            LoadUserTransitionLabels(appDataFolder);
+            LoadUserBoolLabels(appDataFolder);
+            LoadUserIntLabels(appDataFolder);
+            LoadUserFloatLabels(appDataFolder);
+        }
+
+        public static void ResetAllUserPlotLabels()
+        {
+            ResetUserConditionalLabels();
+            ResetUserTransitionLabels();
+            ResetUserBoolLabels();
+            ResetUserIntLabels();
+            ResetUserFloatLabels();
+        }
+
+        public static bool TryGetUserPlotLabel(int id, PlotElementType type, MEGame game, out string label)
+        {
+            switch (type)
+            {
+                case PlotElementType.Flag:
+                case PlotElementType.State:
+                case PlotElementType.SubState:
+                    return TryGetUserBoolLabel(id, game, out label);
+                case PlotElementType.Integer:
+                    return TryGetUserIntLabel(id, game, out label);
+                case PlotElementType.Float:
+                    return TryGetUserFloatLabel(id, game, out label);
+                case PlotElementType.Conditional:
+                    return TryGetUserConditionalLabel(id, game, out label);
+                case PlotElementType.Transition:
+                case PlotElementType.Consequence:
+                    return TryGetUserTransitionLabel(id, game, out label);
+                default:
+                    label = null;
+                    return false;
+            }
+        }
+
+        public static void SetUserPlotLabel(int id, PlotElementType type, MEGame game, string label, string appDataFolder = null)
+        {
+            switch (type)
+            {
+                case PlotElementType.Flag:
+                case PlotElementType.State:
+                case PlotElementType.SubState:
+                    SetUserBoolLabel(id, game, label, appDataFolder);
+                    break;
+                case PlotElementType.Integer:
+                    SetUserIntLabel(id, game, label, appDataFolder);
+                    break;
+                case PlotElementType.Float:
+                    SetUserFloatLabel(id, game, label, appDataFolder);
+                    break;
+                case PlotElementType.Conditional:
+                    SetUserConditionalLabel(id, game, label, appDataFolder);
+                    break;
+                case PlotElementType.Transition:
+                case PlotElementType.Consequence:
+                    SetUserTransitionLabel(id, game, label, appDataFolder);
+                    break;
+            }
         }
 
         /// <summary>
@@ -646,15 +975,15 @@ namespace LegendaryExplorerCore.PlotDatabase
         /// <returns>Path of plot element matching ID and type, empty string if not found</returns>
         public static string FindPlotPathFromID(int id, PlotElementType type, MEGame game)
         {
-            if (type == PlotElementType.Conditional)
+            return type switch
             {
-                return FindPlotConditionalPathByID(id, game) ?? "";
-            }
-            if (type is PlotElementType.Transition or PlotElementType.Consequence)
-            {
-                return FindPlotTransitionPathByID(id, game) ?? "";
-            }
-            return FindPlotElementFromID(id, type, game)?.Path ?? "";
+                PlotElementType.Flag or PlotElementType.State or PlotElementType.SubState => FindPlotBoolPathByID(id, game) ?? "",
+                PlotElementType.Integer => FindPlotIntPathByID(id, game) ?? "",
+                PlotElementType.Float => FindPlotFloatPathByID(id, game) ?? "",
+                PlotElementType.Conditional => FindPlotConditionalPathByID(id, game) ?? "",
+                PlotElementType.Transition or PlotElementType.Consequence => FindPlotTransitionPathByID(id, game) ?? "",
+                _ => FindPlotElementFromID(id, type, game)?.Path ?? ""
+            };
         }
 
         /// <summary>

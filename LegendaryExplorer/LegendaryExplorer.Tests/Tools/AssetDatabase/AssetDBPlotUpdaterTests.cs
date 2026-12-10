@@ -5,8 +5,10 @@ using System.IO.Compression;
 using System.Linq;
 using System.Threading.Tasks;
 using BinaryPack;
+using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.AssetDatabase.Filters;
+using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.PlotDatabase;
@@ -30,8 +32,7 @@ public class AssetDBPlotUpdaterTests
     [TestCleanup]
     public void Cleanup()
     {
-        PlotDatabases.ResetUserTransitionLabels();
-        PlotDatabases.ResetUserConditionalLabels();
+        PlotDatabases.ResetAllUserPlotLabels();
     }
 
     [TestMethod]
@@ -464,6 +465,217 @@ public class AssetDBPlotUpdaterTests
             PlotDatabases.UserPlotLabelChanged -= Handler;
             PlotDatabases.ResetUserConditionalLabels();
             PlotDatabases.ResetUserTransitionLabels();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void PlotPickerDialog_BuildCatalogAndSearch_MatchesSemanticBioWareAndId()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_plotpicker_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            PlotDatabases.LoadUserConditionalLabels(tempDir);
+            PlotDatabases.LoadUserTransitionLabels(tempDir);
+
+            var baseConditional = PlotDatabases.Le3PlotDatabase.Conditionals.Values.First(c => !string.IsNullOrWhiteSpace(c.Path));
+            var baseTransition = PlotDatabases.Le3PlotDatabase.Transitions.Values.First(t => !string.IsNullOrWhiteSpace(t.Path));
+            const int customCondId = 995123;
+            const int assetDbOnlyTransId = 995456;
+
+            PlotDatabases.SetUserConditionalLabel(baseConditional.PlotId, MEGame.LE3, "Squadmate Cabin Ready", tempDir);
+            PlotDatabases.SetUserTransitionLabel(baseTransition.PlotId, MEGame.LE3, "Start Citadel Party", tempDir);
+            PlotDatabases.SetUserConditionalLabel(customCondId, MEGame.LE3, "Brand New Mod Check", tempDir);
+
+            var plotUsages = new PlotUsageDB();
+            plotUsages.Transitions.Add(new PlotRecord(PlotRecordType.Transition, assetDbOnlyTransId)
+            {
+                Usages = [new PlotUsage(0, 10, true, PlotUsageContext.Dialogue, 100)]
+            });
+            plotUsages.Conditionals.Add(new PlotRecord(PlotRecordType.Conditional, baseConditional.PlotId)
+            {
+                Usages =
+                [
+                    new PlotUsage(0, 11, false, PlotUsageContext.Sequence),
+                    new PlotUsage(1, 12, false, PlotUsageContext.Dialogue, 200)
+                ]
+            });
+
+            PlotPickerCatalog catalog = PlotPickerDialog.BuildCatalog(MEGame.LE3, plotUsages);
+            Assert.IsTrue(catalog.LoadedFromAssetDatabase);
+
+            PlotPickerEntry condEntry = catalog.Conditionals.Single(e => e.ElementID == baseConditional.PlotId);
+            Assert.AreEqual("Squadmate Cabin Ready", condEntry.DisplayName);
+            Assert.AreEqual(baseConditional.Path, condEntry.SecondaryPath);
+            Assert.AreEqual("2", condEntry.UsageCountDisplay);
+            Assert.IsTrue(condEntry.MatchesSearch("cabin ready"));
+            Assert.IsTrue(condEntry.MatchesSearch("ready squadmate"));
+            Assert.IsTrue(condEntry.MatchesSearch(baseConditional.Label));
+            Assert.IsTrue(condEntry.MatchesSearch(baseConditional.PlotId.ToString()));
+            Assert.IsFalse(condEntry.MatchesSearch("totally_unrelated_xyz"));
+
+            PlotPickerEntry customCondEntry = catalog.Conditionals.Single(e => e.ElementID == customCondId);
+            Assert.AreEqual("Brand New Mod Check", customCondEntry.DisplayName);
+            Assert.AreEqual("—", customCondEntry.UsageCountDisplay);
+            Assert.IsTrue(customCondEntry.MatchesSearch("new mod"));
+
+            PlotPickerEntry transEntry = catalog.Transitions.Single(e => e.ElementID == baseTransition.PlotId);
+            Assert.AreEqual("Start Citadel Party", transEntry.DisplayName);
+            Assert.IsTrue(transEntry.MatchesSearch("citadel party"));
+            Assert.IsTrue(transEntry.MatchesSearch(baseTransition.Label));
+
+            PlotPickerEntry assetOnlyTrans = catalog.Transitions.Single(e => e.ElementID == assetDbOnlyTransId);
+            Assert.AreEqual("1", assetOnlyTrans.UsageCountDisplay);
+            Assert.IsTrue(assetOnlyTrans.MatchesSearch(assetDbOnlyTransId.ToString()));
+        }
+        finally
+        {
+            PlotDatabases.ResetUserConditionalLabels();
+            PlotDatabases.ResetUserTransitionLabels();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void InterpreterExportLoader_GetPlotPickerType_MapsSequenceAndDialoguePlotProperties()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_interp_plot_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string pkgPath = Path.Combine(tempDir, "TestSeq.pcc");
+            using IMEPackage pcc = MEPackageHandler.CreateAndOpenPackage(pkgPath, MEGame.LE3);
+
+            ExportEntry MakeExport(string className)
+            {
+                var pkgImport = new ImportEntry(pcc, null, "SFXGame") { PackageFile = "Core", ClassName = "Package" };
+                pcc.AddImport(pkgImport);
+                var clsImport = new ImportEntry(pcc, pkgImport, className) { PackageFile = "Core", ClassName = "Class" };
+                pcc.AddImport(clsImport);
+                var exp = new ExportEntry(pcc, null, className + "_0") { Class = clsImport };
+                pcc.AddExport(exp);
+                return exp;
+            }
+
+            var mIndex = new IntProperty(123, "m_nIndex");
+            Assert.AreEqual(PlotRecordType.Conditional, InterpreterExportLoader.GetPlotPickerType(mIndex, null, MakeExport("BioSeqAct_PMCheckConditional")));
+            Assert.AreEqual(PlotRecordType.Transition, InterpreterExportLoader.GetPlotPickerType(mIndex, null, MakeExport("BioSeqAct_PMExecuteTransition")));
+            Assert.AreEqual(PlotRecordType.Transition, InterpreterExportLoader.GetPlotPickerType(mIndex, null, MakeExport("BioSeqAct_PMExecuteConsequence")));
+            Assert.AreEqual(PlotRecordType.Bool, InterpreterExportLoader.GetPlotPickerType(mIndex, null, MakeExport("BioSeqAct_PMCheckState")));
+            Assert.AreEqual(PlotRecordType.Bool, InterpreterExportLoader.GetPlotPickerType(mIndex, null, MakeExport("BioSeqVar_StoryManagerBool")));
+            Assert.AreEqual(PlotRecordType.Int, InterpreterExportLoader.GetPlotPickerType(mIndex, null, MakeExport("BioSeqVar_StoryManagerInt")));
+            Assert.AreEqual(PlotRecordType.Float, InterpreterExportLoader.GetPlotPickerType(mIndex, null, MakeExport("BioSeqVar_StoryManagerFloat")));
+
+            ExportEntry convExport = MakeExport("BioConversation");
+            var condStructTrue = new StructProperty("BioDialogEntryNode", new PropertyCollection { new BoolProperty(true, "bFireConditional") });
+            var condStructFalse = new StructProperty("BioDialogEntryNode", new PropertyCollection { new BoolProperty(false, "bFireConditional") });
+            Assert.AreEqual(PlotRecordType.Conditional, InterpreterExportLoader.GetPlotPickerType(new IntProperty(50, "nConditionalFunc"), condStructTrue, convExport));
+            Assert.AreEqual(PlotRecordType.Bool, InterpreterExportLoader.GetPlotPickerType(new IntProperty(50, "nConditionalFunc"), condStructFalse, convExport));
+            Assert.AreEqual(PlotRecordType.Transition, InterpreterExportLoader.GetPlotPickerType(new IntProperty(60, "nStateTransition"), condStructTrue, convExport));
+
+            Assert.AreEqual(PlotRecordType.Conditional, InterpreterExportLoader.GetPlotPickerType(new IntProperty(70, "Conditional"), null, MakeExport("BioWorldInfo")));
+            Assert.IsNull(InterpreterExportLoader.GetPlotPickerType(new IntProperty(1, "ObjInstanceVersion"), null, MakeExport("BioSeqAct_PMCheckConditional")));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void UserBoolIntAndFloatSemanticLabels_PersistOverrideFallbackAndSearchInAssetDbAndPicker()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_bool_int_labels_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var events = new List<(MEGame Game, PlotElementType Type, int Id)>();
+        void Handler(MEGame g, PlotElementType t, int id) => events.Add((g, t, id));
+
+        PlotDatabases.UserPlotLabelChanged += Handler;
+        try
+        {
+            PlotDatabases.LoadAllUserPlotLabels(tempDir);
+
+            var baseBool = PlotDatabases.Le3PlotDatabase.Bools.Values.First(b => !string.IsNullOrWhiteSpace(b.Path));
+            var baseInt = PlotDatabases.Le3PlotDatabase.Ints.Values.First(i => !string.IsNullOrWhiteSpace(i.Path));
+            var baseFloat = PlotDatabases.Le3PlotDatabase.Floats.Values.First(f => !string.IsNullOrWhiteSpace(f.Path));
+
+            // Fallback works before setting user label
+            Assert.AreEqual(baseBool.Path, PlotDatabases.FindPlotBoolPathByID(baseBool.PlotId, MEGame.LE3));
+            Assert.AreEqual(baseInt.Path, PlotDatabases.FindPlotIntPathByID(baseInt.PlotId, MEGame.LE3));
+            Assert.AreEqual(baseFloat.Path, PlotDatabases.FindPlotFloatPathByID(baseFloat.PlotId, MEGame.LE3));
+
+            // Set semantic labels without touching any game files
+            PlotDatabases.SetUserBoolLabel(baseBool.PlotId, MEGame.LE3, "Squadmate Survived Suicide Mission", tempDir);
+            PlotDatabases.SetUserIntLabel(baseInt.PlotId, MEGame.LE3, "Romance Progression Stage", tempDir);
+            PlotDatabases.SetUserFloatLabel(baseFloat.PlotId, MEGame.LE3, "Paragon Threshold Ratio", tempDir);
+
+            Assert.HasCount(3, events);
+            Assert.AreEqual((MEGame.LE3, PlotElementType.State, baseBool.PlotId), events[0]);
+            Assert.AreEqual((MEGame.LE3, PlotElementType.Integer, baseInt.PlotId), events[1]);
+            Assert.AreEqual((MEGame.LE3, PlotElementType.Float, baseFloat.PlotId), events[2]);
+
+            // User semantic names take priority across LE3 and ME3
+            Assert.AreEqual("Squadmate Survived Suicide Mission", PlotDatabases.FindPlotBoolPathByID(baseBool.PlotId, MEGame.LE3));
+            Assert.AreEqual("Squadmate Survived Suicide Mission", PlotDatabases.FindPlotBoolPathByID(baseBool.PlotId, MEGame.ME3));
+            Assert.AreEqual("Romance Progression Stage", PlotDatabases.FindPlotIntPathByID(baseInt.PlotId, MEGame.LE3));
+            Assert.AreEqual("Paragon Threshold Ratio", PlotDatabases.FindPlotFloatPathByID(baseFloat.PlotId, MEGame.LE3));
+            Assert.AreEqual("Squadmate Survived Suicide Mission", PlotDatabases.FindPlotPathFromID(baseBool.PlotId, PlotElementType.State, MEGame.LE3));
+            Assert.AreEqual("Romance Progression Stage", PlotDatabases.FindPlotPathFromID(baseInt.PlotId, PlotElementType.Integer, MEGame.LE3));
+
+            // Asset Database PlotRecord + PlotElementFilter search matches semantic name AND BioWare fallback
+            var boolRec = new PlotRecord(PlotRecordType.Bool, baseBool.PlotId);
+            var intRec = new PlotRecord(PlotRecordType.Int, baseInt.PlotId);
+            boolRec.LoadPath(MEGame.LE3);
+            intRec.LoadPath(MEGame.LE3);
+
+            var filters = new AssetFilters(new FileListSpecification());
+            filters.SetGame(MEGame.LE3);
+            filters.SetSearch("suicide mission");
+            Assert.IsTrue(filters.PlotElementFilter.Filter(boolRec));
+            filters.SetSearch(baseBool.Label);
+            Assert.IsTrue(filters.PlotElementFilter.Filter(boolRec));
+
+            filters.SetSearch("progression stage");
+            Assert.IsTrue(filters.PlotElementFilter.Filter(intRec));
+            filters.SetSearch(baseInt.Label);
+            Assert.IsTrue(filters.PlotElementFilter.Filter(intRec));
+
+            // PlotPickerDialog catalog picks up semantic names and BioWare fallback paths for Bools & Ints
+            PlotPickerCatalog catalog = PlotPickerDialog.BuildCatalog(MEGame.LE3, new PlotUsageDB());
+            PlotPickerEntry pickedBool = catalog.Bools.Single(e => e.ElementID == baseBool.PlotId);
+            PlotPickerEntry pickedInt = catalog.Ints.Single(e => e.ElementID == baseInt.PlotId);
+            Assert.AreEqual("Squadmate Survived Suicide Mission", pickedBool.DisplayName);
+            Assert.AreEqual(baseBool.Path, pickedBool.SecondaryPath);
+            Assert.AreEqual("Romance Progression Stage", pickedInt.DisplayName);
+            Assert.AreEqual(baseInt.Path, pickedInt.SecondaryPath);
+
+            // Reload from disk and verify persistence
+            PlotDatabases.ResetAllUserPlotLabels();
+            PlotDatabases.LoadAllUserPlotLabels(tempDir);
+            Assert.AreEqual("Squadmate Survived Suicide Mission", PlotDatabases.FindPlotBoolPathByID(baseBool.PlotId, MEGame.LE3));
+            Assert.AreEqual("Romance Progression Stage", PlotDatabases.FindPlotIntPathByID(baseInt.PlotId, MEGame.LE3));
+            Assert.AreEqual("Paragon Threshold Ratio", PlotDatabases.FindPlotFloatPathByID(baseFloat.PlotId, MEGame.LE3));
+
+            // Clearing reverts to BioWare fallback
+            PlotDatabases.SetUserBoolLabel(baseBool.PlotId, MEGame.LE3, "", tempDir);
+            PlotDatabases.SetUserIntLabel(baseInt.PlotId, MEGame.LE3, "", tempDir);
+            Assert.AreEqual(baseBool.Path, PlotDatabases.FindPlotBoolPathByID(baseBool.PlotId, MEGame.LE3));
+            Assert.AreEqual(baseInt.Path, PlotDatabases.FindPlotIntPathByID(baseInt.PlotId, MEGame.LE3));
+        }
+        finally
+        {
+            PlotDatabases.UserPlotLabelChanged -= Handler;
+            PlotDatabases.ResetAllUserPlotLabels();
             if (Directory.Exists(tempDir))
             {
                 Directory.Delete(tempDir, recursive: true);

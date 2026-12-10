@@ -329,9 +329,14 @@
 								Content="Global Bool"
 								HorizontalAlignment="Left" Margin="0,5" VerticalAlignment="Center" />
 
-                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
-								Text="{Binding Path=GlobalBool, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-								HorizontalAlignment="Left" Margin="5,5" Minimum="0" VerticalAlignment="Center" Width="150" />
+                                <StackPanel Grid.Column="1" Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,5">
+                                    <lexui:IntegerUpDown
+								    Text="{Binding Path=GlobalBool, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+								    HorizontalAlignment="Left" Minimum="0" VerticalAlignment="Center" Width="150" />
+                                    <Button Content="Search..." Margin="5,0,0,0" Padding="6,1" VerticalAlignment="Center"
+                                            Tag="Bool" Click="PickStateEventPlot_Click"
+                                            ToolTip="Search Asset Database / Plot Database for a plot bool by semantic name, BioWare name, or ID" />
+                                </StackPanel>
 
                                 <TextBlock Grid.Column="2" Grid.Row="0" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0" MaxWidth="400">
                                     <TextBlock.Text>
@@ -380,6 +385,7 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>
@@ -391,9 +397,23 @@
                                 <Label Grid.Column="0" Grid.Row="0"
 								Content="Consequence" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
-								Text="{Binding Path=Consequence, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-								Width="150" Margin="5,5" Minimum="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,5">
+                                    <lexui:IntegerUpDown
+								    Text="{Binding Path=Consequence, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+								    Width="150" Minimum="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                    <Button Content="Search..." Margin="5,0,0,0" Padding="6,1" VerticalAlignment="Center"
+                                            Tag="Consequence" Click="PickStateEventPlot_Click"
+                                            ToolTip="Search Asset Database / Plot Database for a transition / consequence by semantic name, BioWare name, or ID" />
+                                </StackPanel>
+
+                                <TextBlock Grid.Column="2" Grid.Row="0" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0" MaxWidth="400">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{StaticResource PlotPathConverter}" ConverterParameter="transition">
+                                            <Binding Path="DataContext.package.Game" ElementName="SelectedStateEventElementContent"/>
+                                            <Binding Path="Consequence"/>
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
 
                                 <!-- Instance Version -->
                                 <Label Grid.Column="0" Grid.Row="1"
@@ -425,9 +445,14 @@
                                 <Label Grid.Column="0" Grid.Row="0"
 								Content="Global Float" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
-								Text="{Binding Path=GlobalFloat, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-								Width="150" Margin="5,5" Minimum="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,5">
+                                    <lexui:IntegerUpDown
+								    Text="{Binding Path=GlobalFloat, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+								    Width="150" Minimum="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                    <Button Content="Search..." Margin="5,0,0,0" Padding="6,1" VerticalAlignment="Center"
+                                            Tag="Float" Click="PickStateEventPlot_Click"
+                                            ToolTip="Search Asset Database / Plot Database for a plot float by semantic name, BioWare name, or ID" />
+                                </StackPanel>
 
                                 <TextBlock Grid.Column="2" Grid.Row="0" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
                                     <TextBlock.Text>
@@ -586,10 +611,15 @@
                                 <Label Grid.Column="0" Grid.Row="0"
 								Content="Global Int" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
-								Text="{Binding Path=GlobalInt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150" Margin="5,5"
-								Minimum="0"
-								HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,5">
+                                    <lexui:IntegerUpDown
+								    Text="{Binding Path=GlobalInt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
+								    Minimum="0"
+								    HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                    <Button Content="Search..." Margin="5,0,0,0" Padding="6,1" VerticalAlignment="Center"
+                                            Tag="Int" Click="PickStateEventPlot_Click"
+                                            ToolTip="Search Asset Database / Plot Database for a plot int by semantic name, BioWare name, or ID" />
+                                </StackPanel>
 
                                 <TextBlock Grid.Column="2" Grid.Row="0" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
                                     <TextBlock.Text>
@@ -875,9 +905,14 @@
 								Content="Global Bool"
 								Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
-								Text="{Binding Path=GlobalBool, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-								Width="150" Margin="5,5" Minimum="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,5">
+                                    <lexui:IntegerUpDown
+								    Text="{Binding Path=GlobalBool, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+								    Width="150" Minimum="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                    <Button Content="Search..." Margin="5,0,0,0" Padding="6,1" VerticalAlignment="Center"
+                                            Tag="SubstateGlobalBool" Click="PickStateEventPlot_Click"
+                                            ToolTip="Search Asset Database / Plot Database for a plot bool by semantic name, BioWare name, or ID" />
+                                </StackPanel>
 
                                 <TextBlock Grid.Column="2" Grid.Row="0" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
                                     <TextBlock.Text>
@@ -906,9 +941,23 @@
 								Content="Parent Index"
 								Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="2"
-								Text="{Binding Path=ParentIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-								Margin="5,5" Width="150" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,5">
+                                    <lexui:IntegerUpDown
+								    Text="{Binding Path=ParentIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+								    Width="150" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                    <Button Content="Search..." Margin="5,0,0,0" Padding="6,1" VerticalAlignment="Center"
+                                            Tag="SubstateParentIndex" Click="PickStateEventPlot_Click"
+                                            ToolTip="Search Asset Database / Plot Database for a parent plot bool by semantic name, BioWare name, or ID" />
+                                </StackPanel>
+
+                                <TextBlock Grid.Column="2" Grid.Row="2" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{StaticResource PlotPathConverter}" ConverterParameter="bool">
+                                            <Binding Path="DataContext.package.Game" ElementName="SelectedStateEventElementContent"/>
+                                            <Binding Path="ParentIndex"/>
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
 
                                 <!-- Parent Type Or (Needs new name) -->
                                 <Label Grid.Column="0" Grid.Row="3"
@@ -938,9 +987,11 @@
 									ItemsSource="{Binding Path=SiblingIndices}"
 									Width="150" Height="60" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center"/>
 
-                                    <Grid Grid.Column="0" Grid.Row="1" Width="150" Margin="5,5">
+                                    <Grid Grid.Column="0" Grid.Row="1" Width="225" Margin="5,5" HorizontalAlignment="Left">
                                         <!-- Grid Definitions -->
                                         <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="5" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="5" />
                                             <ColumnDefinition Width="*" />
@@ -952,7 +1003,10 @@
                                         <!-- Grid Content -->
                                         <Button Grid.Column="0" Grid.Row="0" Content="Add" Click="AddSubstateSiblingIndex_Click"/>
 
-                                        <Button Grid.Column="2" Grid.Row="0" Content="Remove" Click="RemoveSubstateSiblingIndex_Click" Tag="{Binding ElementName=SubstateStateEventSiblingIndicesListBox, Path=SelectedIndex}">
+                                        <Button Grid.Column="2" Grid.Row="0" Content="Search..." Tag="SubstateAddSibling" Click="PickStateEventPlot_Click"
+                                                ToolTip="Search Asset Database / Plot Database for a sibling plot bool to add"/>
+
+                                        <Button Grid.Column="4" Grid.Row="0" Content="Remove" Click="RemoveSubstateSiblingIndex_Click" Tag="{Binding ElementName=SubstateStateEventSiblingIndicesListBox, Path=SelectedIndex}">
                                             <Button.Style>
                                                 <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                                     <Style.Triggers>

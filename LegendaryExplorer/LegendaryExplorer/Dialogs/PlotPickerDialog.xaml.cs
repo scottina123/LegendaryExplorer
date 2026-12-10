@@ -1,0 +1,693 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using BinaryPack;
+using LegendaryExplorer.Misc;
+using LegendaryExplorer.Tools.AssetDatabase;
+using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.PlotDatabase;
+using LegendaryExplorerCore.PlotDatabase.Databases;
+using LegendaryExplorerCore.PlotDatabase.PlotElements;
+
+namespace LegendaryExplorer.Dialogs
+{
+    public sealed class PlotPickerEntry
+    {
+        public PlotRecordType ElementType { get; }
+        public int ElementID { get; }
+        public string DisplayName { get; }
+        public string SemanticLabel { get; }
+        public string FallbackPath { get; }
+        public int UsageCount { get; }
+        public bool InAssetDatabase { get; }
+
+        /// <summary>
+        /// Shown in the secondary column when a user semantic label overrides a BioWare / Plot DB path.
+        /// </summary>
+        public string SecondaryPath =>
+            !string.IsNullOrEmpty(SemanticLabel) && !string.Equals(SemanticLabel, FallbackPath, StringComparison.Ordinal)
+                ? FallbackPath ?? string.Empty
+                : string.Empty;
+
+        public string UsageCountDisplay => InAssetDatabase ? UsageCount.ToString() : "—";
+
+        public override string ToString() =>
+            string.IsNullOrEmpty(DisplayName)
+                ? $"{ElementType} {ElementID}"
+                : $"{ElementType} {ElementID} - {DisplayName}";
+
+        public PlotPickerEntry(
+            PlotRecordType elementType,
+            int elementId,
+            string displayName,
+            string semanticLabel,
+            string fallbackPath,
+            int usageCount,
+            bool inAssetDatabase)
+        {
+            ElementType = elementType;
+            ElementID = elementId;
+            DisplayName = displayName ?? string.Empty;
+            SemanticLabel = semanticLabel;
+            FallbackPath = fallbackPath;
+            UsageCount = usageCount;
+            InAssetDatabase = inAssetDatabase;
+        }
+
+        public bool MatchesSearch(string searchText)
+        {
+            if (string.IsNullOrWhiteSpace(searchText))
+            {
+                return true;
+            }
+
+            string[] tokens = searchText.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0)
+            {
+                return true;
+            }
+
+            string idString = ElementID.ToString();
+            string typeName = ElementType.ToString();
+
+            foreach (string token in tokens)
+            {
+                bool tokenMatches =
+                    idString.Contains(token, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrEmpty(DisplayName) && DisplayName.Contains(token, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrEmpty(SemanticLabel) && SemanticLabel.Contains(token, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrEmpty(FallbackPath) && FallbackPath.Contains(token, StringComparison.OrdinalIgnoreCase))
+                    || typeName.Contains(token, StringComparison.OrdinalIgnoreCase);
+
+                if (!tokenMatches)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    public sealed class PlotPickerTabModel : NotifyPropertyChangedBase
+    {
+        public PlotRecordType ElementType { get; }
+        public List<PlotPickerEntry> Items { get; } = [];
+        public ICollectionView ItemsView { get; }
+
+        private PlotPickerEntry _selectedEntry;
+        public PlotPickerEntry SelectedEntry
+        {
+            get => _selectedEntry;
+            set
+            {
+                if (SetProperty(ref _selectedEntry, value))
+                {
+                    SelectionChangedCallback?.Invoke();
+                }
+            }
+        }
+
+        internal Action SelectionChangedCallback { get; set; }
+
+        public PlotPickerTabModel(PlotRecordType elementType)
+        {
+            ElementType = elementType;
+            ItemsView = CollectionViewSource.GetDefaultView(Items);
+        }
+
+        public void ReplaceItems(IEnumerable<PlotPickerEntry> entries)
+        {
+            Items.Clear();
+            Items.AddRange(entries);
+            ItemsView.Refresh();
+        }
+    }
+
+    internal sealed class PlotPickerCatalog
+    {
+        public bool LoadedFromAssetDatabase { get; init; }
+        public List<PlotPickerEntry> Bools { get; init; } = [];
+        public List<PlotPickerEntry> Ints { get; init; } = [];
+        public List<PlotPickerEntry> Floats { get; init; } = [];
+        public List<PlotPickerEntry> Transitions { get; init; } = [];
+        public List<PlotPickerEntry> Conditionals { get; init; } = [];
+    }
+
+    /// <summary>
+    /// Lightweight Asset Database Plot tab stub dialog allowing users to search and pick
+    /// Bools, Ints, Floats, Transitions, or Conditionals by semantic name, BioWare/Plot DB name, or ID.
+    /// </summary>
+    public partial class PlotPickerDialog : NotifyPropertyChangedWindowBase
+    {
+        private sealed record CachedAssetDbPlotUsageSnapshot(DateTime? LastWriteUtc, PlotUsageDB PlotUsages);
+        private static readonly ConcurrentDictionary<MEGame, CachedAssetDbPlotUsageSnapshot> CachedPlotUsages = new();
+
+        private readonly MEGame _game;
+        private readonly int? _initialPlotId;
+
+        public PlotPickerTabModel BoolTab { get; } = new(PlotRecordType.Bool);
+        public PlotPickerTabModel IntTab { get; } = new(PlotRecordType.Int);
+        public PlotPickerTabModel FloatTab { get; } = new(PlotRecordType.Float);
+        public PlotPickerTabModel TransitionTab { get; } = new(PlotRecordType.Transition);
+        public PlotPickerTabModel ConditionalTab { get; } = new(PlotRecordType.Conditional);
+
+        private int _selectedTabIndex;
+        public int SelectedTabIndex
+        {
+            get => _selectedTabIndex;
+            set
+            {
+                if (SetProperty(ref _selectedTabIndex, value))
+                {
+                    OnPropertyChanged(nameof(ActiveItemsView));
+                    OnPropertyChanged(nameof(ActiveSelectedEntry));
+                    ApplyFilterToActiveTab();
+                    OnPropertyChanged(nameof(HasSelectedEntry));
+                }
+            }
+        }
+
+        private string _searchText = string.Empty;
+        public string SearchText
+        {
+            get => _searchText;
+            set
+            {
+                if (SetProperty(ref _searchText, value))
+                {
+                    ApplyFilterToActiveTab();
+                }
+            }
+        }
+
+        private bool _isLoading;
+        public bool IsLoading
+        {
+            get => _isLoading;
+            set => SetProperty(ref _isLoading, value);
+        }
+
+        private string _busyText;
+        public string BusyText
+        {
+            get => _busyText;
+            set => SetProperty(ref _busyText, value);
+        }
+
+        private string _sourceStatusText;
+        public string SourceStatusText
+        {
+            get => _sourceStatusText;
+            set => SetProperty(ref _sourceStatusText, value);
+        }
+
+        private string _matchCountText;
+        public string MatchCountText
+        {
+            get => _matchCountText;
+            set => SetProperty(ref _matchCountText, value);
+        }
+
+        public bool HasSelectedEntry => ActiveTab?.SelectedEntry != null;
+        public PlotPickerEntry SelectedPlotEntry { get; private set; }
+        public ICollectionView ActiveItemsView => ActiveTab?.ItemsView;
+        public PlotPickerEntry ActiveSelectedEntry
+        {
+            get => ActiveTab?.SelectedEntry;
+            set
+            {
+                if (ActiveTab != null && !ReferenceEquals(ActiveTab.SelectedEntry, value))
+                {
+                    ActiveTab.SelectedEntry = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(HasSelectedEntry));
+                }
+            }
+        }
+
+        private PlotPickerTabModel ActiveTab => SelectedTabIndex switch
+        {
+            0 => BoolTab,
+            1 => IntTab,
+            2 => FloatTab,
+            3 => TransitionTab,
+            4 => ConditionalTab,
+            _ => BoolTab
+        };
+
+        public PlotPickerDialog(MEGame game, PlotRecordType initialType, Window owner = null, int? currentPlotId = null)
+        {
+            _game = game;
+            _initialPlotId = currentPlotId;
+
+            foreach (PlotPickerTabModel tab in AllTabs())
+            {
+                tab.SelectionChangedCallback = () =>
+                {
+                    OnPropertyChanged(nameof(ActiveSelectedEntry));
+                    OnPropertyChanged(nameof(HasSelectedEntry));
+                };
+            }
+
+            _selectedTabIndex = TabIndexForType(initialType);
+            DataContext = this;
+            InitializeComponent();
+            Title = $"Select Plot Element ({game})";
+
+            if (owner?.IsLoaded == true && PresentationSource.FromVisual(owner) != null)
+            {
+                Owner = owner;
+            }
+
+            Loaded += PlotPickerDialog_Loaded;
+        }
+
+        public static bool TryPickPlot(
+            Window owner,
+            MEGame game,
+            PlotRecordType initialType,
+            out int selectedPlotId,
+            out PlotRecordType selectedPlotType,
+            int? currentPlotId = null)
+        {
+            selectedPlotId = 0;
+            selectedPlotType = initialType;
+
+            if (game == MEGame.Unknown || game == MEGame.UDK)
+            {
+                return false;
+            }
+
+            var dialog = new PlotPickerDialog(game, initialType, owner, currentPlotId);
+            if (dialog.ShowDialog() == true && dialog.SelectedPlotEntry != null)
+            {
+                selectedPlotId = dialog.SelectedPlotEntry.ElementID;
+                selectedPlotType = dialog.SelectedPlotEntry.ElementType;
+                return true;
+            }
+
+            return false;
+        }
+
+        private IEnumerable<PlotPickerTabModel> AllTabs()
+        {
+            yield return BoolTab;
+            yield return IntTab;
+            yield return FloatTab;
+            yield return TransitionTab;
+            yield return ConditionalTab;
+        }
+
+        private static int TabIndexForType(PlotRecordType type) => type switch
+        {
+            PlotRecordType.Bool => 0,
+            PlotRecordType.Int => 1,
+            PlotRecordType.Float => 2,
+            PlotRecordType.Transition => 3,
+            PlotRecordType.Conditional => 4,
+            _ => 0
+        };
+
+        private async void PlotPickerDialog_Loaded(object sender, RoutedEventArgs e)
+        {
+            SearchTextBox.Focus();
+            await LoadCatalogAsync();
+        }
+
+        private async Task LoadCatalogAsync()
+        {
+            IsLoading = true;
+            BusyText = $"Loading {_game} plot elements...";
+            try
+            {
+                PlotUsageDB openWindowPlotUsages = TryGetOpenAssetDatabasePlotUsages(_game);
+                PlotPickerCatalog catalog = await Task.Run(() => BuildCatalog(_game, openWindowPlotUsages));
+
+                BoolTab.ReplaceItems(catalog.Bools);
+                IntTab.ReplaceItems(catalog.Ints);
+                FloatTab.ReplaceItems(catalog.Floats);
+                TransitionTab.ReplaceItems(catalog.Transitions);
+                ConditionalTab.ReplaceItems(catalog.Conditionals);
+
+                SourceStatusText = catalog.LoadedFromAssetDatabase
+                    ? $"Source: {_game} Asset Database + Plot Database"
+                    : $"Source: {_game} Plot Database (generate {_game} Asset DB for usage counts)";
+
+                ApplyFilterToActiveTab();
+
+                if (_initialPlotId.HasValue && _initialPlotId.Value >= 0)
+                {
+                    PlotPickerEntry match = ActiveTab.Items.FirstOrDefault(item => item.ElementID == _initialPlotId.Value);
+                    if (match != null)
+                    {
+                        ActiveTab.SelectedEntry = match;
+                        PlotsGrid?.ScrollIntoView(match);
+                    }
+                }
+            }
+            finally
+            {
+                IsLoading = false;
+                SearchTextBox.Focus();
+            }
+        }
+
+        private void ApplyFilterToActiveTab()
+        {
+            PlotPickerTabModel tab = ActiveTab;
+            if (tab == null)
+            {
+                return;
+            }
+
+            string query = SearchText;
+            tab.ItemsView.Filter = string.IsNullOrWhiteSpace(query)
+                ? null
+                : obj => obj is PlotPickerEntry entry && entry.MatchesSearch(query);
+            tab.ItemsView.Refresh();
+
+            int shown = 0;
+            PlotPickerEntry firstVisible = null;
+            bool selectedStillVisible = false;
+            foreach (object obj in tab.ItemsView)
+            {
+                if (obj is PlotPickerEntry entry)
+                {
+                    firstVisible ??= entry;
+                    if (ReferenceEquals(entry, tab.SelectedEntry))
+                    {
+                        selectedStillVisible = true;
+                    }
+                    shown++;
+                }
+            }
+
+            if (!selectedStillVisible)
+            {
+                tab.SelectedEntry = firstVisible;
+            }
+
+            MatchCountText = $"{shown:N0} / {tab.Items.Count:N0}";
+            OnPropertyChanged(nameof(HasSelectedEntry));
+        }
+
+        private void ConfirmSelection()
+        {
+            PlotPickerEntry selected = ActiveTab?.SelectedEntry;
+            if (selected == null)
+            {
+                return;
+            }
+
+            SelectedPlotEntry = selected;
+            DialogResult = true;
+            Close();
+        }
+
+        private void SelectButton_Click(object sender, RoutedEventArgs e)
+        {
+            ConfirmSelection();
+        }
+
+        private void PlotTypeTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (ReferenceEquals(e.OriginalSource, PlotTypeTabControl))
+            {
+                ApplyFilterToActiveTab();
+            }
+        }
+
+        private void PlotsGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource is DependencyObject dep && FindAncestor<DataGridRow>(dep) != null)
+            {
+                ConfirmSelection();
+            }
+        }
+
+        private void PlotsGrid_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter && HasSelectedEntry)
+            {
+                ConfirmSelection();
+                e.Handled = true;
+            }
+        }
+
+        private void SearchTextBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter && HasSelectedEntry)
+            {
+                ConfirmSelection();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Down || e.Key == Key.Up)
+            {
+                MoveActiveSelection(e.Key == Key.Down ? 1 : -1);
+                e.Handled = true;
+            }
+        }
+
+        private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                DialogResult = false;
+                Close();
+                e.Handled = true;
+            }
+        }
+
+        private void MoveActiveSelection(int delta)
+        {
+            PlotPickerTabModel tab = ActiveTab;
+            if (tab == null)
+            {
+                return;
+            }
+
+            var visible = tab.ItemsView.Cast<PlotPickerEntry>().ToList();
+            if (visible.Count == 0)
+            {
+                return;
+            }
+
+            int idx = tab.SelectedEntry != null ? visible.IndexOf(tab.SelectedEntry) : -1;
+            int nextIdx = idx < 0 ? 0 : Math.Clamp(idx + delta, 0, visible.Count - 1);
+            tab.SelectedEntry = visible[nextIdx];
+            PlotsGrid?.ScrollIntoView(tab.SelectedEntry);
+        }
+
+        private static T FindAncestor<T>(DependencyObject current) where T : DependencyObject
+        {
+            while (current != null)
+            {
+                if (current is T target)
+                {
+                    return target;
+                }
+                current = VisualTreeHelper.GetParent(current);
+            }
+            return null;
+        }
+
+        private static PlotUsageDB TryGetOpenAssetDatabasePlotUsages(MEGame game)
+        {
+            if (Application.Current == null)
+            {
+                return null;
+            }
+
+            foreach (AssetDatabaseWindow window in Application.Current.Windows.OfType<AssetDatabaseWindow>())
+            {
+                if (window.CurrentGame == game && !window.IsBusy && window.CurrentDataBase?.PlotUsages?.Any() == true)
+                {
+                    return window.CurrentDataBase.PlotUsages;
+                }
+            }
+
+            return null;
+        }
+
+        internal static PlotPickerCatalog BuildCatalog(MEGame game, PlotUsageDB preloadedPlotUsages = null, string dbPathOverride = null)
+        {
+            PlotUsageDB plotUsages = preloadedPlotUsages ?? LoadOrGetCachedPlotUsages(game, dbPathOverride);
+            bool hasAssetDb = plotUsages != null;
+
+            BasegamePlotDatabase basegameDb = PlotDatabases.GetBasegamePlotDatabaseForGame(game);
+            ModPlotContainer modContainer = PlotDatabases.GetModPlotContainerForGame(game);
+
+            return new PlotPickerCatalog
+            {
+                LoadedFromAssetDatabase = hasAssetDb,
+                Bools = BuildEntriesForType(
+                    game,
+                    PlotRecordType.Bool,
+                    plotUsages?.Bools,
+                    CollectIds(
+                        basegameDb?.Bools.Keys,
+                        modContainer?.Mods.SelectMany(m => m.Bools.Keys),
+                        PlotDatabases.GetUserBoolLabelIDs(game))),
+                Ints = BuildEntriesForType(
+                    game,
+                    PlotRecordType.Int,
+                    plotUsages?.Ints,
+                    CollectIds(
+                        basegameDb?.Ints.Keys,
+                        modContainer?.Mods.SelectMany(m => m.Ints.Keys),
+                        PlotDatabases.GetUserIntLabelIDs(game))),
+                Floats = BuildEntriesForType(
+                    game,
+                    PlotRecordType.Float,
+                    plotUsages?.Floats,
+                    CollectIds(
+                        basegameDb?.Floats.Keys,
+                        modContainer?.Mods.SelectMany(m => m.Floats.Keys),
+                        PlotDatabases.GetUserFloatLabelIDs(game))),
+                Transitions = BuildEntriesForType(
+                    game,
+                    PlotRecordType.Transition,
+                    plotUsages?.Transitions,
+                    CollectIds(
+                        basegameDb?.Transitions.Keys,
+                        modContainer?.Mods.SelectMany(m => m.Transitions.Keys),
+                        PlotDatabases.GetUserTransitionLabelIDs(game))),
+                Conditionals = BuildEntriesForType(
+                    game,
+                    PlotRecordType.Conditional,
+                    plotUsages?.Conditionals,
+                    CollectIds(
+                        basegameDb?.Conditionals.Keys,
+                        modContainer?.Mods.SelectMany(m => m.Conditionals.Keys),
+                        PlotDatabases.GetUserConditionalLabelIDs(game)))
+            };
+        }
+
+        private static HashSet<int> CollectIds(params IEnumerable<int>[] sources)
+        {
+            var ids = new HashSet<int>();
+            foreach (IEnumerable<int> source in sources)
+            {
+                if (source == null)
+                {
+                    continue;
+                }
+                foreach (int id in source)
+                {
+                    if (id >= 0) ids.Add(id);
+                }
+            }
+            return ids;
+        }
+
+        private static List<PlotPickerEntry> BuildEntriesForType(
+            MEGame game,
+            PlotRecordType type,
+            List<PlotRecord> assetDbRecords,
+            HashSet<int> plotDbIds)
+        {
+            var usageCountById = new Dictionary<int, int>();
+            var allIds = new HashSet<int>(plotDbIds);
+
+            if (assetDbRecords != null)
+            {
+                foreach (PlotRecord rec in assetDbRecords)
+                {
+                    allIds.Add(rec.ElementID);
+                    usageCountById[rec.ElementID] = rec.Usages?.Count ?? 0;
+                }
+            }
+
+            PlotElementType elementType = type.ToPlotElementType();
+            var entries = new List<PlotPickerEntry>(allIds.Count);
+            foreach (int id in allIds.OrderBy(i => i))
+            {
+                string semanticLabel = PlotDatabases.TryGetUserPlotLabel(id, elementType, game, out string userLabel)
+                    ? userLabel
+                    : null;
+                string fallbackPath = PlotDatabases.FindPlotElementFromID(id, elementType, game)?.Path;
+                string displayName = !string.IsNullOrEmpty(semanticLabel)
+                    ? semanticLabel
+                    : fallbackPath ?? string.Empty;
+
+                bool inAssetDb = usageCountById.TryGetValue(id, out int usageCount);
+                entries.Add(new PlotPickerEntry(type, id, displayName, semanticLabel, fallbackPath, usageCount, inAssetDb));
+            }
+
+            return entries;
+        }
+
+        private static PlotUsageDB LoadOrGetCachedPlotUsages(MEGame game, string dbPathOverride = null)
+        {
+            string dbPath = dbPathOverride ?? AssetDatabaseWindow.GetDBPath(game);
+            if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath))
+            {
+                return null;
+            }
+
+            DateTime lastWriteUtc;
+            try
+            {
+                lastWriteUtc = File.GetLastWriteTimeUtc(dbPath);
+            }
+            catch
+            {
+                return null;
+            }
+
+            if (dbPathOverride == null
+                && CachedPlotUsages.TryGetValue(game, out CachedAssetDbPlotUsageSnapshot cached)
+                && cached.LastWriteUtc == lastWriteUtc)
+            {
+                return cached.PlotUsages;
+            }
+
+            try
+            {
+                string build = AssetDatabaseWindow.dbCurrentBuild.Trim(' ', '*', '.');
+                string expectedEntryName = $"MasterDB.{game}_{build}.bin";
+
+                using var fs = new FileStream(dbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var archive = new ZipArchive(fs, ZipArchiveMode.Read);
+                ZipArchiveEntry entry = archive.Entries.FirstOrDefault(e => e.Name == expectedEntryName);
+                if (entry == null)
+                {
+                    return null;
+                }
+
+                using var ms = new MemoryStream((int)entry.Length);
+                using (Stream estream = entry.Open())
+                {
+                    estream.CopyTo(ms);
+                }
+
+                AssetDB db = BinaryConverter.Deserialize<AssetDB>(ms.GetBuffer().AsSpan(0, (int)ms.Length));
+                if (db?.PlotUsages == null)
+                {
+                    return null;
+                }
+
+                if (dbPathOverride == null)
+                {
+                    CachedPlotUsages[game] = new CachedAssetDbPlotUsageSnapshot(lastWriteUtc, db.PlotUsages);
+                }
+                return db.PlotUsages;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+}

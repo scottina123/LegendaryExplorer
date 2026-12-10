@@ -1587,85 +1587,131 @@
                                 <ColumnDefinition Width="5"/>
                                 <ColumnDefinition Width="2*"/>
                             </Grid.ColumnDefinitions>
-                            <TabControl Grid.Column="0" x:Name="tabCtrl_plotUsage" SelectionChanged="PETabControl_SelectionChanged">
-                                <TabItem Header="Bools" TabIndex="1">
-                                    <controls:ListBoxScroll x:Name="lstbx_PlotBool" ItemsSource="{Binding CurrentDataBase.PlotUsages.Bools}" 
-                                                          SelectionChanged="lstbx_PlotElement_SelectionChanged">
-                                        <controls:ListBoxScroll.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding DisplayText}"/>
-                                            </DataTemplate>
-                                        </controls:ListBoxScroll.ItemTemplate>
-                                        <controls:ListBoxScroll.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
-                                            </ContextMenu>
-                                        </controls:ListBoxScroll.ContextMenu>
-                                    </controls:ListBoxScroll>
-                                </TabItem>
-                                <TabItem Header="Ints" TabIndex="2">
-                                    <controls:ListBoxScroll x:Name="lstbx_PlotInt" ItemsSource="{Binding CurrentDataBase.PlotUsages.Ints}" 
-                                                            SelectionChanged="lstbx_PlotElement_SelectionChanged">
-                                        <controls:ListBoxScroll.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding DisplayText}"/>
-                                            </DataTemplate>
-                                        </controls:ListBoxScroll.ItemTemplate>
-                                        <controls:ListBoxScroll.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
-                                            </ContextMenu>
-                                        </controls:ListBoxScroll.ContextMenu>
-                                    </controls:ListBoxScroll>
-                                </TabItem>
-                                <TabItem Header="Floats" TabIndex="3">
-                                    <controls:ListBoxScroll x:Name="lstbx_PlotFloat" ItemsSource="{Binding CurrentDataBase.PlotUsages.Floats}" 
-                                                           SelectionChanged="lstbx_PlotElement_SelectionChanged">
-                                        <controls:ListBoxScroll.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding DisplayText}"/>
-                                            </DataTemplate>
-                                        </controls:ListBoxScroll.ItemTemplate>
-                                        <controls:ListBoxScroll.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
-                                            </ContextMenu>
-                                        </controls:ListBoxScroll.ContextMenu>
-                                    </controls:ListBoxScroll>
-                                </TabItem>
-                                <TabItem Header="Transitions" TabIndex="4">
-                                    <controls:ListBoxScroll x:Name="lstbx_PlotTrans" ItemsSource="{Binding CurrentDataBase.PlotUsages.Transitions}" 
-                                                            SelectionChanged="lstbx_PlotElement_SelectionChanged">
-                                        <controls:ListBoxScroll.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding DisplayText}"/>
-                                            </DataTemplate>
-                                        </controls:ListBoxScroll.ItemTemplate>
-                                        <controls:ListBoxScroll.ContextMenu>
-                                            <ContextMenu Opened="UsageToolsContextMenu_Opened">
-                                                <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
-                                                <MenuItem Icon="{StaticResource PlotEditorMenuIcon}" Header="Open Transition" Command="{Binding OpenPEDefinitionCommand}" ToolTip="Opens this transition in Plot Editor" />
-                                            </ContextMenu>
-                                        </controls:ListBoxScroll.ContextMenu>
-                                    </controls:ListBoxScroll>
-                                </TabItem>
-                                <TabItem Header="Conditionals" TabIndex="5">
-                                    <controls:ListBoxScroll x:Name="lstbx_PlotCond" ItemsSource="{Binding CurrentDataBase.PlotUsages.Conditionals}" 
-                                                            SelectionChanged="lstbx_PlotElement_SelectionChanged">
-                                        <controls:ListBoxScroll.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding DisplayText}"/>
-                                            </DataTemplate>
-                                        </controls:ListBoxScroll.ItemTemplate>
-                                        <controls:ListBoxScroll.ContextMenu>
-                                            <ContextMenu Opened="UsageToolsContextMenu_Opened">
-                                                <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
-                                                <MenuItem Icon="{StaticResource PackageEditorMenuIcon}" Header="Open Conditional" Command="{Binding OpenPEDefinitionCommand}" ToolTip="Opens this conditional in the toolset" />
-                                            </ContextMenu>
-                                        </controls:ListBoxScroll.ContextMenu>
-                                    </controls:ListBoxScroll>
-                                </TabItem>
-                            </TabControl>
+                            <Grid Grid.Column="0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TabControl Grid.Row="0" x:Name="tabCtrl_plotUsage" SelectionChanged="PETabControl_SelectionChanged">
+                                    <TabItem Header="Bools" TabIndex="1">
+                                        <controls:ListBoxScroll x:Name="lstbx_PlotBool" ItemsSource="{Binding CurrentDataBase.PlotUsages.Bools}" 
+                                                              SelectionChanged="lstbx_PlotElement_SelectionChanged">
+                                            <controls:ListBoxScroll.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding DisplayText}"/>
+                                                </DataTemplate>
+                                            </controls:ListBoxScroll.ItemTemplate>
+                                            <controls:ListBoxScroll.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
+                                                    <Separator />
+                                                    <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this bool without modifying game files" />
+                                                    <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                </ContextMenu>
+                                            </controls:ListBoxScroll.ContextMenu>
+                                        </controls:ListBoxScroll>
+                                    </TabItem>
+                                    <TabItem Header="Ints" TabIndex="2">
+                                        <controls:ListBoxScroll x:Name="lstbx_PlotInt" ItemsSource="{Binding CurrentDataBase.PlotUsages.Ints}" 
+                                                                SelectionChanged="lstbx_PlotElement_SelectionChanged">
+                                            <controls:ListBoxScroll.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding DisplayText}"/>
+                                                </DataTemplate>
+                                            </controls:ListBoxScroll.ItemTemplate>
+                                            <controls:ListBoxScroll.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
+                                                    <Separator />
+                                                    <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this int without modifying game files" />
+                                                    <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                </ContextMenu>
+                                            </controls:ListBoxScroll.ContextMenu>
+                                        </controls:ListBoxScroll>
+                                    </TabItem>
+                                    <TabItem Header="Floats" TabIndex="3">
+                                        <controls:ListBoxScroll x:Name="lstbx_PlotFloat" ItemsSource="{Binding CurrentDataBase.PlotUsages.Floats}" 
+                                                               SelectionChanged="lstbx_PlotElement_SelectionChanged">
+                                            <controls:ListBoxScroll.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding DisplayText}"/>
+                                                </DataTemplate>
+                                            </controls:ListBoxScroll.ItemTemplate>
+                                            <controls:ListBoxScroll.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
+                                                    <Separator />
+                                                    <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this float without modifying game files" />
+                                                    <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                </ContextMenu>
+                                            </controls:ListBoxScroll.ContextMenu>
+                                        </controls:ListBoxScroll>
+                                    </TabItem>
+                                    <TabItem Header="Transitions" TabIndex="4">
+                                        <controls:ListBoxScroll x:Name="lstbx_PlotTrans" ItemsSource="{Binding CurrentDataBase.PlotUsages.Transitions}" 
+                                                                SelectionChanged="lstbx_PlotElement_SelectionChanged">
+                                            <controls:ListBoxScroll.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding DisplayText}"/>
+                                                </DataTemplate>
+                                            </controls:ListBoxScroll.ItemTemplate>
+                                            <controls:ListBoxScroll.ContextMenu>
+                                                <ContextMenu Opened="UsageToolsContextMenu_Opened">
+                                                    <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
+                                                    <MenuItem Icon="{StaticResource PlotEditorMenuIcon}" Header="Open Transition" Command="{Binding OpenPEDefinitionCommand}" ToolTip="Opens this transition in Plot Editor" />
+                                                    <Separator />
+                                                    <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this transition without modifying game files" />
+                                                    <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                </ContextMenu>
+                                            </controls:ListBoxScroll.ContextMenu>
+                                        </controls:ListBoxScroll>
+                                    </TabItem>
+                                    <TabItem Header="Conditionals" TabIndex="5">
+                                        <controls:ListBoxScroll x:Name="lstbx_PlotCond" ItemsSource="{Binding CurrentDataBase.PlotUsages.Conditionals}" 
+                                                                SelectionChanged="lstbx_PlotElement_SelectionChanged">
+                                            <controls:ListBoxScroll.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding DisplayText}"/>
+                                                </DataTemplate>
+                                            </controls:ListBoxScroll.ItemTemplate>
+                                            <controls:ListBoxScroll.ContextMenu>
+                                                <ContextMenu Opened="UsageToolsContextMenu_Opened">
+                                                    <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
+                                                    <MenuItem Icon="{StaticResource PackageEditorMenuIcon}" Header="Open Conditional" Command="{Binding OpenPEDefinitionCommand}" ToolTip="Opens this conditional in the toolset" />
+                                                    <Separator />
+                                                    <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this conditional without modifying game files" />
+                                                    <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                </ContextMenu>
+                                            </controls:ListBoxScroll.ContextMenu>
+                                        </controls:ListBoxScroll>
+                                    </TabItem>
+                                </TabControl>
+                                <Border Grid.Row="1" Margin="0,4,0,0" Padding="5,4"
+                                        Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                        BorderThickness="0,1,0,0"
+                                        Visibility="{Binding CanEditPlotSemanticLabel, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="Semantic Label:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                        <lexui:WatermarkTextBox Grid.Column="1" x:Name="PlotSemanticLabelTextBox"
+                                                                VerticalAlignment="Center" Padding="4,2"
+                                                                Watermark="{Binding PlotSemanticLabelWatermark}"
+                                                                ToolTip="{Binding PlotSemanticLabelToolTip}"
+                                                                KeyDown="PlotSemanticLabelTextBox_KeyDown"
+                                                                LostFocus="PlotSemanticLabelTextBox_LostFocus"/>
+                                        <Button Grid.Column="2" x:Name="ClearPlotSemanticLabelButton" Content="✕" Padding="5,2" Margin="4,0,0,0"
+                                                VerticalAlignment="Center"
+                                                ToolTip="Clear user semantic label (revert to BioWare / Plot Database fallback)"
+                                                Command="{Binding ClearPlotSemanticLabelCommand}"
+                                                Visibility="{Binding HasSelectedPlotSemanticLabel, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
                             <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch"/>
                             <Grid Grid.Column="2">
                                 <Grid.RowDefinitions>

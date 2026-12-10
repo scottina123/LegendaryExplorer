@@ -191,14 +191,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
         private void UpdatePlotPath()
         {
-            PlotElement element = PlotType switch
+            PlotPath = PlotType switch
             {
-                PlotVarType.Bool => PlotDatabases.FindPlotBoolByID(_plotIndex, MEGame.LE3),
-                PlotVarType.Int => PlotDatabases.FindPlotIntByID(_plotIndex, MEGame.LE3),
-                PlotVarType.Float => PlotDatabases.FindPlotFloatByID(_plotIndex, MEGame.LE3),
+                PlotVarType.Bool => PlotDatabases.FindPlotBoolPathByID(_plotIndex, MEGame.LE3),
+                PlotVarType.Int => PlotDatabases.FindPlotIntPathByID(_plotIndex, MEGame.LE3),
+                PlotVarType.Float => PlotDatabases.FindPlotFloatPathByID(_plotIndex, MEGame.LE3),
                 _ => null
             };
-            PlotPath = element?.Path;
         }
 
         public override string Serialize()
@@ -369,14 +368,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
         private void UpdatePlotPath()
         {
-            PlotElement element = PlotType switch
+            PlotPath = PlotType switch
             {
-                PlotVarType.Bool => PlotDatabases.FindPlotBoolByID(_plotIndex, MEGame.LE3),
-                PlotVarType.Int => PlotDatabases.FindPlotIntByID(_plotIndex, MEGame.LE3),
-                PlotVarType.Float => PlotDatabases.FindPlotFloatByID(_plotIndex, MEGame.LE3),
+                PlotVarType.Bool => PlotDatabases.FindPlotBoolPathByID(_plotIndex, MEGame.LE3),
+                PlotVarType.Int => PlotDatabases.FindPlotIntPathByID(_plotIndex, MEGame.LE3),
+                PlotVarType.Float => PlotDatabases.FindPlotFloatPathByID(_plotIndex, MEGame.LE3),
                 _ => null
             };
-            PlotPath = element?.Path;
         }
 
         public override string Serialize() => PlotType switch

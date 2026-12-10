@@ -332,11 +332,94 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 if (SetProperty(ref _treeSelectedItem, value))
                 {
                     OnPropertyChanged(nameof(IsStringRefSelected));
+                    OnPropertyChanged(nameof(IsPlotPropertySelected));
                 }
             }
         }
 
         public bool IsStringRefSelected => IsTlkStringRefProperty(TreeSelectedItem?.Property, TreeSelectedItem?.UPParent?.Property);
+        public bool IsPlotPropertySelected => GetPlotPickerType(TreeSelectedItem?.Property, TreeSelectedItem?.UPParent?.Property, CurrentLoadedExport).HasValue;
+
+        internal static PlotRecordType? GetPlotPickerType(Property property, Property parentProperty, ExportEntry export)
+        {
+            if (property is not IntProperty intProp || export == null || export.Game is MEGame.Unknown or MEGame.UDK)
+            {
+                return null;
+            }
+
+            string propName = intProp.Name.Name;
+            if (string.IsNullOrEmpty(propName))
+            {
+                return null;
+            }
+
+            if (propName.Equals("m_nIndex", StringComparison.OrdinalIgnoreCase))
+            {
+                switch (export.ClassName)
+                {
+                    case "BioSeqVar_StoryManagerStateId":
+                    case "BioSeqVar_StoryManagerBool":
+                    case "BioSeqAct_PMCheckState":
+                        return PlotRecordType.Bool;
+                    case "BioSeqVar_StoryManagerInt":
+                        return PlotRecordType.Int;
+                    case "BioSeqVar_StoryManagerFloat":
+                        return PlotRecordType.Float;
+                    case "BioSeqAct_PMCheckConditional":
+                        return PlotRecordType.Conditional;
+                    case "BioSeqAct_PMExecuteConsequence":
+                    case "BioSeqAct_PMExecuteTransition":
+                        return PlotRecordType.Transition;
+                    case "SFXSceneShopNodePlotCheck":
+                        if (!export.IsDefaultObject)
+                        {
+                            ESFXSSPlotVarType varType = export.GetProperty<EnumProperty>("VarType")
+                                .GetEnumValOrDefault(ESFXSSPlotVarType.PlotVar_Unset);
+                            return varType switch
+                            {
+                                ESFXSSPlotVarType.PlotVar_Float => PlotRecordType.Float,
+                                ESFXSSPlotVarType.PlotVar_Int => PlotRecordType.Int,
+                                _ => PlotRecordType.Bool
+                            };
+                        }
+                        return PlotRecordType.Bool;
+                    default:
+                        return PlotRecordType.Bool;
+                }
+            }
+
+            if (export.ClassName == "BioWorldInfo" && propName == "Conditional")
+            {
+                return PlotRecordType.Conditional;
+            }
+
+            if (export.ClassName == "BioConversation")
+            {
+                if (propName == "nConditionalFunc")
+                {
+                    if (parentProperty is StructProperty parentStruct
+                        && parentStruct.GetProp<BoolProperty>("bFireConditional") is { Value: false })
+                    {
+                        return PlotRecordType.Bool;
+                    }
+                    return PlotRecordType.Conditional;
+                }
+
+                if (propName == "nStateTransition")
+                {
+                    return PlotRecordType.Transition;
+                }
+            }
+
+            if (propName is "VisibleConditional" or "UsableConditional" or "ReaperControlCondition"
+                or "PlanetLandCondition" or "PlanetPlotLabelCondition" or "DisplayGAWCondition"
+                or "InvasionCondition" or "DestructionCondition")
+            {
+                return PlotRecordType.Conditional;
+            }
+
+            return null;
+        }
 
         internal static bool IsTlkStringRefProperty(Property property, Property parentProperty = null)
         {
@@ -3349,13 +3432,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 case "BioSeqVar_StoryManagerStateId":
                 case "BioSeqVar_StoryManagerBool":
                 case "BioSeqAct_PMCheckState":
-                    if (name == "m_nIndex") return PlotDatabases.FindPlotBoolByID(value, export.Game)?.Path;
+                    if (name == "m_nIndex") return PlotDatabases.FindPlotBoolPathByID(value, export.Game);
                     break;
                 case "BioSeqVar_StoryManagerInt":
-                    if (name == "m_nIndex") return PlotDatabases.FindPlotIntByID(value, export.Game)?.Path;
+                    if (name == "m_nIndex") return PlotDatabases.FindPlotIntPathByID(value, export.Game);
                     break;
                 case "BioSeqVar_StoryManagerFloat":
-                    if (name == "m_nIndex") return PlotDatabases.FindPlotFloatByID(value, export.Game)?.Path;
+                    if (name == "m_nIndex") return PlotDatabases.FindPlotFloatPathByID(value, export.Game);
                     break;
                 case "BioSeqAct_PMCheckConditional":
                     if (name == "m_nIndex") return PlotDatabases.FindPlotConditionalPathByID(value, export.Game);
@@ -3376,15 +3459,15 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         {
                             case ESFXSSPlotVarType.PlotVar_Float:
                                 {
-                                    return PlotDatabases.FindPlotFloatByID(value, export.Game)?.Path;
+                                    return PlotDatabases.FindPlotFloatPathByID(value, export.Game);
                                 }
                             case ESFXSSPlotVarType.PlotVar_State:
                                 {
-                                    return PlotDatabases.FindPlotBoolByID(value, export.Game)?.Path;
+                                    return PlotDatabases.FindPlotBoolPathByID(value, export.Game);
                                 }
                             case ESFXSSPlotVarType.PlotVar_Int:
                                 {
-                                    return PlotDatabases.FindPlotIntByID(value, export.Game)?.Path;
+                                    return PlotDatabases.FindPlotIntPathByID(value, export.Game);
                                 }
                             default: return "";
                         }
@@ -5370,6 +5453,46 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             properties.AddRange(orderedProperties);
         }
 
+        private void PlotPickerButton_Click(object sender, RoutedEventArgs e)
+        {
+            UPropertyTreeViewEntry node = (sender as FrameworkElement)?.Tag as UPropertyTreeViewEntry ?? TreeSelectedItem;
+            if (CurrentLoadedExport is null || node?.Property is not IntProperty intProp)
+            {
+                return;
+            }
+
+            PlotRecordType? plotType = GetPlotPickerType(node.Property, node.UPParent?.Property, CurrentLoadedExport);
+            if (!plotType.HasValue)
+            {
+                return;
+            }
+
+            int? currentId = intProp.Value >= 0 ? intProp.Value : null;
+            if (!PlotPickerDialog.TryPickPlot(
+                    Window.GetWindow(this),
+                    CurrentLoadedExport.Game,
+                    plotType.Value,
+                    out int selectedPlotId,
+                    out _,
+                    currentId))
+            {
+                return;
+            }
+
+            string idText = selectedPlotId.ToString(CultureInfo.InvariantCulture);
+            if ((sender as FrameworkElement)?.Tag is UPropertyTreeViewEntry)
+            {
+                node.InlineEditorValue = idText;
+                TryCommitInlineEditor(node);
+            }
+            else
+            {
+                ApplySelectedTreeItem(node);
+                Value_TextBox.Text = idText;
+                SetValue_Click(null, null);
+            }
+        }
+
         private void StringRefTextLookupButton_Click(object sender, RoutedEventArgs e)
         {
             UPropertyTreeViewEntry node = (sender as FrameworkElement)?.Tag as UPropertyTreeViewEntry ?? TreeSelectedItem;
@@ -7029,6 +7152,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public bool ShowNumericInlineEditor => Property is FloatProperty or IntProperty or StringRefProperty or StrProperty;
         public bool ShowMoviePicker => Property is StrProperty
                                        && Property.Name.Name.Equals("m_sMovieName", StringComparison.OrdinalIgnoreCase);
+        public PlotRecordType? PlotPickerType => InterpreterExportLoader.GetPlotPickerType(Property, UPParent?.Property, AttachedExport);
+        public bool ShowPlotPicker => PlotPickerType.HasValue;
+        public string PlotPickerToolTip => PlotPickerType.HasValue
+            ? $"Search Asset Database / Plot Database for a {PlotPickerType.Value} by semantic name, BioWare name, or plot ID"
+            : null;
         public bool ShowObjectInlineEditor => IsObjectProperty;
         public bool IsMicTextureParameter => Property is ObjectProperty { Name.Name: "ParameterValue" }
                                              && AttachedExport?.IsA("MaterialInstanceConstant") == true

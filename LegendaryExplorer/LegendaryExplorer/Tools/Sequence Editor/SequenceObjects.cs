@@ -303,7 +303,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                         var intId = properties.GetProp<IntProperty>("m_nIndex");
                         if (intId != null)
                         {
-                            res += PlotDatabases.FindPlotIntByID(intId, export.Game)?.Path ?? "";
+                            res += PlotDatabases.FindPlotIntPathByID(intId, export.Game) ?? "";
                             res += "\n";
                         }
                         break;
@@ -311,7 +311,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                         var floatId = properties.GetProp<IntProperty>("m_nIndex");
                         if (floatId != null)
                         {
-                            res += PlotDatabases.FindPlotFloatByID(floatId, export.Game)?.Path ?? "";
+                            res += PlotDatabases.FindPlotFloatPathByID(floatId, export.Game) ?? "";
                             res += "\n";
                         }
                         break;
@@ -320,7 +320,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                         var boolId = properties.GetProp<IntProperty>("m_nIndex");
                         if (boolId != null)
                         {
-                            res += PlotDatabases.FindPlotBoolByID(boolId, export.Game)?.Path ?? "";
+                            res += PlotDatabases.FindPlotBoolPathByID(boolId, export.Game) ?? "";
                             res += "\n";
                         }
                         break;
@@ -348,7 +348,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                             var index = properties.GetProp<IntProperty>("m_nIndex");
                             if (index != null)
                             {
-                                res += PlotDatabases.FindPlotBoolByID(index.Value, export.Game)?.Path ?? $"Plot Bool {index.Value}";
+                                res += PlotDatabases.FindPlotBoolPathByID(index.Value, export.Game) ?? $"Plot Bool {index.Value}";
                                 res += "\n";
                             }
                         }
@@ -383,9 +383,9 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
                     string plotPath = type switch
                     {
-                        ESFXSSPlotVarType.PlotVar_Float => PlotDatabases.FindPlotFloatByID(plotIndex.Value, export.Game)?.Path,
-                        ESFXSSPlotVarType.PlotVar_State => PlotDatabases.FindPlotBoolByID(plotIndex.Value, export.Game)?.Path,
-                        ESFXSSPlotVarType.PlotVar_Int => PlotDatabases.FindPlotIntByID(plotIndex.Value, export.Game)?.Path,
+                        ESFXSSPlotVarType.PlotVar_Float => PlotDatabases.FindPlotFloatPathByID(plotIndex.Value, export.Game),
+                        ESFXSSPlotVarType.PlotVar_State => PlotDatabases.FindPlotBoolPathByID(plotIndex.Value, export.Game),
+                        ESFXSSPlotVarType.PlotVar_Int => PlotDatabases.FindPlotIntPathByID(plotIndex.Value, export.Game),
                         _ => null
                     };
 
