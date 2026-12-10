@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using BinaryPack;
 using LegendaryExplorer.Tools.AssetDatabase;
+using LegendaryExplorer.Tools.AssetDatabase.Filters;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.PlotDatabase;
@@ -351,6 +352,118 @@ public class AssetDBPlotUpdaterTests
         }
         finally
         {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void PlotElementFilter_MatchesSemanticNameFallbackPathAndIdForConditionalsAndTransitions()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_assetdb_search_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            PlotDatabases.LoadUserConditionalLabels(tempDir);
+            PlotDatabases.LoadUserTransitionLabels(tempDir);
+
+            var baseConditional = PlotDatabases.Le3PlotDatabase.Conditionals.Values.First(c => !string.IsNullOrWhiteSpace(c.Path));
+            var baseTransition = PlotDatabases.Le3PlotDatabase.Transitions.Values.First(t => !string.IsNullOrWhiteSpace(t.Path));
+
+            PlotDatabases.SetUserConditionalLabel(baseConditional.PlotId, MEGame.LE3, "Squadmate Romance Ready", tempDir);
+            PlotDatabases.SetUserTransitionLabel(baseTransition.PlotId, MEGame.LE3, "Trigger Cabin Invite", tempDir);
+
+            var condRecord = new PlotRecord(PlotRecordType.Conditional, baseConditional.PlotId);
+            var transRecord = new PlotRecord(PlotRecordType.Transition, baseTransition.PlotId);
+            var boolUsageFromCond = new PlotUsage(0, baseConditional.PlotId, false, PlotUsageContext.CndFile, baseConditional.PlotId);
+            var boolUsageFromTrans = new PlotUsage(1, 5, false, PlotUsageContext.Transition, baseTransition.PlotId);
+            var boolRecord = new PlotRecord(PlotRecordType.Bool, 42)
+            {
+                Usages = [boolUsageFromCond, boolUsageFromTrans]
+            };
+
+            condRecord.LoadPath(MEGame.LE3);
+            transRecord.LoadPath(MEGame.LE3);
+            boolRecord.LoadPath(MEGame.LE3);
+
+            var filters = new AssetFilters(new FileListSpecification());
+            filters.SetGame(MEGame.LE3);
+
+            // Search by user semantic name (case-insensitive, with surrounding spaces)
+            filters.SetSearch("  romance ready ");
+            Assert.IsTrue(filters.PlotElementFilter.Filter(condRecord));
+            Assert.IsFalse(filters.PlotElementFilter.Filter(transRecord));
+
+            filters.SetSearch("cabin invite");
+            Assert.IsTrue(filters.PlotElementFilter.Filter(transRecord));
+            Assert.IsFalse(filters.PlotElementFilter.Filter(condRecord));
+
+            // Search by BioWare fallback path still matches even when overridden by a semantic name
+            filters.SetSearch(baseConditional.Label);
+            Assert.IsTrue(filters.PlotElementFilter.Filter(condRecord));
+
+            filters.SetSearch(baseTransition.Label);
+            Assert.IsTrue(filters.PlotElementFilter.Filter(transRecord));
+
+            // Search by numeric ID still matches
+            filters.SetSearch(baseConditional.PlotId.ToString());
+            Assert.IsTrue(filters.PlotElementFilter.Filter(condRecord));
+
+            // Live semantic label edit after LoadPath is also searchable immediately
+            PlotDatabases.SetUserConditionalLabel(baseConditional.PlotId, MEGame.LE3, "Updated Live Semantic Check", tempDir);
+            filters.SetSearch("live semantic check");
+            Assert.IsTrue(filters.PlotElementFilter.Filter(condRecord));
+
+            // PlotUsage container labels resolve semantic names and fallback labels
+            Assert.AreEqual("Squadmate Romance Ready", boolUsageFromCond.ContainerLabel);
+            Assert.AreEqual(" - Squadmate Romance Ready", boolUsageFromCond.ContainerDisplaySuffix);
+            Assert.AreEqual(baseConditional.Path, boolUsageFromCond.ContainerFallbackLabel);
+
+            Assert.AreEqual("Trigger Cabin Invite", boolUsageFromTrans.ContainerLabel);
+            Assert.AreEqual(" - Trigger Cabin Invite", boolUsageFromTrans.ContainerDisplaySuffix);
+            Assert.AreEqual(baseTransition.Path, boolUsageFromTrans.ContainerFallbackLabel);
+        }
+        finally
+        {
+            PlotDatabases.ResetUserConditionalLabels();
+            PlotDatabases.ResetUserTransitionLabels();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void PlotDatabases_UserPlotLabelChanged_FiresForConditionalAndTransitionEdits()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_assetdb_evt_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var events = new List<(MEGame Game, PlotElementType Type, int Id)>();
+        void Handler(MEGame g, PlotElementType t, int id) => events.Add((g, t, id));
+
+        PlotDatabases.UserPlotLabelChanged += Handler;
+        try
+        {
+            PlotDatabases.LoadUserConditionalLabels(tempDir);
+            PlotDatabases.LoadUserTransitionLabels(tempDir);
+
+            PlotDatabases.SetUserConditionalLabel(1234, MEGame.LE3, "Cond Label", tempDir);
+            PlotDatabases.SetUserTransitionLabel(5678, MEGame.LE2, "Trans Label", tempDir);
+            PlotDatabases.SetUserConditionalLabel(1234, MEGame.LE3, "", tempDir);
+
+            Assert.HasCount(3, events);
+            Assert.AreEqual((MEGame.LE3, PlotElementType.Conditional, 1234), events[0]);
+            Assert.AreEqual((MEGame.LE2, PlotElementType.Transition, 5678), events[1]);
+            Assert.AreEqual((MEGame.LE3, PlotElementType.Conditional, 1234), events[2]);
+        }
+        finally
+        {
+            PlotDatabases.UserPlotLabelChanged -= Handler;
+            PlotDatabases.ResetUserConditionalLabels();
+            PlotDatabases.ResetUserTransitionLabels();
             if (Directory.Exists(tempDir))
             {
                 Directory.Delete(tempDir, recursive: true);

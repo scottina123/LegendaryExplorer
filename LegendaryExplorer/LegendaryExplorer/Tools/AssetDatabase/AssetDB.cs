@@ -936,6 +936,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public string Path { get; set; }
 
         [IgnoredMember]
+        public string SemanticLabel { get; set; }
+
+        [IgnoredMember]
+        public string FallbackPath { get; set; }
+
+        [IgnoredMember]
+        public MEGame LoadedGame { get; set; }
+
+        [IgnoredMember]
         public string DisplayText => $"{ElementType} {ElementID}{(string.IsNullOrEmpty(Path) ? "" : $" - {Path}")}";
 
         public PlotRecord(PlotRecordType type, int id)
@@ -947,8 +956,73 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public PlotRecord()
         { }
 
-        public void LoadPath(MEGame game) =>
-            Path = PlotDatabases.FindPlotPathFromID(ElementID, ElementType.ToPlotElementType(), game);
+        public void LoadPath(MEGame game)
+        {
+            LoadedGame = game;
+            PlotElementType elementType = ElementType.ToPlotElementType();
+            SemanticLabel = ElementType switch
+            {
+                PlotRecordType.Conditional when PlotDatabases.TryGetUserConditionalLabel(ElementID, game, out string condLabel) => condLabel,
+                PlotRecordType.Transition when PlotDatabases.TryGetUserTransitionLabel(ElementID, game, out string transLabel) => transLabel,
+                _ => null
+            };
+            FallbackPath = PlotDatabases.FindPlotElementFromID(ElementID, elementType, game)?.Path;
+            Path = !string.IsNullOrEmpty(SemanticLabel)
+                ? SemanticLabel
+                : PlotDatabases.FindPlotPathFromID(ElementID, elementType, game);
+
+            if (Usages != null)
+            {
+                foreach (PlotUsage usage in Usages)
+                {
+                    usage.LoadContainerLabel(game);
+                }
+            }
+        }
+
+        public bool MatchesSearch(string searchText, MEGame fallbackGame = MEGame.Unknown)
+        {
+            if (string.IsNullOrWhiteSpace(searchText))
+            {
+                return true;
+            }
+
+            string query = searchText.Trim();
+            if (DisplayText.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(SemanticLabel) && SemanticLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(FallbackPath) && FallbackPath.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            MEGame effectiveGame = LoadedGame != MEGame.Unknown ? LoadedGame : fallbackGame;
+            if (effectiveGame != MEGame.Unknown)
+            {
+                if (ElementType == PlotRecordType.Conditional
+                    && PlotDatabases.TryGetUserConditionalLabel(ElementID, effectiveGame, out string liveCondLabel)
+                    && liveCondLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (ElementType == PlotRecordType.Transition
+                    && PlotDatabases.TryGetUserTransitionLabel(ElementID, effectiveGame, out string liveTransLabel)
+                    && liveTransLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 
     public class PlotUsage : IAssetUsage
@@ -960,6 +1034,42 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public PlotUsageContext Context { get; set; }
         [IgnoredMember] 
         public string ContextDisplayString => Context.ToDisplayString();
+
+        [IgnoredMember]
+        public string ContainerLabel { get; set; }
+
+        [IgnoredMember]
+        public string ContainerFallbackLabel { get; set; }
+
+        [IgnoredMember]
+        public string ContainerDisplaySuffix => string.IsNullOrEmpty(ContainerLabel) ? string.Empty : $" - {ContainerLabel}";
+
+        public void LoadContainerLabel(MEGame game)
+        {
+            if (!ContainerID.HasValue || game == MEGame.Unknown)
+            {
+                ContainerLabel = null;
+                ContainerFallbackLabel = null;
+                return;
+            }
+
+            switch (Context)
+            {
+                case PlotUsageContext.CndFile:
+                case PlotUsageContext.Conditional:
+                    ContainerLabel = PlotDatabases.FindPlotConditionalPathByID(ContainerID.Value, game);
+                    ContainerFallbackLabel = PlotDatabases.FindPlotConditionalByID(ContainerID.Value, game)?.Path;
+                    break;
+                case PlotUsageContext.Transition:
+                    ContainerLabel = PlotDatabases.FindPlotTransitionPathByID(ContainerID.Value, game);
+                    ContainerFallbackLabel = PlotDatabases.FindPlotTransitionByID(ContainerID.Value, game)?.Path;
+                    break;
+                default:
+                    ContainerLabel = null;
+                    ContainerFallbackLabel = null;
+                    break;
+            }
+        }
 
         public PlotUsage(int filekey, int uindex, bool ismod, PlotUsageContext context = PlotUsageContext.Package, int? containerID = null)
         {

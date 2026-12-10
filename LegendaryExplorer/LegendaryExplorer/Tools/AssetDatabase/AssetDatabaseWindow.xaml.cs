@@ -50,6 +50,7 @@ using LegendaryExplorer.UnrealExtensions;
 using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.Memory;
 using LegendaryExplorerCore.PlotDatabase;
+using LegendaryExplorerCore.PlotDatabase.PlotElements;
 using Microsoft.WindowsAPICodePack.Dialogs;
 using TerraFX.Interop.Windows;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
@@ -1148,6 +1149,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             EnsureGestureCriteria();
             InitializeComponent();
             ScottinaPreset.Applied += OnScottinaPresetApplied;
+            PlotDatabases.UserPlotLabelChanged += OnUserPlotLabelChanged;
         }
 
         public AssetDatabaseWindow(MEGame game, bool materialSelectionMode, bool selectMaterialInstancesOnly, string initialMaterialSearchText = null) : this()
@@ -1308,6 +1310,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             _lineSearchDebounceTimer?.Stop();
             InvalidateLineSearchIndex();
             ScottinaPreset.Applied -= OnScottinaPresetApplied;
+            PlotDatabases.UserPlotLabelChanged -= OnUserPlotLabelChanged;
             // An already-open database can keep its current session without replacing
             // the restored defaults when LEX closes. Subsequent user changes still save.
             if (sessionPreferencesBeforePreset is not { } previous || previous.DatabasePath != CurrentDBPath)
@@ -3187,6 +3190,105 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
+        private void OnUserPlotLabelChanged(MEGame changedGame, PlotElementType elementType, int plotId)
+        {
+            if (_isClosing || IsBusy || CurrentDataBase?.PlotUsages == null || CurrentGame == MEGame.Unknown)
+            {
+                return;
+            }
+
+            if (CurrentGame.ToLEVersion() != changedGame.ToLEVersion())
+            {
+                return;
+            }
+
+            void Refresh()
+            {
+                if (_isClosing || IsBusy || CurrentDataBase?.PlotUsages == null)
+                {
+                    return;
+                }
+
+                bool isConditional = elementType == PlotElementType.Conditional;
+                bool isTransition = elementType is PlotElementType.Transition or PlotElementType.Consequence;
+                if (!isConditional && !isTransition)
+                {
+                    return;
+                }
+
+                List<PlotRecord> primaryList = isConditional
+                    ? CurrentDataBase.PlotUsages.Conditionals
+                    : CurrentDataBase.PlotUsages.Transitions;
+
+                PlotRecord matchingRecord = primaryList.FirstOrDefault(r => r.ElementID == plotId);
+                if (matchingRecord != null)
+                {
+                    matchingRecord.LoadPath(CurrentGame);
+                    CollectionViewSource.GetDefaultView(primaryList)?.Refresh();
+                }
+
+                // Refresh any PlotUsage container labels referencing this conditional or transition ID.
+                bool updatedAnySelectedUsage = false;
+                foreach (PlotRecord rec in CurrentDataBase.PlotUsages.Bools
+                             .Concat(CurrentDataBase.PlotUsages.Ints)
+                             .Concat(CurrentDataBase.PlotUsages.Floats)
+                             .Concat(CurrentDataBase.PlotUsages.Transitions)
+                             .Concat(CurrentDataBase.PlotUsages.Conditionals))
+                {
+                    if (rec.Usages == null)
+                    {
+                        continue;
+                    }
+
+                    foreach (PlotUsage usage in rec.Usages)
+                    {
+                        if (usage.ContainerID != plotId)
+                        {
+                            continue;
+                        }
+
+                        bool contextMatches = isConditional
+                            ? usage.Context is PlotUsageContext.CndFile or PlotUsageContext.Conditional
+                            : usage.Context == PlotUsageContext.Transition;
+                        if (contextMatches)
+                        {
+                            usage.LoadContainerLabel(CurrentGame);
+                        }
+                    }
+                }
+
+                if (SelectedPlotUsages.Count > 0)
+                {
+                    foreach (PlotUsage usage in SelectedPlotUsages)
+                    {
+                        if (usage.ContainerID == plotId)
+                        {
+                            usage.LoadContainerLabel(CurrentGame);
+                            updatedAnySelectedUsage = true;
+                        }
+                    }
+                }
+
+                if (currentView == 9)
+                {
+                    Filter();
+                    if (updatedAnySelectedUsage)
+                    {
+                        RefreshUsageView(lstbx_PlotUsages);
+                    }
+                }
+            }
+
+            if (Dispatcher.CheckAccess())
+            {
+                Refresh();
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(Refresh);
+            }
+        }
+
         private void ApplyUpdatedPlotData(AssetDB updatedDb)
         {
             if (updatedDb?.PlotUsages == null || CurrentDataBase == null)
@@ -3955,6 +4057,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         break;
                     case 0:
                         FilterWatermark = "Search (by filename or source directory)";
+                        break;
+                    case 9:
+                        FilterWatermark = "Search (by plot ID, semantic name, or plot path)";
                         break;
                     case 10:
                         FilterWatermark = "Search (by event name, command text, or type)";
@@ -6357,6 +6462,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     ? $"{FileListExtended[tagFileKey].FileName}  # {tagUIndex}   {FileListExtended[tagFileKey].Directory}"
                     : usage.ToString();
                 return $"{baseText} {tagUsage.ContextDisplay} {tagUsage.ObjectName} {tagUsage.ClassName} {tagUsage.Reference}";
+            }
+
+            if (usage is PlotUsage plotUsage)
+            {
+                var baseText = TryGetUsageKeys(plotUsage, out int plotFileKey, out int plotUIndex)
+                    && plotFileKey >= 0
+                    && plotFileKey < FileListExtended.Count
+                    ? $"{FileListExtended[plotFileKey].FileName}  # {plotUIndex}   {FileListExtended[plotFileKey].Directory}"
+                    : usage.ToString();
+                string containerText = plotUsage.ContainerID.HasValue ? plotUsage.ContainerID.Value.ToString() : string.Empty;
+                return $"{baseText} {plotUsage.ContextDisplayString} {containerText} {plotUsage.ContainerLabel} {plotUsage.ContainerFallbackLabel}";
             }
 
             if (!TryGetUsageKeys(usage, out int fileKey, out int uIndex)

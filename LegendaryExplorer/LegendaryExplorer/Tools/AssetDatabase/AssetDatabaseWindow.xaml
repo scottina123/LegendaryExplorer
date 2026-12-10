@@ -1690,7 +1690,7 @@
                                                     </TextBlock.Text>
                                                 </TextBlock>
                                                 <TextBlock FontSize="9">
-                                                    <Run Text="{Binding ContextDisplayString, Mode=OneWay}" /> <Run Text="{Binding ContainerID}"/>
+                                                    <Run Text="{Binding ContextDisplayString, Mode=OneWay}" /> <Run Text="{Binding ContainerID}"/><Run Text="{Binding ContainerDisplaySuffix, Mode=OneWay}" />
                                                 </TextBlock>
                                             </StackPanel>
                                         </DataTemplate>

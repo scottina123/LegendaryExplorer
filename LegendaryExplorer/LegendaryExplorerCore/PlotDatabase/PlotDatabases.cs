@@ -51,6 +51,11 @@ namespace LegendaryExplorerCore.PlotDatabase
         private static string _userTransitionLabelsAppDataFolder;
         private static bool _userTransitionLabelsLoaded;
 
+        /// <summary>
+        /// Fired after a user semantic label for a conditional or transition is updated or cleared.
+        /// </summary>
+        public static event Action<MEGame, PlotElementType, int> UserPlotLabelChanged;
+
         private static int GetConditionalLabelGameNumber(MEGame game)
         {
             if (game.IsGame1()) return 1;
@@ -208,6 +213,8 @@ namespace LegendaryExplorerCore.PlotDatabase
 
                 SaveUserConditionalLabelsLocked();
             }
+
+            UserPlotLabelChanged?.Invoke(game, PlotElementType.Conditional, id);
         }
 
         /// <summary>
@@ -384,6 +391,8 @@ namespace LegendaryExplorerCore.PlotDatabase
 
                 SaveUserTransitionLabelsLocked();
             }
+
+            UserPlotLabelChanged?.Invoke(game, PlotElementType.Transition, id);
         }
 
         /// <summary>

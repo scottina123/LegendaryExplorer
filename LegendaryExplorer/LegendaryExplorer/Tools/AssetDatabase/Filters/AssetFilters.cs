@@ -20,6 +20,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         public TextureFilter TextureFilter { get;  }
 
         private readonly PredicateSpecification<ParticleSysRecord> _vfxEffectSpecification;
+        private MEGame _currentGame = MEGame.Unknown;
         public string VfxEffectFilterName { get; private set; } = "Client Effects";
         public ParticleSysRecord.VFXClass VfxEffectClass { get; private set; } = ParticleSysRecord.VFXClass.RvrClientEffect;
 
@@ -79,11 +80,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
                     || (t.Record.TypeDisplay?.ToLower().Contains(t.SearchText.ToLower()) ?? false));
 
             PlotElementFilter = new GenericAssetFilter<PlotRecord>(new IAssetSpecification<PlotRecord>[] {fileList},
-                searchPredicate: t => t.Record.DisplayText.ToLower().Contains(t.SearchText.ToLower()));
+                searchPredicate: t => t.Record.MatchesSearch(t.SearchText, _currentGame));
         }
 
         public void SetGame(MEGame game)
         {
+            _currentGame = game;
             VfxEffectFilterName = game == MEGame.LE1 ? "BioVFXTemplate" : "Client Effects";
             VfxEffectClass = game == MEGame.LE1
                 ? ParticleSysRecord.VFXClass.BioVFXTemplate
