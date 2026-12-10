@@ -1518,7 +1518,7 @@ namespace LegendaryExplorer.DialogueEditor
             if (string.IsNullOrEmpty(Node.ConditionalPlotPath) && Node.ConditionalOrBool >= 0 && pcc != null)
             {
                 Node.ConditionalPlotPath = Node.FiresConditional
-                    ? PlotDatabases.FindPlotConditionalByID(Node.ConditionalOrBool, pcc.Game)?.Path
+                    ? PlotDatabases.FindPlotConditionalPathByID(Node.ConditionalOrBool, pcc.Game)
                     : PlotDatabases.FindPlotBoolByID(Node.ConditionalOrBool, pcc.Game)?.Path;
             }
 
@@ -1575,7 +1575,7 @@ namespace LegendaryExplorer.DialogueEditor
                     if (string.IsNullOrEmpty(Node.ConditionalPlotPath) && Node.ConditionalOrBool >= 0 && pcc != null)
                     {
                         Node.ConditionalPlotPath = Node.FiresConditional
-                            ? PlotDatabases.FindPlotConditionalByID(Node.ConditionalOrBool, pcc.Game)?.Path
+                            ? PlotDatabases.FindPlotConditionalPathByID(Node.ConditionalOrBool, pcc.Game)
                             : PlotDatabases.FindPlotBoolByID(Node.ConditionalOrBool, pcc.Game)?.Path;
                     }
 
@@ -1671,7 +1671,7 @@ namespace LegendaryExplorer.DialogueEditor
             // Always-visible summary in header area for quick glance
             if (string.IsNullOrEmpty(Node.TransitionPlotPath) && Node.Transition >= 0 && pcc != null)
             {
-                Node.TransitionPlotPath = PlotDatabases.FindPlotTransitionByID(Node.Transition, pcc.Game)?.Path;
+                Node.TransitionPlotPath = PlotDatabases.FindPlotTransitionPathByID(Node.Transition, pcc.Game);
             }
 
             if (Node.Transition >= 0)
@@ -1719,7 +1719,7 @@ namespace LegendaryExplorer.DialogueEditor
                     // Resolve now if not already cached
                     if (string.IsNullOrEmpty(Node.TransitionPlotPath) && Node.Transition >= 0 && pcc != null)
                     {
-                        Node.TransitionPlotPath = PlotDatabases.FindPlotTransitionByID(Node.Transition, pcc.Game)?.Path;
+                        Node.TransitionPlotPath = PlotDatabases.FindPlotTransitionPathByID(Node.Transition, pcc.Game);
                     }
 
                     string displayPath = !string.IsNullOrEmpty(Node.TransitionPlotPath)

@@ -74,7 +74,7 @@ namespace LegendaryExplorerCore.PlotDatabase.Databases
         {
             if (dbPath == null || !File.Exists(dbPath))
                 throw new ArgumentException("Database file was null or doesn't exist");
-            StreamReader sr = new StreamReader(dbPath);
+            using StreamReader sr = new StreamReader(dbPath);
             string json = sr.ReadToEnd();
             ImportPlotsFromJSON(json);
             Source = ModPlotSource.LocalFile;

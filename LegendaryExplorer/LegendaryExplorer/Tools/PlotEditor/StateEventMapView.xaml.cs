@@ -4,9 +4,12 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 using Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap;
+using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorerCore.Gammtek;
 using LegendaryExplorerCore.Packages;
@@ -37,7 +40,31 @@ namespace LegendaryExplorer.Tools.PlotEditor
         private bool _searchPlotInts = true;
         private bool _searchPlotFloats = true;
         private bool _searchPlotNames = true;
-        
+        private bool _isUpdatingStateEventLabelTextBox;
+        private bool _hasUserStateEventLabel;
+        private string _selectedStateEventLabelWatermark = "Add semantic label...";
+        private string _selectedStateEventLabelToolTip;
+
+        public bool HasSelectedStateEvent => SelectedStateEvent.Value != null;
+
+        public bool HasUserStateEventLabel
+        {
+            get => _hasUserStateEventLabel;
+            set => SetProperty(ref _hasUserStateEventLabel, value);
+        }
+
+        public string SelectedStateEventLabelWatermark
+        {
+            get => _selectedStateEventLabelWatermark;
+            set => SetProperty(ref _selectedStateEventLabelWatermark, value);
+        }
+
+        public string SelectedStateEventLabelToolTip
+        {
+            get => _selectedStateEventLabelToolTip;
+            set => SetProperty(ref _selectedStateEventLabelToolTip, value);
+        }
+
         public bool CanAddStateEventElement => StateEvents != null && SelectedStateEvent.Value != null;
 
         public bool CanRemoveStateEvent => StateEvents != null && SelectedStateEvent.Value != null;
@@ -60,7 +87,10 @@ namespace LegendaryExplorer.Tools.PlotEditor
             get => _selectedStateEvent;
             set
             {
+                CommitPendingStateEventLabelEdit();
                 SetProperty(ref _selectedStateEvent, value);
+                SyncSelectedStateEventLabel();
+                OnPropertyChanged(nameof(HasSelectedStateEvent));
                 OnPropertyChanged(nameof(CanAddStateEventElement));
                 OnPropertyChanged(nameof(CanRemoveStateEvent));
                 OnPropertyChanged(nameof(CanRemoveStateEventElement));
@@ -205,7 +235,10 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 stateEvent.Elements = InitCollection(stateEvent.Elements);
             }
 
-            stateEvent.PlotPath = PlotDatabases.FindPlotTransitionByID(id, package.Game)?.Path;
+            if (package != null)
+            {
+                stateEvent.PlotPath = PlotDatabases.FindPlotTransitionPathByID(id, package.Game);
+            }
             var stateEventPair = new KeyValuePair<int, BioStateEvent>(id, stateEvent);
 
             StateEvents.Add(stateEventPair);
@@ -582,13 +615,14 @@ namespace LegendaryExplorer.Tools.PlotEditor
             }
 
             var stateEventMap = BinaryBioStateEventMap.Load(export);
+            package = pcc;
             StateEvents = InitCollection(stateEventMap.StateEvents.OrderBy(stateEvent => stateEvent.Key));
             foreach (var stateEvent in StateEvents)
             {
-                stateEvent.Value.PlotPath = PlotDatabases.FindPlotTransitionByID(stateEvent.Key, pcc.Game)?.Path;
+                stateEvent.Value.PlotPath = PlotDatabases.FindPlotTransitionPathByID(stateEvent.Key, pcc.Game);
             }
             SetListsAsBindable();
-            package = pcc;
+            SyncSelectedStateEventLabel();
         }
 
         
@@ -947,6 +981,146 @@ namespace LegendaryExplorer.Tools.PlotEditor
             var button = (Button)sender;
             RemoveSubstateSiblingIndex((int)button.Tag);
         }
+
+        private MEGame GetCurrentGame() => package?.Game ?? MEGame.LE3;
+
+        private void SyncSelectedStateEventLabel()
+        {
+            if (StateEventLabelTextBox == null)
+            {
+                return;
+            }
+
+            if (SelectedStateEvent.Value == null)
+            {
+                _isUpdatingStateEventLabelTextBox = true;
+                try
+                {
+                    StateEventLabelTextBox.Text = string.Empty;
+                }
+                finally
+                {
+                    _isUpdatingStateEventLabelTextBox = false;
+                }
+                HasUserStateEventLabel = false;
+                SelectedStateEventLabelWatermark = "Add semantic label...";
+                SelectedStateEventLabelToolTip = null;
+                return;
+            }
+
+            MEGame game = GetCurrentGame();
+            int id = SelectedStateEvent.Key;
+            bool hasUserLabel = PlotDatabases.TryGetUserTransitionLabel(id, game, out string userLabel);
+            string fallbackPath = PlotDatabases.FindPlotTransitionByID(id, game)?.Path;
+
+            _isUpdatingStateEventLabelTextBox = true;
+            try
+            {
+                StateEventLabelTextBox.Text = userLabel ?? string.Empty;
+            }
+            finally
+            {
+                _isUpdatingStateEventLabelTextBox = false;
+            }
+
+            HasUserStateEventLabel = hasUserLabel;
+            SelectedStateEventLabelWatermark = !string.IsNullOrEmpty(fallbackPath)
+                ? $"Fallback: {fallbackPath} (type to override)"
+                : "Add semantic label...";
+            SelectedStateEventLabelToolTip = hasUserLabel
+                ? !string.IsNullOrEmpty(fallbackPath)
+                    ? $"User semantic label (overrides BioWare / Plot Database: {fallbackPath}) — press Enter to save"
+                    : "User semantic label — press Enter to save"
+                : !string.IsNullOrEmpty(fallbackPath)
+                    ? $"Using BioWare / Plot Database fallback: {fallbackPath} — type a name and press Enter to override"
+                    : "Type a semantic label and press Enter to save";
+        }
+
+        public void CommitPendingStateEventLabelEdit()
+        {
+            if (_isUpdatingStateEventLabelTextBox || SelectedStateEvent.Value == null || StateEventLabelTextBox == null)
+            {
+                return;
+            }
+
+            MEGame game = GetCurrentGame();
+            int id = SelectedStateEvent.Key;
+            string edited = StateEventLabelTextBox.Text?.Trim() ?? string.Empty;
+            PlotDatabases.TryGetUserTransitionLabel(id, game, out string current);
+            if (!string.Equals(edited, current ?? string.Empty, StringComparison.Ordinal))
+            {
+                ApplyStateEventLabel(id, edited);
+            }
+        }
+
+        private void ApplyStateEventLabel(int id, string newLabel)
+        {
+            MEGame game = GetCurrentGame();
+            PlotDatabases.SetUserTransitionLabel(id, game, newLabel, AppDirectories.AppDataFolder);
+            string resolvedPath = PlotDatabases.FindPlotTransitionPathByID(id, game);
+
+            if (StateEvents != null)
+            {
+                foreach (var pair in StateEvents.Where(p => p.Key == id))
+                {
+                    pair.Value.PlotPath = resolvedPath;
+                }
+            }
+
+            SyncSelectedStateEventLabel();
+        }
+
+        private void SetStateEventLabel_Click(object sender, RoutedEventArgs e)
+        {
+            if (SelectedStateEvent.Value == null)
+            {
+                return;
+            }
+
+            MEGame game = GetCurrentGame();
+            int id = SelectedStateEvent.Key;
+            PlotDatabases.TryGetUserTransitionLabel(id, game, out string current);
+            string fallback = PlotDatabases.FindPlotTransitionByID(id, game)?.Path;
+            string fallbackLine = !string.IsNullOrEmpty(fallback)
+                ? $"\nFallback (BioWare / Plot Database): {fallback}"
+                : string.Empty;
+            string prompt = $"Enter semantic label for state event / transition {id} (leave blank to clear):{fallbackLine}";
+            if (PromptDialog.Prompt(Window.GetWindow(this), prompt, "Set Transition Label", current ?? string.Empty, selectText: true) is string label)
+            {
+                ApplyStateEventLabel(id, label);
+            }
+        }
+
+        private void ClearStateEventLabel_Click(object sender, RoutedEventArgs e)
+        {
+            if (SelectedStateEvent.Value == null)
+            {
+                return;
+            }
+
+            ApplyStateEventLabel(SelectedStateEvent.Key, string.Empty);
+        }
+
+        private void StateEventLabelTextBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                CommitPendingStateEventLabelEdit();
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                SyncSelectedStateEventLabel();
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+        }
+
+        private void StateEventLabelTextBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            CommitPendingStateEventLabelEdit();
+        }
     }
 
     /// <summary>
@@ -988,9 +1162,9 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     case "float":
                         return PlotDatabases.FindPlotFloatByID(index, game)?.Path;
                     case "conditional":
-                        return PlotDatabases.FindPlotConditionalByID(index, game)?.Path;
+                        return PlotDatabases.FindPlotConditionalPathByID(index, game);
                     case "transition":
-                        return PlotDatabases.FindPlotTransitionByID(index, game)?.Path;
+                        return PlotDatabases.FindPlotTransitionPathByID(index, game);
                 }
             }
             return "";

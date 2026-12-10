@@ -15,6 +15,7 @@
 	<!-- UserControl Resources -->
 	<UserControl.Resources>
         <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
+        <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
         <plotEditor:NameConverter x:Key="NameConverter" />
         <plotEditor:PlotPathConverter x:Key="PlotPathConverter" />
         <Style TargetType="{x:Type ListBox}" x:Key="ListBoxStyle" BasedOn="{StaticResource {x:Type ListBox}}">
@@ -70,6 +71,9 @@
                         <TextBlock Text="{Binding Value.PlotPath}" TextWrapping="Wrap" FontSize="10" Visibility="{Binding Value.PlotPath, Converter={StaticResource NullVisibilityConverter}}"/>
                         <StackPanel.ContextMenu>
                             <ContextMenu>
+                                <MenuItem Header="Set Label" Click="SetStateEventLabel_Click"/>
+                                <MenuItem Header="Clear Label" Click="ClearStateEventLabel_Click"/>
+                                <Separator/>
                                 <MenuItem Header="Change Id" Click="ChangeStateEventId_Click"/>
                                 <MenuItem Header="Copy" Click="CopyStateEvent_Click"/>
                                 <MenuItem Header="Clone" Click="CloneStateEvent_Click"/>
@@ -123,17 +127,32 @@
 			</Grid.RowDefinitions>
 
 			<!-- State Event Properties -->
-			<Grid>
+			<Grid Margin="0,0,0,4">
 				<Grid.ColumnDefinitions>
 					<ColumnDefinition Width="Auto" />
+					<ColumnDefinition Width="Auto" />
 					<ColumnDefinition Width="*" />
+					<ColumnDefinition Width="Auto" />
 				</Grid.ColumnDefinitions>
 				<Grid.RowDefinitions>
 					<RowDefinition Height="Auto" />
 				</Grid.RowDefinitions>
 
-				<Label Grid.ColumnSpan="2"
-					Content="State Event Properties:" />
+				<Label Grid.Column="0"
+					Content="State Event Properties:" VerticalAlignment="Center" />
+				<Label Grid.Column="1" Content="Label:" VerticalAlignment="Center" Margin="8,0,2,0"
+					Visibility="{Binding HasSelectedStateEvent, Converter={StaticResource BoolToVisibilityConverter}}" />
+				<lexui:WatermarkTextBox Grid.Column="2" x:Name="StateEventLabelTextBox"
+					VerticalAlignment="Center" Padding="4,2"
+					Watermark="{Binding SelectedStateEventLabelWatermark}"
+					ToolTip="{Binding SelectedStateEventLabelToolTip}"
+					Visibility="{Binding HasSelectedStateEvent, Converter={StaticResource BoolToVisibilityConverter}}"
+					KeyDown="StateEventLabelTextBox_KeyDown"
+					LostFocus="StateEventLabelTextBox_LostFocus" />
+				<Button Grid.Column="3" x:Name="ClearStateEventLabelButton" Content="✕" Padding="5,2" Margin="4,0,0,0"
+					VerticalAlignment="Center" ToolTip="Clear user label (revert to BioWare / Plot Database fallback)"
+					Click="ClearStateEventLabel_Click"
+					Visibility="{Binding HasUserStateEventLabel, Converter={StaticResource BoolToVisibilityConverter}}" />
 			</Grid>
 
 			<!-- State Event Map State Event -->

@@ -155,6 +155,8 @@ namespace LegendaryExplorer.Startup
             if (mpc2.Mods.IsEmpty()) mpc2.LoadModsFromDisk(AppDirectories.AppDataFolder);
             var mpc3 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE3);
             if (mpc3.Mods.IsEmpty()) mpc3.LoadModsFromDisk(AppDirectories.AppDataFolder);
+            LegendaryExplorerCore.PlotDatabase.PlotDatabases.LoadUserConditionalLabels(AppDirectories.AppDataFolder);
+            LegendaryExplorerCore.PlotDatabase.PlotDatabases.LoadUserTransitionLabels(AppDirectories.AppDataFolder);
         }
 
         private static void initCoreLib()

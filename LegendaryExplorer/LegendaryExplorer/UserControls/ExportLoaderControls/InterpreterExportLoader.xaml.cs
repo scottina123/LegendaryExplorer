@@ -2622,7 +2622,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         if (ip.Name == "VisibleConditional" || ip.Name == "UsableConditional" || ip.Name == "ReaperControlCondition" || ip.Name == "PlanetLandCondition" ||
                              ip.Name == "PlanetPlotLabelCondition" || ip.Name == "DisplayGAWCondition" || ip.Name == "InvasionCondition" || ip.Name == "DestructionCondition")
                         {
-                            parsedValue = PlotDatabases.FindPlotConditionalByID(ip.Value, parsingExport.Game)?.Path;
+                            parsedValue = PlotDatabases.FindPlotConditionalPathByID(ip.Value, parsingExport.Game);
                         }
 
                         if (parent.Property is StructProperty { StructType: "Rotator" })
@@ -3358,14 +3358,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     if (name == "m_nIndex") return PlotDatabases.FindPlotFloatByID(value, export.Game)?.Path;
                     break;
                 case "BioSeqAct_PMCheckConditional":
-                    if (name == "m_nIndex") return PlotDatabases.FindPlotConditionalByID(value, export.Game)?.Path;
+                    if (name == "m_nIndex") return PlotDatabases.FindPlotConditionalPathByID(value, export.Game);
                     break;
                 case "BioSeqAct_PMExecuteConsequence":
                 case "BioSeqAct_PMExecuteTransition":
-                    if (name == "m_nIndex") return PlotDatabases.FindPlotTransitionByID(value, export.Game)?.Path;
+                    if (name == "m_nIndex") return PlotDatabases.FindPlotTransitionPathByID(value, export.Game);
                     break;
                 case "BioWorldInfo":
-                    if (name == "Conditional") return PlotDatabases.FindPlotConditionalByID(value, export.Game)?.Path;
+                    if (name == "Conditional") return PlotDatabases.FindPlotConditionalPathByID(value, export.Game);
                     break;
                 case "SFXSceneShopNodePlotCheck":
                     if (name == "m_nIndex" && !export.IsDefaultObject)

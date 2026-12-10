@@ -2123,13 +2123,13 @@ namespace LegendaryExplorer.DialogueEditor
 
                 if (node.FiresConditional)
                 {
-                    node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalByID(node.ConditionalOrBool, Pcc.Game)?.Path;
+                    node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalPathByID(node.ConditionalOrBool, Pcc.Game);
                 }
                 else
                 {
                     node.ConditionalPlotPath = PlotDatabases.FindPlotBoolByID(node.ConditionalOrBool, Pcc.Game)?.Path;
                 }
-                node.TransitionPlotPath = PlotDatabases.FindPlotTransitionByID(node.Transition, Pcc.Game)?.Path;
+                node.TransitionPlotPath = PlotDatabases.FindPlotTransitionPathByID(node.Transition, Pcc.Game);
             }
             catch (Exception e) when (App.IsDebug)
             {
@@ -3674,7 +3674,7 @@ namespace LegendaryExplorer.DialogueEditor
                     var nConditionalFunc = new IntProperty(node.ConditionalOrBool, "nConditionalFunc");
                     prop.Properties.AddOrReplaceProp(nConditionalFunc);
                     node.ConditionalPlotPath = node.FiresConditional
-                        ? PlotDatabases.FindPlotConditionalByID(node.ConditionalOrBool, Pcc.Game)?.Path
+                        ? PlotDatabases.FindPlotConditionalPathByID(node.ConditionalOrBool, Pcc.Game)
                         : PlotDatabases.FindPlotBoolByID(node.ConditionalOrBool, Pcc.Game)?.Path;
                     needsPlotSectionRefresh = true;
                     break;
@@ -3686,7 +3686,7 @@ namespace LegendaryExplorer.DialogueEditor
                 case "Transition":
                     var nStateTransition = new IntProperty(node.Transition, "nStateTransition");
                     prop.Properties.AddOrReplaceProp(nStateTransition);
-                    node.TransitionPlotPath = PlotDatabases.FindPlotTransitionByID(node.Transition, Pcc.Game)?.Path;
+                    node.TransitionPlotPath = PlotDatabases.FindPlotTransitionPathByID(node.Transition, Pcc.Game);
                     needsPlotSectionRefresh = true;
                     break;
                 case "TransitionParam":
@@ -3708,7 +3708,7 @@ namespace LegendaryExplorer.DialogueEditor
                     var bFireConditional = new BoolProperty(node.FiresConditional, "bFireConditional");
                     prop.Properties.AddOrReplaceProp(bFireConditional);
                     node.ConditionalPlotPath = node.FiresConditional
-                        ? PlotDatabases.FindPlotConditionalByID(node.ConditionalOrBool, Pcc.Game)?.Path
+                        ? PlotDatabases.FindPlotConditionalPathByID(node.ConditionalOrBool, Pcc.Game)
                         : PlotDatabases.FindPlotBoolByID(node.ConditionalOrBool, Pcc.Game)?.Path;
                     needsPlotSectionRefresh = true;
                     break;
@@ -8986,7 +8986,7 @@ namespace LegendaryExplorer.DialogueEditor
             node.FiresConditional = !node.FiresConditional;
             node.NodeProp.Properties.AddOrReplaceProp(new BoolProperty(node.FiresConditional, "bFireConditional"));
             node.ConditionalPlotPath = node.FiresConditional
-                ? PlotDatabases.FindPlotConditionalByID(node.ConditionalOrBool, Pcc.Game)?.Path
+                ? PlotDatabases.FindPlotConditionalPathByID(node.ConditionalOrBool, Pcc.Game)
                 : PlotDatabases.FindPlotBoolByID(node.ConditionalOrBool, Pcc.Game)?.Path;
 
             IsLocalUpdate = true;
@@ -9467,7 +9467,7 @@ namespace LegendaryExplorer.DialogueEditor
                         node.Node.NodeProp.Properties.AddOrReplaceProp(new BoolProperty(newFiresConditional, "bFireConditional"));
                         // Refresh the plot path with the new type
                         if (newFiresConditional)
-                            node.Node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalByID(node.Node.ConditionalOrBool, Pcc.Game)?.Path;
+                            node.Node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalPathByID(node.Node.ConditionalOrBool, Pcc.Game);
                         else
                             node.Node.ConditionalPlotPath = PlotDatabases.FindPlotBoolByID(node.Node.ConditionalOrBool, Pcc.Game)?.Path;
                         changed = true;
@@ -9495,7 +9495,7 @@ namespace LegendaryExplorer.DialogueEditor
                             node.Node.ConditionalOrBool = newValue;
                             node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nConditionalFunc"));
                             if (node.Node.FiresConditional)
-                                node.Node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalByID(newValue, Pcc.Game)?.Path;
+                                node.Node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalPathByID(newValue, Pcc.Game);
                             else
                                 node.Node.ConditionalPlotPath = PlotDatabases.FindPlotBoolByID(newValue, Pcc.Game)?.Path;
                             changed = true;
@@ -9514,7 +9514,7 @@ namespace LegendaryExplorer.DialogueEditor
                         {
                             node.Node.Transition = newValue;
                             node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nStateTransition"));
-                            node.Node.TransitionPlotPath = PlotDatabases.FindPlotTransitionByID(newValue, Pcc.Game)?.Path;
+                            node.Node.TransitionPlotPath = PlotDatabases.FindPlotTransitionPathByID(newValue, Pcc.Game);
                             changed = true;
                         }
                         break;

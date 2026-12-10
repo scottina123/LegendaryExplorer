@@ -25,6 +25,7 @@
     <Window.Resources>
         <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
         <converters:NullEnabledConverter x:Key="NullEnabledConverter"/>
+        <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
         <sharedUi:BindingProxy x:Key="bindingProxy" Data="{Binding}"/>
         <Style TargetType="{x:Type ListBox}" x:Key="ListBoxStyle" BasedOn="{StaticResource {x:Type ListBox}}">
             <Style.Triggers>
@@ -45,10 +46,12 @@
         <KeyBinding Key="N" Modifiers="Control+Shift" Command="{Binding AddBlankCommand}"/>
         <KeyBinding Key="F" Modifiers="Control" Command="{Binding SearchCommand}"/>
         <KeyBinding Key="F3" Command="{Binding SearchAgainCommand}"/>
+        <KeyBinding Key="F2" Command="{Binding SetLabelCommand}"/>
     </Window.InputBindings>
+    <hexbox:BusyIndicator x:Name="BusyIndicator" IsBusy="{Binding IsBusy, FallbackValue=False}" BusyContent="{Binding BusyText}">
     <DockPanel>
         <DockPanel DockPanel.Dock="Top" LastChildFill="False">
-            <Menu DockPanel.Dock="Left">
+            <Menu DockPanel.Dock="Left" VerticalAlignment="Center">
                 <MenuItem Header="File" Padding="4">
                     <MenuItem Header="_Open" Command="{Binding OpenCommand}" InputGestureText="Ctrl+O"
                                     ToolTip="Open a conditionals file" />
@@ -73,6 +76,9 @@
                     <Separator />
                     <MenuItem Header="Compile Selected" Command="{Binding CompileCommand}" />
                     <MenuItem Header="Compile All Modified" Command="{Binding CompileAllModifiedCommand}" />
+                    <Separator />
+                    <MenuItem Header="Update Asset Database (Transitions &amp; Conditionals)" Command="{Binding UpdateAssetDBCommand}"
+                              ToolTip="Incrementally updates conditionals, state transitions, and plot labels in the Asset Database without regenerating the entire database." />
                     <MenuItem Header="DEBUG: Recompile All"
                               Visibility="{x:Static global:App.IsDebugVisibility}" Click="RecompileAll_Click" />
                 </MenuItem>
@@ -81,6 +87,14 @@
                     <MenuItem Header="Search Again" InputGestureText="F3" Command="{Binding SearchAgainCommand}"/>
                 </MenuItem>
             </Menu>
+            <Button x:Name="UpdateAssetDBButton"
+                    DockPanel.Dock="Left"
+                    Content="Update Asset DB"
+                    Command="{Binding UpdateAssetDBCommand}"
+                    Margin="8,2,0,2"
+                    Padding="8,1"
+                    VerticalAlignment="Center"
+                    ToolTip="Incrementally updates conditionals, state transitions, and plot labels in the Asset Database without regenerating the entire database." />
             <StackPanel DockPanel.Dock="Left"
                         Orientation="Horizontal"
                         Margin="8,0,0,0"
@@ -93,6 +107,12 @@
                            VerticalAlignment="Center"
                            Text="{Binding CurrentLastSavedText}" />
             </StackPanel>
+            <TextBlock DockPanel.Dock="Right"
+                       Margin="8,0,8,0"
+                       Foreground="Gray"
+                       VerticalAlignment="Center"
+                       Text="{Binding AssetDbUpdateStatus}"
+                       Visibility="{Binding AssetDbUpdateStatus, Converter={StaticResource NullVisibilityConverter}}" />
         </DockPanel>
         <Grid Margin="5">
             <Grid.ColumnDefinitions>
@@ -155,6 +175,12 @@
                                          <MenuItem Header="Add new conditional"
                                                    Command="{Binding Source={StaticResource bindingProxy}, Path=Data.AddBlankCommand}" />
                                          <Separator />
+                                        <MenuItem Header="Set Label"
+                                                  InputGestureText="F2"
+                                                  Command="{Binding Source={StaticResource bindingProxy}, Path=Data.SetLabelCommand}" />
+                                        <MenuItem Header="Clear Label"
+                                                  Command="{Binding Source={StaticResource bindingProxy}, Path=Data.ClearLabelCommand}" />
+                                         <Separator />
                                         <MenuItem Header="Change Id"
                                                   Command="{Binding Source={StaticResource bindingProxy}, Path=Data.ChangeIDCommand}" />
                                         <MenuItem Header="Clone"
@@ -210,11 +236,30 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <!-- View toggle toolbar -->
-                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,3">
-                    <ToggleButton x:Name="GraphViewToggle" Content="Graph View" Padding="6,2" Margin="0,0,4,0"
+                <!-- View toggle and conditional label toolbar -->
+                <Grid Grid.Row="0" Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ToggleButton Grid.Column="0" x:Name="GraphViewToggle" Content="Graph View" Padding="6,2" Margin="0,0,8,0"
                                   Checked="GraphViewToggle_Checked" Unchecked="GraphViewToggle_Unchecked"/>
-                </StackPanel>
+                    <TextBlock Grid.Column="1" Text="Label:" VerticalAlignment="Center" Margin="0,0,4,0"
+                               Visibility="{Binding SelectedCond, Converter={StaticResource NullVisibilityConverter}}"/>
+                    <hexbox:WatermarkTextBox Grid.Column="2" x:Name="ConditionalLabelTextBox"
+                                             VerticalAlignment="Center" Padding="4,2"
+                                             Watermark="{Binding SelectedCond.PlotLabelWatermark, FallbackValue='Add semantic label...'}"
+                                             ToolTip="{Binding SelectedCond.PlotLabelToolTip}"
+                                             Visibility="{Binding SelectedCond, Converter={StaticResource NullVisibilityConverter}}"
+                                             KeyDown="ConditionalLabelTextBox_KeyDown"
+                                             LostFocus="ConditionalLabelTextBox_LostFocus"/>
+                    <Button Grid.Column="3" x:Name="ClearLabelButton" Content="✕" Padding="5,2" Margin="4,0,0,0"
+                            VerticalAlignment="Center" ToolTip="Clear user label (revert to BioWare / Plot Database fallback)"
+                            Command="{Binding ClearLabelCommand}"
+                            Visibility="{Binding SelectedCond.HasUserPlotLabel, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"/>
+                </Grid>
                 <!-- Text View -->
                 <Grid Grid.Row="1" x:Name="TextViewPanel">
                     <Grid.ColumnDefinitions>
@@ -257,4 +302,5 @@
             </Grid>
         </Grid>
     </DockPanel>
+    </hexbox:BusyIndicator>
 </bases:TrackingNotifyPropertyChangedWindowBase>

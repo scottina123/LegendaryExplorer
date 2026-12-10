@@ -3155,6 +3155,126 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return Path.Combine(AppDirectories.AppDataFolder, $"AssetDB{game}.zip");
         }
 
+        /// <summary>
+        /// Refreshes any currently open <see cref="AssetDatabaseWindow"/> showing <paramref name="game"/>
+        /// after an incremental plot update has been saved to disk.
+        /// </summary>
+        public static void RefreshOpenWindowsPlotData(MEGame game, AssetDB updatedDb)
+        {
+            if (updatedDb == null || Application.Current == null)
+            {
+                return;
+            }
+
+            void Apply()
+            {
+                foreach (AssetDatabaseWindow window in Application.Current.Windows.OfType<AssetDatabaseWindow>())
+                {
+                    if (window.CurrentGame == game && !window.IsBusy)
+                    {
+                        window.ApplyUpdatedPlotData(updatedDb);
+                    }
+                }
+            }
+
+            if (Application.Current.Dispatcher.CheckAccess())
+            {
+                Apply();
+            }
+            else
+            {
+                Application.Current.Dispatcher.BeginInvoke(Apply);
+            }
+        }
+
+        private void ApplyUpdatedPlotData(AssetDB updatedDb)
+        {
+            if (updatedDb?.PlotUsages == null || CurrentDataBase == null)
+            {
+                return;
+            }
+
+            PlotRecord previouslySelected = GetSelectedPlotRecord();
+            PlotRecordType? selectedType = previouslySelected?.ElementType;
+            int? selectedId = previouslySelected?.ElementID;
+
+            // Append any newly discovered ContentDir and FileList entries without disturbing existing FileKeys.
+            if (updatedDb.ContentDir != null && updatedDb.ContentDir.Count > CurrentDataBase.ContentDir.Count)
+            {
+                for (int i = CurrentDataBase.ContentDir.Count; i < updatedDb.ContentDir.Count; i++)
+                {
+                    CurrentDataBase.ContentDir.Add(updatedDb.ContentDir[i]);
+                }
+            }
+
+            if (updatedDb.FileList != null && updatedDb.FileList.Count > CurrentDataBase.FileList.Count)
+            {
+                var dlcs = MELoadedDLC.GetDLCNamesWithMounts(CurrentGame);
+                dlcs.TryAdd("BioGame", 0);
+                for (int i = CurrentDataBase.FileList.Count; i < updatedDb.FileList.Count; i++)
+                {
+                    FileNameDirKeyPair entry = updatedDb.FileList[i];
+                    CurrentDataBase.FileList.Add(entry);
+
+                    string cd = entry.DirectoryKey >= 0 && entry.DirectoryKey < CurrentDataBase.ContentDir.Count
+                        ? CurrentDataBase.ContentDir[entry.DirectoryKey]
+                        : "Unknown";
+                    int mount = -1;
+                    if (!dlcs.TryGetValue(cd, out mount))
+                    {
+                        string normalizedContentDir = cd.NormalizeDLCFolderName();
+                        if (!string.IsNullOrWhiteSpace(normalizedContentDir))
+                        {
+                            dlcs.TryGetValue(normalizedContentDir, out mount);
+                        }
+                    }
+
+                    FileListExtended.Add(new FileDirPair(entry.FileName, cd, mount));
+                }
+            }
+
+            static void ReplaceInPlace(List<PlotRecord> target, List<PlotRecord> source)
+            {
+                target.Clear();
+                if (source != null)
+                {
+                    target.AddRange(source);
+                }
+            }
+
+            CurrentDataBase.PlotUsages ??= new PlotUsageDB();
+            ReplaceInPlace(CurrentDataBase.PlotUsages.Bools, updatedDb.PlotUsages.Bools);
+            ReplaceInPlace(CurrentDataBase.PlotUsages.Ints, updatedDb.PlotUsages.Ints);
+            ReplaceInPlace(CurrentDataBase.PlotUsages.Floats, updatedDb.PlotUsages.Floats);
+            ReplaceInPlace(CurrentDataBase.PlotUsages.Transitions, updatedDb.PlotUsages.Transitions);
+            ReplaceInPlace(CurrentDataBase.PlotUsages.Conditionals, updatedDb.PlotUsages.Conditionals);
+            CurrentDataBase.PlotUsages.LoadPlotPaths(CurrentGame);
+
+            CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Bools)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Ints)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Floats)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Transitions)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Conditionals)?.Refresh();
+
+            if (currentView == 9)
+            {
+                Filter();
+                ListBoxScroll activeListBox = GetSelectedPlotListBox();
+                List<PlotRecord> activeSource = GetSelectedPlotSource();
+                if (activeListBox != null && activeSource != null && selectedType.HasValue && selectedId.HasValue)
+                {
+                    PlotRecord reselected = activeSource.FirstOrDefault(r => r.ElementType == selectedType.Value && r.ElementID == selectedId.Value);
+                    activeListBox.SelectedItem = reselected;
+                    SelectedPlotUsages.Clear();
+                    if (reselected != null)
+                    {
+                        SelectedPlotUsages.AddRange(reselected.Usages);
+                    }
+                    RefreshUsageView(lstbx_PlotUsages);
+                }
+            }
+        }
+
         private static readonly MEGame[] DatabaseGenerationGames =
         {
             MEGame.ME1,

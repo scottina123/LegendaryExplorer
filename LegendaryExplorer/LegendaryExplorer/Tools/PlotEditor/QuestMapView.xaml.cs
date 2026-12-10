@@ -346,10 +346,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
             {
                 SetProperty(ref _selectedQuestGoal, value);
                 RefreshGoalText();
+                OnPropertyChanged(nameof(SelectedQuestGoalConditionalText));
                 OnPropertyChanged(nameof(SelectedQuestGoalStateText));
                 OnPropertyChanged(nameof(CanRemoveQuestGoal));
             }
         }
+
+        public string SelectedQuestGoalConditionalText => ResolvePlotConditionalLabel(SelectedQuestGoal?.Conditional ?? -1);
 
         public string SelectedQuestGoalStateText => ResolvePlotBoolLabel(SelectedQuestGoal?.State ?? -1);
 
@@ -359,9 +362,12 @@ namespace LegendaryExplorer.Tools.PlotEditor
             set
             {
                 SetProperty(ref _selectedQuestPlotItem, value);
+                OnPropertyChanged(nameof(SelectedQuestPlotItemConditionalText));
                 OnPropertyChanged(nameof(CanRemoveQuestPlotItem));
             }
         }
+
+        public string SelectedQuestPlotItemConditionalText => ResolvePlotConditionalLabel(SelectedQuestPlotItem?.Conditional ?? -1);
 
         public BioQuestTask SelectedQuestTask
         {
@@ -790,6 +796,8 @@ namespace LegendaryExplorer.Tools.PlotEditor
             }
 
             _currentGame = game;
+            OnPropertyChanged(nameof(SelectedQuestGoalConditionalText));
+            OnPropertyChanged(nameof(SelectedQuestPlotItemConditionalText));
             OnPropertyChanged(nameof(SelectedQuestGoalStateText));
             BoolStateTaskListsControl.CurrentGame = game;
             BoolStateTaskListsControl.StateTaskListSubtitleLookupType = "bool";
@@ -907,6 +915,16 @@ namespace LegendaryExplorer.Tools.PlotEditor
             }
 
             return PlotDatabases.FindPlotBoolByID(plotId, _currentGame)?.Label;
+        }
+
+        private string ResolvePlotConditionalLabel(int conditionalId)
+        {
+            if (conditionalId < 0 || _currentGame == MEGame.Unknown)
+            {
+                return null;
+            }
+
+            return PlotDatabases.FindPlotConditionalPathByID(conditionalId, _currentGame);
         }
 
         private static bool SearchTextMatches(string value, string searchText)
@@ -1083,6 +1101,12 @@ namespace LegendaryExplorer.Tools.PlotEditor
         {
             OnPropertyChanged(nameof(SelectedQuestGoalStateText));
             ApplyQuestSearchFilter();
+        }
+
+        private void QuestConditionalField_ValueChanged(object sender, System.Windows.RoutedPropertyChangedEventArgs<object> e)
+        {
+            OnPropertyChanged(nameof(SelectedQuestGoalConditionalText));
+            OnPropertyChanged(nameof(SelectedQuestPlotItemConditionalText));
         }
     }
 }

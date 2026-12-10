@@ -364,7 +364,7 @@ namespace LegendaryExplorer.SharedUI
                                         Entry.ParentName.Equals("BioAutoConditionals", StringComparison.OrdinalIgnoreCase) &&
                                         int.TryParse(Entry.ObjectName.Name.Substring(1), out int id))
                                     {
-                                        _subtext = PlotDatabases.FindPlotConditionalByID(id, Entry.Game)?.Path;
+                                        _subtext = PlotDatabases.FindPlotConditionalPathByID(id, Entry.Game);
                                     }
 
                                     break;

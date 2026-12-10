@@ -74,6 +74,9 @@
                     <MenuItem Header="Open file location" Command="{Binding OpenCurrentFileLocationCommand}" ToolTip="{Binding CurrentPackageFilePath, StringFormat=Open containing folder for {0}}" />
                     <MenuItem Header="Copy file name" Command="{Binding CopyCurrentFileNameCommand}" />
                     <Separator />
+                    <MenuItem Header="Update Asset Database (Transitions &amp; Conditionals)" Command="{Binding UpdateAssetDBCommand}"
+                              ToolTip="Incrementally updates state transitions, conditionals, and plot labels in the Asset Database without regenerating the entire database. Save the package first to include newly edited transitions." />
+                    <Separator />
                     <MenuItem Name="Recents_MenuItem" Header="Recent" IsEnabled="false" />
                 </MenuItem>
                 <MenuItem Name="VanillaPlotFiles_MenuItem" Header="_Vanilla Plot Files" Padding="4" />
@@ -84,6 +87,15 @@
                                 Click="OpenInPackageEditor_Click"
                                 IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}"
                                 Padding="7,0" />
+                    </MenuItem.Header>
+                </MenuItem>
+                <MenuItem Style="{StaticResource EmbeddedMenuContentStyle}">
+                    <MenuItem.Header>
+                        <Button x:Name="UpdateAssetDBButton"
+                                Content="Update Asset DB"
+                                Command="{Binding UpdateAssetDBCommand}"
+                                Padding="7,0"
+                                ToolTip="Incrementally updates state transitions, conditionals, and plot labels in the Asset Database without regenerating the entire database. Save the package first to include newly edited transitions." />
                     </MenuItem.Header>
                 </MenuItem>
                 <MenuItem HorizontalAlignment="Right"
@@ -112,6 +124,9 @@
                     GameType="{Binding Pcc, Converter={StaticResource GameTypeConverter}}" Margin="0,-4" />
                 <StatusBarItem>
                     <TextBlock Name="StatusBar_LeftMostText" Text="{Binding CurrentFile}" />
+                </StatusBarItem>
+                <StatusBarItem Visibility="{Binding AssetDbUpdateStatus, Converter={StaticResource NullVisibilityConverter}}">
+                    <TextBlock Text="{Binding AssetDbUpdateStatus}" Foreground="Gray" Margin="8,0,0,0" />
                 </StatusBarItem>
                 <sharedToolControls:PackageMountWarning Package="{Binding Pcc}" />
                 <StatusBarItem HorizontalAlignment="Right">

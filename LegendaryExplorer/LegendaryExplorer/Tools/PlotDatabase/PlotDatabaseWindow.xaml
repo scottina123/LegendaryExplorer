@@ -100,7 +100,7 @@
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="35"/>
                 </Grid.RowDefinitions>
-                <DockPanel Name="TopBar"  Grid.Column="0" Grid.Row="0" Grid.ColumnSpan="2" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" LastChildFill="True">
+                <DockPanel Name="TopBar"  Grid.Column="0" Grid.Row="0" Grid.ColumnSpan="2" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" LastChildFill="False">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch" DockPanel.Dock="Right" >
                         <ToggleButton Style="{StaticResource PlotFilterToggleButtonStyle}" Command="{Binding FilterCommand}" IsChecked="{Binding ShowBoolStates}" Height="25" Width="25" Margin="5,0,5,0" ToolTip="Show Bool States">
                             <Image Source="/Tools/PlotDatabase/PlotTypeIcons/icon_bool.png" Height="12" Width="12"/>
@@ -123,7 +123,7 @@
                         <lexui:WatermarkTextBox Watermark="Search" x:Name="FilterBox" Width="500" Margin="5,3,20,2" KeyUp="FilterBox_KeyUp" ToolTip="Search" HorizontalAlignment="Right" HorizontalContentAlignment="Left" IsEnabled="True">
                         </lexui:WatermarkTextBox>
                     </StackPanel>
-                    <Menu Name="TopDock" DockPanel.Dock="Left">
+                    <Menu Name="TopDock" DockPanel.Dock="Left" VerticalAlignment="Center">
                         <MenuItem Header="Mod Databases" Padding="4">
                             <MenuItem Header="Refresh" Command="{Binding RefreshLocalCommand}"/>
                             <MenuItem Header="Load Database Locally" Command="{Binding LoadLocalCommand}" InputGestureText="Ctrl + L"/>
@@ -151,8 +151,19 @@
                             <MenuItem Header="Show Conditionals" Command="{Binding FilterCommand}" IsCheckable="True" IsChecked="{Binding ShowConditionals}"/>
                             <MenuItem Header="Show Transitions" Command="{Binding FilterCommand}" IsCheckable="True" IsChecked="{Binding ShowTransitions}"/>
                             <MenuItem Header="Show Journals" Command="{Binding FilterCommand}" IsCheckable="True" IsChecked="{Binding ShowJournal}"/>
+                            <Separator/>
+                            <MenuItem Header="Update Asset Database (Transitions &amp; Conditionals)" Command="{Binding UpdateAssetDBCommand}"
+                                      ToolTip="Incrementally updates state transitions, conditionals, and plot labels in the Asset Database for the current game without regenerating the entire database."/>
                         </MenuItem>
                     </Menu>
+                    <Button x:Name="UpdateAssetDBButton"
+                            DockPanel.Dock="Left"
+                            Content="Update Asset DB"
+                            Command="{Binding UpdateAssetDBCommand}"
+                            Margin="8,2,0,2"
+                            Padding="8,1"
+                            VerticalAlignment="Center"
+                            ToolTip="Incrementally updates state transitions, conditionals, and plot labels in the Asset Database for the current game without regenerating the entire database."/>
                 </DockPanel>
                 <TabControl Name="GameTab" Grid.Column="0" Grid.Row="1" SelectedIndex="{Binding CurrentView, Mode=TwoWay}" SelectionChanged="NewTab_Selected">
                     <TabItem Header="LE3/ME3" TabIndex="3"  Width="80">
@@ -181,6 +192,9 @@
                                     <MenuItem Header="Add New Game State" Command="{Binding AddModItemCommand}" CommandParameter="NewItem"/>
                                     <MenuItem Header="Edit Item" Command="{Binding EditModItemCommand}"/>
                                     <MenuItem Header="Delete Item" Command="{Binding DeleteModItemCommand}"/>
+                                    <Separator/>
+                                    <MenuItem Header="Set Semantic Label" Command="{Binding SetSemanticLabelCommand}"/>
+                                    <MenuItem Header="Clear Semantic Label" Command="{Binding ClearSemanticLabelCommand}"/>
                                 </ContextMenu>
                             </TreeView.ContextMenu>
                         </TreeView>
@@ -211,6 +225,9 @@
                                     <MenuItem Header="Add New Game State" Command="{Binding AddModItemCommand}" CommandParameter="NewItem"/>
                                     <MenuItem Header="Edit Item" Command="{Binding EditModItemCommand}"/>
                                     <MenuItem Header="Delete Item" Command="{Binding DeleteModItemCommand}"/>
+                                    <Separator/>
+                                    <MenuItem Header="Set Semantic Label" Command="{Binding SetSemanticLabelCommand}"/>
+                                    <MenuItem Header="Clear Semantic Label" Command="{Binding ClearSemanticLabelCommand}"/>
                                 </ContextMenu>
                             </TreeView.ContextMenu>
                         </TreeView>
@@ -241,6 +258,9 @@
                                     <MenuItem Header="Add New Game State" Command="{Binding AddModItemCommand}" CommandParameter="NewItem"/>
                                     <MenuItem Header="Edit Item" Command="{Binding EditModItemCommand}"/>
                                     <MenuItem Header="Delete Item" Command="{Binding DeleteModItemCommand}"/>
+                                    <Separator/>
+                                    <MenuItem Header="Set Semantic Label" Command="{Binding SetSemanticLabelCommand}"/>
+                                    <MenuItem Header="Clear Semantic Label" Command="{Binding ClearSemanticLabelCommand}"/>
                                 </ContextMenu>
                             </TreeView.ContextMenu>
                         </TreeView>
@@ -300,6 +320,25 @@
                                         </DataTemplate>
                                     </ContentControl.Resources>
                                 </ContentControl>
+                                <Grid Margin="5,0,5,5"
+                                      Visibility="{Binding CanEditSemanticLabel, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Semantic Label:" VerticalAlignment="Center" Margin="0,0,6,0" FontWeight="SemiBold"/>
+                                    <lexui:WatermarkTextBox Grid.Column="1" x:Name="SemanticLabelTextBox"
+                                                            VerticalAlignment="Center" Padding="4,2"
+                                                            Watermark="{Binding SemanticLabelWatermark}"
+                                                            ToolTip="{Binding SemanticLabelToolTip}"
+                                                            KeyDown="SemanticLabelTextBox_KeyDown"
+                                                            LostFocus="SemanticLabelTextBox_LostFocus"/>
+                                    <Button Grid.Column="2" x:Name="ClearSemanticLabelButton" Content="✕" Padding="5,2" Margin="4,0,0,0"
+                                            VerticalAlignment="Center" ToolTip="Clear user semantic label (revert to BioWare / Plot Database fallback)"
+                                            Command="{Binding ClearSemanticLabelCommand}"
+                                            Visibility="{Binding HasSelectedSemanticLabel, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </Grid>
                             </StackPanel>
                             <ListView Name="LV_Plots" ItemsSource="{Binding ElementsTable}" SelectionChanged="LV_Plots_SelectionChanged" Margin="3" GridViewColumnHeader.Click="list_ColumnHeader_Click"
                                       ItemContainerStyle="{DynamicResource {x:Static GridView.GridViewItemContainerStyleKey}}">
@@ -321,6 +360,9 @@
                                 </ListView.View>
                                 <ListView.ContextMenu>
                                     <ContextMenu>
+                                        <MenuItem Header="Set Semantic Label" Command="{Binding SetSemanticLabelCommand}"/>
+                                        <MenuItem Header="Clear Semantic Label" Command="{Binding ClearSemanticLabelCommand}"/>
+                                        <Separator/>
                                         <MenuItem Header="Copy PlotId to Clipboard" Command="{Binding CopyToClipboardCommand}"/>
                                     </ContextMenu>
                                 </ListView.ContextMenu>

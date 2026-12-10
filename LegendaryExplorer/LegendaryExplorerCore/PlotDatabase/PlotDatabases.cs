@@ -1,10 +1,13 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.PlotDatabase.Databases;
 using LegendaryExplorerCore.PlotDatabase.PlotElements;
+using Newtonsoft.Json;
 
 namespace LegendaryExplorerCore.PlotDatabase
 {
@@ -33,6 +36,400 @@ namespace LegendaryExplorerCore.PlotDatabase
 
         /// <summary>Gets the Mod Plot Database container for LE3</summary>
         public static ModPlotContainer Le3ModContainer { get; } = new ModPlotContainer(MEGame.LE3);
+
+        private const string UserConditionalLabelsSubfolder = "ConditionalsEditor";
+        private const string UserConditionalLabelsFileName = "user_conditional_labels.json";
+        private static readonly object UserConditionalLabelsLock = new();
+        private static readonly Dictionary<int, Dictionary<int, string>> UserConditionalLabelsByGameNumber = new();
+        private static string _userConditionalLabelsAppDataFolder;
+        private static bool _userConditionalLabelsLoaded;
+
+        private const string UserTransitionLabelsSubfolder = "PlotEditor";
+        private const string UserTransitionLabelsFileName = "user_transition_labels.json";
+        private static readonly object UserTransitionLabelsLock = new();
+        private static readonly Dictionary<int, Dictionary<int, string>> UserTransitionLabelsByGameNumber = new();
+        private static string _userTransitionLabelsAppDataFolder;
+        private static bool _userTransitionLabelsLoaded;
+
+        private static int GetConditionalLabelGameNumber(MEGame game)
+        {
+            if (game.IsGame1()) return 1;
+            if (game.IsGame2()) return 2;
+            if (game.IsGame3()) return 3;
+            return 0;
+        }
+
+        private static string GetUserConditionalLabelsFilePath(string appDataFolder)
+        {
+            if (string.IsNullOrWhiteSpace(appDataFolder))
+            {
+                return null;
+            }
+
+            return Path.Combine(appDataFolder, UserConditionalLabelsSubfolder, UserConditionalLabelsFileName);
+        }
+
+        private static string GetUserTransitionLabelsFilePath(string appDataFolder)
+        {
+            if (string.IsNullOrWhiteSpace(appDataFolder))
+            {
+                return null;
+            }
+
+            return Path.Combine(appDataFolder, UserTransitionLabelsSubfolder, UserTransitionLabelsFileName);
+        }
+
+        /// <summary>
+        /// Loads user-defined semantic conditional labels from disk.
+        /// </summary>
+        public static void LoadUserConditionalLabels(string appDataFolder)
+        {
+            lock (UserConditionalLabelsLock)
+            {
+                _userConditionalLabelsAppDataFolder = appDataFolder;
+                _userConditionalLabelsLoaded = true;
+                UserConditionalLabelsByGameNumber.Clear();
+
+                string filePath = GetUserConditionalLabelsFilePath(appDataFolder);
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                {
+                    return;
+                }
+
+                try
+                {
+                    string json = File.ReadAllText(filePath);
+                    var loaded = JsonConvert.DeserializeObject<Dictionary<int, Dictionary<int, string>>>(json);
+                    if (loaded == null)
+                    {
+                        return;
+                    }
+
+                    foreach ((int gameNumber, Dictionary<int, string> labels) in loaded)
+                    {
+                        if (labels == null)
+                        {
+                            continue;
+                        }
+
+                        var clean = new Dictionary<int, string>();
+                        foreach ((int id, string label) in labels)
+                        {
+                            if (!string.IsNullOrWhiteSpace(label))
+                            {
+                                clean[id] = label.Trim();
+                            }
+                        }
+
+                        if (clean.Count > 0)
+                        {
+                            UserConditionalLabelsByGameNumber[gameNumber] = clean;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Unable to load user conditional labels from {filePath}: {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Looks up a user-defined semantic label for a conditional ID.
+        /// </summary>
+        public static bool TryGetUserConditionalLabel(int id, MEGame game, out string label)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            if (gameNumber == 0)
+            {
+                label = null;
+                return false;
+            }
+
+            lock (UserConditionalLabelsLock)
+            {
+                if (UserConditionalLabelsByGameNumber.TryGetValue(gameNumber, out var labels) &&
+                    labels.TryGetValue(id, out string found) &&
+                    !string.IsNullOrWhiteSpace(found))
+                {
+                    label = found;
+                    return true;
+                }
+            }
+
+            label = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Sets or clears a user-defined semantic label for a conditional ID and persists it to disk.
+        /// </summary>
+        public static void SetUserConditionalLabel(int id, MEGame game, string label, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            if (gameNumber == 0)
+            {
+                return;
+            }
+
+            string trimmed = label?.Trim();
+
+            lock (UserConditionalLabelsLock)
+            {
+                if (!string.IsNullOrWhiteSpace(appDataFolder))
+                {
+                    if (!_userConditionalLabelsLoaded ||
+                        !string.Equals(_userConditionalLabelsAppDataFolder, appDataFolder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LoadUserConditionalLabels(appDataFolder);
+                    }
+                }
+
+                if (string.IsNullOrEmpty(trimmed))
+                {
+                    if (UserConditionalLabelsByGameNumber.TryGetValue(gameNumber, out var labels))
+                    {
+                        labels.Remove(id);
+                        if (labels.Count == 0)
+                        {
+                            UserConditionalLabelsByGameNumber.Remove(gameNumber);
+                        }
+                    }
+                }
+                else
+                {
+                    if (!UserConditionalLabelsByGameNumber.TryGetValue(gameNumber, out var labels))
+                    {
+                        labels = new Dictionary<int, string>();
+                        UserConditionalLabelsByGameNumber[gameNumber] = labels;
+                    }
+                    labels[id] = trimmed;
+                }
+
+                SaveUserConditionalLabelsLocked();
+            }
+        }
+
+        /// <summary>
+        /// Clears all in-memory user conditional labels (primarily for tests).
+        /// </summary>
+        public static void ResetUserConditionalLabels()
+        {
+            lock (UserConditionalLabelsLock)
+            {
+                UserConditionalLabelsByGameNumber.Clear();
+                _userConditionalLabelsAppDataFolder = null;
+                _userConditionalLabelsLoaded = false;
+            }
+        }
+
+        private static void SaveUserConditionalLabelsLocked()
+        {
+            string filePath = GetUserConditionalLabelsFilePath(_userConditionalLabelsAppDataFolder);
+            if (string.IsNullOrEmpty(filePath))
+            {
+                return;
+            }
+
+            string dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            string json = JsonConvert.SerializeObject(UserConditionalLabelsByGameNumber, Formatting.Indented);
+            File.WriteAllText(filePath, json);
+        }
+
+        /// <summary>
+        /// Resolves the display name/path for a conditional ID:
+        /// checks user-defined semantic names first, then falls back to BioWare and Mod Plot Databases.
+        /// </summary>
+        public static string FindPlotConditionalPathByID(int id, MEGame game)
+        {
+            if (TryGetUserConditionalLabel(id, game, out string userLabel))
+            {
+                return userLabel;
+            }
+
+            return FindPlotConditionalByID(id, game)?.Path;
+        }
+
+        /// <summary>
+        /// Loads user-defined semantic plot transition / state event labels from disk.
+        /// </summary>
+        public static void LoadUserTransitionLabels(string appDataFolder)
+        {
+            lock (UserTransitionLabelsLock)
+            {
+                _userTransitionLabelsAppDataFolder = appDataFolder;
+                _userTransitionLabelsLoaded = true;
+                UserTransitionLabelsByGameNumber.Clear();
+
+                string filePath = GetUserTransitionLabelsFilePath(appDataFolder);
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                {
+                    return;
+                }
+
+                try
+                {
+                    string json = File.ReadAllText(filePath);
+                    var loaded = JsonConvert.DeserializeObject<Dictionary<int, Dictionary<int, string>>>(json);
+                    if (loaded == null)
+                    {
+                        return;
+                    }
+
+                    foreach ((int gameNumber, Dictionary<int, string> labels) in loaded)
+                    {
+                        if (labels == null)
+                        {
+                            continue;
+                        }
+
+                        var clean = new Dictionary<int, string>();
+                        foreach ((int id, string label) in labels)
+                        {
+                            if (!string.IsNullOrWhiteSpace(label))
+                            {
+                                clean[id] = label.Trim();
+                            }
+                        }
+
+                        if (clean.Count > 0)
+                        {
+                            UserTransitionLabelsByGameNumber[gameNumber] = clean;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Unable to load user transition labels from {filePath}: {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Looks up a user-defined semantic label for a plot transition / state event ID.
+        /// </summary>
+        public static bool TryGetUserTransitionLabel(int id, MEGame game, out string label)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            if (gameNumber == 0)
+            {
+                label = null;
+                return false;
+            }
+
+            lock (UserTransitionLabelsLock)
+            {
+                if (UserTransitionLabelsByGameNumber.TryGetValue(gameNumber, out var labels) &&
+                    labels.TryGetValue(id, out string found) &&
+                    !string.IsNullOrWhiteSpace(found))
+                {
+                    label = found;
+                    return true;
+                }
+            }
+
+            label = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Sets or clears a user-defined semantic label for a plot transition / state event ID and persists it to disk.
+        /// </summary>
+        public static void SetUserTransitionLabel(int id, MEGame game, string label, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            if (gameNumber == 0)
+            {
+                return;
+            }
+
+            string trimmed = label?.Trim();
+
+            lock (UserTransitionLabelsLock)
+            {
+                if (!string.IsNullOrWhiteSpace(appDataFolder))
+                {
+                    if (!_userTransitionLabelsLoaded ||
+                        !string.Equals(_userTransitionLabelsAppDataFolder, appDataFolder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LoadUserTransitionLabels(appDataFolder);
+                    }
+                }
+
+                if (string.IsNullOrEmpty(trimmed))
+                {
+                    if (UserTransitionLabelsByGameNumber.TryGetValue(gameNumber, out var labels))
+                    {
+                        labels.Remove(id);
+                        if (labels.Count == 0)
+                        {
+                            UserTransitionLabelsByGameNumber.Remove(gameNumber);
+                        }
+                    }
+                }
+                else
+                {
+                    if (!UserTransitionLabelsByGameNumber.TryGetValue(gameNumber, out var labels))
+                    {
+                        labels = new Dictionary<int, string>();
+                        UserTransitionLabelsByGameNumber[gameNumber] = labels;
+                    }
+                    labels[id] = trimmed;
+                }
+
+                SaveUserTransitionLabelsLocked();
+            }
+        }
+
+        /// <summary>
+        /// Clears all in-memory user transition labels (primarily for tests).
+        /// </summary>
+        public static void ResetUserTransitionLabels()
+        {
+            lock (UserTransitionLabelsLock)
+            {
+                UserTransitionLabelsByGameNumber.Clear();
+                _userTransitionLabelsAppDataFolder = null;
+                _userTransitionLabelsLoaded = false;
+            }
+        }
+
+        private static void SaveUserTransitionLabelsLocked()
+        {
+            string filePath = GetUserTransitionLabelsFilePath(_userTransitionLabelsAppDataFolder);
+            if (string.IsNullOrEmpty(filePath))
+            {
+                return;
+            }
+
+            string dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            string json = JsonConvert.SerializeObject(UserTransitionLabelsByGameNumber, Formatting.Indented);
+            File.WriteAllText(filePath, json);
+        }
+
+        /// <summary>
+        /// Resolves the display name/path for a plot transition / state event ID:
+        /// checks user-defined semantic names first, then falls back to BioWare and Mod Plot Databases.
+        /// </summary>
+        public static string FindPlotTransitionPathByID(int id, MEGame game)
+        {
+            if (TryGetUserTransitionLabel(id, game, out string userLabel))
+            {
+                return userLabel;
+            }
+
+            return FindPlotTransitionByID(id, game)?.Path;
+        }
 
         /// <summary>
         /// Gets the <see cref="BasegamePlotDatabase"/> associated with the input game
@@ -240,6 +637,14 @@ namespace LegendaryExplorerCore.PlotDatabase
         /// <returns>Path of plot element matching ID and type, empty string if not found</returns>
         public static string FindPlotPathFromID(int id, PlotElementType type, MEGame game)
         {
+            if (type == PlotElementType.Conditional)
+            {
+                return FindPlotConditionalPathByID(id, game) ?? "";
+            }
+            if (type is PlotElementType.Transition or PlotElementType.Consequence)
+            {
+                return FindPlotTransitionPathByID(id, game) ?? "";
+            }
             return FindPlotElementFromID(id, type, game)?.Path ?? "";
         }
 

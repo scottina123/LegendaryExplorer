@@ -1626,11 +1626,11 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
             foreach (var plotType in GetPlotElementTypesForKey(key))
             {
-                var plotElement = PlotDatabases.FindPlotElementFromID(plotId, plotType, game);
-                if (plotElement == null || string.IsNullOrWhiteSpace(plotElement.Path))
+                string plotPath = PlotDatabases.FindPlotPathFromID(plotId, plotType, game);
+                if (string.IsNullOrWhiteSpace(plotPath))
                     continue;
 
-                annotation = new ResolvedTlkAnnotation(anchorOffset, anchorLength, plotElement.Path);
+                annotation = new ResolvedTlkAnnotation(anchorOffset, anchorLength, plotPath);
                 return true;
             }
 

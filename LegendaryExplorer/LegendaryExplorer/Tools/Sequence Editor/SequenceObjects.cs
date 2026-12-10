@@ -338,7 +338,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                             var index = properties.GetProp<IntProperty>("m_nIndex");
                             if (index != null)
                             {
-                                res += PlotDatabases.FindPlotConditionalByID(index.Value, export.Game)?.Path ?? $"Conditional {index.Value}";
+                                res += PlotDatabases.FindPlotConditionalPathByID(index.Value, export.Game) ?? $"Conditional {index.Value}";
                                 res += "\n";
                             }
                         }
@@ -359,7 +359,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                             var index = properties.GetProp<IntProperty>("m_nIndex");
                             if (index != null)
                             {
-                                res += PlotDatabases.FindPlotTransitionByID(index.Value, export.Game)?.Path ?? $"Transition {index.Value}";
+                                res += PlotDatabases.FindPlotTransitionPathByID(index.Value, export.Game) ?? $"Transition {index.Value}";
                                 res += "\n";
                             }
                         }

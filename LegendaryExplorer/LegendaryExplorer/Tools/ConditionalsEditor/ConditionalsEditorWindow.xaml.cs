@@ -27,6 +27,7 @@ using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.PlotDatabase;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.ConditionalsEditor.GraphView;
 using Microsoft.Win32;
 using LegendaryExplorer.SharedUI.Controls;
@@ -107,6 +108,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         private CondListEntry _draggedConditional;
         private bool _isDisplayingCondition;
         private bool _isInitializingGraphView;
+        private bool _isUpdatingLabelTextBox;
         private bool _hasDeletedEntries;
 
         public ObservableCollectionExtended<CondListEntry> Conditionals { get; } = new();
@@ -117,9 +119,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             get => _selectedCond;
             set
             {
+                CommitPendingLabelEdit();
                 CaptureActiveDraft();
                 if (SetProperty(ref _selectedCond, value))
                 {
+                    SyncLabelTextBox();
                     if (_selectedCond is null)
                     {
                         _isDisplayingCondition = true;
@@ -167,6 +171,27 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                     OnPropertyChanged(nameof(CurrentLastSavedText));
                 }
             }
+        }
+
+        private bool _isBusy;
+        public bool IsBusy
+        {
+            get => _isBusy;
+            set => SetProperty(ref _isBusy, value);
+        }
+
+        private string _busyText;
+        public string BusyText
+        {
+            get => _busyText;
+            set => SetProperty(ref _busyText, value);
+        }
+
+        private string _assetDbUpdateStatus;
+        public string AssetDbUpdateStatus
+        {
+            get => _assetDbUpdateStatus;
+            set => SetProperty(ref _assetDbUpdateStatus, value);
         }
 
         public string CurrentLastSavedText
@@ -281,6 +306,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         public ICommand CompileAllModifiedCommand { get; set; }
         public ICommand CloneCommand { get; set; }
         public ICommand ChangeIDCommand { get; set; }
+        public ICommand SetLabelCommand { get; set; }
+        public ICommand ClearLabelCommand { get; set; }
         public ICommand DeleteCommand { get; set; }
         public ICommand ToggleHexBoxCommand { get; set; }
         public ICommand SaveHexChangesCommand { get; set; }
@@ -289,6 +316,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         public ICommand AddBlankCommand { get; set; }
         public ICommand OpenCurrentFileLocationCommand { get; set; }
         public ICommand CopyCurrentFileNameCommand { get; set; }
+        public ICommand UpdateAssetDBCommand { get; set; }
 
         private void LoadCommands()
         {
@@ -300,6 +328,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             CompileAllModifiedCommand = new GenericCommand(CompileAllModified, HasModifiedDrafts);
             CloneCommand = new GenericCommand(CloneEntry, EntryIsSelected);
             ChangeIDCommand = new GenericCommand(ChangeID, EntryIsSelected);
+            SetLabelCommand = new GenericCommand(SetLabel, CanEditSelectedLabel);
+            ClearLabelCommand = new GenericCommand(ClearLabel, CanClearSelectedLabel);
             DeleteCommand = new GenericCommand(DeleteEntry, EntryIsSelected);
             ToggleHexBoxCommand = new GenericCommand(ToggleHexBox, FileIsLoaded);
             SaveHexChangesCommand = new GenericCommand(SaveHexChanges, EntryIsSelected);
@@ -308,6 +338,81 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             AddBlankCommand = new GenericCommand(AddBlankConditional, FileIsLoaded);
             OpenCurrentFileLocationCommand = new GenericCommand(OpenCurrentFileLocation, CanOpenCurrentFileLocation);
             CopyCurrentFileNameCommand = new GenericCommand(CopyCurrentFileName, CanCopyCurrentFileName);
+            UpdateAssetDBCommand = new GenericCommand(UpdateAssetDatabase, () => !IsBusy);
+        }
+
+        private async void UpdateAssetDatabase()
+        {
+            if (IsBusy)
+            {
+                return;
+            }
+
+            CommitPendingLabelEdit();
+            CaptureActiveDraft();
+
+            if (File != null && (_hasDeletedEntries || Conditionals.Any(c => c.HasUnsavedChanges)))
+            {
+                MessageBoxResult saveChoice = MessageBox.Show(
+                    this,
+                    $"{Path.GetFileName(File.FilePath) ?? "This conditionals file"} has unsaved changes. Save before updating the Asset Database?",
+                    "Update Asset Database",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question);
+
+                if (saveChoice == MessageBoxResult.Cancel)
+                {
+                    return;
+                }
+
+                if (saveChoice == MessageBoxResult.Yes && !TrySave())
+                {
+                    return;
+                }
+            }
+
+            MEGame targetGame = AssetDBPlotUpdater.ResolveTargetDatabaseGameForFile(CurrentFilePath, MEGame.LE3);
+
+            IsBusy = true;
+            BusyText = $"Updating {targetGame} Asset Database...";
+            CommandManager.InvalidateRequerySuggested();
+
+            try
+            {
+                AssetDBPlotUpdateResult result = await AssetDBPlotUpdater.UpdatePlotDefinitionsAsync(
+                    targetGame,
+                    status => Dispatcher.BeginInvoke(() => BusyText = status));
+
+                if (!result.Success)
+                {
+                    AssetDbUpdateStatus = result.ErrorMessage;
+                    MessageBox.Show(this, result.ErrorMessage, "Update Asset Database", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                AssetDatabaseWindow.RefreshOpenWindowsPlotData(targetGame, result.UpdatedDatabase);
+                string summary = AssetDBPlotUpdater.FormatSummary(result);
+                AssetDbUpdateStatus = summary;
+                if (File != null && compilationMsgBox != null)
+                {
+                    compilationMsgBox.Text = summary;
+                }
+            }
+            catch (Exception ex)
+            {
+                AssetDbUpdateStatus = $"Failed to update {targetGame} Asset Database.";
+                MessageBox.Show(
+                    this,
+                    $"Failed to update {targetGame} Asset Database:\n\n{ex.FlattenException()}",
+                    "Update Asset Database",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+            finally
+            {
+                IsBusy = false;
+                CommandManager.InvalidateRequerySuggested();
+            }
         }
 
         private bool CanSearchAgain() => FileIsLoaded() && !string.IsNullOrEmpty(searchText);
@@ -383,12 +488,119 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 if (int.TryParse(txt, out int newID) && newID > 0)
                 {
                     SelectedCond.ID = newID;
+                    SyncLabelTextBox();
                 }
                 else
                 {
                     MessageBox.Show($"'{txt}' is not a positive integer!");
                 }
             }
+        }
+
+        private bool CanEditSelectedLabel() => SelectedCond is not null;
+
+        private bool CanClearSelectedLabel() => SelectedCond is { HasUserPlotLabel: true };
+
+        private void SetLabel()
+        {
+            if (SelectedCond is null)
+            {
+                return;
+            }
+
+            string fallbackLine = !string.IsNullOrEmpty(SelectedCond.FallbackPlotPath)
+                ? $"\nFallback (BioWare / Plot Database): {SelectedCond.FallbackPlotPath}"
+                : string.Empty;
+            string prompt = $"Enter semantic label for conditional {SelectedCond.ID} (leave blank to clear):{fallbackLine}";
+            if (PromptDialog.Prompt(this, prompt, "Set Conditional Label", SelectedCond.PlotLabel ?? string.Empty, selectText: true) is string label)
+            {
+                ApplyLabelToEntry(SelectedCond, label);
+            }
+        }
+
+        private void ClearLabel()
+        {
+            if (SelectedCond is { HasUserPlotLabel: true })
+            {
+                ApplyLabelToEntry(SelectedCond, string.Empty);
+            }
+        }
+
+        private void SyncLabelTextBox()
+        {
+            if (ConditionalLabelTextBox is null)
+            {
+                return;
+            }
+
+            _isUpdatingLabelTextBox = true;
+            try
+            {
+                ConditionalLabelTextBox.Text = _selectedCond?.PlotLabel ?? string.Empty;
+            }
+            finally
+            {
+                _isUpdatingLabelTextBox = false;
+            }
+        }
+
+        private void CommitPendingLabelEdit()
+        {
+            if (_isUpdatingLabelTextBox || _selectedCond is null || ConditionalLabelTextBox is null)
+            {
+                return;
+            }
+
+            string editedText = ConditionalLabelTextBox.Text?.Trim() ?? string.Empty;
+            string currentLabel = _selectedCond.PlotLabel ?? string.Empty;
+            if (!string.Equals(editedText, currentLabel, StringComparison.Ordinal))
+            {
+                ApplyLabelToEntry(_selectedCond, editedText);
+            }
+        }
+
+        private void ApplyLabelToEntry(CondListEntry entry, string newLabel)
+        {
+            ConditionalLabelInfo updatedInfo = ConditionalLabelStore.SetUserLabel(entry.ID, newLabel, MEGame.LE3);
+
+            foreach (CondListEntry matching in Conditionals.Where(c => c.ID == entry.ID))
+            {
+                matching.ApplyPlotLabelInfo(updatedInfo);
+            }
+
+            if (ReferenceEquals(entry, _selectedCond))
+            {
+                SyncLabelTextBox();
+                if (string.IsNullOrEmpty(entry.CompilationErrors))
+                {
+                    compilationMsgBox.Text = updatedInfo.HasUserLabel
+                        ? $"Saved semantic label '{updatedInfo.UserLabel}' for conditional {entry.ID}."
+                        : !string.IsNullOrEmpty(updatedInfo.FallbackPath)
+                            ? $"Cleared user label for conditional {entry.ID} (using fallback: {updatedInfo.FallbackPath})."
+                            : $"Cleared label for conditional {entry.ID}.";
+                }
+            }
+        }
+
+        private void ConditionalLabelTextBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                CommitPendingLabelEdit();
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                SyncLabelTextBox();
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+        }
+
+        private void ConditionalLabelTextBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            CommitPendingLabelEdit();
         }
 
         private void DeleteEntry()
@@ -867,6 +1079,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         {
             if (e.Cancel)
                 return;
+            CommitPendingLabelEdit();
             if ((_hasDeletedEntries || Conditionals.Any(c => c.HasUnsavedChanges)) &&
                 MessageBoxResult.No == MessageBox.Show($"{Path.GetFileName(File?.FilePath) ?? "Untitled file"} has unsaved changes. Do you really want to close Conditionals Editor?",
                                                        "Unsaved changes", MessageBoxButton.YesNo))
@@ -1082,18 +1295,53 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                     {
                         IsModified = true;
                         Conditional.ID = value;
-                        PlotPath = PlotDatabases.FindPlotConditionalByID(value, MEGame.LE3)?.Path;
+                        RefreshPlotLabelInfo();
                     }
                 }
             }
 
             private string _plotPath;
-
             public string PlotPath
             {
                 get => _plotPath;
                 set => SetProperty(ref _plotPath, value);
             }
+
+            private string _plotLabel;
+            public string PlotLabel
+            {
+                get => _plotLabel;
+                set
+                {
+                    if (SetProperty(ref _plotLabel, value))
+                    {
+                        OnPropertyChanged(nameof(HasUserPlotLabel));
+                    }
+                }
+            }
+
+            private string _fallbackPlotPath;
+            public string FallbackPlotPath
+            {
+                get => _fallbackPlotPath;
+                set => SetProperty(ref _fallbackPlotPath, value);
+            }
+
+            private string _plotLabelWatermark = "Add semantic label...";
+            public string PlotLabelWatermark
+            {
+                get => _plotLabelWatermark;
+                set => SetProperty(ref _plotLabelWatermark, value);
+            }
+
+            private string _plotLabelToolTip;
+            public string PlotLabelToolTip
+            {
+                get => _plotLabelToolTip;
+                set => SetProperty(ref _plotLabelToolTip, value);
+            }
+
+            public bool HasUserPlotLabel => !string.IsNullOrWhiteSpace(PlotLabel);
 
             public CNDFile.ConditionalEntry Conditional;
 
@@ -1107,7 +1355,29 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             {
                 Conditional = conditional;
                 _iD = conditional.ID;
-                PlotPath = PlotDatabases.FindPlotConditionalByID(conditional.ID, MEGame.LE3)?.Path;
+                RefreshPlotLabelInfo();
+            }
+
+            public void RefreshPlotLabelInfo()
+            {
+                ApplyPlotLabelInfo(ConditionalLabelStore.GetLabelInfo(_iD));
+            }
+
+            internal void ApplyPlotLabelInfo(ConditionalLabelInfo info)
+            {
+                PlotPath = info.DisplayPath;
+                PlotLabel = info.UserLabel;
+                FallbackPlotPath = info.FallbackPath;
+                PlotLabelWatermark = !string.IsNullOrEmpty(info.FallbackPath)
+                    ? $"Fallback: {info.FallbackPath} (type to override)"
+                    : "Add semantic label...";
+                PlotLabelToolTip = info.HasUserLabel
+                    ? !string.IsNullOrEmpty(info.FallbackPath)
+                        ? $"User semantic label (overrides BioWare / Plot Database: {info.FallbackPath}) — press Enter to save"
+                        : "User semantic label — press Enter to save"
+                    : !string.IsNullOrEmpty(info.FallbackPath)
+                        ? $"Using BioWare / Plot Database fallback: {info.FallbackPath} — type a name and press Enter to override"
+                        : "Type a semantic label and press Enter to save";
             }
 
             public void SetGraphViewModel(ConditionGraphRootViewModel graphRoot, bool preserveGraphView)

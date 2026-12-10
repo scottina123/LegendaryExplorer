@@ -94,7 +94,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             case "c_transition":
                                 Bio2DAInfo_CellDataAsStrType_TextBlock.Text = "Value as Transition Path:";
                                 Bio2DAInfo_CellDataAsStrRef_TextBlock.Text = PlotDatabases
-                                    .FindPlotTransitionByID(item.IntValue, CurrentLoadedExport.FileRef.Game)?.Path;
+                                    .FindPlotTransitionPathByID(item.IntValue, CurrentLoadedExport.FileRef.Game);
                                 break;
                             case "VisibleFunction":
                             case "UsableFunction":
@@ -102,7 +102,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             case "c_shopcondition":
                                 Bio2DAInfo_CellDataAsStrType_TextBlock.Text = "Value as Conditional Path:";
                                 Bio2DAInfo_CellDataAsStrRef_TextBlock.Text = PlotDatabases
-                                    .FindPlotConditionalByID(item.IntValue, CurrentLoadedExport.FileRef.Game)?.Path;
+                                    .FindPlotConditionalPathByID(item.IntValue, CurrentLoadedExport.FileRef.Game);
                                 break;
                             default:
                                 Bio2DAInfo_CellDataAsStrType_TextBlock.Text = "Value as TLK Reference:";

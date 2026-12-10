@@ -14,9 +14,11 @@ using LegendaryExplorer.SharedUI.Bases;
 using LegendaryExplorer.ToolsetDev.MemoryAnalyzer;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.SharedUI.Interfaces;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorer.UserControls.SharedToolControls;
 using LegendaryExplorerCore.GameFilesystem;
+using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using Microsoft.Win32;
@@ -40,6 +42,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
         public PlotEditorWindow() : base("Plot Editor")
         {
             GotoCommand = new GenericCommand(FocusGoto, () => Pcc != null);
+            UpdateAssetDBCommand = new GenericCommand(UpdateAssetDatabase, () => !IsBusy);
 
             InitializeComponent();
             PopulateVanillaPlotFilesMenu();
@@ -50,7 +53,66 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public string CurrentFile => Pcc != null ? Path.GetFileName(Pcc.FilePath) : "Select a file to load";
 
+        private string _assetDbUpdateStatus;
+        public string AssetDbUpdateStatus
+        {
+            get => _assetDbUpdateStatus;
+            set => SetProperty(ref _assetDbUpdateStatus, value);
+        }
+
         public ICommand GotoCommand { get; set; }
+        public ICommand UpdateAssetDBCommand { get; set; }
+
+        private async void UpdateAssetDatabase()
+        {
+            if (IsBusy)
+            {
+                return;
+            }
+
+            StateEventMapControl?.CommitPendingStateEventLabelEdit();
+            ConsequenceMapControl?.CommitPendingStateEventLabelEdit();
+
+            MEGame targetGame = Pcc != null && Pcc.Game != MEGame.Unknown
+                ? Pcc.Game
+                : AssetDBPlotUpdater.ResolveTargetDatabaseGame(MEGame.LE3);
+
+            IsBusy = true;
+            BusyText = $"Updating {targetGame} Asset Database...";
+            CommandManager.InvalidateRequerySuggested();
+
+            try
+            {
+                AssetDBPlotUpdateResult result = await AssetDBPlotUpdater.UpdatePlotDefinitionsAsync(
+                    targetGame,
+                    status => Dispatcher.BeginInvoke(() => BusyText = status));
+
+                if (!result.Success)
+                {
+                    AssetDbUpdateStatus = result.ErrorMessage;
+                    ThemedMessageBox.Show(this, result.ErrorMessage, "Update Asset Database", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                AssetDatabaseWindow.RefreshOpenWindowsPlotData(targetGame, result.UpdatedDatabase);
+                AssetDbUpdateStatus = AssetDBPlotUpdater.FormatSummary(result);
+            }
+            catch (Exception ex)
+            {
+                AssetDbUpdateStatus = $"Failed to update {targetGame} Asset Database.";
+                ThemedMessageBox.Show(
+                    this,
+                    $"Failed to update {targetGame} Asset Database:\n\n{ex.FlattenException()}",
+                    "Update Asset Database",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+            finally
+            {
+                IsBusy = false;
+                CommandManager.InvalidateRequerySuggested();
+            }
+        }
 
         public void OpenFile()
         {
@@ -581,6 +643,8 @@ namespace LegendaryExplorer.Tools.PlotEditor
             {
                 return;
             }
+            StateEventMapControl?.CommitPendingStateEventLabelEdit();
+            ConsequenceMapControl?.CommitPendingStateEventLabelEdit();
             RecentsController?.Dispose();
         }
     }

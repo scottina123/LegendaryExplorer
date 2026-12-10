@@ -185,7 +185,17 @@
 
 						<lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 										Text="{Binding Path=SelectedTaskEval.Conditional, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+										ValueChanged="TaskEvalConditional_ValueChanged"
 										Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
+
+						<TextBox Grid.Column="2" Grid.Row="0"
+								 Text="{Binding SelectedTaskEvalConditionalText, Mode=OneWay}"
+								 IsReadOnly="True"
+								 TextAlignment="Left"
+								 TextWrapping="Wrap"
+								 VerticalAlignment="Center"
+								 Padding="3,3"
+								 Margin="10,5" />
 
 						<!-- Task Name -->
 						<Label Grid.Column="0" Grid.Row="1" Content="Quest"

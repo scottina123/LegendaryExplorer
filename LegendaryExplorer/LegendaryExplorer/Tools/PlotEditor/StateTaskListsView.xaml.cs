@@ -50,7 +50,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
         public MEGame CurrentGame
         {
             get => _currentGame;
-            set => SetProperty(ref _currentGame, value);
+            set
+            {
+                if (SetProperty(ref _currentGame, value))
+                {
+                    OnPropertyChanged(nameof(SelectedTaskEvalConditionalText));
+                }
+            }
         }
 
         public string StateTaskListSubtitleLookupType
@@ -112,7 +118,21 @@ namespace LegendaryExplorer.Tools.PlotEditor
             set
             {
                 SetProperty(ref _selectedTaskEval, value);
+                OnPropertyChanged(nameof(SelectedTaskEvalConditionalText));
                 OnPropertyChanged(nameof(CanRemoveTaskEval));
+            }
+        }
+
+        public string SelectedTaskEvalConditionalText
+        {
+            get
+            {
+                if (SelectedTaskEval == null || SelectedTaskEval.Conditional < 0 || CurrentGame == MEGame.Unknown)
+                {
+                    return null;
+                }
+
+                return PlotDatabases.FindPlotConditionalPathByID(SelectedTaskEval.Conditional, CurrentGame);
             }
         }
 
@@ -531,6 +551,11 @@ namespace LegendaryExplorer.Tools.PlotEditor
         private void AddTaskEval_Click(object sender, RoutedEventArgs e)
         {
             AddTaskEval();
+        }
+
+        private void TaskEvalConditional_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+        {
+            OnPropertyChanged(nameof(SelectedTaskEvalConditionalText));
         }
 
         private void TaskEvalQuest_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)

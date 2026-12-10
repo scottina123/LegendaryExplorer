@@ -14,6 +14,7 @@ using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.SharedUI.Bases;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
@@ -44,9 +45,11 @@ namespace LegendaryExplorer.Tools.PlotDatabase
             get => _selectedNode;
             set
             {
+                CommitPendingSemanticLabelEdit();
                 if (SetProperty(ref _selectedNode, value))
                 {
                     UpdateSelection();
+                    SyncSelectedSemanticLabel();
                 }
             }
         }
@@ -67,7 +70,17 @@ namespace LegendaryExplorer.Tools.PlotDatabase
         }
 
         private MEGame _currentGame;
-        public MEGame CurrentGame { get => _currentGame; set => SetProperty(ref _currentGame, value); }
+        public MEGame CurrentGame
+        {
+            get => _currentGame;
+            set
+            {
+                if (SetProperty(ref _currentGame, value))
+                {
+                    SyncSelectedSemanticLabel();
+                }
+            }
+        }
         private int previousView { get; set; }
         private int _currentView;
         public int CurrentView { get => _currentView; set { previousView = _currentView; SetProperty(ref _currentView, value); } }
@@ -103,6 +116,10 @@ namespace LegendaryExplorer.Tools.PlotDatabase
         };
         private bool updateTable = true;
         private bool isEditing;
+        private bool _isUpdatingSemanticLabelTextBox;
+        private bool _hasSelectedSemanticLabel;
+        private string _semanticLabelWatermark = "Add semantic label (used first across LEX tools)...";
+        private string _semanticLabelToolTip;
         private (MEGame game, PlotElement pe) initialElement;
         public ICommand FilterCommand { get; set; }
         public ICommand CopyToClipboardCommand { get; set; }
@@ -117,10 +134,13 @@ namespace LegendaryExplorer.Tools.PlotDatabase
         public ICommand AddModItemCommand { get; set; }
         public ICommand EditModItemCommand { get; set; }
         public ICommand DeleteModItemCommand { get; set; }
+        public ICommand SetSemanticLabelCommand { get; set; }
+        public ICommand ClearSemanticLabelCommand { get; set; }
         public ICommand XLImportCommand { get; set; }
         public ICommand XLExportCommand { get; set; }
         public ICommand MigrateCommand { get; set; }
         public ICommand OpenModPlotFolderInExplorerCommand { get; set; }
+        public ICommand UpdateAssetDBCommand { get; set; }
 
         public bool IsModRoot() => SelectedNode?.ElementId == ModPlotContainer.StartingModId;
         public bool IsMod() => SelectedNode?.Type == PlotElementType.Mod;
@@ -129,6 +149,33 @@ namespace LegendaryExplorer.Tools.PlotDatabase
         public bool CanDeleteItem() => !PlotDatabases.GetDatabaseContainingElement(SelectedNode, CurrentGame).IsBioware;
         public bool CanAddItem() => SelectedNode?.Type == PlotElementType.Category;
         public bool CanExportTable() => SelectedNode != null;
+        public bool CanEditSemanticLabel => IsSemanticLabelTarget(SelectedNode);
+
+        public bool HasSelectedSemanticLabel
+        {
+            get => _hasSelectedSemanticLabel;
+            set => SetProperty(ref _hasSelectedSemanticLabel, value);
+        }
+
+        public string SemanticLabelWatermark
+        {
+            get => _semanticLabelWatermark;
+            set => SetProperty(ref _semanticLabelWatermark, value);
+        }
+
+        public string SemanticLabelToolTip
+        {
+            get => _semanticLabelToolTip;
+            set => SetProperty(ref _semanticLabelToolTip, value);
+        }
+
+        private static bool IsSemanticLabelTarget(PlotElement node) =>
+            node != null && node.PlotId >= 0 &&
+            (node is PlotTransition || node is PlotConditional ||
+             node.Type is PlotElementType.Transition or PlotElementType.Consequence or PlotElementType.Conditional);
+
+        private static bool IsTransitionNode(PlotElement node) =>
+            node is PlotTransition || node?.Type is PlotElementType.Transition or PlotElementType.Consequence;
         #endregion
 
         #region PDBInitialization
@@ -168,10 +215,62 @@ namespace LegendaryExplorer.Tools.PlotDatabase
             AddModItemCommand = new GenericCommand(AddNewModItemData, CanAddItem);
             DeleteModItemCommand = new GenericCommand(DeleteNewModData, CanDeleteItem);
             EditModItemCommand = new GenericCommand(EditNewModData, CanEditItem);
+            SetSemanticLabelCommand = new GenericCommand(SetSemanticLabel, () => CanEditSemanticLabel);
+            ClearSemanticLabelCommand = new GenericCommand(ClearSemanticLabel, () => CanEditSemanticLabel && HasSelectedSemanticLabel);
             XLImportCommand = new GenericCommand(ImportModDataFromExcel);
             XLExportCommand = new GenericCommand(ExportDataToExcel, CanExportTable);
             MigrateCommand = new GenericCommand(MigrateFromOldFormat);
             OpenModPlotFolderInExplorerCommand = new GenericCommand(OpenModPlotFolder);
+            UpdateAssetDBCommand = new GenericCommand(UpdateAssetDatabase, () => !IsBusy && CurrentGame != MEGame.Unknown);
+        }
+
+        private async void UpdateAssetDatabase()
+        {
+            if (IsBusy || CurrentGame == MEGame.Unknown)
+            {
+                return;
+            }
+
+            CommitPendingSemanticLabelEdit();
+            MEGame targetGame = AssetDBPlotUpdater.ResolveTargetDatabaseGame(CurrentGame);
+
+            IsBusy = true;
+            BusyHeader = $"Updating {targetGame} Asset Database";
+            BusyText = "Starting incremental plot update...";
+            CurrentOverallOperationText = $"Updating {targetGame} Asset Database (state transitions & conditionals)...";
+            CommandManager.InvalidateRequerySuggested();
+
+            try
+            {
+                AssetDBPlotUpdateResult result = await AssetDBPlotUpdater.UpdatePlotDefinitionsAsync(
+                    targetGame,
+                    status => Dispatcher.BeginInvoke(() => BusyText = status));
+
+                if (!result.Success)
+                {
+                    CurrentOverallOperationText = result.ErrorMessage;
+                    MessageBox.Show(this, result.ErrorMessage, "Update Asset Database", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                AssetDatabaseWindow.RefreshOpenWindowsPlotData(targetGame, result.UpdatedDatabase);
+                CurrentOverallOperationText = AssetDBPlotUpdater.FormatSummary(result);
+            }
+            catch (Exception ex)
+            {
+                CurrentOverallOperationText = $"Failed to update {targetGame} Asset Database.";
+                MessageBox.Show(
+                    this,
+                    $"Failed to update {targetGame} Asset Database:\n\n{ex.FlattenException()}",
+                    "Update Asset Database",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+            finally
+            {
+                IsBusy = false;
+                CommandManager.InvalidateRequerySuggested();
+            }
         }
 
         private void PlotDB_Loaded(object sender, RoutedEventArgs e)
@@ -189,6 +288,7 @@ namespace LegendaryExplorer.Tools.PlotDatabase
 
         private void PlotDB_Closing(object sender, CancelEventArgs e)
         {
+            CommitPendingSemanticLabelEdit();
             if (NeedsSave)
             {
                 //var dlg = MessageBox.Show("Changes have been made to the modding database. Save now?", "Plot Database", MessageBoxButton.YesNo);
@@ -222,6 +322,166 @@ namespace LegendaryExplorer.Tools.PlotDatabase
                 ElementsTable.AddRange(temptable);
                 Filter();
             }
+        }
+
+        private void SyncSelectedSemanticLabel()
+        {
+            OnPropertyChanged(nameof(CanEditSemanticLabel));
+            if (SemanticLabelTextBox == null)
+            {
+                return;
+            }
+
+            if (!IsSemanticLabelTarget(SelectedNode) || CurrentGame == MEGame.Unknown)
+            {
+                _isUpdatingSemanticLabelTextBox = true;
+                try
+                {
+                    SemanticLabelTextBox.Text = string.Empty;
+                }
+                finally
+                {
+                    _isUpdatingSemanticLabelTextBox = false;
+                }
+                HasSelectedSemanticLabel = false;
+                SemanticLabelWatermark = "Add semantic label (used first across LEX tools)...";
+                SemanticLabelToolTip = null;
+                return;
+            }
+
+            bool isTransition = IsTransitionNode(SelectedNode);
+            bool hasUserLabel = isTransition
+                ? PlotDatabases.TryGetUserTransitionLabel(SelectedNode.PlotId, CurrentGame, out string userLabel)
+                : PlotDatabases.TryGetUserConditionalLabel(SelectedNode.PlotId, CurrentGame, out userLabel);
+
+            _isUpdatingSemanticLabelTextBox = true;
+            try
+            {
+                SemanticLabelTextBox.Text = userLabel ?? string.Empty;
+            }
+            finally
+            {
+                _isUpdatingSemanticLabelTextBox = false;
+            }
+
+            HasSelectedSemanticLabel = hasUserLabel;
+            string fallback = SelectedNode.Path;
+            SemanticLabelWatermark = !string.IsNullOrEmpty(fallback)
+                ? $"Fallback: {fallback} (type to override)"
+                : "Add semantic label (used first across LEX tools)...";
+            SemanticLabelToolTip = hasUserLabel
+                ? $"User semantic label (takes priority over BioWare / Plot Database: {fallback}) — press Enter to save"
+                : $"Using BioWare / Plot Database fallback: {fallback} — type a name and press Enter to override";
+        }
+
+        private void CommitPendingSemanticLabelEdit()
+        {
+            if (_isUpdatingSemanticLabelTextBox || !IsSemanticLabelTarget(SelectedNode) || CurrentGame == MEGame.Unknown || SemanticLabelTextBox == null)
+            {
+                return;
+            }
+
+            bool isTransition = IsTransitionNode(SelectedNode);
+            string edited = SemanticLabelTextBox.Text?.Trim() ?? string.Empty;
+            if (isTransition)
+            {
+                PlotDatabases.TryGetUserTransitionLabel(SelectedNode.PlotId, CurrentGame, out string current);
+                if (!string.Equals(edited, current ?? string.Empty, StringComparison.Ordinal))
+                {
+                    ApplySemanticLabel(SelectedNode, edited);
+                }
+            }
+            else
+            {
+                PlotDatabases.TryGetUserConditionalLabel(SelectedNode.PlotId, CurrentGame, out string current);
+                if (!string.Equals(edited, current ?? string.Empty, StringComparison.Ordinal))
+                {
+                    ApplySemanticLabel(SelectedNode, edited);
+                }
+            }
+        }
+
+        private void ApplySemanticLabel(PlotElement node, string newLabel)
+        {
+            if (!IsSemanticLabelTarget(node) || CurrentGame == MEGame.Unknown)
+            {
+                return;
+            }
+
+            bool isTransition = IsTransitionNode(node);
+            if (isTransition)
+            {
+                PlotDatabases.SetUserTransitionLabel(node.PlotId, CurrentGame, newLabel, AppDirectories.AppDataFolder);
+            }
+            else
+            {
+                PlotDatabases.SetUserConditionalLabel(node.PlotId, CurrentGame, newLabel, AppDirectories.AppDataFolder);
+            }
+
+            string trimmed = newLabel?.Trim();
+            string kind = isTransition ? "transition" : "conditional";
+            CurrentOverallOperationText = !string.IsNullOrEmpty(trimmed)
+                ? $"Saved semantic label '{trimmed}' for {kind} {node.PlotId}."
+                : $"Cleared semantic label for {kind} {node.PlotId}.";
+
+            SyncSelectedSemanticLabel();
+        }
+
+        private void SetSemanticLabel()
+        {
+            if (!IsSemanticLabelTarget(SelectedNode) || CurrentGame == MEGame.Unknown)
+            {
+                return;
+            }
+
+            bool isTransition = IsTransitionNode(SelectedNode);
+            if (isTransition)
+            {
+                PlotDatabases.TryGetUserTransitionLabel(SelectedNode.PlotId, CurrentGame, out string current);
+                string prompt = $"Enter semantic label for transition {SelectedNode.PlotId} (leave blank to clear):\nFallback: {SelectedNode.Path}";
+                if (PromptDialog.Prompt(this, prompt, "Set Transition Semantic Label", current ?? string.Empty, selectText: true) is string label)
+                {
+                    ApplySemanticLabel(SelectedNode, label);
+                }
+            }
+            else
+            {
+                PlotDatabases.TryGetUserConditionalLabel(SelectedNode.PlotId, CurrentGame, out string current);
+                string prompt = $"Enter semantic label for conditional {SelectedNode.PlotId} (leave blank to clear):\nFallback: {SelectedNode.Path}";
+                if (PromptDialog.Prompt(this, prompt, "Set Conditional Semantic Label", current ?? string.Empty, selectText: true) is string label)
+                {
+                    ApplySemanticLabel(SelectedNode, label);
+                }
+            }
+        }
+
+        private void ClearSemanticLabel()
+        {
+            if (IsSemanticLabelTarget(SelectedNode))
+            {
+                ApplySemanticLabel(SelectedNode, string.Empty);
+            }
+        }
+
+        private void SemanticLabelTextBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                CommitPendingSemanticLabelEdit();
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                SyncSelectedSemanticLabel();
+                Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+        }
+
+        private void SemanticLabelTextBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            CommitPendingSemanticLabelEdit();
         }
 
         private void RefreshTrees()
