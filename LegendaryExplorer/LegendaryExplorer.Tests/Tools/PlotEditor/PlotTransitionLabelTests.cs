@@ -198,12 +198,22 @@ public class PlotTransitionLabelTests
         try
         {
             Assert.AreEqual(4, plotPicker.SelectedTabIndex);
+            Assert.AreEqual(4, plotPicker.SelectedFavoritesSubTabIndex);
+            Assert.IsFalse(plotPicker.IsFavoritesTabSelected);
             Assert.IsNotNull(plotPicker.FindName("SearchTextBox") as WatermarkTextBox);
-            Assert.IsNotNull(plotPicker.FindName("PlotTypeTabControl") as System.Windows.Controls.TabControl);
+            var typeTabs = plotPicker.FindName("PlotTypeTabControl") as System.Windows.Controls.TabControl;
+            Assert.IsNotNull(typeTabs);
+            Assert.HasCount(6, typeTabs.Items);
+            var favSubTabs = plotPicker.FindName("FavoritesSubTabControl") as System.Windows.Controls.TabControl;
+            Assert.IsNotNull(favSubTabs, "FavoritesSubTabControl should exist and resolve via x:Name.");
+            Assert.HasCount(5, favSubTabs.Items);
             Assert.IsNotNull(plotPicker.FindName("SelectButton") as System.Windows.Controls.Button);
             var plotsGrid = plotPicker.FindName("PlotsGrid") as System.Windows.Controls.DataGrid;
             Assert.IsNotNull(plotsGrid, "PlotsGrid DataGrid should exist and resolve via x:Name.");
-            Assert.HasCount(4, plotsGrid.Columns);
+            Assert.HasCount(5, plotsGrid.Columns);
+
+            plotPicker.SelectedTabIndex = 5;
+            Assert.IsTrue(plotPicker.IsFavoritesTabSelected);
         }
         finally
         {

@@ -21,7 +21,7 @@ using LegendaryExplorerCore.PlotDatabase.PlotElements;
 
 namespace LegendaryExplorer.Dialogs
 {
-    public sealed class PlotPickerEntry
+    public sealed class PlotPickerEntry : NotifyPropertyChangedBase
     {
         public PlotRecordType ElementType { get; }
         public int ElementID { get; }
@@ -30,6 +30,13 @@ namespace LegendaryExplorer.Dialogs
         public string FallbackPath { get; }
         public int UsageCount { get; }
         public bool InAssetDatabase { get; }
+
+        private bool _isFavorite;
+        public bool IsFavorite
+        {
+            get => _isFavorite;
+            set => SetProperty(ref _isFavorite, value);
+        }
 
         /// <summary>
         /// Shown in the secondary column when a user semantic label overrides a BioWare / Plot DB path.
@@ -53,7 +60,8 @@ namespace LegendaryExplorer.Dialogs
             string semanticLabel,
             string fallbackPath,
             int usageCount,
-            bool inAssetDatabase)
+            bool inAssetDatabase,
+            bool isFavorite = false)
         {
             ElementType = elementType;
             ElementID = elementId;
@@ -62,6 +70,7 @@ namespace LegendaryExplorer.Dialogs
             FallbackPath = fallbackPath;
             UsageCount = usageCount;
             InAssetDatabase = inAssetDatabase;
+            _isFavorite = isFavorite;
         }
 
         public bool MatchesSearch(string searchText)
@@ -162,6 +171,8 @@ namespace LegendaryExplorer.Dialogs
         public PlotPickerTabModel TransitionTab { get; } = new(PlotRecordType.Transition);
         public PlotPickerTabModel ConditionalTab { get; } = new(PlotRecordType.Conditional);
 
+        private const int FavoritesTabIndex = 5;
+
         private int _selectedTabIndex;
         public int SelectedTabIndex
         {
@@ -170,6 +181,13 @@ namespace LegendaryExplorer.Dialogs
             {
                 if (SetProperty(ref _selectedTabIndex, value))
                 {
+                    if (value is >= 0 and < FavoritesTabIndex && _selectedFavoritesSubTabIndex != value)
+                    {
+                        _selectedFavoritesSubTabIndex = value;
+                        OnPropertyChanged(nameof(SelectedFavoritesSubTabIndex));
+                    }
+
+                    OnPropertyChanged(nameof(IsFavoritesTabSelected));
                     OnPropertyChanged(nameof(ActiveItemsView));
                     OnPropertyChanged(nameof(ActiveSelectedEntry));
                     ApplyFilterToActiveTab();
@@ -177,6 +195,27 @@ namespace LegendaryExplorer.Dialogs
                 }
             }
         }
+
+        private int _selectedFavoritesSubTabIndex;
+        public int SelectedFavoritesSubTabIndex
+        {
+            get => _selectedFavoritesSubTabIndex;
+            set
+            {
+                if (SetProperty(ref _selectedFavoritesSubTabIndex, value))
+                {
+                    if (IsFavoritesTabSelected)
+                    {
+                        OnPropertyChanged(nameof(ActiveItemsView));
+                        OnPropertyChanged(nameof(ActiveSelectedEntry));
+                        ApplyFilterToActiveTab();
+                        OnPropertyChanged(nameof(HasSelectedEntry));
+                    }
+                }
+            }
+        }
+
+        public bool IsFavoritesTabSelected => SelectedTabIndex == FavoritesTabIndex;
 
         private string _searchText = string.Empty;
         public string SearchText
@@ -236,15 +275,22 @@ namespace LegendaryExplorer.Dialogs
             }
         }
 
-        private PlotPickerTabModel ActiveTab => SelectedTabIndex switch
+        private PlotPickerTabModel ActiveTab
         {
-            0 => BoolTab,
-            1 => IntTab,
-            2 => FloatTab,
-            3 => TransitionTab,
-            4 => ConditionalTab,
-            _ => BoolTab
-        };
+            get
+            {
+                int effectiveIndex = IsFavoritesTabSelected ? SelectedFavoritesSubTabIndex : SelectedTabIndex;
+                return effectiveIndex switch
+                {
+                    0 => BoolTab,
+                    1 => IntTab,
+                    2 => FloatTab,
+                    3 => TransitionTab,
+                    4 => ConditionalTab,
+                    _ => BoolTab
+                };
+            }
+        }
 
         public PlotPickerDialog(MEGame game, PlotRecordType initialType, Window owner = null, int? currentPlotId = null)
         {
@@ -261,6 +307,7 @@ namespace LegendaryExplorer.Dialogs
             }
 
             _selectedTabIndex = TabIndexForType(initialType);
+            _selectedFavoritesSubTabIndex = _selectedTabIndex;
             DataContext = this;
             InitializeComponent();
             Title = $"Select Plot Element ({game})";
@@ -271,6 +318,8 @@ namespace LegendaryExplorer.Dialogs
             }
 
             Loaded += PlotPickerDialog_Loaded;
+            Closed += PlotPickerDialog_Closed;
+            PlotDatabases.UserPlotFavoriteChanged += OnUserPlotFavoriteChanged;
         }
 
         public static bool TryPickPlot(
@@ -325,6 +374,52 @@ namespace LegendaryExplorer.Dialogs
             await LoadCatalogAsync();
         }
 
+        private void PlotPickerDialog_Closed(object sender, EventArgs e)
+        {
+            PlotDatabases.UserPlotFavoriteChanged -= OnUserPlotFavoriteChanged;
+        }
+
+        private void OnUserPlotFavoriteChanged(MEGame changedGame, PlotElementType elementType, int plotId, bool isFavorite)
+        {
+            if (_game == MEGame.Unknown || _game.ToLEVersion() != changedGame.ToLEVersion())
+            {
+                return;
+            }
+
+            void Refresh()
+            {
+                PlotPickerTabModel tab = elementType switch
+                {
+                    PlotElementType.Flag or PlotElementType.State or PlotElementType.SubState => BoolTab,
+                    PlotElementType.Integer => IntTab,
+                    PlotElementType.Float => FloatTab,
+                    PlotElementType.Transition or PlotElementType.Consequence => TransitionTab,
+                    PlotElementType.Conditional => ConditionalTab,
+                    _ => null
+                };
+
+                PlotPickerEntry match = tab?.Items.FirstOrDefault(item => item.ElementID == plotId);
+                if (match != null)
+                {
+                    match.IsFavorite = isFavorite;
+                }
+
+                if (IsFavoritesTabSelected && ReferenceEquals(tab, ActiveTab))
+                {
+                    ApplyFilterToActiveTab();
+                }
+            }
+
+            if (Dispatcher.CheckAccess())
+            {
+                Refresh();
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(Refresh);
+            }
+        }
+
         private async Task LoadCatalogAsync()
         {
             IsLoading = true;
@@ -372,9 +467,12 @@ namespace LegendaryExplorer.Dialogs
             }
 
             string query = SearchText;
-            tab.ItemsView.Filter = string.IsNullOrWhiteSpace(query)
+            bool favoritesOnly = IsFavoritesTabSelected;
+            tab.ItemsView.Filter = !favoritesOnly && string.IsNullOrWhiteSpace(query)
                 ? null
-                : obj => obj is PlotPickerEntry entry && entry.MatchesSearch(query);
+                : obj => obj is PlotPickerEntry entry
+                         && (!favoritesOnly || entry.IsFavorite)
+                         && entry.MatchesSearch(query);
             tab.ItemsView.Refresh();
 
             int shown = 0;
@@ -398,7 +496,8 @@ namespace LegendaryExplorer.Dialogs
                 tab.SelectedEntry = firstVisible;
             }
 
-            MatchCountText = $"{shown:N0} / {tab.Items.Count:N0}";
+            int totalInScope = favoritesOnly ? tab.Items.Count(item => item.IsFavorite) : tab.Items.Count;
+            MatchCountText = $"{shown:N0} / {totalInScope:N0}";
             OnPropertyChanged(nameof(HasSelectedEntry));
         }
 
@@ -428,9 +527,56 @@ namespace LegendaryExplorer.Dialogs
             }
         }
 
+        private void FavoritesSubTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (ReferenceEquals(e.OriginalSource, FavoritesSubTabControl) && IsFavoritesTabSelected)
+            {
+                ApplyFilterToActiveTab();
+            }
+        }
+
+        private void ToggleFavorite_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if ((sender as FrameworkElement)?.DataContext is PlotPickerEntry entry)
+            {
+                ToggleEntryFavorite(entry);
+            }
+        }
+
+        private void ToggleSelectedFavoriteMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (ActiveSelectedEntry is PlotPickerEntry entry)
+            {
+                ToggleEntryFavorite(entry);
+            }
+        }
+
+        private void ToggleEntryFavorite(PlotPickerEntry entry)
+        {
+            if (entry == null)
+            {
+                return;
+            }
+
+            bool isFavorite = PlotDatabases.TogglePlotFavorite(
+                entry.ElementID,
+                entry.ElementType.ToPlotElementType(),
+                _game,
+                AppDirectories.AppDataFolder);
+            entry.IsFavorite = isFavorite;
+
+            if (IsFavoritesTabSelected)
+            {
+                ApplyFilterToActiveTab();
+            }
+        }
+
         private void PlotsGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
-            if (e.OriginalSource is DependencyObject dep && FindAncestor<DataGridRow>(dep) != null)
+            if (e.OriginalSource is DependencyObject dep
+                && FindAncestor<Button>(dep) == null
+                && FindAncestor<DataGridRow>(dep) != null)
             {
                 ConfirmSelection();
             }
@@ -538,7 +684,8 @@ namespace LegendaryExplorer.Dialogs
                     CollectIds(
                         basegameDb?.Bools.Keys,
                         modContainer?.Mods.SelectMany(m => m.Bools.Keys),
-                        PlotDatabases.GetUserBoolLabelIDs(game))),
+                        PlotDatabases.GetUserBoolLabelIDs(game),
+                        PlotDatabases.GetFavoritePlotIDs(PlotElementType.State, game))),
                 Ints = BuildEntriesForType(
                     game,
                     PlotRecordType.Int,
@@ -546,7 +693,8 @@ namespace LegendaryExplorer.Dialogs
                     CollectIds(
                         basegameDb?.Ints.Keys,
                         modContainer?.Mods.SelectMany(m => m.Ints.Keys),
-                        PlotDatabases.GetUserIntLabelIDs(game))),
+                        PlotDatabases.GetUserIntLabelIDs(game),
+                        PlotDatabases.GetFavoritePlotIDs(PlotElementType.Integer, game))),
                 Floats = BuildEntriesForType(
                     game,
                     PlotRecordType.Float,
@@ -554,7 +702,8 @@ namespace LegendaryExplorer.Dialogs
                     CollectIds(
                         basegameDb?.Floats.Keys,
                         modContainer?.Mods.SelectMany(m => m.Floats.Keys),
-                        PlotDatabases.GetUserFloatLabelIDs(game))),
+                        PlotDatabases.GetUserFloatLabelIDs(game),
+                        PlotDatabases.GetFavoritePlotIDs(PlotElementType.Float, game))),
                 Transitions = BuildEntriesForType(
                     game,
                     PlotRecordType.Transition,
@@ -562,7 +711,8 @@ namespace LegendaryExplorer.Dialogs
                     CollectIds(
                         basegameDb?.Transitions.Keys,
                         modContainer?.Mods.SelectMany(m => m.Transitions.Keys),
-                        PlotDatabases.GetUserTransitionLabelIDs(game))),
+                        PlotDatabases.GetUserTransitionLabelIDs(game),
+                        PlotDatabases.GetFavoritePlotIDs(PlotElementType.Transition, game))),
                 Conditionals = BuildEntriesForType(
                     game,
                     PlotRecordType.Conditional,
@@ -570,7 +720,8 @@ namespace LegendaryExplorer.Dialogs
                     CollectIds(
                         basegameDb?.Conditionals.Keys,
                         modContainer?.Mods.SelectMany(m => m.Conditionals.Keys),
-                        PlotDatabases.GetUserConditionalLabelIDs(game)))
+                        PlotDatabases.GetUserConditionalLabelIDs(game),
+                        PlotDatabases.GetFavoritePlotIDs(PlotElementType.Conditional, game)))
             };
         }
 
@@ -622,7 +773,8 @@ namespace LegendaryExplorer.Dialogs
                     : fallbackPath ?? string.Empty;
 
                 bool inAssetDb = usageCountById.TryGetValue(id, out int usageCount);
-                entries.Add(new PlotPickerEntry(type, id, displayName, semanticLabel, fallbackPath, usageCount, inAssetDb));
+                bool isFavorite = PlotDatabases.IsPlotFavorite(id, elementType, game);
+                entries.Add(new PlotPickerEntry(type, id, displayName, semanticLabel, fallbackPath, usageCount, inAssetDb, isFavorite));
             }
 
             return entries;

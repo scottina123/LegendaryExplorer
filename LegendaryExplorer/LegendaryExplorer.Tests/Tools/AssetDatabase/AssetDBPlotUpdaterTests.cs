@@ -683,6 +683,95 @@ public class AssetDBPlotUpdaterTests
         }
     }
 
+    [TestMethod]
+    public void PlotFavorites_PersistAcrossReload_FireEvents_AndPopulatePlotRecordAndPickerCatalog()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_plot_favs_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var events = new List<(MEGame Game, PlotElementType Type, int Id, bool IsFav)>();
+        void Handler(MEGame g, PlotElementType t, int id, bool fav) => events.Add((g, t, id, fav));
+        PlotDatabases.UserPlotFavoriteChanged += Handler;
+
+        try
+        {
+            PlotDatabases.LoadAllUserPlotLabels(tempDir);
+
+            Assert.IsFalse(PlotDatabases.IsPlotFavorite(101, PlotElementType.State, MEGame.LE3));
+            Assert.IsTrue(PlotDatabases.TogglePlotFavorite(101, PlotElementType.State, MEGame.LE3, tempDir));
+            Assert.IsTrue(PlotDatabases.TogglePlotFavorite(202, PlotElementType.Integer, MEGame.LE3, tempDir));
+            Assert.IsTrue(PlotDatabases.TogglePlotFavorite(303, PlotElementType.Float, MEGame.LE3, tempDir));
+            Assert.IsTrue(PlotDatabases.TogglePlotFavorite(404, PlotElementType.Transition, MEGame.LE3, tempDir));
+            Assert.IsTrue(PlotDatabases.TogglePlotFavorite(505, PlotElementType.Conditional, MEGame.LE3, tempDir));
+
+            // Cross-game isolation
+            Assert.IsFalse(PlotDatabases.IsPlotFavorite(101, PlotElementType.State, MEGame.LE2));
+            // OT/LE share game number 3
+            Assert.IsTrue(PlotDatabases.IsPlotFavorite(101, PlotElementType.Flag, MEGame.ME3));
+
+            Assert.HasCount(5, events);
+
+            // Reload from disk into clean memory
+            PlotDatabases.ResetUserPlotFavorites();
+            Assert.IsFalse(PlotDatabases.IsPlotFavorite(101, PlotElementType.State, MEGame.LE3));
+            PlotDatabases.LoadUserPlotFavorites(tempDir);
+
+            Assert.IsTrue(PlotDatabases.IsPlotFavorite(101, PlotElementType.State, MEGame.LE3));
+            Assert.IsTrue(PlotDatabases.IsPlotFavorite(202, PlotElementType.Integer, MEGame.LE3));
+            Assert.IsTrue(PlotDatabases.IsPlotFavorite(303, PlotElementType.Float, MEGame.LE3));
+            Assert.IsTrue(PlotDatabases.IsPlotFavorite(404, PlotElementType.Transition, MEGame.LE3));
+            Assert.IsTrue(PlotDatabases.IsPlotFavorite(505, PlotElementType.Conditional, MEGame.LE3));
+
+            // PlotRecord.LoadPath sets IsFavorite
+            var boolRec = new PlotRecord(PlotRecordType.Bool, 101);
+            boolRec.LoadPath(MEGame.LE3);
+            Assert.IsTrue(boolRec.IsFavorite);
+
+            var nonFavRec = new PlotRecord(PlotRecordType.Bool, 999999);
+            nonFavRec.LoadPath(MEGame.LE3);
+            Assert.IsFalse(nonFavRec.IsFavorite);
+
+            // PlotPickerDialog.BuildCatalog includes favorited IDs and marks IsFavorite = true
+            var plotUsages = new PlotUsageDB
+            {
+                Bools = [new PlotRecord(PlotRecordType.Bool, 101), new PlotRecord(PlotRecordType.Bool, 102)]
+            };
+            PlotPickerCatalog catalog = PlotPickerDialog.BuildCatalog(MEGame.LE3, plotUsages);
+            PlotPickerEntry favBool = catalog.Bools.FirstOrDefault(e => e.ElementID == 101);
+            PlotPickerEntry otherBool = catalog.Bools.FirstOrDefault(e => e.ElementID == 102);
+            PlotPickerEntry favInt = catalog.Ints.FirstOrDefault(e => e.ElementID == 202);
+            PlotPickerEntry favFloat = catalog.Floats.FirstOrDefault(e => e.ElementID == 303);
+            PlotPickerEntry favTrans = catalog.Transitions.FirstOrDefault(e => e.ElementID == 404);
+            PlotPickerEntry favCond = catalog.Conditionals.FirstOrDefault(e => e.ElementID == 505);
+
+            Assert.IsNotNull(favBool);
+            Assert.IsTrue(favBool.IsFavorite);
+            Assert.IsNotNull(otherBool);
+            Assert.IsFalse(otherBool.IsFavorite);
+            Assert.IsNotNull(favInt);
+            Assert.IsTrue(favInt.IsFavorite);
+            Assert.IsNotNull(favFloat);
+            Assert.IsTrue(favFloat.IsFavorite);
+            Assert.IsNotNull(favTrans);
+            Assert.IsTrue(favTrans.IsFavorite);
+            Assert.IsNotNull(favCond);
+            Assert.IsTrue(favCond.IsFavorite);
+
+            // Unfavorite persists and updates event log
+            Assert.IsFalse(PlotDatabases.TogglePlotFavorite(101, PlotElementType.State, MEGame.LE3, tempDir));
+            Assert.IsFalse(PlotDatabases.IsPlotFavorite(101, PlotElementType.State, MEGame.LE3));
+            Assert.AreEqual((MEGame.LE3, PlotElementType.State, 101, false), events[^1]);
+        }
+        finally
+        {
+            PlotDatabases.UserPlotFavoriteChanged -= Handler;
+            PlotDatabases.ResetAllUserPlotLabels();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
     private static void WriteCndFile(string path, IEnumerable<(int Id, string Source)> entries)
     {
         var cnd = new CNDFile

@@ -9,6 +9,9 @@
         ResizeMode="CanResizeWithGrip"
         WindowStartupLocation="CenterOwner"
         PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisConverter" />
+    </Window.Resources>
     <lexui:BusyIndicator x:Name="PickerBusyIndicator" IsBusy="{Binding IsLoading, FallbackValue=False}" BusyContent="{Binding BusyText}">
         <DockPanel Margin="8">
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" LastChildFill="True">
@@ -38,6 +41,7 @@
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
@@ -52,9 +56,25 @@
                     <TabItem Header="Floats" />
                     <TabItem Header="Transitions" />
                     <TabItem Header="Conditionals" />
+                    <TabItem Header="★ Favorites" />
                 </TabControl>
 
-                <DataGrid Grid.Row="1"
+                <TabControl Grid.Row="1"
+                            x:Name="FavoritesSubTabControl"
+                            BorderThickness="0"
+                            Padding="0"
+                            Margin="10,2,0,0"
+                            Visibility="{Binding IsFavoritesTabSelected, Converter={StaticResource BoolToVisConverter}}"
+                            SelectedIndex="{Binding SelectedFavoritesSubTabIndex, Mode=TwoWay}"
+                            SelectionChanged="FavoritesSubTabControl_SelectionChanged">
+                    <TabItem Header="Bools" />
+                    <TabItem Header="Ints" />
+                    <TabItem Header="Floats" />
+                    <TabItem Header="Transitions" />
+                    <TabItem Header="Conditionals" />
+                </TabControl>
+
+                <DataGrid Grid.Row="2"
                           x:Name="PlotsGrid"
                           ItemsSource="{Binding ActiveItemsView}"
                           SelectedItem="{Binding ActiveSelectedEntry, Mode=TwoWay}"
@@ -71,7 +91,54 @@
                           VirtualizingPanel.VirtualizationMode="Recycling"
                           MouseDoubleClick="PlotsGrid_MouseDoubleClick"
                           PreviewKeyDown="PlotsGrid_KeyDown">
+                    <DataGrid.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Toggle Favorite" Click="ToggleSelectedFavoriteMenuItem_Click" />
+                        </ContextMenu>
+                    </DataGrid.ContextMenu>
                     <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="★" Width="34" CanUserResize="False" SortMemberPath="IsFavorite">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Button Click="ToggleFavorite_Click"
+                                            Focusable="False"
+                                            Cursor="Hand"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Padding="2,0"
+                                            FontSize="13">
+                                        <Button.Style>
+                                            <Style TargetType="Button">
+                                                <Setter Property="Content" Value="☆" />
+                                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
+                                                <Setter Property="ToolTip" Value="Add to Favorites" />
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                                                        <Setter Property="Content" Value="★" />
+                                                        <Setter Property="Foreground" Value="#F5C542" />
+                                                        <Setter Property="ToolTip" Value="Remove from Favorites" />
+                                                    </DataTrigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter Property="Foreground" Value="#FFD75E" />
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                         <DataGridTextColumn Header="ID" Binding="{Binding ElementID}" Width="80" />
                         <DataGridTextColumn Header="Name (Semantic / Plot DB)" Binding="{Binding DisplayName}" Width="2*" />
                         <DataGridTextColumn Header="BioWare / Plot DB Path" Binding="{Binding SecondaryPath}" Width="*" />

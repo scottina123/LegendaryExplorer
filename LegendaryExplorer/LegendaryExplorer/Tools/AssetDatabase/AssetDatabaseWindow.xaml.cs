@@ -1032,8 +1032,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public ICommand OpenInWindowsExplorerCommand { get; set; }
         public ICommand OpenInPlotDBCommand { get; set; }
         public ICommand OpenPEDefinitionCommand { get; set; }
+        public ICommand TogglePlotFavoriteCommand { get; set; }
         public ICommand SetPlotSemanticLabelCommand { get; set; }
         public ICommand ClearPlotSemanticLabelCommand { get; set; }
+
+        public List<PlotRecord> FavoritePlotBools { get; } = new();
+        public List<PlotRecord> FavoritePlotInts { get; } = new();
+        public List<PlotRecord> FavoritePlotFloats { get; } = new();
+        public List<PlotRecord> FavoritePlotTransitions { get; } = new();
+        public List<PlotRecord> FavoritePlotConditionals { get; } = new();
 
         private PlotRecord _semanticLabelTargetRecord;
         private bool _isUpdatingPlotSemanticLabelTextBox;
@@ -1181,6 +1188,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             InitializeComponent();
             ScottinaPreset.Applied += OnScottinaPresetApplied;
             PlotDatabases.UserPlotLabelChanged += OnUserPlotLabelChanged;
+            PlotDatabases.UserPlotFavoriteChanged += OnUserPlotFavoriteChanged;
         }
 
         public AssetDatabaseWindow(MEGame game, bool materialSelectionMode, bool selectMaterialInstancesOnly, string initialMaterialSearchText = null) : this()
@@ -1260,6 +1268,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             OpenInWindowsExplorerCommand = new RelayCommand(OpenFileInWindowsExplorer, IsUsageSelected);
             OpenInPlotDBCommand = new GenericCommand(OpenInPlotDB, IsPlotElementSelected);
             OpenPEDefinitionCommand = new GenericCommand(OpenPEDefinitionInToolset, IsPlotElementSelected);
+            TogglePlotFavoriteCommand = new GenericCommand(ToggleSelectedPlotFavorite, () => CanEditPlotSemanticLabel);
             SetPlotSemanticLabelCommand = new GenericCommand(PromptSetPlotSemanticLabel, () => CanEditPlotSemanticLabel);
             ClearPlotSemanticLabelCommand = new GenericCommand(ClearPlotSemanticLabel, () => CanEditPlotSemanticLabel && HasSelectedPlotSemanticLabel);
             ChangeLocalizationCommand = new RelayCommand((e) => { Localization = (MELocalization)e; });
@@ -1345,6 +1354,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             InvalidateLineSearchIndex();
             ScottinaPreset.Applied -= OnScottinaPresetApplied;
             PlotDatabases.UserPlotLabelChanged -= OnUserPlotLabelChanged;
+            PlotDatabases.UserPlotFavoriteChanged -= OnUserPlotFavoriteChanged;
             // An already-open database can keep its current session without replacing
             // the restored defaults when LEX closes. Subsequent user changes still save.
             if (sessionPreferencesBeforePreset is not { } previous || previous.DatabasePath != CurrentDBPath)
@@ -1904,6 +1914,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             InvalidateLineSearchIndex();
             CurrentDataBase.Clear();
+            ClearFavoritePlotCollections();
             _morphFaceAssets.Clear();
             CurrentDataBase.Game = CurrentGame;
             CurrentDataBase.Localization = Localization;
@@ -3017,12 +3028,21 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             btn_LinePlaybackToggle.IsChecked = false;
             btn_LinePlaybackToggle.IsEnabled = true;
             tabCtrl_plotUsage.SelectedIndex = 0;
+            if (tabCtrl_plotFavorites != null)
+            {
+                tabCtrl_plotFavorites.SelectedIndex = 0;
+            }
             SelectedPlotUsages.ClearEx();
             lstbx_PlotBool.SelectedIndex = -1;
             lstbx_PlotInt.SelectedIndex = -1;
             lstbx_PlotFloat.SelectedIndex = -1;
             lstbx_PlotTrans.SelectedIndex = -1;
             lstbx_PlotCond.SelectedIndex = -1;
+            if (lstbx_FavPlotBool != null) lstbx_FavPlotBool.SelectedIndex = -1;
+            if (lstbx_FavPlotInt != null) lstbx_FavPlotInt.SelectedIndex = -1;
+            if (lstbx_FavPlotFloat != null) lstbx_FavPlotFloat.SelectedIndex = -1;
+            if (lstbx_FavPlotTrans != null) lstbx_FavPlotTrans.SelectedIndex = -1;
+            if (lstbx_FavPlotCond != null) lstbx_FavPlotCond.SelectedIndex = -1;
             bool updateDefaultDB = CurrentGame != MEGame.Unknown;
             switch (p)
             {
@@ -3116,6 +3136,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         RefreshMaterialTextureDropdownFilters();
                         RefreshTextureDropdownFilters();
                         LoadTlkData();
+                        RefreshFavoritePlotCollections(CurrentGame);
                         IsBusy = false;
                         CurrentOverallOperationText = $"Database generated {CurrentDataBase.GenerationDate} Classes: {CurrentDataBase.ClassRecords.Count} " +
                                                       $"Animations: {CurrentDataBase.Animations.Count} Materials: {CurrentDataBase.Materials.Count} Meshes: {CurrentDataBase.Meshes.Count} " +
@@ -3264,6 +3285,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     CollectionViewSource.GetDefaultView(primaryList)?.Refresh();
                 }
 
+                List<PlotRecord> favoriteList = GetFavoritePlotListForElementType(elementType);
+                if (favoriteList != null)
+                {
+                    PlotRecord matchingFavorite = favoriteList.FirstOrDefault(r => r.ElementID == plotId);
+                    if (matchingFavorite != null && !ReferenceEquals(matchingFavorite, matchingRecord))
+                    {
+                        matchingFavorite.LoadPath(CurrentGame);
+                    }
+                    CollectionViewSource.GetDefaultView(favoriteList)?.Refresh();
+                }
+
                 bool isConditional = elementType == PlotElementType.Conditional;
                 bool isTransition = elementType is PlotElementType.Transition or PlotElementType.Consequence;
 
@@ -3401,6 +3433,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Floats)?.Refresh();
             CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Transitions)?.Refresh();
             CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Conditionals)?.Refresh();
+            RefreshFavoritePlotCollections(CurrentGame);
 
             if (currentView == 9)
             {
@@ -3476,6 +3509,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     2 => lstbx_PlotFloat,
                     3 => lstbx_PlotTrans,
                     4 => lstbx_PlotCond,
+                    5 => tabCtrl_plotFavorites?.SelectedIndex switch
+                    {
+                        0 => lstbx_FavPlotBool,
+                        1 => lstbx_FavPlotInt,
+                        2 => lstbx_FavPlotFloat,
+                        3 => lstbx_FavPlotTrans,
+                        4 => lstbx_FavPlotCond,
+                        _ => lstbx_FavPlotBool
+                    },
                     _ => null
                 };
             }
@@ -3504,11 +3546,188 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     2 => CurrentDataBase.PlotUsages.Floats,
                     3 => CurrentDataBase.PlotUsages.Transitions,
                     4 => CurrentDataBase.PlotUsages.Conditionals,
+                    5 => tabCtrl_plotFavorites?.SelectedIndex switch
+                    {
+                        0 => FavoritePlotBools,
+                        1 => FavoritePlotInts,
+                        2 => FavoritePlotFloats,
+                        3 => FavoritePlotTransitions,
+                        4 => FavoritePlotConditionals,
+                        _ => FavoritePlotBools
+                    },
                     _ => null
                 };
             }
 
             return null;
+        }
+
+        private List<PlotRecord> GetFavoritePlotListForElementType(PlotElementType elementType) => elementType switch
+        {
+            PlotElementType.Flag or PlotElementType.State or PlotElementType.SubState => FavoritePlotBools,
+            PlotElementType.Integer => FavoritePlotInts,
+            PlotElementType.Float => FavoritePlotFloats,
+            PlotElementType.Transition or PlotElementType.Consequence => FavoritePlotTransitions,
+            PlotElementType.Conditional => FavoritePlotConditionals,
+            _ => null
+        };
+
+        private void ClearFavoritePlotCollections()
+        {
+            FavoritePlotBools.Clear();
+            FavoritePlotInts.Clear();
+            FavoritePlotFloats.Clear();
+            FavoritePlotTransitions.Clear();
+            FavoritePlotConditionals.Clear();
+            CollectionViewSource.GetDefaultView(FavoritePlotBools)?.Refresh();
+            CollectionViewSource.GetDefaultView(FavoritePlotInts)?.Refresh();
+            CollectionViewSource.GetDefaultView(FavoritePlotFloats)?.Refresh();
+            CollectionViewSource.GetDefaultView(FavoritePlotTransitions)?.Refresh();
+            CollectionViewSource.GetDefaultView(FavoritePlotConditionals)?.Refresh();
+        }
+
+        private void RefreshFavoritePlotCollections(MEGame game)
+        {
+            if (game == MEGame.Unknown || CurrentDataBase?.PlotUsages == null)
+            {
+                ClearFavoritePlotCollections();
+                return;
+            }
+
+            RebuildFavoritePlotList(FavoritePlotBools, CurrentDataBase.PlotUsages.Bools, PlotRecordType.Bool, game);
+            RebuildFavoritePlotList(FavoritePlotInts, CurrentDataBase.PlotUsages.Ints, PlotRecordType.Int, game);
+            RebuildFavoritePlotList(FavoritePlotFloats, CurrentDataBase.PlotUsages.Floats, PlotRecordType.Float, game);
+            RebuildFavoritePlotList(FavoritePlotTransitions, CurrentDataBase.PlotUsages.Transitions, PlotRecordType.Transition, game);
+            RebuildFavoritePlotList(FavoritePlotConditionals, CurrentDataBase.PlotUsages.Conditionals, PlotRecordType.Conditional, game);
+        }
+
+        private static void RebuildFavoritePlotList(
+            List<PlotRecord> target,
+            List<PlotRecord> sourceRecords,
+            PlotRecordType recordType,
+            MEGame game)
+        {
+            PlotElementType elementType = recordType.ToPlotElementType();
+            var favoriteIds = new HashSet<int>(PlotDatabases.GetFavoritePlotIDs(elementType, game));
+            var byId = new Dictionary<int, PlotRecord>();
+
+            if (sourceRecords != null)
+            {
+                foreach (PlotRecord rec in sourceRecords)
+                {
+                    bool isFav = favoriteIds.Contains(rec.ElementID);
+                    rec.IsFavorite = isFav;
+                    if (isFav)
+                    {
+                        byId[rec.ElementID] = rec;
+                    }
+                }
+            }
+
+            foreach (int favId in favoriteIds)
+            {
+                if (!byId.ContainsKey(favId))
+                {
+                    var synthetic = new PlotRecord(recordType, favId);
+                    synthetic.LoadPath(game);
+                    byId[favId] = synthetic;
+                }
+            }
+
+            target.Clear();
+            target.AddRange(byId.Values.OrderBy(r => r.ElementID));
+            CollectionViewSource.GetDefaultView(target)?.Refresh();
+        }
+
+        private void OnUserPlotFavoriteChanged(MEGame changedGame, PlotElementType elementType, int plotId, bool isFavorite)
+        {
+            if (_isClosing || IsBusy || CurrentDataBase?.PlotUsages == null || CurrentGame == MEGame.Unknown)
+            {
+                return;
+            }
+
+            if (CurrentGame.ToLEVersion() != changedGame.ToLEVersion())
+            {
+                return;
+            }
+
+            void Refresh()
+            {
+                if (_isClosing || IsBusy || CurrentDataBase?.PlotUsages == null)
+                {
+                    return;
+                }
+
+                (List<PlotRecord> primaryList, List<PlotRecord> favoriteList, PlotRecordType recordType) = elementType switch
+                {
+                    PlotElementType.Flag or PlotElementType.State or PlotElementType.SubState => (CurrentDataBase.PlotUsages.Bools, FavoritePlotBools, PlotRecordType.Bool),
+                    PlotElementType.Integer => (CurrentDataBase.PlotUsages.Ints, FavoritePlotInts, PlotRecordType.Int),
+                    PlotElementType.Float => (CurrentDataBase.PlotUsages.Floats, FavoritePlotFloats, PlotRecordType.Float),
+                    PlotElementType.Transition or PlotElementType.Consequence => (CurrentDataBase.PlotUsages.Transitions, FavoritePlotTransitions, PlotRecordType.Transition),
+                    PlotElementType.Conditional => (CurrentDataBase.PlotUsages.Conditionals, FavoritePlotConditionals, PlotRecordType.Conditional),
+                    _ => (null, null, PlotRecordType.Bool)
+                };
+
+                if (primaryList == null || favoriteList == null)
+                {
+                    return;
+                }
+
+                PlotRecord matchingPrimary = primaryList.FirstOrDefault(r => r.ElementID == plotId);
+                if (matchingPrimary != null)
+                {
+                    matchingPrimary.IsFavorite = isFavorite;
+                }
+
+                RebuildFavoritePlotList(favoriteList, primaryList, recordType, CurrentGame);
+
+                if (currentView == 9 && tabCtrl_plotUsage?.SelectedIndex == 5)
+                {
+                    Filter();
+                    PlotRecord selected = GetSelectedPlotRecord();
+                    SelectedPlotUsages.Clear();
+                    if (selected != null)
+                    {
+                        SelectedPlotUsages.AddRange(selected.Usages);
+                    }
+                    RefreshUsageView(lstbx_PlotUsages);
+                    SyncSelectedPlotSemanticLabel();
+                }
+            }
+
+            if (Dispatcher.CheckAccess())
+            {
+                Refresh();
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(Refresh);
+            }
+        }
+
+        private void TogglePlotFavorite_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (CurrentGame == MEGame.Unknown)
+            {
+                return;
+            }
+
+            if ((sender as FrameworkElement)?.DataContext is PlotRecord record)
+            {
+                PlotDatabases.TogglePlotFavorite(record.ElementID, record.ElementType.ToPlotElementType(), CurrentGame, AppDirectories.AppDataFolder);
+            }
+        }
+
+        private void ToggleSelectedPlotFavorite()
+        {
+            PlotRecord selected = GetSelectedPlotRecord();
+            if (selected == null || CurrentGame == MEGame.Unknown)
+            {
+                return;
+            }
+
+            PlotDatabases.TogglePlotFavorite(selected.ElementID, selected.ElementType.ToPlotElementType(), CurrentGame, AppDirectories.AppDataFolder);
         }
 
         private void GoToSuperClass(object obj)
@@ -4509,12 +4728,48 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private void PETabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!ReferenceEquals(e.OriginalSource, tabCtrl_plotUsage))
+            {
+                return;
+            }
+
             e.Handled = true;
             if (currentView == 9)
             {
                 CommitPendingPlotSemanticLabelEdit();
                 FilterText = string.Empty;
                 Filter();
+                PlotRecord selectedRecord = GetSelectedPlotRecord();
+                SelectedPlotUsages.Clear();
+                if (selectedRecord != null)
+                {
+                    SelectedPlotUsages.AddRange(selectedRecord.Usages);
+                }
+                RefreshUsageView(lstbx_PlotUsages);
+                SyncSelectedPlotSemanticLabel();
+            }
+        }
+
+        private void PEFavoritesTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!ReferenceEquals(e.OriginalSource, tabCtrl_plotFavorites))
+            {
+                return;
+            }
+
+            e.Handled = true;
+            if (currentView == 9 && tabCtrl_plotUsage?.SelectedIndex == 5)
+            {
+                CommitPendingPlotSemanticLabelEdit();
+                FilterText = string.Empty;
+                Filter();
+                PlotRecord selectedRecord = GetSelectedPlotRecord();
+                SelectedPlotUsages.Clear();
+                if (selectedRecord != null)
+                {
+                    SelectedPlotUsages.AddRange(selectedRecord.Usages);
+                }
+                RefreshUsageView(lstbx_PlotUsages);
                 SyncSelectedPlotSemanticLabel();
             }
         }
@@ -4526,9 +4781,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 CommitPendingPlotSemanticLabelEdit();
                 PlotRecord selectedRecord = GetSelectedPlotRecord();
+                SelectedPlotUsages.Clear();
                 if (selectedRecord != null)
                 {
-                    SelectedPlotUsages.Clear();
                     SelectedPlotUsages.AddRange(selectedRecord.Usages);
                 }
 
@@ -7880,6 +8135,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 // 08/27/2023 - Removed !IsGame1() check on GetConvoLinesBackground()
                 GetConvoLinesBackground();
                 CurrentDataBase.PlotUsages.LoadPlotPaths(game);
+                RefreshFavoritePlotCollections(game);
             }
         }
 

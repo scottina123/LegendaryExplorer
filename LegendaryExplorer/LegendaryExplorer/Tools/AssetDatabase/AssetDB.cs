@@ -920,8 +920,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         };
     }
 
-    public class PlotRecord : IAssetRecord
+    public class PlotRecord : IAssetRecord, INotifyPropertyChanged
     {
+        private bool _isFavorite;
+
+        public event PropertyChangedEventHandler PropertyChanged;
+
         public PlotRecordType ElementType { get; set; }
 
         public int ElementID { get; set; }
@@ -943,6 +947,20 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         [IgnoredMember]
         public MEGame LoadedGame { get; set; }
+
+        [IgnoredMember]
+        public bool IsFavorite
+        {
+            get => _isFavorite;
+            set
+            {
+                if (_isFavorite != value)
+                {
+                    _isFavorite = value;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsFavorite)));
+                }
+            }
+        }
 
         [IgnoredMember]
         public string DisplayText => $"{ElementType} {ElementID}{(string.IsNullOrEmpty(Path) ? "" : $" - {Path}")}";
@@ -967,6 +985,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             Path = !string.IsNullOrEmpty(SemanticLabel)
                 ? SemanticLabel
                 : PlotDatabases.FindPlotPathFromID(ElementID, elementType, game);
+            IsFavorite = PlotDatabases.IsPlotFavorite(ElementID, elementType, game);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Path)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayText)));
 
             if (Usages != null)
             {
@@ -975,6 +996,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     usage.LoadContainerLabel(game);
                 }
             }
+        }
+
+        public void RefreshFavorite(MEGame game)
+        {
+            MEGame effectiveGame = game != MEGame.Unknown ? game : LoadedGame;
+            IsFavorite = effectiveGame != MEGame.Unknown
+                && PlotDatabases.IsPlotFavorite(ElementID, ElementType.ToPlotElementType(), effectiveGame);
         }
 
         public bool MatchesSearch(string searchText, MEGame fallbackGame = MEGame.Unknown)

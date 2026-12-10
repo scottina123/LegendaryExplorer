@@ -55,6 +55,13 @@ namespace LegendaryExplorerCore.PlotDatabase
         private static readonly UserPlotLabelStore UserIntLabelsStore = new("PlotDatabase", "user_int_labels.json", PlotElementType.Integer);
         private static readonly UserPlotLabelStore UserFloatLabelsStore = new("PlotDatabase", "user_float_labels.json", PlotElementType.Float);
 
+        private const string UserPlotFavoritesSubfolder = "PlotDatabase";
+        private const string UserPlotFavoritesFileName = "user_plot_favorites.json";
+        private static readonly object UserPlotFavoritesLock = new();
+        private static readonly Dictionary<int, Dictionary<string, HashSet<int>>> UserPlotFavoritesByGameNumber = new();
+        private static string _userPlotFavoritesAppDataFolder;
+        private static bool _userPlotFavoritesLoaded;
+
         private sealed class UserPlotLabelStore
         {
             private readonly string _subfolder;
@@ -238,6 +245,11 @@ namespace LegendaryExplorerCore.PlotDatabase
         /// Fired after a user semantic label for a plot element is updated or cleared.
         /// </summary>
         public static event Action<MEGame, PlotElementType, int> UserPlotLabelChanged;
+
+        /// <summary>
+        /// Fired after a user favorite flag for a plot element is added or removed.
+        /// </summary>
+        public static event Action<MEGame, PlotElementType, int, bool> UserPlotFavoriteChanged;
 
         private static int GetConditionalLabelGameNumber(MEGame game)
         {
@@ -710,6 +722,7 @@ namespace LegendaryExplorerCore.PlotDatabase
             LoadUserBoolLabels(appDataFolder);
             LoadUserIntLabels(appDataFolder);
             LoadUserFloatLabels(appDataFolder);
+            LoadUserPlotFavorites(appDataFolder);
         }
 
         public static void ResetAllUserPlotLabels()
@@ -719,6 +732,261 @@ namespace LegendaryExplorerCore.PlotDatabase
             ResetUserBoolLabels();
             ResetUserIntLabels();
             ResetUserFloatLabels();
+            ResetUserPlotFavorites();
+        }
+
+        private static string GetCanonicalFavoriteTypeKey(PlotElementType type, out PlotElementType canonicalType)
+        {
+            switch (type)
+            {
+                case PlotElementType.Flag:
+                case PlotElementType.State:
+                case PlotElementType.SubState:
+                    canonicalType = PlotElementType.State;
+                    return "Bool";
+                case PlotElementType.Integer:
+                    canonicalType = PlotElementType.Integer;
+                    return "Int";
+                case PlotElementType.Float:
+                    canonicalType = PlotElementType.Float;
+                    return "Float";
+                case PlotElementType.Conditional:
+                    canonicalType = PlotElementType.Conditional;
+                    return "Conditional";
+                case PlotElementType.Transition:
+                case PlotElementType.Consequence:
+                    canonicalType = PlotElementType.Transition;
+                    return "Transition";
+                default:
+                    canonicalType = PlotElementType.None;
+                    return null;
+            }
+        }
+
+        private static string GetUserPlotFavoritesFilePath(string appDataFolder) =>
+            string.IsNullOrWhiteSpace(appDataFolder)
+                ? null
+                : Path.Combine(appDataFolder, UserPlotFavoritesSubfolder, UserPlotFavoritesFileName);
+
+        /// <summary>
+        /// Loads user-favorited plot element IDs from disk.
+        /// </summary>
+        public static void LoadUserPlotFavorites(string appDataFolder)
+        {
+            lock (UserPlotFavoritesLock)
+            {
+                _userPlotFavoritesAppDataFolder = appDataFolder;
+                _userPlotFavoritesLoaded = true;
+                UserPlotFavoritesByGameNumber.Clear();
+
+                string filePath = GetUserPlotFavoritesFilePath(appDataFolder);
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                {
+                    return;
+                }
+
+                try
+                {
+                    string json = File.ReadAllText(filePath);
+                    var raw = JsonConvert.DeserializeObject<Dictionary<int, Dictionary<string, List<int>>>>(json);
+                    if (raw == null)
+                    {
+                        return;
+                    }
+
+                    foreach (var (gameNumber, types) in raw)
+                    {
+                        if (gameNumber is < 1 or > 3 || types == null)
+                        {
+                            continue;
+                        }
+
+                        var cleanTypes = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var (typeKey, ids) in types)
+                        {
+                            if (string.IsNullOrWhiteSpace(typeKey) || ids == null)
+                            {
+                                continue;
+                            }
+
+                            var cleanIds = new HashSet<int>();
+                            foreach (int id in ids)
+                            {
+                                if (id >= 0)
+                                {
+                                    cleanIds.Add(id);
+                                }
+                            }
+
+                            if (cleanIds.Count > 0)
+                            {
+                                cleanTypes[typeKey.Trim()] = cleanIds;
+                            }
+                        }
+
+                        if (cleanTypes.Count > 0)
+                        {
+                            UserPlotFavoritesByGameNumber[gameNumber] = cleanTypes;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Unable to load user plot favorites from {filePath}: {ex.Message}");
+                }
+            }
+        }
+
+        public static bool IsPlotFavorite(int id, PlotElementType type, MEGame game)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out _);
+            if (gameNumber == 0 || typeKey == null || id < 0)
+            {
+                return false;
+            }
+
+            lock (UserPlotFavoritesLock)
+            {
+                return UserPlotFavoritesByGameNumber.TryGetValue(gameNumber, out var byType)
+                    && byType.TryGetValue(typeKey, out var ids)
+                    && ids.Contains(id);
+            }
+        }
+
+        public static IReadOnlyList<int> GetFavoritePlotIDs(PlotElementType type, MEGame game)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out _);
+            if (gameNumber == 0 || typeKey == null)
+            {
+                return Array.Empty<int>();
+            }
+
+            lock (UserPlotFavoritesLock)
+            {
+                if (UserPlotFavoritesByGameNumber.TryGetValue(gameNumber, out var byType)
+                    && byType.TryGetValue(typeKey, out var ids)
+                    && ids.Count > 0)
+                {
+                    return ids.OrderBy(i => i).ToList();
+                }
+
+                return Array.Empty<int>();
+            }
+        }
+
+        public static void SetPlotFavorite(int id, PlotElementType type, MEGame game, bool isFavorite, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out PlotElementType canonicalType);
+            if (gameNumber == 0 || typeKey == null || id < 0)
+            {
+                return;
+            }
+
+            bool changed = false;
+            lock (UserPlotFavoritesLock)
+            {
+                if (!string.IsNullOrWhiteSpace(appDataFolder))
+                {
+                    if (!_userPlotFavoritesLoaded
+                        || !string.Equals(_userPlotFavoritesAppDataFolder, appDataFolder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LoadUserPlotFavorites(appDataFolder);
+                    }
+                }
+
+                if (isFavorite)
+                {
+                    if (!UserPlotFavoritesByGameNumber.TryGetValue(gameNumber, out var byType))
+                    {
+                        byType = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+                        UserPlotFavoritesByGameNumber[gameNumber] = byType;
+                    }
+
+                    if (!byType.TryGetValue(typeKey, out var ids))
+                    {
+                        ids = new HashSet<int>();
+                        byType[typeKey] = ids;
+                    }
+
+                    changed = ids.Add(id);
+                }
+                else
+                {
+                    if (UserPlotFavoritesByGameNumber.TryGetValue(gameNumber, out var byType)
+                        && byType.TryGetValue(typeKey, out var ids)
+                        && ids.Remove(id))
+                    {
+                        changed = true;
+                        if (ids.Count == 0)
+                        {
+                            byType.Remove(typeKey);
+                        }
+                        if (byType.Count == 0)
+                        {
+                            UserPlotFavoritesByGameNumber.Remove(gameNumber);
+                        }
+                    }
+                }
+
+                if (changed)
+                {
+                    SaveUserPlotFavoritesLocked();
+                }
+            }
+
+            if (changed)
+            {
+                UserPlotFavoriteChanged?.Invoke(game, canonicalType, id, isFavorite);
+            }
+        }
+
+        public static bool TogglePlotFavorite(int id, PlotElementType type, MEGame game, string appDataFolder = null)
+        {
+            bool nextState = !IsPlotFavorite(id, type, game);
+            SetPlotFavorite(id, type, game, nextState, appDataFolder);
+            return nextState;
+        }
+
+        public static void ResetUserPlotFavorites()
+        {
+            lock (UserPlotFavoritesLock)
+            {
+                UserPlotFavoritesByGameNumber.Clear();
+                _userPlotFavoritesAppDataFolder = null;
+                _userPlotFavoritesLoaded = false;
+            }
+        }
+
+        private static void SaveUserPlotFavoritesLocked()
+        {
+            string filePath = GetUserPlotFavoritesFilePath(_userPlotFavoritesAppDataFolder);
+            if (string.IsNullOrEmpty(filePath))
+            {
+                return;
+            }
+
+            string dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            var ordered = new Dictionary<int, Dictionary<string, List<int>>>();
+            foreach (var (gameNumber, byType) in UserPlotFavoritesByGameNumber.OrderBy(kv => kv.Key))
+            {
+                var orderedTypes = new Dictionary<string, List<int>>();
+                foreach (var (typeKey, ids) in byType.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                {
+                    orderedTypes[typeKey] = ids.OrderBy(i => i).ToList();
+                }
+                ordered[gameNumber] = orderedTypes;
+            }
+
+            string json = JsonConvert.SerializeObject(ordered, Formatting.Indented);
+            File.WriteAllText(filePath, json);
         }
 
         public static bool TryGetUserPlotLabel(int id, PlotElementType type, MEGame game, out string label)
