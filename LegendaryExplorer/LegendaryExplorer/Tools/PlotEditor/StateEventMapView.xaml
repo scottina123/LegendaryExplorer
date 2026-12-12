@@ -18,6 +18,16 @@
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
         <plotEditor:NameConverter x:Key="NameConverter" />
         <plotEditor:PlotPathConverter x:Key="PlotPathConverter" />
+        <Style x:Key="BooleanNewValueStyle" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
+            <Setter Property="Width" Value="150" />
+            <Setter Property="Margin" Value="5" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Content" Value="{Binding IsChecked, RelativeSource={RelativeSource Self}}" />
+            <Setter Property="ToolTip" Value="Double-click to switch between True and False." />
+            <EventSetter Event="PreviewMouseLeftButtonDown" Handler="BooleanNewValue_PreviewMouseLeftButtonDown" />
+        </Style>
         <Style TargetType="{x:Type ListBox}" x:Key="ListBoxStyle" BasedOn="{StaticResource {x:Type ListBox}}">
 			<Style.Triggers>
 				<Trigger Property="HasItems" Value="True">
@@ -43,18 +53,18 @@
 			<RowDefinition Height="Auto" />
 		</Grid.RowDefinitions>
 
-     <StackPanel Grid.Column="0" Grid.Row="0" Margin="0,0,0,5" HorizontalAlignment="Left">
+        <StackPanel Grid.Column="0" Grid.Row="0" Margin="0,0,0,5">
             <lexui:WatermarkTextBox
-                Width="200"
-                HorizontalAlignment="Left"
-                Watermark="Search state event IDs, plot IDs, and names"
+                Watermark="Search by event ID, plot ID, plot path, or semantic name"
+                ToolTip="Search state events and their elements by number, original plot path, or semantic name."
                 Text="{Binding StateEventSearchText, UpdateSourceTrigger=PropertyChanged}" />
             <WrapPanel Margin="0,5,0,0">
                 <CheckBox Margin="0,0,10,0" Content="State Event IDs" IsChecked="{Binding SearchStateEventIds}" />
                 <CheckBox Margin="0,0,10,0" Content="Bools" IsChecked="{Binding SearchPlotBools}" />
                 <CheckBox Margin="0,0,10,0" Content="Ints" IsChecked="{Binding SearchPlotInts}" />
                 <CheckBox Margin="0,0,10,0" Content="Floats" IsChecked="{Binding SearchPlotFloats}" />
-                <CheckBox Margin="0,0,10,0" Content="Names" IsChecked="{Binding SearchPlotNames}" />
+                <CheckBox Margin="0,0,10,0" Content="Names" IsChecked="{Binding SearchPlotNames}"
+                          ToolTip="Include both plot paths and semantic names." />
             </WrapPanel>
         </StackPanel>
 
@@ -163,82 +173,126 @@
 					<ColumnDefinition Width="*" />
 				</Grid.ColumnDefinitions>
 				<Grid.RowDefinitions>
+					<RowDefinition Height="Auto" />
 					<RowDefinition Height="*" />
 					<RowDefinition Height="Auto" />
 					<RowDefinition Height="Auto" />
 				</Grid.RowDefinitions>
 
 				<!-- State Event Elements ListBox -->
-				<ListBox x:Name="StateEventElementsListBox" Width="150" Style="{DynamicResource ListBoxStyle}"
+                <lexui:WatermarkTextBox x:Name="StateEventElementSearchBox" Width="150" Margin="0,0,0,5"
+                                        Watermark="Filter elements…"
+                                        ToolTip="Filter this event by plot ID, plot path, semantic name, or value."
+                                        TextChanged="StateEventElementSearchBox_TextChanged" />
+				<ListBox x:Name="StateEventElementsListBox" Grid.Row="1" Width="150" Style="{DynamicResource ListBoxStyle}"
 					Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
 					ItemsSource="{Binding SelectedStateEvent.Value.Elements, NotifyOnTargetUpdated=True}"
 					SelectedItem="{Binding SelectedStateEventElement, Mode=TwoWay}"
 					SelectionMode="Extended">
 					<!-- Resources -->
-					<ListBox.Resources>
-						<DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementBool}">
-                           <StackPanel Width="125">
+                    <ListBox.Resources>
+                        <Style x:Key="ElementSubtitle" TargetType="TextBlock">
+                            <Setter Property="FontSize" Value="10" />
+                            <Setter Property="TextWrapping" Value="Wrap" />
+                            <Style.Triggers>
+                                <Trigger Property="Text" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                        <DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementBool}">
+                            <StackPanel Width="125">
                                 <TextBlock Text="{Binding GlobalBool, StringFormat='Bool: \{0\}'}" />
-                                <TextBlock FontSize="10"
-                                           TextWrapping="Wrap"
-                                           Visibility="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource NullVisibilityConverter}}">
+                                <TextBlock Style="{StaticResource ElementSubtitle}" Text="{Binding NewState, StringFormat='Value: \{0\}'}" />
+                                <TextBlock Style="{StaticResource ElementSubtitle}">
                                     <TextBlock.Text>
                                         <MultiBinding Converter="{StaticResource PlotPathConverter}" ConverterParameter="bool">
-                                            <Binding Path="DataContext.package.Game" ElementName="SelectedStateEventElementContent"/>
-                                            <Binding Path="GlobalBool"/>
+                                            <Binding Path="package.Game" RelativeSource="{RelativeSource AncestorType=plotEditor:StateEventMapView}" />
+                                            <Binding Path="GlobalBool" />
                                         </MultiBinding>
                                     </TextBlock.Text>
                                 </TextBlock>
                             </StackPanel>
-						</DataTemplate>
-						<DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementConsequence}">
-							<TextBlock Text="Consequence" />
-						</DataTemplate>
-						<DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementFloat}">
-                         <StackPanel Width="125">
+                        </DataTemplate>
+                        <DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementConsequence}">
+                            <StackPanel Width="125">
+                                <TextBlock Text="{Binding Consequence, StringFormat='Consequence: \{0\}'}" />
+                                <TextBlock Style="{StaticResource ElementSubtitle}">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{StaticResource PlotPathConverter}" ConverterParameter="transition">
+                                            <Binding Path="package.Game" RelativeSource="{RelativeSource AncestorType=plotEditor:StateEventMapView}" />
+                                            <Binding Path="Consequence" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
+                            </StackPanel>
+                        </DataTemplate>
+                        <DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementFloat}">
+                            <StackPanel Width="125">
                                 <TextBlock Text="{Binding GlobalFloat, StringFormat='Float: \{0\}'}" />
-                                <TextBlock FontSize="10"
-                                           TextWrapping="Wrap"
-                                           Visibility="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource NullVisibilityConverter}}">
+                                <TextBlock Style="{StaticResource ElementSubtitle}" Text="{Binding NewValue, StringFormat='Value: \{0\}'}" />
+                                <TextBlock Style="{StaticResource ElementSubtitle}">
                                     <TextBlock.Text>
                                         <MultiBinding Converter="{StaticResource PlotPathConverter}" ConverterParameter="float">
-                                            <Binding Path="DataContext.package.Game" ElementName="SelectedStateEventElementContent"/>
-                                            <Binding Path="GlobalFloat"/>
+                                            <Binding Path="package.Game" RelativeSource="{RelativeSource AncestorType=plotEditor:StateEventMapView}" />
+                                            <Binding Path="GlobalFloat" />
                                         </MultiBinding>
                                     </TextBlock.Text>
                                 </TextBlock>
                             </StackPanel>
-						</DataTemplate>
-						<DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementFunction}">
-							<TextBlock Text="Function" />
-						</DataTemplate>
-						<DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementInt}">
-                         <StackPanel Width="125">
+                        </DataTemplate>
+                        <DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementFunction}">
+                            <StackPanel Width="125">
+                                <TextBlock Text="Function" />
+                                <TextBlock Style="{StaticResource ElementSubtitle}" Text="{Binding Parameter, StringFormat='Parameter: \{0\}'}" />
+                            </StackPanel>
+                        </DataTemplate>
+                        <DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementInt}">
+                            <StackPanel Width="125">
                                 <TextBlock Text="{Binding GlobalInt, StringFormat='Int: \{0\}'}" />
-                                <TextBlock FontSize="10"
-                                           TextWrapping="Wrap"
-                                           Visibility="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource NullVisibilityConverter}}">
+                                <TextBlock Style="{StaticResource ElementSubtitle}" Text="{Binding NewValue, StringFormat='Value: \{0\}'}" />
+                                <TextBlock Style="{StaticResource ElementSubtitle}">
                                     <TextBlock.Text>
                                         <MultiBinding Converter="{StaticResource PlotPathConverter}" ConverterParameter="int">
-                                            <Binding Path="DataContext.package.Game" ElementName="SelectedStateEventElementContent"/>
-                                            <Binding Path="GlobalInt"/>
+                                            <Binding Path="package.Game" RelativeSource="{RelativeSource AncestorType=plotEditor:StateEventMapView}" />
+                                            <Binding Path="GlobalInt" />
                                         </MultiBinding>
                                     </TextBlock.Text>
                                 </TextBlock>
                             </StackPanel>
-						</DataTemplate>
-						<DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementLocalBool}">
-							<TextBlock Text="Local Bool" />
-						</DataTemplate>
-						<DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementLocalFloat}">
-							<TextBlock Text="Local Float" />
-						</DataTemplate>
-						<DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementLocalInt}">
-							<TextBlock Text="Local Int" />
-						</DataTemplate>
-						<DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementSubstate}">
-							<TextBlock Text="Substate" />
-						</DataTemplate>
+                        </DataTemplate>
+                        <DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementLocalBool}">
+                            <StackPanel Width="125">
+                                <TextBlock Text="Local Bool" />
+                                <TextBlock Style="{StaticResource ElementSubtitle}" Text="{Binding NewValue, StringFormat='Value: \{0\}'}" />
+                            </StackPanel>
+                        </DataTemplate>
+                        <DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementLocalFloat}">
+                            <StackPanel Width="125">
+                                <TextBlock Text="Local Float" />
+                                <TextBlock Style="{StaticResource ElementSubtitle}" Text="{Binding NewValue, StringFormat='Value: \{0\}'}" />
+                            </StackPanel>
+                        </DataTemplate>
+                        <DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementLocalInt}">
+                            <StackPanel Width="125">
+                                <TextBlock Text="Local Int" />
+                                <TextBlock Style="{StaticResource ElementSubtitle}" Text="{Binding NewValue, StringFormat='Value: \{0\}'}" />
+                            </StackPanel>
+                        </DataTemplate>
+                        <DataTemplate DataType="{x:Type stateEventMap:BioStateEventElementSubstate}">
+                            <StackPanel Width="125">
+                                <TextBlock Text="{Binding GlobalBool, StringFormat='Substate: \{0\}'}" />
+                                <TextBlock Style="{StaticResource ElementSubtitle}" Text="{Binding NewState, StringFormat='Value: \{0\}'}" />
+                                <TextBlock Style="{StaticResource ElementSubtitle}">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{StaticResource PlotPathConverter}" ConverterParameter="bool">
+                                            <Binding Path="package.Game" RelativeSource="{RelativeSource AncestorType=plotEditor:StateEventMapView}" />
+                                            <Binding Path="GlobalBool" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
+                            </StackPanel>
+                        </DataTemplate>
 					</ListBox.Resources>
 
                     <ListBox.ItemContainerStyle>
@@ -269,7 +323,7 @@
                 </ListBox>
 
 				<!-- New State Event Element ComboBox -->
-				<ComboBox x:Name="NewStateEventElementComboBox" Grid.Column="0" Grid.Row="1" Margin="0,5,0,0"
+				<ComboBox x:Name="NewStateEventElementComboBox" Grid.Column="0" Grid.Row="2" Margin="0,5,0,0"
 					Tag="{Binding SelectedItem.Tag, RelativeSource={RelativeSource Self}}">
 					<ComboBoxItem Content="Bool" Tag="{x:Static stateEventMap:BioStateEventElementType.Bool}" IsSelected="True" />
 					<ComboBoxItem Content="Consequence" Tag="{x:Static stateEventMap:BioStateEventElementType.Consequence}" />
@@ -283,7 +337,7 @@
 				</ComboBox>
 
 				<!-- State Event Element Buttons -->
-				<Grid Grid.Column="0" Grid.Row="2" Margin="0,5,0,0">
+				<Grid Grid.Column="0" Grid.Row="3" Margin="0,5,0,0">
 					<!-- Grid Definitions -->
 					<Grid.ColumnDefinitions>
 						<ColumnDefinition Width="*" />
@@ -305,7 +359,7 @@
 				</Grid>
                 
                 <!-- Selected State Event Element Detail-->
-                <ContentControl x:Name="SelectedStateEventElementContent" Grid.Column="1" Grid.Row="0" Grid.RowSpan="3" Margin="5,0,5,0" BorderThickness="0"
+                <ContentControl x:Name="SelectedStateEventElementContent" Grid.Column="1" Grid.Row="0" Grid.RowSpan="4" Margin="5,0,5,0" BorderThickness="0"
                                 Content="{Binding SelectedStateEventElement}">
                     <ContentControl.Resources>
                         <!-- Bool Event -->
@@ -352,13 +406,8 @@
 								Content="New Value"
 								HorizontalAlignment="Left" Margin="0,5" VerticalAlignment="Center" />
 
-                                <ComboBox Grid.Column="1" Grid.Row="1"
-								SelectedIndex="{Binding Path=NewState, 
-									Mode=TwoWay, Converter={plotEditor:TypeConverter system:Boolean, system:Int32}}"
-								HorizontalAlignment="Left" Margin="5,5" VerticalAlignment="Center" Width="150">
-                                    <ComboBoxItem Content="False" />
-                                    <ComboBoxItem Content="True" />
-                                </ComboBox>
+                                <ToggleButton Grid.Column="1" Grid.Row="1" Style="{StaticResource BooleanNewValueStyle}"
+                                              IsChecked="{Binding NewState, Mode=TwoWay}" />
 
                                 <!-- Use Param -->
                                 <Label Grid.Column="0" Grid.Row="2"
@@ -693,13 +742,8 @@
                                 <Label Grid.Column="0" Grid.Row="1"
 								Content="New Value" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <ComboBox Grid.Column="1" Grid.Row="1"
-								SelectedIndex="{Binding Path=NewValue, Mode=TwoWay, Converter={plotEditor:TypeConverter system:Boolean, system:Int32}}"
-								Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center">
-
-                                    <ComboBoxItem Content="False" />
-                                    <ComboBoxItem Content="True" />
-                                </ComboBox>
+                                <ToggleButton Grid.Column="1" Grid.Row="1" Style="{StaticResource BooleanNewValueStyle}"
+                                              IsChecked="{Binding NewValue, Mode=TwoWay}" />
 
                                 <!---->
                                 <Label Grid.Column="0" Grid.Row="2"

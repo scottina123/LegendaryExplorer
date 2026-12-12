@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows;
+using Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.Tools.AssetDatabase;
@@ -110,8 +111,7 @@ public class PlotTransitionLabelTests
         }
     }
 
-    [STATestMethod]
-    public void StateEventMapViewAndPlotDatabaseWindowLoadWithSemanticLabelControls()
+    private static void InitializeApplicationResources()
     {
         typeof(Application).GetField("_resourceAssembly", BindingFlags.Static | BindingFlags.NonPublic)!
             .SetValue(null, typeof(PlotManagerWindow).Assembly);
@@ -121,7 +121,60 @@ public class PlotTransitionLabelTests
             app.Resources = (ResourceDictionary)Application.LoadComponent(
                 new Uri("/LegendaryExplorer;component/AppResources.xaml", UriKind.Relative));
         }
+    }
 
+    [STATestMethod]
+    public void StateEventSearchKeepsOriginalPlotPathsAndSemanticNamesSearchable()
+    {
+        InitializeApplicationResources();
+        var transition = PlotDatabases.Le3PlotDatabase.Transitions.Values.First(t => t.Path.Contains('.'));
+        var plot = PlotDatabases.Le3PlotDatabase.Bools.Values.First(b => b.PlotId > 1000 && b.Path.Contains('.'));
+        var flag = new BioStateEventElementBool(plot.PlotId, true);
+        var number = new BioStateEventElementInt(newValue: 42);
+
+        // Keep the test labels in memory, independent of any user label files.
+        PlotDatabases.ResetUserTransitionLabels();
+        PlotDatabases.ResetUserBoolLabels();
+        try
+        {
+            PlotDatabases.SetUserTransitionLabel(transition.PlotId, MEGame.LE3, "Rescue outcome");
+            PlotDatabases.SetUserBoolLabel(plot.PlotId, MEGame.LE3, "Crew rescued");
+            var view = new StateEventMapView();
+            view.AddStateEvent(transition.PlotId, new BioStateEvent([flag, number]) { PlotPath = "Rescue outcome" });
+
+            foreach (string query in new[] { transition.PlotId.ToString(), plot.PlotId.ToString(),
+                         transition.Path, plot.Path, "OUTCOME", "crew rescued" })
+            {
+                view.StateEventSearchText = query;
+                Assert.AreEqual(transition.PlotId, view.VisibleStateEvents.Single().Key, query);
+            }
+
+            view.SearchPlotNames = false;
+            Assert.AreEqual(0, view.VisibleStateEvents.Count);
+            view.SearchPlotNames = true;
+            view.Measure(new Size(1200, 600));
+            view.Arrange(new Rect(0, 0, 1200, 600));
+            foreach (string query in new[] { plot.PlotId.ToString(), plot.Path, "CREW RESCUED", "True" })
+            {
+                view.StateEventElementSearchBox.Text = query;
+                Assert.AreSame(flag, view.StateEventElementsListBox.Items.Cast<object>().Single(), query);
+            }
+
+            view.StateEventElementSearchBox.Text = "42";
+            Assert.AreSame(number, view.SelectedStateEventElement);
+            CollectionAssert.AreEqual(new BioStateEventElement[] { flag, number },
+                view.ToStateEventMap().StateEvents[transition.PlotId].Elements.ToArray());
+        }
+        finally
+        {
+            PlotDatabases.ResetUserBoolLabels();
+        }
+    }
+
+    [STATestMethod]
+    public void StateEventMapViewAndPlotDatabaseWindowLoadWithSemanticLabelControls()
+    {
+        InitializeApplicationResources();
         var stateEventView = new StateEventMapView();
         var stateEventLabelBox = stateEventView.FindName("StateEventLabelTextBox") as WatermarkTextBox;
         Assert.IsNotNull(stateEventLabelBox, "StateEventLabelTextBox should exist and resolve via x:Name.");

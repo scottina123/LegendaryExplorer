@@ -16,6 +16,7 @@ using LegendaryExplorerCore.Gammtek;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorer.Tools.PlotEditor.Dialogs;
 using LegendaryExplorerCore.PlotDatabase;
+using LegendaryExplorerCore.PlotDatabase.PlotElements;
 
 namespace LegendaryExplorer.Tools.PlotEditor
 {
@@ -89,6 +90,10 @@ namespace LegendaryExplorer.Tools.PlotEditor
             set
             {
                 CommitPendingStateEventLabelEdit();
+                if (_selectedStateEvent.Value != value.Value)
+                {
+                    StateEventElementSearchBox.Clear();
+                }
                 SetProperty(ref _selectedStateEvent, value);
                 SyncSelectedStateEventLabel();
                 OnPropertyChanged(nameof(HasSelectedStateEvent));
@@ -256,6 +261,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
+            StateEventElementSearchBox.Clear();
             switch (elementType)
             {
                 case BioStateEventElementType.Bool:
@@ -334,6 +340,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
+            StateEventElementSearchBox.Clear();
             int startValue = dlg.StartingValue;
             int count = dlg.Count;
 
@@ -695,19 +702,14 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
-            var index = SelectedStateEvent.Value.Elements.IndexOf(SelectedStateEventElement);
+            int index = StateEventElementsListBox.SelectedIndex;
 
             if (!SelectedStateEvent.Value.Elements.Remove(SelectedStateEventElement))
             {
                 return;
             }
 
-            if (SelectedStateEvent.Value.Elements.Any())
-            {
-                SelectedStateEventElement = ((index - 1) >= 0)
-                    ? SelectedStateEvent.Value.Elements[index - 1]
-                    : SelectedStateEvent.Value.Elements.First();
-            }
+            StateEventElementsListBox.SelectedIndex = StateEventElementsListBox.HasItems ? Math.Max(0, index - 1) : -1;
         }
 
         public void RemoveSubstateSiblingIndex(int siblingIndex)
@@ -828,74 +830,61 @@ namespace LegendaryExplorer.Tools.PlotEditor
             SelectedStateEvent = VisibleStateEvents.FirstOrDefault();
         }
 
+        private void StateEventElementSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            string searchText = StateEventElementSearchBox.Text.Trim();
+            StateEventElementsListBox.Items.Filter = searchText.Length == 0
+                ? null
+                : item => StateEventElementMatchesSearch((BioStateEventElement)item, searchText, withinEvent: true);
+
+            if (StateEventElementsListBox.SelectedIndex < 0 && StateEventElementsListBox.HasItems)
+            {
+                StateEventElementsListBox.SelectedIndex = 0;
+            }
+        }
+
         private bool StateEventMatchesSearch(KeyValuePair<int, BioStateEvent> stateEventPair, string searchText)
         {
             BioStateEvent stateEvent = stateEventPair.Value;
             return (SearchStateEventIds && SearchTextMatches(stateEventPair.Key, searchText))
-                   || (SearchPlotNames && SearchTextMatches(stateEvent?.PlotPath, searchText))
+                   || (SearchPlotNames && (SearchTextMatches(stateEvent?.PlotPath, searchText)
+                       || PlotNameMatchesSearch(stateEventPair.Key, PlotElementType.Transition, searchText)))
                    || stateEvent?.Elements.Any(element => StateEventElementMatchesSearch(element, searchText)) == true;
         }
 
-        private bool StateEventElementMatchesSearch(BioStateEventElement element, string searchText)
+        private bool StateEventElementMatchesSearch(BioStateEventElement element, string searchText, bool withinEvent = false)
         {
+            // The element filter is independent of the map's search checkboxes.
+            bool PlotMatches(int id, PlotElementType type, bool searchIds) =>
+                ((withinEvent || searchIds) && SearchTextMatches(id, searchText))
+                || ((withinEvent || SearchPlotNames) && PlotNameMatchesSearch(id, type, searchText));
+
+            bool ValueMatches(object value) => withinEvent && searchText.Equals(value.ToString(), StringComparison.OrdinalIgnoreCase);
+
             return element switch
             {
-                BioStateEventElementBool boolElement => PlotElementMatchesSearch(boolElement.GlobalBool, searchText, "bool"),
-                BioStateEventElementSubstate substateElement => PlotElementMatchesSearch(substateElement.GlobalBool, searchText, "bool"),
-                BioStateEventElementInt intElement => PlotElementMatchesSearch(intElement.GlobalInt, searchText, "int"),
-                BioStateEventElementFloat floatElement => PlotElementMatchesSearch(floatElement.GlobalFloat, searchText, "float"),
+                BioStateEventElementBool b => PlotMatches(b.GlobalBool, PlotElementType.State, SearchPlotBools) || ValueMatches(b.NewState),
+                BioStateEventElementInt i => PlotMatches(i.GlobalInt, PlotElementType.Integer, SearchPlotInts) || ValueMatches(i.NewValue),
+                BioStateEventElementFloat f => PlotMatches(f.GlobalFloat, PlotElementType.Float, SearchPlotFloats) || ValueMatches(f.NewValue),
+                BioStateEventElementConsequence c => PlotMatches(c.Consequence, PlotElementType.Transition, SearchStateEventIds),
+                BioStateEventElementSubstate s => PlotMatches(s.GlobalBool, PlotElementType.State, SearchPlotBools)
+                    || PlotMatches(s.ParentIndex, PlotElementType.State, SearchPlotBools)
+                    || s.SiblingIndices.Any(id => PlotMatches(id, PlotElementType.State, SearchPlotBools))
+                    || ValueMatches(s.NewState),
+                BioStateEventElementLocalBool b => ValueMatches(b.NewValue),
+                BioStateEventElementLocalInt i => ValueMatches(i.NewValue),
+                BioStateEventElementLocalFloat f => ValueMatches(f.NewValue),
+                BioStateEventElementFunction f => ValueMatches(f.Parameter),
                 _ => false
             };
         }
 
-        private bool PlotElementMatchesSearch(int id, string searchText, string plotType)
+        private bool PlotNameMatchesSearch(int id, PlotElementType type, string searchText)
         {
-            return ((SearchPlotNames && SearchTextMatches(GetPlotElementPath(id, plotType), searchText))
-                    || (SearchPlotNames && SearchTextMatches(GetPlotElementLabel(id, plotType), searchText))
-                    || (IsPlotTypeFilterEnabled(plotType) && SearchTextMatches(id, searchText)));
-        }
-
-        private bool IsPlotTypeFilterEnabled(string plotType)
-        {
-            return plotType switch
-            {
-                "bool" => SearchPlotBools,
-                "int" => SearchPlotInts,
-                "float" => SearchPlotFloats,
-                _ => false
-            };
-        }
-
-        private string GetPlotElementPath(int id, string plotType)
-        {
-            if (package == null)
-            {
-                return null;
-            }
-
-            return plotType switch
-            {
-                "bool" => PlotDatabases.FindPlotBoolPathByID(id, package.Game),
-                "int" => PlotDatabases.FindPlotIntPathByID(id, package.Game),
-                "float" => PlotDatabases.FindPlotFloatPathByID(id, package.Game),
-                _ => null
-            };
-        }
-
-        private string GetPlotElementLabel(int id, string plotType)
-        {
-            if (package == null)
-            {
-                return null;
-            }
-
-            return plotType switch
-            {
-                "bool" => PlotDatabases.FindPlotBoolByID(id, package.Game)?.Label,
-                "int" => PlotDatabases.FindPlotIntByID(id, package.Game)?.Label,
-                "float" => PlotDatabases.FindPlotFloatByID(id, package.Game)?.Label,
-                _ => null
-            };
+            MEGame game = GetCurrentGame();
+            // A semantic label replaces the displayed path, but both names should still find the plot.
+            return (PlotDatabases.TryGetUserPlotLabel(id, type, game, out string label) && SearchTextMatches(label, searchText))
+                || SearchTextMatches(PlotDatabases.FindPlotElementFromID(id, type, game)?.Path, searchText);
         }
 
         private static bool SearchTextMatches(string value, string searchText)
@@ -981,6 +970,16 @@ namespace LegendaryExplorer.Tools.PlotEditor
         {
             var button = (Button)sender;
             RemoveSubstateSiblingIndex((int)button.Tag);
+        }
+
+        private void BooleanNewValue_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            // The first click only focuses the field. Let the ToggleButton handle the second.
+            if (e.ClickCount != 2)
+            {
+                ((UIElement)sender).Focus();
+                e.Handled = true;
+            }
         }
 
         private void PickStateEventPlot_Click(object sender, RoutedEventArgs e)
