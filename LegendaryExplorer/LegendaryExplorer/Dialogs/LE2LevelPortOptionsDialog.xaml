@@ -6,16 +6,41 @@
     DataContext="{Binding RelativeSource={RelativeSource Self}}"
     WindowStartupLocation="CenterOwner"
     SizeToContent="Height"
-    Width="460"
+    Width="480"
     ResizeMode="NoResize"
     ShowInTaskbar="False"
     Title="Port LE2 level to LE3">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
+    </Window.Resources>
     <StackPanel Margin="12">
         <TextBlock Text="{Binding Heading}" FontWeight="Bold" TextWrapping="Wrap"/>
         <CheckBox Margin="0,12,0,0" IsChecked="{Binding UseHighestMountedFiles}">
             <TextBlock TextWrapping="Wrap"
                        Text="Pull the BioP and BioA files from their highest mounted versions in LE2 (DLC and patch overrides), not from the picked BioP's folder"/>
         </CheckBox>
+        <GroupBox Header="Level name" Margin="0,12,0,0" Padding="6">
+            <StackPanel>
+                <CheckBox IsChecked="{Binding RenameLevel}"
+                          Content="Rename level prefix for the ported BioP and BioA files"
+                          ToolTip="Avoids colliding with LE3 levels that share the same name (such as BioP_CitHub or BioP_OmgHub). Also updates LevelStreaming, BioTriggerStream, and LightComponent references inside the ported files."/>
+                <Grid Margin="0,6,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="New level name:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBox x:Name="NewLevelNameBox"
+                             Grid.Column="1"
+                             Text="{Binding NewLevelName, UpdateSourceTrigger=PropertyChanged}"
+                             IsEnabled="{Binding RenameLevel}"
+                             ToolTip="Enter the new level name without BioP_/BioA_ (for example, LE2CitHub)."/>
+                </Grid>
+                <TextBlock Margin="0,6,0,0" Text="{Binding RenamePreview}" TextWrapping="Wrap" Opacity="0.85"/>
+                <TextBlock Margin="0,4,0,0" Text="{Binding CollisionWarning}" TextWrapping="Wrap" FontStyle="Italic"
+                           Visibility="{Binding HasCollisionWarning, Converter={StaticResource BoolToVisibilityConverter}}"/>
+            </StackPanel>
+        </GroupBox>
         <GroupBox Header="BioWorldInfo in the ported BioP" Margin="0,12,0,0" Padding="6">
             <StackPanel>
                 <CheckBox Content="bCreateAndShowWeapons" IsChecked="{Binding CreateAndShowWeapons}"
@@ -25,7 +50,7 @@
             </StackPanel>
         </GroupBox>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-            <Button Content="Continue" MinWidth="80" IsDefault="True" Click="Continue_Click"/>
+            <Button Content="Continue" MinWidth="80" IsDefault="True" IsEnabled="{Binding CanContinue}" Click="Continue_Click"/>
             <Button Content="Cancel" MinWidth="80" Margin="8,0,0,0" IsCancel="True"/>
         </StackPanel>
     </StackPanel>

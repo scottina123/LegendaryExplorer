@@ -288,6 +288,10 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                     if (node is ExportEntry exportNode)
                     {
                         entry = ImportExport(destPcc, exportNode, newParent.UIndex, rop);
+                        if (newParent is ImportEntry && entry is ExportEntry { Parent: ExportEntry promotedParent })
+                        {
+                            newParent = promotedParent;
+                        }
                     }
                     else
                     {
@@ -383,7 +387,7 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
             // Cause there's a lot of things that seem to have to be manually accounted for
             // To do cross game porting you MUST have a cache object on the ROP
             // or it'll take ages!
-            if (rop.TargetGameDonorDB != null && (sourceExport.indexValue == 0 || sourceExport.Game.ToOppositeGeneration() == destPackage.Game) && rop.Cache != null && CanDonateObject(sourceExport) && !sourceExport.InstancedFullPath.StartsWith("TheWorld.")) // Actors cannot be donors
+            if (rop.TargetGameDonorDB != null && sourceExport.Game != destPackage.Game && (sourceExport.indexValue == 0 || sourceExport.Game.ToOppositeGeneration() == destPackage.Game) && rop.Cache != null && CanDonateObject(sourceExport) && !sourceExport.InstancedFullPath.StartsWith("TheWorld.")) // Actors cannot be donors
             {
                 // Port in donor instead
                 var ifp = sourceExport.InstancedFullPath;
@@ -405,12 +409,17 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                 bool usingRedirectedObject = false;
                 if (donorFiles != null && donorFiles.Any())
                 {
+                    // Prefer official game/DLC donors over DLC_MOD_* packages (and never donate from the destination package itself)
+                    // so a cached mod package with modified material parents cannot override a coherent vanilla donor.
+                    var filteredDonors = OrderDonorFiles(donorFiles, destPackage.FilePath, MEDirectories.GetDefaultGamePath(destPackage.Game), out bool hasOfficialDonor);
                     // See if any packages are open in our cache that already contain this asset
                     IMEPackage donorPackage = null;
                     bool isCached = false;
 
-                    foreach (var df in donorFiles)
+                    foreach (var df in filteredDonors)
                     {
+                        if (hasOfficialDonor && IsModDonorPath(df))
+                            continue;
                         if (!df.RepresentsPackageFilePath())
                         {
                             Debugger.Break(); // LOOKUP INTO DB FAILED
@@ -517,9 +526,16 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                         // Not found in our cache, we need to locate this object and load it into the cache: the first donor file that
                         // actually holds it (the database can list files that don't hold it at this path)
                         ExportEntry testExp = null;
-                        foreach (var donorFile in donorFiles)
+                        foreach (var donorFile in filteredDonors)
                         {
-                            var dfp = Path.Combine(MEDirectories.GetDefaultGamePath(destPackage.Game), donorFile);
+                            if (sourceExport.FileRef.Localization != MELocalization.None
+                                && sourceExport.FileRef.Localization != donorFile.GetUnrealLocalization())
+                            {
+                                continue;
+                            }
+                            var dfp = Path.IsPathRooted(donorFile)
+                                ? donorFile
+                                : Path.Combine(MEDirectories.GetDefaultGamePath(destPackage.Game), donorFile);
                             if (!rop.Cache.TryGetCachedPackage(dfp, true, out donorPackage))
                                 continue;
                             testExp = donorPackage.FindExport(ifp, sourceExport.ClassName)
@@ -612,6 +628,11 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                         return result;
                 }
             }
+
+            // Cooked UE3 packages never parent an ExportEntry under an ImportEntry (idxLink < 0):
+            // the engine fails to load exports with negative OuterIndex (leaving MaterialInstance.Parent null, etc.),
+            // whereas ImportEntry children legally live under ForcedExport Package ExportEntries.
+            link = PromoteImportPackageParentToExport(destPackage, link, rop);
 
             byte[] prePropBinary;
             if (sourceExport.HasStack)
@@ -846,12 +867,82 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                 SuperClass = superclass,
                 Archetype = archetype,
             };
+            if (link > 0 && destPackage.GetUExport(link).IsForcedExport)
+            {
+                newExport.ExportFlags |= UnrealFlags.EExportFlags.ForcedExport;
+            }
             destPackage.AddExport(newExport);
             if (rop.CrossPackageMap != null) // Is this check necessary with ROP?
             {
                 rop.CrossPackageMap[sourceExport] = newExport;
             }
             return newExport;
+        }
+
+        /// <summary>
+        /// If <paramref name="link"/> points to a Package <see cref="ImportEntry"/> (or a nested chain of Package imports),
+        /// promotes that Package chain top-down into <c>ForcedExport</c> Package <see cref="ExportEntry"/> entries,
+        /// reparents any existing children (both imports and exports) and <see cref="RelinkerOptionsPackage.CrossPackageMap"/>
+        /// references onto the new exports, and trashes the replaced Package imports.
+        /// </summary>
+        internal static int PromoteImportPackageParentToExport(IMEPackage destPackage, int link, RelinkerOptionsPackage rop)
+        {
+            if (link >= 0 || !destPackage.TryGetImport(link, out var linkImport))
+                return link;
+
+            var importChain = new Stack<ImportEntry>();
+            IEntry current = linkImport;
+            while (current is ImportEntry imp)
+            {
+                if (!imp.ClassName.CaseInsensitiveEquals("Package"))
+                    return link;
+                importChain.Push(imp);
+                current = imp.Parent;
+            }
+
+            IEntry parentEntry = current;
+            var promoted = new Dictionary<ImportEntry, ExportEntry>(importChain.Count);
+            while (importChain.Count > 0)
+            {
+                var imp = importChain.Pop();
+                string expectedPath = parentEntry != null
+                    ? $"{parentEntry.InstancedFullPath}.{imp.ObjectName.Instanced}"
+                    : imp.ObjectName.Instanced;
+
+                ExportEntry pkgExp = destPackage.FindExport(expectedPath, "Package")
+                    ?? ExportCreator.CreatePackageExport(destPackage, imp.ObjectName, parentEntry, cache: rop?.Cache, forcedExport: true, reuseExisting: false);
+                promoted[imp] = pkgExp;
+
+                int oldUIndex = imp.UIndex;
+                int newUIndex = pkgExp.UIndex;
+                foreach (var childExp in destPackage.Exports)
+                {
+                    if (childExp.idxLink == oldUIndex)
+                        childExp.idxLink = newUIndex;
+                }
+                foreach (var childImp in destPackage.Imports)
+                {
+                    if (childImp.idxLink == oldUIndex)
+                        childImp.idxLink = newUIndex;
+                }
+
+                parentEntry = pkgExp;
+            }
+
+            if (rop?.CrossPackageMap != null)
+            {
+                var keysToUpdate = rop.CrossPackageMap
+                    .Where(kv => kv.Value is ImportEntry v && promoted.ContainsKey(v))
+                    .Select(kv => kv.Key)
+                    .ToList();
+                foreach (var key in keysToUpdate)
+                {
+                    rop.CrossPackageMap[key] = promoted[(ImportEntry)rop.CrossPackageMap[key]];
+                }
+            }
+
+            EntryPruner.TrashPackageImports(destPackage, promoted.Keys);
+            return parentEntry?.UIndex ?? 0;
         }
 
         internal static void ApplyCrossGamePropertyFixes(ExportEntry sourceExport, IMEPackage destPackage, PropertyCollection props)
@@ -1025,6 +1116,39 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                 // LE2 sets bForceDirectLightMap=True on Default__StaticMeshActor.StaticMeshComponent0; LE3 omits it.
                 props.Add(new BoolProperty(true, "bForceDirectLightMap"));
             }
+        }
+
+        internal static bool IsModDonorPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            return path.Contains(@"\DLC_MOD_", StringComparison.OrdinalIgnoreCase)
+                || path.Contains("/DLC_MOD_", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("DLC_MOD_", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static List<string> OrderDonorFiles(IEnumerable<string> donorFiles, string destPackagePath, string defaultGamePath, out bool hasOfficialDonor)
+        {
+            string destFullPath = !string.IsNullOrEmpty(destPackagePath) ? Path.GetFullPath(destPackagePath) : null;
+            var official = new List<string>();
+            var mods = new List<string>();
+            foreach (var df in donorFiles)
+            {
+                if (destFullPath != null)
+                {
+                    string candidatePath = Path.IsPathRooted(df)
+                        ? df
+                        : !string.IsNullOrEmpty(defaultGamePath) ? Path.Combine(defaultGamePath, df) : null;
+                    if (candidatePath != null && string.Equals(Path.GetFullPath(candidatePath), destFullPath, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+                if (IsModDonorPath(df))
+                    mods.Add(df);
+                else
+                    official.Add(df);
+            }
+            hasOfficialDonor = official.Count > 0;
+            official.AddRange(mods);
+            return official;
         }
 
         private static bool CanDonateObject(ExportEntry export)

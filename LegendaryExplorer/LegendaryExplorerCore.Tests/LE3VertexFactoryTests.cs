@@ -402,6 +402,32 @@ public class LE3VertexFactoryTests
         }
     }
 
+    [TestMethod]
+    public void DecalMaterialDefaultsEnableMorphTargetsAndFluidSurfacesAndCacheMorphDecalFactory()
+    {
+        GlobalTest.Init();
+        using var package = MEPackageHandler.CreateMemoryEmptyPackage("LE3DecalDefaults.pcc", MEGame.LE3);
+        var decal = package.CreateExport("Water_Puddle", "DecalMaterial", indexed: false);
+        var compiler = new MaterialShaderCompiler(decal);
+
+        var defaults = compiler.BuildShouldCacheMaterialContext();
+        Assert.IsTrue(defaults.UsedWithDecals);
+        Assert.IsTrue(defaults.UsedWithSkeletalMesh);
+        Assert.IsTrue(defaults.UsedWithFracturedMeshes);
+        Assert.IsTrue(defaults.UsedWithStaticLighting);
+        Assert.IsTrue(defaults.UsedWithMorphTargets, "Default__DecalMaterial sets bUsedWithMorphTargets=True.");
+        Assert.IsTrue(defaults.UsedWithFluidSurfaces, "Default__DecalMaterial sets bUsedWithFluidSurfaces=True.");
+        Assert.IsTrue(TryGetKnownVertexFactoryRegistration("FGPUSkinMorphDecalVertexFactory", out var morphFactory));
+        Assert.IsTrue(TryEvaluateKnownVertexFactoryShouldCache("FGPUSkinMorphDecalVertexFactory", defaults, morphFactory.CreateCacheContext(), out bool shouldCacheMorph));
+        Assert.IsTrue(shouldCacheMorph, "Cooked DecalMaterials must compile FGPUSkinMorphDecalVertexFactory so FMaterialShaderMap::IsComplete succeeds.");
+
+        // Explicit bUsedWithMorphTargets=False overrides the class default.
+        var explicitOff = compiler.BuildShouldCacheMaterialContext(new PropertyCollection { new BoolProperty(false, "bUsedWithMorphTargets") });
+        Assert.IsFalse(explicitOff.UsedWithMorphTargets);
+        Assert.IsTrue(TryEvaluateKnownVertexFactoryShouldCache("FGPUSkinMorphDecalVertexFactory", explicitOff, morphFactory.CreateCacheContext(), out bool shouldCacheMorphOff));
+        Assert.IsFalse(shouldCacheMorphOff);
+    }
+
     private static ShouldCacheMaterialContext Context() => new(false, false, false, false, false, false, false, false);
     private static ShaderParameterBinding Constant(string name, ushort offset) => new(name, ShaderParameterBindingKind.Constant, 0, offset, 16, null);
     private static string Template() => "/*\n%u\n" + string.Concat(Enumerable.Repeat("%s\n", 18)) + "#line %u\n*/";

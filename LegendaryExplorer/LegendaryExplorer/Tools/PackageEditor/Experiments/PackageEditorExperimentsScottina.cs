@@ -759,7 +759,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             if (optionsDialog.ShowDialog() != true)
                 return;
             var options = new LE2LevelPorter.PortOptions(optionsDialog.UseHighestMountedFiles, optionsDialog.CreateAndShowWeapons,
-                optionsDialog.UseCasualAppearance);
+                optionsDialog.UseCasualAppearance, optionsDialog.EffectiveNewLevelName);
 
             var folderDialog = new CommonOpenFileDialog
             {
@@ -802,9 +802,22 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 return;
             }
 
-            string tfcName = GetPortTfcName(outputFolder, Path.GetFileNameWithoutExtension(bioPPath));
+            var outputNames = LE2LevelPorter.BuildOutputNameMap(
+                Path.GetFileNameWithoutExtension(bioPPath),
+                bioAPaths.Select(Path.GetFileNameWithoutExtension),
+                options.NewLevelName);
+            string outputBioPName = outputNames[Path.GetFileNameWithoutExtension(bioPPath)];
+            string tfcName = GetPortTfcName(outputFolder, outputBioPName);
             string tfcPath = Path.Combine(GetCookedFolder(outputFolder), tfcName + ".tfc");
-            string fileList = string.Join("\n", sources.Select(s => $"  {Path.GetFileName(s)}  ({GetGameFolderLabel(s)})"));
+            string fileList = string.Join("\n", sources.Select(s =>
+            {
+                string srcName = Path.GetFileNameWithoutExtension(s);
+                string dstName = outputNames[srcName];
+                string nameDisplay = string.Equals(srcName, dstName, StringComparison.Ordinal)
+                    ? $"{srcName}.pcc"
+                    : $"{srcName}.pcc -> {dstName}.pcc";
+                return $"  {nameDisplay}  ({GetGameFolderLabel(s)})";
+            }));
             string missingText = missing.Count > 0 ? $"\n\nNot found, so not ported: {string.Join(", ", missing)}" : "";
             var answer = MessageBox.Show(pew,
                 $"Port these LE2 files to LE3 in {outputFolder}:\n{fileList}{missingText}\n\n" +

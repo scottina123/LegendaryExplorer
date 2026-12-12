@@ -932,10 +932,12 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
 
                         string donorGamePath = rop.GamePathOverride ?? MEDirectories.GetDefaultGamePath(relinkingExport.Game);
 
-                        // Map relative paths onto the game directory while preserving already rooted paths.
+                        // Map relative paths onto the game directory while preserving already rooted paths,
+                        // preferring official game/DLC donors over DLC_MOD_* packages.
                         candidates = candidates.ConvertAll(x => !string.IsNullOrEmpty(donorGamePath) && !Path.IsPathRooted(x) ? Path.Combine(donorGamePath, x) : x);
+                        var orderedCandidates = EntryImporter.OrderDonorFiles(candidates, relinkingExport.FileRef.FilePath, donorGamePath, out bool hasOfficialCandidate);
 
-                        if (candidates.Any(x => EntryImporter.IsSafeToImportFrom(Path.GetFileName(x), relinkingExport.FileRef))) // Some things are in multiple files, like things in startup files.
+                        if (orderedCandidates.Any(x => EntryImporter.IsSafeToImportFrom(Path.GetFileName(x), relinkingExport.FileRef))) // Some things are in multiple files, like things in startup files.
                         {
                             // It's been moved, we need to change how we import to it.
                             // Depending on if it's ForcedExport or not changes how we reference it
@@ -947,12 +949,15 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                         bool closePackageOnCompletion = true;
                         if (rop.Cache != null)
                         {
-                            // See if any packages are already open to avoid wasting memory
-                            newSourcePackage = rop.Cache.GetFirstCachedPackage(candidates);
-                            for (int index = 0; index < candidates.Count && newSourcePackage == null; index++)
+                            // Prefer cached official donors over cached DLC_MOD_* packages when official donors exist.
+                            var cachedPool = hasOfficialCandidate
+                                ? orderedCandidates.Where(x => !EntryImporter.IsModDonorPath(x)).ToList()
+                                : orderedCandidates;
+                            newSourcePackage = rop.Cache.GetFirstCachedPackage(cachedPool);
+                            for (int index = 0; index < orderedCandidates.Count && newSourcePackage == null; index++)
                             {
                                 // If db has missing file this enumerates to find the correct one
-                                newSourcePackage = rop.Cache.GetCachedPackage(candidates[index], true); // Open package in the cache
+                                newSourcePackage = rop.Cache.GetCachedPackage(orderedCandidates[index], true); // Open package in the cache
                             }
 
                             closePackageOnCompletion = false;
@@ -960,9 +965,10 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                         else
                         {
                             // Just pick the first file
-                            if (candidates.Count > 0 && File.Exists(candidates[0]))
+                            var firstExisting = orderedCandidates.FirstOrDefault(File.Exists);
+                            if (firstExisting != null)
                             {
-                                newSourcePackage = MEPackageHandler.OpenMEPackage(candidates[0]);
+                                newSourcePackage = MEPackageHandler.OpenMEPackage(firstExisting);
                             }
                         }
 

@@ -1568,7 +1568,10 @@ namespace LegendaryExplorerCore.Shaders
                 // FMaterialResource::IsTwoSided ab522a0 reads UMaterial+0x3c0 bit0.
                 IsTwoSided: properties.GetProp<BoolProperty>("TwoSided")?.Value == true,
                 // Resource virtuals +0x128/+0x138 read stored usage bits, not graph contents.
-                UsedWithMorphTargets: properties.GetProp<BoolProperty>("bUsedWithMorphTargets")?.Value == true,
+                // Default__DecalMaterial sets bUsedWithMorphTargets=True in Engine.pcc, so cooked DecalMaterials
+                // omit it and require FGPUSkinMorphDecalVertexFactory in FMaterialShaderMap::IsComplete().
+                UsedWithMorphTargets: properties.GetProp<BoolProperty>("bUsedWithMorphTargets")?.Value ??
+                    material.ClassName == "DecalMaterial",
                 UsedWithInstancedMeshes: properties.GetProp<BoolProperty>("bUsedWithInstancedMeshes")?.Value == true,
                 // Native resource +0xa8: ordinary vtable b94b6b8 returns zero, decal b952a60 returns one.
                 DecalFactoryFallback: material.ClassName == "DecalMaterial",
@@ -1585,7 +1588,8 @@ namespace LegendaryExplorerCore.Shaders
                 UsedWithBeamTrails: properties.GetProp<BoolProperty>("bUsedWithBeamTrails")?.Value == true,
                 UsedWithLensFlare: properties.GetProp<BoolProperty>("bUsedWithLensFlare")?.Value == true,
                 UsedWithFoliage: properties.GetProp<BoolProperty>("bUsedWithFoliage")?.Value == true,
-                UsedWithFluidSurfaces: properties.GetProp<BoolProperty>("bUsedWithFluidSurfaces")?.Value == true);
+                UsedWithFluidSurfaces: properties.GetProp<BoolProperty>("bUsedWithFluidSurfaces")?.Value ??
+                    material.ClassName == "DecalMaterial");
         }
 
         // Observed in captured LE3 compile jobs. Individual shader registrations may add flags such

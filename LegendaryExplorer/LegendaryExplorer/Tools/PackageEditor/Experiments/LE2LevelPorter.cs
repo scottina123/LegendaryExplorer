@@ -35,7 +35,108 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
         /// <param name="UseHighestMountedFiles">Port the highest mounted LE2 version of the BioP and each BioA (DLC and patch overrides).</param>
         /// <param name="CreateAndShowWeapons">bCreateAndShowWeapons on the ported BioP's BioWorldInfo.</param>
         /// <param name="UseCasualAppearance">bUseCasualAppearance on the ported BioP's BioWorldInfo.</param>
-        public sealed record PortOptions(bool UseHighestMountedFiles = false, bool CreateAndShowWeapons = false, bool UseCasualAppearance = false);
+        /// <param name="NewLevelName">Optional new level name replacing the BioP_/BioA_ prefix (e.g. "LE2CitHub" turns BioP_CitHub and BioA_CitHub_100 into BioP_LE2CitHub and BioA_LE2CitHub_100).</param>
+        public sealed record PortOptions(bool UseHighestMountedFiles = false, bool CreateAndShowWeapons = false, bool UseCasualAppearance = false,
+            string NewLevelName = null);
+
+        /// <summary>Returns the level base name with any leading BioP_/BioA_ prefix and .pcc extension removed.</summary>
+        public static string ExtractLevelName(string packageOrFileName)
+        {
+            if (string.IsNullOrWhiteSpace(packageOrFileName)) return "";
+            string name = packageOrFileName.Trim();
+            if (name.EndsWith(".pcc", StringComparison.OrdinalIgnoreCase))
+                name = name[..^4];
+            if (name.StartsWith("BioP_", StringComparison.OrdinalIgnoreCase) || name.StartsWith("BioA_", StringComparison.OrdinalIgnoreCase))
+                name = name[5..];
+            return name;
+        }
+
+        /// <summary>Normalizes a user-entered level name (stripping whitespace, optional .pcc, and optional BioP_/BioA_ prefix).</summary>
+        public static string NormalizeLevelName(string newLevelName)
+        {
+            if (string.IsNullOrWhiteSpace(newLevelName)) return null;
+            string normalized = ExtractLevelName(newLevelName);
+            return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
+        }
+
+        /// <summary>Validates a normalized or raw user-entered level name for UE3 package naming.</summary>
+        public static bool IsValidLevelName(string newLevelName, out string error)
+        {
+            string normalized = NormalizeLevelName(newLevelName);
+            if (string.IsNullOrEmpty(normalized))
+            {
+                error = "Enter a new level name (for example, LE2CitHub).";
+                return false;
+            }
+            if (!char.IsAsciiLetterOrDigit(normalized[0]))
+            {
+                error = "The level name must start with a letter or digit.";
+                return false;
+            }
+            foreach (char c in normalized)
+            {
+                if (!char.IsAsciiLetterOrDigit(c) && c != '_')
+                {
+                    error = $"'{c}' is not valid in a level package name. Use only letters, digits, and underscores.";
+                    return false;
+                }
+            }
+            error = null;
+            return true;
+        }
+
+        /// <summary>
+        /// Maps every source package name (without .pcc) to its output package name (without .pcc).
+        /// When <paramref name="newLevelName"/> is null/empty or matches the BioP's existing level name, names are unchanged.
+        /// BioA packages starting with <c>BioA_&lt;oldLevel&gt;</c> (with or without an underscore separator, e.g. BioA_CitHub_100
+        /// and BioA_OmgHub050_Normandy) have that prefix replaced with <c>BioA_&lt;newLevel&gt;</c>; BioA packages using a different
+        /// level prefix (e.g. BioA_Nor_100 streamed by BioP_EndGm1) receive <c>BioA_&lt;newLevel&gt;_</c> before their original suffix
+        /// so they cannot collide with LE3's own BioA packages.
+        /// </summary>
+        public static Dictionary<string, string> BuildOutputNameMap(string sourceBioPName, IEnumerable<string> sourceBioANames, string newLevelName)
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string oldBase = ExtractLevelName(sourceBioPName);
+            string newBase = NormalizeLevelName(newLevelName);
+            bool renaming = newBase != null && !string.Equals(oldBase, newBase, StringComparison.Ordinal);
+
+            string bioPOut = !renaming
+                ? sourceBioPName
+                : sourceBioPName.StartsWith("BioP_", StringComparison.OrdinalIgnoreCase)
+                    ? $"BioP_{newBase}"
+                    : newBase;
+            map[sourceBioPName] = bioPOut;
+
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { bioPOut };
+            string oldBioAPrefix = $"BioA_{oldBase}";
+            foreach (string bioA in sourceBioANames.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (map.ContainsKey(bioA)) continue;
+                string mapped;
+                if (!renaming)
+                {
+                    mapped = bioA;
+                }
+                else if (oldBase.Length > 0 && bioA.StartsWith(oldBioAPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    mapped = $"BioA_{newBase}{bioA[oldBioAPrefix.Length..]}";
+                }
+                else if (bioA.StartsWith("BioA_", StringComparison.OrdinalIgnoreCase))
+                {
+                    mapped = $"BioA_{newBase}_{bioA[5..]}";
+                }
+                else
+                {
+                    mapped = $"{newBase}_{bioA}";
+                }
+
+                string unique = mapped;
+                for (int suffix = 2; !used.Add(unique); suffix++)
+                    unique = $"{mapped}_{suffix}";
+                map[bioA] = unique;
+            }
+            return map;
+        }
 
         /// <summary>The highest mounted LE2 version of <paramref name="path"/>'s file, or <paramref name="path"/> if LE2 doesn't load one.</summary>
         public static string HighestMounted(string path) =>
@@ -79,10 +180,20 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             IProgress<string> progress)
         {
             options ??= new PortOptions();
+            if (!string.IsNullOrWhiteSpace(options.NewLevelName) && !IsValidLevelName(options.NewLevelName, out string nameError))
+                throw new ArgumentException(nameError, nameof(options));
+
             var report = new List<string>();
             var files = new List<string> { bioPPath };
             files.AddRange(bioAPaths);
             var portedNames = files.Select(Path.GetFileNameWithoutExtension).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var outputNames = BuildOutputNameMap(
+                Path.GetFileNameWithoutExtension(bioPPath),
+                bioAPaths.Select(Path.GetFileNameWithoutExtension),
+                options.NewLevelName);
+            var renameMap = outputNames
+                .Where(kv => !string.Equals(kv.Key, kv.Value, StringComparison.Ordinal))
+                .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
 
             ObjectInstanceDB donors = null;
             string donorPath = AppDirectories.GetObjectDatabasePath(MEGame.LE3);
@@ -118,25 +229,31 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             }
             for (int i = 0; i < files.Count; i++)
             {
-                string name = Path.GetFileName(files[i]);
-                progress?.Report($"Porting {name} ({i + 1} of {files.Count})");
+                string sourceName = Path.GetFileNameWithoutExtension(files[i]);
+                string outputName = outputNames[sourceName];
+                string displayName = string.Equals(sourceName, outputName, StringComparison.Ordinal)
+                    ? $"{sourceName}.pcc"
+                    : $"{sourceName}.pcc -> {outputName}.pcc";
+                progress?.Report($"Porting {displayName} ({i + 1} of {files.Count})");
                 try
                 {
-                    PortFile(files[i], i == 0 ? options : null, outputFolder, tfcPath, tfcPayloads, portedNames, donors, cache, recompiler, progress, report);
+                    PortFile(files[i], outputName, renameMap, i == 0 ? options : null, outputFolder, tfcPath, tfcPayloads, portedNames, donors, cache, recompiler, progress, report);
                 }
                 catch (Exception e)
                 {
-                    report.Add($"{name}: FAILED: {e.Message}");
+                    report.Add($"{displayName}: FAILED: {e.Message}");
                 }
             }
             return report;
         }
 
         /// <param name="bioPOptions">The options for the BioP's WorldInfo; null for a BioA.</param>
-        private static void PortFile(string sourcePath, PortOptions bioPOptions, string outputFolder, string tfcPath, Dictionary<string, int> tfcPayloads, HashSet<string> portedNames,
+        private static void PortFile(string sourcePath, string outputName, IReadOnlyDictionary<string, string> renameMap, PortOptions bioPOptions, string outputFolder, string tfcPath, Dictionary<string, int> tfcPayloads, HashSet<string> portedNames,
             ObjectInstanceDB donors, PackageCache cache, LE3MaterialRecompiler recompiler, IProgress<string> progress, List<string> report)
         {
-            string name = Path.GetFileName(sourcePath);
+            string sourceFileName = Path.GetFileName(sourcePath);
+            string name = outputName + ".pcc";
+            string reportLabel = string.Equals(sourceFileName, name, StringComparison.Ordinal) ? name : $"{sourceFileName} -> {name}";
             using var source = MEPackageHandler.OpenMEPackage(sourcePath);
             if (source.Game != MEGame.LE2)
                 throw new InvalidOperationException($"it is a {source.Game} package, not LE2.");
@@ -156,7 +273,9 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             var placeholders = destLevel.GetChildren().Where(e => e != mainSequence).ToList();
             EntryPruner.TrashEntriesAndDescendants(placeholders);
 
-            var rop = new RelinkerOptionsPackage(cache) { IsCrossGame = true, TargetGameDonorDB = donors, PortImportsMemorySafe = true };
+            // LE2 has no unlocalized Startup.pcc; global materials/textures (like BioG_VfxMaterials.Water_Puddle) live in Startup_INT.pcc,
+            // so PortLocalizationImportsMemorySafe must be enabled for imports that do not exist in LE3 to port cleanly.
+            var rop = new RelinkerOptionsPackage(cache) { IsCrossGame = true, TargetGameDonorDB = donors, PortImportsMemorySafe = true, PortLocalizationImportsMemorySafe = true };
             EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.ReplaceSingularWithRelink, sourceLevel, dest, destLevel, true, rop, out _);
             // The World isn't ported: the template's LE3 World already holds the persistent level, and porting LE2's over it relinks the
             // level a second time, breaking its actor list. LE2's World only adds ExtraReferencedObjects, cook references to the assets
@@ -179,6 +298,9 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
             // Anything the port brought in from other LE2 packages (memory-safe import porting) gets the same treatment.
             var strippedAfterPort = Strip(dest, mainSequence, portedNames);
+
+            // Rewrite streaming, trigger-stream, and cross-level lighting references to the renamed level package names.
+            int renamedRefs = RewriteLevelReferences(dest, renameMap);
 
             string coverError = null;
             try
@@ -315,8 +437,9 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
             // Report
             int materialsFailed = materialOutcomes.Count(o => !o.Success);
-            report.Add($"{name}: ported. Removed {stripped.Sequences} Kismet objects (sequences and their classes) and {stripped.LE2OnlyCount} LE2-only objects"
+            report.Add($"{reportLabel}: ported. Removed {stripped.Sequences} Kismet objects (sequences and their classes) and {stripped.LE2OnlyCount} LE2-only objects"
                        + (strippedAfterPort.Total > 0 ? $", plus {strippedAfterPort.Total} more the port brought in from other LE2 packages" : "")
+                       + (renamedRefs > 0 ? $", updated {renamedRefs} level name references" : "")
                        + $". Rebuilt {rebuiltFromGraphs.Count} of {rebuildCount} materials, instances and terrains from their graphs"
                        + $", and recompiled {materialOutcomes.Count - materialsFailed} of the {materialOutcomes.Count} others from LE2's shaders"
                        + (donorsWithShaders > 0 ? $" ({donorsWithShaders} more are LE3 donors that came with their shaders)" : "")
@@ -448,8 +571,101 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
         private static string StreamedPackageName(IMEPackage package, int levelStreamingUIndex) =>
             package.TryGetUExport(levelStreamingUIndex, out var levelStreaming)
-                ? levelStreaming.GetProperty<NameProperty>("PackageName")?.Value.Name
+                ? levelStreaming.GetProperty<NameProperty>("PackageName")?.Value.Instanced
                 : null;
+
+        /// <summary>
+        /// Rewrites every property referencing a renamed level package (e.g. LevelStreaming.PackageName,
+        /// BioTriggerStream.StreamingStates InChunkName/VisibleChunkNames/LoadChunkNames, and
+        /// LightComponent.OtherLevelsToAffect) so streamed levels resolve to their new package names.
+        /// </summary>
+        public static int RewriteLevelReferences(IMEPackage package, IReadOnlyDictionary<string, string> renameMap)
+        {
+            if (renameMap == null || renameMap.Count == 0) return 0;
+
+            int totalUpdated = 0;
+            foreach (var export in package.Exports)
+            {
+                if (export.IsTrash() || export.IsDefaultObject || export.ClassName == "ShaderCache")
+                    continue;
+                PropertyCollection props;
+                try
+                {
+                    props = export.GetProperties();
+                }
+                catch
+                {
+                    continue;
+                }
+                int updated = RewriteProperties(props, renameMap);
+                if (updated > 0)
+                {
+                    export.WriteProperties(props);
+                    totalUpdated += updated;
+                }
+            }
+
+            if (package is MEPackage mePackage && mePackage.AdditionalPackagesToCook.Count > 0)
+            {
+                for (int i = 0; i < mePackage.AdditionalPackagesToCook.Count; i++)
+                {
+                    if (renameMap.TryGetValue(mePackage.AdditionalPackagesToCook[i], out string renamed))
+                    {
+                        mePackage.AdditionalPackagesToCook[i] = renamed;
+                        totalUpdated++;
+                    }
+                }
+            }
+
+            return totalUpdated;
+        }
+
+        private static int RewriteProperties(PropertyCollection props, IReadOnlyDictionary<string, string> renameMap)
+        {
+            int updated = 0;
+            foreach (var prop in props)
+            {
+                switch (prop)
+                {
+                    case NameProperty np when renameMap.TryGetValue(np.Value.Instanced, out string renamed):
+                        np.Value = NameReference.FromInstancedString(renamed);
+                        updated++;
+                        break;
+                    case ArrayProperty<NameProperty> nameArray:
+                        foreach (var item in nameArray)
+                        {
+                            if (renameMap.TryGetValue(item.Value.Instanced, out string renamed))
+                            {
+                                item.Value = NameReference.FromInstancedString(renamed);
+                                updated++;
+                            }
+                        }
+                        break;
+                    case StrProperty sp when sp.Value != null && renameMap.TryGetValue(sp.Value, out string renamed):
+                        sp.Value = renamed;
+                        updated++;
+                        break;
+                    case ArrayProperty<StrProperty> strArray:
+                        foreach (var item in strArray)
+                        {
+                            if (item.Value != null && renameMap.TryGetValue(item.Value, out string renamed))
+                            {
+                                item.Value = renamed;
+                                updated++;
+                            }
+                        }
+                        break;
+                    case StructProperty st:
+                        updated += RewriteProperties(st.Properties, renameMap);
+                        break;
+                    case ArrayProperty<StructProperty> structArray:
+                        foreach (var item in structArray)
+                            updated += RewriteProperties(item.Properties, renameMap);
+                        break;
+                }
+            }
+            return updated;
+        }
 
         private static bool IsRecompilable(ExportEntry e) =>
             !e.IsDefaultObject && (e.ClassName is "Material" or "DecalMaterial" ||

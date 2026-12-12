@@ -107,6 +107,29 @@ namespace LegendaryExplorerCore.Unreal.BinaryConverters
         }
 
         /// <summary>
+        /// Trashes Package <see cref="ImportEntry"/> entries in place without scanning/modifying unrelated exports
+        /// (safe to call during active cross-package relinking) and strips any resulting trailing trash.
+        /// </summary>
+        internal static void TrashPackageImports(IMEPackage pcc, IEnumerable<ImportEntry> imports)
+        {
+            var toTrash = imports as IReadOnlyCollection<ImportEntry> ?? imports.ToList();
+            if (toTrash.Count == 0)
+                return;
+
+            ExportEntry trashTopLevel = pcc.FindExport(UnrealPackageFile.TrashPackageName);
+            IEntry packageClass = pcc.GetEntryOrAddImport("Core.Package", "Class");
+
+            foreach (var imp in toTrash)
+            {
+                if (imp.ObjectName == "Trash")
+                    continue;
+                trashTopLevel = TrashEntry(imp, trashTopLevel, packageClass);
+            }
+
+            pcc.RemoveTrailingTrash();
+        }
+
+        /// <summary>
         /// Trashes an entry.
         /// </summary>
         /// <param name="entry">Entry to trash</param>
