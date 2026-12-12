@@ -6,6 +6,7 @@ using System.Windows.Input;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI;
+using LegendaryExplorer.Tools.MaterialEditor;
 using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorerCore.Gammtek.Extensions.Collections.Generic;
 using LegendaryExplorerCore.Helpers;
@@ -70,6 +71,14 @@ namespace LegendaryExplorer.Dialogs
             }
         }
 
+        /// <summary>
+        /// Whether imports are always ported memory-safe: they are from another game, where an import often doesn't resolve in the destination's
+        /// </summary>
+        public bool MemorySafeRequired { get; }
+        public bool CanChooseMemorySafe => !MemorySafeRequired;
+
+        public bool CanRebuildMaterials { get; }
+
         public TreeMergeDialog(IEntry sourceEntry, IEntry targetEntry, MEGame targetGame, PackageEditorWindow sourceWindow = null, PackageEditorWindow destWindow = null)
         {
             this.sourceEntry = sourceEntry;
@@ -80,8 +89,13 @@ namespace LegendaryExplorer.Dialogs
             Owner = destWindow;
 
             IsCrossGamePort = sourceEntry.Game != targetGame;
+            CanRebuildMaterials = CrossGameMaterialRebuild.Applies(sourceEntry.Game, targetGame);
             if (IsCrossGamePort)
                 PortUsingDonors = true;
+
+            MemorySafeRequired = IsCrossGamePort && sourceEntry.Game != MEGame.UDK;
+            if (MemorySafeRequired)
+                PortExportsMemorySafe = true;
 
             //target can be null, which means root node
             sourceHasChildren = sourceEntry.FileRef.Exports.Any(x => x.idxLink == sourceEntry.UIndex);
@@ -225,7 +239,9 @@ namespace LegendaryExplorer.Dialogs
             return (sourceEntry is ExportEntry && targetEntry is ExportEntry && sourceEntry.ClassName == targetEntry.ClassName);
         }
 
-        public static PortingOptions GetMergeType(PackageEditorWindow sourceWindow, PackageEditorWindow destWindow, TreeViewEntry sourceItem, TreeViewEntry targetItem, MEGame targetGame)
+        /// <param name="rebuildMaterials">Whether materials ported from another LE game are to have their shaders rebuilt</param>
+        public static PortingOptions GetMergeType(PackageEditorWindow sourceWindow, PackageEditorWindow destWindow, TreeViewEntry sourceItem, TreeViewEntry targetItem, MEGame targetGame,
+            out bool rebuildMaterials)
         {
             TreeMergeDialog tmd = new TreeMergeDialog(sourceItem.Entry, targetItem.Entry, targetGame, sourceWindow: sourceWindow, destWindow: destWindow);
             tmd.ShowDialog(); //modal
@@ -235,6 +251,7 @@ namespace LegendaryExplorer.Dialogs
             tmd.PortingOption.PortExportsAsImportsWhenPossible = tmd.PortExportsAsImportsWhenPossible;
             tmd.PortingOption.PortExportsMemorySafe = tmd.PortExportsMemorySafe;
             tmd.PortingOption.MoveDlcModTexturesToCurrentDlcTfc = tmd.MoveDlcModTexturesToCurrentDlcTfc;
+            rebuildMaterials = tmd.CanRebuildMaterials;
             return tmd.PortingOption;
         }
 

@@ -200,6 +200,8 @@
                     <MenuItem Header="Local Coordinates" IsCheckable="True" IsChecked="{Binding UseLocalCoordsForWidget}" InputGestureText="L"/>
                     <Separator/>
                     <MenuItem Header="Open Selected Actor in Package Editor" Command="{Binding OpenInPackageEditorCommand}"/>
+                    <MenuItem Header="Terrain Editor..." Command="{Binding OpenTerrainEditorCommand}" IsEnabled="{Binding CanEditScene}"
+                              ToolTip="Open the Terrain editor: manage, sculpt and paint the selected terrain"/>
                 </MenuItem>
                 <MenuItem Header="Build" Padding="4" IsEnabled="{Binding CanEditScene}" SubmenuOpened="BuildMenu_SubmenuOpened">
                     <MenuItem Header="Bake Lighting in Lightmass Baker..." Click="OpenInLightmassBaker_Click"
@@ -606,6 +608,9 @@
                         </lexui:DropDownButton.DropDownContent>
                     </lexui:DropDownButton>
                     <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
+                    <Button Content="Terrain" Command="{Binding OpenTerrainEditorCommand}"
+                            ToolTip="Open the Terrain editor: manage, sculpt and paint the selected terrain" AutomationProperties.Name="Terrain editor"/>
+                    <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                     <ToggleButton Content="Top Down" ToolTip="Toggle top-down orthographic view (Numpad 5)" IsChecked="{Binding IsOrthographicView}"/>
                     <StackPanel Orientation="Horizontal" Margin="4,0,0,0" VerticalAlignment="Center"
                                 Visibility="{Binding IsOrthographicView, Converter={StaticResource BoolToVisibilityConverter}}"
@@ -830,9 +835,6 @@
                     </TabItem>
                     <TabItem Header="Place Actors" Visibility="{Binding CanEditScene, Converter={StaticResource BoolToVisibilityConverter}}">
                         <local:PlaceActorsPanel/>
-                    </TabItem>
-                    <TabItem Header="Terrain" Visibility="{Binding CanEditScene, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <local:TerrainPanel/>
                     </TabItem>
                     <TabItem Header="Problems">
                         <local:ProblemsPanel/>

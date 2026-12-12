@@ -274,6 +274,8 @@ public partial class MaterialGraphEditor : UserControl, IDisposable, INotifyProp
         ClearHistory();
         // Inherited values are read again from the parents' files, which may have changed since.
         instanceParents.ReleasePackages();
+        // (what its effects user can be drawn as may be from those files)
+        effectsVariantsStale = true;
         loadedFiles.ReleasePackages();
         ReleaseInstancePreviewMirror();
         moveStart = null;
@@ -433,7 +435,7 @@ public partial class MaterialGraphEditor : UserControl, IDisposable, INotifyProp
     {
         if (!arrangePending || document == null) return;
         arrangePending = false;
-        if (document.IsStock) ArrangeGraph();
+        if (document.IsStock || document.Unarranged) ArrangeGraph();
         else if (document.HasSource) PositionAuthoredOutput();
         FrameGraph();
     }
@@ -450,6 +452,7 @@ public partial class MaterialGraphEditor : UserControl, IDisposable, INotifyProp
         Nodes.Clear();
         SelectedNodes.Clear();
         RefreshInstanceParameters();
+        RefreshEffectsVariants();
         if (document == null || document.IsInstance || !document.GraphAvailable)
         {
             updatingGraph = false;
@@ -514,6 +517,8 @@ public partial class MaterialGraphEditor : UserControl, IDisposable, INotifyProp
                 (update.Change.HasFlag(PackageChange.Add) || update.Change.HasFlag(PackageChange.Remove) || update.Change.HasFlag(PackageChange.Header))))
             foreach (var editor in Nodes.SelectMany(view => view.MadePaneEditors).OfType<MaterialObjectEditor>()) editor.ForgetEntries();
         var changes = updates.Where(update => update.Change.HasFlag(PackageChange.Export)).ToList();
+        // (the opened instance's effects user, its multiplexor or an effect's material may have changed, or been removed)
+        if (changes.Any(update => effectsReadFrom.Contains(update.Index))) RefreshEffectsVariants(reread: true);
         RefreshStaleInstancePreview(changes);
         if (texturePreviews == null || changes.Count == 0) return;
         bool forgotten = texturePreviews.Forget(changes.Select(update => update.Index));
@@ -862,7 +867,7 @@ public partial class MaterialGraphEditor : UserControl, IDisposable, INotifyProp
     {
         var inputs = custom.InputSignatures;
         return MaterialCustomCodeDialog.Edit(Window.GetWindow(this), custom.Title, custom.FunctionSignature(inputs), custom.Code,
-            inputs, MaterialGraphBuild.FindShaderDirectory(destination?.Game ?? MEGame.LE3));
+            inputs, MaterialShaderBuilds.FindShaderDirectory(destination?.Game ?? MEGame.LE3));
     }
 
     private AssetReference PickTexture(string label, MaterialReferenceRequirement requirement) =>
@@ -1345,6 +1350,7 @@ public partial class MaterialGraphEditor : UserControl, IDisposable, INotifyProp
             if (save)
             {
                 var applied = result.Apply(destination);
+                int terrains = result.TerrainCount;
                 // What the instance preview copied may be what was applied.
                 ReleaseInstancePreviewMirror();
                 // Reopen with the real expression UIndexes. Future edits can update those exports.
@@ -1362,7 +1368,8 @@ public partial class MaterialGraphEditor : UserControl, IDisposable, INotifyProp
                 SelectedNodes.Clear();
                 ClearHistory();
                 RefreshNodes();
-                Status.Text = $"Applied {applied.InstancedFullPath}. {AppliedHint}";
+                string rebuilt = terrains == 0 ? "" : $" Rebuilt the shaders of {terrains} terrain{(terrains == 1 ? "" : "s")} using it.";
+                Status.Text = $"Applied {applied.InstancedFullPath}.{rebuilt} {AppliedHint}";
                 MaterialChanged?.Invoke(this, EventArgs.Empty);
                 Applied?.Invoke(this, new(source, applied));
             }

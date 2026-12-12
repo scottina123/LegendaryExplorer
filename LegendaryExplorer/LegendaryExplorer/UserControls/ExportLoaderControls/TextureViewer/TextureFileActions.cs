@@ -30,7 +30,7 @@ internal static class TextureFileActions
 
     public static bool CanEdit(ExportEntry export) => export != null && !export.IsDefaultObject && export.IsTexture() && export.FileRef.CanReconstruct();
 
-    public static bool CanMoveToTfc(ExportEntry export) => CanEdit(export) && export.Game > MEGame.ME1;
+    public static bool CanMoveToTfc(ExportEntry export) => CanEdit(export) && export.Game > MEGame.ME1 && !TextureCacheMover.IsCubemapFace(export) && !TextureCacheMover.IsShadowFactorMap(export);
 
     public static void ExportToFile(ExportEntry export, FrameworkElement owner)
     {

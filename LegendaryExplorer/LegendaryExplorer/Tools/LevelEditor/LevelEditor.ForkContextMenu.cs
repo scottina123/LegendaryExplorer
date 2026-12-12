@@ -254,6 +254,10 @@ public partial class LevelEditor
             contextMenu.Items.Add(snapHereItem);
         }
 
+        // Upstream's Terrain editor (which replaced the Terrain tab), on the terrain clicked
+        if (CanEditScene && actor is TerrainProxy { IsDisposed: false, PendingDeletion: null })
+            contextMenu.Items.Add(new MenuItem { Header = "Open Terrain Editor", Command = OpenTerrainEditorForCommand, CommandParameter = actor });
+
         if (CanEditScene)
         {
             var openPEItem = new MenuItem

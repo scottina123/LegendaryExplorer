@@ -121,7 +121,7 @@ public partial class LevelEditor
     {
         var mesh = slot.Mesh;
         return new(mesh.Actor, slot.Material, $"slot {slot.Index} of {mesh.Actor.ActorName}", "Material",
-            mesh.HasStaticLighting ? ["bUsedWithStaticLighting"] : [],
+            mesh.NewMaterialUsage,
             material =>
             {
                 if (!MaterialChangeRefused(mesh)) ChangeMaterials(() => mesh.ChooseMaterial(slot.Index, material));
@@ -602,6 +602,9 @@ public partial class LevelEditor
                      .Where(key => !previous.TryGetValue(key, out var was) || !substitutes.TryGetValue(key, out var now) || was != now)
                      .Select(key => key.Material).Distinct().ToList())
             QueuePreviewUpdate(material.FileRef, [new PackageUpdate(PackageChange.ExportData, material.UIndex)]);
+        // (and the terrains drawn with them, whose own resources are compiled from them: once the substitutes stop changing for a moment, as a live
+        // preview's do)
+        QueueTerrainRefresh();
     }
 
     /// <summary>

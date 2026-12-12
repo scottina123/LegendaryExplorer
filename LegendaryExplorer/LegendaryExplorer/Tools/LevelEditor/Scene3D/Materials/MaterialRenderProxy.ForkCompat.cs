@@ -121,7 +121,7 @@ public partial class MaterialRenderProxy : ILiveMaterialRenderProxy
     /// <summary>
     /// Previews a texture parameter. <paramref name="texture"/> is the loaded texture for <paramref name="texturePath"/>; null (or no path) removes it
     /// </summary>
-    public void SetTextureParameter(string parameterName, string texturePath, PreviewTextureCache.TextureEntry texture)
+    public void SetPreviewTextureParameter(string parameterName, string texturePath, PreviewTextureCache.TextureEntry texture)
     {
         PreviewTextureBaselines.TryAdd(parameterName, TextureParameterValues.TryGetValue(parameterName, out string baseline) ? (true, baseline) : (false, default));
         if (string.IsNullOrEmpty(texturePath) || texture is null)

@@ -17,11 +17,39 @@ namespace LegendaryExplorerCore.Textures
         public static bool IsBakedLighting(ExportEntry export) =>
             export.ClassName is "LightMapTexture2D" or "ShadowMapTexture2D";
 
+        /// <summary>TextureCube faces must stay package-stored; UE3 does not stream cubemap faces from a TFC.</summary>
+        public static bool IsCubemapFace(ExportEntry export) =>
+            export.Parent?.ClassName == "TextureCube";
+
+        /// <summary>
+        /// Direct shadow-factor maps (<c>ShadowMap2D.bIsShadowFactorTexture = true</c>, the default in UE3 and used by all LE2
+        /// shadow maps) must stay package-stored with <c>NeverStream = true</c>; vanilla LE3 stores 0 of 22,388 shadow-factor maps
+        /// in a TFC and only streams signed-distance-field (<c>bIsShadowFactorTexture = false</c>) shadow maps.
+        /// </summary>
+        public static bool IsShadowFactorMap(ExportEntry export)
+        {
+            if (export.ClassName != "ShadowMapTexture2D" || export.FileRef == null)
+                return false;
+            foreach (var candidate in export.FileRef.Exports)
+            {
+                if (candidate.IsTrash() || candidate.IsDefaultObject || candidate.ClassName != "ShadowMap2D")
+                    continue;
+                var props = candidate.GetProperties();
+                if (props.GetProp<ObjectProperty>("Texture")?.Value != export.UIndex)
+                    continue;
+                if (props.GetProp<BoolProperty>("bIsShadowFactorTexture")?.Value != false)
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// Appends to the destination cache, preserving its GUID and existing offsets.
         /// Keeps the six smallest resident mips for ordinary texture streaming. Baked lighting
         /// also permits moving its top mip when there are six or fewer mips (including single-mip
-        /// shadow maps), without changing NeverStream or the lightmap's streaming flags.
+        /// shadow maps). NeverStream is cleared whenever mips are moved to a cache, because UE3
+        /// refuses to stream external TFC mips while NeverStream is set. TextureCube faces and
+        /// direct shadow-factor maps (<see cref="IsShadowFactorMap"/>) are never moved.
         /// Lighting already using an external cache retains its existing resident/external split.
         /// For LE games, raw (uncompressed) payloads are Oodle-compressed as they move, the way LE caches store them.
         /// Returns the number of relocated mips; zero leaves the export and cache unchanged.
@@ -33,6 +61,8 @@ namespace LegendaryExplorerCore.Textures
         {
             if (!export.IsTexture() || export.Game <= MEGame.ME1)
                 throw new ArgumentException("A ME2/ME3/LE texture is required.", nameof(export));
+            if (IsCubemapFace(export) || IsShadowFactorMap(export))
+                return 0;
 
             var binary = (UTexture2D)ObjectBinary.From(export);
             var props = export.GetProperties();
@@ -107,9 +137,13 @@ namespace LegendaryExplorerCore.Textures
                     mip.Mip = [];
                 }
                 stream.Flush();
+                if (binary.TextureGuid == Guid.Empty)
+                    binary.TextureGuid = Guid.NewGuid();
                 props.AddOrReplaceProp(new NameProperty(Path.GetFileNameWithoutExtension(targetPath), "TextureFileCacheName"));
                 props.AddOrReplaceProp(cacheGuid.ToGuidStructProp("TFCFileGuid"));
-                if (!lighting) props.RemoveNamedProperty("NeverStream");
+                props.RemoveNamedProperty("NeverStream");
+                if (export.ClassName == "ShadowMapTexture2D")
+                    props.AddOrReplaceProp(new BoolProperty(false, "SRGB"));
                 export.WritePropertiesAndBinary(props, binary);
             }
             catch

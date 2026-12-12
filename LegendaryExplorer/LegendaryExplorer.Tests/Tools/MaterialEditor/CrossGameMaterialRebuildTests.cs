@@ -1,0 +1,143 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using LegendaryExplorer.Tools.MaterialEditor;
+using LegendaryExplorerCore;
+using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
+using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace LegendaryExplorer.Tests.Tools.MaterialEditor;
+
+/// <summary>What a port brings from another LE game, rebuilt for the package's (<see cref="CrossGameMaterialRebuild"/>)</summary>
+[TestClass]
+[DoNotParallelize]
+public class CrossGameMaterialRebuildTests
+{
+    [TestInitialize]
+    public void Setup()
+    {
+        SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
+        LegendaryExplorerCoreLib.InitLib(TaskScheduler.FromCurrentSynchronizationContext(), _ => { });
+    }
+
+    [TestMethod]
+    public async Task APortsMaterialsAndTheirStaticInstancesAreRebuiltAndACookedOneIsReported()
+    {
+        if (MaterialShaderBuilds.FindShaderDirectory(MEGame.LE3) == null) Assert.Inconclusive("Set LEX's LE3 installation path.");
+        using var source = MEPackageHandler.CreateMemoryEmptyPackage("PortSource.pcc", MEGame.LE2);
+        var assets = source.CreatePackageExport("Assets");
+
+        // A live graph: an LE2 static-lit material (unset, as LE2's default is), with an append LE2 compiles to nothing past 4 components
+        var glow = source.CreateExport("Glow", "Material", assets, indexed: false);
+        glow.WriteBinary(Material.Create());
+        var color = Expression(source, glow, "MaterialExpressionConstant3Vector");
+        color.WriteProperty(new FloatProperty(0.5f, "G"));
+        var wide = Expression(source, glow, "MaterialExpressionAppendVector");
+        wide.WriteProperties([Input("A", color), Input("B", color), new IntProperty(10, "MaterialExpressionEditorX"), new IntProperty(20, "MaterialExpressionEditorY")]);
+        glow.WriteProperties([
+            new ArrayProperty<ObjectProperty>([new(color.UIndex), new(wide.UIndex)], "Expressions"),
+            Input("EmissiveColor", color), Input("DiffuseColor", wide)
+        ]);
+
+        var instance = source.CreateExport("GlowInst", "MaterialInstanceConstant", assets, indexed: false);
+        instance.WriteProperties([new ObjectProperty(glow.UIndex, "Parent"), new BoolProperty(true, "bHasStaticPermutationResource")]);
+        instance.WriteBinary(MaterialInstance.Create());
+
+        // A cooked one: expressions stripped, nothing to build from
+        source.CreateExport("Cooked", "Material", assets, indexed: false).WriteBinary(Material.Create());
+
+        using var destination = MEPackageHandler.CreateMemoryEmptyPackage("PortTarget.pcc", MEGame.LE3);
+        using var cache = new PackageCache();
+        var rop = new RelinkerOptionsPackage { IsCrossGame = true, Cache = cache, ForceAllowMaterialPorting = true };
+        EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.CloneAllDependencies, assets, destination, null, true, rop, out _);
+
+        using var rebuild = CrossGameMaterialRebuild.Find(destination, rop, destination.Exports);
+        Assert.IsNotNull(rebuild);
+        Assert.AreEqual(3, rebuild.Count);
+        await rebuild.RunAsync(null, CancellationToken.None);
+
+        var outcomes = rebuild.Outcomes.ToDictionary(o => o.Ported.InstancedFullPath, o => o.Problem);
+        Assert.IsNull(outcomes["Assets.Glow"], outcomes["Assets.Glow"]);
+        Assert.IsNull(outcomes["Assets.GlowInst"], outcomes["Assets.GlowInst"]);
+        StringAssert.Contains(outcomes["Assets.Cooked"], "graph isn't available");
+
+        var ported = destination.FindExport("Assets.Glow");
+        Assert.IsTrue(ported.GetProperty<BoolProperty>("bUsedWithStaticLighting").Value, "LE2's default, which LE3's isn't, is written");
+        var expressions = ported.GetProperty<ArrayProperty<ObjectProperty>>("Expressions").Select(e => destination.GetUExport(e.Value)).ToList();
+        Assert.HasCount(2, expressions);
+        Assert.IsTrue(expressions.All(e => e.Parent == ported));
+
+        var resource = ported.GetBinaryData<Material>().SM3MaterialResource;
+        var (_, shaderCache) = MaterialShaderBuilds.ShaderCacheOf(destination);
+        Assert.IsTrue(shaderCache.MaterialShaderMaps.Any(pair => pair.Key.BaseMaterialId == resource.ID), "Its shaders are in the package's cache.");
+        var permutation = destination.FindExport("Assets.GlowInst").GetBinaryData<MaterialInstance>();
+        Assert.AreEqual(resource.ID, permutation.SM3StaticParameterSet.BaseMaterialId, "The instance was rebuilt with it.");
+    }
+
+    [TestMethod]
+    public async Task StandaloneStaticInstanceIsRebuiltAgainstDestinationBase()
+    {
+        if (MaterialShaderBuilds.FindShaderDirectory(MEGame.LE3) == null) Assert.Inconclusive("Set LEX's LE3 installation path.");
+        using var destination = MEPackageHandler.CreateMemoryEmptyPackage("PortTarget.pcc", MEGame.LE3);
+        var destAssets = destination.CreatePackageExport("Assets");
+
+        // An LE3 base material already in the destination (as a donor replacement is), with a static switch
+        var destBase = destination.CreateExport("Master", "Material", destAssets, indexed: false);
+        destBase.WriteBinary(Material.Create());
+        var onColor = Expression(destination, destBase, "MaterialExpressionConstant3Vector");
+        onColor.WriteProperty(new FloatProperty(1f, "R"));
+        var offColor = Expression(destination, destBase, "MaterialExpressionConstant3Vector");
+        offColor.WriteProperty(new FloatProperty(1f, "B"));
+        var sw = Expression(destination, destBase, "MaterialExpressionStaticSwitchParameter");
+        sw.WriteProperties([
+            new NameProperty("UseRed", "ParameterName"),
+            new BoolProperty(false, "DefaultValue"),
+            CommonStructs.GuidProp(Guid.NewGuid(), "ExpressionGUID"),
+            Input("A", onColor), Input("B", offColor)
+        ]);
+        destBase.WriteProperties([
+            new ArrayProperty<ObjectProperty>([new(onColor.UIndex), new(offColor.UIndex), new(sw.UIndex)], "Expressions"),
+            Input("EmissiveColor", sw)
+        ]);
+
+        // An LE2 standalone static-permutation instance whose parent is replaced by destBase (as a donor replacement is)
+        using var source = MEPackageHandler.CreateMemoryEmptyPackage("PortSource.pcc", MEGame.LE2);
+        var srcAssets = source.CreatePackageExport("Assets");
+        var srcInst = source.CreateExport("RedInst", "MaterialInstanceConstant", srcAssets, indexed: false);
+        srcInst.WriteProperties([new BoolProperty(true, "bHasStaticPermutationResource")]);
+        var srcBin = MaterialInstance.Create();
+        srcBin.SM3StaticParameterSet.StaticSwitchParameters = [new StaticParameterSet.StaticSwitchParameter { ParameterName = "UseRed", Value = true, bOverride = true }];
+        srcInst.WriteBinary(srcBin);
+
+        using var cache = new PackageCache();
+        var rop = new RelinkerOptionsPackage { IsCrossGame = true, Cache = cache, ForceAllowMaterialPorting = true };
+        EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.CloneAllDependencies, srcInst, destination, destAssets, true, rop, out _);
+
+        var portedInst = destination.FindExport("Assets.RedInst");
+        portedInst.WriteProperty(new ObjectProperty(destBase.UIndex, "Parent"));
+        using var rebuild = CrossGameMaterialRebuild.Find(destination, rop, [portedInst]);
+        Assert.IsNotNull(rebuild);
+        Assert.AreEqual(1, rebuild.Count);
+        await rebuild.RunAsync(null, CancellationToken.None);
+
+        var outcomes = rebuild.Outcomes.ToDictionary(o => o.Ported.InstancedFullPath, o => o.Problem);
+        Assert.IsNull(outcomes["Assets.RedInst"], outcomes["Assets.RedInst"]);
+        var perm = portedInst.GetBinaryData<MaterialInstance>();
+        var (_, shaderCache) = MaterialShaderBuilds.ShaderCacheOf(destination);
+        Assert.IsTrue(shaderCache.MaterialShaderMaps.ContainsKey(perm.SM3StaticParameterSet), "The standalone instance's shaders are installed.");
+    }
+
+    private static ExportEntry Expression(IMEPackage package, ExportEntry material, string className)
+    {
+        var expression = package.CreateExport($"{className}_0", className, material, indexed: false);
+        expression.WriteProperties([new IntProperty(10, "MaterialExpressionEditorX"), new IntProperty(20, "MaterialExpressionEditorY")]);
+        return expression;
+    }
+
+    private static StructProperty Input(string name, ExportEntry expression) =>
+        new("ExpressionInput", new PropertyCollection { new ObjectProperty(expression.UIndex, "Expression"), new IntProperty(0, "OutputIndex") }, name);
+}

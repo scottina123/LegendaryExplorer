@@ -194,7 +194,8 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
         public CustomImportDependencyDelegate CustomImportDependency { get; set; }
 
         /// <summary>
-        /// Set to true to ignore the game check when porting materials between games. Only use if you know what you're doing.
+        /// Set to true to not report (<see cref="ErrorOccurredCallback"/>) the materials a port brings from another game, which have no shaders in the
+        /// destination until they're recompiled. Only use if you know what you're doing
         /// </summary>
         public bool ForceAllowMaterialPorting { get; set; }
 
@@ -602,11 +603,11 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
             // 01/19/2025 - If classes have changed, we take dest, not source, as otherwise we will bring across wrong properties.
             PropertyCollection props = relinkingExport.ClassName.CaseInsensitiveEquals(sourceExport.ClassName) ? sourceExport.GetProperties() : relinkingExport.GetProperties();
             bool removedProperties = false;
-            if (sourcePcc.Game != relinkingExport.Game && props.Count > 0)
+            if (sourcePcc.Game != relinkingExport.Game && !sourceExport.IsDefaultObject)
             {
-                if (!sourceExport.IsDefaultObject)
+                EntryImporter.ApplyCrossGamePropertyFixes(sourceExport, relinkingExport.FileRef, props);
+                if (props.Count > 0)
                 {
-                    EntryImporter.ApplyCrossGamePropertyFixes(sourceExport, relinkingExport.FileRef, props);
                     props = EntryPruner.RemoveIncompatibleProperties(sourcePcc, props, sourceExport.ClassName, relinkingExport.Game, ref removedProperties);
                     if (removedProperties)
                     {

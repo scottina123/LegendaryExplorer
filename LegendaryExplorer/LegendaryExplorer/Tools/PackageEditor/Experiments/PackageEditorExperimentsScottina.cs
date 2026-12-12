@@ -2543,6 +2543,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
         private static bool IsLargePackageStoredTexture(ExportEntry export)
         {
+            if (TextureCacheMover.IsCubemapFace(export) || TextureCacheMover.IsShadowFactorMap(export)) return false;
             try
             {
                 var texture = new Texture2D(export);

@@ -117,7 +117,7 @@ internal static class BioMorphPreviewPipeline
                 : null;
             foreach (MaterialRenderProxy material in materials)
             {
-                material.SetTextureParameter(name, textureExport?.InstancedFullPath, cachedTexture);
+                material.SetPreviewTextureParameter(name, textureExport?.InstancedFullPath, cachedTexture);
             }
         }
     }

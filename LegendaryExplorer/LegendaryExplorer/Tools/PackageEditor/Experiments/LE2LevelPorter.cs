@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using LegendaryExplorer.Misc;
+using LegendaryExplorer.Tools.MaterialEditor;
 using LegendaryExplorer.Tools.MaterialShaderCompilation;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Packages;
@@ -188,23 +190,67 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 coverError = e.Message;
             }
 
+            // Upstream's cross-game rebuild first: each material's LE2 graph (its own, or LE2's archived stock graph) translated for LE3, written
+            // over the port and built, with its static-permutation instances, and the terrains. The fork's recompile (which recovers a stripped
+            // graph from LE2's shipped shaders) is the fallback for what that can't rebuild.
+            var rebuiltFromGraphs = new HashSet<ExportEntry>();
+            var rebuildProblems = new List<string>();
+            var notRebuilt = new List<(ExportEntry Ported, string Problem)>();
+            int donorsWithShaders = 0;
+            int rebuildCount = 0;
+            var made = dest.Exports.Where(e => !e.IsTrash()).ToList();
+            if (CrossGameMaterialRebuild.Find(dest, rop, made) is { } rebuild)
+            {
+                using (rebuild)
+                {
+                    rebuildCount = rebuild.Count;
+                    progress?.Report($"Rebuilding {rebuild.Count} ported materials, instances and terrains in {name} from their graphs");
+                    try
+                    {
+                        // (this thread owns dest; the rebuild's steps run one after another)
+                        rebuild.RunAsync(progress, CancellationToken.None).GetAwaiter().GetResult();
+                    }
+                    catch (Exception e) when (e is not OutOfMemoryException)
+                    {
+                        rebuildProblems.Add($"the graph rebuild stopped: {e.Message}");
+                    }
+                    foreach (var (ported, problem) in rebuild.Outcomes)
+                    {
+                        if (problem == null) rebuiltFromGraphs.Add(ported);
+                        else notRebuilt.Add((ported, problem));
+                    }
+                }
+            }
+
             List<MaterialRecompileOutcome> materialOutcomes = [];
+            // (reported after the fallback, which takes what it can of these)
             if (recompiler != null)
             {
                 var portedFrom = LE3MaterialRecompiler.PortedSources(rop);
-                var materials = portedFrom.Keys.Where(m => m.FileRef == dest && IsRecompilable(m)
-                    && LE3MaterialRecompiler.NeedsRecompileAfterPort(m, portedFrom[m])).Distinct().ToList();
+                var scanned = recompiler.ScanUses(dest);
+                bool HasMissingUsageFlags(ExportEntry m) =>
+                    m.ClassName is "Material" or "DecalMaterial"
+                    && scanned.TryGetValue(m, out var foundUses)
+                    && LE3MaterialUsageAdvisor.Check(m.GetProperties(), foundUses, m.ClassName).MissingFlags.Count > 0;
+                var materials = portedFrom.Keys.Where(m => m.FileRef == dest && !m.IsTrash() && IsRecompilable(m) && !rebuiltFromGraphs.Contains(m)
+                        && LE3MaterialRecompiler.NeedsRecompileAfterPort(m, portedFrom[m]))
+                    .Concat(dest.Exports.Where(m => !m.IsTrash() && !m.IsDefaultObject && HasMissingUsageFlags(m)))
+                    .Distinct().ToList();
+                // (what the fallback recompiles, it reports; an LE3 donor that came with its shaders needs neither)
+                donorsWithShaders = notRebuilt.RemoveAll(n => !materials.Contains(n.Ported) &&
+                    portedFrom.TryGetValue(n.Ported, out var from) && !LE3MaterialRecompiler.NeedsRecompileAfterPort(n.Ported, from));
+                notRebuilt.RemoveAll(n => materials.Contains(n.Ported));
                 if (materials.Count > 0)
                 {
                     progress?.Report($"Recompiling {materials.Count} materials in {name}");
-                    var scanned = recompiler.ScanUses(dest);
                     IEnumerable<LE3MaterialUsage> Uses(ExportEntry baseMaterial)
                     {
                         // LE2 materials are used with static lighting unless they say otherwise; LE3's aren't.
                         var uses = scanned.TryGetValue(baseMaterial, out var found) ? found.ToList() : [];
-                        if (baseMaterial.GetProperty<BoolProperty>("bUsedWithStaticLighting") == null &&
+                        bool fromLE2 = !portedFrom.TryGetValue(baseMaterial, out var from) || from.Game != dest.Game;
+                        if (fromLE2 && baseMaterial.GetProperty<BoolProperty>("bUsedWithStaticLighting")?.Value != false &&
                             baseMaterial.GetProperty<EnumProperty>("LightingModel")?.Value.Name != "MLM_Unlit")
-                            uses.AddRange(LE3MaterialUsageAdvisor.LightmappedStaticMesh(simpleLightMaps: false));
+                            uses.AddRange(LE3MaterialUsageAdvisor.LightmappedStaticMesh(simpleLightMaps: true));
                         return uses;
                     }
                     materialOutcomes = recompiler.Recompile(materials, Uses, progress,
@@ -217,7 +263,14 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             if (tfcPath != null)
             {
                 progress?.Report($"Moving {name}'s textures to {Path.GetFileName(tfcPath)}");
-                foreach (var texture in dest.Exports.Where(e => e.IsTexture() && ShouldMoveToTfc(e)).ToList())
+                var cubemapFaces = new HashSet<int>();
+                foreach (var cube in dest.Exports.Where(e => !e.IsTrash() && e.ClassName == "TextureCube"))
+                {
+                    foreach (var prop in cube.GetProperties().OfType<ObjectProperty>())
+                        if (prop.Name.Name.StartsWith("Face", StringComparison.Ordinal) && prop.Value > 0)
+                            cubemapFaces.Add(prop.Value);
+                }
+                foreach (var texture in dest.Exports.Where(e => e.IsTexture() && !cubemapFaces.Contains(e.UIndex) && ShouldMoveToTfc(e)).ToList())
                 {
                     try
                     {
@@ -227,6 +280,27 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                     {
                         textureFailures.Add($"{texture.InstancedFullPath}: {e.Message}");
                     }
+                }
+            }
+
+            // Clear stale source-game TFC properties on textures whose mips are all package-stored (e.g. small LE2 DLC placeholders).
+            foreach (var texture in dest.Exports.Where(e => !e.IsTrash() && e.IsTexture()))
+            {
+                if (texture.GetProperty<NameProperty>("TextureFileCacheName") == null) continue;
+                try
+                {
+                    var mips = new Texture2D(texture).Mips.Where(m => m.storageType != StorageTypes.empty).ToList();
+                    if (mips.Count > 0 && mips.All(m => m.IsPackageStored))
+                    {
+                        var props = texture.GetProperties();
+                        props.RemoveNamedProperty("TextureFileCacheName");
+                        props.RemoveNamedProperty("TFCFileGuid");
+                        texture.WriteProperties(props);
+                    }
+                }
+                catch
+                {
+                    // Skip unreadable textures.
                 }
             }
 
@@ -243,7 +317,9 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             int materialsFailed = materialOutcomes.Count(o => !o.Success);
             report.Add($"{name}: ported. Removed {stripped.Sequences} Kismet objects (sequences and their classes) and {stripped.LE2OnlyCount} LE2-only objects"
                        + (strippedAfterPort.Total > 0 ? $", plus {strippedAfterPort.Total} more the port brought in from other LE2 packages" : "")
-                       + $". Recompiled {materialOutcomes.Count - materialsFailed} of {materialOutcomes.Count} materials"
+                       + $". Rebuilt {rebuiltFromGraphs.Count} of {rebuildCount} materials, instances and terrains from their graphs"
+                       + $", and recompiled {materialOutcomes.Count - materialsFailed} of the {materialOutcomes.Count} others from LE2's shaders"
+                       + (donorsWithShaders > 0 ? $" ({donorsWithShaders} more are LE3 donors that came with their shaders)" : "")
                        + (tfcPath != null ? $", moved {texturesMoved} textures to {Path.GetFileName(tfcPath)}" : "") + ".");
             if (worldInfoNote != null)
                 report.Add($"    {worldInfoNote}");
@@ -267,6 +343,8 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 report.Add($"    relink: {relink.Message}");
             if (coverError != null)
                 report.Add($"    cover conversion failed: {coverError}");
+            foreach (string problem in rebuildProblems.Concat(notRebuilt.Select(n => $"{n.Ported.InstancedFullPath}: {n.Problem}")))
+                report.Add($"    not rebuilt: {problem}");
             foreach (var outcome in materialOutcomes.Where(o => !o.Success))
                 report.Add($"    material: {outcome}");
             foreach (string failure in textureFailures)
@@ -378,16 +456,19 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                                    e.IsA("MaterialInstance") && e.GetProperty<BoolProperty>("bHasStaticPermutationResource")?.Value == true);
 
         /// <summary>
-        /// Textures whose mips are all in the package. Ones already in a TFC (LE3 donors) keep it. Baked lighting moves only at
-        /// 1024x1024 and up, like the Funzone's "Move package stored 1024+ textures to TFC"; other textures keep their six smallest mips.
+        /// Textures whose mips are all in the package. Ones already in a TFC (LE3 donors) keep it; TextureCube faces and
+        /// ShadowMapTexture2D exports always stay package-stored (UE3 cannot stream cubemap faces from a TFC, and vanilla LE3
+        /// keeps every direct shadow-factor ShadowMapTexture2D package-stored with NeverStream=True). LightMapTexture2D moves
+        /// only at 1024x1024 and up with a streamable mip chain (> 6 mips); other textures keep their six smallest mips.
         /// </summary>
         private static bool ShouldMoveToTfc(ExportEntry texture)
         {
+            if (TextureCacheMover.IsCubemapFace(texture) || texture.ClassName == "ShadowMapTexture2D") return false;
             try
             {
                 var mips = new Texture2D(texture).Mips.Where(m => m.storageType != StorageTypes.empty).ToList();
-                if (mips.Count == 0 || !mips.All(m => m.IsPackageStored)) return false;
-                if (!TextureCacheMover.IsBakedLighting(texture)) return mips.Count > 6;
+                if (mips.Count <= 6 || !mips.All(m => m.IsPackageStored)) return false;
+                if (!TextureCacheMover.IsBakedLighting(texture)) return true;
                 var top = mips[0];
                 return top.width >= 1024 && top.height >= 1024;
             }

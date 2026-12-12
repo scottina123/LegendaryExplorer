@@ -92,11 +92,14 @@ public class TextureFileActionsTests
             MoveMethod.Invoke(null, [export, "Textures_Destination"]);
 
             int movedCount = Math.Max(1, mipCount - 6);
-            CollectionAssert.AreEqual(prefix.Concat(expectedMips.Take(movedCount).SelectMany(m => m)).ToArray(), File.ReadAllBytes(destination));
+            var moved = (UTexture2D)ObjectBinary.From(export);
+            // Cooked cache bytes move as they are; raw package-stored LE mips are Oodle-compressed on the way, as LE caches hold them
+            bool compressed = !external;
+            byte[][] stored = moved.Mips.Select((m, i) => compressed && i < movedCount ? File.ReadAllBytes(destination).AsSpan(m.DataOffset, m.CompressedSize).ToArray() : expectedMips[i]).ToArray();
+            CollectionAssert.AreEqual(prefix.Concat(stored.Take(movedCount).SelectMany(m => m)).ToArray(), File.ReadAllBytes(destination));
             Assert.AreEqual(new Guid(prefix.AsSpan(0, 16)), CommonStructs.GetGuid(export.GetProperty<StructProperty>("TFCFileGuid")));
             Assert.AreEqual("Textures_Destination", export.GetProperty<NameProperty>("TextureFileCacheName").Value.Name);
             Assert.AreEqual(3, export.GetProperty<IntProperty>("MipTailBaseIdx").Value);
-            var moved = (UTexture2D)ObjectBinary.From(export);
             Assert.AreEqual(binary.TextureGuid, moved.TextureGuid);
             Assert.AreEqual(mipCount, moved.Mips.Count);
             int offset = prefix.Length;
@@ -105,16 +108,29 @@ public class TextureFileActionsTests
                 Assert.AreEqual(binary.Mips[i].SizeX, moved.Mips[i].SizeX);
                 Assert.AreEqual(binary.Mips[i].SizeY, moved.Mips[i].SizeY);
                 Assert.AreEqual(binary.Mips[i].UncompressedSize, moved.Mips[i].UncompressedSize);
-                Assert.AreEqual(binary.Mips[i].CompressedSize, moved.Mips[i].CompressedSize);
                 if (i < movedCount)
                 {
                     Assert.AreEqual(offset, moved.Mips[i].DataOffset);
-                    Assert.AreEqual(binary.Mips[i].StorageType | (StorageTypes)StorageFlags.externalFile, moved.Mips[i].StorageType);
-                    offset += expectedMips[i].Length;
+                    if (compressed)
+                    {
+                        Assert.AreEqual(StorageTypes.extOodle, moved.Mips[i].StorageType);
+                        var mipInfo = new LegendaryExplorerCore.Unreal.Classes.Texture2D(export).Mips[i];
+                        CollectionAssert.AreEqual(expectedMips[i], LegendaryExplorerCore.Unreal.Classes.Texture2D.GetTextureData(mipInfo, MEGame.LE3));
+                    }
+                    else
+                    {
+                        Assert.AreEqual(binary.Mips[i].CompressedSize, moved.Mips[i].CompressedSize);
+                        Assert.AreEqual(binary.Mips[i].StorageType | (StorageTypes)StorageFlags.externalFile, moved.Mips[i].StorageType);
+                    }
+                    offset += stored[i].Length;
                 }
-                else CollectionAssert.AreEqual(expectedMips[i], moved.Mips[i].Mip);
+                else
+                {
+                    Assert.AreEqual(binary.Mips[i].CompressedSize, moved.Mips[i].CompressedSize);
+                    CollectionAssert.AreEqual(expectedMips[i], moved.Mips[i].Mip);
+                }
             }
-            if (className != "Texture2D") Assert.IsTrue(export.GetProperty<BoolProperty>("NeverStream").Value);
+            Assert.IsNull(export.GetProperty<BoolProperty>("NeverStream"));
             if (moved is LightMapTexture2D lightMap) Assert.AreEqual(ELightMapFlags.LMF_None, lightMap.LightMapFlags);
             if (external) CollectionAssert.AreEqual(sourceBytes, File.ReadAllBytes(sourcePath));
         }
@@ -145,6 +161,21 @@ public class TextureFileActionsTests
             Assert.IsFalse(File.Exists(Path.Combine(directory, "Textures_Destination.tfc")));
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public void CanMoveToTfcRejectsDirectShadowFactorMaps()
+    {
+        using var package = MEPackageHandler.CreateMemoryEmptyPackage("Shadows.pcc", MEGame.LE3);
+        var shadowTex = package.CreateExport("ShadowMapTexture2D_0", "ShadowMapTexture2D", indexed: false);
+        var sm2d = package.CreateExport("ShadowMap2D_0", "ShadowMap2D", indexed: false);
+        sm2d.WriteProperties([new ObjectProperty(shadowTex.UIndex, "Texture")]);
+
+        var canMove = typeof(TextureViewerExportLoader).Assembly
+            .GetType("LegendaryExplorer.UserControls.ExportLoaderControls.TextureViewer.TextureFileActions")!
+            .GetMethod("CanMoveToTfc", BindingFlags.Static | BindingFlags.Public)!;
+
+        Assert.IsFalse((bool)canMove.Invoke(null, [shadowTex])!);
     }
 
     private static MethodInfo MoveMethod => typeof(TextureViewerExportLoader).Assembly

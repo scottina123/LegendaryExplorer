@@ -30,6 +30,8 @@
     <Style x:Key="EditorCompactButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="Padding" Value="5,4"/>
     </Style>
+    <!-- Upstream's icon-only button (the Terrain editor's list buttons); the fork's themed buttons need no separate look -->
+    <Style x:Key="EditorIconButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"/>
     <Style x:Key="CommitButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="Padding" Value="10,5"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
@@ -62,6 +64,7 @@
     <!-- Whether time-based material effects move (MeshRenderContext.MaterialTimeTicks): its stopwatch is lit while they do, and dimmed while they hold still -->
     <Style x:Key="MaterialTimeToggle" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
         <Setter Property="Padding" Value="7,4"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="AutomationProperties.Name" Value="Material time"/>
         <Style.Triggers><Trigger Property="IsChecked" Value="False"><Setter Property="Foreground" Value="{StaticResource EditorMuted}"/></Trigger></Style.Triggers>
     </Style>

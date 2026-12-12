@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
+using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace LegendaryExplorerCore.Tests
@@ -127,6 +129,87 @@ namespace LegendaryExplorerCore.Tests
         /// </summary>
         /// <param name="game"></param>
         /// <returns></returns>
+        [TestMethod]
+        public void LE2ToLE3PortPreservesChangedLightAndStaticMeshArchetypeDefaults()
+        {
+            GlobalTest.Init();
+            using var source = MEPackageHandler.CreateMemoryEmptyPackage("LE2Source.pcc", MEGame.LE2);
+            using var dest = MEPackageHandler.CreateMemoryEmptyPackage("LE3Dest.pcc", MEGame.LE3);
+
+            var skyArch = source.GetEntryOrAddImport("Engine.Default__SkyLight.SkyLightComponent0", "SkyLightComponent", "Engine");
+            var spotArch = source.GetEntryOrAddImport("Engine.Default__SpotLight.SpotLightComponent0", "SpotLightComponent", "Engine");
+            var pointArch = source.GetEntryOrAddImport("Engine.Default__PointLight.PointLightComponent0", "PointLightComponent", "Engine");
+            var dirArch = source.GetEntryOrAddImport("Engine.Default__DirectionalLight.DirectionalLightComponent0", "DirectionalLightComponent", "Engine");
+            var smcArch = source.GetEntryOrAddImport("Engine.Default__StaticMeshActor.StaticMeshComponent0", "StaticMeshComponent", "Engine");
+
+            var sky = source.CreateExport("Sky_0", "SkyLightComponent", indexed: false);
+            sky.Archetype = skyArch;
+            sky.WriteProperties([
+                new BoolProperty(false, "UseDirectLightMap"),
+                new StructProperty("LightingChannelContainer", new PropertyCollection
+                {
+                    new BoolProperty(false, "Dynamic"),
+                    new BoolProperty(true, "Unnamed_1")
+                }, "LightingChannels")
+            ]);
+            sky.WriteBinary(LightComponent.Create());
+
+            // Zero-property SkyLightComponent (relies entirely on LE2 archetype defaults)
+            var bareSky = source.CreateExport("Sky_Bare", "SkyLightComponent", indexed: false);
+            bareSky.Archetype = skyArch;
+            bareSky.WritePropertiesAndBinary([], LightComponent.Create());
+
+            var spot = source.CreateExport("Spot_0", "SpotLightComponent", indexed: false);
+            spot.Archetype = spotArch;
+            spot.WritePropertiesAndBinary([], LightComponent.Create());
+
+            var point = source.CreateExport("Point_0", "PointLightComponent", indexed: false);
+            point.Archetype = pointArch;
+            point.WritePropertiesAndBinary([], LightComponent.Create());
+
+            var dir = source.CreateExport("Dir_0", "DirectionalLightComponent", indexed: false);
+            dir.Archetype = dirArch;
+            dir.WritePropertiesAndBinary([], LightComponent.Create());
+
+            var smc = source.CreateExport("SMC_0", "StaticMeshComponent", indexed: false);
+            smc.Archetype = smcArch;
+            smc.WritePropertiesAndBinary([], StaticMeshComponent.Create());
+
+            var rop = new RelinkerOptionsPackage { IsCrossGame = true };
+            foreach (var exp in new[] { sky, bareSky, spot, point, dir, smc })
+            {
+                EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.CloneAllDependencies, exp, dest, null, true, rop, out _);
+            }
+
+            var dSky = dest.FindExport("Sky_0");
+            Assert.IsFalse(dSky.GetProperty<BoolProperty>("UseDirectLightMap").Value, "Explicit LE2 UseDirectLightMap=False must be kept.");
+            var dSkyCh = dSky.GetProperty<StructProperty>("LightingChannels");
+            Assert.IsTrue(dSkyCh.GetProp<BoolProperty>("Static").Value, "LE2 SkyLight default Static=True must be preserved against LE3's Static=False.");
+            Assert.IsTrue(dSkyCh.GetProp<BoolProperty>("CompositeDynamic").Value, "LE2 SkyLight default CompositeDynamic=True must be preserved.");
+            Assert.IsFalse(dSkyCh.GetProp<BoolProperty>("Skybox").Value, "LE2 SkyLight default Skybox=False must be preserved against LE3's Skybox=True.");
+            Assert.AreEqual(0f, dSky.GetProperty<FloatProperty>("LightEnv_BouncedLightBrightness").Value);
+
+            var dBareSky = dest.FindExport("Sky_Bare");
+            Assert.IsTrue(dBareSky.GetProperty<BoolProperty>("UseDirectLightMap").Value);
+            Assert.IsTrue(dBareSky.GetProperty<StructProperty>("LightingChannels").GetProp<BoolProperty>("Static").Value);
+
+            var dSpot = dest.FindExport("Spot_0");
+            Assert.IsTrue(dSpot.GetProperty<BoolProperty>("UseDirectLightMap").Value);
+            Assert.IsTrue(dSpot.GetProperty<StructProperty>("LightingChannels").GetProp<BoolProperty>("CompositeDynamic").Value);
+            Assert.AreEqual("LAC_STATIC_AFFECTING", dSpot.GetProperty<EnumProperty>("LightAffectsClassification").Value.Name);
+
+            var dPoint = dest.FindExport("Point_0");
+            Assert.IsTrue(dPoint.GetProperty<BoolProperty>("UseDirectLightMap").Value);
+            Assert.AreEqual("LAC_STATIC_AFFECTING", dPoint.GetProperty<EnumProperty>("LightAffectsClassification").Value.Name);
+
+            var dDir = dest.FindExport("Dir_0");
+            Assert.IsTrue(dDir.GetProperty<BoolProperty>("UseDirectLightMap").Value);
+            Assert.AreEqual("LAC_USER_SELECTED", dDir.GetProperty<EnumProperty>("LightAffectsClassification").Value.Name);
+
+            var dSmc = dest.FindExport("SMC_0");
+            Assert.IsTrue(dSmc.GetProperty<BoolProperty>("bForceDirectLightMap").Value);
+        }
+
         private IMEPackage GenerateBlankPackage(MEGame game)
         {
             return MEPackageHandler.OpenMEPackageFromStream(MEPackageHandler.CreateEmptyLevelStream("LECTest", game));

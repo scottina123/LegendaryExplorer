@@ -3,6 +3,7 @@ using System.Linq;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Shaders;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -73,5 +74,54 @@ public class LE3MaterialUsageAdvisorTests
         var report = LE3MaterialUsageAdvisor.Check(props, Enum.GetValues<LE3MaterialUsage>());
         Assert.IsTrue(report.IsSpecialEngineMaterial);
         Assert.IsTrue(report.IsReady);
+    }
+
+    [TestMethod]
+    public void ScannerReportsStaticLightingForShadowMappedStaticMeshesWithoutLightMaps()
+    {
+        GlobalTest.Init();
+        using var package = MEPackageHandler.CreateMemoryEmptyPackage("ShadowUsage.pcc", MEGame.LE3);
+        var baseMat = package.CreateExport("BaseMat", "Material", indexed: false);
+        baseMat.WritePropertiesAndBinary([], Material.Create());
+        var mesh = package.CreateExport("TestMesh", "StaticMesh", indexed: false);
+        mesh.WritePropertiesAndBinary([], StaticMesh.Create());
+
+        // StaticMeshComponent with LMT_None LightMap and a ShadowVertexBuffer (as used on wall screens in TwrHub).
+        var smcSvb = package.CreateExport("SmcSvb", "StaticMeshComponent", indexed: false);
+        var smcSvbBin = StaticMeshComponent.Create();
+        smcSvbBin.LODData =
+        [
+            new StaticMeshComponentLODInfo
+            {
+                ShadowMaps = [],
+                ShadowVertexBuffers = [baseMat.UIndex],
+                LightMap = new LightMap { LightMapType = ELightMapType.LMT_None },
+            }
+        ];
+        smcSvb.WritePropertiesAndBinary([
+            new ObjectProperty(mesh.UIndex, "StaticMesh"),
+            new ArrayProperty<ObjectProperty>([new ObjectProperty(baseMat.UIndex)], "Materials"),
+        ], smcSvbBin);
+
+        // StaticMeshComponent with LMT_None LightMap and a ShadowMap2D.
+        var smcSm = package.CreateExport("SmcSm", "StaticMeshComponent", indexed: false);
+        var smcSmBin = StaticMeshComponent.Create();
+        smcSmBin.LODData =
+        [
+            new StaticMeshComponentLODInfo
+            {
+                ShadowMaps = [baseMat.UIndex],
+                ShadowVertexBuffers = [],
+                LightMap = new LightMap { LightMapType = ELightMapType.LMT_None },
+            }
+        ];
+        smcSm.WritePropertiesAndBinary([
+            new ObjectProperty(mesh.UIndex, "StaticMesh"),
+            new ArrayProperty<ObjectProperty>([new ObjectProperty(baseMat.UIndex)], "Materials"),
+        ], smcSmBin);
+
+        var uses = LE3MaterialUsageScanner.Collect(package, _ => null);
+        Assert.AreEqual(2, uses.Count);
+        Assert.IsTrue(uses.All(u => u.BaseMaterial == baseMat && u.Usage == LE3MaterialUsage.StaticLighting));
     }
 }

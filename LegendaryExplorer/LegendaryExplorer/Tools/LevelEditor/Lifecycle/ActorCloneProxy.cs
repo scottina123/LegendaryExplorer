@@ -26,6 +26,8 @@ internal sealed class ActorCloneProxy : ActorProxy
     private readonly int hitPriority;
     //the source's component each stand-in is drawn from
     private readonly Dictionary<PrimitiveComponentProxy, ExportEntry> drawnFrom = [];
+    //the saved components its source's view offers materials of, as they're drawn from (a copy draws more of its saved actor's components than its view may)
+    private readonly HashSet<ExportEntry> materialChoices;
 
     public override string Category => category;
     public override bool IsVolume => isVolume;
@@ -45,6 +47,7 @@ internal sealed class ActorCloneProxy : ActorProxy
         category = source.Category;
         isVolume = source.IsVolume;
         hitPriority = source.HitPriority;
+        materialChoices = source.Components.OfType<MeshComponentProxy>().Where(m => m.CanChooseMaterials).Select(m => m.CopiedFrom ?? m.Export).ToHashSet();
         var cache = context.PackageCache;
         var drawn = new Dictionary<ExportEntry, PrimitiveComponentProxy>();
         // Fork: what its source's view draws, by the saved component each is drawn from (a copy's source's stand-ins, by theirs). It's drawn as the view of
@@ -192,6 +195,9 @@ internal sealed class ActorCloneProxy : ActorProxy
     /// <summary>The saved actor's component <paramref name="drawn"/>, one of its stand-ins, is drawn from</summary>
     internal ExportEntry DrawnFrom(PrimitiveComponentProxy drawn) => drawnFrom.GetValueOrDefault(drawn);
 
+    /// <summary>Whether its source's view offers the materials of the component <paramref name="drawn"/>, one of its stand-ins, is drawn from</summary>
+    internal bool SourceOffersMaterialsOf(PrimitiveComponentProxy drawn) => DrawnFrom(drawn) is { } component && materialChoices.Contains(component);
+
     /// <summary>
     /// For its commit, once its export is made (<see cref="ActorProxy.Materialize"/>): its copy of the component <paramref name="drawn"/>, one of its
     /// stand-ins, is drawn from. Null before, and once the commit is abandoned
@@ -218,7 +224,7 @@ internal sealed class ActorCloneProxy : ActorProxy
         {
             if (proxy is MeshComponentProxy { ExistingLighting: { HasChanges: true } lighting }) lighting.Write(CopyOf(component), copiedIndexes);
             if (proxy is StaticMeshComponentProxy { ChosenMesh: { } mesh }) StaticMeshChange.Write(CopyOf(component), mesh);
-            if (proxy is StaticMeshComponentProxy { ChosenMaterials: { } materials }) StaticMeshChange.WriteMaterials(CopyOf(component), materials);
+            if (proxy is MeshComponentProxy { ChosenMaterials: { } materials }) MeshMaterialChange.WriteMaterials(CopyOf(component), materials);
         }
         if (!IsScaleDirty) return;
         foreach (var (proxy, component) in drawnFrom)

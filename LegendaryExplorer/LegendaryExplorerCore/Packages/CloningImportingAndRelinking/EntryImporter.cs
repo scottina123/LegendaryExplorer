@@ -102,6 +102,8 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
             }
 
             IMEPackage sourcePcc = sourceEntry.FileRef;
+            // (what the port makes is added after these)
+            int firstNewExport = destPcc.ExportCount;
 
             rop.IsCrossGame = sourcePcc.Game != destPcc.Game;
 
@@ -197,8 +199,9 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                 // This is purposely scoped to prevent variables from leaking into scope
 
                 // 09/08/2026 - Allow porting LE3 <-> LMP as they are both based on LE3
+                bool ShadersPortable(IEntry e) => e.Game == destPcc.Game || (e.Game.IsLEGame3() && destPcc.Game.IsLEGame3());
                 var compatibleSources = rop.CrossPackageMap.Keys.OfType<ExportEntry>()
-                    .Where(e => e.Game == destPcc.Game || (e.Game.IsLEGame3() && destPcc.Game.IsLEGame3()))
+                    .Where(ShadersPortable)
                     .GroupBy(e => e.FileRef).ToList();
                 if (rop.PortShaderMaps)
                 {
@@ -211,10 +214,20 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                         }
                     }
                 }
-                bool allowedToPortShaders = destPcc.Game == sourcePcc.Game || (destPcc.Game.IsLEGame3() && sourcePcc.Game.IsLEGame3());
-                if (!allowedToPortShaders && compatibleSources.Count == 0 && !rop.ForceAllowMaterialPorting)
+                // A material from another game brings no shaders (they're compiled for that game's), so the game draws it with the default material
+                // until it's recompiled. Only what the port made or replaced is reported: a source mapped to what the destination already had (or to
+                // a donor, the destination game's own) brought nothing
+                if (!rop.ForceAllowMaterialPorting && rop.ErrorOccurredCallback != null)
                 {
-                    rop.ErrorOccurredCallback?.Invoke($"You cannot port Materials from {sourcePcc.Game} into {destPcc.Game}");
+                    var unshaded = rop.CrossPackageMap
+                        .Where(pair => pair.Key is ExportEntry source && !ShadersPortable(source) && HasShaderMap(source) && pair.Value is ExportEntry copy &&
+                                       (copy.UIndex > firstNewExport || portingOption == PortingOption.ReplaceSingular && copy == targetLinkEntry))
+                        .Select(pair => pair.Value.InstancedFullPath).ToList();
+                    if (unshaded.Count > 0)
+                    {
+                        rop.ErrorOccurredCallback($"Materials ported from {sourcePcc.Game} have no shaders in {destPcc.Game} until they're recompiled: " +
+                                                  string.Join(", ", unshaded));
+                    }
                 }
             }
 
@@ -340,6 +353,9 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                 }
             }
         }
+
+        private static bool HasShaderMap(ExportEntry export) => export.IsA("Material") ||
+            export.IsA("MaterialInstance") && export.GetProperty<BoolProperty>("bHasStaticPermutationResource")?.Value == true;
 
         /// <summary>
         /// Imports an export from another package file. Does not perform a relink, if you want to relink, use ImportAndRelinkEntries(). This returns IEntry, as it may return an ImportEntry if the export is found in a higher tier file and ROP options for imports are set.
@@ -889,6 +905,11 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                 locationProp.Name = destPackage.Game.IsGame3() ? "location" : "Location";
             }
 
+            if (sourceExport.Game == MEGame.LE2 && destPackage.Game.IsLEGame3() && !sourceExport.IsDefaultObject)
+            {
+                ApplyLE2ToLE3ArchetypeDefaultFixes(sourceExport, destPackage.Game, props);
+            }
+
             if (destPackage.Game == MEGame.UDK)
             {
                 var format = props.GetProp<EnumProperty>("Format");
@@ -905,6 +926,104 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                         UdkTextureEncodingPolicy.PrepareProperties(props, UdkTextureEncodingPolicy.Plan(sourceExport));
                     }
                 }
+            }
+        }
+
+        /// <summary>
+        /// Preserves effective LE2 property values where LE3's Engine.pcc default archetypes changed from LE2's.
+        /// Without this, omitted LE2 properties that relied on LE2's archetype defaults silently take LE3's different
+        /// defaults on load — most visibly Default__SkyLight.SkyLightComponent0 flipping Static/CompositeDynamic off
+        /// (turning Static-channel meshes pitch black) and Default__*Light.*Component0 flipping UseDirectLightMap off
+        /// (double-lighting lightmapped geometry).
+        /// </summary>
+        private static void ApplyLE2ToLE3ArchetypeDefaultFixes(ExportEntry sourceExport, MEGame destGame, PropertyCollection props)
+        {
+            string archetypePath = sourceExport.Archetype?.InstancedFullPath;
+            if (sourceExport.IsA("LightComponent"))
+            {
+                // Default__LightComponent: LE2 has LightEnv_BouncedLightBrightness = 0 (unset), LE3 sets it to 1.
+                if ((archetypePath == null || archetypePath.StartsWith("Engine.", StringComparison.OrdinalIgnoreCase))
+                    && props.GetProp<FloatProperty>("LightEnv_BouncedLightBrightness") == null)
+                {
+                    props.Add(new FloatProperty(0f, "LightEnv_BouncedLightBrightness"));
+                }
+
+                static void EnsureChannel(PropertyCollection properties, string channelName, bool value)
+                {
+                    var channels = properties.GetProp<StructProperty>("LightingChannels");
+                    if (channels == null)
+                    {
+                        channels = new StructProperty("LightingChannelContainer", new PropertyCollection(), "LightingChannels");
+                        properties.Add(channels);
+                    }
+                    if (channels.GetProp<BoolProperty>(channelName) == null)
+                    {
+                        channels.Properties.Add(new BoolProperty(value, channelName));
+                    }
+                }
+
+                static void EnsureBool(PropertyCollection properties, string name, bool value)
+                {
+                    if (properties.GetProp<BoolProperty>(name) == null)
+                        properties.Add(new BoolProperty(value, name));
+                }
+
+                static void EnsureClassification(PropertyCollection properties, MEGame game, string value)
+                {
+                    if (properties.GetProp<EnumProperty>("LightAffectsClassification") == null)
+                        properties.Add(new EnumProperty(value, "ELightAffectsClassification", game, "LightAffectsClassification"));
+                }
+
+                if (archetypePath == null) return;
+                if (archetypePath.Equals("Engine.Default__SkyLight.SkyLightComponent0", StringComparison.OrdinalIgnoreCase))
+                {
+                    // LE2 inherits Static=True, CompositeDynamic=True, Skybox=False and sets UseDirectLightMap=True;
+                    // LE3 overrides LightingChannels={Static=False, CompositeDynamic=False, Skybox=True} and omits UseDirectLightMap.
+                    EnsureBool(props, "UseDirectLightMap", true);
+                    EnsureChannel(props, "Static", true);
+                    EnsureChannel(props, "CompositeDynamic", true);
+                    EnsureChannel(props, "Skybox", false);
+                }
+                else if (archetypePath.Equals("Engine.Default__SpotLight.SpotLightComponent0", StringComparison.OrdinalIgnoreCase))
+                {
+                    // LE2 has UseDirectLightMap=True, LAC_STATIC_AFFECTING, and CompositeDynamic=True (inherited);
+                    // LE3 omits UseDirectLightMap and LightAffectsClassification and sets CompositeDynamic=False.
+                    EnsureBool(props, "UseDirectLightMap", true);
+                    EnsureClassification(props, destGame, "LAC_STATIC_AFFECTING");
+                    EnsureChannel(props, "CompositeDynamic", true);
+                }
+                else if (archetypePath.Equals("Engine.Default__PointLight.PointLightComponent0", StringComparison.OrdinalIgnoreCase))
+                {
+                    // LE2 has UseDirectLightMap=True and LAC_STATIC_AFFECTING; LE3 omits both.
+                    EnsureBool(props, "UseDirectLightMap", true);
+                    EnsureClassification(props, destGame, "LAC_STATIC_AFFECTING");
+                }
+                else if (archetypePath.Equals("Engine.Default__DirectionalLight.DirectionalLightComponent0", StringComparison.OrdinalIgnoreCase))
+                {
+                    // LE2 has UseDirectLightMap=True and unset LightAffectsClassification (LAC_USER_SELECTED);
+                    // LE3 omits UseDirectLightMap and sets LAC_DYNAMIC_AND_STATIC_AFFECTING.
+                    EnsureBool(props, "UseDirectLightMap", true);
+                    EnsureClassification(props, destGame, "LAC_USER_SELECTED");
+                }
+                else if (archetypePath.Equals("Engine.Default__DirectionalLightToggleable.DirectionalLightComponent0", StringComparison.OrdinalIgnoreCase))
+                {
+                    // LE2 sets LAC_DYNAMIC_AND_STATIC_AFFECTING; LE3 omits it.
+                    EnsureClassification(props, destGame, "LAC_DYNAMIC_AND_STATIC_AFFECTING");
+                }
+                else if (archetypePath.Equals("Engine.Default__PointLightToggleable.PointLightComponent0", StringComparison.OrdinalIgnoreCase)
+                         || archetypePath.Equals("Engine.Default__SpotLightToggleable.SpotLightComponent0", StringComparison.OrdinalIgnoreCase))
+                {
+                    // LE2 omits LightAffectsClassification (LAC_USER_SELECTED); LE3 sets LAC_STATIC_AFFECTING.
+                    EnsureClassification(props, destGame, "LAC_USER_SELECTED");
+                }
+            }
+            else if (sourceExport.IsA("StaticMeshComponent")
+                     && archetypePath != null
+                     && archetypePath.Equals("Engine.Default__StaticMeshActor.StaticMeshComponent0", StringComparison.OrdinalIgnoreCase)
+                     && props.GetProp<BoolProperty>("bForceDirectLightMap") == null)
+            {
+                // LE2 sets bForceDirectLightMap=True on Default__StaticMeshActor.StaticMeshComponent0; LE3 omits it.
+                props.Add(new BoolProperty(true, "bForceDirectLightMap"));
             }
         }
 

@@ -43,6 +43,7 @@ using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
 using LegendaryExplorerCore.Shaders;
+using LegendaryExplorer.Tools.MaterialEditor;
 using LegendaryExplorerCore.Sound.ISACT;
 using LegendaryExplorerCore.Sound.Wwise;
 using LegendaryExplorerCore.TLK.ME1;
@@ -525,6 +526,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public ICommand FindReferencesCommand { get; set; }
         public ICommand OpenExportInCommand { get; set; }
         public ICommand CompactShaderCacheCommand { get; set; }
+        public ICommand RebuildTerrainShadersCommand { get; set; }
         public ICommand GoToArchetypeCommand { get; set; }
         public ICommand ReplaceNamesCommand { get; set; }
         public ICommand NavigateToEntryCommand { get; set; }
@@ -603,6 +605,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             FindEntryViaTagCommand = new GenericCommand(FindEntryViaTag, PackageIsLoaded);
             PopoutCurrentViewCommand = new GenericCommand(PopoutCurrentView, ExportIsSelected);
             CompactShaderCacheCommand = new GenericCommand(CompactShaderCache, HasShaderCache);
+            RebuildTerrainShadersCommand = new GenericCommand(RebuildTerrainShaders, TerrainOrTerrainMaterialIsSelected);
             GoToArchetypeCommand = new GenericCommand(GoToArchetype, CanGoToArchetype);
             ReplaceNamesCommand = new GenericCommand(SearchReplaceNames, PackageIsLoaded);
             ReindexDuplicateIndexesCommand = new GenericCommand(ReindexDuplicateIndexes, PackageIsLoaded);
@@ -7932,7 +7935,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     return;
                 }
 
-                var portingOption = TreeMergeDialog.GetMergeType(sourceWindow, this, sourceItem, targetItem, Pcc.Game);
+                var portingOption = TreeMergeDialog.GetMergeType(sourceWindow, this, sourceItem, targetItem, Pcc.Game, out bool rebuildMaterials);
 
                 if (portingOption.PortingOptionChosen == EntryImporter.PortingOption.Cancel)
                 {
@@ -7990,11 +7993,18 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 //sw.Start();
 
                 int numExports = Pcc.ExportCount;
+                var portErrors = new List<string>();
                 //Import!
-                var rop = new RelinkerOptionsPackage
+                // (kept until the fork's recompile of ported materials, which reads what they were ported from through it, is done)
+                var portCache = new PackageCache();
+                bool forkRecompiles = LE3MaterialRecompiler.CanRecompile(Pcc.Game, out _);
+                using var rop = new RelinkerOptionsPackage
                 {
+                    ErrorOccurredCallback = portErrors.Add,
+                    // (they're rebuilt below, which reports what can't be: upstream's graph rebuild, then the fork's recompile)
+                    ForceAllowMaterialPorting = rebuildMaterials || forkRecompiles,
                     IsCrossGame = sourceEntry.Game != targetItem.Game && sourceEntry.Game != MEGame.UDK,
-                    Cache = new PackageCache(),
+                    Cache = portCache,
                     TargetGameDonorDB = objectDB,
                     ImportExportDependencies = portingOption.PortingOptionChosen is EntryImporter.PortingOption.CloneAllDependencies
                         or EntryImporter.PortingOption.ReplaceSingularWithRelink,
@@ -8081,28 +8091,81 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 //sw.Stop();
                 //MessageBox.Show($"Took {sw.ElapsedMilliseconds}ms");
                 //MeasureProfiler.SaveData(); // End profiling
-                if ((relinkResults?.Count ?? 0) > 0)
+                relinkResults = [.. portErrors.Select(message => new EntryStringPair(message)), .. relinkResults ?? []];
+                string rebuilt = "";
+                // Materials upstream's rebuild left without shaders (for a reason other than a cancel), for the fork's recompile to try
+                var fallback = new HashSet<ExportEntry>();
+                bool rebuildRan = false;
+                // (what the port made, and what Replace data replaced)
+                var made = Pcc.Exports.Skip(numExports).ToList();
+                if (portingOption.PortingOptionChosen is EntryImporter.PortingOption.ReplaceSingular or EntryImporter.PortingOption.ReplaceSingularWithRelink &&
+                    targetLinkEntry is ExportEntry replaced)
+                    made.Add(replaced);
+                if (rebuildMaterials && CrossGameMaterialRebuild.Find(Pcc, rop, made) is { } rebuild)
+                {
+                    using (rebuild)
+                    {
+                        rebuildRan = true;
+                        string stopped = "stopped";
+                        try
+                        {
+                            if (rebuild.Outcomes.Count < rebuild.Count && !ShaderBuildDialog.Run(this, "Rebuilding ported materials", rebuild.RunAsync))
+                                stopped = "was cancelled";
+                        }
+                        catch (Exception error) when (error is not OutOfMemoryException)
+                        {
+                            relinkResults.Add(new EntryStringPair($"Rebuilding ported materials stopped: {error.Message}"));
+                        }
+                        bool cancelled = stopped == "was cancelled";
+                        string Fallback(ExportEntry ported)
+                        {
+                            if (!forkRecompiles || ported.ClassName == "Terrain") return "";
+                            fallback.Add(ported);
+                            return " LEX's shader-recovery recompile tries it next.";
+                        }
+                        foreach (var (ported, problem) in rebuild.Outcomes.Where(o => o.Problem != null))
+                        {
+                            bool cancelledHere = cancelled && problem.Contains("cancelled", StringComparison.Ordinal);
+                            relinkResults.Add(new EntryStringPair(ported, $"Shaders not rebuilt: {ported.InstancedFullPath}: {problem}{(cancelledHere ? "" : Fallback(ported))}"));
+                        }
+                        var unreached = rebuild.Unreached.ToList();
+                        foreach (var ported in unreached)
+                            relinkResults.Add(new EntryStringPair(ported, $"Shaders not rebuilt: {ported.InstancedFullPath}: the rebuild {stopped} before reaching it.{(cancelled ? "" : Fallback(ported))}"));
+                        int done = rebuild.Outcomes.Count(o => o.Problem == null), left = unreached.Count;
+                        rebuilt = $"\n\nRebuilt the shaders of {done} of the {rebuild.Count} materials, instances and terrains ported from {sourceEntry.Game}." +
+                                  (left == 0 ? "" : $" {left} {(left == 1 ? "wasn't" : "weren't")} reached: the rebuild {stopped}.");
+                    }
+                }
+                if (relinkResults.Count > 0)
                 {
                     var ld = new ListDialog(relinkResults, "Relink report",
-                        "The following items reported relinking issues.", this)
+                        "The following items reported relinking issues." + rebuilt, this)
                     { DoubleClickEntryHandler = entryDoubleClick };
                     ld.Show();
+                }
+                else if (rebuilt.Length > 0)
+                {
+                    MessageBox.Show(this, "Items have been ported and relinked with no reported issues." + rebuilt, "Port");
                 }
 
                 RefreshView();
                 GoToNumber(newEntry.UIndex);
 
-                if (rop.IsCrossGame)
+                // The fork's recompile (shader recovery from the source game's shipped shaders): the fallback for what upstream's rebuild couldn't
+                // do, and the whole job for cross-game ports it doesn't cover (other than between LE games of different families)
+                bool recompiling = false;
+                if (rop.IsCrossGame && (!rebuildRan || fallback.Count > 0))
                 {
-                    var portedMaterials = importedEntries.OfType<ExportEntry>().ToList();
-                    if (newEntry is ExportEntry replaced && !portedMaterials.Contains(replaced)) portedMaterials.Add(replaced);
+                    var portedMaterials = rebuildRan ? fallback.ToList() : importedEntries.OfType<ExportEntry>().ToList();
+                    if (!rebuildRan && newEntry is ExportEntry replacedExport && !portedMaterials.Contains(replacedExport)) portedMaterials.Add(replacedExport);
                     // Ported exports back to what they were ported from (imports the source only referenced resolved to their exports):
                     // a stripped graph is recovered from the source game's shaders
                     var portedFrom = LE3MaterialRecompiler.PortedSources(rop);
                     // Destination-game donors that came with their shaders are already this game's materials
                     portedMaterials = portedMaterials.Where(m => LE3MaterialRecompiler.NeedsRecompileAfterPort(m, portedFrom.GetValueOrDefault(m))).ToList();
-                    RecompilePortedMaterials(portedMaterials, sourceEntry.Game, portedFrom);
+                    recompiling = RecompilePortedMaterials(portedMaterials, sourceEntry.Game, portedFrom, portCache);
                 }
+                if (!recompiling) portCache.Dispose();
             }
         }
 
@@ -8111,8 +8174,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
         /// (checkerboard) material in their place. Recompiles them for this package's game and installs the shaders in its
         /// SeekFreeShaderCache, setting the usage flags the package draws them with first.
         /// </summary>
-        private void RecompilePortedMaterials(List<ExportEntry> portedExports, MEGame sourceGame, IReadOnlyDictionary<ExportEntry, ExportEntry> portedFrom) =>
-            RecompileMaterials(portedExports, sourceGame, "ported material", portedFrom);
+        /// <returns>Whether a recompile was started, which disposes <paramref name="whenDone"/> when it ends.</returns>
+        private bool RecompilePortedMaterials(List<ExportEntry> portedExports, MEGame sourceGame, IReadOnlyDictionary<ExportEntry, ExportEntry> portedFrom,
+            IDisposable whenDone) =>
+            RecompileMaterials(portedExports, sourceGame, "ported material", portedFrom, whenDone);
 
         /// <summary>
         /// Recompiles <paramref name="exports"/>' Materials, DecalMaterials and static-permutation MaterialInstances for this package's game
@@ -8121,11 +8186,14 @@ namespace LegendaryExplorer.Tools.PackageEditor
         /// <param name="sourceGame">The game they were ported from, if they were: LE1/LE2 materials keep static lighting on by default.</param>
         /// <param name="noun">What to call them in messages ("ported material", "material").</param>
         /// <param name="portedFrom">For ported materials, the export each came from (whose shipped shaders a stripped graph is recovered from).</param>
-        public void RecompileMaterials(IEnumerable<ExportEntry> exports, MEGame? sourceGame, string noun, IReadOnlyDictionary<ExportEntry, ExportEntry> portedFrom = null)
+        /// <param name="whenDone">Disposed when the recompile ends, if one is started (what <paramref name="portedFrom"/>'s exports are read through).</param>
+        /// <returns>Whether a recompile was started.</returns>
+        public bool RecompileMaterials(IEnumerable<ExportEntry> exports, MEGame? sourceGame, string noun, IReadOnlyDictionary<ExportEntry, ExportEntry> portedFrom = null,
+            IDisposable whenDone = null)
         {
             var materials = exports.Where(e => !e.IsDefaultObject && (e.ClassName is "Material" or "DecalMaterial" ||
                 e.IsA("MaterialInstance") && e.GetProperty<BoolProperty>("bHasStaticPermutationResource")?.Value == true)).Distinct().ToList();
-            if (materials.Count == 0) return;
+            if (materials.Count == 0) return false;
             IMEPackage package = Pcc;
             if (!LE3MaterialRecompiler.CanRecompile(package.Game, out string reason))
             {
@@ -8133,7 +8201,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     "Ported materials need shaders",
                     $"{materials.Count} {noun}{(materials.Count == 1 ? " has" : "s have")} no {package.Game} shaders, so the game will draw the default material in {(materials.Count == 1 ? "its" : "their")} place. {reason}",
                     this) { DoubleClickEntryHandler = entryDoubleClick }.Show();
-                return;
+                return false;
             }
 
             IsBusy = true;
@@ -8158,6 +8226,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }).ContinueWithOnUIThread(task =>
             {
                 IsBusy = false;
+                whenDone?.Dispose();
                 if (task.Exception is { } exception)
                 {
                     MessageBox.Show(this, $"Recompiling the {noun}s failed:\n{exception.Flatten().InnerException?.Message}", "Material recompile", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -8172,6 +8241,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         : $"{failed} of {outcomes.Count} {noun}{(outcomes.Count == 1 ? "" : "s")} couldn't be recompiled for {package.Game}; the game draws the default material in their place.",
                     this) { DoubleClickEntryHandler = entryDoubleClick }.Show();
             });
+            return true;
         }
 
         private async Task FindNextObjectByClassAsync(string searchClass, bool reverse)
@@ -9484,6 +9554,49 @@ namespace LegendaryExplorer.Tools.PackageEditor
         }
 
         private bool HasShaderCache() => PackageIsLoaded() && Pcc.Exports.Any(exp => exp.ClassName == "ShaderCache");
+
+        //a Legendary Edition terrain, or a terrain material (whose terrains in the package are rebuilt)
+        private bool TerrainOrTerrainMaterialIsSelected() => TryGetSelectedExport(out var export) && export.Game.IsLEGame() &&
+            !export.IsDefaultObject && export.ClassName is "Terrain" or "TerrainMaterial";
+
+        /// <summary>
+        /// Compiles every cached material (FTerrainMaterialResource) of the selected terrain, or of the package's terrains whose layers use the selected
+        /// terrain material, from their layers' base materials, and writes them and their shaders to the package
+        /// </summary>
+        private void RebuildTerrainShaders()
+        {
+            if (!TryGetSelectedExport(out var selected)) return;
+            const string title = "Rebuild Terrain Shaders";
+            TerrainMaterialBuild build = null;
+            try
+            {
+                List<ExportEntry> terrains = selected.ClassName == "Terrain" ? [selected] : TerrainMaterialBuild.TerrainsOf(Pcc).Where(terrain =>
+                    MaterialShaderCompiler.EnumerateTerrainWeightedLayers(terrain, e => e as ExportEntry, out _).Any(l => l.TerrainMaterial == selected)).ToList();
+                if (terrains.Count == 0)
+                {
+                    MessageBox.Show(this, $"No terrain in this package uses {selected.ObjectName.Instanced}.", title);
+                    return;
+                }
+                build = TerrainMaterialBuild.Stage(Pcc, terrains, TerrainMaterialBuildScope.Full, new() { AllMasks = true });
+                if (build.IsEmpty)
+                {
+                    MessageBox.Show(this, $"{string.Join(", ", terrains.Select(t => t.ObjectName.Instanced))} {(terrains.Count == 1 ? "has" : "have")} no cached materials to rebuild.", title);
+                    return;
+                }
+                var compiling = build;
+                if (!ShaderBuildDialog.Run(this, title, (progress, token) => Task.Run(() => compiling.CompileAsync(progress, token), token))) return;
+                build.Apply(Pcc);
+                MessageBox.Show(this, $"Rebuilt {build.ResourceCount} cached material{(build.ResourceCount == 1 ? "" : "s")} of {string.Join(", ", build.Terrains.Select(t => t.ObjectName.Instanced))}.", title);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                MessageBox.Show(this, $"Nothing was changed: {error.Message}", title);
+            }
+            finally
+            {
+                build?.Dispose();
+            }
+        }
 
         private void CompactShaderCache()
         {

@@ -189,8 +189,7 @@ public class TextureCacheMoverTests
             bool compresses = game.IsLEGame();
             int[] storedLengths = moved.Mips.Select((m, i) => compresses && i < movedCount ? m.CompressedSize : expected[i].Length).ToArray();
             Assert.AreEqual(prefix.Length + storedLengths.Take(movedCount).Sum(), new FileInfo(cache).Length);
-            if (mipCount == 4) Assert.IsNull(savedExport.GetProperty<BoolProperty>("NeverStream"));
-            else Assert.AreEqual(mipCount == 1, savedExport.GetProperty<BoolProperty>("NeverStream").Value);
+            Assert.IsNull(savedExport.GetProperty<BoolProperty>("NeverStream"));
             if (moved is LightMapTexture2D lightMap) Assert.AreEqual(ELightMapFlags.LMF_None, lightMap.LightMapFlags);
             AssertMetadata(savedExport);
             int offset = prefix.Length;
@@ -246,7 +245,7 @@ public class TextureCacheMoverTests
             Assert.AreEqual(1, TextureCacheMover.MoveToCache(export, target));
 
             CollectionAssert.AreEqual(payload, File.ReadAllBytes(target).Skip(16).ToArray());
-            Assert.IsTrue(export.GetProperty<BoolProperty>("NeverStream").Value);
+            Assert.IsNull(export.GetProperty<BoolProperty>("NeverStream"));
             var moved = (UTexture2D)ObjectBinary.From(export);
             Assert.AreEqual(binary.TextureGuid, moved.TextureGuid);
             for (int i = 1; i < moved.Mips.Count; i++)
@@ -279,6 +278,69 @@ public class TextureCacheMoverTests
             Assert.ThrowsExactly<InvalidDataException>(() => TextureCacheMover.MoveToCache(export, cache));
             CollectionAssert.AreEqual(original, export.Data);
             CollectionAssert.AreEqual(badHeader, File.ReadAllBytes(cache));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public void TextureCubeFacesAreNotMovedToCache()
+    {
+        GlobalTest.Init();
+        string directory = NewDirectory();
+        try
+        {
+            using var package = MEPackageHandler.CreateMemoryEmptyPackage(Path.Combine(directory, "Cube.pcc"), MEGame.LE3);
+            var cube = package.CreateExport("TestCube", "TextureCube", indexed: false);
+            var face = CreateTexture(package, "Texture2D");
+            face.Parent = cube;
+            byte[] original = face.Data;
+            string cache = Path.Combine(directory, "Textures_DLC_MOD_Test.tfc");
+
+            Assert.IsTrue(TextureCacheMover.IsCubemapFace(face));
+            Assert.AreEqual(0, TextureCacheMover.MoveToCache(face, cache));
+            Assert.IsFalse(File.Exists(cache));
+            CollectionAssert.AreEqual(original, face.Data);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [TestMethod]
+    public void DirectShadowFactorMapsStayPackageStoredWhileSdfShadowMapsMoveWithGuidAndLinearSrgb()
+    {
+        GlobalTest.Init();
+        string directory = NewDirectory();
+        try
+        {
+            using var package = MEPackageHandler.CreateMemoryEmptyPackage(Path.Combine(directory, "Shadows.pcc"), MEGame.LE3);
+
+            // Direct shadow-factor map (bIsShadowFactorTexture omitted => defaults to True)
+            var directTex = CreateTexture(package, "ShadowMapTexture2D");
+            var directSm2d = package.CreateExport("ShadowMap2D_Direct", "ShadowMap2D", indexed: false);
+            directSm2d.WriteProperties([new ObjectProperty(directTex.UIndex, "Texture")]);
+            byte[] originalDirect = directTex.Data;
+
+            // Signed distance field shadow map (bIsShadowFactorTexture = False) with empty GUID and omitted SRGB
+            var sdfTex = CreateTexture(package, "ShadowMapTexture2D");
+            sdfTex.RemoveProperty("SRGB");
+            var sdfBin = (UTexture2D)ObjectBinary.From(sdfTex);
+            sdfBin.TextureGuid = Guid.Empty;
+            sdfTex.WriteBinary(sdfBin);
+            var sdfSm2d = package.CreateExport("ShadowMap2D_SDF", "ShadowMap2D", indexed: false);
+            sdfSm2d.WriteProperties([
+                new ObjectProperty(sdfTex.UIndex, "Texture"),
+                new BoolProperty(false, "bIsShadowFactorTexture")
+            ]);
+
+            string cache = Path.Combine(directory, "Textures_DLC_MOD_Test.tfc");
+
+            Assert.IsTrue(TextureCacheMover.IsShadowFactorMap(directTex));
+            Assert.AreEqual(0, TextureCacheMover.MoveToCache(directTex, cache));
+            CollectionAssert.AreEqual(originalDirect, directTex.Data);
+
+            Assert.IsFalse(TextureCacheMover.IsShadowFactorMap(sdfTex));
+            Assert.AreEqual(2, TextureCacheMover.MoveToCache(sdfTex, cache));
+            Assert.AreNotEqual(Guid.Empty, ((UTexture2D)ObjectBinary.From(sdfTex)).TextureGuid);
+            Assert.IsFalse(sdfTex.GetProperty<BoolProperty>("SRGB").Value);
         }
         finally { Directory.Delete(directory, true); }
     }

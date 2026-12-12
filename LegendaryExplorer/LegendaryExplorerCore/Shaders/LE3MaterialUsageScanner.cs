@@ -77,7 +77,9 @@ public static class LE3MaterialUsageScanner
                     if (export.IsA("InstancedStaticMeshComponent")) usages.Add(LE3MaterialUsage.InstancedMeshes);
                     if (export.IsA("SplineMeshComponent")) usages.Add(LE3MaterialUsage.SplineMesh);
                     if (export.IsA("FracturedStaticMeshComponent")) usages.Add(LE3MaterialUsage.FracturedMeshes);
-                    if (LightMapType(export) is { } lightMap and not ELightMapType.LMT_None) { usages.AddRange(StaticLighting); detail = lightMap.ToString(); }
+                    var (lightMap, hasShadowMap) = StaticLightingInfo(export);
+                    if (lightMap is { } lm and not ELightMapType.LMT_None) { usages.AddRange(StaticLighting); detail = lm.ToString(); }
+                    else if (hasShadowMap) { usages.Add(LE3MaterialUsage.StaticLighting); detail = "ShadowMap"; }
                     if (usages.Count > 0)
                         foreach (var material in ComponentMaterials(export, "StaticMesh")) Add(material, source, usages.ToArray());
                 }
@@ -222,10 +224,12 @@ public static class LE3MaterialUsageScanner
             "MaterialInstanceTimeVarying" or "BioMaterialInstanceConstant" or "RvrEffectsMaterialUser";
     }
 
-    private static ELightMapType? LightMapType(ExportEntry component)
+    private static (ELightMapType? LightMap, bool HasShadowMap) StaticLightingInfo(ExportEntry component)
     {
-        if (component.IsA("InstancedStaticMeshComponent") || component.IsA("SplineMeshComponent")) return null;
+        if (component.IsA("InstancedStaticMeshComponent") || component.IsA("SplineMeshComponent")) return (null, false);
         var lods = ObjectBinary.From<StaticMeshComponent>(component).LODData;
-        return lods.Select(lod => lod.LightMap?.LightMapType ?? ELightMapType.LMT_None).FirstOrDefault(t => t != ELightMapType.LMT_None);
+        var lightMap = lods.Select(lod => lod.LightMap?.LightMapType ?? ELightMapType.LMT_None).FirstOrDefault(t => t != ELightMapType.LMT_None);
+        bool hasShadowMap = lods.Any(lod => lod.ShadowMaps.Length > 0 || lod.ShadowVertexBuffers.Length > 0);
+        return (lightMap, hasShadowMap);
     }
 }

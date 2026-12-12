@@ -105,7 +105,7 @@ public partial class ActorProxy : NotifyPropertyChangedBase, IDisposable, IHitPr
             OnPendingDeletionChanged();
             NotifyPendingChange();
             //(a mesh or materials can't be chosen for an actor being deleted)
-            foreach (var mesh in Components.OfType<StaticMeshComponentProxy>()) mesh.NotifyCanChange();
+            foreach (var mesh in Components.OfType<MeshComponentProxy>()) mesh.NotifyCanChange();
         }
     }
     private protected virtual void OnPendingDeletionChanged() { }
@@ -280,9 +280,9 @@ public partial class ActorProxy : NotifyPropertyChangedBase, IDisposable, IHitPr
 
     public virtual void MarkClean()
     {
-        foreach (var mesh in Components.OfType<StaticMeshComponentProxy>())
+        foreach (var mesh in Components.OfType<MeshComponentProxy>())
         {
-            mesh.AcceptChosenMesh();
+            if (mesh is StaticMeshComponentProxy staticMesh) staticMesh.AcceptChosenMesh();
             mesh.AcceptChosenMaterials();
         }
         upgradeRequested = false;
@@ -429,13 +429,13 @@ public partial class ActorProxy : NotifyPropertyChangedBase, IDisposable, IHitPr
 
     /// <summary>
     /// The assets a commit of its pending values would write references to, which <see cref="AssetPorting"/> copies in first if they're other files': by
-    /// default, its meshes' chosen ones (<see cref="StaticMeshComponentProxy.ChosenMesh"/>) and chosen materials (<see cref="StaticMeshComponentProxy.ChosenMaterials"/>)
+    /// default, its meshes' chosen ones (<see cref="StaticMeshComponentProxy.ChosenMesh"/>) and chosen materials (<see cref="MeshComponentProxy.ChosenMaterials"/>)
     /// </summary>
     internal virtual IEnumerable<AssetReference> AssetsToCopy => ChosenMeshes.Select(m => m.ChosenMesh).Concat(ChosenMaterialAssets);
 
     //the materials its meshes' chosen overrides are, which a commit writes
     private protected IEnumerable<AssetReference> ChosenMaterialAssets =>
-        Components.OfType<StaticMeshComponentProxy>().SelectMany(m => m.ChosenMaterials ?? []).Where(m => m is not null);
+        Components.OfType<MeshComponentProxy>().SelectMany(m => m.ChosenMaterials ?? []).Where(m => m is not null);
 
     /// <summary>
     /// The assets it refers to, whose packages (<see cref="AssetPackage"/>) are kept while it's in a level: those a commit copies in (<see cref="AssetsToCopy"/>),
@@ -454,7 +454,7 @@ public partial class ActorProxy : NotifyPropertyChangedBase, IDisposable, IHitPr
     internal virtual Action UseCopiedAssets(Func<AssetReference, AssetReference> copyOf)
     {
         var chosen = ChosenMeshes.Select(m => (Mesh: m, m.ChosenMesh)).ToList();
-        var materials = Components.OfType<StaticMeshComponentProxy>().Where(m => m.ChosenMaterials is not null).Select(m => (Mesh: m, m.ChosenMaterials)).ToList();
+        var materials = Components.OfType<MeshComponentProxy>().Where(m => m.ChosenMaterials is not null).Select(m => (Mesh: m, m.ChosenMaterials)).ToList();
         foreach (var (mesh, asset) in chosen) mesh.UseCopiedMesh(copyOf(asset));
         foreach (var (mesh, list) in materials) mesh.UseCopiedMaterials([.. list.Select(m => m is null ? null : copyOf(m))]);
         return () =>
@@ -466,7 +466,7 @@ public partial class ActorProxy : NotifyPropertyChangedBase, IDisposable, IHitPr
 
     /// <summary>
     /// One of its meshes was given another mesh or other materials to draw, or its own again (<see cref="StaticMeshComponentProxy.ShowMesh"/>,
-    /// <see cref="StaticMeshComponentProxy.ShowMaterials"/>)
+    /// <see cref="MeshComponentProxy.ShowMaterials"/>)
     /// </summary>
     internal void OnMeshChosen()
     {
@@ -505,7 +505,7 @@ public partial class ActorProxy : NotifyPropertyChangedBase, IDisposable, IHitPr
 
     protected virtual bool HasUncommittedChanges() => IsDraft || IsTransformDirty || hasAuxiliaryChanges
         || Components.OfType<MeshComponentProxy>().Any(mesh => mesh.ExistingLighting?.HasChanges == true) || ChosenMeshes.Any()
-        || Components.OfType<StaticMeshComponentProxy>().Any(m => m.HasChosenMaterials);
+        || Components.OfType<MeshComponentProxy>().Any(m => m.HasChosenMaterials);
 
     /// <summary>Whether its uncommitted changes are more than a pending upgrade, which moves a collection member under an actor of its own unchanged</summary>
     internal virtual bool HasChangesBesidesUpgrade => HasUncommittedChanges();
@@ -670,7 +670,7 @@ public partial class ActorProxy : NotifyPropertyChangedBase, IDisposable, IHitPr
         {
             mesh.ExistingLighting?.NotifyReadOnlyChanged();
             //(a read-only file's meshes and materials can't be chosen)
-            if (mesh is StaticMeshComponentProxy staticMesh) staticMesh.NotifyCanChange();
+            mesh.NotifyCanChange();
         }
     }
 
