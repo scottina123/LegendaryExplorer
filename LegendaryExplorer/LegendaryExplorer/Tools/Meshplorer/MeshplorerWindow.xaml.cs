@@ -91,7 +91,10 @@ namespace LegendaryExplorer.Tools.Meshplorer
         private void RendererIsBusyChanged(object sender, EventArgs e)
         {
             IsRendererBusy = Mesh3DViewer.IsBusy;
+            CommandManager.InvalidateRequerySuggested();
         }
+
+        protected override bool CanUpdateAssetDBForFile() => base.CanUpdateAssetDBForFile() && !IsRendererBusy;
 
         public MeshplorerWindow(ExportEntry exportToLoad) : this()
         {

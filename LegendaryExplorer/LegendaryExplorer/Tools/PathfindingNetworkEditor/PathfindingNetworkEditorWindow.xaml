@@ -22,6 +22,21 @@
         <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
         <converters:EZFilteringActiveConverter x:Key="EZFilteringActiveConverter"/>
         <converters:GameTypeConverter x:Key="GameTypeConverter"/>
+        <Style x:Key="EmbeddedMenuContentStyle" TargetType="{x:Type MenuItem}">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type MenuItem}">
+                        <Border Background="Transparent"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter ContentSource="Header"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <ContextMenu x:Key="nodeContextMenu" >
             <MenuItem Header="Create Connection to new SplineActor" Command="{Binding AddNewSplineActorToChainCommand}" sharedUi:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Header="Remove from level" Command="{Binding RemoveFromLevelCommand}" ToolTip="Removes this object from the level"/>
@@ -68,6 +83,17 @@
                     <MenuItem Header="Follow camera" IsCheckable="True" IsChecked="{Binding FollowCamera}" StaysOpenOnClick="True" ToolTip="Pans the map automatically to keep the camera on the map"/>
                     <MenuItem Header="Load tiles" ToolTip="Loads background tiles from a folder" Command="{Binding LoadTilesCommand}"/>
                 </MenuItem>
+                <MenuItem Style="{StaticResource EmbeddedMenuContentStyle}">
+                    <MenuItem.Header>
+                        <Button x:Name="UpdateAssetDBButton"
+                                Content="Update Asset DB"
+                                Command="{Binding UpdateAssetDBCommand}"
+                                Margin="4,0,0,0"
+                                Padding="7,0"
+                                VerticalAlignment="Center"
+                                ToolTip="Incrementally updates the Asset Database with everything in the open level package(s) without regenerating the entire database." />
+                    </MenuItem.Header>
+                </MenuItem>
             </Menu>
 
 
@@ -80,6 +106,9 @@
                     GameType="{Binding PackageHandler.Game}" Margin="0,-4" />
                 <StatusBarItem>
                     <TextBlock Name="StatusBar_LeftMostText" Text="{Binding PackageHandler.MasterLevelName}" />
+                </StatusBarItem>
+                <StatusBarItem Visibility="{Binding AssetDbUpdateStatus, Converter={StaticResource NullVisibilityConverter}}">
+                    <TextBlock Text="{Binding AssetDbUpdateStatus}" Foreground="Gray" Margin="8,0,0,0" />
                 </StatusBarItem>
                 <sharedToolControls:PackageMountWarning Package="{Binding PackageHandler.MasterPackage}" />
                 <StatusBarItem HorizontalContentAlignment="Right" HorizontalAlignment="Right">

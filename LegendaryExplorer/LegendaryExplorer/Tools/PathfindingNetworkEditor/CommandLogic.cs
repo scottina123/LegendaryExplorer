@@ -1,5 +1,6 @@
 ﻿using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.PathfindingNetworkEditor.Editor;
 using LegendaryExplorer.Tools.PathfindingNetworkEditor.Models;
 using LegendaryExplorer.Tools.PathfindingNetworkEditor.Nodes;
@@ -70,11 +71,21 @@ namespace LegendaryExplorer.Tools.PathfindingNetworkEditor
 
         public ICommand ToggleLevelCommand { get; set; }
         public ICommand LoadTilesCommand { get; set; }
+        public ICommand UpdateAssetDBCommand { get; set; }
+
+        private string _assetDbUpdateStatus;
+        public string AssetDbUpdateStatus
+        {
+            get => _assetDbUpdateStatus;
+            set => SetProperty(ref _assetDbUpdateStatus, value);
+        }
+
         private void LoadCommands()
         {
             OpenCommand = new GenericCommand(OpenPackage);
             ToggleLevelCommand = new RelayCommand(ToggleLevel);
             LoadTilesCommand = new GenericCommand(LoadTilesFromFolder);
+            UpdateAssetDBCommand = new GenericCommand(UpdateAssetDatabase, CanUpdateAssetDatabase);
             /*
             RefreshCommand = new GenericCommand(RefreshGraph, PackageIsLoaded);
             FocusGotoCommand = new GenericCommand(FocusGoto, PackageIsLoaded);
@@ -310,6 +321,44 @@ namespace LegendaryExplorer.Tools.PathfindingNetworkEditor
             GraphEditor.AnimatedZoomToFit(TimeSpan.FromMilliseconds(600));
 
             Recents_Control.AddRecent(fileName, false, PackageHandler.Game);
+            AssetDbUpdateStatus = null;
+            CommandManager.InvalidateRequerySuggested();
+        }
+
+        private bool CanUpdateAssetDatabase() =>
+            !IsBusy
+            && PackageHandler.OpenLevelsList.Count > 0
+            && PackageHandler.Game is { } game
+            && AssetDBFileUpdater.IsSupportedGame(game);
+
+        private async void UpdateAssetDatabase()
+        {
+            if (!CanUpdateAssetDatabase() || PackageHandler.Game is not { } game)
+            {
+                return;
+            }
+
+            List<IMEPackage> packages = PackageHandler.OpenLevelsList
+                .Select(l => l.Package)
+                .Where(p => p != null)
+                .ToList();
+
+            string status = await AssetDBFileUpdateUI.UpdateForPackagesAsync(
+                this,
+                game,
+                packages,
+                text =>
+                {
+                    BusyText = text;
+                    IsBusy = true;
+                },
+                () => IsBusy = false,
+                text => BusyText = text);
+
+            if (!string.IsNullOrEmpty(status))
+            {
+                AssetDbUpdateStatus = status;
+            }
         }
 
         private sealed class UnorderedNodePairComparer : IEqualityComparer<(GraphNode, GraphNode)>

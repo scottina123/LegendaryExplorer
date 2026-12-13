@@ -12,6 +12,7 @@ using LegendaryExplorer.MainWindow;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.SharedUI.Interfaces;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.ToolsetDev.MemoryAnalyzer;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.GameFilesystem;
@@ -38,6 +39,7 @@ namespace LegendaryExplorer.SharedUI.Bases
             {
                 if (SetProperty(ref pcc, value))
                 {
+                    AssetDbFileUpdateStatus = null;
                     OnPropertyChanged(nameof(CurrentPackageFilePath));
                     CommandManager.InvalidateRequerySuggested();
                 }
@@ -46,8 +48,16 @@ namespace LegendaryExplorer.SharedUI.Bases
 
         public string CurrentPackageFilePath => Pcc?.FilePath;
 
+        private string _assetDbFileUpdateStatus;
+        public string AssetDbFileUpdateStatus
+        {
+            get => _assetDbFileUpdateStatus;
+            set => SetProperty(ref _assetDbFileUpdateStatus, value);
+        }
+
         public ICommand OpenCurrentFileLocationCommand { get; }
         public ICommand CopyCurrentFileNameCommand { get; }
+        public ICommand UpdateAssetDBForFileCommand { get; }
 
         /// <param name="followAppTheme">Upstream's switch for windows that style themselves. Fork: unused, since the fork's own dark mode
         /// (NotifyPropertyChangedWindowBase) themes every window</param>
@@ -55,6 +65,7 @@ namespace LegendaryExplorer.SharedUI.Bases
         {
             OpenCurrentFileLocationCommand = new GenericCommand(OpenCurrentFileLocation, CanOpenCurrentFileLocation);
             CopyCurrentFileNameCommand = new GenericCommand(CopyCurrentFileName, CanCopyCurrentFileName);
+            UpdateAssetDBForFileCommand = new GenericCommand(UpdateAssetDatabaseForCurrentFile, CanUpdateAssetDBForFile);
             MemoryAnalyzer.AddTrackedMemoryItem(new MemoryAnalyzerObjectExtended($"[{nameof(WPFBase)}] {memoryTrackerName}", new WeakReference(this)));
             if (submitTelemetry)
             {
@@ -144,6 +155,28 @@ namespace LegendaryExplorer.SharedUI.Bases
             if (!string.IsNullOrWhiteSpace(CurrentPackageFilePath))
             {
                 Clipboard.SetText(Path.GetFileName(CurrentPackageFilePath));
+            }
+        }
+
+        protected virtual bool CanUpdateAssetDBForFile() =>
+            !IsBusy && Pcc != null && AssetDBFileUpdater.IsSupportedGame(Pcc.Game);
+
+        private async void UpdateAssetDatabaseForCurrentFile()
+        {
+            if (!CanUpdateAssetDBForFile())
+            {
+                return;
+            }
+
+            string status = await AssetDBFileUpdateUI.UpdateForPackageAsync(
+                this,
+                Pcc,
+                SetBusy,
+                EndBusy,
+                text => BusyText = text);
+            if (!string.IsNullOrEmpty(status))
+            {
+                AssetDbFileUpdateStatus = status;
             }
         }
 

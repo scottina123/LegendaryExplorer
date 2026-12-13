@@ -388,6 +388,18 @@
                           Click="ToolboxMenuItem_Click" />
                 <MenuItem Header="Open linked" Padding="4" Command="{Binding OpenHighestMountedLinkedFileCommand}" ToolTip="Open the highest mounted linked LOC_INT file when viewing a base package, or the highest mounted base package when viewing a LOC file." />
                 <MenuItem Header="Refresh" Padding="4" Command="{Binding AutoLayoutCommand}" ToolTip="Re-run auto layout for the current sequence." />
+                <MenuItem Style="{StaticResource EmbeddedMenuContentStyle}">
+                    <MenuItem.Header>
+                        <Button x:Name="UpdateAssetDBButton"
+                                Content="Update Asset DB"
+                                Command="{Binding UpdateAssetDBForFileCommand}"
+                                Margin="4,0,0,0"
+                                Padding="7,0"
+                                Height="22"
+                                VerticalAlignment="Center"
+                                ToolTip="Incrementally updates the Asset Database with everything in this package file without regenerating the entire database." />
+                    </MenuItem.Header>
+                </MenuItem>
             </Menu>
             <StatusBar Height="23" DockPanel.Dock="Bottom" Style="{DynamicResource AudemusStatusBarStyle}">
                 <sharedToolControls:StatusBarGameIDIndicator
@@ -395,6 +407,9 @@
                     GameType="{Binding Pcc, Converter={StaticResource GameTypeConverter}}" Margin="0,-4" />
                 <StatusBarItem>
                     <TextBlock Name="StatusBar_LeftMostText" Text="{Binding StatusText}" />
+                </StatusBarItem>
+                <StatusBarItem Visibility="{Binding AssetDbFileUpdateStatus, Converter={StaticResource NullVisibilityConverter}}">
+                    <TextBlock Text="{Binding AssetDbFileUpdateStatus}" Foreground="{DynamicResource MutedTextBrush}" Margin="8,0,0,0" />
                 </StatusBarItem>
                 <sharedToolControls:PackageMountWarning Package="{Binding Pcc}" />
                 <StatusBarItem HorizontalAlignment="Right">

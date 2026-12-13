@@ -3305,6 +3305,38 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
+        /// <summary>
+        /// Refreshes any currently open <see cref="AssetDatabaseWindow"/> showing <paramref name="game"/>
+        /// after an incremental full-file update has been saved to disk.
+        /// </summary>
+        public static void RefreshOpenWindows(MEGame game, AssetDB updatedDb)
+        {
+            if (updatedDb == null || Application.Current == null)
+            {
+                return;
+            }
+
+            void Apply()
+            {
+                foreach (AssetDatabaseWindow window in Application.Current.Windows.OfType<AssetDatabaseWindow>())
+                {
+                    if (window.CurrentGame == game && !window.IsBusy)
+                    {
+                        window.ApplyUpdatedDatabase(updatedDb);
+                    }
+                }
+            }
+
+            if (Application.Current.Dispatcher.CheckAccess())
+            {
+                Apply();
+            }
+            else
+            {
+                Application.Current.Dispatcher.BeginInvoke(Apply);
+            }
+        }
+
         private void OnUserPlotLabelChanged(MEGame changedGame, PlotElementType elementType, int plotId)
         {
             if (_isClosing || IsBusy || CurrentDataBase?.PlotUsages == null || CurrentGame == MEGame.Unknown)
@@ -3425,16 +3457,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
-        private void ApplyUpdatedPlotData(AssetDB updatedDb)
+        private void AppendNewFileEntries(AssetDB updatedDb)
         {
-            if (updatedDb?.PlotUsages == null || CurrentDataBase == null)
+            if (updatedDb == null || CurrentDataBase == null)
             {
                 return;
             }
-
-            PlotRecord previouslySelected = GetSelectedPlotRecord();
-            PlotRecordType? selectedType = previouslySelected?.ElementType;
-            int? selectedId = previouslySelected?.ElementID;
 
             // Append any newly discovered ContentDir and FileList entries without disturbing existing FileKeys.
             if (updatedDb.ContentDir != null && updatedDb.ContentDir.Count > CurrentDataBase.ContentDir.Count)
@@ -3470,22 +3498,110 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     FileListExtended.Add(new FileDirPair(entry.FileName, cd, mount));
                 }
             }
+        }
 
-            static void ReplaceInPlace(List<PlotRecord> target, List<PlotRecord> source)
+        private static void ReplaceListInPlace<T>(List<T> target, List<T> source)
+        {
+            target.Clear();
+            if (source != null)
             {
-                target.Clear();
-                if (source != null)
-                {
-                    target.AddRange(source);
-                }
+                target.AddRange(source);
+            }
+        }
+
+        private void ApplyUpdatedDatabase(AssetDB updatedDb)
+        {
+            if (updatedDb == null || CurrentDataBase == null)
+            {
+                return;
             }
 
+            AppendNewFileEntries(updatedDb);
+
+            ReplaceListInPlace(CurrentDataBase.ClassRecords, updatedDb.ClassRecords);
+            ReplaceListInPlace(CurrentDataBase.Materials, updatedDb.Materials);
+            ReplaceListInPlace(CurrentDataBase.MaterialBoolSpecs, updatedDb.MaterialBoolSpecs);
+            ReplaceListInPlace(CurrentDataBase.Animations, updatedDb.Animations);
+            ReplaceListInPlace(CurrentDataBase.Meshes, updatedDb.Meshes);
+            ReplaceListInPlace(CurrentDataBase.Particles, updatedDb.Particles);
+            ReplaceListInPlace(CurrentDataBase.Textures, updatedDb.Textures);
+            ReplaceListInPlace(CurrentDataBase.GUIElements, updatedDb.GUIElements);
+            ReplaceListInPlace(CurrentDataBase.Conversations, updatedDb.Conversations);
+            ReplaceListInPlace(CurrentDataBase.Lines, updatedDb.Lines);
+            ReplaceListInPlace(CurrentDataBase.SequenceEvents, updatedDb.SequenceEvents);
+            ReplaceListInPlace(CurrentDataBase.TlkStrings, updatedDb.TlkStrings);
+            ReplaceListInPlace(CurrentDataBase.Actors, updatedDb.Actors);
+            ReplaceListInPlace(CurrentDataBase.Tags, updatedDb.Tags);
+            ReplaceListInPlace(CurrentDataBase.GestureTracks, updatedDb.GestureTracks);
+            ReplaceListInPlace(CurrentDataBase.PropActions, updatedDb.PropActions);
+            ReplaceListInPlace(CurrentDataBase.MorphFaces, updatedDb.MorphFaces);
+            ReplaceListInPlace(CurrentDataBase.BioPlanetMaterials, updatedDb.BioPlanetMaterials);
+
             CurrentDataBase.PlotUsages ??= new PlotUsageDB();
-            ReplaceInPlace(CurrentDataBase.PlotUsages.Bools, updatedDb.PlotUsages.Bools);
-            ReplaceInPlace(CurrentDataBase.PlotUsages.Ints, updatedDb.PlotUsages.Ints);
-            ReplaceInPlace(CurrentDataBase.PlotUsages.Floats, updatedDb.PlotUsages.Floats);
-            ReplaceInPlace(CurrentDataBase.PlotUsages.Transitions, updatedDb.PlotUsages.Transitions);
-            ReplaceInPlace(CurrentDataBase.PlotUsages.Conditionals, updatedDb.PlotUsages.Conditionals);
+            if (updatedDb.PlotUsages != null)
+            {
+                ReplaceListInPlace(CurrentDataBase.PlotUsages.Bools, updatedDb.PlotUsages.Bools);
+                ReplaceListInPlace(CurrentDataBase.PlotUsages.Ints, updatedDb.PlotUsages.Ints);
+                ReplaceListInPlace(CurrentDataBase.PlotUsages.Floats, updatedDb.PlotUsages.Floats);
+                ReplaceListInPlace(CurrentDataBase.PlotUsages.Transitions, updatedDb.PlotUsages.Transitions);
+                ReplaceListInPlace(CurrentDataBase.PlotUsages.Conditionals, updatedDb.PlotUsages.Conditionals);
+            }
+            CurrentDataBase.PlotUsages.LoadPlotPaths(CurrentGame);
+
+            InvalidateLineSearchIndex();
+            _convoFileInfoCache.Clear();
+            RebuildConversationLookup();
+            RebuildMorphFaceAssets();
+            AssetFilters.MaterialFilter.LoadFromDatabase(CurrentDataBase);
+            RefreshMaterialUsageDropdownFilters();
+            RefreshMaterialTextureDropdownFilters();
+            RefreshTextureDropdownFilters();
+            LoadTlkData();
+            RefreshFavoritePlotCollections(CurrentGame);
+
+            CollectionViewSource.GetDefaultView(CurrentDataBase.ClassRecords)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.Materials)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.Meshes)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.Textures)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.Animations)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.Particles)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.GUIElements)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.Lines)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.SequenceEvents)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Bools)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Ints)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Floats)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Transitions)?.Refresh();
+            CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Conditionals)?.Refresh();
+
+            Filter();
+            CurrentOverallOperationText = GetDatabaseSummaryText();
+
+            if (!IsGettingTLKs)
+            {
+                GetConvoLinesBackground();
+            }
+        }
+
+        private void ApplyUpdatedPlotData(AssetDB updatedDb)
+        {
+            if (updatedDb?.PlotUsages == null || CurrentDataBase == null)
+            {
+                return;
+            }
+
+            PlotRecord previouslySelected = GetSelectedPlotRecord();
+            PlotRecordType? selectedType = previouslySelected?.ElementType;
+            int? selectedId = previouslySelected?.ElementID;
+
+            AppendNewFileEntries(updatedDb);
+
+            CurrentDataBase.PlotUsages ??= new PlotUsageDB();
+            ReplaceListInPlace(CurrentDataBase.PlotUsages.Bools, updatedDb.PlotUsages.Bools);
+            ReplaceListInPlace(CurrentDataBase.PlotUsages.Ints, updatedDb.PlotUsages.Ints);
+            ReplaceListInPlace(CurrentDataBase.PlotUsages.Floats, updatedDb.PlotUsages.Floats);
+            ReplaceListInPlace(CurrentDataBase.PlotUsages.Transitions, updatedDb.PlotUsages.Transitions);
+            ReplaceListInPlace(CurrentDataBase.PlotUsages.Conditionals, updatedDb.PlotUsages.Conditionals);
             CurrentDataBase.PlotUsages.LoadPlotPaths(CurrentGame);
 
             CollectionViewSource.GetDefaultView(CurrentDataBase.PlotUsages.Bools)?.Refresh();

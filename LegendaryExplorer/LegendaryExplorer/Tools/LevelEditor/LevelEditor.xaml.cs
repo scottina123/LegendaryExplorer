@@ -212,6 +212,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         Actors.CollectionChanged += (_, _) => OnPropertyChanged(nameof(OutlinerActorCountText));
         OpenFiles.CollectionChanged += (_, _) =>
         {
+            AssetDbUpdateStatus = null;
             SyncLevelTabs();
             UpdatePlacementOptions();
             //(with no level open, the Terrain tab is disabled, so its tool couldn't be clicked off)
@@ -834,6 +835,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
     public ICommand OpenFileCommand { get; set; }
     public ICommand AddFilesCommand { get; set; }
     public ICommand SaveAllCommand { get; set; }
+    public ICommand UpdateAssetDBCommand { get; set; }
     public ICommand SaveAsCommand { get; set; }
     public ICommand SaveSingleFileCommand { get; set; }
     public ICommand CloseFileCommand { get; set; }
@@ -957,6 +959,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         OpenFileCommand = new GenericCommand(OpenFile, () => CanEditScene);
         AddFilesCommand = new GenericCommand(AddFiles, () => CanEditScene);
         SaveAllCommand = new GenericCommand(SaveAllFiles, () => CanEditScene && PackageIsLoaded());
+        UpdateAssetDBCommand = new GenericCommand(UpdateAssetDatabase, CanUpdateAssetDatabase);
         SaveAsCommand = new GenericCommand(SaveFileAs, () => CanEditScene && PackageIsLoaded());
         SaveSingleFileCommand = new RelayCommand(SaveSingleFileExecute, _ => CanEditScene && PackageIsLoaded());
         CloseFileCommand = new RelayCommand(CloseFileExecute, _ => CanEditScene);
@@ -1586,6 +1589,64 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
     {
         get => _isBusyTaskbar;
         set => SetProperty(ref _isBusyTaskbar, value);
+    }
+
+    private string _assetDbUpdateStatus;
+    public string AssetDbUpdateStatus
+    {
+        get => _assetDbUpdateStatus;
+        set => SetProperty(ref _assetDbUpdateStatus, value);
+    }
+
+    private bool CanUpdateAssetDatabase() =>
+        CanEditScene && !IsBusy && OpenFiles.Count > 0 && AssetDBFileUpdater.IsSupportedGame(Game);
+
+    private async void UpdateAssetDatabase()
+    {
+        if (!CanUpdateAssetDatabase())
+        {
+            return;
+        }
+
+        if (IsMaterialEditing)
+        {
+            MessageBox.Show(this, MaterialEditingRefusal, "Update Asset Database");
+            return;
+        }
+
+        List<IMEPackage> packages = OpenFiles.Select(f => f.Package).Where(p => p != null).ToList();
+        bool hasUnsavedPackages = OpenFiles.Any(f => !f.IsReadOnly && f.Package.IsModified);
+        string status = await AssetDBFileUpdateUI.UpdateForPackagesAsync(
+            this,
+            Game,
+            packages,
+            SetBusy,
+            EndBusy,
+            text => BusyText = text,
+            customSaveAction: async () =>
+            {
+                if (IsDirty)
+                {
+                    CommitChanges();
+                    if (IsDirty) return false;
+                }
+                if (!CanSaveLinkedFiles(LinkedEdits.FilesWithPendingEdits)) return false;
+                foreach (OpenLevelFile file in OpenFiles)
+                {
+                    if (!file.IsReadOnly && file.Package.IsModified)
+                    {
+                        if (!await file.Package.SaveWithMountWarningAsync(this)) return false;
+                    }
+                }
+                LinkedEdits.RemoveSavedGroups();
+                return true;
+            },
+            hasExtraDirtyState: IsDirty || hasUnsavedPackages);
+
+        if (!string.IsNullOrEmpty(status))
+        {
+            AssetDbUpdateStatus = status;
+        }
     }
 
     private string _busyText;

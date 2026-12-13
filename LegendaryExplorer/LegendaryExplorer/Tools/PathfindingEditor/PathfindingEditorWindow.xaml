@@ -34,6 +34,21 @@
         <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
         <converters:EZFilteringActiveConverter x:Key="EZFilteringActiveConverter"/>
         <converters:GameTypeConverter x:Key="GameTypeConverter"/>
+        <Style x:Key="EmbeddedMenuContentStyle" TargetType="{x:Type MenuItem}">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type MenuItem}">
+                        <Border Background="Transparent"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter ContentSource="Header"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <ContextMenu x:Key="nodeContextMenu" Closed="ContextMenu_Closed">
             <MenuItem Header="{Binding CurrentNodeXY}" HeaderStringFormat="Set node X,Y to graph position ({0})" Click="SetGraphXY_Clicked" 
                       ToolTip="Sets the X,Y position of this node to the same coordinates as on the graph." Visibility="{Binding SplineNodeSelected, Converter={StaticResource InverseBoolToVisibilityConverter}}"/>
@@ -224,6 +239,17 @@
                     <MenuItem Header="Remove all spotlights from level" Command="{Binding RemoveAllSpotlightsCommand}" />
                     <MenuItem Header="Add all PathNodes to BioSquadCombat" Command="{Binding AddAllPathnodesToBioSquadCombatCommand}"  ToolTip="Adds all the PathNodes in the package to the selected BioSquadCombat's AssignedPathNodes array."/>
                 </MenuItem>
+                <MenuItem Style="{StaticResource EmbeddedMenuContentStyle}">
+                    <MenuItem.Header>
+                        <Button x:Name="UpdateAssetDBButton"
+                                Content="Update Asset DB"
+                                Command="{Binding UpdateAssetDBForFileCommand}"
+                                Margin="4,0,0,0"
+                                Padding="7,0"
+                                VerticalAlignment="Center"
+                                ToolTip="Incrementally updates the Asset Database with everything in this package file without regenerating the entire database." />
+                    </MenuItem.Header>
+                </MenuItem>
             </Menu>
             <StatusBar Height="23" DockPanel.Dock="Bottom">
                 <sharedToolControls:StatusBarGameIDIndicator
@@ -231,6 +257,9 @@
                     GameType="{Binding Pcc, Converter={StaticResource GameTypeConverter}}" Margin="0,-4" />
                 <StatusBarItem>
                     <TextBlock Name="StatusBar_LeftMostText" Text="{Binding StatusText}" />
+                </StatusBarItem>
+                <StatusBarItem Visibility="{Binding AssetDbFileUpdateStatus, Converter={StaticResource NullVisibilityConverter}}">
+                    <TextBlock Text="{Binding AssetDbFileUpdateStatus}" Foreground="Gray" Margin="8,0,0,0" />
                 </StatusBarItem>
                 <sharedToolControls:PackageMountWarning Package="{Binding Pcc}" />
                 <StatusBarItem HorizontalAlignment="Right">

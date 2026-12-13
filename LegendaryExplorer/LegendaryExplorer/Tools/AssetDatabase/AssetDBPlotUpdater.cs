@@ -850,7 +850,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             };
         }
 
-        private static AssetDB LoadDatabaseArchive(MEGame game, string dbPath, out string error)
+        internal static AssetDB LoadDatabaseArchive(MEGame game, string dbPath, out string error)
         {
             error = null;
             string build = AssetDatabaseWindow.dbCurrentBuild.Trim(' ', '*', '.');
@@ -889,7 +889,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
-        private static void SaveDatabaseArchive(MEGame game, string dbPath, AssetDB db)
+        internal static void SaveDatabaseArchive(MEGame game, string dbPath, AssetDB db)
         {
             string build = AssetDatabaseWindow.dbCurrentBuild.Trim(' ', '*', '.');
             string entryName = $"MasterDB.{game}_{build}.bin";
@@ -934,7 +934,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return null;
         }
 
-        private static string GetContentDirectoryName(string filePath)
+        internal static string GetContentDirectoryName(string filePath)
         {
             DirectoryInfo directory = new FileInfo(filePath).Directory;
             while (directory != null)

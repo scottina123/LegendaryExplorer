@@ -573,6 +573,18 @@
                           ToolTip="Add every non-trash export in the current package to an ObjectReferencer"
                           Click="AddAllToReferencer_MenuItem_Click"
                           ContextMenu="{StaticResource addAllToReferencerContextMenu}" />
+                <MenuItem Style="{StaticResource GotoBoxHostMenuItemStyle}">
+                    <MenuItem.Header>
+                        <Button x:Name="UpdateAssetDBButton"
+                                Content="Update Asset DB"
+                                Command="{Binding UpdateAssetDBForFileCommand}"
+                                Margin="4,0,0,0"
+                                Padding="7,0"
+                                Height="22"
+                                VerticalAlignment="Center"
+                                ToolTip="Incrementally updates the Asset Database with everything in this package file without regenerating the entire database." />
+                    </MenuItem.Header>
+                </MenuItem>
                 <MenuItem HorizontalAlignment="Right" Style="{StaticResource GotoBoxHostMenuItemStyle}"
                           Visibility="{Binding SelectedConv, Converter={StaticResource NullVisibilityConverter}}">
                     <MenuItem.Header>
@@ -622,6 +634,9 @@
                     </TextBlock>
                 </StatusBarItem>
                 <sharedToolControls:PackageMountWarning Package="{Binding Pcc}" />
+                <StatusBarItem Visibility="{Binding AssetDbFileUpdateStatus, Converter={StaticResource NullVisibilityConverter}}">
+                    <TextBlock Text="{Binding AssetDbFileUpdateStatus}" Foreground="Gray" Margin="8,0,0,0" />
+                </StatusBarItem>
                 <StatusBarItem>
                     <TextBlock Name="StatusBar_OtherText" Text="" />
                 </StatusBarItem>

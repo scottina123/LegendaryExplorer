@@ -36,6 +36,21 @@
             <converters:InverseBooleanConverter x:Key="InverseBooleanConverter"/>
             <sharedUi:BindingProxy x:Key="bindingProxy" Data="{Binding}"/>
             <local:OutlinerGroupStateConverter x:Key="OutlinerGroupStateConverter"/>
+            <Style x:Key="EmbeddedMenuContentStyle" TargetType="{x:Type MenuItem}">
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type MenuItem}">
+                            <Border Background="Transparent"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter ContentSource="Header"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Style x:Key="LevelFileReferenceMenuItemStyle" TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
                 <Setter Property="Header" Value="{Binding FileName}"/>
                 <Setter Property="HeaderTemplate">
@@ -193,6 +208,17 @@
                 </MenuItem>
                 <MenuItem Header="_Help" Padding="4">
                     <MenuItem Header="Level Editor Help" Click="Help_Click"/>
+                </MenuItem>
+                <MenuItem Style="{StaticResource EmbeddedMenuContentStyle}">
+                    <MenuItem.Header>
+                        <Button x:Name="UpdateAssetDBButton"
+                                Content="Update Asset DB"
+                                Command="{Binding UpdateAssetDBCommand}"
+                                Margin="4,0,0,0"
+                                Padding="7,0"
+                                VerticalAlignment="Center"
+                                ToolTip="Incrementally updates the Asset Database with everything in the open level file(s) without regenerating the entire database." />
+                    </MenuItem.Header>
                 </MenuItem>
             </Menu>
             <WrapPanel DockPanel.Dock="Top" Visibility="{Binding CanEditScene, Converter={StaticResource BoolToVisibilityConverter}}">
@@ -665,6 +691,9 @@
                                                  GameType="{Binding Game}" Margin="0,-4"/>
                 <StatusBarItem>
                     <TextBlock x:Name="StatusBar_LeftMostText"/>
+                </StatusBarItem>
+                <StatusBarItem Visibility="{Binding AssetDbUpdateStatus, Converter={StaticResource NullVisibilityConverter}}">
+                    <TextBlock Text="{Binding AssetDbUpdateStatus}" Foreground="Gray" Margin="8,0,0,0"/>
                 </StatusBarItem>
                 <sharedToolControls:PackageMountWarning Package="{Binding Pcc}" />
                 <StatusBarItem HorizontalAlignment="Right">

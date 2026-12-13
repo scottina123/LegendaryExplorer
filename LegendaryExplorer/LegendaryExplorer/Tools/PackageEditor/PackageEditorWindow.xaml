@@ -129,6 +129,21 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="EmbeddedMenuContentStyle" TargetType="{x:Type MenuItem}">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type MenuItem}">
+                        <Border Background="Transparent"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter ContentSource="Header"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <ContextMenu x:Key="EntryContextMenu" Opened="EntryContextMenu_Opened">
             <MenuItem Header="Find usages" ToolTip="Finds places where this name is used" Command="{Binding FindNameUsagesCommand}" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Header="Rename object..." ToolTip="Edits this object's name and UI index inline" Click="RenameObject_Click" Tag="RenameObject" Visibility="Collapsed"/>
@@ -391,11 +406,25 @@
                 <packageEditorControls:ExperimentsMenuControl x:Name="ExperimentsMenu"  Visibility="{Binding ShowExperiments, RelativeSource={RelativeSource FindAncestor, AncestorType=packageEditor:PackageEditorWindow},Converter={StaticResource BoolToVisibilityConverter}}"/>
                 <MenuItem Header="Last Export" Padding="4" Command="{Binding GoToLastExportCommand}" ToolTip="Select the last export in the tree view"/>
                 <MenuItem Header="Focus Selected" Padding="4" Command="{Binding FocusSelectedCommand}" ToolTip="Bring the selected object into view and refocus the active 3D preview camera"/>
+                <MenuItem Style="{StaticResource EmbeddedMenuContentStyle}">
+                    <MenuItem.Header>
+                        <Button x:Name="UpdateAssetDBButton"
+                                Content="Update Asset DB"
+                                Command="{Binding UpdateAssetDBForFileCommand}"
+                                Margin="4,0,0,0"
+                                Padding="7,0"
+                                VerticalAlignment="Center"
+                                ToolTip="Incrementally updates the Asset Database with everything in this package file without regenerating the entire database." />
+                    </MenuItem.Header>
+                </MenuItem>
             </Menu>
             <StatusBar Height="23" DockPanel.Dock="Bottom" Style="{DynamicResource AudemusStatusBarStyle}">
                 <sharedToolControls:StatusBarGameIDIndicator GameType="{Binding Pcc.Game}" Margin="0,-4"/>
                 <StatusBarItem>
                     <TextBlock x:Name="StatusBar_LeftMostText"/>
+                </StatusBarItem>
+                <StatusBarItem Visibility="{Binding AssetDbFileUpdateStatus, Converter={StaticResource NullVisibilityConverter}}">
+                    <TextBlock Text="{Binding AssetDbFileUpdateStatus}" Foreground="{DynamicResource MutedTextBrush}" Margin="8,0,0,0"/>
                 </StatusBarItem>
                 <sharedToolControls:PackageMountWarning Package="{Binding Pcc}" />
                 <StatusBarItem HorizontalAlignment="Right">
