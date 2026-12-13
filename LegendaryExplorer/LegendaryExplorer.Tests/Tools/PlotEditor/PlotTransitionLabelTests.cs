@@ -241,7 +241,7 @@ public class PlotTransitionLabelTests
             plotEditorWindow.Close();
         }
 
-        var plotPicker = new PlotPickerDialog(MEGame.LE3, PlotRecordType.Conditional)
+        var plotPicker = new PlotPickerDialog(MEGame.LE3, PlotRecordType.Bool)
         {
             ShowActivated = false,
             ShowInTaskbar = false,
@@ -250,27 +250,64 @@ public class PlotTransitionLabelTests
         };
         try
         {
-            Assert.AreEqual(4, plotPicker.SelectedTabIndex);
-            Assert.AreEqual(4, plotPicker.SelectedFavoritesSubTabIndex);
+            Assert.HasCount(1, plotPicker.AllowedTypes);
+            Assert.AreEqual(PlotRecordType.Bool, plotPicker.AllowedTypes[0]);
+            Assert.AreEqual("Select Plot Bool (LE3)", plotPicker.Title);
+            Assert.AreEqual(0, plotPicker.SelectedTabIndex);
             Assert.IsFalse(plotPicker.IsFavoritesTabSelected);
+            Assert.IsFalse(plotPicker.ShowFavoritesSubTabs);
             Assert.IsNotNull(plotPicker.FindName("SearchTextBox") as WatermarkTextBox);
             var typeTabs = plotPicker.FindName("PlotTypeTabControl") as System.Windows.Controls.TabControl;
             Assert.IsNotNull(typeTabs);
-            Assert.HasCount(6, typeTabs.Items);
+            Assert.HasCount(2, typeTabs.Items);
+            Assert.AreEqual("Bools", ((System.Windows.Controls.TabItem)typeTabs.Items[0]).Header);
+            Assert.AreEqual("★ Favorites", ((System.Windows.Controls.TabItem)typeTabs.Items[1]).Header);
             var favSubTabs = plotPicker.FindName("FavoritesSubTabControl") as System.Windows.Controls.TabControl;
             Assert.IsNotNull(favSubTabs, "FavoritesSubTabControl should exist and resolve via x:Name.");
-            Assert.HasCount(5, favSubTabs.Items);
+            Assert.HasCount(1, favSubTabs.Items);
             Assert.IsNotNull(plotPicker.FindName("SelectButton") as System.Windows.Controls.Button);
             var plotsGrid = plotPicker.FindName("PlotsGrid") as System.Windows.Controls.DataGrid;
             Assert.IsNotNull(plotsGrid, "PlotsGrid DataGrid should exist and resolve via x:Name.");
             Assert.HasCount(5, plotsGrid.Columns);
 
-            plotPicker.SelectedTabIndex = 5;
+            plotPicker.SelectedTabIndex = 1;
             Assert.IsTrue(plotPicker.IsFavoritesTabSelected);
+            Assert.IsFalse(plotPicker.ShowFavoritesSubTabs);
         }
         finally
         {
             plotPicker.Close();
+        }
+
+        var multiTypePicker = new PlotPickerDialog(
+            MEGame.LE3,
+            PlotRecordType.Conditional,
+            allowedTypes: [PlotRecordType.Bool, PlotRecordType.Conditional])
+        {
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Left = -10000,
+            Top = -10000
+        };
+        try
+        {
+            Assert.HasCount(2, multiTypePicker.AllowedTypes);
+            Assert.AreEqual(1, multiTypePicker.SelectedTabIndex);
+            Assert.AreEqual(1, multiTypePicker.SelectedFavoritesSubTabIndex);
+            var typeTabs = multiTypePicker.FindName("PlotTypeTabControl") as System.Windows.Controls.TabControl;
+            Assert.IsNotNull(typeTabs);
+            Assert.HasCount(3, typeTabs.Items);
+            Assert.AreEqual("Bools", ((System.Windows.Controls.TabItem)typeTabs.Items[0]).Header);
+            Assert.AreEqual("Conditionals", ((System.Windows.Controls.TabItem)typeTabs.Items[1]).Header);
+            Assert.AreEqual("★ Favorites", ((System.Windows.Controls.TabItem)typeTabs.Items[2]).Header);
+
+            multiTypePicker.SelectedTabIndex = 2;
+            Assert.IsTrue(multiTypePicker.IsFavoritesTabSelected);
+            Assert.IsTrue(multiTypePicker.ShowFavoritesSubTabs);
+        }
+        finally
+        {
+            multiTypePicker.Close();
         }
     }
 }

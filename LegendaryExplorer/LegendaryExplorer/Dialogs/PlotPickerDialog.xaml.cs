@@ -162,8 +162,20 @@ namespace LegendaryExplorer.Dialogs
         private sealed record CachedAssetDbPlotUsageSnapshot(DateTime? LastWriteUtc, PlotUsageDB PlotUsages);
         private static readonly ConcurrentDictionary<MEGame, CachedAssetDbPlotUsageSnapshot> CachedPlotUsages = new();
 
+        private static readonly PlotRecordType[] CanonicalTypeOrder =
+        [
+            PlotRecordType.Bool,
+            PlotRecordType.Int,
+            PlotRecordType.Float,
+            PlotRecordType.Transition,
+            PlotRecordType.Conditional
+        ];
+
         private readonly MEGame _game;
         private readonly int? _initialPlotId;
+        private readonly List<PlotRecordType> _allowedTypes;
+
+        public IReadOnlyList<PlotRecordType> AllowedTypes => _allowedTypes;
 
         public PlotPickerTabModel BoolTab { get; } = new(PlotRecordType.Bool);
         public PlotPickerTabModel IntTab { get; } = new(PlotRecordType.Int);
@@ -171,7 +183,7 @@ namespace LegendaryExplorer.Dialogs
         public PlotPickerTabModel TransitionTab { get; } = new(PlotRecordType.Transition);
         public PlotPickerTabModel ConditionalTab { get; } = new(PlotRecordType.Conditional);
 
-        private const int FavoritesTabIndex = 5;
+        private int FavoritesTabIndex => _allowedTypes.Count;
 
         private int _selectedTabIndex;
         public int SelectedTabIndex
@@ -181,13 +193,14 @@ namespace LegendaryExplorer.Dialogs
             {
                 if (SetProperty(ref _selectedTabIndex, value))
                 {
-                    if (value is >= 0 and < FavoritesTabIndex && _selectedFavoritesSubTabIndex != value)
+                    if (value >= 0 && value < FavoritesTabIndex && _selectedFavoritesSubTabIndex != value)
                     {
                         _selectedFavoritesSubTabIndex = value;
                         OnPropertyChanged(nameof(SelectedFavoritesSubTabIndex));
                     }
 
                     OnPropertyChanged(nameof(IsFavoritesTabSelected));
+                    OnPropertyChanged(nameof(ShowFavoritesSubTabs));
                     OnPropertyChanged(nameof(ActiveItemsView));
                     OnPropertyChanged(nameof(ActiveSelectedEntry));
                     ApplyFilterToActiveTab();
@@ -216,6 +229,10 @@ namespace LegendaryExplorer.Dialogs
         }
 
         public bool IsFavoritesTabSelected => SelectedTabIndex == FavoritesTabIndex;
+        public bool ShowFavoritesSubTabs => IsFavoritesTabSelected && _allowedTypes.Count > 1;
+        public string SearchWatermark => _allowedTypes.Count == 1
+            ? $"Search {TabHeaderForType(_allowedTypes[0]).ToLowerInvariant()} by semantic name, BioWare / Plot DB name, or ID..."
+            : "Search by semantic name, BioWare / Plot DB name, or plot ID...";
 
         private string _searchText = string.Empty;
         public string SearchText
@@ -280,22 +297,24 @@ namespace LegendaryExplorer.Dialogs
             get
             {
                 int effectiveIndex = IsFavoritesTabSelected ? SelectedFavoritesSubTabIndex : SelectedTabIndex;
-                return effectiveIndex switch
+                if (effectiveIndex < 0 || effectiveIndex >= _allowedTypes.Count)
                 {
-                    0 => BoolTab,
-                    1 => IntTab,
-                    2 => FloatTab,
-                    3 => TransitionTab,
-                    4 => ConditionalTab,
-                    _ => BoolTab
-                };
+                    effectiveIndex = 0;
+                }
+                return TabForType(_allowedTypes[effectiveIndex]);
             }
         }
 
-        public PlotPickerDialog(MEGame game, PlotRecordType initialType, Window owner = null, int? currentPlotId = null)
+        public PlotPickerDialog(
+            MEGame game,
+            PlotRecordType initialType,
+            Window owner = null,
+            int? currentPlotId = null,
+            IEnumerable<PlotRecordType> allowedTypes = null)
         {
             _game = game;
             _initialPlotId = currentPlotId;
+            _allowedTypes = ResolveAllowedTypes(initialType, allowedTypes);
 
             foreach (PlotPickerTabModel tab in AllTabs())
             {
@@ -306,11 +325,26 @@ namespace LegendaryExplorer.Dialogs
                 };
             }
 
-            _selectedTabIndex = TabIndexForType(initialType);
+            _selectedTabIndex = _allowedTypes.IndexOf(initialType);
+            if (_selectedTabIndex < 0)
+            {
+                _selectedTabIndex = 0;
+            }
             _selectedFavoritesSubTabIndex = _selectedTabIndex;
-            DataContext = this;
+
             InitializeComponent();
-            Title = $"Select Plot Element ({game})";
+
+            foreach (PlotRecordType type in _allowedTypes)
+            {
+                PlotTypeTabControl.Items.Add(new TabItem { Header = TabHeaderForType(type) });
+                FavoritesSubTabControl.Items.Add(new TabItem { Header = TabHeaderForType(type) });
+            }
+            PlotTypeTabControl.Items.Add(new TabItem { Header = "★ Favorites" });
+
+            DataContext = this;
+            Title = _allowedTypes.Count == 1
+                ? $"Select Plot {SingularLabelForType(_allowedTypes[0])} ({game})"
+                : $"Select Plot Element ({game})";
 
             if (owner?.IsLoaded == true && PresentationSource.FromVisual(owner) != null)
             {
@@ -328,7 +362,8 @@ namespace LegendaryExplorer.Dialogs
             PlotRecordType initialType,
             out int selectedPlotId,
             out PlotRecordType selectedPlotType,
-            int? currentPlotId = null)
+            int? currentPlotId = null,
+            IEnumerable<PlotRecordType> allowedTypes = null)
         {
             selectedPlotId = 0;
             selectedPlotType = initialType;
@@ -338,7 +373,7 @@ namespace LegendaryExplorer.Dialogs
                 return false;
             }
 
-            var dialog = new PlotPickerDialog(game, initialType, owner, currentPlotId);
+            var dialog = new PlotPickerDialog(game, initialType, owner, currentPlotId, allowedTypes);
             if (dialog.ShowDialog() == true && dialog.SelectedPlotEntry != null)
             {
                 selectedPlotId = dialog.SelectedPlotEntry.ElementID;
@@ -349,6 +384,58 @@ namespace LegendaryExplorer.Dialogs
             return false;
         }
 
+        private static List<PlotRecordType> ResolveAllowedTypes(PlotRecordType initialType, IEnumerable<PlotRecordType> allowedTypes)
+        {
+            if (allowedTypes == null)
+            {
+                return [initialType];
+            }
+
+            var requested = new HashSet<PlotRecordType>(allowedTypes);
+            requested.Add(initialType);
+
+            var ordered = new List<PlotRecordType>(requested.Count);
+            foreach (PlotRecordType canonical in CanonicalTypeOrder)
+            {
+                if (requested.Contains(canonical))
+                {
+                    ordered.Add(canonical);
+                }
+            }
+
+            return ordered.Count > 0 ? ordered : [initialType];
+        }
+
+        private PlotPickerTabModel TabForType(PlotRecordType type) => type switch
+        {
+            PlotRecordType.Bool => BoolTab,
+            PlotRecordType.Int => IntTab,
+            PlotRecordType.Float => FloatTab,
+            PlotRecordType.Transition => TransitionTab,
+            PlotRecordType.Conditional => ConditionalTab,
+            _ => BoolTab
+        };
+
+        private static string TabHeaderForType(PlotRecordType type) => type switch
+        {
+            PlotRecordType.Bool => "Bools",
+            PlotRecordType.Int => "Ints",
+            PlotRecordType.Float => "Floats",
+            PlotRecordType.Transition => "Transitions",
+            PlotRecordType.Conditional => "Conditionals",
+            _ => type.ToString()
+        };
+
+        private static string SingularLabelForType(PlotRecordType type) => type switch
+        {
+            PlotRecordType.Bool => "Bool",
+            PlotRecordType.Int => "Int",
+            PlotRecordType.Float => "Float",
+            PlotRecordType.Transition => "Transition",
+            PlotRecordType.Conditional => "Conditional",
+            _ => "Element"
+        };
+
         private IEnumerable<PlotPickerTabModel> AllTabs()
         {
             yield return BoolTab;
@@ -357,16 +444,6 @@ namespace LegendaryExplorer.Dialogs
             yield return TransitionTab;
             yield return ConditionalTab;
         }
-
-        private static int TabIndexForType(PlotRecordType type) => type switch
-        {
-            PlotRecordType.Bool => 0,
-            PlotRecordType.Int => 1,
-            PlotRecordType.Float => 2,
-            PlotRecordType.Transition => 3,
-            PlotRecordType.Conditional => 4,
-            _ => 0
-        };
 
         private async void PlotPickerDialog_Loaded(object sender, RoutedEventArgs e)
         {
@@ -427,7 +504,7 @@ namespace LegendaryExplorer.Dialogs
             try
             {
                 PlotUsageDB openWindowPlotUsages = TryGetOpenAssetDatabasePlotUsages(_game);
-                PlotPickerCatalog catalog = await Task.Run(() => BuildCatalog(_game, openWindowPlotUsages));
+                PlotPickerCatalog catalog = await Task.Run(() => BuildCatalog(_game, openWindowPlotUsages, allowedTypes: _allowedTypes));
 
                 BoolTab.ReplaceItems(catalog.Bools);
                 IntTab.ReplaceItems(catalog.Ints);
@@ -504,7 +581,7 @@ namespace LegendaryExplorer.Dialogs
         private void ConfirmSelection()
         {
             PlotPickerEntry selected = ActiveTab?.SelectedEntry;
-            if (selected == null)
+            if (selected == null || !_allowedTypes.Contains(selected.ElementType))
             {
                 return;
             }
@@ -666,10 +743,16 @@ namespace LegendaryExplorer.Dialogs
             return null;
         }
 
-        internal static PlotPickerCatalog BuildCatalog(MEGame game, PlotUsageDB preloadedPlotUsages = null, string dbPathOverride = null)
+        internal static PlotPickerCatalog BuildCatalog(
+            MEGame game,
+            PlotUsageDB preloadedPlotUsages = null,
+            string dbPathOverride = null,
+            IEnumerable<PlotRecordType> allowedTypes = null)
         {
             PlotUsageDB plotUsages = preloadedPlotUsages ?? LoadOrGetCachedPlotUsages(game, dbPathOverride);
             bool hasAssetDb = plotUsages != null;
+            HashSet<PlotRecordType> allowed = allowedTypes != null ? new HashSet<PlotRecordType>(allowedTypes) : null;
+            bool Include(PlotRecordType type) => allowed == null || allowed.Contains(type);
 
             BasegamePlotDatabase basegameDb = PlotDatabases.GetBasegamePlotDatabaseForGame(game);
             ModPlotContainer modContainer = PlotDatabases.GetModPlotContainerForGame(game);
@@ -677,51 +760,61 @@ namespace LegendaryExplorer.Dialogs
             return new PlotPickerCatalog
             {
                 LoadedFromAssetDatabase = hasAssetDb,
-                Bools = BuildEntriesForType(
-                    game,
-                    PlotRecordType.Bool,
-                    plotUsages?.Bools,
-                    CollectIds(
-                        basegameDb?.Bools.Keys,
-                        modContainer?.Mods.SelectMany(m => m.Bools.Keys),
-                        PlotDatabases.GetUserBoolLabelIDs(game),
-                        PlotDatabases.GetFavoritePlotIDs(PlotElementType.State, game))),
-                Ints = BuildEntriesForType(
-                    game,
-                    PlotRecordType.Int,
-                    plotUsages?.Ints,
-                    CollectIds(
-                        basegameDb?.Ints.Keys,
-                        modContainer?.Mods.SelectMany(m => m.Ints.Keys),
-                        PlotDatabases.GetUserIntLabelIDs(game),
-                        PlotDatabases.GetFavoritePlotIDs(PlotElementType.Integer, game))),
-                Floats = BuildEntriesForType(
-                    game,
-                    PlotRecordType.Float,
-                    plotUsages?.Floats,
-                    CollectIds(
-                        basegameDb?.Floats.Keys,
-                        modContainer?.Mods.SelectMany(m => m.Floats.Keys),
-                        PlotDatabases.GetUserFloatLabelIDs(game),
-                        PlotDatabases.GetFavoritePlotIDs(PlotElementType.Float, game))),
-                Transitions = BuildEntriesForType(
-                    game,
-                    PlotRecordType.Transition,
-                    plotUsages?.Transitions,
-                    CollectIds(
-                        basegameDb?.Transitions.Keys,
-                        modContainer?.Mods.SelectMany(m => m.Transitions.Keys),
-                        PlotDatabases.GetUserTransitionLabelIDs(game),
-                        PlotDatabases.GetFavoritePlotIDs(PlotElementType.Transition, game))),
-                Conditionals = BuildEntriesForType(
-                    game,
-                    PlotRecordType.Conditional,
-                    plotUsages?.Conditionals,
-                    CollectIds(
-                        basegameDb?.Conditionals.Keys,
-                        modContainer?.Mods.SelectMany(m => m.Conditionals.Keys),
-                        PlotDatabases.GetUserConditionalLabelIDs(game),
-                        PlotDatabases.GetFavoritePlotIDs(PlotElementType.Conditional, game)))
+                Bools = Include(PlotRecordType.Bool)
+                    ? BuildEntriesForType(
+                        game,
+                        PlotRecordType.Bool,
+                        plotUsages?.Bools,
+                        CollectIds(
+                            basegameDb?.Bools.Keys,
+                            modContainer?.Mods.SelectMany(m => m.Bools.Keys),
+                            PlotDatabases.GetUserBoolLabelIDs(game),
+                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.State, game)))
+                    : [],
+                Ints = Include(PlotRecordType.Int)
+                    ? BuildEntriesForType(
+                        game,
+                        PlotRecordType.Int,
+                        plotUsages?.Ints,
+                        CollectIds(
+                            basegameDb?.Ints.Keys,
+                            modContainer?.Mods.SelectMany(m => m.Ints.Keys),
+                            PlotDatabases.GetUserIntLabelIDs(game),
+                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Integer, game)))
+                    : [],
+                Floats = Include(PlotRecordType.Float)
+                    ? BuildEntriesForType(
+                        game,
+                        PlotRecordType.Float,
+                        plotUsages?.Floats,
+                        CollectIds(
+                            basegameDb?.Floats.Keys,
+                            modContainer?.Mods.SelectMany(m => m.Floats.Keys),
+                            PlotDatabases.GetUserFloatLabelIDs(game),
+                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Float, game)))
+                    : [],
+                Transitions = Include(PlotRecordType.Transition)
+                    ? BuildEntriesForType(
+                        game,
+                        PlotRecordType.Transition,
+                        plotUsages?.Transitions,
+                        CollectIds(
+                            basegameDb?.Transitions.Keys,
+                            modContainer?.Mods.SelectMany(m => m.Transitions.Keys),
+                            PlotDatabases.GetUserTransitionLabelIDs(game),
+                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Transition, game)))
+                    : [],
+                Conditionals = Include(PlotRecordType.Conditional)
+                    ? BuildEntriesForType(
+                        game,
+                        PlotRecordType.Conditional,
+                        plotUsages?.Conditionals,
+                        CollectIds(
+                            basegameDb?.Conditionals.Keys,
+                            modContainer?.Mods.SelectMany(m => m.Conditionals.Keys),
+                            PlotDatabases.GetUserConditionalLabelIDs(game),
+                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Conditional, game)))
+                    : []
             };
         }
 

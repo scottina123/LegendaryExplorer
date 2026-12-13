@@ -756,6 +756,14 @@ public class AssetDBPlotUpdaterTests
             Assert.IsNotNull(favCond);
             Assert.IsTrue(favCond.IsFavorite);
 
+            // Restricted catalog only loads the allowed plot type
+            PlotPickerCatalog boolOnlyCatalog = PlotPickerDialog.BuildCatalog(MEGame.LE3, plotUsages, allowedTypes: [PlotRecordType.Bool]);
+            Assert.IsNotEmpty(boolOnlyCatalog.Bools);
+            Assert.IsEmpty(boolOnlyCatalog.Ints);
+            Assert.IsEmpty(boolOnlyCatalog.Floats);
+            Assert.IsEmpty(boolOnlyCatalog.Transitions);
+            Assert.IsEmpty(boolOnlyCatalog.Conditionals);
+
             // Unfavorite persists and updates event log
             Assert.IsFalse(PlotDatabases.TogglePlotFavorite(101, PlotElementType.State, MEGame.LE3, tempDir));
             Assert.IsFalse(PlotDatabases.IsPlotFavorite(101, PlotElementType.State, MEGame.LE3));

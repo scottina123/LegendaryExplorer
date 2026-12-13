@@ -19,7 +19,7 @@
                 <TextBlock DockPanel.Dock="Right" Text="{Binding MatchCountText}" Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
                            VerticalAlignment="Center" Margin="8,0,0,0" />
                 <lexui:WatermarkTextBox x:Name="SearchTextBox"
-                                        Watermark="Search by semantic name, BioWare / Plot DB name, or plot ID..."
+                                        Watermark="{Binding SearchWatermark}"
                                         Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                         KeyDown="SearchTextBox_KeyDown"
                                         Padding="4,2" />
@@ -50,29 +50,16 @@
                             BorderThickness="0"
                             Padding="0"
                             SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}"
-                            SelectionChanged="PlotTypeTabControl_SelectionChanged">
-                    <TabItem Header="Bools" />
-                    <TabItem Header="Ints" />
-                    <TabItem Header="Floats" />
-                    <TabItem Header="Transitions" />
-                    <TabItem Header="Conditionals" />
-                    <TabItem Header="★ Favorites" />
-                </TabControl>
+                            SelectionChanged="PlotTypeTabControl_SelectionChanged" />
 
                 <TabControl Grid.Row="1"
                             x:Name="FavoritesSubTabControl"
                             BorderThickness="0"
                             Padding="0"
                             Margin="10,2,0,0"
-                            Visibility="{Binding IsFavoritesTabSelected, Converter={StaticResource BoolToVisConverter}}"
+                            Visibility="{Binding ShowFavoritesSubTabs, Converter={StaticResource BoolToVisConverter}}"
                             SelectedIndex="{Binding SelectedFavoritesSubTabIndex, Mode=TwoWay}"
-                            SelectionChanged="FavoritesSubTabControl_SelectionChanged">
-                    <TabItem Header="Bools" />
-                    <TabItem Header="Ints" />
-                    <TabItem Header="Floats" />
-                    <TabItem Header="Transitions" />
-                    <TabItem Header="Conditionals" />
-                </TabControl>
+                            SelectionChanged="FavoritesSubTabControl_SelectionChanged" />
 
                 <DataGrid Grid.Row="2"
                           x:Name="PlotsGrid"
