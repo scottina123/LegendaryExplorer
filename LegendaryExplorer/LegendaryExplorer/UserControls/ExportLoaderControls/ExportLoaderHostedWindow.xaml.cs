@@ -180,6 +180,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     RecentsController.PropogateRecentsChange(true, RecentsController.RecentItems);
                 }
 
+                AssetDbFileUpdateStatus = null;
                 OnPropertyChanged(nameof(CurrentFilePath));
                 OnPropertyChanged(nameof(CurrentLastSavedText));
                 CommandManager.InvalidateRequerySuggested();

@@ -3337,6 +3337,38 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
+        /// <summary>
+        /// Refreshes TLK strings, conversation line text, and gesture track TLK text in any currently open
+        /// <see cref="AssetDatabaseWindow"/> showing <paramref name="game"/>.
+        /// </summary>
+        public static void RefreshOpenWindowsTlkData(MEGame game)
+        {
+            if (game == MEGame.Unknown || Application.Current == null)
+            {
+                return;
+            }
+
+            void Apply()
+            {
+                foreach (AssetDatabaseWindow window in Application.Current.Windows.OfType<AssetDatabaseWindow>())
+                {
+                    if (window.CurrentGame == game && !window.IsBusy)
+                    {
+                        window.ApplyUpdatedTlkData();
+                    }
+                }
+            }
+
+            if (Application.Current.Dispatcher.CheckAccess())
+            {
+                Apply();
+            }
+            else
+            {
+                Application.Current.Dispatcher.BeginInvoke(Apply);
+            }
+        }
+
         private void OnUserPlotLabelChanged(MEGame changedGame, PlotElementType elementType, int plotId)
         {
             if (_isClosing || IsBusy || CurrentDataBase?.PlotUsages == null || CurrentGame == MEGame.Unknown)
@@ -3506,6 +3538,60 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             if (source != null)
             {
                 target.AddRange(source);
+            }
+        }
+
+        private async void ApplyUpdatedTlkData()
+        {
+            if (_isClosing || CurrentDataBase == null)
+            {
+                return;
+            }
+
+            LoadTlkData();
+
+            if (!CurrentGame.IsGame1() && !IsGettingTLKs)
+            {
+                if (!string.IsNullOrWhiteSpace(CurrentDBPath) && File.Exists(CurrentDBPath))
+                {
+                    MEGame game = CurrentGame;
+                    string dbPath = CurrentDBPath;
+                    List<ConvoLine> diskLines = await Task.Run(() =>
+                    {
+                        AssetDB diskDb = AssetDBPlotUpdater.LoadDatabaseArchive(game, dbPath, out _);
+                        return diskDb?.Lines;
+                    });
+
+                    if (_isClosing || CurrentGame != game)
+                    {
+                        return;
+                    }
+
+                    if (diskLines is { Count: > 0 } && diskLines.Count > CurrentDataBase.Lines.Count)
+                    {
+                        var existingStrRefs = new HashSet<int>(CurrentDataBase.Lines.Select(l => l.StrRef));
+                        bool added = false;
+                        foreach (ConvoLine diskLine in diskLines)
+                        {
+                            if (diskLine != null && existingStrRefs.Add(diskLine.StrRef))
+                            {
+                                CurrentDataBase.Lines.Add(diskLine);
+                                added = true;
+                            }
+                        }
+
+                        if (added)
+                        {
+                            CurrentDataBase.Lines.Sort((a, b) => a.StrRef.CompareTo(b.StrRef));
+                            CollectionViewSource.GetDefaultView(CurrentDataBase.Lines)?.Refresh();
+                        }
+                    }
+                }
+
+                if (!_isClosing && !IsGettingTLKs)
+                {
+                    GetConvoLinesBackground();
+                }
             }
         }
 

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -17,6 +18,7 @@ using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Helpers;
@@ -263,6 +265,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public ICommand ReplaceAllCommand { get; set; }
         public ICommand CloseFindReplaceCommand { get; set; }
         public ICommand SaveToAllLanguageTlksCommand { get; set; }
+        public ICommand UpdateAssetDBCommand { get; set; }
 
         private bool isFileBackedTlkLoaded;
         public bool IsFileBackedTlkLoaded
@@ -293,6 +296,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             ImportXmlCommand = new GenericCommand(ImportFromXml, HasTLKLoaded);
             ViewXmlCommand = new GenericCommand(ViewAsXml, HasTLKLoaded);
             SaveToAllLanguageTlksCommand = new GenericCommand(SaveCurrentTlkToAllLanguageTlks, CanSaveCurrentTlkToAllLanguageTlks);
+            UpdateAssetDBCommand = new GenericCommand(UpdateAssetDatabase, CanUpdateAssetDatabase);
         }
 
         private void OpenTab()
@@ -797,6 +801,240 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             EditorContentGrid.Children.Add(elhw.RecentsController);
             AddOpenHighestMountedBaseTlksMenuItem(elhw);
             AddSaveToAllLanguageTlksMenuItems(elhw);
+            AddUpdateAssetDBButton(elhw);
+        }
+
+        private void AddUpdateAssetDBButton(ExportLoaderHostedWindow elhw)
+        {
+            if (elhw.MainMenu.Items.OfType<MenuItem>().Any(item => item.Header is Button { Name: "UpdateAssetDBButton" }))
+            {
+                return;
+            }
+
+            var button = new Button
+            {
+                Name = "UpdateAssetDBButton",
+                Content = "Update Asset DB",
+                Command = UpdateAssetDBCommand,
+                Margin = new Thickness(4, 0, 0, 0),
+                Padding = new Thickness(7, 0, 7, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Updates the Asset Database with the currently open TLK file (or package export) without regenerating the entire database."
+            };
+
+            var hostMenuItem = new MenuItem
+            {
+                Header = button
+            };
+            if (elhw.TryFindResource("EmbeddedMenuContentStyle") is Style embeddedStyle)
+            {
+                hostMenuItem.Style = embeddedStyle;
+            }
+
+            int fileMenuIndex = elhw.MainMenu.Items.OfType<MenuItem>()
+                .Select((item, index) => new { item, index })
+                .FirstOrDefault(x => string.Equals(x.item.Header?.ToString()?.Replace("_", ""), "File", StringComparison.OrdinalIgnoreCase))?.index ?? -1;
+            elhw.MainMenu.Items.Insert(fileMenuIndex >= 0 ? fileMenuIndex + 1 : 0, hostMenuItem);
+        }
+
+        private bool CanUpdateAssetDatabase()
+        {
+            if (_hostedWindow is { IsBusy: true } || !HasTLKLoaded())
+            {
+                return false;
+            }
+
+            if (CurrentLoadedExport != null)
+            {
+                return AssetDBFileUpdater.IsSupportedGame(CurrentLoadedExport.FileRef.Game);
+            }
+
+            return !string.IsNullOrWhiteSpace(CurrentLoadedFile);
+        }
+
+        private async void UpdateAssetDatabase()
+        {
+            if (_hostedWindow is null || !CanUpdateAssetDatabase())
+            {
+                return;
+            }
+
+            MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+
+            // Case 1: ME1/LE1 embedded BioTlkFile export inside a package file.
+            if (CurrentLoadedExport != null)
+            {
+                IMEPackage pcc = CurrentLoadedExport.FileRef;
+                MEGame game = pcc.Game;
+                if (!AssetDBFileUpdater.IsSupportedGame(game))
+                {
+                    MessageBox.Show(_hostedWindow, $"Asset Database updates are not supported for {game} files.", "Update Asset Database", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                if (FileModified || pcc.IsModified)
+                {
+                    string displayName = Path.GetFileName(pcc.FilePath) ?? "This package";
+                    MessageBoxResult saveChoice = MessageBox.Show(
+                        _hostedWindow,
+                        $"{displayName} has unsaved changes. Save before updating the Asset Database?",
+                        "Update Asset Database",
+                        MessageBoxButton.YesNoCancel,
+                        MessageBoxImage.Question);
+
+                    if (saveChoice == MessageBoxResult.Cancel)
+                    {
+                        return;
+                    }
+
+                    if (saveChoice == MessageBoxResult.Yes)
+                    {
+                        Save();
+                        _hostedWindow.RefreshLastSavedText();
+                        if (FileModified || pcc.IsModified)
+                        {
+                            return;
+                        }
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(pcc.FilePath) || !File.Exists(pcc.FilePath))
+                {
+                    MessageBox.Show(_hostedWindow, "Save the package file to disk before updating the Asset Database.", "Update Asset Database", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                RefreshLoadedTlksAfterSave(game, pcc.FilePath, CurrentLoadedExport.UIndex);
+                string status = await AssetDBFileUpdateUI.UpdateFilesWithBusyAsync(
+                    _hostedWindow,
+                    game,
+                    [pcc.FilePath],
+                    _hostedWindow.SetBusy,
+                    _hostedWindow.EndBusy,
+                    text => _hostedWindow.BusyText = text);
+                if (!string.IsNullOrEmpty(status))
+                {
+                    _hostedWindow.AssetDbFileUpdateStatus = status;
+                }
+                return;
+            }
+
+            // Case 2: ME2/ME3/LE2/LE3 standalone .tlk file(s).
+            if (string.IsNullOrWhiteSpace(CurrentLoadedFile))
+            {
+                MessageBox.Show(_hostedWindow, "Save the TLK file to disk before updating the Asset Database.", "Update Asset Database", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            List<TLKEditorTab> modifiedTabs = OpenTabs.Where(t => t.IsModified).ToList();
+            bool hasUnsavedTlkChanges = FileModified || modifiedTabs.Count > 0;
+            if (hasUnsavedTlkChanges)
+            {
+                string prompt = modifiedTabs.Count > 1
+                    ? "One or more open TLK tabs have unsaved changes. Save before updating the Asset Database?"
+                    : $"{Path.GetFileName(CurrentLoadedFile)} has unsaved changes. Save before updating the Asset Database?";
+
+                MessageBoxResult saveChoice = MessageBox.Show(
+                    _hostedWindow,
+                    prompt,
+                    "Update Asset Database",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question);
+
+                if (saveChoice == MessageBoxResult.Cancel)
+                {
+                    return;
+                }
+
+                if (saveChoice == MessageBoxResult.Yes)
+                {
+                    if (FileModified)
+                    {
+                        Save();
+                        _hostedWindow.RefreshLastSavedText();
+                    }
+
+                    foreach (TLKEditorTab tab in modifiedTabs.Where(t => t != ActiveTab && t.IsModified && !string.IsNullOrWhiteSpace(t.FilePath)))
+                    {
+                        List<TLKStringRef> tabStrings = tab.LoadedStrings ?? [];
+                        foreach (TLKStringRef sr in tabStrings)
+                        {
+                            sr.Data ??= string.Empty;
+                        }
+                        ME2ME3HuffmanCompression.SaveToTlkFile(tab.FilePath, tabStrings);
+                        tab.TalkFile = new ME2ME3TalkFile(tab.FilePath);
+                        tab.IsModified = false;
+                    }
+                }
+            }
+
+            if (!File.Exists(CurrentLoadedFile))
+            {
+                MessageBox.Show(_hostedWindow, "Save the TLK file to disk before updating the Asset Database.", "Update Asset Database", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            MEGame targetGame = GetCurrentLoadedFileGame();
+            if (targetGame == MEGame.Unknown)
+            {
+                targetGame = AssetDBPlotUpdater.ResolveTargetDatabaseGameForFile(CurrentLoadedFile, MEGame.LE3);
+            }
+
+            if (!AssetDBFileUpdater.IsSupportedGame(targetGame))
+            {
+                MessageBox.Show(_hostedWindow, $"Could not determine a supported Mass Effect game for {Path.GetFileName(CurrentLoadedFile)}.", "Update Asset Database", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            List<string> openTlkPaths = OpenTabs
+                .Select(t => t.FilePath)
+                .Append(CurrentLoadedFile)
+                .Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            _hostedWindow.SetBusy($"Updating {targetGame} Asset Database TLKs...");
+            CommandManager.InvalidateRequerySuggested();
+            try
+            {
+                await Task.Run(() =>
+                {
+                    List<TLKManagerWPF.LoadedTLK> tlks = TLKManagerWPF.AutoFindTlks(targetGame, CurrentLoadedFile);
+                    foreach (string tlkPath in openTlkPaths)
+                    {
+                        TLKManagerWPF.LoadedTLK existing = tlks.FirstOrDefault(x => string.Equals(x.tlkPath, tlkPath, StringComparison.OrdinalIgnoreCase));
+                        if (existing != null)
+                        {
+                            existing.selectedForLoad = true;
+                        }
+                        else if (string.Equals(tlkPath, CurrentLoadedFile, StringComparison.OrdinalIgnoreCase))
+                        {
+                            tlks.Add(new TLKManagerWPF.LoadedTLK(tlkPath, true));
+                        }
+                    }
+
+                    TLKManagerWPF.ReloadTlks(targetGame, tlks);
+                });
+
+                AssetDatabaseWindow.RefreshOpenWindowsTlkData(targetGame);
+                string fileName = Path.GetFileName(CurrentLoadedFile);
+                _hostedWindow.AssetDbFileUpdateStatus = $"Updated {targetGame} Asset DB TLKs for {fileName}.";
+            }
+            catch (Exception ex)
+            {
+                _hostedWindow.AssetDbFileUpdateStatus = $"Failed to update {targetGame} Asset Database TLKs.";
+                MessageBox.Show(
+                    _hostedWindow,
+                    $"Failed to update {targetGame} Asset Database TLKs:\n\n{ex.FlattenException()}",
+                    "Update Asset Database",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+            finally
+            {
+                _hostedWindow.EndBusy();
+                CommandManager.InvalidateRequerySuggested();
+            }
         }
 
         private void AddSaveToAllLanguageTlksMenuItems(ExportLoaderHostedWindow elhw)
