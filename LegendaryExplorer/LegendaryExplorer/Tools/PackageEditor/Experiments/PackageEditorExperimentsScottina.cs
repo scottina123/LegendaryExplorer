@@ -860,8 +860,8 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 new(false, "Keep ported textures in the .pcc files", "Leave the ported textures stored directly inside each ported package.")
             ];
             string choiceMessage = bioSndPaths.Count > 0
-                ? "Kismet sequences and LE2-only classes are left out of BioP and BioA files. BioS/BioSnd files keep their volumes and Kismet sequences with audio converted for LE3. BioD files aren't ported. Files of the same name in the output folder are overwritten."
-                : "Kismet sequences and objects of LE2-only classes are left out. BioD and BioS/BioSnd files aren't ported. Files of the same name in the output folder are overwritten.";
+                ? "Kismet sequences and LE2-only classes are left out of BioP and BioA files. Door actors from the level's BioD files are imported into the main BioA. BioS/BioSnd files keep their volumes and Kismet sequences with audio converted for LE3. Files of the same name in the output folder are overwritten."
+                : "Kismet sequences and objects of LE2-only classes are left out. Door actors from the level's BioD files are imported into the main BioA. BioS/BioSnd files aren't ported. Files of the same name in the output folder are overwritten.";
             if (!ChoiceDialog.TryShow(
                 pew,
                 title,

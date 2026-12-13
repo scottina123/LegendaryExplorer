@@ -544,4 +544,225 @@ public class LE2LevelPorterTests
         Assert.IsTrue(dialog.CanContinue);
         Assert.IsNull(dialog.EffectiveAfcName);
     }
+
+    [TestMethod]
+    public void FindMainBioAPathPrefersExactMatchThenShortestPrefixedThenFirst()
+    {
+        Assert.AreEqual(
+            @"C:\LE2\BioA_OmgHub.pcc",
+            LE2LevelPorter.FindMainBioAPath(@"C:\LE2\BioP_OmgHub.pcc",
+                [@"C:\LE2\BioA_OmgHub050_Normandy.pcc", @"C:\LE2\BioA_OmgHub.pcc", @"C:\LE2\BioA_OmgHub100_Landing.pcc"]));
+
+        Assert.AreEqual(
+            @"C:\LE2\BioA_N7BldInv2_100.pcc",
+            LE2LevelPorter.FindMainBioAPath(@"C:\LE2\BioP_N7BldInv2.pcc",
+                [@"C:\LE2\BioA_N7BldInv2_200Room.pcc", @"C:\LE2\BioA_N7BldInv2_100.pcc"]));
+
+        Assert.AreEqual(
+            @"C:\LE2\BioA_Nor_100.pcc",
+            LE2LevelPorter.FindMainBioAPath(@"C:\LE2\BioP_EndGm3.pcc",
+                [@"C:\LE2\BioA_Nor_100.pcc", @"C:\LE2\BioA_EndGm1_100.pcc"]));
+
+        Assert.IsNull(LE2LevelPorter.FindMainBioAPath(@"C:\LE2\BioP_Empty.pcc", []));
+    }
+
+    [TestMethod]
+    public void ImportBioDDoorsIntoLevelDisambiguatesNamesDeduplicatesAndStripsMarkersAndKismet()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "LEX_BioDDoorTest_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempDir);
+        var openDoorSources = new List<IMEPackage>();
+        try
+        {
+            string CreateBioDWithDoor(string fileName, float x, float y, float z, bool includeMarkerAndKismet)
+            {
+                string path = Path.Combine(tempDir, fileName);
+                MEPackageHandler.CreateEmptyLevel(path, MEGame.LE2);
+                using var bioD = MEPackageHandler.OpenMEPackage(path);
+                var lvl = bioD.FindExport("TheWorld.PersistentLevel");
+                var lvlBin = ObjectBinary.From<Level>(lvl);
+
+                IEntry sfxPkg = bioD.FindImport("SFXGame") ?? new ImportEntry(bioD, null, "SFXGame") { ClassName = "Package", PackageFile = "Core" };
+                if (sfxPkg.UIndex == 0) bioD.AddImport((ImportEntry)sfxPkg);
+                var doorClass = new ImportEntry(bioD, sfxPkg, "SFXDoor") { ClassName = "Class", PackageFile = "Core" };
+                bioD.AddImport(doorClass);
+
+                var doorProps = new PropertyCollection
+                {
+                    new StructProperty("Vector", new PropertyCollection
+                    {
+                        new FloatProperty(x, "X"),
+                        new FloatProperty(y, "Y"),
+                        new FloatProperty(z, "Z")
+                    }, "Location", isImmutable: true)
+                };
+
+                if (includeMarkerAndKismet)
+                {
+                    doorProps.Add(new BoolProperty(false, "m_bOpenWhenInteractedWhileUnlocked"));
+                    var markerClass = new ImportEntry(bioD, sfxPkg, "SFXDoorMarker") { ClassName = "Class", PackageFile = "Core" };
+                    bioD.AddImport(markerClass);
+                    var marker = new ExportEntry(bioD, lvl, "SFXDoorMarker_0") { Class = markerClass };
+                    bioD.AddExport(marker);
+                    lvlBin.Actors.Add(marker.UIndex);
+                    doorProps.Add(new ArrayProperty<ObjectProperty>([new ObjectProperty(marker.UIndex)], "m_aDoorMarker"));
+
+                    var mainSeq = bioD.FindExport("TheWorld.PersistentLevel.Main_Sequence");
+                    if (mainSeq != null)
+                        doorProps.Add(new ArrayProperty<ObjectProperty>([new ObjectProperty(mainSeq.UIndex)], "GeneratedEvents"));
+                }
+
+                var door = new ExportEntry(bioD, lvl, "SFXDoor_0") { Class = doorClass };
+                door.WriteProperties(doorProps);
+                bioD.AddExport(door);
+                lvlBin.Actors.Add(door.UIndex);
+                lvl.WriteBinary(lvlBin);
+                bioD.Save();
+                return path;
+            }
+
+            // BioD 1 has SFXDoor_0 at (100, 200, 300) with marker & Kismet ref.
+            string bioD1 = CreateBioDWithDoor("BioD_Test_100.pcc", 100, 200, 300, includeMarkerAndKismet: true);
+            // BioD 2 has colliding SFXDoor_0 at a DIFFERENT location (500, 600, 700).
+            string bioD2 = CreateBioDWithDoor("BioD_Test_200.pcc", 500, 600, 700, includeMarkerAndKismet: false);
+            // BioD 3 has a duplicate door at the SAME location (100, 200, 300) — must be skipped.
+            string bioD3 = CreateBioDWithDoor("BioD_Test_300.pcc", 100, 200, 300, includeMarkerAndKismet: false);
+
+            using MemoryStream destStream = MEPackageHandler.CreateEmptyLevelStream("BioA_Test", MEGame.LE3);
+            using IMEPackage dest = MEPackageHandler.OpenMEPackageFromStream(destStream, "BioA_Test.pcc");
+            var destLevel = dest.FindExport("TheWorld.PersistentLevel");
+
+            var rop = new RelinkerOptionsPackage { IsCrossGame = true, PortImportsMemorySafe = false };
+            var notes = new List<string>();
+            int imported = LE2LevelPorter.ImportBioDDoorsIntoLevel([bioD1, bioD2, bioD3], dest, destLevel, rop, openDoorSources, notes);
+
+            Assert.AreEqual(2, imported);
+            Assert.HasCount(2, openDoorSources);
+
+            var destDoors = ObjectBinary.From<Level>(destLevel).Actors
+                .Select(u => dest.TryGetUExport(u, out var e) ? e : null)
+                .Where(e => e != null && e.ClassName == "SFXDoor")
+                .ToList();
+            Assert.HasCount(2, destDoors);
+            Assert.AreNotEqual(destDoors[0].ObjectName.Instanced, destDoors[1].ObjectName.Instanced);
+            Assert.IsFalse(dest.Exports.Any(e => !e.IsTrash() && e.ClassName == "SFXDoorMarker"));
+            foreach (var d in destDoors)
+            {
+                Assert.IsNull(d.GetProperty<ArrayProperty<ObjectProperty>>("m_aDoorMarker"));
+                Assert.IsNull(d.GetProperty<ArrayProperty<ObjectProperty>>("GeneratedEvents"));
+                Assert.IsTrue(d.GetProperty<BoolProperty>("m_bOpenWhenInteractedWhileUnlocked")?.Value ?? true);
+            }
+        }
+        finally
+        {
+            foreach (var p in openDoorSources) p.Dispose();
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void FixPortedLE2DoorIconSocketsRotatesLe2SocketsAndSkipsLe3Donors()
+    {
+        using MemoryStream le2Stream = MEPackageHandler.CreateEmptyLevelStream("BioD_Src", MEGame.LE2);
+        using IMEPackage le2Pkg = MEPackageHandler.OpenMEPackageFromStream(le2Stream, "BioD_Src.pcc");
+        using MemoryStream le3DonorStream = MEPackageHandler.CreateEmptyLevelStream("BioD_Donor", MEGame.LE3);
+        using IMEPackage le3DonorPkg = MEPackageHandler.OpenMEPackageFromStream(le3DonorStream, "BioD_Donor.pcc");
+        using MemoryStream destStream = MEPackageHandler.CreateEmptyLevelStream("BioA_Dst", MEGame.LE3);
+        using IMEPackage destPkg = MEPackageHandler.OpenMEPackageFromStream(destStream, "BioA_Dst.pcc");
+
+        IEntry enginePkg = destPkg.FindImport("Engine") ?? new ImportEntry(destPkg, null, "Engine") { ClassName = "Package", PackageFile = "Core" };
+        if (enginePkg.UIndex == 0) destPkg.AddImport((ImportEntry)enginePkg);
+        IEntry sfxPkg = destPkg.FindImport("SFXGame") ?? new ImportEntry(destPkg, null, "SFXGame") { ClassName = "Package", PackageFile = "Core" };
+        if (sfxPkg.UIndex == 0) destPkg.AddImport((ImportEntry)sfxPkg);
+
+        var doorClass = new ImportEntry(destPkg, sfxPkg, "SFXDoor") { ClassName = "Class", PackageFile = "Core" };
+        var skcClass = new ImportEntry(destPkg, enginePkg, "SkeletalMeshComponent") { ClassName = "Class", PackageFile = "Core" };
+        var skmClass = new ImportEntry(destPkg, enginePkg, "SkeletalMesh") { ClassName = "Class", PackageFile = "Core" };
+        var socketClass = new ImportEntry(destPkg, enginePkg, "SkeletalMeshSocket") { ClassName = "Class", PackageFile = "Core" };
+        destPkg.AddImport(doorClass);
+        destPkg.AddImport(skcClass);
+        destPkg.AddImport(skmClass);
+        destPkg.AddImport(socketClass);
+
+        (ExportEntry mesh, ExportEntry icon1, ExportEntry icon2, ExportEntry otherSocket) AddDoorWithSockets(
+            string suffix, float x1, float y1, int yaw1, float x2, float y2, int yaw2)
+        {
+            var mesh = new ExportEntry(destPkg, null, $"DoorMesh_{suffix}") { Class = skmClass };
+            destPkg.AddExport(mesh);
+
+            var s1 = new ExportEntry(destPkg, mesh, "SkeletalMeshSocket_0") { Class = socketClass };
+            s1.WriteProperties(new PropertyCollection
+            {
+                new NameProperty("Socket_Icon01", "SocketName"),
+                CommonStructs.Vector3Prop(x1, y1, 150, "RelativeLocation"),
+                CommonStructs.RotatorProp(0, yaw1, 0, "RelativeRotation")
+            });
+            destPkg.AddExport(s1);
+
+            var s2 = new ExportEntry(destPkg, mesh, "SkeletalMeshSocket_1") { Class = socketClass };
+            s2.WriteProperties(new PropertyCollection
+            {
+                new NameProperty("Socket_Icon02", "SocketName"),
+                CommonStructs.Vector3Prop(x2, y2, 150, "RelativeLocation"),
+                CommonStructs.RotatorProp(0, yaw2, 0, "RelativeRotation")
+            });
+            destPkg.AddExport(s2);
+
+            var sOther = new ExportEntry(destPkg, mesh, "SkeletalMeshSocket_2") { Class = socketClass };
+            sOther.WriteProperties(new PropertyCollection
+            {
+                new NameProperty("Socket_Audio", "SocketName"),
+                CommonStructs.Vector3Prop(x1, y1, 150, "RelativeLocation"),
+                CommonStructs.RotatorProp(0, -16384, 0, "RelativeRotation")
+            });
+            destPkg.AddExport(sOther);
+
+            mesh.WriteProperty(new ArrayProperty<ObjectProperty>(
+                [new ObjectProperty(s1.UIndex), new ObjectProperty(s2.UIndex), new ObjectProperty(sOther.UIndex)],
+                "Sockets"));
+
+            var lvl = destPkg.FindExport("TheWorld.PersistentLevel");
+            var door = new ExportEntry(destPkg, lvl, $"SFXDoor_{suffix}") { Class = doorClass };
+            destPkg.AddExport(door);
+            var skc = new ExportEntry(destPkg, door, "SkeletalMeshComponent_0") { Class = skcClass };
+            skc.WriteProperty(new ObjectProperty(mesh.UIndex, "SkeletalMesh"));
+            destPkg.AddExport(skc);
+            door.WriteProperty(new ObjectProperty(skc.UIndex, "SkeletalMeshComponent"));
+            return (mesh, s1, s2, sOther);
+        }
+
+        // LE2 X-axis door (+60/-60, yaw -16384/+16384) -> should become 0 / 32768.
+        var (le2XMesh, le2X1, le2X2, le2XOther) = AddDoorWithSockets("LE2X", 60, 0, -16384, -60, 0, 16384);
+        // LE2 Y-axis door (+30/-30, yaw 0/32768) -> should become 16384 / 49152.
+        var (le2YMesh, le2Y1, le2Y2, _) = AddDoorWithSockets("LE2Y", 0, 30, 0, 0, -30, 32768);
+        // Official LE3 donor door (+22/-22, already yaw 0/32768) -> must NOT be rotated.
+        var (le3DonorMesh, le3D1, le3D2, _) = AddDoorWithSockets("LE3Donor", 22, 0, 0, -22, 0, 32768);
+        // Previously ported LE3 mod donor still carrying LE2 orientation (+60/-60, yaw -16384/+16384) -> fixed too.
+        var (le3ModMesh, le3M1, le3M2, _) = AddDoorWithSockets("LE3ModDonor", 60, 0, -16384, -60, 0, 16384);
+
+        var rop = new RelinkerOptionsPackage();
+        rop.CrossPackageMap[new ExportEntry(le2Pkg, null, "SrcMeshX")] = le2XMesh;
+        rop.CrossPackageMap[new ExportEntry(le2Pkg, null, "SrcMeshY")] = le2YMesh;
+        rop.CrossPackageMap[new ExportEntry(le3DonorPkg, null, "SrcDonor")] = le3DonorMesh;
+        rop.CrossPackageMap[new ExportEntry(le3DonorPkg, null, "SrcModDonor")] = le3ModMesh;
+
+        int adjusted = LE2LevelPorter.FixPortedLE2DoorIconSockets(destPkg, rop);
+        Assert.AreEqual(6, adjusted);
+
+        Assert.AreEqual(0, le2X1.GetProperty<StructProperty>("RelativeRotation").GetProp<IntProperty>("Yaw").Value);
+        Assert.AreEqual(32768, le2X2.GetProperty<StructProperty>("RelativeRotation").GetProp<IntProperty>("Yaw").Value);
+        Assert.AreEqual(-16384, le2XOther.GetProperty<StructProperty>("RelativeRotation").GetProp<IntProperty>("Yaw").Value);
+
+        Assert.AreEqual(16384, le2Y1.GetProperty<StructProperty>("RelativeRotation").GetProp<IntProperty>("Yaw").Value);
+        Assert.AreEqual(49152, le2Y2.GetProperty<StructProperty>("RelativeRotation").GetProp<IntProperty>("Yaw").Value);
+
+        Assert.AreEqual(0, le3D1.GetProperty<StructProperty>("RelativeRotation").GetProp<IntProperty>("Yaw").Value);
+        Assert.AreEqual(32768, le3D2.GetProperty<StructProperty>("RelativeRotation").GetProp<IntProperty>("Yaw").Value);
+
+        Assert.AreEqual(0, le3M1.GetProperty<StructProperty>("RelativeRotation").GetProp<IntProperty>("Yaw").Value);
+        Assert.AreEqual(32768, le3M2.GetProperty<StructProperty>("RelativeRotation").GetProp<IntProperty>("Yaw").Value);
+
+        // Idempotent: running a second time changes nothing.
+        Assert.AreEqual(0, LE2LevelPorter.FixPortedLE2DoorIconSockets(destPkg, rop));
+    }
 }

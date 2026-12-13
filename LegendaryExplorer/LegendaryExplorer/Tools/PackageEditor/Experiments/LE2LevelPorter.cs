@@ -173,6 +173,39 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
         public static List<string> FindBioSndFiles(string bioPPath, bool highestMounted, out List<string> missing) =>
             FindStreamedFiles(bioPPath, n => IsSoundLevelPackage(n) && !n.Contains("_LOC_", StringComparison.OrdinalIgnoreCase), highestMounted, out missing);
 
+        /// <summary>
+        /// The BioD files <paramref name="bioPPath"/> streams or cooks with (used to scan for door actors to place in the main BioA).
+        /// </summary>
+        public static List<string> FindBioDFiles(string bioPPath, bool highestMounted, out List<string> missing) =>
+            FindStreamedFiles(bioPPath, n => n.StartsWith("BioD_", StringComparison.OrdinalIgnoreCase) && !n.Contains("_LOC_", StringComparison.OrdinalIgnoreCase), highestMounted, out missing);
+
+        /// <summary>
+        /// Picks the main BioA package for <paramref name="bioPPath"/>: prefers the exact <c>BioA_&lt;levelName&gt;</c> match,
+        /// falling back to the shortest <c>BioA_&lt;levelName&gt;*</c> match or the first BioA in <paramref name="bioAPaths"/>.
+        /// </summary>
+        public static string FindMainBioAPath(string bioPPath, IReadOnlyList<string> bioAPaths)
+        {
+            if (bioAPaths == null || bioAPaths.Count == 0)
+                return null;
+            string levelBase = ExtractLevelName(Path.GetFileNameWithoutExtension(bioPPath));
+            if (!string.IsNullOrEmpty(levelBase))
+            {
+                string exactName = $"BioA_{levelBase}";
+                string exact = bioAPaths.FirstOrDefault(p =>
+                    string.Equals(Path.GetFileNameWithoutExtension(p), exactName, StringComparison.OrdinalIgnoreCase));
+                if (exact != null)
+                    return exact;
+
+                string prefixed = bioAPaths
+                    .Where(p => Path.GetFileNameWithoutExtension(p)?.StartsWith(exactName, StringComparison.OrdinalIgnoreCase) == true)
+                    .OrderBy(p => Path.GetFileNameWithoutExtension(p)!.Length)
+                    .FirstOrDefault();
+                if (prefixed != null)
+                    return prefixed;
+            }
+            return bioAPaths[0];
+        }
+
         private static List<string> FindStreamedFiles(string bioPPath, Func<string, bool> nameFilter, bool highestMounted, out List<string> missing)
         {
             missing = [];
@@ -200,14 +233,15 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
         /// <summary>
         /// Ports <paramref name="bioPPath"/>, <paramref name="bioAPaths"/>, and optional <paramref name="bioSndPaths"/> into
-        /// <paramref name="outputFolder"/> as LE3 levels, overwriting files of the same name. Ported materials are recompiled for LE3.
+        /// <paramref name="outputFolder"/> as LE3 levels, overwriting files of the same name. Door actors (<c>SFXDoor</c>) from the
+        /// level's <c>BioD_*</c> files are imported into the main <c>BioA</c>. Ported materials are recompiled for LE3.
         /// With <paramref name="tfcPath"/>, ported textures stored in the package move their large mips into that TFC; otherwise they stay
         /// in the packages. Ported BioS/BioSnd files keep their volumes and Kismet sequences, convert LE2 audio/banks/environments to LE3,
         /// and pack all ported external WwiseStreams into <paramref name="afcPath"/> (or an auto-incrementing sample AFC in
         /// <paramref name="outputFolder"/> when omitted). Returns the report, one line per item.
         /// </summary>
         public static List<string> Port(string bioPPath, IReadOnlyList<string> bioAPaths, string outputFolder, string tfcPath, PortOptions options,
-            IProgress<string> progress, IReadOnlyList<string> bioSndPaths = null, string afcPath = null)
+            IProgress<string> progress, IReadOnlyList<string> bioSndPaths = null, string afcPath = null, IReadOnlyList<string> bioDPaths = null)
         {
             options ??= new PortOptions();
             if (!string.IsNullOrWhiteSpace(options.NewLevelName) && !IsValidLevelName(options.NewLevelName, out string nameError))
@@ -217,6 +251,20 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
             var report = new List<string>();
             bioSndPaths ??= [];
+            string mainBioAPath = FindMainBioAPath(bioPPath, bioAPaths);
+            if (bioDPaths == null && mainBioAPath != null)
+            {
+                try
+                {
+                    bioDPaths = FindBioDFiles(bioPPath, options.UseHighestMountedFiles, out _);
+                }
+                catch
+                {
+                    bioDPaths = [];
+                }
+            }
+            bioDPaths ??= [];
+
             var files = new List<string> { bioPPath };
             files.AddRange(bioAPaths);
             files.AddRange(bioSndPaths);
@@ -283,6 +331,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             for (int i = 0; i < files.Count; i++)
             {
                 bool isSoundLevel = i >= soundStartIndex;
+                bool isMainBioA = mainBioAPath != null && string.Equals(files[i], mainBioAPath, StringComparison.OrdinalIgnoreCase);
                 string sourceName = Path.GetFileNameWithoutExtension(files[i]);
                 string outputName = outputNames[sourceName];
                 string displayName = string.Equals(sourceName, outputName, StringComparison.Ordinal)
@@ -292,7 +341,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 try
                 {
                     PortFile(files[i], outputName, renameMap, i == 0 ? options : null, isSoundLevel,
-                        i == 0 ? alwaysLoadSoundLevels : null, outputFolder, tfcPath, tfcPayloads, afcPacker,
+                        i == 0 ? alwaysLoadSoundLevels : null, isMainBioA ? bioDPaths : null, outputFolder, tfcPath, tfcPayloads, afcPacker,
                         portedNames, donors, cache, recompiler, progress, report);
                 }
                 catch (Exception e)
@@ -345,13 +394,16 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
         /// <param name="bioPOptions">The options for the BioP's WorldInfo; null for a BioA or BioS/BioSnd.</param>
         private static void PortFile(string sourcePath, string outputName, IReadOnlyDictionary<string, string> renameMap, PortOptions bioPOptions,
-            bool isSoundLevel, HashSet<string> alwaysLoadSoundLevels, string outputFolder, string tfcPath, Dictionary<string, int> tfcPayloads,
-            LE2BioSndConverter.SingleAfcPacker afcPacker, HashSet<string> portedNames, ObjectInstanceDB donors, PackageCache cache,
-            LE3MaterialRecompiler recompiler, IProgress<string> progress, List<string> report)
+            bool isSoundLevel, HashSet<string> alwaysLoadSoundLevels, IReadOnlyList<string> doorSourceBioDPaths, string outputFolder, string tfcPath,
+            Dictionary<string, int> tfcPayloads, LE2BioSndConverter.SingleAfcPacker afcPacker, HashSet<string> portedNames, ObjectInstanceDB donors,
+            PackageCache cache, LE3MaterialRecompiler recompiler, IProgress<string> progress, List<string> report)
         {
             string sourceFileName = Path.GetFileName(sourcePath);
             string name = outputName + ".pcc";
             string reportLabel = string.Equals(sourceFileName, name, StringComparison.Ordinal) ? name : $"{sourceFileName} -> {name}";
+            var openDoorSources = new List<IMEPackage>();
+            try
+            {
             using var source = MEPackageHandler.OpenMEPackage(sourcePath);
             if (source.Game != MEGame.LE2)
                 throw new InvalidOperationException($"it is a {source.Game} package, not LE2.");
@@ -410,6 +462,19 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 level.GameSequences = mainSequence != null ? [mainSequence.UIndex] : [];
             }
             destLevel.WriteBinary(level);
+
+            // When porting the main BioA, scan the level's BioD files and import their SFXDoor actors directly into this BioA
+            // before stripping, material rebuild/recompile, TFC texture moving, and Wwise bank conversion so doors get all of them.
+            var doorImportNotes = new List<string>();
+            int doorsImported = 0;
+            if (doorSourceBioDPaths is { Count: > 0 })
+            {
+                progress?.Report($"Scanning {doorSourceBioDPaths.Count} BioD files for doors to place in {name}");
+                doorsImported = ImportBioDDoorsIntoLevel(doorSourceBioDPaths, dest, destLevel, rop, openDoorSources, doorImportNotes);
+            }
+
+            // Rotate LE2-ported door SkeletalMesh Socket_Icon* yaw by +90 deg (+16384) to match LE3's Holo_Door_*_CVFX orientation.
+            FixPortedLE2DoorIconSockets(dest, rop);
 
             string worldInfoNote = null;
             if (bioPOptions != null && GetWorldInfo(dest) is { ClassName: "BioWorldInfo" } worldInfo)
@@ -598,6 +663,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             {
                 report.Add($"{reportLabel}: ported. Removed {stripped.Sequences} Kismet objects (sequences and their classes) and {stripped.LE2OnlyCount} LE2-only objects"
                            + (strippedAfterPort.Total > 0 ? $", plus {strippedAfterPort.Total} more the port brought in from other LE2 packages" : "")
+                           + (doorsImported > 0 ? $", imported {doorsImported} BioD door{(doorsImported == 1 ? "" : "s")}" : "")
                            + (renamedRefs > 0 ? $", updated {renamedRefs} level name references" : "")
                            + $". Rebuilt {rebuiltFromGraphs.Count} of {rebuildCount} materials, instances and terrains from their graphs"
                            + $", and recompiled {materialOutcomes.Count - materialsFailed} of the {materialOutcomes.Count} others from LE2's shaders"
@@ -606,6 +672,8 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             }
             if (worldInfoNote != null)
                 report.Add($"    {worldInfoNote}");
+            foreach (string doorNote in doorImportNotes)
+                report.Add($"    {doorNote}");
             foreach (string warning in audioResult.Warnings)
                 report.Add($"    audio: {warning}");
             foreach (var (className, count) in stripped.LE2OnlyClasses.Concat(strippedAfterPort.LE2OnlyClasses)
@@ -634,6 +702,365 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 report.Add($"    material: {outcome}");
             foreach (string failure in textureFailures)
                 report.Add($"    texture not moved: {failure}");
+            }
+            finally
+            {
+                foreach (var openDoorSource in openDoorSources)
+                    openDoorSource.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Scans <paramref name="bioDPaths"/> for <c>SFXDoor</c> actors in each package's persistent level and imports them into
+        /// <paramref name="dest"/>'s <paramref name="destLevel"/> (stripping navigation-marker and cross-level actor/Kismet references
+        /// first so unrelated BioD content is never pulled in). BioD packages that contributed doors are appended to
+        /// <paramref name="openDoorSources"/> so their entries in <paramref name="rop"/>'s CrossPackageMap stay valid until
+        /// material rebuild/recompile and audio conversion finish.
+        /// </summary>
+        internal static int ImportBioDDoorsIntoLevel(IReadOnlyList<string> bioDPaths, IMEPackage dest, ExportEntry destLevel,
+            RelinkerOptionsPackage rop, List<IMEPackage> openDoorSources, List<string> notes)
+        {
+            var levelBin = ObjectBinary.From<Level>(destLevel);
+            var existingLocations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (int actorUIndex in levelBin.Actors)
+            {
+                if (dest.TryGetUExport(actorUIndex, out var existing) && !existing.IsTrash() && !existing.IsDefaultObject && existing.IsA("SFXDoor"))
+                    existingLocations.Add(GetDoorDedupeKey(existing));
+            }
+
+            var usedChildNames = destLevel.GetChildren()
+                .Where(e => !e.IsTrash())
+                .Select(e => e.ObjectName.Instanced)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var mergedCrossPackageEntries = new List<KeyValuePair<IEntry, IEntry>>();
+            int totalImported = 0;
+            foreach (string bioDPath in bioDPaths)
+            {
+                if (string.IsNullOrWhiteSpace(bioDPath) || !File.Exists(bioDPath))
+                    continue;
+
+                IMEPackage bioD = null;
+                bool keepOpen = false;
+                try
+                {
+                    bioD = MEPackageHandler.OpenMEPackage(bioDPath);
+                    if (bioD.Game != MEGame.LE2)
+                        continue;
+
+                    var bioDLevel = bioD.FindExport(LevelPath);
+                    if (bioDLevel == null)
+                        continue;
+
+                    var bioDLevelBin = ObjectBinary.From<Level>(bioDLevel);
+                    var doors = new List<ExportEntry>();
+                    foreach (int actorUIndex in bioDLevelBin.Actors)
+                    {
+                        if (bioD.TryGetUExport(actorUIndex, out var actor) && !actor.IsTrash() && !actor.IsDefaultObject && actor.IsA("SFXDoor"))
+                            doors.Add(actor);
+                    }
+                    if (doors.Count == 0)
+                        continue;
+
+                    int importedFromThisBioD = 0;
+                    foreach (var sourceDoor in doors)
+                    {
+                        string dedupeKey = GetDoorDedupeKey(sourceDoor);
+                        if (!existingLocations.Add(dedupeKey))
+                            continue;
+
+                        SanitizeDoorBeforeImport(sourceDoor);
+
+                        // Ensure the door's ObjectName does not collide with any existing actor in destLevel (multiple BioDs start at SFXDoor_0).
+                        string baseName = sourceDoor.ObjectName.Name;
+                        if (usedChildNames.Contains(sourceDoor.ObjectName.Instanced))
+                        {
+                            string uniqueInstanced = AllocateUniqueChildName(baseName, usedChildNames);
+                            sourceDoor.ObjectName = NameReference.FromInstancedString(uniqueInstanced);
+                        }
+                        else
+                        {
+                            usedChildNames.Add(sourceDoor.ObjectName.Instanced);
+                        }
+
+                        // Each ImportAndRelinkEntries call MUST use its own RelinkerOptionsPackage because Relinker.RelinkAll
+                        // relinks every entry in CrossPackageMap; reusing one would re-relink already-relinked exports.
+                        var doorRop = new RelinkerOptionsPackage(rop.Cache)
+                        {
+                            IsCrossGame = rop.IsCrossGame,
+                            TargetGameDonorDB = rop.TargetGameDonorDB,
+                            PortImportsMemorySafe = rop.PortImportsMemorySafe,
+                            PortLocalizationImportsMemorySafe = rop.PortLocalizationImportsMemorySafe
+                        };
+                        EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.CloneAllDependencies, sourceDoor, dest, destLevel, true, doorRop, out var portedEntry);
+                        if (portedEntry is ExportEntry portedDoor && !portedDoor.IsTrash())
+                        {
+                            if (!levelBin.Actors.Contains(portedDoor.UIndex))
+                                levelBin.Actors.Add(portedDoor.UIndex);
+                            foreach (var kv in doorRop.CrossPackageMap)
+                                mergedCrossPackageEntries.Add(kv);
+                            rop.RelinkReport.AddRange(doorRop.RelinkReport);
+                            importedFromThisBioD++;
+                            totalImported++;
+                        }
+                    }
+
+                    if (importedFromThisBioD > 0)
+                    {
+                        keepOpen = true;
+                        openDoorSources.Add(bioD);
+                        notes.Add($"imported {importedFromThisBioD} door{(importedFromThisBioD == 1 ? "" : "s")} from {Path.GetFileName(bioDPath)}");
+                    }
+                }
+                catch (Exception e)
+                {
+                    notes.Add($"could not import doors from {Path.GetFileName(bioDPath)}: {e.Message}");
+                }
+                finally
+                {
+                    if (!keepOpen)
+                        bioD?.Dispose();
+                }
+            }
+
+            if (totalImported > 0)
+            {
+                destLevel.WriteBinary(levelBin);
+                // Merge door CrossPackageMap entries into the main rop AFTER all ImportAndRelinkEntries calls have completed,
+                // so CrossGameMaterialRebuild, LE3MaterialRecompiler, and LE2BioSndConverter know the LE2 sources of door assets.
+                foreach (var (src, dst) in mergedCrossPackageEntries)
+                    rop.CrossPackageMap.TryAdd(src, dst);
+            }
+
+            return totalImported;
+        }
+
+        private static string GetDoorDedupeKey(ExportEntry door)
+        {
+            var loc = door.GetProperty<StructProperty>("Location") ?? door.GetProperty<StructProperty>("location");
+            long x = loc != null ? (long)Math.Round(loc.GetProp<FloatProperty>("X")?.Value ?? 0f) : 0;
+            long y = loc != null ? (long)Math.Round(loc.GetProp<FloatProperty>("Y")?.Value ?? 0f) : 0;
+            long z = loc != null ? (long)Math.Round(loc.GetProp<FloatProperty>("Z")?.Value ?? 0f) : 0;
+            string arch = door.Archetype?.InstancedFullPath ?? door.ClassName;
+            return $"{x},{y},{z}|{arch}";
+        }
+
+        private static string AllocateUniqueChildName(string baseName, HashSet<string> usedChildNames)
+        {
+            for (int index = 0; ; index++)
+            {
+                string candidate = $"{baseName}_{index}";
+                if (usedChildNames.Add(candidate))
+                    return candidate;
+            }
+        }
+
+        /// <summary>
+        /// Clears references on <paramref name="door"/> and its subobjects that point to unrelated BioD level actors
+        /// (such as <c>SFXDoorMarker</c> navigation points via <c>m_aDoorMarker</c>, or Kismet <c>SequenceObject</c>s via
+        /// <c>GeneratedEvents</c>), so porting the door never drags BioD navigation graphs or sequences into the main BioA.
+        /// </summary>
+        private static void SanitizeDoorBeforeImport(ExportEntry door)
+        {
+            var pkg = door.FileRef;
+            var doorSubtree = door.GetAllDescendants().Append(door).Select(e => e.UIndex).ToHashSet();
+
+            bool IsExternalLevelOrKismetRef(int uIndex)
+            {
+                if (uIndex <= 0 || doorSubtree.Contains(uIndex))
+                    return false;
+                if (!pkg.TryGetUExport(uIndex, out var target))
+                    return false;
+                return target.InstancedFullPath.StartsWith(LevelPath + ".", StringComparison.OrdinalIgnoreCase)
+                       || target.IsA("SequenceObject");
+            }
+
+            foreach (var node in door.GetAllDescendants().Append(door).OfType<ExportEntry>())
+            {
+                PropertyCollection props;
+                try
+                {
+                    props = node.GetProperties();
+                }
+                catch
+                {
+                    continue;
+                }
+
+                bool changed = false;
+                if (node == door)
+                {
+                    if (props.RemoveNamedProperty("m_aDoorMarker")) changed = true;
+                    if (props.RemoveNamedProperty("GeneratedEvents")) changed = true;
+                    if (props.RemoveNamedProperty("LatentActions")) changed = true;
+
+                    // LE2 BioD doors that relied on BioD Kismet to open set m_bOpenWhenInteractedWhileUnlocked = False.
+                    // Without BioD Kismet, pressing Open does nothing unless we allow direct opening when unlocked.
+                    bool archDisablesOpen = door.Archetype is ExportEntry archExp &&
+                                            archExp.GetProperty<BoolProperty>("m_bOpenWhenInteractedWhileUnlocked")?.Value == false;
+                    if (props.GetProp<BoolProperty>("m_bOpenWhenInteractedWhileUnlocked")?.Value == false)
+                    {
+                        if (archDisablesOpen)
+                            props.AddOrReplaceProp(new BoolProperty(true, "m_bOpenWhenInteractedWhileUnlocked"));
+                        else
+                            props.RemoveNamedProperty("m_bOpenWhenInteractedWhileUnlocked");
+                        changed = true;
+                    }
+                    else if (archDisablesOpen && props.GetProp<BoolProperty>("m_bOpenWhenInteractedWhileUnlocked") == null)
+                    {
+                        props.AddOrReplaceProp(new BoolProperty(true, "m_bOpenWhenInteractedWhileUnlocked"));
+                        changed = true;
+                    }
+                }
+
+                if (ClearExternalObjectRefs(props, IsExternalLevelOrKismetRef))
+                    changed = true;
+
+                if (changed)
+                    node.WriteProperties(props);
+            }
+        }
+
+        /// <summary>
+        /// LE2's door hologram particle systems faced local +Y, whereas LE3's <c>Holo_Door_*_CVFX</c> faces local +X (+90° yaw).
+        /// For every <c>Socket_Icon*</c> socket on a door <c>SkeletalMesh</c> in <paramref name="dest"/> whose local +Y points
+        /// outward (LE2 orientation) rather than local +X (LE3 orientation), shifts <c>RelativeRotation.Yaw</c> by <c>+16384</c>
+        /// (mod 65536). Because the check is geometric and idempotent, it fixes both freshly ported LE2 meshes and previously
+        /// ported mod-donor meshes while leaving official LE3 door meshes untouched.
+        /// </summary>
+        internal static int FixPortedLE2DoorIconSockets(IMEPackage dest, RelinkerOptionsPackage rop)
+        {
+            var fromLe2 = new HashSet<ExportEntry>();
+            var fromLe3 = new HashSet<ExportEntry>();
+            if (rop?.CrossPackageMap != null)
+            {
+                foreach (var (src, dst) in rop.CrossPackageMap)
+                {
+                    if (src is ExportEntry srcExp && dst is ExportEntry dstExp && dstExp.FileRef == dest)
+                    {
+                        if (srcExp.Game == MEGame.LE2) fromLe2.Add(dstExp);
+                        else if (srcExp.Game == dest.Game) fromLe3.Add(dstExp);
+                    }
+                }
+            }
+
+            // Collect SkeletalMeshes used by any SFXDoor (or SFXDoor archetype) in dest.
+            var doorMeshes = new HashSet<ExportEntry>();
+            foreach (var door in dest.Exports.Where(e => !e.IsTrash() && !e.IsDefaultObject && e.IsA("SFXDoor")))
+            {
+                void CollectFrom(ExportEntry owner)
+                {
+                    if (owner == null) return;
+                    if (owner.GetProperty<ObjectProperty>("SkeletalMeshComponent")?.ResolveToEntry(dest) is ExportEntry skc &&
+                        skc.GetProperty<ObjectProperty>("SkeletalMesh")?.ResolveToEntry(dest) is ExportEntry skm &&
+                        !skm.IsTrash())
+                    {
+                        doorMeshes.Add(skm);
+                    }
+                }
+                CollectFrom(door);
+                if (door.Archetype is ExportEntry arch)
+                    CollectFrom(arch);
+            }
+
+            int adjusted = 0;
+            foreach (var skm in doorMeshes)
+            {
+                bool meshFromLe2 = fromLe2.Contains(skm);
+                bool meshFromLe3 = fromLe3.Contains(skm);
+
+                var socketsProp = skm.GetProperty<ArrayProperty<ObjectProperty>>("Sockets");
+                if (socketsProp == null)
+                    continue;
+
+                foreach (var socketOp in socketsProp)
+                {
+                    if (!dest.TryGetUExport(socketOp.Value, out var socket) || socket.IsTrash())
+                        continue;
+
+                    string socketName = socket.GetProperty<NameProperty>("SocketName")?.Value.Instanced;
+                    if (string.IsNullOrEmpty(socketName) || !socketName.StartsWith("Socket_Icon", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var props = socket.GetProperties();
+                    var rot = props.GetProp<StructProperty>("RelativeRotation");
+                    int pitch = rot?.GetProp<IntProperty>("Pitch")?.Value ?? 0;
+                    int yaw = rot?.GetProp<IntProperty>("Yaw")?.Value ?? 0;
+                    int roll = rot?.GetProp<IntProperty>("Roll")?.Value ?? 0;
+
+                    var loc = props.GetProp<StructProperty>("RelativeLocation");
+                    float lx = loc?.GetProp<FloatProperty>("X")?.Value ?? 0f;
+                    float ly = loc?.GetProp<FloatProperty>("Y")?.Value ?? 0f;
+                    float horizLen = MathF.Sqrt(lx * lx + ly * ly);
+
+                    bool shouldRotate;
+                    if (pitch == 0 && roll == 0 && horizLen > 1f)
+                    {
+                        // Unreal yaw rotates local +X toward +Y: +X = (cos, sin), +Y = (-sin, cos).
+                        // In LE2, +Y points outward along (lx, ly); in LE3, +X points outward along (lx, ly).
+                        double rad = yaw * (2.0 * Math.PI / 65536.0);
+                        double cos = Math.Cos(rad);
+                        double sin = Math.Sin(rad);
+                        double nx = lx / horizLen;
+                        double ny = ly / horizLen;
+                        double dotForwardX = cos * nx + sin * ny;
+                        double dotForwardY = -sin * nx + cos * ny;
+                        shouldRotate = dotForwardY > 0.7 && Math.Abs(dotForwardX) < 0.5;
+                    }
+                    else
+                    {
+                        // Fallback when RelativeLocation is absent or socket has non-zero pitch/roll: rely on source game.
+                        shouldRotate = !meshFromLe3 && !fromLe3.Contains(socket) && (fromLe2.Count == 0 || meshFromLe2 || fromLe2.Contains(socket));
+                    }
+
+                    if (!shouldRotate)
+                        continue;
+
+                    int newYaw = (yaw + 16384) & 0xFFFF;
+                    props.AddOrReplaceProp(CommonStructs.RotatorProp(pitch, newYaw, roll, "RelativeRotation"));
+                    socket.WriteProperties(props);
+                    adjusted++;
+                }
+            }
+
+            return adjusted;
+        }
+
+        private static bool ClearExternalObjectRefs(PropertyCollection props, Func<int, bool> shouldClear)
+        {
+            bool changed = false;
+            foreach (var prop in props)
+            {
+                switch (prop)
+                {
+                    case ObjectProperty op when shouldClear(op.Value):
+                        op.Value = 0;
+                        changed = true;
+                        break;
+                    case ArrayProperty<ObjectProperty> objArr:
+                        int before = objArr.Count;
+                        for (int i = objArr.Count - 1; i >= 0; i--)
+                        {
+                            if (shouldClear(objArr[i].Value))
+                                objArr.RemoveAt(i);
+                        }
+                        if (objArr.Count != before)
+                            changed = true;
+                        break;
+                    case StructProperty st:
+                        if (ClearExternalObjectRefs(st.Properties, shouldClear))
+                            changed = true;
+                        break;
+                    case ArrayProperty<StructProperty> structArr:
+                        foreach (var item in structArr)
+                        {
+                            if (ClearExternalObjectRefs(item.Properties, shouldClear))
+                                changed = true;
+                        }
+                        break;
+                }
+            }
+            return changed;
         }
 
         private sealed record StripResult(int Sequences, Dictionary<string, int> LE2OnlyClasses, List<string> DroppedStreamingLevels, List<string> CleanupFailures)
