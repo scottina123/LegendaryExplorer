@@ -819,16 +819,32 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 return $"  {nameDisplay}  ({GetGameFolderLabel(s)})";
             }));
             string missingText = missing.Count > 0 ? $"\n\nNot found, so not ported: {string.Join(", ", missing)}" : "";
-            var answer = MessageBox.Show(pew,
-                $"Port these LE2 files to LE3 in {outputFolder}:\n{fileList}{missingText}\n\n" +
+            string details = $"Output folder: {outputFolder}\n\n{fileList}{missingText}";
+            string tfcDescription = File.Exists(tfcPath)
+                ? "This TFC already exists: textures it already holds are reused, and new ones are added."
+                : "Moves the ported textures into a TFC in the output folder instead of storing them in the packages.";
+            ChoiceOption<bool>[] textureChoices =
+            [
+                new(true, $"Move ported textures into {tfcName}.tfc", tfcDescription, isDefault: true),
+                new(false, "Keep ported textures in the .pcc files", "Leave the ported textures stored directly inside each ported package.")
+            ];
+            if (!ChoiceDialog.TryShow(
+                pew,
+                title,
                 "Kismet sequences and objects of LE2-only classes are left out. BioD and BioSnd files aren't ported. " +
-                "Files of the same name in the output folder are overwritten.\n\n" +
-                $"Move the ported textures into {tfcName}.tfc{(File.Exists(tfcPath) ? " (it exists already: textures it already holds are reused, new ones are added)" : "")}?\n" +
-                "Yes: move them to the TFC.\nNo: keep them stored in the .pcc files.\nCancel: don't port.",
-                title, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            if (answer == MessageBoxResult.Cancel)
+                "Files of the same name in the output folder are overwritten.",
+                textureChoices,
+                out bool moveTexturesToTfc,
+                heading: $"Port {sources.Count} LE2 {(sources.Count == 1 ? "file" : "files")} to LE3",
+                details: details,
+                optionsHeading: "Choose where to store the ported textures:",
+                cancelText: "Cancel",
+                icon: MessageBoxImage.Question,
+                width: 580))
+            {
                 return;
-            if (answer == MessageBoxResult.No)
+            }
+            if (!moveTexturesToTfc)
                 tfcPath = null;
 
             pew.BusyText = "Porting level";
