@@ -112,8 +112,18 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         private bool _isSyncingViewModeRadio;
         private bool _isUpdatingLabelTextBox;
         private bool _hasDeletedEntries;
+        private bool _isClosing;
+        private double _referencesPaneWidth = 280;
+        private int _referencesLoadVersion;
+        private bool _isLoadingReferences;
+        private bool _isReferencesDbMissingOrOutdated;
+        private string _referencesLoadError;
+        private MEGame _referencesTargetGame = MEGame.LE3;
+        private PlotReferencesSnapshot _referencesSnapshot;
+        private IReadOnlyList<PlotReferenceItem> _allSelectedCondReferences = Array.Empty<PlotReferenceItem>();
 
         public ObservableCollectionExtended<CondListEntry> Conditionals { get; } = new();
+        public ObservableCollectionExtended<PlotReferenceItem> FilteredCondReferences { get; } = new();
 
         private CondListEntry _selectedCond;
         public CondListEntry SelectedCond
@@ -149,6 +159,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                         DisplayCondition();
                         compilationMsgBox.Text = _selectedCond.CompilationErrors ?? string.Empty;
                     }
+                    RefreshSelectedConditionalReferences();
                 }
             }
         }
@@ -157,7 +168,14 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         public CNDFile File
         {
             get => _file;
-            set => SetProperty(ref _file, value);
+            set
+            {
+                if (SetProperty(ref _file, value))
+                {
+                    UpdateReferencesPaneLayout();
+                    UpdateReferencesPresentation();
+                }
+            }
         }
 
         private string _currentFileName;
@@ -201,6 +219,152 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             set => SetProperty(ref _assetDbUpdateStatus, value);
         }
 
+        private bool _showReferencesPane;
+        public bool ShowReferencesPane
+        {
+            get => _showReferencesPane;
+            set
+            {
+                if (SetProperty(ref _showReferencesPane, value))
+                {
+                    if (IsLoaded)
+                    {
+                        Settings.ConditionalsEditor_ShowReferencesPane = value;
+                        Settings.Save();
+                    }
+                    UpdateReferencesPaneLayout();
+                    if (value && File != null && !_isLoadingReferences)
+                    {
+                        EnsureReferencesLoadedForCurrentFile(forceReload: false);
+                    }
+                }
+            }
+        }
+
+        private string _referencesFilterText = string.Empty;
+        public string ReferencesFilterText
+        {
+            get => _referencesFilterText;
+            set
+            {
+                if (SetProperty(ref _referencesFilterText, value ?? string.Empty))
+                {
+                    OnPropertyChanged(nameof(HasReferencesFilterText));
+                    ApplyReferencesFilter();
+                }
+            }
+        }
+
+        public bool HasReferencesFilterText => !string.IsNullOrWhiteSpace(ReferencesFilterText);
+
+        private PlotReferenceItem _selectedCondReference;
+        public PlotReferenceItem SelectedCondReference
+        {
+            get => _selectedCondReference;
+            set => SetProperty(ref _selectedCondReference, value);
+        }
+
+        private string _referencesToggleText = "References";
+        public string ReferencesToggleText
+        {
+            get => _referencesToggleText;
+            set => SetProperty(ref _referencesToggleText, value);
+        }
+
+        private string _referencesHeaderText = "References";
+        public string ReferencesHeaderText
+        {
+            get => _referencesHeaderText;
+            set => SetProperty(ref _referencesHeaderText, value);
+        }
+
+        private string _referencesHeaderToolTip = "Shows all files in the Asset Database that reference this conditional";
+        public string ReferencesHeaderToolTip
+        {
+            get => _referencesHeaderToolTip;
+            set => SetProperty(ref _referencesHeaderToolTip, value);
+        }
+
+        private string _referencesStatusMessage;
+        public string ReferencesStatusMessage
+        {
+            get => _referencesStatusMessage;
+            set
+            {
+                if (SetProperty(ref _referencesStatusMessage, value))
+                {
+                    OnPropertyChanged(nameof(HasReferencesStatusMessage));
+                    OnPropertyChanged(nameof(ShowOpenAssetDatabaseAction));
+                }
+            }
+        }
+
+        public bool HasReferencesStatusMessage => !string.IsNullOrEmpty(ReferencesStatusMessage);
+
+        public bool ShowOpenAssetDatabaseAction => _isReferencesDbMissingOrOutdated && HasReferencesStatusMessage;
+
+        private string _referencesFooterText = "Asset Database";
+        public string ReferencesFooterText
+        {
+            get => _referencesFooterText;
+            set => SetProperty(ref _referencesFooterText, value);
+        }
+
+        private string _conditionalsFilterText = string.Empty;
+        public string ConditionalsFilterText
+        {
+            get => _conditionalsFilterText;
+            set
+            {
+                if (SetProperty(ref _conditionalsFilterText, value ?? string.Empty))
+                {
+                    OnPropertyChanged(nameof(HasConditionalsFilterText));
+                    RefreshConditionalsFilter();
+                }
+            }
+        }
+
+        public bool HasConditionalsFilterText => !string.IsNullOrWhiteSpace(ConditionalsFilterText);
+
+        private bool _filterConditionalIds = true;
+        public bool FilterConditionalIds
+        {
+            get => _filterConditionalIds;
+            set
+            {
+                if (SetProperty(ref _filterConditionalIds, value))
+                {
+                    RefreshConditionalsFilter();
+                }
+            }
+        }
+
+        private bool _filterBiowareNames = true;
+        public bool FilterBiowareNames
+        {
+            get => _filterBiowareNames;
+            set
+            {
+                if (SetProperty(ref _filterBiowareNames, value))
+                {
+                    RefreshConditionalsFilter();
+                }
+            }
+        }
+
+        private bool _filterSemanticNames = true;
+        public bool FilterSemanticNames
+        {
+            get => _filterSemanticNames;
+            set
+            {
+                if (SetProperty(ref _filterSemanticNames, value))
+                {
+                    RefreshConditionalsFilter();
+                }
+            }
+        }
+
         public string CurrentLastSavedText
         {
             get
@@ -216,11 +380,14 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         public ConditionalsEditorWindow() : base("Conditionals Editor", true)
         {
+            _showReferencesPane = Settings.ConditionalsEditor_ShowReferencesPane;
             LoadCommands();
             InitializeComponent();
             HideHexBox = true;
             PopulateVanillaConditionalsMenu();
             RecentsController.InitRecentControl(Toolname, Recents_MenuItem, LoadFile, CNDFileFilter);
+            UpdateReferencesPaneLayout();
+            UpdateReferencesPresentation();
         }
 
         private void PopulateVanillaConditionalsMenu()
@@ -326,6 +493,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         public ICommand OpenCurrentFileLocationCommand { get; set; }
         public ICommand CopyCurrentFileNameCommand { get; set; }
         public ICommand UpdateAssetDBCommand { get; set; }
+        public ICommand OpenSelectedReferenceCommand { get; set; }
+        public ICommand OpenSelectedReferenceInPackageEditorCommand { get; set; }
+        public ICommand OpenSelectedReferenceInExplorerCommand { get; set; }
+        public ICommand CopySelectedReferenceCommand { get; set; }
+        public ICommand CopyAllReferencesCommand { get; set; }
+        public ICommand RefreshReferencesCommand { get; set; }
+        public ICommand OpenAssetDatabaseCommand { get; set; }
+        public ICommand ClearReferencesFilterCommand { get; set; }
+        public ICommand ClearConditionalsFilterCommand { get; set; }
 
         private void LoadCommands()
         {
@@ -348,6 +524,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             OpenCurrentFileLocationCommand = new GenericCommand(OpenCurrentFileLocation, CanOpenCurrentFileLocation);
             CopyCurrentFileNameCommand = new GenericCommand(CopyCurrentFileName, CanCopyCurrentFileName);
             UpdateAssetDBCommand = new GenericCommand(UpdateAssetDatabase, () => !IsBusy);
+            OpenSelectedReferenceCommand = new GenericCommand(() => OpenSelectedReference(forcePackageEditor: false), HasSelectedReference);
+            OpenSelectedReferenceInPackageEditorCommand = new GenericCommand(() => OpenSelectedReference(forcePackageEditor: true), CanOpenSelectedReferenceInPackageEditor);
+            OpenSelectedReferenceInExplorerCommand = new GenericCommand(OpenSelectedReferenceInExplorer, HasSelectedReference);
+            CopySelectedReferenceCommand = new GenericCommand(CopySelectedReference, HasSelectedReference);
+            CopyAllReferencesCommand = new GenericCommand(CopyAllReferences, HasVisibleReferences);
+            RefreshReferencesCommand = new GenericCommand(() => EnsureReferencesLoadedForCurrentFile(forceReload: true), () => FileIsLoaded() && !_isLoadingReferences);
+            OpenAssetDatabaseCommand = new GenericCommand(OpenAssetDatabase);
+            ClearReferencesFilterCommand = new GenericCommand(() => ReferencesFilterText = string.Empty, () => HasReferencesFilterText);
+            ClearConditionalsFilterCommand = new GenericCommand(() => ConditionalsFilterText = string.Empty, () => HasConditionalsFilterText);
         }
 
         private async void UpdateAssetDatabase()
@@ -400,6 +585,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 }
 
                 AssetDatabaseWindow.RefreshOpenWindowsPlotData(targetGame, result.UpdatedDatabase);
+                PlotReferencesSnapshot updatedSnapshot = PlotReferencesStore.UpdateFromDatabase(targetGame, result.UpdatedDatabase);
+                if (updatedSnapshot != null)
+                {
+                    ApplyReferencesLoadResult(new PlotReferencesLoadResult(targetGame, updatedSnapshot, null, IsDatabaseMissingOrOutdated: false));
+                }
                 string summary = AssetDBPlotUpdater.FormatSummary(result);
                 AssetDbUpdateStatus = summary;
                 if (File != null && compilationMsgBox != null)
@@ -436,6 +626,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                     string entryPlotPath = entry.PlotPath ?? "";
                     if (text.Contains(searchText, StringComparison.OrdinalIgnoreCase) || entryPlotPath.Contains(searchText, StringComparison.OrdinalIgnoreCase))
                     {
+                        EnsureEntryVisibleInFilter(entry);
                         SelectedCond = entry;
                         ConditionalsListBox.ScrollIntoView(entry);
                         return;
@@ -502,6 +693,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 {
                     SelectedCond.ID = newID;
                     SyncLabelTextBox();
+                    RefreshSelectedConditionalReferences();
+                    RefreshConditionalsFilter();
                 }
                 else
                 {
@@ -593,6 +786,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                             : $"Cleared label for conditional {entry.ID}.";
                 }
             }
+
+            if (HasConditionalsFilterText)
+            {
+                RefreshConditionalsFilter();
+            }
         }
 
         private void ConditionalLabelTextBox_KeyDown(object sender, KeyEventArgs e)
@@ -639,6 +837,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                         IsModified = true
                     };
                     Conditionals.Add(newCond);
+                    EnsureEntryVisibleInFilter(newCond);
                     SelectedCond = newCond;
                     ConditionalsListBox.ScrollIntoView(SelectedCond);
                 }
@@ -912,6 +1111,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private void NavigateToCompileFailure(CondListEntry entry)
         {
+            EnsureEntryVisibleInFilter(entry);
             SelectedCond = entry;
             ConditionalsListBox.ScrollIntoView(entry);
             compilationMsgBox.Text = entry.CompilationErrors ?? string.Empty;
@@ -967,6 +1167,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         public void LoadFile(string filePath)
         {
+            ConditionalsFilterText = string.Empty;
             Conditionals.ClearEx();
             SelectedCond = null;
             _hasDeletedEntries = false;
@@ -991,6 +1192,10 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             CurrentFilePath = filePath;
             Title = $"Conditionals Editor - {filePath}";
             Conditionals.AddRange(File.ConditionalEntries.OrderBy(c => c.ID).Select(c => new CondListEntry(c)));
+            if (ShowReferencesPane)
+            {
+                EnsureReferencesLoadedForCurrentFile(forceReload: false);
+            }
         }
 
         private void NewFile()
@@ -1016,10 +1221,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             RecentsController.AddRecent(d.FileName, false, null); // Can we infer game this file is for?
             RecentsController.SaveRecentList(true);
             Title = $"Conditionals Editor - {d.FileName}";
+            ConditionalsFilterText = string.Empty;
             Conditionals.Clear();
             SelectedCond = null;
             _hasDeletedEntries = false;
             SaveFile();
+            if (ShowReferencesPane)
+            {
+                EnsureReferencesLoadedForCurrentFile(forceReload: false);
+            }
         }
 
         private bool CanOpenCurrentFileLocation()
@@ -1071,6 +1281,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                             return;
                     }
                     Conditionals.Add(newCond);
+                    EnsureEntryVisibleInFilter(newCond);
                     SelectedCond = newCond;
                     ConditionalsListBox.ScrollIntoView(SelectedCond);
                 }
@@ -1101,6 +1312,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 return;
             }
 
+            _isClosing = true;
             RecentsController?.Dispose();
             hexBox = null;
         }
@@ -1186,6 +1398,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
             int insertIndex = GetDropIndex(e.GetPosition(ConditionalsListBox));
             Conditionals.Insert(insertIndex, newCond);
+            EnsureEntryVisibleInFilter(newCond);
             SelectedCond = newCond;
             ConditionalsListBox.ScrollIntoView(newCond);
         }
@@ -1802,5 +2015,396 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 LoadFile(files[0]);
             }
         }
+
+        #region Asset Database References Side Pane
+
+        private bool HasSelectedReference() => SelectedCondReference != null;
+
+        private bool CanOpenSelectedReferenceInPackageEditor() => SelectedCondReference is { CanOpenInPackageEditor: true };
+
+        private bool HasVisibleReferences() => FilteredCondReferences.Count > 0;
+
+        private void UpdateReferencesPaneLayout()
+        {
+            if (ReferencesPane == null || ReferencesPaneSplitter == null || ReferencesPaneColumn == null || ReferencesSplitterColumn == null)
+            {
+                return;
+            }
+
+            bool show = File != null && ShowReferencesPane;
+            if (show)
+            {
+                ReferencesSplitterColumn.Width = new GridLength(5);
+                ReferencesPaneColumn.MinWidth = 180;
+                ReferencesPaneColumn.Width = new GridLength(Math.Max(180, _referencesPaneWidth));
+                ReferencesPaneSplitter.Visibility = Visibility.Visible;
+                ReferencesPane.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                if (ReferencesPane.Visibility == Visibility.Visible && ReferencesPaneColumn.ActualWidth >= 180)
+                {
+                    _referencesPaneWidth = ReferencesPaneColumn.ActualWidth;
+                }
+
+                ReferencesPaneSplitter.Visibility = Visibility.Collapsed;
+                ReferencesPane.Visibility = Visibility.Collapsed;
+                ReferencesSplitterColumn.Width = new GridLength(0);
+                ReferencesPaneColumn.MinWidth = 0;
+                ReferencesPaneColumn.Width = new GridLength(0);
+            }
+        }
+
+        private void ReferencesPaneSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
+        {
+            if (ReferencesPaneColumn != null && ReferencesPaneColumn.ActualWidth >= 180)
+            {
+                _referencesPaneWidth = ReferencesPaneColumn.ActualWidth;
+            }
+        }
+
+        private async void EnsureReferencesLoadedForCurrentFile(bool forceReload)
+        {
+            if (_isClosing || File == null)
+            {
+                return;
+            }
+
+            MEGame targetGame = AssetDBPlotUpdater.ResolveTargetDatabaseGameForFile(CurrentFilePath, MEGame.LE3);
+            int loadVersion = ++_referencesLoadVersion;
+
+            if (!forceReload && _referencesSnapshot != null && _referencesSnapshot.Game == targetGame)
+            {
+                // Check if database on disk changed since this snapshot was loaded
+                string dbPath = AssetDatabaseWindow.GetDBPath(targetGame);
+                DateTime currentWrite = !string.IsNullOrEmpty(dbPath) && System.IO.File.Exists(dbPath)
+                    ? System.IO.File.GetLastWriteTimeUtc(dbPath)
+                    : default;
+                if (currentWrite == _referencesSnapshot.DatabaseWriteTimeUtc)
+                {
+                    _referencesTargetGame = targetGame;
+                    RefreshSelectedConditionalReferences();
+                    return;
+                }
+            }
+
+            _referencesTargetGame = targetGame;
+            _isLoadingReferences = true;
+            _referencesLoadError = null;
+            _isReferencesDbMissingOrOutdated = false;
+            UpdateReferencesPresentation();
+            CommandManager.InvalidateRequerySuggested();
+
+            PlotReferencesLoadResult result = await PlotReferencesStore.LoadAsync(targetGame, forceReload);
+            if (_isClosing || loadVersion != _referencesLoadVersion)
+            {
+                return;
+            }
+
+            ApplyReferencesLoadResult(result);
+        }
+
+        internal void ApplyReferencesLoadResult(PlotReferencesLoadResult result)
+        {
+            _isLoadingReferences = false;
+            if (result == null)
+            {
+                _referencesSnapshot = null;
+                _referencesLoadError = "Failed to load Asset Database references.";
+                _isReferencesDbMissingOrOutdated = false;
+            }
+            else
+            {
+                _referencesTargetGame = result.Game;
+                _referencesSnapshot = result.Snapshot;
+                _referencesLoadError = result.ErrorMessage;
+                _isReferencesDbMissingOrOutdated = result.IsDatabaseMissingOrOutdated;
+            }
+
+            RefreshSelectedConditionalReferences();
+            CommandManager.InvalidateRequerySuggested();
+        }
+
+        private void RefreshSelectedConditionalReferences()
+        {
+            if (SelectedCond == null || _referencesSnapshot == null)
+            {
+                _allSelectedCondReferences = Array.Empty<PlotReferenceItem>();
+            }
+            else
+            {
+                _allSelectedCondReferences = _referencesSnapshot.GetReferences(PlotRecordType.Conditional, SelectedCond.ID);
+            }
+
+            ApplyReferencesFilter();
+        }
+
+        private void ApplyReferencesFilter()
+        {
+            FilteredCondReferences.ClearEx();
+            if (_allSelectedCondReferences.Count > 0)
+            {
+                if (string.IsNullOrWhiteSpace(ReferencesFilterText))
+                {
+                    FilteredCondReferences.AddRange(_allSelectedCondReferences);
+                }
+                else
+                {
+                    FilteredCondReferences.AddRange(_allSelectedCondReferences.Where(r => r.MatchesFilter(ReferencesFilterText)));
+                }
+            }
+
+            if (SelectedCondReference != null && !FilteredCondReferences.Contains(SelectedCondReference))
+            {
+                SelectedCondReference = null;
+            }
+
+            UpdateReferencesPresentation();
+            CommandManager.InvalidateRequerySuggested();
+        }
+
+        private void UpdateReferencesPresentation()
+        {
+            int totalCount = _allSelectedCondReferences.Count;
+            int visibleCount = FilteredCondReferences.Count;
+            string gameLabel = _referencesTargetGame != MEGame.Unknown ? _referencesTargetGame.ToString() : "Asset";
+
+            if (_isLoadingReferences)
+            {
+                ReferencesToggleText = "References (...)";
+                ReferencesHeaderText = "References";
+                ReferencesHeaderToolTip = $"Loading {gameLabel} Asset Database...";
+                ReferencesStatusMessage = $"Loading {gameLabel} Asset Database...";
+                ReferencesFooterText = $"Loading {gameLabel} Asset DB...";
+                OnPropertyChanged(nameof(ShowOpenAssetDatabaseAction));
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(_referencesLoadError))
+            {
+                ReferencesToggleText = "References";
+                ReferencesHeaderText = "References";
+                ReferencesHeaderToolTip = _referencesLoadError;
+                ReferencesStatusMessage = _referencesLoadError;
+                ReferencesFooterText = $"{gameLabel} Asset DB unavailable";
+                OnPropertyChanged(nameof(ShowOpenAssetDatabaseAction));
+                return;
+            }
+
+            if (SelectedCond == null)
+            {
+                ReferencesToggleText = "References";
+                ReferencesHeaderText = "References";
+                ReferencesHeaderToolTip = $"References from {gameLabel} Asset Database";
+                ReferencesStatusMessage = "Select a conditional to view its Asset Database references.";
+                ReferencesFooterText = _referencesSnapshot != null ? $"{gameLabel} Asset DB" : "Asset Database";
+                OnPropertyChanged(nameof(ShowOpenAssetDatabaseAction));
+                return;
+            }
+
+            ReferencesToggleText = _referencesSnapshot != null
+                ? $"References ({totalCount})"
+                : "References";
+
+            ReferencesHeaderText = HasReferencesFilterText && visibleCount != totalCount
+                ? $"References ({visibleCount} / {totalCount})"
+                : $"References ({totalCount})";
+
+            ReferencesHeaderToolTip = $"Shows everywhere conditional {SelectedCond.ID} is referenced in the {gameLabel} Asset Database.\nDouble-click or right-click a reference to open it in the relevant tool.";
+
+            if (_referencesSnapshot == null)
+            {
+                ReferencesStatusMessage = "Asset Database references have not been loaded yet.";
+            }
+            else if (totalCount == 0)
+            {
+                ReferencesStatusMessage = $"No references found in {gameLabel} Asset Database for conditional {SelectedCond.ID}.";
+            }
+            else if (visibleCount == 0)
+            {
+                ReferencesStatusMessage = "No references match the current filter.";
+            }
+            else
+            {
+                ReferencesStatusMessage = null;
+            }
+
+            ReferencesFooterText = totalCount > 0 && _allSelectedCondReferences.Any(r => r.IsMod)
+                ? $"{gameLabel} Asset DB • Mod files in red • Double-click to open"
+                : $"{gameLabel} Asset DB • Double-click to open";
+            OnPropertyChanged(nameof(ShowOpenAssetDatabaseAction));
+        }
+
+        private void ReferencesListBox_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            ListBoxItem item = FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject);
+            if (item != null)
+            {
+                item.IsSelected = true;
+                item.Focus();
+            }
+        }
+
+        private void ReferencesListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left)
+            {
+                return;
+            }
+
+            ListBoxItem item = FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject);
+            if (item?.DataContext is PlotReferenceItem clickedReference)
+            {
+                SelectedCondReference = clickedReference;
+                OpenSelectedReference(forcePackageEditor: false);
+                e.Handled = true;
+            }
+        }
+
+        private void OpenSelectedReference(bool forcePackageEditor)
+        {
+            if (SelectedCondReference == null)
+            {
+                return;
+            }
+
+            PlotReferenceLauncher.OpenReference(
+                this,
+                _referencesTargetGame,
+                SelectedCondReference,
+                forcePackageEditor,
+                tryHandleInCurrentWindow: (resolvedPath, reference) =>
+                {
+                    if (!string.Equals(reference.Tool, "CndEd", StringComparison.Ordinal)
+                        || string.IsNullOrWhiteSpace(CurrentFilePath)
+                        || !string.Equals(Path.GetFullPath(resolvedPath), Path.GetFullPath(CurrentFilePath), StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+
+                    CondListEntry match = Conditionals.FirstOrDefault(c => c.ID == reference.UIndex);
+                    if (match == null)
+                    {
+                        return false;
+                    }
+
+                    EnsureEntryVisibleInFilter(match);
+                    SelectedCond = match;
+                    ConditionalsListBox.ScrollIntoView(match);
+                    return true;
+                });
+        }
+
+        internal bool MatchesConditionalsFilter(CondListEntry entry)
+        {
+            if (entry == null)
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(ConditionalsFilterText))
+            {
+                return true;
+            }
+
+            string query = ConditionalsFilterText.Trim();
+            if (FilterConditionalIds && entry.ID.ToString().Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (FilterBiowareNames
+                && !string.IsNullOrWhiteSpace(entry.FallbackPlotPath)
+                && entry.FallbackPlotPath.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (FilterSemanticNames
+                && !string.IsNullOrWhiteSpace(entry.PlotLabel)
+                && entry.PlotLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private void RefreshConditionalsFilter()
+        {
+            ICollectionView view = CollectionViewSource.GetDefaultView(Conditionals);
+            if (view == null)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(ConditionalsFilterText))
+            {
+                view.Filter = null;
+            }
+            else
+            {
+                view.Filter = item => item is CondListEntry entry && MatchesConditionalsFilter(entry);
+            }
+
+            view.Refresh();
+
+            if (SelectedCond != null && !MatchesConditionalsFilter(SelectedCond))
+            {
+                SelectedCond = view.Cast<CondListEntry>().FirstOrDefault();
+            }
+            else if (SelectedCond == null)
+            {
+                SelectedCond = view.Cast<CondListEntry>().FirstOrDefault();
+            }
+
+            CommandManager.InvalidateRequerySuggested();
+        }
+
+        private void EnsureEntryVisibleInFilter(CondListEntry entry)
+        {
+            if (entry != null && HasConditionalsFilterText && !MatchesConditionalsFilter(entry))
+            {
+                ConditionalsFilterText = string.Empty;
+            }
+        }
+
+        private void OpenSelectedReferenceInExplorer()
+        {
+            if (SelectedCondReference != null)
+            {
+                PlotReferenceLauncher.OpenInWindowsExplorer(this, _referencesTargetGame, SelectedCondReference, "ConditionalsEditor.OpenReferenceFileLocation");
+            }
+        }
+
+        private void CopySelectedReference()
+        {
+            if (SelectedCondReference != null)
+            {
+                Clipboard.SetText(SelectedCondReference.ClipboardText);
+            }
+        }
+
+        private void CopyAllReferences()
+        {
+            if (FilteredCondReferences.Count == 0)
+            {
+                return;
+            }
+
+            var sb = new StringBuilder();
+            foreach (PlotReferenceItem reference in FilteredCondReferences)
+            {
+                sb.AppendLine(reference.ClipboardText);
+            }
+            Clipboard.SetText(sb.ToString().TrimEnd());
+        }
+
+        private void OpenAssetDatabase()
+        {
+            PlotReferenceLauncher.OpenAssetDatabaseWindow();
+        }
+
+        #endregion
     }
 }

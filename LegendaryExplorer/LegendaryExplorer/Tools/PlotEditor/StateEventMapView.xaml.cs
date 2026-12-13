@@ -3,16 +3,22 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 using Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
+using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorerCore.Gammtek;
+using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorer.Tools.PlotEditor.Dialogs;
 using LegendaryExplorerCore.PlotDatabase;
@@ -27,8 +33,11 @@ namespace LegendaryExplorer.Tools.PlotEditor
     {
 		public StateEventMapView()
 		{
+            _showReferencesPane = Settings.PlotEditor_ShowReferencesPane;
 			InitializeComponent();
             SetFromStateEventMap(new BioStateEventMap());
+            UpdateReferencesPaneLayout();
+            UpdateReferencesPresentation();
         }
         private KeyValuePair<int, BioStateEvent> _selectedStateEvent;
         private BioStateEventElement _selectedStateEventElement;
@@ -46,6 +55,185 @@ namespace LegendaryExplorer.Tools.PlotEditor
         private bool _hasUserStateEventLabel;
         private string _selectedStateEventLabelWatermark = "Add semantic label...";
         private string _selectedStateEventLabelToolTip;
+
+        private enum PlotReferenceScope
+        {
+            StateEvent,
+            Element
+        }
+
+        private bool _isParentClosing;
+        private bool _showReferencesPane;
+        private double _referencesPaneWidth = 300;
+        private int _referencesLoadVersion;
+        private bool _isLoadingReferences;
+        private bool _isReferencesDbMissingOrOutdated;
+        private string _referencesLoadError;
+        private MEGame _referencesTargetGame = MEGame.LE3;
+        private PlotReferencesSnapshot _referencesSnapshot;
+        private PlotReferenceScope _activeReferenceScope = PlotReferenceScope.StateEvent;
+        private IReadOnlyList<PlotReferenceItem> _stateEventReferences = Array.Empty<PlotReferenceItem>();
+        private IReadOnlyList<PlotReferenceItem> _elementReferences = Array.Empty<PlotReferenceItem>();
+        private string _referencesFilterText = string.Empty;
+        private PlotReferenceItem _selectedPlotReference;
+
+        public string ReferenceScopeGroupName { get; } = $"StateEventRefScope_{Guid.NewGuid():N}";
+        public ObservableCollectionExtended<PlotReferenceItem> FilteredPlotReferences { get; } = new();
+
+        public bool ShowReferencesPane
+        {
+            get => _showReferencesPane;
+            set
+            {
+                if (SetProperty(ref _showReferencesPane, value))
+                {
+                    if (IsLoaded)
+                    {
+                        Settings.PlotEditor_ShowReferencesPane = value;
+                        Settings.Save();
+                    }
+                    UpdateReferencesPaneLayout();
+                    if (value && !_isLoadingReferences)
+                    {
+                        EnsureReferencesLoadedForCurrentPackage(forceReload: false);
+                    }
+                }
+            }
+        }
+
+        public bool IsStateEventScopeSelected
+        {
+            get => _activeReferenceScope == PlotReferenceScope.StateEvent;
+            set
+            {
+                if (value && _activeReferenceScope != PlotReferenceScope.StateEvent)
+                {
+                    SetActiveReferenceScope(PlotReferenceScope.StateEvent);
+                }
+            }
+        }
+
+        public bool IsElementScopeSelected
+        {
+            get => _activeReferenceScope == PlotReferenceScope.Element;
+            set
+            {
+                if (value && _activeReferenceScope != PlotReferenceScope.Element)
+                {
+                    SetActiveReferenceScope(PlotReferenceScope.Element);
+                }
+            }
+        }
+
+        public string ReferencesFilterText
+        {
+            get => _referencesFilterText;
+            set
+            {
+                if (SetProperty(ref _referencesFilterText, value ?? string.Empty))
+                {
+                    OnPropertyChanged(nameof(HasReferencesFilterText));
+                    ApplyReferencesFilter();
+                }
+            }
+        }
+
+        public bool HasReferencesFilterText => !string.IsNullOrWhiteSpace(ReferencesFilterText);
+
+        public PlotReferenceItem SelectedPlotReference
+        {
+            get => _selectedPlotReference;
+            set
+            {
+                if (SetProperty(ref _selectedPlotReference, value))
+                {
+                    OnPropertyChanged(nameof(HasSelectedPlotReference));
+                    OnPropertyChanged(nameof(CanOpenSelectedReferenceInPackageEditor));
+                }
+            }
+        }
+
+        public bool HasSelectedPlotReference => SelectedPlotReference != null;
+
+        public bool CanOpenSelectedReferenceInPackageEditor => SelectedPlotReference is { CanOpenInPackageEditor: true };
+
+        public bool HasVisibleReferences => FilteredPlotReferences.Count > 0;
+
+        public bool CanRefreshReferences => !_isLoadingReferences;
+
+        private string _referencesToggleText = "References";
+        public string ReferencesToggleText
+        {
+            get => _referencesToggleText;
+            set => SetProperty(ref _referencesToggleText, value);
+        }
+
+        private string _referencesHeaderText = "References";
+        public string ReferencesHeaderText
+        {
+            get => _referencesHeaderText;
+            set => SetProperty(ref _referencesHeaderText, value);
+        }
+
+        private string _referencesHeaderToolTip = "Shows everywhere the selected state event or plot element is referenced in the Asset Database";
+        public string ReferencesHeaderToolTip
+        {
+            get => _referencesHeaderToolTip;
+            set => SetProperty(ref _referencesHeaderToolTip, value);
+        }
+
+        private string _stateEventScopeLabel = "State Event";
+        public string StateEventScopeLabel
+        {
+            get => _stateEventScopeLabel;
+            set => SetProperty(ref _stateEventScopeLabel, value);
+        }
+
+        private string _stateEventScopeToolTip = "Show Asset Database references to the selected state event";
+        public string StateEventScopeToolTip
+        {
+            get => _stateEventScopeToolTip;
+            set => SetProperty(ref _stateEventScopeToolTip, value);
+        }
+
+        private string _elementScopeLabel = "Element";
+        public string ElementScopeLabel
+        {
+            get => _elementScopeLabel;
+            set => SetProperty(ref _elementScopeLabel, value);
+        }
+
+        private string _elementScopeToolTip = "Show Asset Database references to the selected plot element";
+        public string ElementScopeToolTip
+        {
+            get => _elementScopeToolTip;
+            set => SetProperty(ref _elementScopeToolTip, value);
+        }
+
+        private string _referencesStatusMessage;
+        public string ReferencesStatusMessage
+        {
+            get => _referencesStatusMessage;
+            set
+            {
+                if (SetProperty(ref _referencesStatusMessage, value))
+                {
+                    OnPropertyChanged(nameof(HasReferencesStatusMessage));
+                    OnPropertyChanged(nameof(ShowOpenAssetDatabaseAction));
+                }
+            }
+        }
+
+        public bool HasReferencesStatusMessage => !string.IsNullOrEmpty(ReferencesStatusMessage);
+
+        public bool ShowOpenAssetDatabaseAction => _isReferencesDbMissingOrOutdated && HasReferencesStatusMessage;
+
+        private string _referencesFooterText = "Asset Database";
+        public string ReferencesFooterText
+        {
+            get => _referencesFooterText;
+            set => SetProperty(ref _referencesFooterText, value);
+        }
 
         public bool HasSelectedStateEvent => SelectedStateEvent.Value != null;
 
@@ -100,6 +288,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 OnPropertyChanged(nameof(CanAddStateEventElement));
                 OnPropertyChanged(nameof(CanRemoveStateEvent));
                 OnPropertyChanged(nameof(CanRemoveStateEventElement));
+                RefreshReferences();
             }
         }
 
@@ -119,6 +308,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     _subscribedElement.PropertyChanged += SelectedElement_PropertyChanged;
                 }
                 OnPropertyChanged(nameof(CanRemoveStateEventElement));
+                RefreshReferences();
             }
         }
 
@@ -631,6 +821,10 @@ namespace LegendaryExplorer.Tools.PlotEditor
             }
             SetListsAsBindable();
             SyncSelectedStateEventLabel();
+            if (ShowReferencesPane)
+            {
+                EnsureReferencesLoadedForCurrentPackage(forceReload: false);
+            }
         }
 
         
@@ -797,6 +991,14 @@ namespace LegendaryExplorer.Tools.PlotEditor
             finally
             {
                 _propagatingChanges = false;
+            }
+
+            if (e.PropertyName is nameof(BioStateEventElementBool.GlobalBool)
+                or nameof(BioStateEventElementInt.GlobalInt)
+                or nameof(BioStateEventElementFloat.GlobalFloat)
+                or nameof(BioStateEventElementConsequence.Consequence))
+            {
+                RefreshReferences();
             }
         }
 
@@ -1203,6 +1405,543 @@ namespace LegendaryExplorer.Tools.PlotEditor
         {
             CommitPendingStateEventLabelEdit();
         }
+
+        #region Asset Database References Side Pane
+
+        public void NotifyParentClosing()
+        {
+            _isParentClosing = true;
+        }
+
+        internal void ApplyExternalReferencesUpdate(PlotReferencesLoadResult updatedResult)
+        {
+            if (updatedResult == null || _isParentClosing)
+            {
+                return;
+            }
+
+            MEGame targetGame = ResolveTargetDatabaseGame();
+            if (updatedResult.Game == targetGame && (ShowReferencesPane || _referencesSnapshot != null))
+            {
+                ApplyReferencesLoadResult(updatedResult);
+            }
+        }
+
+        internal static bool TryGetElementPlotTarget(
+            BioStateEventElement element,
+            out PlotRecordType recordType,
+            out int plotId,
+            out string shortLabel)
+        {
+            switch (element)
+            {
+                case BioStateEventElementBool b:
+                    recordType = PlotRecordType.Bool;
+                    plotId = b.GlobalBool;
+                    shortLabel = $"Bool #{b.GlobalBool}";
+                    return true;
+                case BioStateEventElementSubstate s:
+                    recordType = PlotRecordType.Bool;
+                    plotId = s.GlobalBool;
+                    shortLabel = $"Substate #{s.GlobalBool}";
+                    return true;
+                case BioStateEventElementInt i:
+                    recordType = PlotRecordType.Int;
+                    plotId = i.GlobalInt;
+                    shortLabel = $"Int #{i.GlobalInt}";
+                    return true;
+                case BioStateEventElementFloat f:
+                    recordType = PlotRecordType.Float;
+                    plotId = f.GlobalFloat;
+                    shortLabel = $"Float #{f.GlobalFloat}";
+                    return true;
+                case BioStateEventElementConsequence c:
+                    recordType = PlotRecordType.Transition;
+                    plotId = c.Consequence;
+                    shortLabel = $"Consequence #{c.Consequence}";
+                    return true;
+                default:
+                    recordType = default;
+                    plotId = -1;
+                    shortLabel = null;
+                    return false;
+            }
+        }
+
+        private void StateEventMapView_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (IsVisible && _showReferencesPane != Settings.PlotEditor_ShowReferencesPane)
+            {
+                _showReferencesPane = Settings.PlotEditor_ShowReferencesPane;
+                OnPropertyChanged(nameof(ShowReferencesPane));
+                UpdateReferencesPaneLayout();
+                if (_showReferencesPane && !_isLoadingReferences)
+                {
+                    EnsureReferencesLoadedForCurrentPackage(forceReload: false);
+                }
+            }
+        }
+
+        private void SetActiveReferenceScope(PlotReferenceScope scope)
+        {
+            if (_activeReferenceScope == scope)
+            {
+                return;
+            }
+
+            _activeReferenceScope = scope;
+            OnPropertyChanged(nameof(IsStateEventScopeSelected));
+            OnPropertyChanged(nameof(IsElementScopeSelected));
+            ApplyReferencesFilter();
+        }
+
+        private void UpdateReferencesPaneLayout()
+        {
+            if (ReferencesPane == null || ReferencesPaneSplitter == null || ReferencesPaneColumn == null || ReferencesSplitterColumn == null)
+            {
+                return;
+            }
+
+            if (ShowReferencesPane)
+            {
+                ReferencesSplitterColumn.Width = new GridLength(5);
+                ReferencesPaneColumn.MinWidth = 220;
+                ReferencesPaneColumn.Width = new GridLength(Math.Max(220, _referencesPaneWidth));
+                ReferencesPaneSplitter.Visibility = Visibility.Visible;
+                ReferencesPane.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                if (ReferencesPane.Visibility == Visibility.Visible && ReferencesPaneColumn.ActualWidth >= 220)
+                {
+                    _referencesPaneWidth = ReferencesPaneColumn.ActualWidth;
+                }
+
+                ReferencesPaneSplitter.Visibility = Visibility.Collapsed;
+                ReferencesPane.Visibility = Visibility.Collapsed;
+                ReferencesSplitterColumn.Width = new GridLength(0);
+                ReferencesPaneColumn.MinWidth = 0;
+                ReferencesPaneColumn.Width = new GridLength(0);
+            }
+        }
+
+        private void ReferencesPaneSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
+        {
+            if (ReferencesPaneColumn != null && ReferencesPaneColumn.ActualWidth >= 220)
+            {
+                _referencesPaneWidth = ReferencesPaneColumn.ActualWidth;
+            }
+        }
+
+        private MEGame ResolveTargetDatabaseGame()
+        {
+            if (package != null && package.Game != MEGame.Unknown)
+            {
+                return package.Game;
+            }
+
+            return AssetDBPlotUpdater.ResolveTargetDatabaseGame(MEGame.LE3);
+        }
+
+        private async void EnsureReferencesLoadedForCurrentPackage(bool forceReload)
+        {
+            if (_isParentClosing)
+            {
+                return;
+            }
+
+            MEGame targetGame = ResolveTargetDatabaseGame();
+            int loadVersion = ++_referencesLoadVersion;
+
+            if (!forceReload && _referencesSnapshot != null && _referencesSnapshot.Game == targetGame)
+            {
+                string dbPath = AssetDatabaseWindow.GetDBPath(targetGame);
+                DateTime currentWrite = !string.IsNullOrEmpty(dbPath) && File.Exists(dbPath)
+                    ? File.GetLastWriteTimeUtc(dbPath)
+                    : default;
+                if (currentWrite == _referencesSnapshot.DatabaseWriteTimeUtc)
+                {
+                    _referencesTargetGame = targetGame;
+                    RefreshReferences();
+                    return;
+                }
+            }
+
+            _referencesTargetGame = targetGame;
+            _isLoadingReferences = true;
+            _referencesLoadError = null;
+            _isReferencesDbMissingOrOutdated = false;
+            OnPropertyChanged(nameof(CanRefreshReferences));
+            UpdateReferencesPresentation();
+
+            PlotReferencesLoadResult result = await PlotReferencesStore.LoadAsync(targetGame, forceReload);
+            if (_isParentClosing || loadVersion != _referencesLoadVersion)
+            {
+                return;
+            }
+
+            ApplyReferencesLoadResult(result);
+        }
+
+        internal void ApplyReferencesLoadResult(PlotReferencesLoadResult result)
+        {
+            _isLoadingReferences = false;
+            if (result == null)
+            {
+                _referencesSnapshot = null;
+                _referencesLoadError = "Failed to load Asset Database references.";
+                _isReferencesDbMissingOrOutdated = false;
+            }
+            else
+            {
+                _referencesTargetGame = result.Game;
+                _referencesSnapshot = result.Snapshot;
+                _referencesLoadError = result.ErrorMessage;
+                _isReferencesDbMissingOrOutdated = result.IsDatabaseMissingOrOutdated;
+            }
+
+            OnPropertyChanged(nameof(CanRefreshReferences));
+            RefreshReferences();
+        }
+
+        private void RefreshReferences()
+        {
+            if (_referencesSnapshot == null || SelectedStateEvent.Value == null)
+            {
+                _stateEventReferences = Array.Empty<PlotReferenceItem>();
+            }
+            else
+            {
+                _stateEventReferences = _referencesSnapshot.GetReferences(PlotRecordType.Transition, SelectedStateEvent.Key);
+            }
+
+            if (_referencesSnapshot != null
+                && TryGetElementPlotTarget(SelectedStateEventElement, out PlotRecordType elementRecordType, out int elementId, out _))
+            {
+                _elementReferences = _referencesSnapshot.GetReferences(elementRecordType, elementId);
+            }
+            else
+            {
+                _elementReferences = Array.Empty<PlotReferenceItem>();
+            }
+
+            ApplyReferencesFilter();
+        }
+
+        private IReadOnlyList<PlotReferenceItem> GetActiveReferences() =>
+            _activeReferenceScope == PlotReferenceScope.Element ? _elementReferences : _stateEventReferences;
+
+        private void ApplyReferencesFilter()
+        {
+            IReadOnlyList<PlotReferenceItem> activeList = GetActiveReferences();
+            FilteredPlotReferences.ClearEx();
+            if (activeList.Count > 0)
+            {
+                if (string.IsNullOrWhiteSpace(ReferencesFilterText))
+                {
+                    FilteredPlotReferences.AddRange(activeList);
+                }
+                else
+                {
+                    FilteredPlotReferences.AddRange(activeList.Where(r => r.MatchesFilter(ReferencesFilterText)));
+                }
+            }
+
+            if (SelectedPlotReference != null && !FilteredPlotReferences.Contains(SelectedPlotReference))
+            {
+                SelectedPlotReference = null;
+            }
+
+            OnPropertyChanged(nameof(HasVisibleReferences));
+            UpdateReferencesPresentation();
+        }
+
+        private void UpdateReferencesPresentation()
+        {
+            string gameLabel = _referencesTargetGame != MEGame.Unknown ? _referencesTargetGame.ToString() : "Asset";
+
+            // Scope tab labels
+            if (SelectedStateEvent.Value != null)
+            {
+                StateEventScopeLabel = _referencesSnapshot != null
+                    ? $"Event #{SelectedStateEvent.Key} ({_stateEventReferences.Count})"
+                    : $"Event #{SelectedStateEvent.Key}";
+                StateEventScopeToolTip = $"Show {gameLabel} Asset Database references for State Event {SelectedStateEvent.Key}";
+            }
+            else
+            {
+                StateEventScopeLabel = "State Event";
+                StateEventScopeToolTip = "Select a state event to view its Asset Database references";
+            }
+
+            bool hasElementPlotTarget = TryGetElementPlotTarget(SelectedStateEventElement, out _, out _, out string elementShortLabel);
+            if (hasElementPlotTarget)
+            {
+                ElementScopeLabel = _referencesSnapshot != null
+                    ? $"{elementShortLabel} ({_elementReferences.Count})"
+                    : elementShortLabel;
+                ElementScopeToolTip = $"Show {gameLabel} Asset Database references for {elementShortLabel}";
+            }
+            else if (SelectedStateEventElement != null)
+            {
+                ElementScopeLabel = SelectedStateEventElement.ElementType.ToString();
+                ElementScopeToolTip = $"{SelectedStateEventElement.ElementType} elements are not tracked as global plot elements in the Asset Database";
+            }
+            else
+            {
+                ElementScopeLabel = "Element";
+                ElementScopeToolTip = "Select a plot element inside the state event to view its Asset Database references";
+            }
+
+            if (_isLoadingReferences)
+            {
+                ReferencesToggleText = "References (...)";
+                ReferencesHeaderText = "References";
+                ReferencesHeaderToolTip = $"Loading {gameLabel} Asset Database...";
+                ReferencesStatusMessage = $"Loading {gameLabel} Asset Database...";
+                ReferencesFooterText = $"Loading {gameLabel} Asset DB...";
+                OnPropertyChanged(nameof(ShowOpenAssetDatabaseAction));
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(_referencesLoadError))
+            {
+                ReferencesToggleText = "References";
+                ReferencesHeaderText = "References";
+                ReferencesHeaderToolTip = _referencesLoadError;
+                ReferencesStatusMessage = _referencesLoadError;
+                ReferencesFooterText = $"{gameLabel} Asset DB unavailable";
+                OnPropertyChanged(nameof(ShowOpenAssetDatabaseAction));
+                return;
+            }
+
+            IReadOnlyList<PlotReferenceItem> activeList = GetActiveReferences();
+            int totalCount = activeList.Count;
+            int visibleCount = FilteredPlotReferences.Count;
+
+            if (_referencesSnapshot != null && (SelectedStateEvent.Value != null || hasElementPlotTarget))
+            {
+                ReferencesToggleText = $"References ({totalCount})";
+            }
+            else
+            {
+                ReferencesToggleText = "References";
+            }
+
+            string activeTargetName = _activeReferenceScope == PlotReferenceScope.Element
+                ? (hasElementPlotTarget ? elementShortLabel : "Element")
+                : (SelectedStateEvent.Value != null ? $"State Event #{SelectedStateEvent.Key}" : "State Event");
+
+            ReferencesHeaderText = _referencesSnapshot != null
+                ? (HasReferencesFilterText && visibleCount != totalCount
+                    ? $"References ({visibleCount} / {totalCount})"
+                    : $"References ({totalCount})")
+                : "References";
+
+            ReferencesHeaderToolTip = $"Shows everywhere {activeTargetName} is referenced in the {gameLabel} Asset Database.\nDouble-click or right-click a reference to open it in the relevant tool.";
+
+            if (_referencesSnapshot == null)
+            {
+                ReferencesStatusMessage = "Expand References to load usages from the Asset Database.";
+            }
+            else if (_activeReferenceScope == PlotReferenceScope.StateEvent && SelectedStateEvent.Value == null)
+            {
+                ReferencesStatusMessage = "Select a state event to view its Asset Database references.";
+            }
+            else if (_activeReferenceScope == PlotReferenceScope.Element && SelectedStateEventElement == null)
+            {
+                ReferencesStatusMessage = "Select a plot element in this state event to view its Asset Database references.";
+            }
+            else if (_activeReferenceScope == PlotReferenceScope.Element && !hasElementPlotTarget)
+            {
+                ReferencesStatusMessage = $"{SelectedStateEventElement.ElementType} elements are not tracked as global plot elements in the Asset Database.";
+            }
+            else if (totalCount == 0)
+            {
+                ReferencesStatusMessage = $"No references found in {gameLabel} Asset Database for {activeTargetName}.";
+            }
+            else if (visibleCount == 0)
+            {
+                ReferencesStatusMessage = "No references match the current filter.";
+            }
+            else
+            {
+                ReferencesStatusMessage = null;
+            }
+
+            ReferencesFooterText = totalCount > 0 && activeList.Any(r => r.IsMod)
+                ? $"{gameLabel} Asset DB • Mod files in red • Double-click to open"
+                : $"{gameLabel} Asset DB • Double-click to open";
+            OnPropertyChanged(nameof(ShowOpenAssetDatabaseAction));
+        }
+
+        private void StateEventMapListBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject) != null)
+            {
+                SetActiveReferenceScope(PlotReferenceScope.StateEvent);
+            }
+        }
+
+        private void StateEventElementsListBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject) != null)
+            {
+                SetActiveReferenceScope(PlotReferenceScope.Element);
+            }
+        }
+
+        private void ShowStateEventReferences_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveReferenceScope(PlotReferenceScope.StateEvent);
+            ShowReferencesPane = true;
+        }
+
+        private void ShowElementReferences_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveReferenceScope(PlotReferenceScope.Element);
+            ShowReferencesPane = true;
+        }
+
+        private void ReferencesListBox_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            ListBoxItem item = FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject);
+            if (item != null)
+            {
+                item.IsSelected = true;
+                item.Focus();
+            }
+        }
+
+        private void ReferencesListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left)
+            {
+                return;
+            }
+
+            ListBoxItem item = FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject);
+            if (item?.DataContext is PlotReferenceItem clickedReference)
+            {
+                SelectedPlotReference = clickedReference;
+                OpenSelectedReference(forcePackageEditor: false);
+                e.Handled = true;
+            }
+        }
+
+        private void OpenSelectedReference_Click(object sender, RoutedEventArgs e)
+        {
+            OpenSelectedReference(forcePackageEditor: false);
+        }
+
+        private void OpenSelectedReferenceInPackageEditor_Click(object sender, RoutedEventArgs e)
+        {
+            OpenSelectedReference(forcePackageEditor: true);
+        }
+
+        private void OpenSelectedReference(bool forcePackageEditor)
+        {
+            if (SelectedPlotReference == null)
+            {
+                return;
+            }
+
+            Window owner = Window.GetWindow(this);
+            PlotReferenceLauncher.OpenReference(
+                owner,
+                _referencesTargetGame,
+                SelectedPlotReference,
+                forcePackageEditor,
+                tryHandleInCurrentWindow: (resolvedPath, reference) =>
+                {
+                    if (!string.Equals(reference.Tool, "PlotEd", StringComparison.Ordinal)
+                        || !reference.ContainerID.HasValue
+                        || string.IsNullOrWhiteSpace(package?.FilePath)
+                        || !string.Equals(Path.GetFullPath(resolvedPath), Path.GetFullPath(package.FilePath), StringComparison.OrdinalIgnoreCase)
+                        || owner is not PlotEditorWindow plotEditor)
+                    {
+                        return false;
+                    }
+
+                    switch (reference.Context)
+                    {
+                        case PlotUsageContext.Transition:
+                            plotEditor.GoToStateEvent(reference.ContainerID.Value);
+                            return true;
+                        case PlotUsageContext.Quest:
+                            plotEditor.GoToQuest(reference.ContainerID.Value);
+                            return true;
+                        case PlotUsageContext.Codex:
+                            plotEditor.GoToCodex(reference.ContainerID.Value);
+                            return true;
+                        default:
+                            return false;
+                    }
+                });
+        }
+
+        private void OpenSelectedReferenceInExplorer_Click(object sender, RoutedEventArgs e)
+        {
+            if (SelectedPlotReference != null)
+            {
+                PlotReferenceLauncher.OpenInWindowsExplorer(Window.GetWindow(this), _referencesTargetGame, SelectedPlotReference, "PlotEditor.OpenReferenceFileLocation");
+            }
+        }
+
+        private void CopySelectedReference_Click(object sender, RoutedEventArgs e)
+        {
+            if (SelectedPlotReference != null)
+            {
+                Clipboard.SetText(SelectedPlotReference.ClipboardText);
+            }
+        }
+
+        private void CopyAllReferences_Click(object sender, RoutedEventArgs e)
+        {
+            if (FilteredPlotReferences.Count == 0)
+            {
+                return;
+            }
+
+            var sb = new StringBuilder();
+            foreach (PlotReferenceItem reference in FilteredPlotReferences)
+            {
+                sb.AppendLine(reference.ClipboardText);
+            }
+            Clipboard.SetText(sb.ToString().TrimEnd());
+        }
+
+        private void RefreshReferences_Click(object sender, RoutedEventArgs e)
+        {
+            EnsureReferencesLoadedForCurrentPackage(forceReload: true);
+        }
+
+        private void OpenAssetDatabase_Click(object sender, RoutedEventArgs e)
+        {
+            PlotReferenceLauncher.OpenAssetDatabaseWindow();
+        }
+
+        private void ClearReferencesFilter_Click(object sender, RoutedEventArgs e)
+        {
+            ReferencesFilterText = string.Empty;
+        }
+
+        private static T FindVisualParent<T>(DependencyObject source) where T : DependencyObject
+        {
+            while (source != null)
+            {
+                if (source is T typedSource)
+                {
+                    return typedSource;
+                }
+
+                source = VisualTreeHelper.GetParent(source);
+            }
+
+            return null;
+        }
+
+        #endregion
     }
 
     /// <summary>

@@ -9,15 +9,60 @@
 	xmlns:plotEditor="clr-namespace:LegendaryExplorer.Tools.PlotEditor"
     xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
     xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
+    xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
+    xmlns:assetDatabase="clr-namespace:LegendaryExplorer.Tools.AssetDatabase"
+    xmlns:fa="http://schemas.fontawesome.com/icons/"
     mc:Ignorable="d"
 	DataContext="{Binding RelativeSource={RelativeSource Self}}"
+    IsVisibleChanged="StateEventMapView_IsVisibleChanged"
 	d:DesignHeight="600" d:DesignWidth="800">
 	<!-- UserControl Resources -->
 	<UserControl.Resources>
         <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
+        <sharedUi:BindingProxy x:Key="bindingProxy" Data="{Binding}"/>
         <plotEditor:NameConverter x:Key="NameConverter" />
         <plotEditor:PlotPathConverter x:Key="PlotPathConverter" />
+        <Style x:Key="ReferenceScopeSegmentStyle" TargetType="RadioButton">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+            <Setter Property="Padding" Value="6,3"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="SegmentBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="SegmentBorder" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="SegmentBorder" Property="Background" Value="#2D6B43"/>
+                                <Setter TargetName="SegmentBorder" Property="BorderBrush" Value="#48A367"/>
+                                <Setter TargetName="SegmentBorder" Property="BorderThickness" Value="1"/>
+                                <Setter Property="Foreground" Value="White"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="BooleanNewValueStyle" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
             <Setter Property="Width" Value="150" />
             <Setter Property="Margin" Value="5" />
@@ -46,6 +91,8 @@
 			<ColumnDefinition Width="400" />
             <ColumnDefinition Width="5" />
 			<ColumnDefinition Width="*" />
+            <ColumnDefinition x:Name="ReferencesSplitterColumn" Width="0" />
+            <ColumnDefinition x:Name="ReferencesPaneColumn" Width="0" MinWidth="0" />
 		</Grid.ColumnDefinitions>
 		<Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -71,6 +118,7 @@
 		<!-- State Event Map ListBox -->
       <ListBox x:Name="StateEventMapListBox" Grid.Column="0" Grid.Row="1" Style="{DynamicResource ListBoxStyle}"
 		    Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+            PreviewMouseLeftButtonDown="StateEventMapListBox_PreviewMouseLeftButtonDown"
            ItemsSource="{Binding VisibleStateEvents, NotifyOnTargetUpdated=True}" SelectedItem="{Binding SelectedStateEvent, Mode=TwoWay}">
 			<!-- Resources -->
             <ListBox.ItemTemplate>
@@ -81,6 +129,8 @@
                         <TextBlock Text="{Binding Value.PlotPath}" TextWrapping="Wrap" FontSize="10" Visibility="{Binding Value.PlotPath, Converter={StaticResource NullVisibilityConverter}}"/>
                         <StackPanel.ContextMenu>
                             <ContextMenu>
+                                <MenuItem Header="Show Asset DB References" Click="ShowStateEventReferences_Click"/>
+                                <Separator/>
                                 <MenuItem Header="Set Label" Click="SetStateEventLabel_Click"/>
                                 <MenuItem Header="Clear Label" Click="ClearStateEventLabel_Click"/>
                                 <Separator/>
@@ -143,6 +193,7 @@
 					<ColumnDefinition Width="Auto" />
 					<ColumnDefinition Width="*" />
 					<ColumnDefinition Width="Auto" />
+					<ColumnDefinition Width="Auto" />
 				</Grid.ColumnDefinitions>
 				<Grid.RowDefinitions>
 					<RowDefinition Height="Auto" />
@@ -163,6 +214,18 @@
 					VerticalAlignment="Center" ToolTip="Clear user label (revert to BioWare / Plot Database fallback)"
 					Click="ClearStateEventLabel_Click"
 					Visibility="{Binding HasUserStateEventLabel, Converter={StaticResource BoolToVisibilityConverter}}" />
+				<ToggleButton Grid.Column="4" x:Name="ReferencesPaneToggleButton"
+					IsChecked="{Binding ShowReferencesPane, Mode=TwoWay}"
+					Margin="8,0,0,0"
+					Padding="8,2"
+					VerticalAlignment="Center"
+					ToolTip="Show or hide Asset Database references for the selected state event and its plot elements">
+					<StackPanel Orientation="Horizontal">
+						<fa:ImageAwesome Icon="Solid_Link" Width="11" Height="11" Margin="0,0,5,0"
+							Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+						<TextBlock Text="{Binding ReferencesToggleText}" />
+					</StackPanel>
+				</ToggleButton>
 			</Grid>
 
 			<!-- State Event Map State Event -->
@@ -186,6 +249,7 @@
                                         TextChanged="StateEventElementSearchBox_TextChanged" />
 				<ListBox x:Name="StateEventElementsListBox" Grid.Row="1" Width="150" Style="{DynamicResource ListBoxStyle}"
 					Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+					PreviewMouseLeftButtonDown="StateEventElementsListBox_PreviewMouseLeftButtonDown"
 					ItemsSource="{Binding SelectedStateEvent.Value.Elements, NotifyOnTargetUpdated=True}"
 					SelectedItem="{Binding SelectedStateEventElement, Mode=TwoWay}"
 					SelectionMode="Extended">
@@ -301,6 +365,14 @@
                             <Setter Property="ContextMenu">
                                 <Setter.Value>
                                     <ContextMenu>
+                                        <MenuItem Header="Show Asset DB References">
+                                            <MenuItem.Style>
+                                                <Style TargetType="MenuItem">
+                                                    <EventSetter Event="Click" Handler="ShowElementReferences_Click"/>
+                                                </Style>
+                                            </MenuItem.Style>
+                                        </MenuItem>
+                                        <Separator/>
                                         <MenuItem Header="Copy">
                                             <MenuItem.Style>
                                                 <Style TargetType="MenuItem">
@@ -1087,5 +1159,205 @@
                 </ContentControl>
             </Grid>
 		</Grid>
+
+        <GridSplitter x:Name="ReferencesPaneSplitter"
+                      Grid.Column="3"
+                      Grid.Row="0"
+                      Grid.RowSpan="3"
+                      Margin="-3,0"
+                      BorderThickness="3,0"
+                      BorderBrush="Transparent"
+                      HorizontalAlignment="Stretch"
+                      Visibility="Collapsed"
+                      DragCompleted="ReferencesPaneSplitter_DragCompleted" />
+
+        <Border x:Name="ReferencesPane"
+                Grid.Column="4"
+                Grid.Row="0"
+                Grid.RowSpan="3"
+                Visibility="Collapsed"
+                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                BorderThickness="1"
+                Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- References header -->
+                <DockPanel Grid.Row="0" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="2,1">
+                        <Button x:Name="CopyAllReferencesButton"
+                                Click="CopyAllReferences_Click"
+                                IsEnabled="{Binding HasVisibleReferences}"
+                                ToolTip="Copy all visible references to clipboard"
+                                Padding="4,2" Margin="0,0,2,0">
+                            <fa:ImageAwesome Icon="Solid_Copy" Width="11" Height="11" Foreground="CornflowerBlue" />
+                        </Button>
+                        <Button x:Name="RefreshReferencesButton"
+                                Click="RefreshReferences_Click"
+                                IsEnabled="{Binding CanRefreshReferences}"
+                                ToolTip="Reload plot references from Asset Database"
+                                Padding="4,2" Margin="0,0,2,0">
+                            <fa:ImageAwesome Icon="Solid_SyncAlt" Width="11" Height="11"
+                                             Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" />
+                        </Button>
+                        <Button x:Name="OpenAssetDatabaseButton"
+                                Click="OpenAssetDatabase_Click"
+                                ToolTip="Open Asset Database"
+                                Padding="4,2">
+                            <fa:ImageAwesome Icon="Solid_Database" Width="11" Height="11"
+                                             Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" />
+                        </Button>
+                    </StackPanel>
+                    <TextBlock Text="{Binding ReferencesHeaderText}"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"
+                               Padding="6,4"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding ReferencesHeaderToolTip}" />
+                </DockPanel>
+
+                <!-- Scope switcher: State Event vs Selected Element -->
+                <Border Grid.Row="1"
+                        Margin="4,4,4,0"
+                        Padding="2"
+                        CornerRadius="4"
+                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                        BorderThickness="1"
+                        Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="2" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <RadioButton x:Name="StateEventScopeRadio"
+                                     Grid.Column="0"
+                                     GroupName="{Binding ReferenceScopeGroupName}"
+                                     Style="{StaticResource ReferenceScopeSegmentStyle}"
+                                     IsChecked="{Binding IsStateEventScopeSelected, Mode=TwoWay}"
+                                     ToolTip="{Binding StateEventScopeToolTip}">
+                            <TextBlock Text="{Binding StateEventScopeLabel}" TextTrimming="CharacterEllipsis" />
+                        </RadioButton>
+                        <RadioButton x:Name="ElementScopeRadio"
+                                     Grid.Column="2"
+                                     GroupName="{Binding ReferenceScopeGroupName}"
+                                     Style="{StaticResource ReferenceScopeSegmentStyle}"
+                                     IsChecked="{Binding IsElementScopeSelected, Mode=TwoWay}"
+                                     ToolTip="{Binding ElementScopeToolTip}">
+                            <TextBlock Text="{Binding ElementScopeLabel}" TextTrimming="CharacterEllipsis" />
+                        </RadioButton>
+                    </Grid>
+                </Border>
+
+                <!-- Filter bar -->
+                <Grid Grid.Row="2" Margin="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <lexui:WatermarkTextBox x:Name="ReferencesFilterTextBox"
+                                            Grid.Column="0"
+                                            Padding="4,2"
+                                            Watermark="Filter references..."
+                                            Text="{Binding ReferencesFilterText, UpdateSourceTrigger=PropertyChanged}" />
+                    <Button Grid.Column="1"
+                            Content="✕"
+                            Padding="5,2"
+                            Margin="3,0,0,0"
+                            ToolTip="Clear reference filter"
+                            Click="ClearReferencesFilter_Click"
+                            Visibility="{Binding HasReferencesFilterText, Converter={StaticResource BoolToVisibilityConverter}}" />
+                </Grid>
+
+                <!-- References list -->
+                <lexui:ListBoxScroll x:Name="ReferencesListBox"
+                                     Grid.Row="3"
+                                     BorderThickness="0,1,0,0"
+                                     HorizontalContentAlignment="Stretch"
+                                     ItemsSource="{Binding FilteredPlotReferences}"
+                                     SelectedItem="{Binding SelectedPlotReference}"
+                                     PreviewMouseRightButtonDown="ReferencesListBox_PreviewMouseRightButtonDown"
+                                     MouseDoubleClick="ReferencesListBox_MouseDoubleClick">
+                    <lexui:ListBoxScroll.ItemTemplate>
+                        <DataTemplate DataType="{x:Type assetDatabase:PlotReferenceItem}">
+                            <StackPanel Orientation="Vertical" Margin="0,1">
+                                <TextBlock Text="{Binding PrimaryLine}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding SecondaryLine}" FontSize="10" Opacity="0.75" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </lexui:ListBoxScroll.ItemTemplate>
+                    <lexui:ListBoxScroll.ItemContainerStyle>
+                        <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                            <Setter Property="ToolTip" Value="{Binding ToolTipText}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsMod}" Value="True">
+                                    <Setter Property="TextElement.Foreground" Value="IndianRed" />
+                                </DataTrigger>
+                                <Trigger Property="Selector.IsSelected" Value="True">
+                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </lexui:ListBoxScroll.ItemContainerStyle>
+                    <lexui:ListBoxScroll.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="{Binding Source={StaticResource bindingProxy}, Path=Data.SelectedPlotReference.OpenDefaultHeader, FallbackValue='Open Reference'}"
+                                      IsEnabled="{Binding Source={StaticResource bindingProxy}, Path=Data.HasSelectedPlotReference}"
+                                      Click="OpenSelectedReference_Click" />
+                            <MenuItem Header="Open in Package Editor"
+                                      IsEnabled="{Binding Source={StaticResource bindingProxy}, Path=Data.CanOpenSelectedReferenceInPackageEditor}"
+                                      Visibility="{Binding Source={StaticResource bindingProxy}, Path=Data.CanOpenSelectedReferenceInPackageEditor, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"
+                                      Click="OpenSelectedReferenceInPackageEditor_Click" />
+                            <MenuItem Header="Open in Windows Explorer"
+                                      IsEnabled="{Binding Source={StaticResource bindingProxy}, Path=Data.HasSelectedPlotReference}"
+                                      Click="OpenSelectedReferenceInExplorer_Click" />
+                            <Separator />
+                            <MenuItem Header="Copy Reference"
+                                      IsEnabled="{Binding Source={StaticResource bindingProxy}, Path=Data.HasSelectedPlotReference}"
+                                      Click="CopySelectedReference_Click" />
+                            <MenuItem Header="Copy All References"
+                                      IsEnabled="{Binding Source={StaticResource bindingProxy}, Path=Data.HasVisibleReferences}"
+                                      Click="CopyAllReferences_Click" />
+                        </ContextMenu>
+                    </lexui:ListBoxScroll.ContextMenu>
+                </lexui:ListBoxScroll>
+
+                <!-- Empty / Loading / Error overlay -->
+                <StackPanel Grid.Row="3"
+                            Margin="12"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            Visibility="{Binding HasReferencesStatusMessage, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <TextBlock Text="{Binding ReferencesStatusMessage}"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
+                    <Button Content="Open Asset Database"
+                            Margin="0,8,0,0"
+                            Padding="10,3"
+                            HorizontalAlignment="Center"
+                            Click="OpenAssetDatabase_Click"
+                            Visibility="{Binding ShowOpenAssetDatabaseAction, Converter={StaticResource BoolToVisibilityConverter}}" />
+                </StackPanel>
+
+                <!-- Footer bar -->
+                <Border Grid.Row="4"
+                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                        BorderThickness="0,1,0,0"
+                        Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                        Padding="6,2">
+                    <TextBlock Text="{Binding ReferencesFooterText}"
+                               FontSize="10"
+                               Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                               TextTrimming="CharacterEllipsis" />
+                </Border>
+            </Grid>
+        </Border>
 	</Grid>
 </misc:NotifyPropertyChangedControlBase>

@@ -11,6 +11,7 @@
         xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
         xmlns:global="clr-namespace:LegendaryExplorer"
         xmlns:hexbox="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+        xmlns:assetDatabase="clr-namespace:LegendaryExplorer.Tools.AssetDatabase"
         xmlns:graphView="clr-namespace:LegendaryExplorer.Tools.ConditionalsEditor.GraphView"
         xmlns:nodeView="clr-namespace:LegendaryExplorer.Tools.ConditionalsEditor.NodeView"
         xmlns:fa="http://schemas.fontawesome.com/icons/"
@@ -114,6 +115,7 @@
                 </MenuItem>
                 <MenuItem Header="Options" Padding="4">
                     <MenuItem Header="Toggle HexBox" Command="{Binding ToggleHexBoxCommand}" />
+                    <MenuItem Header="Show References Pane" IsCheckable="True" IsChecked="{Binding ShowReferencesPane, Mode=TwoWay}" />
                     <Separator />
                     <MenuItem Header="Compile Selected" Command="{Binding CompileCommand}" />
                     <MenuItem Header="Compile All Modified" Command="{Binding CompileAllModifiedCommand}" />
@@ -156,25 +158,34 @@
                        Visibility="{Binding AssetDbUpdateStatus, Converter={StaticResource NullVisibilityConverter}}" />
         </DockPanel>
         <Grid Margin="5">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="5"/>
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
-            <sharedToolControls:RecentsControl x:Name="RecentsController" Grid.Column="0" Grid.ColumnSpan="3"
+            <sharedToolControls:RecentsControl x:Name="RecentsController"
                                                ShowGameTabs="False"
-                                               Visibility="{Binding File, Converter={StaticResource NullVisibilityConverter}, ConverterParameter='Reversed'}" />
-            <ListBox x:Name="ConditionalsListBox" Grid.Column="0" Grid.Row="0" Visibility="{Binding File, Converter={StaticResource NullVisibilityConverter}}"
-                     Style="{DynamicResource ListBoxStyle}"
-                     HorizontalContentAlignment="Stretch"
-                     ItemsSource="{Binding Conditionals}"
-                      SelectedItem="{Binding SelectedCond}"
-                      AllowDrop="True"
-                      PreviewMouseLeftButtonDown="ConditionalsListBox_PreviewMouseLeftButtonDown"
-                      MouseMove="ConditionalsListBox_MouseMove"
-                      DragOver="ConditionalsListBox_DragOver"
-                      Drop="ConditionalsListBox_Drop">
+                                               Visibility="{Binding Source={StaticResource bindingProxy}, Path=Data.File, Converter={StaticResource NullVisibilityConverter}, ConverterParameter='Reversed'}" />
+            <Grid x:Name="EditorLayoutGrid" Visibility="{Binding File, Converter={StaticResource NullVisibilityConverter}}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="260" MinWidth="180" />
+                    <ColumnDefinition Width="5"/>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="ReferencesSplitterColumn" Width="0" />
+                    <ColumnDefinition x:Name="ReferencesPaneColumn" Width="0" MinWidth="0" />
+                </Grid.ColumnDefinitions>
+
+                <Grid Grid.Column="0" Grid.Row="0" Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <ListBox x:Name="ConditionalsListBox" Grid.Row="0"
+                         Style="{DynamicResource ListBoxStyle}"
+                         HorizontalContentAlignment="Stretch"
+                         ItemsSource="{Binding Conditionals}"
+                         SelectedItem="{Binding SelectedCond}"
+                         AllowDrop="True"
+                         PreviewMouseLeftButtonDown="ConditionalsListBox_PreviewMouseLeftButtonDown"
+                         MouseMove="ConditionalsListBox_MouseMove"
+                         DragOver="ConditionalsListBox_DragOver"
+                         Drop="ConditionalsListBox_Drop">
                 <ListBox.ContextMenu>
                     <ContextMenu>
                         <MenuItem Header="Add new conditional"
@@ -252,7 +263,7 @@
                         </Grid>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
-            <ListBox.ItemContainerStyle>
+                <ListBox.ItemContainerStyle>
                     <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                         <Style.Triggers>
                             <Trigger Property="Selector.IsSelected" Value="True">
@@ -261,7 +272,58 @@
                         </Style.Triggers>
                     </Style>
                 </ListBox.ItemContainerStyle>
-            </ListBox>
+                </ListBox>
+
+                <!-- Left-column conditional filter -->
+                <StackPanel Grid.Row="1" Margin="0,5,0,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <hexbox:WatermarkTextBox x:Name="ConditionalsFilterTextBox"
+                                                 Grid.Column="0"
+                                                 Padding="4,2"
+                                                 Watermark="Filter conditionals..."
+                                                 ToolTip="Filter conditionals by number, BioWare name, or semantic name"
+                                                 Text="{Binding ConditionalsFilterText, UpdateSourceTrigger=PropertyChanged}" />
+                        <Button Grid.Column="1"
+                                Content="✕"
+                                Padding="5,2"
+                                Margin="3,0,0,0"
+                                ToolTip="Clear conditional filter"
+                                Command="{Binding ClearConditionalsFilterCommand}"
+                                Visibility="{Binding HasConditionalsFilterText, Converter={StaticResource BoolToVisibilityConverter}}" />
+                    </Grid>
+                    <WrapPanel Margin="0,4,0,0">
+                        <CheckBox x:Name="FilterConditionalIdCheckBox"
+                                  Margin="0,0,8,2"
+                                  Content="Number"
+                                  ToolTip="Filter by conditional number (ID)"
+                                  IsChecked="{Binding FilterConditionalIds}" />
+                        <CheckBox x:Name="FilterBiowareNameCheckBox"
+                                  Margin="0,0,8,2"
+                                  Content="BioWare Name"
+                                  ToolTip="Filter by BioWare / Plot Database name"
+                                  IsChecked="{Binding FilterBiowareNames}" />
+                        <CheckBox x:Name="FilterSemanticNameCheckBox"
+                                  Margin="0,0,0,2"
+                                  Content="Semantic Name"
+                                  ToolTip="Filter by user-defined semantic label"
+                                  IsChecked="{Binding FilterSemanticNames}" />
+                    </WrapPanel>
+                </StackPanel>
+
+                <!-- Add new conditional button -->
+                <Button x:Name="AddNewConditionalButton"
+                        Grid.Row="2"
+                        Margin="0,4,0,0"
+                        Padding="6,3"
+                        HorizontalAlignment="Stretch"
+                        Content="Add New Conditional"
+                        Command="{Binding AddBlankCommand}"
+                        ToolTip="Add a new, blank conditional to the file (Ctrl+Shift+N)" />
+            </Grid>
 
             <GridSplitter Grid.Column="1"
                           Margin="-3,0"
@@ -269,7 +331,7 @@
                           BorderBrush="Transparent"
                           HorizontalAlignment="Stretch" />
 
-            <Grid Grid.Column="2" Visibility="{Binding File, Converter={StaticResource NullVisibilityConverter}}"
+            <Grid Grid.Column="2"
                   Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -283,6 +345,7 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <Border Grid.Column="0"
@@ -342,6 +405,18 @@
                             VerticalAlignment="Center" ToolTip="Clear user label (revert to BioWare / Plot Database fallback)"
                             Command="{Binding ClearLabelCommand}"
                             Visibility="{Binding SelectedCond.HasUserPlotLabel, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"/>
+                    <ToggleButton Grid.Column="4" x:Name="ReferencesPaneToggleButton"
+                                  IsChecked="{Binding ShowReferencesPane, Mode=TwoWay}"
+                                  Margin="8,0,0,0"
+                                  Padding="8,2"
+                                  VerticalAlignment="Center"
+                                  ToolTip="Show or hide Asset Database references for the selected conditional">
+                        <StackPanel Orientation="Horizontal">
+                            <fa:ImageAwesome Icon="Solid_Link" Width="11" Height="11" Margin="0,0,5,0"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                            <TextBlock Text="{Binding ReferencesToggleText}" />
+                        </StackPanel>
+                    </ToggleButton>
                 </Grid>
                 <!-- Text View -->
                 <Grid Grid.Row="1" x:Name="TextViewPanel">
@@ -384,6 +459,162 @@
                     <Button Content="Compile All Modified" Command="{Binding CompileAllModifiedCommand}" Margin="4,0,0,0"/>
                 </StackPanel>
                 <TextBox Name="compilationMsgBox" Grid.Row="3" TextWrapping="Wrap" IsReadOnly="True"/>
+            </Grid>
+
+            <GridSplitter x:Name="ReferencesPaneSplitter"
+                          Grid.Column="3"
+                          Margin="-3,0"
+                          BorderThickness="3,0"
+                          BorderBrush="Transparent"
+                          HorizontalAlignment="Stretch"
+                          Visibility="Collapsed"
+                          DragCompleted="ReferencesPaneSplitter_DragCompleted" />
+
+            <Border x:Name="ReferencesPane"
+                    Grid.Column="4"
+                    Visibility="Collapsed"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                    BorderThickness="1"
+                    Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- References header -->
+                    <DockPanel Grid.Row="0" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="2,1">
+                            <Button x:Name="CopyAllReferencesButton"
+                                    Command="{Binding CopyAllReferencesCommand}"
+                                    ToolTip="Copy all visible references to clipboard"
+                                    Padding="4,2" Margin="0,0,2,0">
+                                <fa:ImageAwesome Icon="Solid_Copy" Width="11" Height="11" Foreground="CornflowerBlue" />
+                            </Button>
+                            <Button x:Name="RefreshReferencesButton"
+                                    Command="{Binding RefreshReferencesCommand}"
+                                    ToolTip="Reload conditional references from Asset Database"
+                                    Padding="4,2" Margin="0,0,2,0">
+                                <fa:ImageAwesome Icon="Solid_SyncAlt" Width="11" Height="11"
+                                                 Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" />
+                            </Button>
+                            <Button x:Name="OpenAssetDatabaseButton"
+                                    Command="{Binding OpenAssetDatabaseCommand}"
+                                    ToolTip="Open Asset Database"
+                                    Padding="4,2">
+                                <fa:ImageAwesome Icon="Solid_Database" Width="11" Height="11"
+                                                 Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" />
+                            </Button>
+                        </StackPanel>
+                        <TextBlock Text="{Binding ReferencesHeaderText}"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Padding="6,4"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding ReferencesHeaderToolTip}" />
+                    </DockPanel>
+
+                    <!-- Filter bar -->
+                    <Grid Grid.Row="1" Margin="4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <hexbox:WatermarkTextBox x:Name="ReferencesFilterTextBox"
+                                                 Grid.Column="0"
+                                                 Padding="4,2"
+                                                 Watermark="Filter references..."
+                                                 Text="{Binding ReferencesFilterText, UpdateSourceTrigger=PropertyChanged}" />
+                        <Button Grid.Column="1"
+                                Content="✕"
+                                Padding="5,2"
+                                Margin="3,0,0,0"
+                                ToolTip="Clear reference filter"
+                                Command="{Binding ClearReferencesFilterCommand}"
+                                Visibility="{Binding HasReferencesFilterText, Converter={StaticResource BoolToVisibilityConverter}}" />
+                    </Grid>
+
+                    <!-- References list -->
+                    <hexbox:ListBoxScroll x:Name="ReferencesListBox"
+                                          Grid.Row="2"
+                                          BorderThickness="0,1,0,0"
+                                          HorizontalContentAlignment="Stretch"
+                                          ItemsSource="{Binding FilteredCondReferences}"
+                                          SelectedItem="{Binding SelectedCondReference}"
+                                          PreviewMouseRightButtonDown="ReferencesListBox_PreviewMouseRightButtonDown"
+                                          MouseDoubleClick="ReferencesListBox_MouseDoubleClick">
+                        <hexbox:ListBoxScroll.ItemTemplate>
+                            <DataTemplate DataType="{x:Type assetDatabase:PlotReferenceItem}">
+                                <StackPanel Orientation="Vertical" Margin="0,1">
+                                    <TextBlock Text="{Binding PrimaryLine}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding SecondaryLine}" FontSize="10" Opacity="0.75" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </hexbox:ListBoxScroll.ItemTemplate>
+                        <hexbox:ListBoxScroll.ItemContainerStyle>
+                            <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                <Setter Property="ToolTip" Value="{Binding ToolTipText}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsMod}" Value="True">
+                                        <Setter Property="TextElement.Foreground" Value="IndianRed" />
+                                    </DataTrigger>
+                                    <Trigger Property="Selector.IsSelected" Value="True">
+                                        <Setter Property="TextElement.Foreground" Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </hexbox:ListBoxScroll.ItemContainerStyle>
+                        <hexbox:ListBoxScroll.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="{Binding Source={StaticResource bindingProxy}, Path=Data.SelectedCondReference.OpenDefaultHeader, FallbackValue='Open Reference'}"
+                                          Command="{Binding Source={StaticResource bindingProxy}, Path=Data.OpenSelectedReferenceCommand}" />
+                                <MenuItem Header="Open in Package Editor"
+                                          Command="{Binding Source={StaticResource bindingProxy}, Path=Data.OpenSelectedReferenceInPackageEditorCommand}"
+                                          Visibility="{Binding Source={StaticResource bindingProxy}, Path=Data.SelectedCondReference.CanOpenInPackageEditor, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}" />
+                                <MenuItem Header="Open in Windows Explorer"
+                                          Command="{Binding Source={StaticResource bindingProxy}, Path=Data.OpenSelectedReferenceInExplorerCommand}" />
+                                <Separator />
+                                <MenuItem Header="Copy Reference"
+                                          Command="{Binding Source={StaticResource bindingProxy}, Path=Data.CopySelectedReferenceCommand}" />
+                                <MenuItem Header="Copy All References"
+                                          Command="{Binding Source={StaticResource bindingProxy}, Path=Data.CopyAllReferencesCommand}" />
+                            </ContextMenu>
+                        </hexbox:ListBoxScroll.ContextMenu>
+                    </hexbox:ListBoxScroll>
+
+                    <!-- Empty / Loading / Error overlay -->
+                    <StackPanel Grid.Row="2"
+                                Margin="12"
+                                VerticalAlignment="Center"
+                                HorizontalAlignment="Center"
+                                Visibility="{Binding HasReferencesStatusMessage, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock Text="{Binding ReferencesStatusMessage}"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
+                        <Button Content="Open Asset Database"
+                                Margin="0,8,0,0"
+                                Padding="10,3"
+                                HorizontalAlignment="Center"
+                                Command="{Binding OpenAssetDatabaseCommand}"
+                                Visibility="{Binding ShowOpenAssetDatabaseAction, Converter={StaticResource BoolToVisibilityConverter}}" />
+                    </StackPanel>
+
+                    <!-- Footer bar -->
+                    <Border Grid.Row="3"
+                            BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                            BorderThickness="0,1,0,0"
+                            Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                            Padding="6,2">
+                        <TextBlock Text="{Binding ReferencesFooterText}"
+                                   FontSize="10"
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Border>
+                </Grid>
+            </Border>
             </Grid>
         </Grid>
     </DockPanel>

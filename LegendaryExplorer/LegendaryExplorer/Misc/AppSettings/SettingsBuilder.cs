@@ -402,6 +402,16 @@ namespace LegendaryExplorer.Misc.AppSettings
             get => _conditionalseditor_defaultview;
             set => SetProperty(ref _conditionalseditor_defaultview, value);
         }
+        private static bool _conditionalseditor_showreferencespane = false;
+        public static bool ConditionalsEditor_ShowReferencesPane {
+            get => _conditionalseditor_showreferencespane;
+            set => SetProperty(ref _conditionalseditor_showreferencespane, value);
+        }
+        private static bool _ploteditor_showreferencespane = false;
+        public static bool PlotEditor_ShowReferencesPane {
+            get => _ploteditor_showreferencespane;
+            set => SetProperty(ref _ploteditor_showreferencespane, value);
+        }
         private static bool _wwisegrapheditor_autosaveview = false;
         public static bool WwiseGraphEditor_AutoSaveView {
             get => _wwisegrapheditor_autosaveview;
@@ -787,6 +797,8 @@ namespace LegendaryExplorer.Misc.AppSettings
             CoalescedEditor_DestinationPath = TryGetSetting(settingsJson, "coalescededitor_destinationpath", "");
             ConditionalsEditor_DefaultGraphView = TryGetSetting(settingsJson, "conditionalseditor_defaultgraphview", false);
             ConditionalsEditor_DefaultView = TryGetSetting(settingsJson, "conditionalseditor_defaultview", "");
+            ConditionalsEditor_ShowReferencesPane = TryGetSetting(settingsJson, "conditionalseditor_showreferencespane", false);
+            PlotEditor_ShowReferencesPane = TryGetSetting(settingsJson, "ploteditor_showreferencespane", false);
             WwiseGraphEditor_AutoSaveView = TryGetSetting(settingsJson, "wwisegrapheditor_autosaveview", false);
             WwiseGraphEditor_BackgroundColor = TryGetSetting(settingsJson, "wwisegrapheditor_backgroundcolor", -5789785);
             WwiseGraphEditor_BoxFillColor = TryGetSetting(settingsJson, "wwisegrapheditor_boxfillcolor", -7566196);
@@ -933,6 +945,8 @@ namespace LegendaryExplorer.Misc.AppSettings
                     settingsJson["coalescededitor_destinationpath"] = CoalescedEditor_DestinationPath.ToString();
                     settingsJson["conditionalseditor_defaultgraphview"] = ConditionalsEditor_DefaultGraphView.ToString();
                     settingsJson["conditionalseditor_defaultview"] = ConditionalsEditor_DefaultView.ToString();
+                    settingsJson["conditionalseditor_showreferencespane"] = ConditionalsEditor_ShowReferencesPane.ToString();
+                    settingsJson["ploteditor_showreferencespane"] = PlotEditor_ShowReferencesPane.ToString();
                     settingsJson["wwisegrapheditor_autosaveview"] = WwiseGraphEditor_AutoSaveView.ToString();
                     settingsJson["wwisegrapheditor_backgroundcolor"] = WwiseGraphEditor_BackgroundColor.ToString();
                     settingsJson["wwisegrapheditor_boxfillcolor"] = WwiseGraphEditor_BoxFillColor.ToString();

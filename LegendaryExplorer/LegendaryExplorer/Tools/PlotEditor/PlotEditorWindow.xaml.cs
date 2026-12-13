@@ -95,6 +95,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 }
 
                 AssetDatabaseWindow.RefreshOpenWindowsPlotData(targetGame, result.UpdatedDatabase);
+                PlotReferencesSnapshot updatedSnapshot = PlotReferencesStore.UpdateFromDatabase(targetGame, result.UpdatedDatabase);
+                if (updatedSnapshot != null)
+                {
+                    var updatedResult = new PlotReferencesLoadResult(targetGame, updatedSnapshot, null, IsDatabaseMissingOrOutdated: false);
+                    StateEventMapControl?.ApplyExternalReferencesUpdate(updatedResult);
+                    ConsequenceMapControl?.ApplyExternalReferencesUpdate(updatedResult);
+                }
                 AssetDbUpdateStatus = AssetDBPlotUpdater.FormatSummary(result);
             }
             catch (Exception ex)
@@ -645,6 +652,8 @@ namespace LegendaryExplorer.Tools.PlotEditor
             }
             StateEventMapControl?.CommitPendingStateEventLabelEdit();
             ConsequenceMapControl?.CommitPendingStateEventLabelEdit();
+            StateEventMapControl?.NotifyParentClosing();
+            ConsequenceMapControl?.NotifyParentClosing();
             RecentsController?.Dispose();
         }
     }
