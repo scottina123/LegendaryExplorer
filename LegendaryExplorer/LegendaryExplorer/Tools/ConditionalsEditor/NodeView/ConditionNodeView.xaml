@@ -294,13 +294,16 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <ComboBox Grid.Column="0" Style="{StaticResource NodeComboBox}" MinWidth="58" Margin="0,0,4,0"
+                              local:ConditionNodeInlineEditing.IsEditor="True"
                               ItemsSource="{Binding Source={StaticResource PlotVarTypeListConverter}, Converter={StaticResource PlotVarTypeListConverter}}"
                               SelectedItem="{Binding PlotType, Mode=TwoWay}"/>
                     <TextBlock Grid.Column="1" Text="ID:" VerticalAlignment="Center" Margin="0,0,3,0"
                                FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}"/>
                     <TextBox Grid.Column="2" Style="{StaticResource NodeTextBox}" MinWidth="54"
+                             local:ConditionNodeInlineEditing.IsEditor="True"
                              Text="{Binding PlotIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                     <Button Grid.Column="3" Style="{StaticResource NodeIconButton}" Content="..." Padding="5,2" Margin="3,0,0,0"
+                            local:ConditionNodeInlineEditing.IsEditor="True"
                             ToolTip="Search Asset Database / Plot Database"
                             Click="PickPlotForNode_Click"/>
                 </Grid>
@@ -320,6 +323,7 @@
 
         <DataTemplate DataType="{x:Type graphView:LiteralExpressionViewModel}">
             <TextBox Style="{StaticResource NodeTextBox}" MinWidth="70" Margin="0,2"
+                     local:ConditionNodeInlineEditing.IsEditor="True"
                      Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                      FontFamily="Consolas"/>
         </DataTemplate>
@@ -335,6 +339,7 @@
                         <TextBlock Grid.Column="0" Text="Fn:" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"
                                    Foreground="{StaticResource NodeMutedTextBrush}"/>
                         <TextBox Grid.Column="1" Style="{StaticResource NodeTextBox}" MinWidth="110"
+                                 local:ConditionNodeInlineEditing.IsEditor="True"
                                  Text="{Binding FunctionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                     </Grid>
                     <Grid>
@@ -347,10 +352,12 @@
                         <TextBlock Grid.Column="0" Text="Val:" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"
                                    Foreground="{StaticResource NodeMutedTextBrush}"/>
                         <TextBox Grid.Column="1" Style="{StaticResource NodeTextBox}"
+                                 local:ConditionNodeInlineEditing.IsEditor="True"
                                  Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                         <TextBlock Grid.Column="2" Text="Tag:" FontSize="11" VerticalAlignment="Center" Margin="6,0,4,0"
                                    Foreground="{StaticResource NodeMutedTextBrush}"/>
                         <TextBox Grid.Column="3" Style="{StaticResource NodeTextBox}" MinWidth="56"
+                                 local:ConditionNodeInlineEditing.IsEditor="True"
                                  Text="{Binding Tag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                     </Grid>
                 </StackPanel>
@@ -362,6 +369,7 @@
                 <StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
                         <ComboBox Style="{StaticResource NodeComboBox}" MinWidth="68"
+                                  local:ConditionNodeInlineEditing.IsEditor="True"
                                   ItemsSource="{Binding Source={StaticResource ArithmeticOperatorListConverter}, Converter={StaticResource ArithmeticOperatorListConverter}}"
                                   SelectedItem="{Binding Operator, Mode=TwoWay}"/>
                         <TextBlock Text="Arithmetic" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="6,0,0,0"
@@ -497,10 +505,10 @@
                                                   local:ConditionNodeInlineEditing.IsEditor="True"
                                                   ItemsSource="{Binding Source={StaticResource PlotVarTypeListConverter}, Converter={StaticResource PlotVarTypeListConverter}}"
                                                   SelectedItem="{Binding LeafModel.PlotType, Mode=TwoWay}"/>
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0"
-                                                    local:ConditionNodeInlineEditing.IsEditor="True">
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
                                             <TextBlock Text="ID:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
                                             <TextBox Style="{StaticResource NodeTextBox}" MinWidth="50" MaxWidth="82"
+                                                     local:ConditionNodeInlineEditing.IsEditor="True"
                                                      Text="{Binding LeafModel.PlotIndex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         </StackPanel>
                                         <Button Grid.Column="3" Style="{StaticResource NodeIconButton}" Content="..." Padding="5,2" Margin="2,0,0,0"
@@ -564,8 +572,7 @@
                                 Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVisConverter}}">
                             <Grid>
                                 <!-- 1) LEAF CONDITION BODY (Full readable Plot Flag Name + wrapped namespace + op/value) -->
-                                <StackPanel Visibility="{Binding IsLeaf, Converter={StaticResource BoolToVisConverter}}"
-                                            local:ConditionNodeInlineEditing.IsEditor="True">
+                                <StackPanel Visibility="{Binding IsLeaf, Converter={StaticResource BoolToVisConverter}}">
                                     <!-- Prominent leaf flag name (never truncated!) -->
                                     <TextBlock Text="{Binding LeafModel.PlotPath, Converter={StaticResource PlotPathLeafNameConverter}}"
                                                FontSize="12.5"
@@ -592,6 +599,7 @@
                                         </Grid.ColumnDefinitions>
 
                                         <ComboBox Grid.Column="0" Style="{StaticResource NodeComboBox}" MinWidth="136"
+                                                  local:ConditionNodeInlineEditing.IsEditor="True"
                                                   ItemsSource="{Binding Source={StaticResource ComparisonOperatorListConverter}, Converter={StaticResource ComparisonOperatorListConverter}}"
                                                   SelectedItem="{Binding LeafModel.Operator, Mode=TwoWay}">
                                             <ComboBox.ItemTemplate>
@@ -603,21 +611,23 @@
                                         </ComboBox>
 
                                         <ComboBox Grid.Column="2" Style="{StaticResource NodeComboBox}" MinWidth="96"
+                                                  local:ConditionNodeInlineEditing.IsEditor="True"
                                                   ItemsSource="{Binding Source={StaticResource BoolListConverter}, Converter={StaticResource BoolListConverter}}"
                                                   SelectedItem="{Binding LeafModel.BoolValue, Mode=TwoWay}"
                                                   Visibility="{Binding LeafModel.IsBoolType, Converter={StaticResource BoolToVisConverter}}"/>
 
                                         <TextBox Grid.Column="2" Style="{StaticResource NodeTextBox}" MinWidth="96"
+                                                 local:ConditionNodeInlineEditing.IsEditor="True"
                                                  Text="{Binding LeafModel.NumericValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                  Visibility="{Binding LeafModel.IsNumericType, Converter={StaticResource BoolToVisConverter}}"/>
                                     </Grid>
                                 </StackPanel>
 
                                 <!-- 2) EXPRESSION COMPARISON BODY -->
-                                <StackPanel Visibility="{Binding IsComparison, Converter={StaticResource BoolToVisConverter}}"
-                                            local:ConditionNodeInlineEditing.IsEditor="True">
+                                <StackPanel Visibility="{Binding IsComparison, Converter={StaticResource BoolToVisConverter}}">
                                     <ContentPresenter Content="{Binding ComparisonModel.LeftSide}"/>
                                     <ComboBox Style="{StaticResource NodeComboBox}" MinWidth="136" HorizontalAlignment="Left" Margin="0,4"
+                                              local:ConditionNodeInlineEditing.IsEditor="True"
                                               ItemsSource="{Binding Source={StaticResource ComparisonOperatorListConverter}, Converter={StaticResource ComparisonOperatorListConverter}}"
                                               SelectedItem="{Binding ComparisonModel.Operator, Mode=TwoWay}">
                                         <ComboBox.ItemTemplate>
@@ -631,8 +641,7 @@
                                 </StackPanel>
 
                                 <!-- 3) FUNCTION CALL BODY -->
-                                <StackPanel Visibility="{Binding IsFunction, Converter={StaticResource BoolToVisConverter}}"
-                                            local:ConditionNodeInlineEditing.IsEditor="True">
+                                <StackPanel Visibility="{Binding IsFunction, Converter={StaticResource BoolToVisConverter}}">
                                     <Grid Margin="0,0,0,5">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="46"/>
@@ -641,6 +650,7 @@
                                         <TextBlock Grid.Column="0" Text="Name:" FontSize="11" VerticalAlignment="Center"
                                                    Foreground="{StaticResource NodeMutedTextBrush}"/>
                                         <TextBox Grid.Column="1" Style="{StaticResource NodeTextBox}" MinWidth="150"
+                                                 local:ConditionNodeInlineEditing.IsEditor="True"
                                                  Text="{Binding FunctionModel.FunctionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                     </Grid>
                                     <Grid Margin="0,0,0,5">
@@ -651,6 +661,7 @@
                                         <TextBlock Grid.Column="0" Text="Value:" FontSize="11" VerticalAlignment="Center"
                                                    Foreground="{StaticResource NodeMutedTextBrush}"/>
                                         <TextBox Grid.Column="1" Style="{StaticResource NodeTextBox}" MinWidth="90"
+                                                 local:ConditionNodeInlineEditing.IsEditor="True"
                                                  Text="{Binding FunctionModel.Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                     </Grid>
                                     <Grid>
@@ -661,14 +672,14 @@
                                         <TextBlock Grid.Column="0" Text="Tag:" FontSize="11" VerticalAlignment="Center"
                                                    Foreground="{StaticResource NodeMutedTextBrush}"/>
                                         <TextBox Grid.Column="1" Style="{StaticResource NodeTextBox}" MinWidth="90"
+                                                 local:ConditionNodeInlineEditing.IsEditor="True"
                                                  Text="{Binding FunctionModel.Tag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                  ToolTip="Optional Tag argument"/>
                                     </Grid>
                                 </StackPanel>
 
                                 <!-- 4) BOOL LITERAL BODY -->
-                                <Grid Visibility="{Binding IsBoolLiteral, Converter={StaticResource BoolToVisConverter}}"
-                                      local:ConditionNodeInlineEditing.IsEditor="True">
+                                <Grid Visibility="{Binding IsBoolLiteral, Converter={StaticResource BoolToVisConverter}}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
@@ -676,6 +687,7 @@
                                     <TextBlock Grid.Column="0" Text="Value:" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"
                                                Foreground="{StaticResource NodeMutedTextBrush}"/>
                                     <ComboBox Grid.Column="1" Style="{StaticResource NodeComboBox}" MinWidth="96"
+                                              local:ConditionNodeInlineEditing.IsEditor="True"
                                               ItemsSource="{Binding Source={StaticResource BoolListConverter}, Converter={StaticResource BoolListConverter}}"
                                               SelectedItem="{Binding BoolLiteralModel.Value, Mode=TwoWay}"/>
                                 </Grid>
@@ -869,17 +881,26 @@
                                Foreground="{StaticResource NodeMutedTextBrush}"
                                VerticalAlignment="Center" Margin="0,0,8,0"/>
 
-                    <TextBox IsReadOnly="True"
-                             Text="{Binding GeneratedExpression, Mode=OneWay}"
-                             Background="#16181D"
-                             Foreground="#CFD6E4"
-                             BorderBrush="#323744"
-                             BorderThickness="1"
-                             FontFamily="Consolas"
-                             FontSize="11.5"
-                             Padding="6,3"
-                             VerticalContentAlignment="Center"
-                             ToolTip="{Binding GeneratedExpression}"/>
+                    <RichTextBox x:Name="GeneratedExpressionBox"
+                                 IsReadOnly="True"
+                                 IsReadOnlyCaretVisible="False"
+                                 Background="#16181D"
+                                 Foreground="#CFD6E4"
+                                 BorderBrush="#323744"
+                                 BorderThickness="1"
+                                 FontFamily="Consolas"
+                                 FontSize="11.5"
+                                 Padding="6,4"
+                                 Height="40"
+                                 VerticalScrollBarVisibility="Auto"
+                                 HorizontalScrollBarVisibility="Disabled"
+                                 ToolTip="{Binding GeneratedExpression}">
+                        <RichTextBox.Resources>
+                            <Style TargetType="Paragraph">
+                                <Setter Property="Margin" Value="0"/>
+                            </Style>
+                        </RichTextBox.Resources>
+                    </RichTextBox>
                 </DockPanel>
             </Border>
 
@@ -890,10 +911,17 @@
                                          Origin="{Binding ViewportLocation, ElementName=NodeCanvas}"
                                          Zoom="{Binding ViewportZoom, ElementName=NodeCanvas}"/>
 
+                <local:ConditionGroupBackdrop x:Name="GroupBackdrop"
+                                              IsHitTestVisible="False"
+                                              Origin="{Binding ViewportLocation, ElementName=NodeCanvas}"
+                                              Zoom="{Binding ViewportZoom, ElementName=NodeCanvas}"
+                                              Frames="{Binding GroupFrames}"/>
+
                 <nodify:NodifyEditor x:Name="NodeCanvas"
                                      ItemsSource="{Binding Nodes}"
                                      Connections="{Binding Connections}"
                                      SelectedItems="{Binding SelectedNodes}"
+                                     EnableRealtimeSelection="True"
                                      ConnectionCompletedCommand="{Binding ConnectCommand}"
                                      DisconnectConnectorCommand="{Binding DisconnectCommand}"
                                      RemoveConnectionCommand="{Binding RemoveConnectionCommand}"
@@ -903,6 +931,8 @@
                                      GridCellSize="4"
                                      MinViewportZoom="0.2"
                                      MaxViewportZoom="2.0"
+                                     ViewportUpdated="NodeCanvas_ViewportUpdated"
+                                     SizeChanged="NodeCanvas_SizeChanged"
                                      PreviewMouseLeftButtonDown="NodeCanvas_PreviewMouseLeftButtonDown"
                                      PreviewMouseLeftButtonUp="NodeCanvas_PreviewMouseLeftButtonUp"
                                      PreviewMouseRightButtonDown="NodeCanvas_PreviewMouseRightButtonDown"
@@ -922,6 +952,9 @@
                             <Setter Property="BorderThickness" Value="2"/>
                             <Setter Property="Background" Value="Transparent"/>
                             <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"/>
+                            <EventSetter Event="Loaded" Handler="ItemContainer_Loaded"/>
+                            <EventSetter Event="Unloaded" Handler="ItemContainer_Unloaded"/>
+                            <EventSetter Event="LocationChanged" Handler="ItemContainer_LocationChanged"/>
                             <EventSetter Event="SizeChanged" Handler="ItemContainer_SizeChanged"/>
                             <EventSetter Event="ContextMenuOpening" Handler="ItemContainer_ContextMenuOpening"/>
                             <Setter Property="ContextMenu">

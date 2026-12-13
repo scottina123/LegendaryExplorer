@@ -207,6 +207,190 @@ public class ConditionNodeGraphTests
     }
 
     [TestMethod]
+    public void NestedOrAndGroupFramesAndSelectionHighlightingMatchExactExpressionSpans()
+    {
+        // Mirrors XOR-style nested conditional:
+        // (((24410 == true && 24408 == false) || (24410 == false && 24408 == true)) && 24448 == false && 24447 == false)
+        const string expr =
+            "((((plot.bools[24410] == Bool true) && (plot.bools[24408] == Bool false)) || " +
+            "((plot.bools[24410] == Bool false) && (plot.bools[24408] == Bool true))) && " +
+            "(plot.bools[24448] == Bool false) && " +
+            "(plot.bools[24447] == Bool false))";
+
+        var rootVm = ConditionGraphRootViewModel.FromDecompiledText(expr);
+        var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+
+        Assert.AreEqual(expr, nodeVm.GeneratedExpression);
+
+        // Expect 1 outer OR frame (4 members) and 2 inner AND frames (2 members each);
+        // flat root AND does not get a redundant outer box.
+        Assert.HasCount(3, nodeVm.GroupFrames);
+        ConditionGroupFrame orFrame = nodeVm.GroupFrames.Single(f => f.LogicalOperator == LogicalOperator.Or);
+        ConditionGroupFrame[] innerAndFrames = nodeVm.GroupFrames.Where(f => f.LogicalOperator == LogicalOperator.And).ToArray();
+        Assert.HasCount(2, innerAndFrames);
+        Assert.HasCount(4, orFrame.MemberNodes);
+        Assert.IsTrue(innerAndFrames.All(f => f.MemberNodes.Count == 2));
+
+        // Outer OR frame must enclose both inner AND frames and have a horizontal "OR" divider between them
+        foreach (ConditionGroupFrame inner in innerAndFrames)
+        {
+            Assert.IsLessThanOrEqualTo(inner.Bounds.Left, orFrame.Bounds.Left);
+            Assert.IsLessThanOrEqualTo(inner.Bounds.Top, orFrame.Bounds.Top);
+            Assert.IsGreaterThanOrEqualTo(inner.Bounds.Right, orFrame.Bounds.Right);
+            Assert.IsGreaterThanOrEqualTo(inner.Bounds.Bottom, orFrame.Bounds.Bottom);
+        }
+
+        Assert.HasCount(1, orFrame.Dividers);
+        Assert.AreEqual("OR", orFrame.Dividers[0].Label);
+        double upperInnerBottom = innerAndFrames.Min(f => f.Bounds.Bottom);
+        double lowerInnerTop = innerAndFrames.Max(f => f.Bounds.Top);
+        Assert.IsGreaterThanOrEqualTo(upperInnerBottom - 1, orFrame.Dividers[0].Start.Y);
+        Assert.IsLessThanOrEqualTo(lowerInnerTop + 1, orFrame.Dividers[0].Start.Y);
+
+        // Duplicate plot IDs (24410 == true vs 24410 == false) must highlight their own exact occurrence
+        ConditionVisualNode first24410 = nodeVm.Nodes.Single(n => n.IsLeaf && n.LeafModel.PlotIndex == 24410 && n.LeafModel.BoolValue);
+        ConditionVisualNode second24410 = nodeVm.Nodes.Single(n => n.IsLeaf && n.LeafModel.PlotIndex == 24410 && !n.LeafModel.BoolValue);
+        ConditionVisualNode last24447 = nodeVm.Nodes.Single(n => n.IsLeaf && n.LeafModel.PlotIndex == 24447);
+
+        nodeVm.SelectedNodes.Add(first24410);
+        Assert.HasCount(1, nodeVm.HighlightedSpans);
+        Assert.AreEqual("(plot.bools[24410] == Bool true)",
+            nodeVm.GeneratedExpression.Substring(nodeVm.HighlightedSpans[0].Start, nodeVm.HighlightedSpans[0].Length));
+        Assert.IsTrue(orFrame.HasSelectedMember);
+        Assert.IsFalse(orFrame.IsFullySelected);
+
+        nodeVm.SelectedNodes.Clear();
+        nodeVm.SelectedNodes.Add(second24410);
+        Assert.HasCount(1, nodeVm.HighlightedSpans);
+        Assert.AreEqual("(plot.bools[24410] == Bool false)",
+            nodeVm.GeneratedExpression.Substring(nodeVm.HighlightedSpans[0].Start, nodeVm.HighlightedSpans[0].Length));
+
+        // Multi-selecting two disjoint leaves highlights both distinct spans in order
+        nodeVm.SelectedNodes.Add(last24447);
+        Assert.HasCount(2, nodeVm.HighlightedSpans);
+        Assert.AreEqual("(plot.bools[24410] == Bool false)",
+            nodeVm.GeneratedExpression.Substring(nodeVm.HighlightedSpans[0].Start, nodeVm.HighlightedSpans[0].Length));
+        Assert.AreEqual("(plot.bools[24447] == Bool false)",
+            nodeVm.GeneratedExpression.Substring(nodeVm.HighlightedSpans[1].Start, nodeVm.HighlightedSpans[1].Length));
+
+        // Clicking / selecting the OR group header selects all 4 members and highlights the full OR sub-expression
+        nodeVm.SelectGroupFrame(orFrame);
+        Assert.HasCount(4, nodeVm.SelectedNodes);
+        Assert.IsTrue(orFrame.IsFullySelected);
+        Assert.HasCount(1, nodeVm.HighlightedSpans);
+        Assert.AreEqual(
+            "(((plot.bools[24410] == Bool true) && (plot.bools[24408] == Bool false)) || ((plot.bools[24410] == Bool false) && (plot.bools[24408] == Bool true)))",
+            nodeVm.GeneratedExpression.Substring(nodeVm.HighlightedSpans[0].Start, nodeVm.HighlightedSpans[0].Length));
+
+        // After editing a node (which runs flow -> AST decompilation), spans & frames remain accurate
+        nodeVm.SelectedNodes.Clear();
+        nodeVm.SelectedNodes.Add(last24447);
+        last24447.LeafModel.BoolValue = true;
+
+        Assert.HasCount(3, nodeVm.GroupFrames);
+        Assert.HasCount(1, nodeVm.HighlightedSpans);
+        Assert.AreEqual("(plot.bools[24447] == Bool true)",
+            nodeVm.GeneratedExpression.Substring(nodeVm.HighlightedSpans[0].Start, nodeVm.HighlightedSpans[0].Length));
+    }
+
+    [TestMethod]
+    public void RootOrBranchesNaturallyStackVerticallyBelowFirstBranchWithDivider()
+    {
+        // Mirrors EmailDebug || Career_Score >= 32000
+        const string expr = "((plot.bools[24807] == Bool true) || (plot.ints[10924] >= i32000))";
+        var rootVm = ConditionGraphRootViewModel.FromDecompiledText(expr);
+        var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+
+        ConditionVisualNode top = nodeVm.Nodes.Single(n => n.IsLeaf && n.LeafModel.PlotIndex == 24807);
+        ConditionVisualNode bottom = nodeVm.Nodes.Single(n => n.IsLeaf && n.LeafModel.PlotIndex == 10924);
+        ConditionGroupFrame orFrame = nodeVm.GroupFrames.Single(f => f.IsOr);
+
+        // Second OR branch must be stacked cleanly below the first branch (not pushed to a second column)
+        Assert.IsGreaterThan(top.Location.Y + 120, bottom.Location.Y);
+        Assert.IsLessThan(120, Math.Abs(bottom.Location.X - top.Location.X));
+
+        // Horizontal OR divider sits strictly between the two branches
+        Assert.HasCount(1, orFrame.Dividers);
+        Assert.AreEqual(orFrame.Dividers[0].Start.Y, orFrame.Dividers[0].End.Y, 0.01);
+        Assert.IsGreaterThan(top.Location.Y + 100, orFrame.Dividers[0].Start.Y);
+        Assert.IsLessThan(bottom.Location.Y, orFrame.Dividers[0].Start.Y);
+
+        // TRUE terminal sits cleanly to the right of the OR box
+        Assert.IsGreaterThan(orFrame.Bounds.Right, nodeVm.ResultTrueNode.Location.X);
+    }
+
+    [TestMethod]
+    public void OrGroupBoxAndDividerAdjustLiveDuringNodeDragPreview()
+    {
+        // Mirrors ((EDI_in_Team2 == false || Unknown == true) && EDI == false)
+        const string expr =
+            "(((plot.bools[23892] == Bool false) || (plot.bools[0] == Bool true)) && " +
+            "(plot.bools[17667] == Bool false))";
+
+        var rootVm = ConditionGraphRootViewModel.FromDecompiledText(expr);
+        var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+
+        ConditionGroupFrame orFrame = nodeVm.GroupFrames.Single(f => f.IsOr);
+        Assert.HasCount(2, orFrame.Branches);
+        Assert.HasCount(1, orFrame.Dividers);
+        Assert.AreEqual("OR", orFrame.Dividers[0].Label);
+
+        ConditionVisualNode topBranch = nodeVm.Nodes.Single(n => n.IsLeaf && n.LeafModel.PlotIndex == 23892);
+        ConditionVisualNode bottomBranch = nodeVm.Nodes.Single(n => n.IsLeaf && n.LeafModel.PlotIndex == 0);
+        ConditionVisualNode postOrNode = nodeVm.Nodes.Single(n => n.IsLeaf && n.LeafModel.PlotIndex == 17667);
+
+        // Verify natural auto-layout stacks bottomBranch below topBranch and keeps postOrNode cleanly outside OR box
+        Assert.IsGreaterThan(topBranch.Location.Y + 120, bottomBranch.Location.Y);
+        Assert.IsLessThan(120, Math.Abs(bottomBranch.Location.X - topBranch.Location.X));
+        Assert.IsGreaterThan(orFrame.Bounds.Right, postOrNode.Location.X);
+
+        Rect initialBounds = orFrame.Bounds;
+        double initialDividerY = orFrame.Dividers[0].Start.Y;
+
+        // Simulate Nodify live drag preview moving bottom branch 300px further down
+        bottomBranch.DragPreviewLocation = new Point(bottomBranch.Location.X, bottomBranch.Location.Y + 300);
+        nodeVm.UpdateGroupFrameBounds();
+
+        Assert.IsGreaterThan(initialBounds.Height + 250, orFrame.Bounds.Height);
+        Assert.HasCount(1, orFrame.Dividers);
+        Assert.IsGreaterThan(initialDividerY + 120, orFrame.Dividers[0].Start.Y);
+
+        // Simulate dragging bottom branch side-by-side to the right of top branch -> vertical divider between them
+        bottomBranch.DragPreviewLocation = new Point(topBranch.Location.X + 460, topBranch.Location.Y);
+        nodeVm.UpdateGroupFrameBounds();
+
+        Assert.HasCount(1, orFrame.Dividers);
+        Assert.AreEqual(orFrame.Dividers[0].Start.X, orFrame.Dividers[0].End.X, 0.01);
+        Assert.IsGreaterThan(topBranch.Location.X, orFrame.Dividers[0].Start.X);
+        Assert.IsLessThan(bottomBranch.DragPreviewLocation.Value.X, orFrame.Dividers[0].Start.X);
+
+        // Clearing drag preview (e.g. Esc cancel) restores exact committed bounds
+        nodeVm.ClearDragPreviewLocations();
+        Assert.AreEqual(initialBounds, orFrame.Bounds);
+        Assert.AreEqual(initialDividerY, orFrame.Dividers[0].Start.Y, 0.01);
+    }
+
+    [TestMethod]
+    public void NegatedNestedGroupProducesNotFrameAndHighlightsFullNegatedSpan()
+    {
+        const string expr =
+            "((((plot.ints[10178] != i0) && (plot.ints[10179] == i0)) == false) && (plot.bools[19181] == Bool true))";
+
+        var rootVm = ConditionGraphRootViewModel.FromDecompiledText(expr);
+        var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+
+        ConditionGroupFrame notFrame = nodeVm.GroupFrames.Single(f => f.IsNegated);
+        Assert.AreEqual("NOT (AND)", notFrame.Label);
+        Assert.HasCount(2, notFrame.MemberNodes);
+
+        nodeVm.SelectGroupFrame(notFrame);
+        Assert.HasCount(1, nodeVm.HighlightedSpans);
+        Assert.AreEqual(
+            "(((plot.ints[10178] != i0) && (plot.ints[10179] == i0)) == false)",
+            nodeVm.GeneratedExpression.Substring(nodeVm.HighlightedSpans[0].Start, nodeVm.HighlightedSpans[0].Length));
+    }
+
+    [TestMethod]
     public void ConditionNodeViewInstantiatesAndBindsWithoutXamlErrors()
     {
         Exception threadException = null;
@@ -224,6 +408,12 @@ public class ConditionNodeGraphTests
                 };
                 view.Measure(new Size(1100, 720));
                 view.Arrange(new Rect(0, 0, 1100, 720));
+
+                // Exercise selection highlight rendering and group frame selection on the STA UI thread
+                ConditionVisualNode leaf = nodeVm.Nodes.First(n => n.IsLeaf);
+                nodeVm.SelectedNodes.Add(leaf);
+                ConditionGroupFrame orFrame = nodeVm.GroupFrames.Single(f => f.LogicalOperator == LogicalOperator.Or);
+                nodeVm.SelectGroupFrame(orFrame);
 
                 Assert.AreSame(nodeVm, view.DataContext);
             }

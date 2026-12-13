@@ -5,6 +5,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -238,6 +239,16 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             set => SetProperty(ref _location, value);
         }
 
+        /// <summary>
+        /// Live world-space position while Nodify is preview-dragging this node (before Location is committed on drop).
+        /// </summary>
+        public Point? DragPreviewLocation { get; set; }
+
+        /// <summary>
+        /// Current visual world-space location (live drag preview if dragging, otherwise committed Location).
+        /// </summary>
+        public Point EffectiveLocation => DragPreviewLocation ?? Location;
+
         private Size _measuredSize;
         public Size MeasuredSize
         {
@@ -342,6 +353,57 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         }
     }
 
+    public readonly record struct ExpressionHighlightSpan(int Start, int Length);
+
+    public readonly record struct GroupDividerLine(Point Start, Point End, Point BadgeCenter, string Label);
+
+    public sealed class ConditionGroupBranch
+    {
+        public IReadOnlyList<ConditionVisualNode> MemberNodes { get; init; } = [];
+        public IReadOnlyList<ConditionGroupFrame> ChildFrames { get; init; } = [];
+        public Rect Bounds { get; set; }
+    }
+
+    /// <summary>
+    /// Visual backdrop group frame rendered behind condition cards to make nested OR / AND / NOT scopes
+    /// immediately obvious on the sequential Kismet canvas.
+    /// </summary>
+    public sealed class ConditionGroupFrame
+    {
+        public LogicalOperator LogicalOperator { get; init; }
+        public bool IsNegated { get; init; }
+        public int NestingDepth { get; init; }
+        public IReadOnlyList<ConditionVisualNode> MemberNodes { get; init; } = [];
+        public IReadOnlyList<ConditionGroupFrame> ChildFrames { get; init; } = [];
+        public IReadOnlyList<ConditionGroupBranch> Branches { get; init; } = [];
+        public List<GroupDividerLine> Dividers { get; } = new();
+        public int ExprStart { get; init; }
+        public int ExprLength { get; init; }
+
+        public Rect Bounds { get; set; }
+        public Rect HeaderRect { get; set; }
+        public bool HasSelectedMember { get; set; }
+        public bool IsFullySelected { get; set; }
+
+        public bool IsOr => LogicalOperator == LogicalOperator.Or;
+
+        public string Label => (IsNegated, LogicalOperator) switch
+        {
+            (true, LogicalOperator.And) => "NOT (AND)",
+            (true, LogicalOperator.Or) => "NOT (OR)",
+            (false, LogicalOperator.Or) => "OR",
+            _ => "AND"
+        };
+
+        public string Subtitle => (IsNegated, LogicalOperator) switch
+        {
+            (true, LogicalOperator.And) => "must NOT all pass",
+            (true, LogicalOperator.Or) => "none may pass",
+            (false, LogicalOperator.Or) => "any branch passes",
+            _ => "all must pass"
+        };
+    }
+
     /// <summary>
     /// Kismet / Sequence Editor-style sequential True/False flow graph ViewModel.
     /// Projects a <see cref="ConditionGraphRootViewModel"/> into a Start -> Condition(True/False) -> ResultTrue/ResultFalse
@@ -355,7 +417,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         private const double DetachedGapX = 44;
 
         private readonly HashSet<INotifyPropertyChanged> _subscribedProperties = new();
+        private readonly HashSet<ConditionVisualNode> _subscribedVisuals = new();
         private readonly HashSet<INotifyCollectionChanged> _subscribedCollections = new();
+        private readonly Dictionary<ConditionVisualNode, List<ExpressionHighlightSpan>> _nodeExpressionSpans = new();
         private string _lastSyncedSignature;
         private bool _suppressPropertySync;
 
@@ -372,6 +436,12 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         public ObservableCollection<ConditionVisualNode> Nodes { get; } = new();
         public ObservableCollection<ConditionConnection> Connections { get; } = new();
         public ObservableCollection<ConditionVisualNode> SelectedNodes { get; } = new();
+        public ObservableCollection<ConditionGroupFrame> GroupFrames { get; } = new();
+
+        public IReadOnlyList<ExpressionHighlightSpan> HighlightedSpans { get; private set; } = [];
+
+        public event EventHandler VisualOverlayChanged;
+        public event EventHandler HighlightedSpansChanged;
 
         private string _generatedExpression;
         public string GeneratedExpression
@@ -456,6 +526,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 if (param is ConditionVisualNode node) SelectReachableFrom(node);
             });
 
+            SelectedNodes.CollectionChanged += SelectedNodes_CollectionChanged;
             BuildFlowFromGraphRoot(applyAutoLayout: true);
         }
 
@@ -484,6 +555,12 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             }
             _subscribedProperties.Clear();
 
+            foreach (ConditionVisualNode visual in _subscribedVisuals)
+            {
+                visual.PropertyChanged -= OnVisualNodePropertyChanged;
+            }
+            _subscribedVisuals.Clear();
+
             foreach (INotifyCollectionChanged ncc in _subscribedCollections)
             {
                 ncc.CollectionChanged -= OnModelCollectionChanged;
@@ -507,28 +584,34 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 Nodes.Clear();
                 Connections.Clear();
                 SelectedNodes.Clear();
+                GroupFrames.Clear();
+                _nodeExpressionSpans.Clear();
 
                 StartNode = new ConditionVisualNode(FlowNodeRole.Start);
                 ResultTrueNode = new ConditionVisualNode(FlowNodeRole.ResultTrue);
                 ResultFalseNode = new ConditionVisualNode(FlowNodeRole.ResultFalse);
 
+                var leafToVisual = new Dictionary<ConditionNodeViewModel, ConditionVisualNode>();
                 if (GraphRoot?.RootGroup != null && GraphRoot.IsFullyParsed)
                 {
                     Nodes.Add(StartNode);
-                    ConditionVisualNode entry = ProjectAstNode(GraphRoot.RootGroup, ResultTrueNode, ResultFalseNode);
+                    ConditionVisualNode entry = ProjectAstNode(GraphRoot.RootGroup, ResultTrueNode, ResultFalseNode, leafToVisual);
                     StartNode.StartTarget = entry;
                     Nodes.Add(ResultTrueNode);
                     Nodes.Add(ResultFalseNode);
 
                     RebuildConnectionsAndReachability();
+                    RebuildExpressionSpansAndGroupFrames(GraphRoot.RootGroup, leafToVisual);
                     if (applyAutoLayout)
                     {
                         ComputeAutoLayout();
                     }
+                    UpdateGroupFrameBounds();
                 }
 
                 _lastSyncedSignature = GraphRoot?.GetStateSignature();
                 RefreshGeneratedExpression();
+                RecomputeHighlightedSpans();
             }
             finally
             {
@@ -539,7 +622,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         private ConditionVisualNode ProjectAstNode(
             ConditionNodeViewModel astNode,
             ConditionVisualNode onTrue,
-            ConditionVisualNode onFalse)
+            ConditionVisualNode onFalse,
+            Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
             if (astNode is ConditionGroupViewModel group)
             {
@@ -558,7 +642,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                     ConditionVisualNode nextEntry = onTrue;
                     for (int i = group.Children.Count - 1; i >= 0; i--)
                     {
-                        nextEntry = ProjectAstNode(group.Children[i], onTrue: nextEntry, onFalse: onFalse);
+                        nextEntry = ProjectAstNode(group.Children[i], onTrue: nextEntry, onFalse: onFalse, leafToVisual);
                     }
                     return nextEntry;
                 }
@@ -567,7 +651,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                     ConditionVisualNode nextEntry = onFalse;
                     for (int i = group.Children.Count - 1; i >= 0; i--)
                     {
-                        nextEntry = ProjectAstNode(group.Children[i], onTrue: onTrue, onFalse: nextEntry);
+                        nextEntry = ProjectAstNode(group.Children[i], onTrue: onTrue, onFalse: nextEntry, leafToVisual);
                     }
                     return nextEntry;
                 }
@@ -582,7 +666,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 TrueTarget = onTrue,
                 FalseTarget = onFalse
             };
+            SubscribeVisualNode(visual);
             Nodes.Add(visual);
+            leafToVisual[astNode] = visual;
             return visual;
         }
 
@@ -723,7 +809,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 RebuildConnectionsAndReachability();
 
                 ConditionVisualNode entry = StartNode?.StartTarget ?? ResultFalseNode;
-                DecompiledExpr expr = DecompileFlow(entry, ResultTrueNode, ResultFalseNode, depth: 0);
+                var leafToVisual = new Dictionary<ConditionNodeViewModel, ConditionVisualNode>();
+                DecompiledExpr expr = DecompileFlow(entry, ResultTrueNode, ResultFalseNode, depth: 0, leafToVisual);
 
                 ConditionGroupViewModel newRoot;
                 if (expr.IsConstTrue)
@@ -752,7 +839,10 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
                 GraphRoot.RootGroup = newRoot;
                 _lastSyncedSignature = GraphRoot.GetStateSignature();
+                RebuildExpressionSpansAndGroupFrames(newRoot, leafToVisual);
+                UpdateGroupFrameBounds();
                 RefreshGeneratedExpression();
+                RecomputeHighlightedSpans();
             }
             finally
             {
@@ -766,7 +856,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             ConditionVisualNode node,
             ConditionVisualNode localTrue,
             ConditionVisualNode localFalse,
-            int depth)
+            int depth,
+            Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
             if (depth > 128 || node == null || node == localFalse || node == ResultFalseNode)
             {
@@ -794,74 +885,72 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
             if (t == f)
             {
-                return DecompileFlow(t, localTrue, localFalse, depth + 1);
+                return DecompileFlow(t, localTrue, localFalse, depth + 1, leafToVisual);
+            }
+
+            DecompiledExpr MakeLeaf()
+            {
+                ConditionNodeViewModel leafClone = DeepCloneLeaf(node.Model);
+                leafToVisual[leafClone] = node;
+                return DecompiledExpr.FromNode(leafClone);
             }
 
             if (tIsTrue && fIsFalse)
             {
-                return DecompiledExpr.FromNode(DeepCloneLeaf(node.Model));
+                return MakeLeaf();
             }
 
             if (tIsFalse && fIsTrue)
             {
-                return NegateExpr(DecompiledExpr.FromNode(DeepCloneLeaf(node.Model)));
+                return NegateExpr(MakeLeaf(), leafToVisual);
             }
 
             // Direct single-step short-circuit cases (fast path)
             if (fIsFalse)
             {
-                return CombineAnd(
-                    DecompiledExpr.FromNode(DeepCloneLeaf(node.Model)),
-                    DecompileFlow(t, localTrue, localFalse, depth + 1));
+                return CombineAnd(MakeLeaf(), DecompileFlow(t, localTrue, localFalse, depth + 1, leafToVisual), leafToVisual);
             }
 
             if (tIsTrue)
             {
-                return CombineOr(
-                    DecompiledExpr.FromNode(DeepCloneLeaf(node.Model)),
-                    DecompileFlow(f, localTrue, localFalse, depth + 1));
+                return CombineOr(MakeLeaf(), DecompileFlow(f, localTrue, localFalse, depth + 1, leafToVisual), leafToVisual);
             }
 
             if (tIsFalse)
             {
-                return CombineAnd(
-                    NegateExpr(DecompiledExpr.FromNode(DeepCloneLeaf(node.Model))),
-                    DecompileFlow(f, localTrue, localFalse, depth + 1));
+                return CombineAnd(NegateExpr(MakeLeaf(), leafToVisual), DecompileFlow(f, localTrue, localFalse, depth + 1, leafToVisual), leafToVisual);
             }
 
             if (fIsTrue)
             {
-                return CombineOr(
-                    NegateExpr(DecompiledExpr.FromNode(DeepCloneLeaf(node.Model))),
-                    DecompileFlow(t, localTrue, localFalse, depth + 1));
+                return CombineOr(NegateExpr(MakeLeaf(), leafToVisual), DecompileFlow(t, localTrue, localFalse, depth + 1, leafToVisual), leafToVisual);
             }
 
             // Post-dominator factoring for nested branches:
-            // 1) If every path from `node` to `localTrue` passes through some join condition J,
-            //    then node == (node reaches J before localFalse) AND (J reaches localTrue).
             ConditionVisualNode andJoin = FindNearestDominatorOnPathsTo(node, targetExit: localTrue, stopBoundary: localFalse);
             if (andJoin != null)
             {
-                DecompiledExpr prefix = DecompileFlow(node, localTrue: andJoin, localFalse: localFalse, depth + 1);
-                DecompiledExpr suffix = DecompileFlow(andJoin, localTrue: localTrue, localFalse: localFalse, depth + 1);
-                return CombineAnd(prefix, suffix);
+                DecompiledExpr prefix = DecompileFlow(node, localTrue: andJoin, localFalse: localFalse, depth + 1, leafToVisual);
+                DecompiledExpr suffix = DecompileFlow(andJoin, localTrue: localTrue, localFalse: localFalse, depth + 1, leafToVisual);
+                return CombineAnd(prefix, suffix, leafToVisual);
             }
 
-            // 2) Symmetrically, if every path from `node` to `localFalse` passes through some join condition J,
-            //    then node == (node reaches localTrue before J) OR (J reaches localTrue).
             ConditionVisualNode orJoin = FindNearestDominatorOnPathsTo(node, targetExit: localFalse, stopBoundary: localTrue);
             if (orJoin != null)
             {
-                DecompiledExpr prefix = DecompileFlow(node, localTrue: localTrue, localFalse: orJoin, depth + 1);
-                DecompiledExpr suffix = DecompileFlow(orJoin, localTrue: localTrue, localFalse: localFalse, depth + 1);
-                return CombineOr(prefix, suffix);
+                DecompiledExpr prefix = DecompileFlow(node, localTrue: localTrue, localFalse: orJoin, depth + 1, leafToVisual);
+                DecompiledExpr suffix = DecompileFlow(orJoin, localTrue: localTrue, localFalse: localFalse, depth + 1, leafToVisual);
+                return CombineOr(prefix, suffix, leafToVisual);
             }
 
-            // 3) General if-then-else fallback: (C && T) || (NOT(C) && F)
-            DecompiledExpr cExpr = DecompiledExpr.FromNode(DeepCloneLeaf(node.Model));
-            DecompiledExpr tExpr = DecompileFlow(t, localTrue, localFalse, depth + 1);
-            DecompiledExpr fExpr = DecompileFlow(f, localTrue, localFalse, depth + 1);
-            return CombineOr(CombineAnd(cExpr, tExpr), CombineAnd(NegateExpr(cExpr), fExpr));
+            // General if-then-else fallback: (C && T) || (NOT(C) && F)
+            DecompiledExpr cExpr = MakeLeaf();
+            DecompiledExpr tExpr = DecompileFlow(t, localTrue, localFalse, depth + 1, leafToVisual);
+            DecompiledExpr fExpr = DecompileFlow(f, localTrue, localFalse, depth + 1, leafToVisual);
+            return CombineOr(
+                CombineAnd(cExpr, tExpr, leafToVisual),
+                CombineAnd(NegateExpr(MakeLeaf(), leafToVisual), fExpr, leafToVisual),
+                leafToVisual);
         }
 
         /// <summary>
@@ -1026,7 +1115,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             return false;
         }
 
-        private static DecompiledExpr NegateExpr(DecompiledExpr expr)
+        private static DecompiledExpr NegateExpr(DecompiledExpr expr, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
             if (expr.IsConstTrue) return DecompiledExpr.False;
             if (expr.IsConstFalse) return DecompiledExpr.True;
@@ -1036,17 +1125,17 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             {
                 if (grp.Children.Count == 1)
                 {
-                    return DecompiledExpr.FromNode(DeepCloneAst(grp.Children[0], null));
+                    return DecompiledExpr.FromNode(DeepCloneAst(grp.Children[0], null, leafToVisual));
                 }
 
-                var unnegated = (ConditionGroupViewModel)DeepCloneAst(grp, null);
+                var unnegated = (ConditionGroupViewModel)DeepCloneAst(grp, null, leafToVisual);
                 unnegated.IsNegated = false;
                 return DecompiledExpr.FromNode(unnegated);
             }
 
             if (expr.Node is ConditionGroupViewModel plainGrp)
             {
-                var negated = (ConditionGroupViewModel)DeepCloneAst(plainGrp, null);
+                var negated = (ConditionGroupViewModel)DeepCloneAst(plainGrp, null, leafToVisual);
                 negated.IsNegated = true;
                 return DecompiledExpr.FromNode(negated);
             }
@@ -1056,22 +1145,22 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 LogicalOperator = LogicalOperator.And,
                 IsNegated = true
             };
-            ConditionNodeViewModel clonedChild = DeepCloneAst(expr.Node, wrapper);
+            ConditionNodeViewModel clonedChild = DeepCloneAst(expr.Node, wrapper, leafToVisual);
             wrapper.Children.Add(clonedChild);
             return DecompiledExpr.FromNode(wrapper);
         }
 
-        private static bool TryUnwrapNegated(ConditionNodeViewModel node, out ConditionNodeViewModel inner)
+        private static bool TryUnwrapNegated(ConditionNodeViewModel node, out ConditionNodeViewModel inner, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
             if (node is ConditionGroupViewModel grp && grp.IsNegated)
             {
                 if (grp.Children.Count == 1)
                 {
-                    inner = DeepCloneAst(grp.Children[0], null);
+                    inner = DeepCloneAst(grp.Children[0], null, leafToVisual);
                     return true;
                 }
 
-                var copy = (ConditionGroupViewModel)DeepCloneAst(grp, null);
+                var copy = (ConditionGroupViewModel)DeepCloneAst(grp, null, leafToVisual);
                 copy.IsNegated = false;
                 inner = copy;
                 return true;
@@ -1081,60 +1170,60 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             return false;
         }
 
-        private static DecompiledExpr CombineAnd(DecompiledExpr left, DecompiledExpr right)
+        private static DecompiledExpr CombineAnd(DecompiledExpr left, DecompiledExpr right, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
             if (left.IsConstFalse || right.IsConstFalse) return DecompiledExpr.False;
             if (left.IsConstTrue) return right;
             if (right.IsConstTrue) return left;
 
             // De Morgan fold: NOT(A) && NOT(B) -> NOT(A || B)
-            if (TryUnwrapNegated(left.Node, out ConditionNodeViewModel leftInner) &&
-                TryUnwrapNegated(right.Node, out ConditionNodeViewModel rightInner))
+            if (TryUnwrapNegated(left.Node, out ConditionNodeViewModel leftInner, leafToVisual) &&
+                TryUnwrapNegated(right.Node, out ConditionNodeViewModel rightInner, leafToVisual))
             {
-                DecompiledExpr orCombined = CombineOr(DecompiledExpr.FromNode(leftInner), DecompiledExpr.FromNode(rightInner));
-                return NegateExpr(orCombined);
+                DecompiledExpr orCombined = CombineOr(DecompiledExpr.FromNode(leftInner), DecompiledExpr.FromNode(rightInner), leafToVisual);
+                return NegateExpr(orCombined, leafToVisual);
             }
 
-            return CombineLogical(LogicalOperator.And, left.Node, right.Node);
+            return CombineLogical(LogicalOperator.And, left.Node, right.Node, leafToVisual);
         }
 
-        private static DecompiledExpr CombineOr(DecompiledExpr left, DecompiledExpr right)
+        private static DecompiledExpr CombineOr(DecompiledExpr left, DecompiledExpr right, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
             if (left.IsConstTrue || right.IsConstTrue) return DecompiledExpr.True;
             if (left.IsConstFalse) return right;
             if (right.IsConstFalse) return left;
 
             // De Morgan fold: NOT(A) || NOT(B) -> NOT(A && B)
-            if (TryUnwrapNegated(left.Node, out ConditionNodeViewModel leftInner) &&
-                TryUnwrapNegated(right.Node, out ConditionNodeViewModel rightInner))
+            if (TryUnwrapNegated(left.Node, out ConditionNodeViewModel leftInner, leafToVisual) &&
+                TryUnwrapNegated(right.Node, out ConditionNodeViewModel rightInner, leafToVisual))
             {
-                DecompiledExpr andCombined = CombineAnd(DecompiledExpr.FromNode(leftInner), DecompiledExpr.FromNode(rightInner));
-                return NegateExpr(andCombined);
+                DecompiledExpr andCombined = CombineAnd(DecompiledExpr.FromNode(leftInner), DecompiledExpr.FromNode(rightInner), leafToVisual);
+                return NegateExpr(andCombined, leafToVisual);
             }
 
-            return CombineLogical(LogicalOperator.Or, left.Node, right.Node);
+            return CombineLogical(LogicalOperator.Or, left.Node, right.Node, leafToVisual);
         }
 
-        private static DecompiledExpr CombineLogical(LogicalOperator op, ConditionNodeViewModel left, ConditionNodeViewModel right)
+        private static DecompiledExpr CombineLogical(LogicalOperator op, ConditionNodeViewModel left, ConditionNodeViewModel right, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
             var group = new ConditionGroupViewModel { LogicalOperator = op };
-            AppendFlattened(group, left, op);
-            AppendFlattened(group, right, op);
+            AppendFlattened(group, left, op, leafToVisual);
+            AppendFlattened(group, right, op, leafToVisual);
             return DecompiledExpr.FromNode(group);
         }
 
-        private static void AppendFlattened(ConditionGroupViewModel targetGroup, ConditionNodeViewModel node, LogicalOperator op)
+        private static void AppendFlattened(ConditionGroupViewModel targetGroup, ConditionNodeViewModel node, LogicalOperator op, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
             if (node is ConditionGroupViewModel sub && !sub.IsNegated && (sub.LogicalOperator == op || sub.Children.Count == 1))
             {
                 foreach (ConditionNodeViewModel child in sub.Children)
                 {
-                    AppendFlattened(targetGroup, child, op);
+                    AppendFlattened(targetGroup, child, op, leafToVisual);
                 }
                 return;
             }
 
-            ConditionNodeViewModel copy = DeepCloneAst(node, targetGroup);
+            ConditionNodeViewModel copy = DeepCloneAst(node, targetGroup, leafToVisual);
             targetGroup.Children.Add(copy);
         }
 
@@ -1316,6 +1405,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
             SubscribeModel(model);
             var newNode = new ConditionVisualNode(FlowNodeRole.Condition, model);
+            SubscribeVisualNode(newNode);
 
             if (attachFromPin != null)
             {
@@ -1372,10 +1462,19 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             else if (attachFromPin != null)
             {
                 Size srcSize = GetNodeSize(attachFromPin.Owner);
-                double yOffset = attachFromPin.Kind == FlowPinKind.FalseOut ? srcSize.Height + VerticalGap : 0;
-                newNode.Location = new Point(
-                    Math.Round(attachFromPin.Owner.Location.X + srcSize.Width + HorizontalGap),
-                    Math.Round(attachFromPin.Owner.Location.Y + yOffset));
+                if (attachFromPin.Kind == FlowPinKind.FalseOut)
+                {
+                    // Place OR fallback branches directly below the parent (with a subtle indent so the branch wire is clear)
+                    newNode.Location = new Point(
+                        Math.Round(attachFromPin.Owner.Location.X + 44),
+                        Math.Round(attachFromPin.Owner.Location.Y + srcSize.Height + 104));
+                }
+                else
+                {
+                    newNode.Location = new Point(
+                        Math.Round(attachFromPin.Owner.Location.X + srcSize.Width + HorizontalGap),
+                        Math.Round(attachFromPin.Owner.Location.Y));
+                }
             }
             else
             {
@@ -1542,6 +1641,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             {
                 Location = new Point(Math.Round(node.Location.X + 36), Math.Round(node.Location.Y + 48))
             };
+            SubscribeVisualNode(clone);
 
             int insertIdx = Nodes.IndexOf(ResultTrueNode);
             if (insertIdx >= 0) Nodes.Insert(insertIdx, clone);
@@ -1638,6 +1738,67 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 }
             }
 
+            // Build OR-frame branch lookup so OR fallback branches stack vertically below Branch 0
+            // instead of drifting to the right like an AND chain.
+            List<ConditionGroupFrame> orFrames = GroupFrames
+                .Where(f => f.IsOr && f.Branches.Count >= 2)
+                .OrderByDescending(f => f.NestingDepth) // innermost first
+                .ToList();
+
+            var nodeBranchMembership = new Dictionary<ConditionVisualNode, List<(ConditionGroupFrame Frame, int BranchIndex)>>();
+            var xIndent = new Dictionary<ConditionVisualNode, double>();
+            foreach (ConditionGroupFrame frame in orFrames)
+            {
+                for (int b = 0; b < frame.Branches.Count; b++)
+                {
+                    foreach (ConditionVisualNode member in frame.Branches[b].MemberNodes)
+                    {
+                        if (!nodeBranchMembership.TryGetValue(member, out var list))
+                        {
+                            list = [];
+                            nodeBranchMembership[member] = list;
+                        }
+                        list.Add((frame, b));
+                        if (b > 0)
+                        {
+                            xIndent[member] = 44;
+                        }
+                    }
+                }
+            }
+
+            bool TryGetOrBranchTransition(ConditionVisualNode src, ConditionVisualNode dst, out ConditionGroupFrame hitFrame, out int srcIdx, out int dstIdx)
+            {
+                if (nodeBranchMembership.TryGetValue(src, out var srcList) &&
+                    nodeBranchMembership.TryGetValue(dst, out var dstList))
+                {
+                    // srcList is ordered innermost-first
+                    foreach (var (frame, sIdx) in srcList)
+                    {
+                        foreach (var (dFrame, dIdx) in dstList)
+                        {
+                            if (ReferenceEquals(frame, dFrame) && dIdx > sIdx)
+                            {
+                                hitFrame = frame;
+                                srcIdx = sIdx;
+                                dstIdx = dIdx;
+                                return true;
+                            }
+                        }
+                    }
+                }
+
+                hitFrame = null;
+                srcIdx = -1;
+                dstIdx = -1;
+                return false;
+            }
+
+            var frameStartCol = new Dictionary<ConditionGroupFrame, int>();
+            var frameMaxCol = new Dictionary<ConditionGroupFrame, int>();
+            var frameTopLane = new Dictionary<ConditionGroupFrame, int>();
+            var frameBranchMaxLane = new Dictionary<(ConditionGroupFrame Frame, int BranchIndex), int>();
+
             var topoQueue = new Queue<ConditionVisualNode>();
             topoQueue.Enqueue(StartNode);
             var topoOrder = new List<ConditionVisualNode>();
@@ -1653,13 +1814,88 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 int uCol = col.GetValueOrDefault(u, 0);
                 int uLane = lane.GetValueOrDefault(u, 0);
 
+                // Record OR frame column/lane footprints for u before propagating to outgoing targets
+                if (nodeBranchMembership.TryGetValue(u, out var uMemberships))
+                {
+                    foreach (var (frame, bIdx) in uMemberships)
+                    {
+                        if (bIdx == 0)
+                        {
+                            frameStartCol[frame] = frameStartCol.TryGetValue(frame, out int curStart) ? Math.Min(curStart, uCol) : uCol;
+                            frameTopLane[frame] = frameTopLane.TryGetValue(frame, out int curTop) ? Math.Min(curTop, uLane) : uLane;
+                        }
+                        frameMaxCol[frame] = frameMaxCol.TryGetValue(frame, out int curMax) ? Math.Max(curMax, uCol) : uCol;
+                        var key = (frame, bIdx);
+                        frameBranchMaxLane[key] = frameBranchMaxLane.TryGetValue(key, out int curBranchMax) ? Math.Max(curBranchMax, uLane) : uLane;
+                    }
+                }
+
+                void PropagateEdge(ConditionVisualNode v, bool isFalseEdge, bool bothBranchToConditions)
+                {
+                    if (TryGetOrBranchTransition(u, v, out ConditionGroupFrame orFrame, out int srcBranchIdx, out int dstBranchIdx))
+                    {
+                        // Stack fallback branch directly beneath Branch 0 (same starting column, next free lane)
+                        int targetCol = frameStartCol.TryGetValue(orFrame, out int startC) ? startC : uCol;
+                        col[v] = col.TryGetValue(v, out int existingCol) ? Math.Max(existingCol, targetCol) : targetCol;
+
+                        int prevMaxLane = uLane;
+                        for (int k = 0; k < dstBranchIdx; k++)
+                        {
+                            if (frameBranchMaxLane.TryGetValue((orFrame, k), out int bMax))
+                            {
+                                prevMaxLane = Math.Max(prevMaxLane, bMax);
+                            }
+                        }
+                        int targetLane = prevMaxLane + 1;
+                        lane[v] = lane.TryGetValue(v, out int existingLane) ? Math.Max(existingLane, targetLane) : targetLane;
+                    }
+                    else
+                    {
+                        // Forward sequential step: advance column past u (and past any OR frame that u is exiting)
+                        int nextCol = uCol + 1;
+                        int preferredLane = (isFalseEdge && bothBranchToConditions) ? uLane + 1 : uLane;
+
+                        if (uMemberships != null)
+                        {
+                            nodeBranchMembership.TryGetValue(v, out var vMemberships);
+                            foreach (var (frame, _) in uMemberships)
+                            {
+                                bool vInsideFrame = vMemberships != null && vMemberships.Any(m => ReferenceEquals(m.Frame, frame));
+                                if (!vInsideFrame)
+                                {
+                                    if (frameMaxCol.TryGetValue(frame, out int fMaxCol))
+                                    {
+                                        nextCol = Math.Max(nextCol, fMaxCol + 1);
+                                    }
+                                    if (frameTopLane.TryGetValue(frame, out int fTopLane))
+                                    {
+                                        preferredLane = Math.Min(preferredLane, fTopLane);
+                                    }
+                                }
+                            }
+                        }
+
+                        col[v] = Math.Max(col.GetValueOrDefault(v, 0), nextCol);
+                        if (!lane.ContainsKey(v))
+                        {
+                            lane[v] = preferredLane;
+                        }
+                        else if (!isFalseEdge)
+                        {
+                            lane[v] = Math.Min(lane[v], preferredLane);
+                        }
+                    }
+
+                    if (--inDegree[v] == 0)
+                    {
+                        topoQueue.Enqueue(v);
+                    }
+                }
+
                 // Process True/Start edge first so the main happy path stays on lane uLane
                 if (u.IsStart && u.StartTarget != null && reachableSet.Contains(u.StartTarget))
                 {
-                    ConditionVisualNode v = u.StartTarget;
-                    col[v] = Math.Max(col.GetValueOrDefault(v, 0), uCol + 1);
-                    if (!lane.ContainsKey(v)) lane[v] = uLane;
-                    if (--inDegree[v] == 0) topoQueue.Enqueue(v);
+                    PropagateEdge(u.StartTarget, isFalseEdge: false, bothBranchToConditions: false);
                 }
                 else if (u.IsCondition)
                 {
@@ -1670,20 +1906,12 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
                     if (u.TrueTarget != null && reachableSet.Contains(u.TrueTarget))
                     {
-                        ConditionVisualNode v = u.TrueTarget;
-                        col[v] = Math.Max(col.GetValueOrDefault(v, 0), uCol + 1);
-                        if (!lane.ContainsKey(v)) lane[v] = uLane;
-                        else lane[v] = Math.Min(lane[v], uLane);
-                        if (--inDegree[v] == 0) topoQueue.Enqueue(v);
+                        PropagateEdge(u.TrueTarget, isFalseEdge: false, bothBranchToConditions);
                     }
 
                     if (u.FalseTarget != null && reachableSet.Contains(u.FalseTarget) && u.FalseTarget != u.TrueTarget)
                     {
-                        ConditionVisualNode v = u.FalseTarget;
-                        col[v] = Math.Max(col.GetValueOrDefault(v, 0), uCol + 1);
-                        int preferredFalseLane = bothBranchToConditions ? uLane + 1 : uLane;
-                        if (!lane.ContainsKey(v)) lane[v] = preferredFalseLane;
-                        if (--inDegree[v] == 0) topoQueue.Enqueue(v);
+                        PropagateEdge(u.FalseTarget, isFalseEdge: true, bothBranchToConditions);
                     }
                 }
             }
@@ -1720,16 +1948,20 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 AddToColumn(col[cNode], cNode);
             }
 
-            // Compute X coordinate for each column based on widest node in each column
+            int maxFrameDepth = GroupFrames.Count > 0 ? GroupFrames.Max(f => f.NestingDepth) : -1;
+            double effectiveVerticalGap = maxFrameDepth >= 1 ? 112 : (GroupFrames.Count > 0 ? 104 : VerticalGap);
+            double effectiveHorizontalGap = GroupFrames.Count > 0 ? 104 : HorizontalGap;
+
+            // Compute X coordinate for each column based on widest node (including any OR fallback indent) in each column
             var colX = new Dictionary<int, double>();
-            double curX = 40;
+            double curX = 48;
             for (int c = 0; c <= terminalCol; c++)
             {
                 colX[c] = curX;
                 if (columns.TryGetValue(c, out List<ConditionVisualNode> list) && list.Count > 0)
                 {
-                    double maxW = list.Max(n => GetNodeSize(n).Width);
-                    curX += maxW + HorizontalGap;
+                    double maxW = list.Max(n => xIndent.GetValueOrDefault(n, 0) + GetNodeSize(n).Width);
+                    curX += maxW + effectiveHorizontalGap;
                 }
             }
 
@@ -1747,11 +1979,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             }
 
             var laneY = new Dictionary<int, double>();
-            double curY = 48;
+            double curY = GroupFrames.Count > 0 ? 96 : 48;
             for (int l = 0; l <= maxLane; l++)
             {
                 laneY[l] = curY;
-                curY += laneHeight[l] + VerticalGap;
+                curY += laneHeight[l] + effectiveVerticalGap;
             }
 
             // Place StartNode vertically centered with lane 0
@@ -1768,15 +2000,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 }
 
                 list.Sort((a, b) => lane.GetValueOrDefault(a, 0).CompareTo(lane.GetValueOrDefault(b, 0)));
-                double minNextY = 48;
+                double minNextY = GroupFrames.Count > 0 ? 96 : 48;
                 foreach (ConditionVisualNode n in list)
                 {
                     double desiredY = laneY.GetValueOrDefault(lane.GetValueOrDefault(n, 0), minNextY);
                     double placedY = Math.Max(desiredY, minNextY);
-                    n.Location = new Point(Math.Round(colX[c]), Math.Round(placedY));
+                    n.Location = new Point(Math.Round(colX[c] + xIndent.GetValueOrDefault(n, 0)), Math.Round(placedY));
 
                     double bottom = placedY + GetNodeSize(n).Height;
-                    minNextY = bottom + VerticalGap;
+                    minNextY = bottom + effectiveVerticalGap;
                     lowestMainBottom = Math.Max(lowestMainBottom, bottom);
                 }
             }
@@ -1785,7 +2017,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             double trueHeight = GetNodeSize(ResultTrueNode).Height;
             double falseHeight = GetNodeSize(ResultFalseNode).Height;
             double trueY = laneY[0] + Math.Max(0, (laneHeight[0] - trueHeight) / 2.0);
-            double falseY = Math.Max(trueY + trueHeight + 48, lowestMainBottom + 24);
+            double falseY = Math.Max(trueY + trueHeight + 48, lowestMainBottom + 48);
             ResultTrueNode.Location = new Point(Math.Round(colX[terminalCol]), Math.Round(trueY));
             ResultFalseNode.Location = new Point(Math.Round(colX[terminalCol]), Math.Round(falseY));
 
@@ -1795,7 +2027,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             List<ConditionVisualNode> detachedNodes = Nodes.Where(n => n.IsDetached).ToList();
             if (detachedNodes.Count > 0)
             {
-                double dx = 40;
+                double dx = 48;
                 double dy = lowestMainBottom + DetachedGapY;
                 foreach (ConditionVisualNode detached in detachedNodes)
                 {
@@ -1803,6 +2035,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                     dx += GetNodeSize(detached).Width + DetachedGapX;
                 }
             }
+
+            UpdateGroupFrameBounds();
         }
 
         private Size GetNodeSize(ConditionVisualNode node)
@@ -1986,6 +2220,406 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             }
         }
 
+        #region Nested Group Frames & Expression Highlighting
+
+        private void SubscribeVisualNode(ConditionVisualNode visual)
+        {
+            if (visual != null && _subscribedVisuals.Add(visual))
+            {
+                visual.PropertyChanged += OnVisualNodePropertyChanged;
+            }
+        }
+
+        public void ClearDragPreviewLocations()
+        {
+            bool anyCleared = false;
+            foreach (ConditionVisualNode node in Nodes)
+            {
+                if (node.DragPreviewLocation.HasValue)
+                {
+                    node.DragPreviewLocation = null;
+                    anyCleared = true;
+                }
+            }
+
+            if (anyCleared)
+            {
+                UpdateGroupFrameBounds();
+            }
+        }
+
+        private void OnVisualNodePropertyChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(ConditionVisualNode.Location) or nameof(ConditionVisualNode.MeasuredSize) or nameof(ConditionVisualNode.IsCollapsed))
+            {
+                UpdateGroupFrameBounds();
+            }
+        }
+
+        private void SelectedNodes_CollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
+        {
+            RecomputeHighlightedSpans();
+            UpdateGroupFrameBounds();
+        }
+
+        public void SelectGroupFrame(ConditionGroupFrame frame)
+        {
+            if (frame == null) return;
+            SelectedNodes.Clear();
+            foreach (ConditionVisualNode member in frame.MemberNodes)
+            {
+                if (!SelectedNodes.Contains(member))
+                {
+                    SelectedNodes.Add(member);
+                }
+            }
+        }
+
+        private void RebuildExpressionSpansAndGroupFrames(
+            ConditionGroupViewModel rootGroup,
+            Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
+        {
+            GroupFrames.Clear();
+            _nodeExpressionSpans.Clear();
+
+            if (rootGroup == null) return;
+
+            var sb = new StringBuilder();
+            var allFrames = new List<ConditionGroupFrame>();
+            SerializeAndCollectFrames(rootGroup, isRoot: true, frameDepth: 0, sb, leafToVisual, allFrames);
+
+            // Order outermost first (lowest NestingDepth first) for clean painter's-order rendering
+            foreach (ConditionGroupFrame frame in allFrames.OrderBy(f => f.NestingDepth))
+            {
+                GroupFrames.Add(frame);
+            }
+        }
+
+        private (List<ConditionVisualNode> Members, List<ConditionGroupFrame> DirectChildFrames) SerializeAndCollectFrames(
+            ConditionNodeViewModel node,
+            bool isRoot,
+            int frameDepth,
+            StringBuilder sb,
+            Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual,
+            List<ConditionGroupFrame> allFrames)
+        {
+            if (node is not ConditionGroupViewModel group)
+            {
+                int start = sb.Length;
+                sb.Append(node.Serialize());
+                int len = sb.Length - start;
+
+                var members = new List<ConditionVisualNode>();
+                if (leafToVisual.TryGetValue(node, out ConditionVisualNode visual))
+                {
+                    members.Add(visual);
+                    if (!_nodeExpressionSpans.TryGetValue(visual, out List<ExpressionHighlightSpan> list))
+                    {
+                        list = [];
+                        _nodeExpressionSpans[visual] = list;
+                    }
+                    list.Add(new ExpressionHighlightSpan(start, len));
+                }
+
+                return (members, []);
+            }
+
+            // Mirror ConditionGroupViewModel.Serialize() byte-for-byte while collecting spans & nested frames
+            int groupStart = sb.Length;
+            var allMembers = new List<ConditionVisualNode>();
+            var childFrames = new List<ConditionGroupFrame>();
+            var branches = new List<ConditionGroupBranch>();
+
+            if (group.Children.Count == 0)
+            {
+                sb.Append(group.IsNegated ? "Bool true" : "Bool false");
+                return (allMembers, childFrames);
+            }
+
+            string negRhs = group.UseExplicitBoolNegation ? "Bool false" : "false";
+            bool shouldShowFrame = isRoot
+                ? (group.LogicalOperator == LogicalOperator.Or || group.IsNegated)
+                : (group.Children.Count >= 2 || group.IsNegated);
+
+            int nextDepth = shouldShowFrame ? frameDepth + 1 : frameDepth;
+
+            if (group.Children.Count == 1)
+            {
+                if (group.IsNegated) sb.Append('(');
+                var (childMembers, subFrames) = SerializeAndCollectFrames(group.Children[0], isRoot: false, nextDepth, sb, leafToVisual, allFrames);
+                allMembers.AddRange(childMembers);
+                childFrames.AddRange(subFrames);
+                branches.Add(new ConditionGroupBranch
+                {
+                    MemberNodes = childMembers.Distinct().ToList(),
+                    ChildFrames = subFrames
+                });
+                if (group.IsNegated)
+                {
+                    sb.Append(" == ").Append(negRhs).Append(')');
+                }
+            }
+            else
+            {
+                if (group.IsNegated) sb.Append('(');
+                sb.Append('(');
+                string opStr = group.LogicalOperator == LogicalOperator.And ? " && " : " || ";
+                for (int i = 0; i < group.Children.Count; i++)
+                {
+                    if (i > 0) sb.Append(opStr);
+                    var (childMembers, subFrames) = SerializeAndCollectFrames(group.Children[i], isRoot: false, nextDepth, sb, leafToVisual, allFrames);
+                    allMembers.AddRange(childMembers);
+                    childFrames.AddRange(subFrames);
+                    branches.Add(new ConditionGroupBranch
+                    {
+                        MemberNodes = childMembers.Distinct().ToList(),
+                        ChildFrames = subFrames
+                    });
+                }
+                sb.Append(')');
+                if (group.IsNegated)
+                {
+                    sb.Append(" == ").Append(negRhs).Append(')');
+                }
+            }
+
+            int groupLen = sb.Length - groupStart;
+            List<ConditionVisualNode> distinctMembers = allMembers.Distinct().ToList();
+
+            if (shouldShowFrame && distinctMembers.Count > 0)
+            {
+                var frame = new ConditionGroupFrame
+                {
+                    LogicalOperator = group.LogicalOperator,
+                    IsNegated = group.IsNegated,
+                    NestingDepth = frameDepth,
+                    MemberNodes = distinctMembers,
+                    ChildFrames = childFrames,
+                    Branches = branches,
+                    ExprStart = groupStart,
+                    ExprLength = groupLen
+                };
+                allFrames.Add(frame);
+                return (distinctMembers, [frame]);
+            }
+
+            return (distinctMembers, childFrames);
+        }
+
+        public void UpdateGroupFrameBounds()
+        {
+            if (GroupFrames.Count == 0)
+            {
+                VisualOverlayChanged?.Invoke(this, EventArgs.Empty);
+                return;
+            }
+
+            var selectedSet = new HashSet<ConditionVisualNode>(SelectedNodes);
+
+            // Compute innermost frames first so outer frames enclose inner frames cleanly
+            foreach (ConditionGroupFrame frame in GroupFrames.OrderByDescending(f => f.NestingDepth))
+            {
+                // Compute each direct branch's live bounding box (tracking drag previews in real time)
+                foreach (ConditionGroupBranch branch in frame.Branches)
+                {
+                    Rect branchRect = Rect.Empty;
+                    foreach (ConditionVisualNode member in branch.MemberNodes)
+                    {
+                        branchRect.Union(new Rect(member.EffectiveLocation, GetNodeSize(member)));
+                    }
+                    foreach (ConditionGroupFrame child in branch.ChildFrames)
+                    {
+                        if (!child.Bounds.IsEmpty)
+                        {
+                            branchRect.Union(child.Bounds);
+                        }
+                    }
+                    branch.Bounds = branchRect;
+                }
+
+                Rect rect = Rect.Empty;
+                foreach (ConditionVisualNode member in frame.MemberNodes)
+                {
+                    rect.Union(new Rect(member.EffectiveLocation, GetNodeSize(member)));
+                }
+                foreach (ConditionGroupFrame child in frame.ChildFrames)
+                {
+                    if (!child.Bounds.IsEmpty)
+                    {
+                        rect.Union(child.Bounds);
+                    }
+                }
+
+                frame.Dividers.Clear();
+
+                if (!rect.IsEmpty)
+                {
+                    const double padX = 18;
+                    const double padTop = 36;
+                    const double padBottom = 16;
+                    frame.Bounds = new Rect(
+                        rect.X - padX,
+                        rect.Y - padTop,
+                        rect.Width + padX * 2,
+                        rect.Height + padTop + padBottom);
+                    frame.HeaderRect = new Rect(frame.Bounds.X + 10, frame.Bounds.Y + 6, Math.Min(210, frame.Bounds.Width - 20), 22);
+
+                    // Compute OR divider lines separating each alternative branch inside the OR frame
+                    if (frame.IsOr && frame.Branches.Count >= 2)
+                    {
+                        ComputeOrBranchDividers(frame);
+                    }
+                }
+                else
+                {
+                    frame.Bounds = Rect.Empty;
+                    frame.HeaderRect = Rect.Empty;
+                }
+
+                frame.HasSelectedMember = frame.MemberNodes.Any(selectedSet.Contains);
+                frame.IsFullySelected = frame.MemberNodes.Count > 0 && frame.MemberNodes.All(selectedSet.Contains);
+            }
+
+            VisualOverlayChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private static void ComputeOrBranchDividers(ConditionGroupFrame frame)
+        {
+            List<Rect> branchRects = frame.Branches
+                .Select(b => b.Bounds)
+                .Where(r => !r.IsEmpty)
+                .ToList();
+
+            if (branchRects.Count < 2)
+            {
+                return;
+            }
+
+            // Kismet OR branches stack on separate vertical lanes (top-to-bottom), even when diagonally offset
+            // across columns (e.g. XOR patterns). Prefer a horizontal divider whenever branches have vertical
+            // separation, and only switch to a vertical divider when placed side-by-side on the same row.
+            double minCy = branchRects.Min(r => r.Top + r.Height / 2.0);
+            double maxCy = branchRects.Max(r => r.Top + r.Height / 2.0);
+            double minCx = branchRects.Min(r => r.Left + r.Width / 2.0);
+            double maxCx = branchRects.Max(r => r.Left + r.Width / 2.0);
+            double verticalSpan = maxCy - minCy;
+            double horizontalSpan = maxCx - minCx;
+            bool verticalStack = verticalSpan >= 40 || verticalSpan >= horizontalSpan;
+
+            if (verticalStack)
+            {
+                branchRects.Sort((a, b) => (a.Top + a.Height / 2.0).CompareTo(b.Top + b.Height / 2.0));
+                double lineLeft = frame.Bounds.Left + 10;
+                double lineRight = frame.Bounds.Right - 10;
+                double centerX = (lineLeft + lineRight) / 2.0;
+                double minY = frame.Bounds.Top + 34;
+                double maxY = frame.Bounds.Bottom - 10;
+
+                for (int i = 0; i < branchRects.Count - 1; i++)
+                {
+                    Rect upper = branchRects[i];
+                    Rect lower = branchRects[i + 1];
+                    double midY = lower.Top >= upper.Bottom
+                        ? (upper.Bottom + lower.Top) / 2.0
+                        : ((upper.Top + upper.Height / 2.0) + (lower.Top + lower.Height / 2.0)) / 2.0;
+
+                    midY = Math.Clamp(midY, minY, Math.Max(minY, maxY));
+                    frame.Dividers.Add(new GroupDividerLine(
+                        new Point(lineLeft, midY),
+                        new Point(lineRight, midY),
+                        new Point(centerX, midY),
+                        "OR"));
+                }
+            }
+            else
+            {
+                branchRects.Sort((a, b) => (a.Left + a.Width / 2.0).CompareTo(b.Left + b.Width / 2.0));
+                double lineTop = frame.Bounds.Top + 32;
+                double lineBottom = frame.Bounds.Bottom - 10;
+                double centerY = (lineTop + lineBottom) / 2.0;
+                double minX = frame.Bounds.Left + 14;
+                double maxX = frame.Bounds.Right - 14;
+
+                for (int i = 0; i < branchRects.Count - 1; i++)
+                {
+                    Rect left = branchRects[i];
+                    Rect right = branchRects[i + 1];
+                    double midX = right.Left >= left.Right
+                        ? (left.Right + right.Left) / 2.0
+                        : ((left.Left + left.Width / 2.0) + (right.Left + right.Width / 2.0)) / 2.0;
+
+                    midX = Math.Clamp(midX, minX, Math.Max(minX, maxX));
+                    frame.Dividers.Add(new GroupDividerLine(
+                        new Point(midX, lineTop),
+                        new Point(midX, lineBottom),
+                        new Point(midX, centerY),
+                        "OR"));
+                }
+            }
+        }
+
+        private void RecomputeHighlightedSpans()
+        {
+            List<ConditionVisualNode> selectedConditions = SelectedNodes.Where(n => n.IsCondition).ToList();
+            if (selectedConditions.Count == 0 || string.IsNullOrEmpty(GeneratedExpression))
+            {
+                HighlightedSpans = [];
+                HighlightedSpansChanged?.Invoke(this, EventArgs.Empty);
+                return;
+            }
+
+            // If selection exactly matches a group frame's members, highlight that whole nested group expression!
+            var selectedSet = new HashSet<ConditionVisualNode>(selectedConditions);
+            ConditionGroupFrame exactGroup = GroupFrames.FirstOrDefault(f =>
+                f.MemberNodes.Count == selectedSet.Count && f.MemberNodes.All(selectedSet.Contains));
+
+            if (exactGroup != null && exactGroup.ExprLength > 0)
+            {
+                HighlightedSpans = [new ExpressionHighlightSpan(exactGroup.ExprStart, exactGroup.ExprLength)];
+                HighlightedSpansChanged?.Invoke(this, EventArgs.Empty);
+                return;
+            }
+
+            // Otherwise collect and merge all selected leaf spans
+            var rawSpans = new List<ExpressionHighlightSpan>();
+            foreach (ConditionVisualNode sel in selectedConditions)
+            {
+                if (_nodeExpressionSpans.TryGetValue(sel, out List<ExpressionHighlightSpan> spans))
+                {
+                    rawSpans.AddRange(spans);
+                }
+            }
+
+            if (rawSpans.Count == 0)
+            {
+                HighlightedSpans = [];
+                HighlightedSpansChanged?.Invoke(this, EventArgs.Empty);
+                return;
+            }
+
+            rawSpans.Sort((a, b) => a.Start.CompareTo(b.Start));
+            var merged = new List<ExpressionHighlightSpan> { rawSpans[0] };
+            for (int i = 1; i < rawSpans.Count; i++)
+            {
+                ExpressionHighlightSpan prev = merged[^1];
+                ExpressionHighlightSpan cur = rawSpans[i];
+                if (cur.Start <= prev.Start + prev.Length)
+                {
+                    int newEnd = Math.Max(prev.Start + prev.Length, cur.Start + cur.Length);
+                    merged[^1] = new ExpressionHighlightSpan(prev.Start, newEnd - prev.Start);
+                }
+                else
+                {
+                    merged.Add(cur);
+                }
+            }
+
+            HighlightedSpans = merged;
+            HighlightedSpansChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        #endregion
+
         private void RefreshGeneratedExpression()
         {
             GeneratedExpression = GraphRoot != null
@@ -2017,21 +2651,30 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             return DeepCloneAst(source, null);
         }
 
-        private static ConditionNodeViewModel DeepCloneAst(ConditionNodeViewModel source, ConditionGroupViewModel newParent)
+        private static ConditionNodeViewModel DeepCloneAst(
+            ConditionNodeViewModel source,
+            ConditionGroupViewModel newParent,
+            Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual = null)
         {
+            ConditionNodeViewModel cloned;
             switch (source)
             {
                 case ConditionLeafViewModel leaf:
-                    return ConditionLeafViewModel.Create(leaf.PlotType, leaf.PlotIndex, leaf.Operator, leaf.BoolValue, leaf.NumericValue, newParent);
+                    cloned = ConditionLeafViewModel.Create(leaf.PlotType, leaf.PlotIndex, leaf.Operator, leaf.BoolValue, leaf.NumericValue, newParent);
+                    break;
                 case ConditionBoolLiteralViewModel literal:
-                    return ConditionBoolLiteralViewModel.Create(literal.Value, newParent);
+                    cloned = ConditionBoolLiteralViewModel.Create(literal.Value, newParent);
+                    break;
                 case ConditionFunctionViewModel func:
-                    return ConditionFunctionViewModel.Create(func.FunctionName, func.Value, newParent, func.Tag);
+                    cloned = ConditionFunctionViewModel.Create(func.FunctionName, func.Value, newParent, func.Tag);
+                    break;
                 case ConditionComplexLeafViewModel complex:
-                    return ConditionComplexLeafViewModel.Create(complex.RawExpression, newParent);
+                    cloned = ConditionComplexLeafViewModel.Create(complex.RawExpression, newParent);
+                    break;
                 case ConditionComparisonViewModel cmp:
-                    return ConditionComparisonViewModel.Create(
+                    cloned = ConditionComparisonViewModel.Create(
                         CloneExpression(cmp.LeftSide), cmp.Operator, CloneExpression(cmp.RightSide), newParent);
+                    break;
                 case ConditionGroupViewModel group:
                     var clonedGroup = new ConditionGroupViewModel
                     {
@@ -2042,7 +2685,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                     };
                     foreach (ConditionNodeViewModel child in group.Children)
                     {
-                        ConditionNodeViewModel childClone = DeepCloneAst(child, clonedGroup);
+                        ConditionNodeViewModel childClone = DeepCloneAst(child, clonedGroup, leafToVisual);
                         if (childClone != null)
                         {
                             clonedGroup.Children.Add(childClone);
@@ -2052,6 +2695,12 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 default:
                     return null;
             }
+
+            if (leafToVisual != null && leafToVisual.TryGetValue(source, out ConditionVisualNode visual))
+            {
+                leafToVisual[cloned] = visual;
+            }
+            return cloned;
         }
 
         private static ExpressionNodeViewModel CloneExpression(ExpressionNodeViewModel expr)

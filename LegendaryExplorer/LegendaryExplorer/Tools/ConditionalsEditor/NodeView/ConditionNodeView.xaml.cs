@@ -1,15 +1,20 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.ConditionalsEditor.GraphView;
 using LegendaryExplorerCore.Packages;
 using Nodify;
+using Nodify.Events;
 using Nodify.Interactivity;
 
 namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
@@ -19,6 +24,14 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
     /// </summary>
     public partial class ConditionNodeView : UserControl
     {
+        private static readonly Brush ExpressionNormalBrush = FreezeBrush(Color.FromRgb(207, 214, 228));
+        private static readonly Brush ExpressionHighlightBgBrush = FreezeBrush(Color.FromRgb(107, 79, 18));
+        private static readonly Brush ExpressionHighlightFgBrush = FreezeBrush(Color.FromRgb(255, 243, 176));
+
+        private readonly Dictionary<ItemContainer, PreviewLocationChanged> _previewLocationHandlers = new();
+        private readonly FlowDocument _expressionDocument;
+        private readonly Paragraph _expressionParagraph;
+
         private ConditionNodeGraphViewModel _currentViewModel;
         private Point? _leftClickEmptyCanvasStart;
         private Point? _rightClickStart;
@@ -32,6 +45,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         public ConditionNodeView()
         {
             InitializeComponent();
+            _expressionParagraph = new Paragraph { Margin = new Thickness(0) };
+            _expressionDocument = new FlowDocument(_expressionParagraph)
+            {
+                PagePadding = new Thickness(0),
+                FontFamily = GeneratedExpressionBox.FontFamily,
+                FontSize = GeneratedExpressionBox.FontSize
+            };
+            GeneratedExpressionBox.Document = _expressionDocument;
+
             ConfigureCanvasGestures();
             DataContextChanged += ConditionNodeView_DataContextChanged;
             Loaded += ConditionNodeView_Loaded;
@@ -88,6 +110,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             {
                 _currentViewModel.GraphModified -= ViewModel_GraphModified;
                 _currentViewModel.EmptyCanvasConnectionRequested -= ViewModel_EmptyCanvasConnectionRequested;
+                _currentViewModel.VisualOverlayChanged -= ViewModel_VisualOverlayChanged;
+                _currentViewModel.HighlightedSpansChanged -= ViewModel_HighlightedSpansChanged;
             }
 
             _currentViewModel = e.NewValue as ConditionNodeGraphViewModel;
@@ -96,12 +120,102 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             {
                 _currentViewModel.GraphModified += ViewModel_GraphModified;
                 _currentViewModel.EmptyCanvasConnectionRequested += ViewModel_EmptyCanvasConnectionRequested;
+                _currentViewModel.VisualOverlayChanged += ViewModel_VisualOverlayChanged;
+                _currentViewModel.HighlightedSpansChanged += ViewModel_HighlightedSpansChanged;
                 _pendingInitialFit = true;
+
+                GroupBackdrop?.InvalidateVisual();
+                UpdateGeneratedExpressionDocument();
 
                 if (IsLoaded && IsVisible)
                 {
                     ScheduleAutoLayoutAndFit();
                 }
+            }
+            else
+            {
+                GroupBackdrop?.InvalidateVisual();
+                UpdateGeneratedExpressionDocument();
+            }
+        }
+
+        private void ViewModel_VisualOverlayChanged(object sender, EventArgs e)
+        {
+            GroupBackdrop?.InvalidateVisual();
+        }
+
+        private void ViewModel_HighlightedSpansChanged(object sender, EventArgs e)
+        {
+            UpdateGeneratedExpressionDocument();
+        }
+
+        private void UpdateGeneratedExpressionDocument()
+        {
+            if (GeneratedExpressionBox == null) return;
+
+            string expr = _currentViewModel?.GeneratedExpression ?? string.Empty;
+            IReadOnlyList<ExpressionHighlightSpan> spans = _currentViewModel?.HighlightedSpans ?? [];
+
+            _expressionParagraph.Inlines.Clear();
+            Run firstHighlightRun = null;
+
+            if (string.IsNullOrEmpty(expr))
+            {
+                _expressionParagraph.Inlines.Add(new Run(string.Empty));
+            }
+            else if (spans.Count == 0)
+            {
+                _expressionParagraph.Inlines.Add(new Run(expr) { Foreground = ExpressionNormalBrush });
+            }
+            else
+            {
+                int cursor = 0;
+                foreach (ExpressionHighlightSpan span in spans)
+                {
+                    int start = Math.Clamp(span.Start, 0, expr.Length);
+                    int end = Math.Clamp(span.Start + span.Length, start, expr.Length);
+                    if (end <= cursor) continue;
+
+                    if (start > cursor)
+                    {
+                        _expressionParagraph.Inlines.Add(new Run(expr[cursor..start]) { Foreground = ExpressionNormalBrush });
+                    }
+
+                    int hlStart = Math.Max(start, cursor);
+                    var hlRun = new Run(expr[hlStart..end])
+                    {
+                        Background = ExpressionHighlightBgBrush,
+                        Foreground = ExpressionHighlightFgBrush,
+                        FontWeight = FontWeights.Bold
+                    };
+                    firstHighlightRun ??= hlRun;
+                    _expressionParagraph.Inlines.Add(hlRun);
+                    cursor = end;
+                }
+
+                if (cursor < expr.Length)
+                {
+                    _expressionParagraph.Inlines.Add(new Run(expr[cursor..]) { Foreground = ExpressionNormalBrush });
+                }
+            }
+
+            if (firstHighlightRun != null)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                {
+                    try
+                    {
+                        Rect charRect = firstHighlightRun.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+                        if (!charRect.IsEmpty && double.IsFinite(charRect.Top))
+                        {
+                            GeneratedExpressionBox.ScrollToVerticalOffset(Math.Max(0, charRect.Top - 8));
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore layout timing issues if control unloaded
+                    }
+                });
             }
         }
 
@@ -145,6 +259,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return;
             }
 
+            // Include nested group frames so Fit to View never clips group headers
+            foreach (ConditionGroupFrame frame in _currentViewModel.GroupFrames)
+            {
+                if (!frame.Bounds.IsEmpty)
+                {
+                    bounds.Union(frame.Bounds);
+                }
+            }
+
             bounds.Inflate(64, 64);
             NodeCanvas.FitToScreen(bounds);
             if (NodeCanvas.ViewportZoom > 1.0)
@@ -156,6 +279,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                     centerX - NodeCanvas.ActualWidth / 2.0,
                     centerY - NodeCanvas.ActualHeight / 2.0);
             }
+            GroupBackdrop?.InvalidateVisual();
         }
 
         #region Toolbar & Context Menus
@@ -330,6 +454,16 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
         #region Canvas Mouse, Zoom, Layout, Keyboard
 
+        private void NodeCanvas_ViewportUpdated(object sender, RoutedEventArgs e)
+        {
+            GroupBackdrop?.InvalidateVisual();
+        }
+
+        private void NodeCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            GroupBackdrop?.InvalidateVisual();
+        }
+
         private void NodeCanvas_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             _leftClickEmptyCanvasStart = null;
@@ -338,17 +472,47 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return;
             }
 
-            if (e.OriginalSource is DependencyObject source &&
-                FindAncestor<ItemContainer>(source) == null &&
-                FindAncestor<BaseConnection>(source) == null &&
-                FindAncestor<Connector>(source) == null)
+            if (e.OriginalSource is DependencyObject source)
             {
-                _leftClickEmptyCanvasStart = e.GetPosition(NodeCanvas);
+                ItemContainer container = FindAncestor<ItemContainer>(source);
+                if (container != null)
+                {
+                    // If clicking an inline input (TextBox / ComboBox) inside a node card, ConditionNodeInlineEditing
+                    // stops MouseDown from bubbling to ItemContainer so the user can edit without dragging.
+                    // Ensure the node still selects so its clause highlights in the Generated Expression bar.
+                    if (_currentViewModel != null &&
+                        container.DataContext is ConditionVisualNode visual &&
+                        (FindAncestor<TextBoxBase>(source) != null || FindAncestor<ComboBox>(source) != null) &&
+                        !(_currentViewModel.SelectedNodes.Count == 1 && _currentViewModel.SelectedNodes[0] == visual))
+                    {
+                        _currentViewModel.SelectedNodes.Clear();
+                        _currentViewModel.SelectedNodes.Add(visual);
+                    }
+                    return;
+                }
+
+                if (FindAncestor<BaseConnection>(source) == null &&
+                    FindAncestor<Connector>(source) == null)
+                {
+                    _leftClickEmptyCanvasStart = e.GetPosition(NodeCanvas);
+                }
             }
         }
 
         private void NodeCanvas_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            // Clear any live drag preview offsets after a drag finishes
+            if (_currentViewModel != null)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                {
+                    if (NodeCanvas != null && !NodeCanvas.IsDragging)
+                    {
+                        _currentViewModel?.ClearDragPreviewLocations();
+                    }
+                });
+            }
+
             if (_leftClickEmptyCanvasStart is not Point start)
             {
                 return;
@@ -357,10 +521,25 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             Point end = e.GetPosition(NodeCanvas);
             _leftClickEmptyCanvasStart = null;
 
-            // Plain single click on empty canvas (not a pan drag) clears selection
-            if (Math.Abs(end.X - start.X) <= 4 && Math.Abs(end.Y - start.Y) <= 4)
+            // Plain single click on empty canvas (not a pan drag):
+            // If clicked on a nested group frame's header pill, select the whole group (and highlight its full expression!).
+            // Otherwise clear selection.
+            if (Math.Abs(end.X - start.X) <= 4 && Math.Abs(end.Y - start.Y) <= 4 && _currentViewModel != null)
             {
-                _currentViewModel?.SelectedNodes.Clear();
+                Point worldPt = NodeCanvas.MouseLocation;
+                // Check innermost frame headers first
+                ConditionGroupFrame hitFrame = _currentViewModel.GroupFrames
+                    .OrderByDescending(f => f.NestingDepth)
+                    .FirstOrDefault(f => !f.HeaderRect.IsEmpty && f.HeaderRect.Contains(worldPt));
+
+                if (hitFrame != null)
+                {
+                    _currentViewModel.SelectGroupFrame(hitFrame);
+                }
+                else
+                {
+                    _currentViewModel.SelectedNodes.Clear();
+                }
             }
         }
 
@@ -420,6 +599,48 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             menu.Placement = PlacementMode.MousePoint;
             menu.IsOpen = true;
             e.Handled = true;
+        }
+
+        private void ItemContainer_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (sender is not ItemContainer container)
+            {
+                return;
+            }
+
+            if (_previewLocationHandlers.ContainsKey(container))
+            {
+                return;
+            }
+
+            PreviewLocationChanged handler = newLocation =>
+            {
+                if (container.DataContext is ConditionVisualNode visual)
+                {
+                    visual.DragPreviewLocation = newLocation;
+                    _currentViewModel?.UpdateGroupFrameBounds();
+                }
+            };
+            _previewLocationHandlers[container] = handler;
+            container.PreviewLocationChanged += handler;
+        }
+
+        private void ItemContainer_Unloaded(object sender, RoutedEventArgs e)
+        {
+            if (sender is ItemContainer container &&
+                _previewLocationHandlers.Remove(container, out PreviewLocationChanged handler))
+            {
+                container.PreviewLocationChanged -= handler;
+            }
+        }
+
+        private void ItemContainer_LocationChanged(object sender, RoutedEventArgs e)
+        {
+            if (sender is ItemContainer { DataContext: ConditionVisualNode visual })
+            {
+                visual.DragPreviewLocation = null;
+                _currentViewModel?.UpdateGroupFrameBounds();
+            }
         }
 
         private void ItemContainer_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -493,6 +714,18 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
             if (Keyboard.FocusedElement is TextBoxBase or ComboBox or ComboBoxItem)
             {
+                return;
+            }
+
+            if (e.Key == Key.Escape)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                {
+                    if (NodeCanvas != null && !NodeCanvas.IsDragging)
+                    {
+                        _currentViewModel?.ClearDragPreviewLocations();
+                    }
+                });
                 return;
             }
 
@@ -587,6 +820,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             }
         }
 
+        private static Brush FreezeBrush(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
+
         private static T FindAncestor<T>(DependencyObject current) where T : DependencyObject
         {
             while (current != null)
@@ -596,7 +836,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                     return found;
                 }
 
-                current = VisualTreeHelper.GetParent(current);
+                current = current is Visual or Visual3D
+                    ? VisualTreeHelper.GetParent(current)
+                    : LogicalTreeHelper.GetParent(current);
             }
             return null;
         }
