@@ -1,0 +1,1200 @@
+<UserControl x:Class="LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.NodeView.ScriptNodeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:nodify="https://miroiu.github.io/nodify"
+             xmlns:fa="http://schemas.fontawesome.com/icons/"
+             xmlns:local="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.NodeView"
+             mc:Ignorable="d"
+             d:DesignHeight="540" d:DesignWidth="1040"
+             Background="#1A1B1F"
+             Foreground="#E6E9F0"
+             PreviewKeyDown="ScriptNodeView_PreviewKeyDown">
+    <UserControl.Resources>
+        <local:ScriptZoomPercentConverter x:Key="ZoomPercentConverter"/>
+        <local:ScriptBoolToVisConverter x:Key="BoolToVisConverter"/>
+        <local:ScriptNonEmptyStringToVisConverter x:Key="NonEmptyStringToVisConverter"/>
+
+        <!-- Dark Canvas Brushes -->
+        <SolidColorBrush x:Key="CanvasBackgroundBrush" Color="#1A1B1F"/>
+        <SolidColorBrush x:Key="CanvasToolbarBrush" Color="#202228"/>
+        <SolidColorBrush x:Key="CanvasToolbarBorderBrush" Color="#323640"/>
+        <SolidColorBrush x:Key="NodeSurfaceBrush" Color="#242730"/>
+        <SolidColorBrush x:Key="NodeControlBgBrush" Color="#191B21"/>
+        <SolidColorBrush x:Key="NodeControlBorderBrush" Color="#3F4452"/>
+        <SolidColorBrush x:Key="NodeControlHoverBorderBrush" Color="#657088"/>
+        <SolidColorBrush x:Key="NodeTextBrush" Color="#EEF1F8"/>
+        <SolidColorBrush x:Key="NodeMutedTextBrush" Color="#9AA3B5"/>
+        <SolidColorBrush x:Key="NodeDangerBrush" Color="#C94A4A"/>
+
+        <!-- Toolbar Button Style -->
+        <Style x:Key="CanvasToolbarButton" TargetType="Button">
+            <Setter Property="Background" Value="#2A2D36"/>
+            <Setter Property="BorderBrush" Value="#3E4350"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{StaticResource NodeTextBrush}"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="Margin" Value="2,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#353945"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#5B6378"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#252831"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Primary Green Add Button -->
+        <Style x:Key="CanvasPrimaryButton" TargetType="Button" BasedOn="{StaticResource CanvasToolbarButton}">
+            <Setter Property="Background" Value="#233C2C"/>
+            <Setter Property="BorderBrush" Value="#3C8D58"/>
+            <Setter Property="Foreground" Value="#D7F5E1"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2D523B"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#4FB372"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1E3526"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Inline Node Icon Button -->
+        <Style x:Key="NodeIconButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{StaticResource NodeMutedTextBrush}"/>
+            <Setter Property="Padding" Value="4,2"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#38FFFFFF"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#50FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="NodeDeleteIconButton" TargetType="Button" BasedOn="{StaticResource NodeIconButton}">
+            <Setter Property="Content" Value="✕"/>
+            <Setter Property="ToolTip" Value="Delete node (Del)"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="3" SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource NodeDangerBrush}"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Compact Dark Code TextBox inside Node Cards -->
+        <Style x:Key="NodeCodeTextBox" TargetType="TextBox">
+            <Setter Property="Background" Value="{StaticResource NodeControlBgBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource NodeTextBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource NodeControlBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CaretBrush" Value="{StaticResource NodeTextBrush}"/>
+            <Setter Property="SelectionBrush" Value="#3A6DA8"/>
+            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Padding" Value="6,3"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4"
+                                SnapsToDevicePixels="True">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="0" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource NodeControlHoverBorderBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#7EA8E8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Dark Toolbar ComboBox -->
+        <Style x:Key="ToolbarTargetComboBox" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="Background" Value="#2A2D36"/>
+            <Setter Property="Foreground" Value="{StaticResource NodeTextBrush}"/>
+            <Setter Property="BorderBrush" Value="#3E4350"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="7,3"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="MinWidth" Value="180"/>
+            <Setter Property="MaxWidth" Value="300"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ComboBoxItem">
+                        <Setter Property="Background" Value="#20232B"/>
+                        <Setter Property="Foreground" Value="#EEF1F8"/>
+                        <Setter Property="Padding" Value="7,4"/>
+                        <Style.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter Property="Background" Value="#345682"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Pin ContextMenu -->
+        <ContextMenu x:Key="PinContextMenu" x:Shared="False"
+                     DataContext="{Binding PlacementTarget, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="Break Connection(s)"
+                      Command="{Binding Tag}"
+                      CommandParameter="{Binding DataContext}"/>
+        </ContextMenu>
+
+        <!-- Pure 14x14 Circular Pin Dot Connector (labels live outside so they NEVER clip!) -->
+        <Style x:Key="ScriptPinDotStyle" TargetType="nodify:Connector">
+            <Setter Property="Width" Value="14"/>
+            <Setter Property="Height" Value="14"/>
+            <Setter Property="Anchor" Value="{Binding Anchor, Mode=OneWayToSource}"/>
+            <Setter Property="IsConnected" Value="{Binding IsConnected, Mode=OneWay}"/>
+            <Setter Property="BorderBrush" Value="{Binding Color}"/>
+            <Setter Property="Background" Value="#1B1D24"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTip" Value="{Binding ToolTipText}"/>
+            <Setter Property="Tag" Value="{Binding DisconnectConnectorCommand, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"/>
+            <Setter Property="ContextMenu" Value="{StaticResource PinContextMenu}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="nodify:Connector">
+                        <Grid Width="14" Height="14" Background="Transparent">
+                            <Ellipse x:Name="PinCircle"
+                                     Width="11" Height="11"
+                                     Stroke="{TemplateBinding BorderBrush}"
+                                     StrokeThickness="2"
+                                     Fill="{TemplateBinding Background}"
+                                     HorizontalAlignment="Center"
+                                     VerticalAlignment="Center"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsConnected" Value="True">
+                                <Setter TargetName="PinCircle" Property="Fill" Value="{Binding Color}"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="PinCircle" Property="Stroke" Value="White"/>
+                                <Setter TargetName="PinCircle" Property="Fill" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Main Script Visual Node Card DataTemplate -->
+        <DataTemplate DataType="{x:Type local:ScriptVisualNode}">
+            <Border x:Name="CardBorder"
+                    MinWidth="240" MaxWidth="520"
+                    CornerRadius="8"
+                    Background="{StaticResource NodeSurfaceBrush}"
+                    BorderBrush="{Binding AccentBrush}"
+                    BorderThickness="1.6"
+                    SnapsToDevicePixels="True">
+                <Border.Effect>
+                    <DropShadowEffect Color="Black" BlurRadius="14" ShadowDepth="3" Opacity="0.45"/>
+                </Border.Effect>
+                <StackPanel>
+                    <!-- HEADER -->
+                    <Border Background="{Binding HeaderTintBrush}"
+                            CornerRadius="6.5,6.5,0,0"
+                            Padding="7,5">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Button Grid.Column="0"
+                                    Style="{StaticResource NodeIconButton}"
+                                    Command="{Binding ToggleCollapseCommand}"
+                                    local:ScriptNodeInlineEditing.IsEditor="True"
+                                    ToolTip="Collapse / Expand"
+                                    Margin="0,0,4,0">
+                                <TextBlock x:Name="CollapseGlyph" Text="⌄" FontSize="12" Margin="0,-2,0,0"/>
+                            </Button>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <fa:ImageAwesome Icon="Solid_Play" Width="10" Height="10" Foreground="{Binding AccentBrush}" Margin="0,0,6,0"
+                                                 Visibility="{Binding IsEntry, Converter={StaticResource BoolToVisConverter}}"/>
+                                <fa:ImageAwesome Icon="Solid_CodeBranch" Width="10" Height="10" Foreground="{Binding AccentBrush}" Margin="0,0,6,0"
+                                                 Visibility="{Binding IsBranch, Converter={StaticResource BoolToVisConverter}}"/>
+                                <fa:ImageAwesome Icon="Solid_SyncAlt" Width="11" Height="11" Foreground="{Binding AccentBrush}" Margin="0,0,6,0"
+                                                 Visibility="{Binding IsLoop, Converter={StaticResource BoolToVisConverter}}"/>
+                                <fa:ImageAwesome Icon="Solid_Random" Width="11" Height="11" Foreground="{Binding AccentBrush}" Margin="0,0,6,0"
+                                                 Visibility="{Binding IsSwitch, Converter={StaticResource BoolToVisConverter}}"/>
+                                <TextBlock Text="{Binding HeaderTitle}" FontWeight="Bold" FontSize="12" Foreground="{StaticResource NodeTextBrush}"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="6,0,0,0"
+                                        local:ScriptNodeInlineEditing.IsEditor="True">
+                                <!-- Add Local button on Entry node (Function bodies only) -->
+                                <Button Style="{StaticResource NodeIconButton}"
+                                        Content="+ Local"
+                                        FontWeight="SemiBold"
+                                        Foreground="#A7F3D0"
+                                        ToolTip="Add a local variable declaration to this function"
+                                        Command="{Binding DataContext.AddLocalVariableCommand, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"
+                                        Visibility="{Binding ShowLocalsEditor, Converter={StaticResource BoolToVisConverter}}"/>
+
+                                <!-- Add Case button on Switch node -->
+                                <Button Style="{StaticResource NodeIconButton}"
+                                        Content="+ Case"
+                                        FontWeight="SemiBold"
+                                        Foreground="#E9D5FF"
+                                        ToolTip="Add a new Case branch to this Switch"
+                                        Command="{Binding DataContext.AddSwitchCaseCommand, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"
+                                        CommandParameter="{Binding}"
+                                        Visibility="{Binding IsSwitch, Converter={StaticResource BoolToVisConverter}}"/>
+
+                                <!-- Add Value button on Enum node -->
+                                <Button Style="{StaticResource NodeIconButton}"
+                                        Content="+ Value"
+                                        FontWeight="SemiBold"
+                                        Foreground="#E9D5FF"
+                                        ToolTip="Add a new enum value"
+                                        Command="{Binding DataContext.AddEnumValueCommand, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"
+                                        CommandParameter="{Binding}"
+                                        Visibility="{Binding IsEnumDecl, Converter={StaticResource BoolToVisConverter}}"/>
+
+                                <!-- Delete button on all non-Entry / non-root nodes -->
+                                <Button Style="{StaticResource NodeDeleteIconButton}"
+                                        Command="{Binding DataContext.DeleteNodeCommand, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"
+                                        CommandParameter="{Binding}"
+                                        Visibility="{Binding CanDelete, Converter={StaticResource BoolToVisConverter}}"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- UNATTACHED BANNER -->
+                    <Border Background="#3B3122" Padding="8,2"
+                            Visibility="{Binding IsDetached, Converter={StaticResource BoolToVisConverter}}">
+                        <TextBlock Text="UNATTACHED — wire In to include in generated script"
+                                   FontSize="10" Foreground="#F0C674" FontWeight="SemiBold"/>
+                    </Border>
+
+                    <!-- BODY (collapsible) -->
+                    <Border Padding="10,8,10,6"
+                            Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVisConverter}}">
+                        <Grid local:ScriptNodeInlineEditing.IsEditor="True">
+                            <!-- 1) ENTRY NODE: Signature + Editable Local Variables -->
+                            <StackPanel Visibility="{Binding IsEntry, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBlock Text="{Binding PrimaryText}"
+                                           FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="#DCFCE7"
+                                           TextWrapping="Wrap" MaxWidth="380"
+                                           ToolTip="{Binding PrimaryText}"/>
+                                <ItemsControl ItemsSource="{Binding Locals}" Margin="0,6,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type local:ScriptLocalVariable}">
+                                            <Grid Margin="0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox Grid.Column="0" Style="{StaticResource NodeCodeTextBox}" MinWidth="210"
+                                                         Text="{Binding Declaration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                                <Button Grid.Column="1" Style="{StaticResource NodeDeleteIconButton}" Margin="4,0,0,0"
+                                                        ToolTip="Remove local variable"
+                                                        Command="{Binding DataContext.RemoveLocalVariableCommand, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"
+                                                        CommandParameter="{Binding}"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+
+                            <!-- 2) CALL / ACTION -->
+                            <StackPanel Visibility="{Binding IsCall, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBlock Text="Expression / Call" FontSize="10.5" Foreground="{StaticResource NodeMutedTextBrush}" Margin="0,0,0,3"/>
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="230" MaxWidth="440"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 3) SET VARIABLE -->
+                            <StackPanel Visibility="{Binding IsSetVariable, Converter={StaticResource BoolToVisConverter}}">
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Target:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="180"
+                                             Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Value:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="180"
+                                             Text="{Binding SecondaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- 4) BRANCH (IF / ELSE) -->
+                            <StackPanel Visibility="{Binding IsBranch, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBlock Text="If Condition" FontSize="10.5" Foreground="{StaticResource NodeMutedTextBrush}" Margin="0,0,0,3"/>
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="230" MaxWidth="440"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 5) FOR LOOP -->
+                            <StackPanel Visibility="{Binding IsForLoop, Converter={StaticResource BoolToVisConverter}}">
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="52"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Init:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="180"
+                                             Text="{Binding SecondaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="52"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Cond:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="180"
+                                             Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="52"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Step:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="180"
+                                             Text="{Binding TertiaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- 6) WHILE LOOP -->
+                            <StackPanel Visibility="{Binding IsWhileLoop, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBlock Text="While Condition" FontSize="10.5" Foreground="{StaticResource NodeMutedTextBrush}" Margin="0,0,0,3"/>
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="220"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 7) FOREACH LOOP -->
+                            <StackPanel Visibility="{Binding IsForEachLoop, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBlock Text="Iterator Call" FontSize="10.5" Foreground="{StaticResource NodeMutedTextBrush}" Margin="0,0,0,3"/>
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="240"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 8) DO-UNTIL LOOP -->
+                            <StackPanel Visibility="{Binding IsDoUntilLoop, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBlock Text="Until Condition" FontSize="10.5" Foreground="{StaticResource NodeMutedTextBrush}" Margin="0,0,0,3"/>
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="220"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 9) SWITCH -->
+                            <StackPanel Visibility="{Binding IsSwitch, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBlock Text="Switch Expression" FontSize="10.5" Foreground="{StaticResource NodeMutedTextBrush}" Margin="0,0,0,3"/>
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="220"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 10) RETURN -->
+                            <StackPanel Visibility="{Binding IsReturn, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBlock Text="Return Value (leave blank for void return)" FontSize="10.5" Foreground="{StaticResource NodeMutedTextBrush}" Margin="0,0,0,3"/>
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="200"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 11) BREAK / CONTINUE / STOP -->
+                            <TextBlock Visibility="{Binding IsSimpleTerminal, Converter={StaticResource BoolToVisConverter}}"
+                                       Text="{Binding HeaderTitle}"
+                                       FontWeight="SemiBold" FontSize="12"
+                                       Foreground="#FDBA74" HorizontalAlignment="Center"/>
+
+                            <!-- 12) LABEL -->
+                            <StackPanel Visibility="{Binding IsLabel, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBlock Text="Label Name" FontSize="10.5" Foreground="{StaticResource NodeMutedTextBrush}" Margin="0,0,0,3"/>
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="180"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 13) GOTO -->
+                            <StackPanel Visibility="{Binding IsGoto, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBlock Text="Target Label" FontSize="10.5" Foreground="{StaticResource NodeMutedTextBrush}" Margin="0,0,0,3"/>
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="180"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 14) ASSERT -->
+                            <StackPanel Visibility="{Binding IsAssert, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBlock Text="Assert Condition" FontSize="10.5" Foreground="{StaticResource NodeMutedTextBrush}" Margin="0,0,0,3"/>
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="210"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 15) COMMENT -->
+                            <StackPanel Visibility="{Binding IsComment, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="220" MaxWidth="420"
+                                         AcceptsReturn="True" TextWrapping="Wrap"
+                                         Foreground="#94A3B8"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 16) RAW STATEMENT -->
+                            <StackPanel Visibility="{Binding IsRawStatement, Converter={StaticResource BoolToVisConverter}}">
+                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="220" MaxWidth="440"
+                                         Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+
+                            <!-- 17) DEFAULT PROPERTY ASSIGNMENT -->
+                            <StackPanel Visibility="{Binding IsPropertyAssign, Converter={StaticResource BoolToVisConverter}}">
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="58"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Property:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="185"
+                                             Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="58"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Value:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="185" MaxWidth="420"
+                                             TextWrapping="Wrap"
+                                             Text="{Binding SecondaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- 18) SUBOBJECT (Begin Object / Begin Template) -->
+                            <StackPanel Visibility="{Binding IsSubobject, Converter={StaticResource BoolToVisConverter}}">
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Class:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="185"
+                                             Text="{Binding SecondaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Name:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="185"
+                                             Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <CheckBox Content="Begin Template (instead of Begin Object)"
+                                          IsChecked="{Binding IsTemplate, Mode=TwoWay}"
+                                          Foreground="{StaticResource NodeMutedTextBrush}"
+                                          FontSize="11" Margin="48,2,0,0"/>
+                            </StackPanel>
+
+                            <!-- 19) VARIABLE DECLARATION -->
+                            <StackPanel Visibility="{Binding IsVarDecl, Converter={StaticResource BoolToVisConverter}}">
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Spec:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="185"
+                                             Text="{Binding SecondaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="var, var(), var(Category) config transient, etc."/>
+                                </Grid>
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Type:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="185"
+                                             Text="{Binding TertiaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="int, bool, float, string, name, array&lt;Actor&gt;, etc."/>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Name:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="185"
+                                             Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- 20) CONST DECLARATION -->
+                            <StackPanel Visibility="{Binding IsConstDecl, Converter={StaticResource BoolToVisConverter}}">
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Name:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="185"
+                                             Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Value:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="185"
+                                             Text="{Binding SecondaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- 21) ENUM DECLARATION -->
+                            <StackPanel Visibility="{Binding IsEnumDecl, Converter={StaticResource BoolToVisConverter}}">
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="48"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Name:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="185"
+                                             Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <ItemsControl ItemsSource="{Binding EnumValues}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type local:ScriptEnumValueItem}">
+                                            <Grid Margin="0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox Grid.Column="0" Style="{StaticResource NodeCodeTextBox}" MinWidth="195"
+                                                         Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                                <Button Grid.Column="1" Style="{StaticResource NodeDeleteIconButton}" Margin="4,0,0,0"
+                                                        ToolTip="Remove enum value"
+                                                        Command="{Binding DataContext.RemoveEnumValueCommand, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"
+                                                        CommandParameter="{Binding}"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+
+                            <!-- 22) STRUCT DECLARATION -->
+                            <StackPanel Visibility="{Binding IsStructDecl, Converter={StaticResource BoolToVisConverter}}">
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Name:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="180"
+                                             Text="{Binding PrimaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </Grid>
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Spec:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="180"
+                                             Text="{Binding SecondaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Optional struct specifiers: native, immutable, atomic, transient"/>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Extends:" FontSize="11" Foreground="{StaticResource NodeMutedTextBrush}" VerticalAlignment="Center"/>
+                                    <TextBox Grid.Column="1" Style="{StaticResource NodeCodeTextBox}" MinWidth="180"
+                                             Text="{Binding TertiaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Optional parent struct name"/>
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- PIN BAR: In (Left) | Dynamic Output Pins (Right, NEVER clipped!) -->
+                    <Border Background="#1D2028"
+                            BorderBrush="#313542"
+                            BorderThickness="0,1,0,0"
+                            CornerRadius="0,0,6.5,6.5"
+                            Padding="6,6">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Left: In Pin -->
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,12,0"
+                                        Visibility="{Binding HasInputPin, Converter={StaticResource BoolToVisConverter}}">
+                                <nodify:Connector DataContext="{Binding InputPin}" Style="{StaticResource ScriptPinDotStyle}"/>
+                                <TextBlock Text="In" FontSize="11.5" FontWeight="SemiBold" Foreground="#C4CCE0" VerticalAlignment="Center" Margin="5,0,0,0"/>
+                            </StackPanel>
+
+                            <!-- Right: Output Pins stacked cleanly with full unclipped labels -->
+                            <ItemsControl Grid.Column="2" ItemsSource="{Binding OutputPins}" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type local:ScriptPin}">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,2,2">
+                                            <!-- Editable Case Value + Delete for Switch Case pins -->
+                                            <StackPanel Orientation="Horizontal"
+                                                        local:ScriptNodeInlineEditing.IsEditor="True"
+                                                        Visibility="{Binding IsSwitchCase, Converter={StaticResource BoolToVisConverter}}">
+                                                <Button Style="{StaticResource NodeDeleteIconButton}" Padding="3,0" Margin="0,0,4,0"
+                                                        ToolTip="Remove this Case"
+                                                        Command="{Binding DataContext.RemoveSwitchCaseCommand, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"
+                                                        CommandParameter="{Binding}"/>
+                                                <TextBlock Text="Case" FontSize="11" FontWeight="SemiBold" Foreground="{Binding Color}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Style="{StaticResource NodeCodeTextBox}" MinWidth="64" MaxWidth="140" Margin="0,0,6,0" Padding="4,1"
+                                                         Text="{Binding CaseValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+
+                                            <!-- Standard Pin Label (hidden when SwitchCase renders inline Case editor) -->
+                                            <TextBlock Text="{Binding Label}"
+                                                       FontSize="11.5" FontWeight="SemiBold"
+                                                       Foreground="{Binding Color}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,0,6,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsSwitchCase}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+
+                                            <nodify:Connector Style="{StaticResource ScriptPinDotStyle}"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsCollapsed}" Value="True">
+                    <Setter TargetName="CollapseGlyph" Property="Text" Value="›"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDetached}" Value="True">
+                    <Setter TargetName="CardBorder" Property="Opacity" Value="0.86"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid>
+        <!-- Unsupported / Non-executable export message -->
+        <Border Background="{StaticResource CanvasBackgroundBrush}"
+                Visibility="{Binding IsUnsupported, Converter={StaticResource BoolToVisConverter}}">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" Margin="24">
+                <fa:ImageAwesome Icon="Solid_ProjectDiagram" Width="32" Height="32" Foreground="#5A6378" Margin="0,0,0,12"/>
+                <TextBlock Text="{Binding UnsupportedMessage}"
+                           Foreground="{StaticResource NodeMutedTextBrush}"
+                           FontSize="13" TextWrapping="Wrap" TextAlignment="Center"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Editable Script Node Canvas -->
+        <DockPanel Visibility="{Binding IsSupported, Converter={StaticResource BoolToVisConverter}}">
+            <!-- TOP TOOLBAR -->
+            <Border DockPanel.Dock="Top"
+                    Background="{StaticResource CanvasToolbarBrush}"
+                    BorderBrush="{StaticResource CanvasToolbarBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="8,5">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: Function/State selector + Add Node controls -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal">
+                        <ComboBox Style="{StaticResource ToolbarTargetComboBox}"
+                                  ItemsSource="{Binding Targets}"
+                                  SelectedItem="{Binding SelectedTarget, Mode=TwoWay}"
+                                  Margin="0,0,8,0"
+                                  ToolTip="Select which Function or State body in this script to edit as nodes"
+                                  Visibility="{Binding HasMultipleTargets, Converter={StaticResource BoolToVisConverter}}"/>
+
+                        <!-- Executable (Function / State) quick add buttons -->
+                        <StackPanel Orientation="Horizontal"
+                                    Visibility="{Binding IsExecutableTarget, Converter={StaticResource BoolToVisConverter}}">
+                            <Button x:Name="AddNodeMenuButton"
+                                    Style="{StaticResource CanvasPrimaryButton}"
+                                    Click="AddNodeMenuButton_Click"
+                                    ToolTip="Add any UnrealScript statement node">
+                                <StackPanel Orientation="Horizontal">
+                                    <fa:ImageAwesome Icon="Solid_Plus" Width="10" Height="10" Foreground="#74E39B" Margin="0,0,6,0"/>
+                                    <TextBlock Text="Add Node ▾"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource CanvasToolbarButton}" Margin="6,0,2,0"
+                                    Click="QuickAddCall_Click" ToolTip="Add a Function Call / Action statement">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="#4A9EE8" Margin="0,0,5,0"/>
+                                    <TextBlock Text="+ Call"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource CanvasToolbarButton}"
+                                    Click="QuickAddSet_Click" ToolTip="Add a Set Variable assignment statement">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="#2FBA98" Margin="0,0,5,0"/>
+                                    <TextBlock Text="+ Set"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource CanvasToolbarButton}"
+                                    Click="QuickAddBranch_Click" ToolTip="Add an If / Else branch node">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="#E08A38" Margin="0,0,5,0"/>
+                                    <TextBlock Text="+ If"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource CanvasToolbarButton}"
+                                    Click="QuickAddLoop_Click" ToolTip="Add a For / While / ForEach loop node">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="#818CF8" Margin="0,0,5,0"/>
+                                    <TextBlock Text="+ Loop ▾"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource CanvasToolbarButton}"
+                                    Click="QuickAddReturn_Click" ToolTip="Add a Return node">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="#F472B6" Margin="0,0,5,0"/>
+                                    <TextBlock Text="+ Return"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+
+                        <!-- DefaultProperties / Properties quick add buttons -->
+                        <StackPanel Orientation="Horizontal"
+                                    Visibility="{Binding IsDefaultsTarget, Converter={StaticResource BoolToVisConverter}}">
+                            <Button Style="{StaticResource CanvasPrimaryButton}"
+                                    Click="QuickAddProperty_Click" ToolTip="Add a default property assignment">
+                                <StackPanel Orientation="Horizontal">
+                                    <fa:ImageAwesome Icon="Solid_Plus" Width="10" Height="10" Foreground="#74E39B" Margin="0,0,6,0"/>
+                                    <TextBlock Text="Add Property"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource CanvasToolbarButton}" Margin="6,0,2,0"
+                                    Click="QuickAddSubobject_Click" ToolTip="Add a Begin Object / Begin Template subobject">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="#C084FC" Margin="0,0,5,0"/>
+                                    <TextBlock Text="+ Subobject"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource CanvasToolbarButton}"
+                                    Click="QuickAddComment_Click" ToolTip="Add a comment">
+                                <TextBlock Text="+ Comment"/>
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Class Declarations quick add buttons -->
+                        <StackPanel Orientation="Horizontal"
+                                    Visibility="{Binding IsClassDeclarationsTarget, Converter={StaticResource BoolToVisConverter}}">
+                            <Button Style="{StaticResource CanvasPrimaryButton}"
+                                    Click="QuickAddVarDecl_Click" ToolTip="Add a class variable declaration (var)">
+                                <StackPanel Orientation="Horizontal">
+                                    <fa:ImageAwesome Icon="Solid_Plus" Width="10" Height="10" Foreground="#74E39B" Margin="0,0,6,0"/>
+                                    <TextBlock Text="Add Variable"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource CanvasToolbarButton}" Margin="6,0,2,0"
+                                    Click="QuickAddConstDecl_Click" ToolTip="Add a const declaration">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="#FBBF24" Margin="0,0,5,0"/>
+                                    <TextBlock Text="+ Const"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource CanvasToolbarButton}"
+                                    Click="QuickAddEnumDecl_Click" ToolTip="Add an enum declaration">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="#C084FC" Margin="0,0,5,0"/>
+                                    <TextBlock Text="+ Enum"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource CanvasToolbarButton}"
+                                    Click="QuickAddStructDecl_Click" ToolTip="Add a struct declaration">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="#818CF8" Margin="0,0,5,0"/>
+                                    <TextBlock Text="+ Struct"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Standalone Struct quick add buttons -->
+                        <StackPanel Orientation="Horizontal"
+                                    Visibility="{Binding IsStandaloneStructTarget, Converter={StaticResource BoolToVisConverter}}">
+                            <Button Style="{StaticResource CanvasPrimaryButton}"
+                                    Click="QuickAddVarDecl_Click" ToolTip="Add a member variable to this struct">
+                                <StackPanel Orientation="Horizontal">
+                                    <fa:ImageAwesome Icon="Solid_Plus" Width="10" Height="10" Foreground="#74E39B" Margin="0,0,6,0"/>
+                                    <TextBlock Text="Add Member Var"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource CanvasToolbarButton}" Margin="6,0,2,0"
+                                    Click="QuickAddProperty_Click" ToolTip="Add a structdefaultproperties assignment">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="#FBBF24" Margin="0,0,5,0"/>
+                                    <TextBlock Text="+ Struct Default"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Center Hint -->
+                    <TextBlock Grid.Column="1"
+                               Text="Left-drag to pan · Shift+drag to multi-select · Drag pins to connect · Alt+click/drag to break"
+                               FontSize="11"
+                               Foreground="{StaticResource NodeMutedTextBrush}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="10,0"/>
+
+                    <!-- Right Layout & Zoom Controls -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                        <Button Style="{StaticResource CanvasToolbarButton}"
+                                Click="AutoLayout_Click"
+                                ToolTip="Auto-arrange script flow left-to-right (Ctrl+L)">
+                            <StackPanel Orientation="Horizontal">
+                                <fa:ImageAwesome Icon="Solid_ProjectDiagram" Width="12" Height="12" Foreground="#7CE0A0" Margin="0,0,6,0"/>
+                                <TextBlock Text="Auto Layout"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Border Width="1" Background="{StaticResource CanvasToolbarBorderBrush}" Margin="6,3"/>
+
+                        <Button Style="{StaticResource CanvasToolbarButton}" Content="−" Padding="7,3"
+                                Click="ZoomOut_Click" ToolTip="Zoom out"/>
+                        <Button Style="{StaticResource CanvasToolbarButton}" MinWidth="48" Padding="6,3"
+                                Content="{Binding ViewportZoom, ElementName=NodeCanvas, Converter={StaticResource ZoomPercentConverter}}"
+                                Click="ZoomReset_Click" ToolTip="Reset zoom to 100%"/>
+                        <Button Style="{StaticResource CanvasToolbarButton}" Content="+" Padding="7,3"
+                                Click="ZoomIn_Click" ToolTip="Zoom in"/>
+                        <Button Style="{StaticResource CanvasToolbarButton}" Padding="7,4" Margin="4,0,0,0"
+                                Click="FitToView_Click" ToolTip="Fit all nodes into view (F)">
+                            <fa:ImageAwesome Icon="Solid_Expand" Width="12" Height="12" Foreground="{StaticResource NodeTextBrush}"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- BOTTOM STATUS & CODE PREVIEW BAR -->
+            <Border DockPanel.Dock="Bottom"
+                    Background="{StaticResource CanvasToolbarBrush}"
+                    BorderBrush="{StaticResource CanvasToolbarBorderBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="8,5">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right"
+                            Style="{StaticResource CanvasToolbarButton}"
+                            Margin="6,0,0,0" Padding="7,4"
+                            Click="CopyCode_Click"
+                            ToolTip="Copy generated UnrealScript body to clipboard">
+                        <fa:ImageAwesome Icon="Regular_Copy" Width="12" Height="12" Foreground="{StaticResource NodeTextBrush}"/>
+                    </Button>
+
+                    <Border DockPanel.Dock="Right"
+                            Background="#3E321F" BorderBrush="#A67E36" BorderThickness="1"
+                            CornerRadius="4" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center"
+                            Visibility="{Binding HasDetachedNodes, Converter={StaticResource BoolToVisConverter}}">
+                        <TextBlock Text="{Binding DetachedStatusText}" FontSize="11" Foreground="#F2CB78"/>
+                    </Border>
+
+                    <TextBlock DockPanel.Dock="Right"
+                               Text="{Binding StatusMessage}"
+                               FontSize="11" Foreground="#F08A8A"
+                               VerticalAlignment="Center" Margin="8,0,0,0"
+                               Visibility="{Binding StatusMessage, Converter={StaticResource NonEmptyStringToVisConverter}}"/>
+
+                    <TextBlock DockPanel.Dock="Left"
+                               Text="Generated Script"
+                               FontSize="11" FontWeight="SemiBold"
+                               Foreground="{StaticResource NodeMutedTextBrush}"
+                               VerticalAlignment="Center" Margin="0,0,8,0"/>
+
+                    <TextBox IsReadOnly="True"
+                             Text="{Binding GeneratedCodePreview, Mode=OneWay}"
+                             Background="#16181D"
+                             Foreground="#CFD6E4"
+                             BorderBrush="#323744"
+                             BorderThickness="1"
+                             FontFamily="Consolas"
+                             FontSize="11"
+                             Padding="6,3"
+                             MaxHeight="52"
+                             VerticalScrollBarVisibility="Auto"
+                             ToolTip="{Binding GeneratedCodePreview}"/>
+                </DockPanel>
+            </Border>
+
+            <!-- MAIN NODIFY CANVAS -->
+            <Grid Background="{StaticResource CanvasBackgroundBrush}" ClipToBounds="True">
+                <local:ScriptNodeGrid x:Name="NodeGrid"
+                                      IsHitTestVisible="False"
+                                      Origin="{Binding ViewportLocation, ElementName=NodeCanvas}"
+                                      Zoom="{Binding ViewportZoom, ElementName=NodeCanvas}"/>
+
+                <nodify:NodifyEditor x:Name="NodeCanvas"
+                                     ItemsSource="{Binding Nodes}"
+                                     Connections="{Binding Connections}"
+                                     SelectedItems="{Binding SelectedNodes}"
+                                     ConnectionCompletedCommand="{Binding ConnectCommand}"
+                                     DisconnectConnectorCommand="{Binding DisconnectCommand}"
+                                     RemoveConnectionCommand="{Binding RemoveConnectionCommand}"
+                                     HasCustomContextMenu="True"
+                                     Background="Transparent"
+                                     Foreground="{StaticResource NodeTextBrush}"
+                                     GridCellSize="4"
+                                     MinViewportZoom="0.2"
+                                     MaxViewportZoom="2.0"
+                                     PreviewMouseLeftButtonDown="NodeCanvas_PreviewMouseLeftButtonDown"
+                                     PreviewMouseLeftButtonUp="NodeCanvas_PreviewMouseLeftButtonUp"
+                                     PreviewMouseRightButtonDown="NodeCanvas_PreviewMouseRightButtonDown"
+                                     MouseRightButtonUp="NodeCanvas_MouseRightButtonUp">
+                    <nodify:NodifyEditor.CuttingLineStyle>
+                        <Style TargetType="nodify:CuttingLine">
+                            <Setter Property="Stroke" Value="#F0524A"/>
+                            <Setter Property="StrokeThickness" Value="2"/>
+                            <Setter Property="StrokeDashArray" Value="4 3"/>
+                        </Style>
+                    </nodify:NodifyEditor.CuttingLineStyle>
+
+                    <nodify:NodifyEditor.ItemContainerStyle>
+                        <Style TargetType="nodify:ItemContainer">
+                            <Setter Property="Location" Value="{Binding Location, Mode=TwoWay}"/>
+                            <Setter Property="BorderBrush" Value="Transparent"/>
+                            <Setter Property="BorderThickness" Value="2"/>
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"/>
+                            <EventSetter Event="SizeChanged" Handler="ItemContainer_SizeChanged"/>
+                            <EventSetter Event="ContextMenuOpening" Handler="ItemContainer_ContextMenuOpening"/>
+                            <Setter Property="ContextMenu">
+                                <Setter.Value>
+                                    <ContextMenu DataContext="{Binding PlacementTarget, RelativeSource={RelativeSource Self}}">
+                                        <MenuItem Header="Add Next Node" Click="NodeContextMenu_OpenAddNext_Click"/>
+                                        <MenuItem Header="Swap True / False Outputs"
+                                                  Command="{Binding Tag.SwapTrueFalseCommand}"
+                                                  CommandParameter="{Binding DataContext}"
+                                                  Visibility="{Binding DataContext.IsBranch, Converter={StaticResource BoolToVisConverter}}"/>
+                                        <MenuItem Header="Add Switch Case"
+                                                  Command="{Binding Tag.AddSwitchCaseCommand}"
+                                                  CommandParameter="{Binding DataContext}"
+                                                  Visibility="{Binding DataContext.IsSwitch, Converter={StaticResource BoolToVisConverter}}"/>
+                                        <MenuItem Header="Add Enum Value"
+                                                  Command="{Binding Tag.AddEnumValueCommand}"
+                                                  CommandParameter="{Binding DataContext}"
+                                                  Visibility="{Binding DataContext.IsEnumDecl, Converter={StaticResource BoolToVisConverter}}"/>
+                                        <Separator Visibility="{Binding DataContext.CanDelete, Converter={StaticResource BoolToVisConverter}}"/>
+                                        <MenuItem Header="Select Downstream Branch"
+                                                  Command="{Binding Tag.SelectBranchCommand}"
+                                                  CommandParameter="{Binding DataContext}"
+                                                  Visibility="{Binding DataContext.CanDelete, Converter={StaticResource BoolToVisConverter}}"/>
+                                        <MenuItem Header="Disconnect All Wires"
+                                                  Command="{Binding Tag.DisconnectNodeCommand}"
+                                                  CommandParameter="{Binding DataContext}"
+                                                  Visibility="{Binding DataContext.CanDelete, Converter={StaticResource BoolToVisConverter}}"/>
+                                        <Separator Visibility="{Binding DataContext.CanDelete, Converter={StaticResource BoolToVisConverter}}"/>
+                                        <MenuItem Header="Duplicate"
+                                                  Command="{Binding Tag.DuplicateNodeCommand}"
+                                                  CommandParameter="{Binding DataContext}"
+                                                  Visibility="{Binding DataContext.CanDelete, Converter={StaticResource BoolToVisConverter}}"/>
+                                        <MenuItem Header="Bypass &amp; Delete (Keep Flow Connected)"
+                                                  Command="{Binding Tag.DeleteAndBypassNodeCommand}"
+                                                  CommandParameter="{Binding DataContext}"
+                                                  Visibility="{Binding DataContext.CanDelete, Converter={StaticResource BoolToVisConverter}}"/>
+                                        <MenuItem Header="Delete"
+                                                  InputGestureText="Del"
+                                                  Command="{Binding Tag.DeleteNodeCommand}"
+                                                  CommandParameter="{Binding DataContext}"
+                                                  Visibility="{Binding DataContext.CanDelete, Converter={StaticResource BoolToVisConverter}}"/>
+                                    </ContextMenu>
+                                </Setter.Value>
+                            </Setter>
+                            <Style.Triggers>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsSelected" Value="True"/>
+                                        <Condition Property="IsPreviewingSelection" Value="{x:Null}"/>
+                                    </MultiTrigger.Conditions>
+                                    <Setter Property="BorderBrush" Value="#E9AD64"/>
+                                </MultiTrigger>
+                                <Trigger Property="IsPreviewingSelection" Value="True">
+                                    <Setter Property="BorderBrush" Value="#E9AD64"/>
+                                </Trigger>
+                                <Trigger Property="nodify:PendingConnection.IsOverElement" Value="True">
+                                    <Setter Property="BorderBrush" Value="#85B9DD"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </nodify:NodifyEditor.ItemContainerStyle>
+
+                    <nodify:NodifyEditor.PendingConnectionTemplate>
+                        <DataTemplate>
+                            <nodify:PendingConnection AllowOnlyConnectors="True"
+                                                      EnableSnapping="True"
+                                                      Stroke="#85B9DD"
+                                                      StrokeThickness="2.2">
+                                <nodify:PendingConnection.Style>
+                                    <Style TargetType="nodify:PendingConnection">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Source.IsInput, RelativeSource={RelativeSource Self}}" Value="True">
+                                                <Setter Property="Direction" Value="Backward"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </nodify:PendingConnection.Style>
+                            </nodify:PendingConnection>
+                        </DataTemplate>
+                    </nodify:NodifyEditor.PendingConnectionTemplate>
+
+                    <nodify:NodifyEditor.ConnectionTemplate>
+                        <DataTemplate DataType="{x:Type local:ScriptConnection}">
+                            <nodify:Connection Source="{Binding Source.Anchor}"
+                                               Target="{Binding Target.Anchor}"
+                                               ArrowSize="7,6"
+                                               Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"
+                                               ToolTip="Alt+click or right-click to break · Right-click to insert a node on wire">
+                                <nodify:Connection.Style>
+                                    <Style TargetType="nodify:Connection">
+                                        <Setter Property="Stroke" Value="{Binding Color}"/>
+                                        <Setter Property="StrokeThickness" Value="2.2"/>
+                                        <Setter Property="OutlineBrush" Value="Transparent"/>
+                                        <Setter Property="OutlineThickness" Value="8"/>
+                                        <Setter Property="Cursor" Value="Hand"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Stroke" Value="#FFFFFF"/>
+                                                <Setter Property="StrokeThickness" Value="3.0"/>
+                                            </Trigger>
+                                            <Trigger Property="nodify:CuttingLine.IsOverElement" Value="True">
+                                                <Setter Property="Stroke" Value="#F0524A"/>
+                                                <Setter Property="StrokeThickness" Value="2.8"/>
+                                                <Setter Property="StrokeDashArray" Value="4 2"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </nodify:Connection.Style>
+                                <nodify:Connection.ContextMenu>
+                                    <ContextMenu DataContext="{Binding PlacementTarget, RelativeSource={RelativeSource Self}}">
+                                        <MenuItem Header="Break Connection"
+                                                  Command="{Binding Tag.RemoveConnectionCommand}"
+                                                  CommandParameter="{Binding DataContext}"/>
+                                        <Separator/>
+                                        <MenuItem Header="Insert Node on Wire..." Click="WireContextMenu_OpenInsert_Click"/>
+                                    </ContextMenu>
+                                </nodify:Connection.ContextMenu>
+                            </nodify:Connection>
+                        </DataTemplate>
+                    </nodify:NodifyEditor.ConnectionTemplate>
+                </nodify:NodifyEditor>
+            </Grid>
+        </DockPanel>
+    </Grid>
+</UserControl>

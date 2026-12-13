@@ -9,6 +9,7 @@
              xmlns:global="clr-namespace:LegendaryExplorer"
              xmlns:errors="clr-namespace:LegendaryExplorerCore.UnrealScript.Compiling.Errors;assembly=LegendaryExplorerCore"
              xmlns:ide="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.IDE"
+             xmlns:nodeView="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.NodeView"
              xmlns:fa5="http://schemas.fontawesome.com/icons/"
              mc:Ignorable="d" 
              d:DesignHeight="450" d:DesignWidth="800"
@@ -32,6 +33,23 @@
                 <RowDefinition Height="100"/>
             </Grid.RowDefinitions>
             <ToolBar ToolBarTray.IsLocked="True" Visibility="Visible">
+                <ToggleButton x:Name="CodeViewToggle" IsChecked="True" Padding="8,2" Click="CodeViewToggle_Click"
+                              ToolTip="UnrealScript text code editor">
+                    <StackPanel Orientation="Horizontal">
+                        <fa5:ImageAwesome Icon="Solid_Code" Width="12" Height="11" Margin="0,0,5,0"
+                                          Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        <TextBlock Text="Code"/>
+                    </StackPanel>
+                </ToggleButton>
+                <ToggleButton x:Name="NodeViewToggle" IsChecked="False" Padding="8,2" Margin="2,0,0,0" Click="NodeViewToggle_Click"
+                              ToolTip="Visual Blueprint / Sequence Editor-style Node View for Functions &amp; States">
+                    <StackPanel Orientation="Horizontal">
+                        <fa5:ImageAwesome Icon="Solid_ProjectDiagram" Width="13" Height="11" Margin="0,0,5,0"
+                                          Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        <TextBlock Text="Nodes"/>
+                    </StackPanel>
+                </ToggleButton>
+                <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                 <Button Content="Theme Editor" Click="ThemePicker_OnClick"/>
                 <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                 <Label IsEnabled="False">Text Size:</Label>
@@ -231,6 +249,7 @@
                     </Style>
                 </avalonedit:TextEditor.Resources>
             </ide:UnrealScriptTextEditor>
+            <nodeView:ScriptNodeView x:Name="NodeViewControl" Grid.Row="1" Visibility="Collapsed"/>
             <GridSplitter Grid.Row="2" Height="5"  HorizontalAlignment="Stretch"/>
             <Grid Grid.Row="3"  HorizontalAlignment="Stretch" >
                 <Grid.ColumnDefinitions>

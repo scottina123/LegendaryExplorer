@@ -20,6 +20,7 @@ using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.IDE;
+using LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.NodeView;
 using LegendaryExplorerCore.Gammtek.Extensions;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Misc;
@@ -107,6 +108,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor
 
             ApplyThemeColors();
             SyntaxInfo.ThemeChanged += OnThemeChanged;
+
+            NodeViewControl.DataContext = _nodeGraphViewModel;
+            NodeViewControl.ScriptSourceGenerated += NodeViewControl_ScriptSourceGenerated;
         }
 
         public override bool CanParse(ExportEntry exportEntry) =>
@@ -167,8 +171,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor
         {
             CurrentLoadedExport = null;
             AST = null;
+            _decompiledAst = null;
+            _lastSourceFromNodeView = null;
             ScriptText = string.Empty;
             OutputListBox.ItemsSource = null;
+            _nodeGraphViewModel.LoadFromAst(null, string.Empty);
         }
 
         public override void PopOut()
@@ -217,6 +224,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor
             textEditor.TextArea.TextEntered -= TextAreaOnTextEntered;
             textEditor.TextArea.TextEntering -= TextAreaOnTextEntering;
             SyntaxInfo.ThemeChanged -= OnThemeChanged;
+            NodeViewControl.ScriptSourceGenerated -= NodeViewControl_ScriptSourceGenerated;
             if (_parentWindow is not null && _parentWindowClosedHandler is not null)
             {
                 _parentWindow.Closed -= _parentWindowClosedHandler;
@@ -454,9 +462,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor
                     ASTNode ast = UnrealScriptCompiler.ExportToAstNode(CurrentLoadedExport, CurrentFileLib, new UnrealScriptOptionsPackage());
                     if (ast is null)
                     {
+                        _decompiledAst = null;
                         ScriptText = "Could not decompile!";
+                        if (_isNodeViewActive)
+                        {
+                            _nodeGraphViewModel.LoadFromAst(null, string.Empty);
+                        }
                         return;
                     }
+                    _decompiledAst = ast;
+                    _lastSourceFromNodeView = null;
                     _definitionLinkGenerator.Reset();
                     if (FullyInitialized && !(CurrentLoadedExport.IsClass && CurrentLoadedExport.ObjectNameString is "Object"))
                     {
@@ -474,6 +489,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor
                         (string text, SyntaxInfo syntaxInfo) = codeBuilder.GetOutput();
                         ScriptText = text;
                         textEditor.SyntaxHighlighting = syntaxInfo;
+                    }
+
+                    if (_isNodeViewActive)
+                    {
+                        RefreshNodeViewFromCurrentAst();
                     }
 
                 }
@@ -499,6 +519,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor
         }
 
         private ASTNode AST;
+        private ASTNode _decompiledAst;
+        private readonly ScriptNodeGraphViewModel _nodeGraphViewModel = new();
+        private bool _isNodeViewActive;
+        private bool _isSyncingFromNodeView;
+        private string _lastSourceFromNodeView;
         private readonly DispatcherTimer _parseTimer;
         private readonly ScriptParseService _parseService = new();
         private CancellationTokenSource _findUsagesCts;
@@ -547,6 +572,74 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor
             }
             result.Log?.SortLog();
             OutputListBox.ItemsSource = result.Log?.Content;
+
+            if (_isNodeViewActive && !_isSyncingFromNodeView && !string.Equals(ScriptText, _lastSourceFromNodeView, StringComparison.Ordinal))
+            {
+                RefreshNodeViewFromCurrentAst();
+            }
+        }
+
+        private void CodeViewToggle_Click(object sender, RoutedEventArgs e)
+        {
+            SetNodeViewMode(false);
+        }
+
+        private void NodeViewToggle_Click(object sender, RoutedEventArgs e)
+        {
+            SetNodeViewMode(true);
+        }
+
+        private void SetNodeViewMode(bool showNodes)
+        {
+            _isNodeViewActive = showNodes;
+            CodeViewToggle.IsChecked = !showNodes;
+            NodeViewToggle.IsChecked = showNodes;
+
+            if (showNodes)
+            {
+                if (_parseTimer.IsEnabled)
+                {
+                    _parseTimer.Stop();
+                    _parseService.CancelCurrentParse();
+                    Parse(ScriptText);
+                }
+
+                RefreshNodeViewFromCurrentAst();
+                textEditor.Visibility = Visibility.Collapsed;
+                NodeViewControl.Visibility = Visibility.Visible;
+                NodeViewControl.RequestAutoLayoutAndFit();
+            }
+            else
+            {
+                NodeViewControl.Visibility = Visibility.Collapsed;
+                textEditor.Visibility = Visibility.Visible;
+            }
+        }
+
+        private void RefreshNodeViewFromCurrentAst()
+        {
+            string preferredTarget = _nodeGraphViewModel.SelectedTarget?.DisplayName;
+            _nodeGraphViewModel.LoadFromAst(AST ?? _decompiledAst, ScriptText ?? string.Empty, preferredTarget);
+            NodeViewControl.RequestAutoLayoutAndFit();
+        }
+
+        private void NodeViewControl_ScriptSourceGenerated(object sender, string updatedSource)
+        {
+            if (Document == null || string.Equals(Document.Text, updatedSource, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _isSyncingFromNodeView = true;
+            _lastSourceFromNodeView = updatedSource;
+            try
+            {
+                Document.Text = updatedSource;
+            }
+            finally
+            {
+                _isSyncingFromNodeView = false;
+            }
         }
 
         private CompletionWindow completionWindow;
