@@ -62,6 +62,13 @@ namespace LegendaryExplorerCore.PlotDatabase
         private static string _userPlotFavoritesAppDataFolder;
         private static bool _userPlotFavoritesLoaded;
 
+        private const string UserCustomPlotElementsSubfolder = "PlotDatabase";
+        private const string UserCustomPlotElementsFileName = "user_custom_plot_elements.json";
+        private static readonly object UserCustomPlotElementsLock = new();
+        private static readonly Dictionary<int, Dictionary<string, HashSet<int>>> UserCustomPlotElementsByGameNumber = new();
+        private static string _userCustomPlotElementsAppDataFolder;
+        private static bool _userCustomPlotElementsLoaded;
+
         private sealed class UserPlotLabelStore
         {
             private readonly string _subfolder;
@@ -250,6 +257,11 @@ namespace LegendaryExplorerCore.PlotDatabase
         /// Fired after a user favorite flag for a plot element is added or removed.
         /// </summary>
         public static event Action<MEGame, PlotElementType, int, bool> UserPlotFavoriteChanged;
+
+        /// <summary>
+        /// Fired after a user-added custom plot element ID is added or removed.
+        /// </summary>
+        public static event Action<MEGame, PlotElementType, int, bool> UserCustomPlotElementChanged;
 
         private static int GetConditionalLabelGameNumber(MEGame game)
         {
@@ -723,6 +735,7 @@ namespace LegendaryExplorerCore.PlotDatabase
             LoadUserIntLabels(appDataFolder);
             LoadUserFloatLabels(appDataFolder);
             LoadUserPlotFavorites(appDataFolder);
+            LoadUserCustomPlotElements(appDataFolder);
         }
 
         public static void ResetAllUserPlotLabels()
@@ -733,6 +746,7 @@ namespace LegendaryExplorerCore.PlotDatabase
             ResetUserIntLabels();
             ResetUserFloatLabels();
             ResetUserPlotFavorites();
+            ResetUserCustomPlotElements();
         }
 
         private static string GetCanonicalFavoriteTypeKey(PlotElementType type, out PlotElementType canonicalType)
@@ -976,6 +990,253 @@ namespace LegendaryExplorerCore.PlotDatabase
 
             var ordered = new Dictionary<int, Dictionary<string, List<int>>>();
             foreach (var (gameNumber, byType) in UserPlotFavoritesByGameNumber.OrderBy(kv => kv.Key))
+            {
+                var orderedTypes = new Dictionary<string, List<int>>();
+                foreach (var (typeKey, ids) in byType.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                {
+                    orderedTypes[typeKey] = ids.OrderBy(i => i).ToList();
+                }
+                ordered[gameNumber] = orderedTypes;
+            }
+
+            string json = JsonConvert.SerializeObject(ordered, Formatting.Indented);
+            File.WriteAllText(filePath, json);
+        }
+
+        private static string GetUserCustomPlotElementsFilePath(string appDataFolder) =>
+            string.IsNullOrWhiteSpace(appDataFolder)
+                ? null
+                : Path.Combine(appDataFolder, UserCustomPlotElementsSubfolder, UserCustomPlotElementsFileName);
+
+        /// <summary>
+        /// Loads user-added custom plot element IDs from disk.
+        /// </summary>
+        public static void LoadUserCustomPlotElements(string appDataFolder)
+        {
+            lock (UserCustomPlotElementsLock)
+            {
+                _userCustomPlotElementsAppDataFolder = appDataFolder;
+                _userCustomPlotElementsLoaded = true;
+                UserCustomPlotElementsByGameNumber.Clear();
+
+                string filePath = GetUserCustomPlotElementsFilePath(appDataFolder);
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                {
+                    return;
+                }
+
+                try
+                {
+                    string json = File.ReadAllText(filePath);
+                    var raw = JsonConvert.DeserializeObject<Dictionary<int, Dictionary<string, List<int>>>>(json);
+                    if (raw == null)
+                    {
+                        return;
+                    }
+
+                    foreach (var (gameNumber, types) in raw)
+                    {
+                        if (gameNumber is < 1 or > 3 || types == null)
+                        {
+                            continue;
+                        }
+
+                        var cleanTypes = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var (typeKey, ids) in types)
+                        {
+                            if (string.IsNullOrWhiteSpace(typeKey) || ids == null)
+                            {
+                                continue;
+                            }
+
+                            var cleanIds = new HashSet<int>();
+                            foreach (int id in ids)
+                            {
+                                if (id >= 0)
+                                {
+                                    cleanIds.Add(id);
+                                }
+                            }
+
+                            if (cleanIds.Count > 0)
+                            {
+                                cleanTypes[typeKey.Trim()] = cleanIds;
+                            }
+                        }
+
+                        if (cleanTypes.Count > 0)
+                        {
+                            UserCustomPlotElementsByGameNumber[gameNumber] = cleanTypes;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Unable to load user custom plot elements from {filePath}: {ex.Message}");
+                }
+            }
+        }
+
+        public static bool IsUserCustomPlotElement(int id, PlotElementType type, MEGame game)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out _);
+            if (gameNumber == 0 || typeKey == null || id < 0)
+            {
+                return false;
+            }
+
+            lock (UserCustomPlotElementsLock)
+            {
+                return UserCustomPlotElementsByGameNumber.TryGetValue(gameNumber, out var byType)
+                    && byType.TryGetValue(typeKey, out var ids)
+                    && ids.Contains(id);
+            }
+        }
+
+        public static IReadOnlyList<int> GetUserCustomPlotElementIDs(PlotElementType type, MEGame game)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out _);
+            if (gameNumber == 0 || typeKey == null)
+            {
+                return Array.Empty<int>();
+            }
+
+            lock (UserCustomPlotElementsLock)
+            {
+                if (UserCustomPlotElementsByGameNumber.TryGetValue(gameNumber, out var byType)
+                    && byType.TryGetValue(typeKey, out var ids)
+                    && ids.Count > 0)
+                {
+                    return ids.OrderBy(i => i).ToList();
+                }
+
+                return Array.Empty<int>();
+            }
+        }
+
+        public static bool AddUserCustomPlotElement(int id, PlotElementType type, MEGame game, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out PlotElementType canonicalType);
+            if (gameNumber == 0 || typeKey == null || id < 0)
+            {
+                return false;
+            }
+
+            bool added;
+            lock (UserCustomPlotElementsLock)
+            {
+                if (!string.IsNullOrWhiteSpace(appDataFolder))
+                {
+                    if (!_userCustomPlotElementsLoaded
+                        || !string.Equals(_userCustomPlotElementsAppDataFolder, appDataFolder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LoadUserCustomPlotElements(appDataFolder);
+                    }
+                }
+
+                if (!UserCustomPlotElementsByGameNumber.TryGetValue(gameNumber, out var byType))
+                {
+                    byType = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+                    UserCustomPlotElementsByGameNumber[gameNumber] = byType;
+                }
+
+                if (!byType.TryGetValue(typeKey, out var ids))
+                {
+                    ids = new HashSet<int>();
+                    byType[typeKey] = ids;
+                }
+
+                added = ids.Add(id);
+                if (added)
+                {
+                    SaveUserCustomPlotElementsLocked();
+                }
+            }
+
+            if (added)
+            {
+                UserCustomPlotElementChanged?.Invoke(game, canonicalType, id, true);
+            }
+
+            return added;
+        }
+
+        public static bool RemoveUserCustomPlotElement(int id, PlotElementType type, MEGame game, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out PlotElementType canonicalType);
+            if (gameNumber == 0 || typeKey == null || id < 0)
+            {
+                return false;
+            }
+
+            bool removed = false;
+            lock (UserCustomPlotElementsLock)
+            {
+                if (!string.IsNullOrWhiteSpace(appDataFolder))
+                {
+                    if (!_userCustomPlotElementsLoaded
+                        || !string.Equals(_userCustomPlotElementsAppDataFolder, appDataFolder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LoadUserCustomPlotElements(appDataFolder);
+                    }
+                }
+
+                if (UserCustomPlotElementsByGameNumber.TryGetValue(gameNumber, out var byType)
+                    && byType.TryGetValue(typeKey, out var ids)
+                    && ids.Remove(id))
+                {
+                    removed = true;
+                    if (ids.Count == 0)
+                    {
+                        byType.Remove(typeKey);
+                    }
+                    if (byType.Count == 0)
+                    {
+                        UserCustomPlotElementsByGameNumber.Remove(gameNumber);
+                    }
+
+                    SaveUserCustomPlotElementsLocked();
+                }
+            }
+
+            if (removed)
+            {
+                UserCustomPlotElementChanged?.Invoke(game, canonicalType, id, false);
+            }
+
+            return removed;
+        }
+
+        public static void ResetUserCustomPlotElements()
+        {
+            lock (UserCustomPlotElementsLock)
+            {
+                UserCustomPlotElementsByGameNumber.Clear();
+                _userCustomPlotElementsAppDataFolder = null;
+                _userCustomPlotElementsLoaded = false;
+            }
+        }
+
+        private static void SaveUserCustomPlotElementsLocked()
+        {
+            string filePath = GetUserCustomPlotElementsFilePath(_userCustomPlotElementsAppDataFolder);
+            if (string.IsNullOrEmpty(filePath))
+            {
+                return;
+            }
+
+            string dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            var ordered = new Dictionary<int, Dictionary<string, List<int>>>();
+            foreach (var (gameNumber, byType) in UserCustomPlotElementsByGameNumber.OrderBy(kv => kv.Key))
             {
                 var orderedTypes = new Dictionary<string, List<int>>();
                 foreach (var (typeKey, ids) in byType.OrderBy(kv => kv.Key, StringComparer.Ordinal))

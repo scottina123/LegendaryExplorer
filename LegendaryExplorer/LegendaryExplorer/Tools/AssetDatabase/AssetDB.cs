@@ -300,9 +300,87 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         public void LoadPlotPaths(MEGame game)
         {
+            MergeUserCustomPlotElements(game);
             foreach (var plot in Bools.Concat(Ints).Concat(Floats).Concat(Conditionals).Concat(Transitions))
             {
                 plot.LoadPath(game);
+            }
+        }
+
+        public void MergeUserCustomPlotElements(MEGame game)
+        {
+            if (game == MEGame.Unknown || game == MEGame.UDK)
+            {
+                return;
+            }
+
+            MergeCustomForType(Bools, PlotRecordType.Bool, game);
+            MergeCustomForType(Ints, PlotRecordType.Int, game);
+            MergeCustomForType(Floats, PlotRecordType.Float, game);
+            MergeCustomForType(Transitions, PlotRecordType.Transition, game);
+            MergeCustomForType(Conditionals, PlotRecordType.Conditional, game);
+        }
+
+        public PlotRecord EnsurePlotRecord(PlotRecordType type, int id, MEGame game, out bool created)
+        {
+            List<PlotRecord> list = GetListForType(type);
+            PlotRecord existing = list.FirstOrDefault(r => r.ElementID == id);
+            if (existing != null)
+            {
+                created = false;
+                existing.LoadPath(game);
+                return existing;
+            }
+
+            var record = new PlotRecord(type, id);
+            record.LoadPath(game);
+
+            int insertIdx = list.FindIndex(r => r.ElementID > id);
+            if (insertIdx < 0)
+            {
+                list.Add(record);
+            }
+            else
+            {
+                list.Insert(insertIdx, record);
+            }
+
+            created = true;
+            return record;
+        }
+
+        public List<PlotRecord> GetListForType(PlotRecordType type) => type switch
+        {
+            PlotRecordType.Bool => Bools,
+            PlotRecordType.Int => Ints,
+            PlotRecordType.Float => Floats,
+            PlotRecordType.Transition => Transitions,
+            PlotRecordType.Conditional => Conditionals,
+            _ => Bools
+        };
+
+        private static void MergeCustomForType(List<PlotRecord> list, PlotRecordType type, MEGame game)
+        {
+            IReadOnlyList<int> customIds = PlotDatabases.GetUserCustomPlotElementIDs(type.ToPlotElementType(), game);
+            if (customIds.Count == 0)
+            {
+                return;
+            }
+
+            var existingIds = new HashSet<int>(list.Select(r => r.ElementID));
+            bool addedAny = false;
+            foreach (int id in customIds)
+            {
+                if (existingIds.Add(id))
+                {
+                    list.Add(new PlotRecord(type, id));
+                    addedAny = true;
+                }
+            }
+
+            if (addedAny)
+            {
+                list.Sort((a, b) => a.ElementID.CompareTo(b.ElementID));
             }
         }
     }

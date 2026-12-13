@@ -1591,6 +1591,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="*"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
                                 <TabControl Grid.Row="0" x:Name="tabCtrl_plotUsage" SelectionChanged="PETabControl_SelectionChanged">
                                     <TabControl.Resources>
@@ -1648,6 +1649,8 @@
                                                     <Separator />
                                                     <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this bool without modifying game files" />
                                                     <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                    <Separator />
+                                                    <MenuItem Header="Remove Custom Plot Element" Command="{Binding RemoveCustomPlotElementCommand}" ToolTip="Remove this manually added plot element (only available for user-added entries with no scanned usages)" />
                                                 </ContextMenu>
                                             </controls:ListBoxScroll.ContextMenu>
                                         </controls:ListBoxScroll>
@@ -1663,6 +1666,8 @@
                                                     <Separator />
                                                     <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this int without modifying game files" />
                                                     <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                    <Separator />
+                                                    <MenuItem Header="Remove Custom Plot Element" Command="{Binding RemoveCustomPlotElementCommand}" ToolTip="Remove this manually added plot element (only available for user-added entries with no scanned usages)" />
                                                 </ContextMenu>
                                             </controls:ListBoxScroll.ContextMenu>
                                         </controls:ListBoxScroll>
@@ -1678,6 +1683,8 @@
                                                     <Separator />
                                                     <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this float without modifying game files" />
                                                     <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                    <Separator />
+                                                    <MenuItem Header="Remove Custom Plot Element" Command="{Binding RemoveCustomPlotElementCommand}" ToolTip="Remove this manually added plot element (only available for user-added entries with no scanned usages)" />
                                                 </ContextMenu>
                                             </controls:ListBoxScroll.ContextMenu>
                                         </controls:ListBoxScroll>
@@ -1694,6 +1701,8 @@
                                                     <Separator />
                                                     <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this transition without modifying game files" />
                                                     <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                    <Separator />
+                                                    <MenuItem Header="Remove Custom Plot Element" Command="{Binding RemoveCustomPlotElementCommand}" ToolTip="Remove this manually added plot element (only available for user-added entries with no scanned usages)" />
                                                 </ContextMenu>
                                             </controls:ListBoxScroll.ContextMenu>
                                         </controls:ListBoxScroll>
@@ -1710,6 +1719,8 @@
                                                     <Separator />
                                                     <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this conditional without modifying game files" />
                                                     <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                    <Separator />
+                                                    <MenuItem Header="Remove Custom Plot Element" Command="{Binding RemoveCustomPlotElementCommand}" ToolTip="Remove this manually added plot element (only available for user-added entries with no scanned usages)" />
                                                 </ContextMenu>
                                             </controls:ListBoxScroll.ContextMenu>
                                         </controls:ListBoxScroll>
@@ -1797,6 +1808,38 @@
                                     </TabItem>
                                 </TabControl>
                                 <Border Grid.Row="1" Margin="0,4,0,0" Padding="5,4"
+                                        Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                        BorderThickness="0,1,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="95"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="Add ID:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                        <lexui:WatermarkTextBox Grid.Column="1" x:Name="AddPlotElementIdTextBox"
+                                                                VerticalAlignment="Center" Padding="4,2"
+                                                                Watermark="Plot ID"
+                                                                ToolTip="Enter a non-negative numeric plot ID to add to the current plot list"
+                                                                KeyDown="AddPlotElementInput_KeyDown"/>
+                                        <TextBlock Grid.Column="2" Text="Label:" VerticalAlignment="Center" Margin="8,0,5,0"/>
+                                        <lexui:WatermarkTextBox Grid.Column="3" x:Name="AddPlotElementLabelTextBox"
+                                                                VerticalAlignment="Center" Padding="4,2"
+                                                                Watermark="Optional semantic label..."
+                                                                ToolTip="Optional local semantic label for the new plot element"
+                                                                KeyDown="AddPlotElementInput_KeyDown"/>
+                                        <Button Grid.Column="4" x:Name="AddPlotElementButton"
+                                                Content="{Binding AddPlotElementButtonText}"
+                                                Command="{Binding AddPlotElementCommand}"
+                                                Padding="8,2" Margin="6,0,0,0"
+                                                VerticalAlignment="Center"
+                                                ToolTip="Add this plot element ID to the current plot type list (saved locally and searchable in the Plot Picker)"/>
+                                    </Grid>
+                                </Border>
+                                <Border Grid.Row="2" Margin="0,4,0,0" Padding="5,4"
                                         Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
                                         BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
                                         BorderThickness="0,1,0,0"

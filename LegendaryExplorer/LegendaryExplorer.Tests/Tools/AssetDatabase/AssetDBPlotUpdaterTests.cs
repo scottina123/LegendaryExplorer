@@ -780,6 +780,92 @@ public class AssetDBPlotUpdaterTests
         }
     }
 
+    [TestMethod]
+    public void CustomPlotElements_PersistMergeIntoPlotUsageDbAndAppearInPlotPickerForAllTypes()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_custom_plots_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var events = new List<(MEGame Game, PlotElementType Type, int Id, bool Added)>();
+        void Handler(MEGame g, PlotElementType t, int id, bool added) => events.Add((g, t, id, added));
+        PlotDatabases.UserCustomPlotElementChanged += Handler;
+
+        try
+        {
+            PlotDatabases.LoadAllUserPlotLabels(tempDir);
+
+            Assert.IsTrue(PlotDatabases.AddUserCustomPlotElement(95001, PlotElementType.State, MEGame.LE3, tempDir));
+            Assert.IsTrue(PlotDatabases.AddUserCustomPlotElement(95002, PlotElementType.Integer, MEGame.LE3, tempDir));
+            Assert.IsTrue(PlotDatabases.AddUserCustomPlotElement(95003, PlotElementType.Float, MEGame.LE3, tempDir));
+            Assert.IsTrue(PlotDatabases.AddUserCustomPlotElement(95004, PlotElementType.Transition, MEGame.LE3, tempDir));
+            Assert.IsTrue(PlotDatabases.AddUserCustomPlotElement(95005, PlotElementType.Conditional, MEGame.LE3, tempDir));
+
+            // Duplicate add returns false and does not duplicate
+            Assert.IsFalse(PlotDatabases.AddUserCustomPlotElement(95001, PlotElementType.State, MEGame.LE3, tempDir));
+            Assert.HasCount(5, events);
+
+            // Optional semantic label works alongside custom plot elements
+            PlotDatabases.SetUserBoolLabel(95001, MEGame.LE3, "My Custom Mod Bool", tempDir);
+
+            // Reload from disk into clean memory
+            PlotDatabases.ResetUserCustomPlotElements();
+            Assert.IsFalse(PlotDatabases.IsUserCustomPlotElement(95001, PlotElementType.State, MEGame.LE3));
+            PlotDatabases.LoadUserCustomPlotElements(tempDir);
+
+            Assert.IsTrue(PlotDatabases.IsUserCustomPlotElement(95001, PlotElementType.State, MEGame.LE3));
+            Assert.IsTrue(PlotDatabases.IsUserCustomPlotElement(95002, PlotElementType.Integer, MEGame.LE3));
+            Assert.IsTrue(PlotDatabases.IsUserCustomPlotElement(95003, PlotElementType.Float, MEGame.LE3));
+            Assert.IsTrue(PlotDatabases.IsUserCustomPlotElement(95004, PlotElementType.Transition, MEGame.LE3));
+            Assert.IsTrue(PlotDatabases.IsUserCustomPlotElement(95005, PlotElementType.Conditional, MEGame.LE3));
+            Assert.IsFalse(PlotDatabases.IsUserCustomPlotElement(95001, PlotElementType.State, MEGame.LE2));
+
+            // PlotUsageDB.LoadPlotPaths automatically merges custom elements in sorted order without duplicates
+            var usages = new PlotUsageDB
+            {
+                Bools = [new PlotRecord(PlotRecordType.Bool, 10), new PlotRecord(PlotRecordType.Bool, 99999)]
+            };
+            usages.LoadPlotPaths(MEGame.LE3);
+
+            CollectionAssert.AreEqual(new[] { 10, 95001, 99999 }, usages.Bools.Select(r => r.ElementID).ToArray());
+            Assert.AreEqual("My Custom Mod Bool", usages.Bools.Single(r => r.ElementID == 95001).Path);
+            CollectionAssert.AreEqual(new[] { 95002 }, usages.Ints.Select(r => r.ElementID).ToArray());
+            CollectionAssert.AreEqual(new[] { 95003 }, usages.Floats.Select(r => r.ElementID).ToArray());
+            CollectionAssert.AreEqual(new[] { 95004 }, usages.Transitions.Select(r => r.ElementID).ToArray());
+            CollectionAssert.AreEqual(new[] { 95005 }, usages.Conditionals.Select(r => r.ElementID).ToArray());
+
+            // EnsurePlotRecord inserts in sorted order and reuses existing records
+            PlotRecord existing = usages.EnsurePlotRecord(PlotRecordType.Bool, 95001, MEGame.LE3, out bool createdExisting);
+            Assert.IsFalse(createdExisting);
+            Assert.AreEqual(95001, existing.ElementID);
+
+            PlotRecord inserted = usages.EnsurePlotRecord(PlotRecordType.Bool, 50000, MEGame.LE3, out bool createdNew);
+            Assert.IsTrue(createdNew);
+            Assert.AreEqual(50000, inserted.ElementID);
+            CollectionAssert.AreEqual(new[] { 10, 50000, 95001, 99999 }, usages.Bools.Select(r => r.ElementID).ToArray());
+
+            // PlotPickerDialog.BuildCatalog includes all 5 custom plot element types
+            PlotPickerCatalog catalog = PlotPickerDialog.BuildCatalog(MEGame.LE3, new PlotUsageDB());
+            Assert.IsTrue(catalog.Bools.Any(e => e.ElementID == 95001 && e.DisplayName == "My Custom Mod Bool"));
+            Assert.IsTrue(catalog.Ints.Any(e => e.ElementID == 95002));
+            Assert.IsTrue(catalog.Floats.Any(e => e.ElementID == 95003));
+            Assert.IsTrue(catalog.Transitions.Any(e => e.ElementID == 95004));
+            Assert.IsTrue(catalog.Conditionals.Any(e => e.ElementID == 95005));
+
+            // Remove persists and fires event
+            Assert.IsTrue(PlotDatabases.RemoveUserCustomPlotElement(95003, PlotElementType.Float, MEGame.LE3, tempDir));
+            Assert.IsFalse(PlotDatabases.IsUserCustomPlotElement(95003, PlotElementType.Float, MEGame.LE3));
+            Assert.AreEqual((MEGame.LE3, PlotElementType.Float, 95003, false), events[^1]);
+        }
+        finally
+        {
+            PlotDatabases.UserCustomPlotElementChanged -= Handler;
+            PlotDatabases.ResetAllUserPlotLabels();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
     private static void WriteCndFile(string path, IEnumerable<(int Id, string Source)> entries)
     {
         var cnd = new CNDFile

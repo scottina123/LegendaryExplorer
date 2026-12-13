@@ -769,7 +769,8 @@ namespace LegendaryExplorer.Dialogs
                             basegameDb?.Bools.Keys,
                             modContainer?.Mods.SelectMany(m => m.Bools.Keys),
                             PlotDatabases.GetUserBoolLabelIDs(game),
-                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.State, game)))
+                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.State, game),
+                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.State, game)))
                     : [],
                 Ints = Include(PlotRecordType.Int)
                     ? BuildEntriesForType(
@@ -780,7 +781,8 @@ namespace LegendaryExplorer.Dialogs
                             basegameDb?.Ints.Keys,
                             modContainer?.Mods.SelectMany(m => m.Ints.Keys),
                             PlotDatabases.GetUserIntLabelIDs(game),
-                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Integer, game)))
+                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Integer, game),
+                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Integer, game)))
                     : [],
                 Floats = Include(PlotRecordType.Float)
                     ? BuildEntriesForType(
@@ -791,7 +793,8 @@ namespace LegendaryExplorer.Dialogs
                             basegameDb?.Floats.Keys,
                             modContainer?.Mods.SelectMany(m => m.Floats.Keys),
                             PlotDatabases.GetUserFloatLabelIDs(game),
-                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Float, game)))
+                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Float, game),
+                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Float, game)))
                     : [],
                 Transitions = Include(PlotRecordType.Transition)
                     ? BuildEntriesForType(
@@ -802,7 +805,8 @@ namespace LegendaryExplorer.Dialogs
                             basegameDb?.Transitions.Keys,
                             modContainer?.Mods.SelectMany(m => m.Transitions.Keys),
                             PlotDatabases.GetUserTransitionLabelIDs(game),
-                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Transition, game)))
+                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Transition, game),
+                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Transition, game)))
                     : [],
                 Conditionals = Include(PlotRecordType.Conditional)
                     ? BuildEntriesForType(
@@ -813,7 +817,8 @@ namespace LegendaryExplorer.Dialogs
                             basegameDb?.Conditionals.Keys,
                             modContainer?.Mods.SelectMany(m => m.Conditionals.Keys),
                             PlotDatabases.GetUserConditionalLabelIDs(game),
-                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Conditional, game)))
+                            PlotDatabases.GetFavoritePlotIDs(PlotElementType.Conditional, game),
+                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Conditional, game)))
                     : []
             };
         }
