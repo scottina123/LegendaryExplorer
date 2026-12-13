@@ -55,6 +55,11 @@
 		<XamlDebuggingInformation>True</XamlDebuggingInformation>
 	</PropertyGroup>
 
+	<!-- WPF's temporary compilation pass only exists for XAML type resolution; skip duplicate analyzer runs on it -->
+	<PropertyGroup Condition="$(MSBuildProjectName.EndsWith('_wpftmp'))">
+		<RunAnalyzers>false</RunAnalyzers>
+	</PropertyGroup>
+
 	<PropertyGroup Condition="'$(Configuration)'=='Release'">
 		<DebugType>embedded</DebugType>
 		<Optimize>true</Optimize>
@@ -625,7 +630,7 @@
 
 	<Target Name="PostBuild" AfterTargets="PostBuildEvent">
 		<Message Importance="high" Text="PublishDir=$(PublishDir)" />
-		<Exec Command="xcopy /f /e /y &quot;Resources\exec&quot; &quot;$(OutDir)exec\&quot;" />
+		<Exec Command="xcopy /f /e /y /d &quot;Resources\exec&quot; &quot;$(OutDir)exec\&quot;" />
 		<!--Space required or it tries to escape the quote-->
 		<!-- Not 100% working. Seems like sqlite has same post build in parallel somehow? -->
 		<!-- Used for stable deployments script -->
@@ -643,8 +648,12 @@
 		<!-- 4th Step: Delete the ILLink output directory -->
 		<RemoveDir Condition="'$(Configuration)' == 'WinAzureRelease'" Directories="$(TargetDir)$(ILLinkFolderName)\" />
 	</Target>
-	<!-- BuildSwarmBridge defines SwarmBridgeFiles, and runs here too when the publish skipped the build (publish -no-build) -->
+	<!-- BuildSwarmBridge ensures LEX.SwarmBridge.exe is built and up to date; PostPublish copies it even when BuildSwarmBridge is skipped as up to date -->
 	<Target Name="PostPublish" AfterTargets="Publish" DependsOnTargets="BuildSwarmBridge">
+		<ItemGroup Condition="'@(SwarmBridgeFiles)' == ''">
+			<SwarmBridgeFiles Include="$(OutDir)LEX.SwarmBridge.exe" Condition="Exists('$(OutDir)LEX.SwarmBridge.exe')" />
+			<SwarmBridgeFiles Include="$(OutDir)LEX.SwarmBridge.exe.config" Condition="Exists('$(OutDir)LEX.SwarmBridge.exe.config')" />
+		</ItemGroup>
 		<Message Importance="high" Text="Copying exec to publish directory $(PublishDir)exec" />
 		<Exec Command="xcopy /f /e /y &quot;Resources\exec&quot; &quot;$(PublishDir)exec\&quot;" />
 		<Copy SourceFiles="@(SwarmBridgeFiles)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
@@ -659,7 +668,9 @@
 	<ItemGroup>
 		<Compile Include="..\LEX.SwarmBridge\SwarmProtocol.cs" Link="Lightmaps\Lightmass\SwarmProtocol.cs" />
 	</ItemGroup>
-	<Target Name="BuildSwarmBridge" AfterTargets="Build">
+	<Target Name="BuildSwarmBridge" AfterTargets="Build"
+			Inputs="..\LEX.SwarmBridge\LEX.SwarmBridge.csproj;..\LEX.SwarmBridge\Program.cs;..\LEX.SwarmBridge\SwarmProtocol.cs"
+			Outputs="$(OutDir)LEX.SwarmBridge.exe">
 		<MSBuild Condition="!Exists('$(MSBuildProjectDirectory)\..\LEX.SwarmBridge\obj\project.assets.json')" Projects="$(SwarmBridgeProject)" Targets="Restore" Properties="Configuration=Release;Platform=x64;_SwarmBridgeRestore=true" />
 		<MSBuild Projects="$(SwarmBridgeProject)" Targets="Build" Properties="Configuration=Release;Platform=x64">
 			<Output TaskParameter="TargetOutputs" ItemName="SwarmBridgeExe" />

@@ -36,6 +36,30 @@ namespace LegendaryExplorer.MainWindow
             CustomWindowChrome.ApplyCustomChrome(this);
         }
 
+        public static SettingsWindow ShowDevelopmentTab()
+        {
+            var window = Application.Current.Windows.OfType<SettingsWindow>().FirstOrDefault() ?? new SettingsWindow();
+            if (!window.IsVisible) window.Show();
+            window.SelectTab("Development");
+            window.RestoreAndBringToFront();
+            return window;
+        }
+
+        public void SelectTab(string header)
+        {
+            if (_isSearching)
+            {
+                SettingsSearchBox.Clear();
+            }
+
+            var tab = SettingsTabs.Items.OfType<TabItem>()
+                .FirstOrDefault(t => string.Equals(t.Header?.ToString(), header, StringComparison.OrdinalIgnoreCase));
+            if (tab != null)
+            {
+                SettingsTabs.SelectedItem = tab;
+            }
+        }
+
         private void InitializeSettingsSearch()
         {
             // Read the logical content of every tab, including tabs that have never been selected.

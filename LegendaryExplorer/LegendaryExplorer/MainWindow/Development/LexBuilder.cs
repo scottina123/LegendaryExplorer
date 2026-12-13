@@ -42,6 +42,64 @@ namespace LegendaryExplorer.MainWindow.Development
                 configuration,
                 targetFramework);
 
+        /// <summary>Resolves the configured repository path, falling back to auto-detection from the running build folder.</summary>
+        public static string ResolveRepositoryRoot(string configuredPath, string baseDirectory = null)
+        {
+            if (!string.IsNullOrWhiteSpace(configuredPath))
+            {
+                return GitClient.FindLexRepositoryRoot(configuredPath);
+            }
+            return GitClient.FindLexRepositoryRoot(baseDirectory ?? AppContext.BaseDirectory);
+        }
+
+        /// <summary>
+        /// Returns the full paths of executables that belong to this fork checkout (the current executable plus Debug/Release build outputs).
+        /// </summary>
+        public static IReadOnlyList<string> GetCandidateExecutablePaths(string currentExecutablePath, string repositoryRoot)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var paths = new List<string>();
+            void AddPath(string path)
+            {
+                if (string.IsNullOrWhiteSpace(path)) return;
+                try
+                {
+                    var full = Path.GetFullPath(path);
+                    if (full.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && seen.Add(full))
+                    {
+                        paths.Add(full);
+                    }
+                }
+                catch
+                {
+                    // Ignore malformed path
+                }
+            }
+
+            AddPath(currentExecutablePath);
+            if (!string.IsNullOrWhiteSpace(repositoryRoot))
+            {
+                try
+                {
+                    var project = GetPaths(repositoryRoot, "Debug", "").Project;
+                    if (File.Exists(project))
+                    {
+                        var tfm = ReadTargetFramework(project);
+                        foreach (var configuration in new[] { "Debug", "Release" })
+                        {
+                            var buildPaths = GetPaths(repositoryRoot, configuration, tfm);
+                            AddPath(Path.Combine(buildPaths.OutputDirectory, $"{ProjectName}.exe"));
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fall back to the running executable path alone
+                }
+            }
+            return paths;
+        }
+
         /// <summary>Reads the TargetFramework of the LEX project, e.g. net10.0-windows.</summary>
         public static string ReadTargetFramework(string projectFile)
         {
@@ -66,29 +124,38 @@ namespace LegendaryExplorer.MainWindow.Development
                 throw new InvalidOperationException($"The .NET SDK was not found. Install the .NET {requiredMajor} SDK (x64) from https://dotnet.microsoft.com/download.");
             }
 
-            var sdks = await DevProcess.RunAsync(dotnet, new[] { "--list-sdks" }, null).ConfigureAwait(false);
-            var sdkVersions = sdks.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(l => l.Split(' ')[0]).ToList();
-            var sdk = sdkVersions.LastOrDefault(v => int.TryParse(v.Split('.')[0], out var major) && major >= requiredMajor);
+            // Read the SDK directory directly first (~0.2ms) instead of spawning `dotnet --list-sdks` (~500ms).
+            string sdk = DetectSdkVersionFromDirectory(Path.Combine(Path.GetDirectoryName(dotnet) ?? "", "sdk"), requiredMajor);
             if (sdk == null)
             {
-                throw new InvalidOperationException($"{targetFramework} needs the .NET {requiredMajor} SDK, but only these are installed: " +
-                    $"{(sdkVersions.Count == 0 ? "none" : string.Join(", ", sdkVersions))}. Install it from https://dotnet.microsoft.com/download.");
+                var sdks = await DevProcess.RunAsync(dotnet, new[] { "--list-sdks" }, null).ConfigureAwait(false);
+                var sdkVersions = sdks.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(l => l.Split(' ')[0]).ToList();
+                sdk = SelectCompatibleSdkVersion(sdkVersions, requiredMajor);
+                if (sdk == null)
+                {
+                    throw new InvalidOperationException($"{targetFramework} needs the .NET {requiredMajor} SDK, but only these are installed: " +
+                        $"{(sdkVersions.Count == 0 ? "none" : string.Join(", ", sdkVersions))}. Install it from https://dotnet.microsoft.com/download.");
+                }
             }
 
-            string msbuild = null;
-            string notes = null;
-            var vswhere = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft Visual Studio", "Installer", "vswhere.exe");
-            if (File.Exists(vswhere))
+            string msbuild = ReadCachedMSBuildPath();
+            if (msbuild == null)
             {
-                var found = await DevProcess.RunAsync(vswhere, new[]
+                var vswhere = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft Visual Studio", "Installer", "vswhere.exe");
+                if (File.Exists(vswhere))
                 {
-                    "-latest", "-prerelease", "-products", "*",
-                    "-requires", "Microsoft.Component.MSBuild", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-                    "-find", @"MSBuild\**\Bin\amd64\MSBuild.exe"
-                }, null).ConfigureAwait(false);
-                msbuild = found.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault(File.Exists);
+                    var found = await DevProcess.RunAsync(vswhere, new[]
+                    {
+                        "-latest", "-prerelease", "-products", "*",
+                        "-requires", "Microsoft.Component.MSBuild", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                        "-find", @"MSBuild\**\Bin\amd64\MSBuild.exe"
+                    }, null).ConfigureAwait(false);
+                    msbuild = found.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault(File.Exists);
+                    if (msbuild != null) WriteCachedMSBuildPath(msbuild);
+                }
             }
+            string notes = null;
             if (msbuild == null)
             {
                 notes = "Visual Studio's MSBuild with the C++ tools was not found, so the native TexConverter and LightmassNative projects are not rebuilt; " +
@@ -96,6 +163,56 @@ namespace LegendaryExplorer.MainWindow.Development
             }
 
             return new LexToolchain(msbuild, dotnet, sdk, targetFramework, notes);
+        }
+
+        internal static string DetectSdkVersionFromDirectory(string sdkRootDirectory, int requiredMajor)
+        {
+            if (string.IsNullOrWhiteSpace(sdkRootDirectory) || !Directory.Exists(sdkRootDirectory)) return null;
+            try
+            {
+                var names = Directory.EnumerateDirectories(sdkRootDirectory)
+                    .Select(Path.GetFileName)
+                    .Where(name => !string.IsNullOrWhiteSpace(name))
+                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                return SelectCompatibleSdkVersion(names, requiredMajor);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string SelectCompatibleSdkVersion(IEnumerable<string> versions, int requiredMajor) =>
+            versions.LastOrDefault(v => int.TryParse(v.Split('.')[0], out var major) && major >= requiredMajor);
+
+        private static string ToolchainCacheFile => Path.Combine(Path.GetTempPath(), "LegendaryExplorer", "msbuild-path.txt");
+
+        private static string ReadCachedMSBuildPath()
+        {
+            try
+            {
+                if (!File.Exists(ToolchainCacheFile)) return null;
+                var cached = File.ReadAllText(ToolchainCacheFile).Trim();
+                return File.Exists(cached) ? cached : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static void WriteCachedMSBuildPath(string msbuildPath)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(ToolchainCacheFile)!);
+                File.WriteAllText(ToolchainCacheFile, msbuildPath);
+            }
+            catch
+            {
+                // Cache is purely an optimization
+            }
         }
 
         /// <summary>Processes running an executable from <paramref name="directory"/> (they hold its files open).</summary>
@@ -124,35 +241,228 @@ namespace LegendaryExplorer.MainWindow.Development
             return running;
         }
 
-        public static (string executable, List<string> arguments) GetBuildCommand(LexToolchain toolchain, LexBuildPaths paths, bool staged)
+        private static readonly Regex ProjectReferenceRegex = new(@"<ProjectReference\s+[^>]*Include\s*=\s*""([^""]+\.csproj)""", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex SolutionProjectEntryRegex = new(@"^Project\(""[^""]+""\)\s*=\s*""[^""]+""\s*,\s*""([^""]+)""\s*,\s*""(\{[0-9A-Fa-f\-]+\})""", RegexOptions.Compiled | RegexOptions.Multiline);
+        private static readonly HashSet<string> IgnoredSourceDirectories = new(StringComparer.OrdinalIgnoreCase)
         {
+            "bin", "obj", ".git", ".vs", "x64", "packages", "node_modules"
+        };
+
+        /// <summary>
+        /// True when NuGet restore must run (only when project.assets.json is missing).
+        /// NuGet does not update project.assets.json timestamps on no-op restores, so comparing .csproj mtimes
+        /// against project.assets.json would falsely force a slow solution-wide restore on every build.
+        /// If package references changed, <see cref="DevelopmentService"/> detects NETSDK1004/NETSDK1064 and retries with restore.
+        /// </summary>
+        public static bool NeedsRestore(LexBuildPaths paths)
+        {
+            if (paths == null || string.IsNullOrWhiteSpace(paths.ProjectDirectory)) return true;
+            var assetsFile = Path.Combine(paths.ProjectDirectory, "obj", "project.assets.json");
+            return !File.Exists(assetsFile);
+        }
+
+        /// <summary>
+        /// Fast up-to-date check for LegendaryExplorer's dependency projects (matching Visual Studio's Fast Up-To-Date Check).
+        /// Each native project is checked against its own output DLL, and managed ProjectReference projects are checked against
+        /// LegendaryExplorer's last intermediate DLL. Returns true when all dependencies are up to date so MSBuild can build
+        /// LegendaryExplorer.csproj directly without evaluating Wwiser, Core, TexConverter, LightmassNative, etc.
+        /// </summary>
+        public static bool AreDependencyProjectsUpToDate(LexBuildPaths paths)
+        {
+            if (paths == null || string.IsNullOrWhiteSpace(paths.ProjectDirectory) || string.IsNullOrWhiteSpace(paths.Solution))
+            {
+                return false;
+            }
+
+            try
+            {
+                string intermediateDll = Path.Combine(paths.ProjectDirectory, "obj", "x64", paths.Configuration, paths.TargetFramework, $"{ProjectName}.dll");
+                if (!File.Exists(intermediateDll)) return false;
+
+                string solutionDir = Path.GetDirectoryName(paths.Solution);
+                if (string.IsNullOrWhiteSpace(solutionDir)) return false;
+
+                string nativeConfig = paths.Configuration == "Release" ? "WinRelease" : "WinDebug";
+                string texConverterDll = Path.Combine(solutionDir, "LegendaryExplorerCore", "Libraries", "Windows", "TexConverter.dll");
+                string lightmassDll = Path.Combine(solutionDir, "LightmassNative", "bin", "x64", nativeConfig, "LightmassNative.dll");
+                if (!File.Exists(texConverterDll) || !File.Exists(lightmassDll)) return false;
+
+                // Check each native C++ project against its own output DLL timestamp (native DLLs are rarely rebuilt).
+                string texConverterDir = Path.Combine(solutionDir, "TexConverter");
+                if (Directory.Exists(texConverterDir) && HasAnyFileNewerThan(texConverterDir, File.GetLastWriteTimeUtc(texConverterDll)))
+                {
+                    return false;
+                }
+                string lightmassDir = Path.Combine(solutionDir, "LightmassNative");
+                if (Directory.Exists(lightmassDir) && HasAnyFileNewerThan(lightmassDir, File.GetLastWriteTimeUtc(lightmassDll)))
+                {
+                    return false;
+                }
+
+                // Check all transitive managed ProjectReference directories against LegendaryExplorer's last compile time.
+                DateTime managedBaselineUtc = File.GetLastWriteTimeUtc(intermediateDll);
+                var depDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                CollectReferencedProjectDirectories(paths.Project, depDirs, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+                foreach (string dir in depDirs)
+                {
+                    if (Directory.Exists(dir) && HasAnyFileNewerThan(dir, managedBaselineUtc))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void CollectReferencedProjectDirectories(string projectFile, HashSet<string> directories, HashSet<string> visitedProjects)
+        {
+            string fullProject = Path.GetFullPath(projectFile);
+            if (!visitedProjects.Add(fullProject) || !File.Exists(fullProject)) return;
+
+            string projectDir = Path.GetDirectoryName(fullProject);
+            if (string.IsNullOrWhiteSpace(projectDir)) return;
+
+            string content = File.ReadAllText(fullProject);
+            foreach (Match match in ProjectReferenceRegex.Matches(content))
+            {
+                string referencedPath = Path.GetFullPath(Path.Combine(projectDir, match.Groups[1].Value));
+                string referencedDir = Path.GetDirectoryName(referencedPath);
+                if (!string.IsNullOrWhiteSpace(referencedDir))
+                {
+                    directories.Add(referencedDir);
+                }
+                CollectReferencedProjectDirectories(referencedPath, directories, visitedProjects);
+            }
+        }
+
+        private static bool HasAnyFileNewerThan(string directory, DateTime thresholdUtc)
+        {
+            foreach (string file in Directory.EnumerateFiles(directory))
+            {
+                if (File.GetLastWriteTimeUtc(file) > thresholdUtc) return true;
+            }
+            foreach (string subDir in Directory.EnumerateDirectories(directory))
+            {
+                string name = Path.GetFileName(subDir);
+                if (IgnoredSourceDirectories.Contains(name)) continue;
+                if (HasAnyFileNewerThan(subDir, thresholdUtc)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Builds the CurrentSolutionConfigurationContents XML that Visual Studio passes when building a single .csproj directly,
+        /// preserving exact solution configuration/platform mappings (e.g. AnyCPU for Wwiser/BinarySerializer) so the build shares
+        /// Visual Studio's incremental obj cache with zero rebuild thrashing.
+        /// </summary>
+        internal static string BuildSolutionConfigurationContents(string solutionFile, string configuration, string platform = "x64")
+        {
+            if (string.IsNullOrWhiteSpace(solutionFile) || !File.Exists(solutionFile)) return null;
+            string solutionDir = Path.GetDirectoryName(solutionFile);
+            if (string.IsNullOrWhiteSpace(solutionDir)) return null;
+
+            string slnText = File.ReadAllText(solutionFile);
+            var projectPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match m in SolutionProjectEntryRegex.Matches(slnText))
+            {
+                string rel = m.Groups[1].Value;
+                if (rel.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".vcxproj", StringComparison.OrdinalIgnoreCase))
+                {
+                    projectPaths[m.Groups[2].Value] = Path.GetFullPath(Path.Combine(solutionDir, rel));
+                }
+            }
+
+            var activeCfgRegex = new Regex(
+                $@"^\s*(\{{[0-9A-Fa-f\-]+\}})\.{Regex.Escape(configuration)}\|{Regex.Escape(platform)}\.ActiveCfg\s*=\s*([^|\r\n]+)\|([^\r\n]+)",
+                RegexOptions.Multiline | RegexOptions.IgnoreCase);
+
+            var entries = new List<string>();
+            foreach (Match m in activeCfgRegex.Matches(slnText))
+            {
+                string guid = m.Groups[1].Value;
+                string cfg = m.Groups[2].Value.Trim();
+                string plat = m.Groups[3].Value.Trim();
+                if (string.Equals(plat, "Any CPU", StringComparison.OrdinalIgnoreCase)) plat = "AnyCPU";
+                projectPaths.TryGetValue(guid, out string absPath);
+                entries.Add($"<ProjectConfiguration Project='{guid}' AbsolutePath='{absPath ?? ""}' BuildProjectInSolution='True'>{cfg}|{plat}</ProjectConfiguration>");
+            }
+
+            return entries.Count == 0 ? null : $"<SolutionConfiguration>{string.Join("", entries)}</SolutionConfiguration>";
+        }
+
+        private static string WriteSolutionConfigResponseFile(string solutionDir, string solutionConfigurationContents)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "LegendaryExplorer");
+            Directory.CreateDirectory(dir);
+            string rspPath = Path.Combine(dir, "lex-build-solution-cfg.rsp");
+            File.WriteAllLines(rspPath, new[]
+            {
+                $"\"-p:SolutionDir={Path.TrimEndingDirectorySeparator(solutionDir)}{Path.DirectorySeparatorChar}\"",
+                $"\"-p:CurrentSolutionConfigurationContents={solutionConfigurationContents}\""
+            });
+            return rspPath;
+        }
+
+        public static (string executable, List<string> arguments) GetBuildCommand(LexToolchain toolchain, LexBuildPaths paths, bool staged, bool? restore = null, bool buildProjectReferences = true)
+        {
+            bool shouldRestore = restore ?? NeedsRestore(paths);
             var args = new List<string>();
             string exe;
             if (toolchain.UsesVisualStudioMSBuild)
             {
-                // Building the solution's LegendaryExplorer target builds what Visual Studio builds for it, including the native projects
-                // the solution lists as its dependencies, with the solution's configuration mapping (Debug -> WinDebug for C++).
                 exe = toolchain.MSBuild;
-                args.Add(paths.Solution);
-                args.Add($"-t:{ProjectName}");
+                string solutionCfg = !buildProjectReferences && !shouldRestore
+                    ? BuildSolutionConfigurationContents(paths.Solution, paths.Configuration)
+                    : null;
+
+                if (solutionCfg != null)
+                {
+                    // Match Visual Studio's Fast Up-To-Date Check path: build LegendaryExplorer.csproj directly with the solution's
+                    // configuration map so unchanged dependency projects (Wwiser, Core, TexConverter, LightmassNative, etc.) are skipped completely.
+                    args.Add(paths.Project);
+                    args.Add($"@{WriteSolutionConfigResponseFile(Path.GetDirectoryName(paths.Solution)!, solutionCfg)}");
+                }
+                else
+                {
+                    // Full solution target builds dependencies too, including native C++ projects (TexConverter, LightmassNative).
+                    args.Add(paths.Solution);
+                    args.Add($"-t:{ProjectName}");
+                }
             }
             else
             {
                 exe = toolchain.Dotnet;
                 args.Add("build");
                 args.Add(paths.Project);
+                if (!shouldRestore)
+                {
+                    args.Add("--no-restore");
+                }
+            }
+            if (shouldRestore)
+            {
+                args.Add("-restore");
             }
             args.AddRange(new[]
             {
-                "-restore",
                 "-m",
                 "-nologo",
-                "-nodeReuse:false",
                 "-v:minimal",
                 "-clp:NoSummary;ForceNoAlign",
                 $"-p:Configuration={paths.Configuration}",
                 "-p:Platform=x64",
+                // Match Visual Studio's BuildingInsideVisualStudio behavior: don't replay cached NU1901/NU1902/NU1903/NU1510 warnings from project.assets.json.
+                "-p:EmitAssetsLogMessages=false",
             });
+            if (!buildProjectReferences)
+            {
+                args.Add("-p:BuildProjectReferences=false");
+            }
             if (staged)
             {
                 args.Add($"-p:LexStagedOutputPath={paths.StagingOutputPath}");
@@ -187,7 +497,7 @@ namespace LegendaryExplorer.MainWindow.Development
         private static Process _pendingInstaller;
 
         /// <summary>A pending installer must not copy a staging folder that is being rebuilt.</summary>
-        public static void CancelPendingInstall(LexBuildPaths paths)
+        public static void CancelPendingInstall(LexBuildPaths paths = null)
         {
             try
             {
@@ -202,13 +512,45 @@ namespace LegendaryExplorer.MainWindow.Development
                 // Already gone
             }
             _pendingInstaller = null;
-            if (File.Exists(paths.StagingCompleteMarker)) File.Delete(paths.StagingCompleteMarker);
+            if (paths != null && File.Exists(paths.StagingCompleteMarker)) File.Delete(paths.StagingCompleteMarker);
         }
 
         public static bool HasPendingInstall => _pendingInstaller is { HasExited: false };
 
         public static void MarkStagingComplete(LexBuildPaths paths) =>
             File.WriteAllText(paths.StagingCompleteMarker, DateTime.Now.ToString("O"));
+
+        /// <summary>
+        /// Starts a hidden helper that waits for this LEX to exit, then launches <paramref name="executablePath"/>.
+        /// Used when a non-staged build finishes while LEX is running, so the new instance starts after the single-instance lock is released.
+        /// </summary>
+        public static void ScheduleRelaunchAfterExit(string executablePath, string logFile)
+        {
+            CancelPendingInstall();
+
+            var scriptDir = Path.Combine(Path.GetTempPath(), "LegendaryExplorer");
+            Directory.CreateDirectory(scriptDir);
+            var script = Path.Combine(scriptDir, "RelaunchAfterExit.ps1");
+            File.WriteAllText(script, RelaunchScript);
+
+            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = scriptDir,
+            };
+            foreach (var arg in new[]
+                     {
+                         "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
+                         "-WaitPid", Environment.ProcessId.ToString(),
+                         "-Relaunch", executablePath,
+                         "-Log", logFile,
+                     })
+            {
+                psi.ArgumentList.Add(arg);
+            }
+            _pendingInstaller = Process.Start(psi);
+        }
 
         /// <summary>
         /// Starts a hidden helper that waits for this LEX to exit, then copies the staged build over the normal output folder (and optionally starts
@@ -254,6 +596,23 @@ namespace LegendaryExplorer.MainWindow.Development
             _pendingInstaller = Process.Start(psi);
         }
 
+        private const string RelaunchScript = """
+            param([int]$WaitPid, [string]$Relaunch, [string]$Log)
+            $ErrorActionPreference = 'Stop'
+            function Write-Log([string]$Message) { Add-Content -LiteralPath $Log -Value ("[{0:yyyy-MM-dd HH:mm:ss}] {1}" -f (Get-Date), $Message) }
+            try {
+                $lex = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
+                if ($lex) { $lex.WaitForExit() }
+                Write-Log "Launching $Relaunch"
+                Start-Process -FilePath $Relaunch -WorkingDirectory (Split-Path -Parent $Relaunch)
+            }
+            catch {
+                Write-Log "FAILED: $_"
+                Add-Type -AssemblyName PresentationFramework
+                [System.Windows.MessageBox]::Show("Legendary Explorer could not launch the new build:`n`n$_`n`nLog: $Log", 'Build LEX', 'OK', 'Warning') | Out-Null
+            }
+            """;
+
         private const string InstallerScript = """
             param([int]$WaitPid, [string]$Source, [string]$Destination, [string]$Marker, [string]$Relaunch, [string]$Log)
             $ErrorActionPreference = 'Stop'
@@ -269,7 +628,7 @@ namespace LegendaryExplorer.MainWindow.Development
                     $busy = @(Get-Process LegendaryExplorer, LEX.SwarmBridge -ErrorAction SilentlyContinue | Where-Object {
                         try { $_.Path -and $_.Path.StartsWith($destinationPrefix, [StringComparison]::OrdinalIgnoreCase) } catch { $false } })
                     if ($busy.Count -eq 0) { break }
-                    Start-Sleep -Milliseconds 500
+                    Start-Sleep -Milliseconds 100
                 } while ((Get-Date) -lt $deadline)
                 if ($busy.Count -gt 0) { throw "Legendary Explorer is still running from $Destination, so the new build was not installed." }
 
@@ -277,17 +636,17 @@ namespace LegendaryExplorer.MainWindow.Development
 
                 Write-Log "Installing $Source -> $Destination"
                 $markerName = Split-Path -Leaf $Marker
-                & robocopy.exe $Source $Destination /E /R:10 /W:1 /NP /NDL /NJH /NJS /XF $markerName | Out-File -LiteralPath $Log -Append -Encoding utf8
+                & robocopy.exe $Source $Destination /E /MT:8 /R:10 /W:1 /NP /NDL /NJH /NJS /XF $markerName | Out-File -LiteralPath $Log -Append -Encoding utf8
                 if ($LASTEXITCODE -ge 8) { throw "Copying the new build failed (robocopy exit code $LASTEXITCODE). Some files may not have been updated; build again from Settings > Development." }
                 Remove-Item -LiteralPath $Marker
                 Write-Log 'Installed the staged build.'
-                if ($Relaunch) { Start-Process -FilePath $Relaunch }
+                if ($Relaunch) { Start-Process -FilePath $Relaunch -WorkingDirectory (Split-Path -Parent $Relaunch) }
             }
             catch {
                 Write-Log "FAILED: $_"
                 Add-Type -AssemblyName PresentationFramework
                 [System.Windows.MessageBox]::Show("Legendary Explorer could not install the new build:`n`n$_`n`nLog: $Log", 'Build LEX', 'OK', 'Warning') | Out-Null
-                if ($Relaunch -and (Test-Path -LiteralPath $Relaunch)) { Start-Process -FilePath $Relaunch }
+                if ($Relaunch -and (Test-Path -LiteralPath $Relaunch)) { Start-Process -FilePath $Relaunch -WorkingDirectory (Split-Path -Parent $Relaunch) }
             }
             """;
 

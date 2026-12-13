@@ -14,6 +14,7 @@ using System.Windows.Threading;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI;
+using LegendaryExplorer.Startup;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.MainWindow.Development
@@ -74,6 +75,7 @@ namespace LegendaryExplorer.MainWindow.Development
                 if (value == Settings.Development_RepositoryPath) return;
                 Settings.Development_RepositoryPath = value;
                 OnPropertyChanged();
+                DevShellIntegration.Refresh();
                 if (_initialized) _ = RefreshAsync();
             }
         }
@@ -456,6 +458,7 @@ namespace LegendaryExplorer.MainWindow.Development
         /// <summary>Called whenever the Development tab becomes visible. The first call finds git and the repository and loads the accounts.</summary>
         public async Task OnShownAsync()
         {
+            if (IsBuilding) return;
             if (!_initialized)
             {
                 _initialized = true;
@@ -519,13 +522,18 @@ namespace LegendaryExplorer.MainWindow.Development
             }
         }
 
-        private string ResolveRepositoryRoot()
+        private string ResolveRepositoryRoot() =>
+            !string.IsNullOrWhiteSpace(RepositoryPathSetting)
+                ? LexBuilder.ResolveRepositoryRoot(RepositoryPathSetting)
+                : DetectedRepositoryPath;
+
+        private string EnsureBuildRepositoryRoot()
         {
-            if (!string.IsNullOrWhiteSpace(RepositoryPathSetting))
-            {
-                return GitClient.FindLexRepositoryRoot(RepositoryPathSetting);
-            }
-            return DetectedRepositoryPath;
+            if (RepositoryRoot != null) return RepositoryRoot;
+            DetectedRepositoryPath ??= GitClient.FindLexRepositoryRoot(AppContext.BaseDirectory);
+            RepositoryRoot = ResolveRepositoryRoot();
+            CommandManager.InvalidateRequerySuggested();
+            return RepositoryRoot;
         }
 
         private void SetRepositoryProblem(string message)
@@ -663,11 +671,40 @@ namespace LegendaryExplorer.MainWindow.Development
 
         #region Build
 
+        private enum BuildCompletionMode
+        {
+            PromptOnStaged,
+            AutoRelaunchRunningApp,
+            AutoRelaunchStandalone
+        }
+
         private readonly DispatcherTimer _buildTimer;
         private readonly Stopwatch _buildStopwatch = new();
         private int _buildErrors, _buildWarnings;
         private string _buildCurrentProject;
         private readonly HashSet<string> _seenDiagnostics = new();
+        private bool _autoRelaunchCurrentBuild;
+
+        /// <summary>
+        /// Opens Settings > Development and runs a build that automatically installs/launches LEX when it succeeds.
+        /// Used when "Rebuild LEX and Launch" is invoked while LEX is already running.
+        /// </summary>
+        public void TriggerRebuildAndLaunch()
+        {
+            SettingsWindow.ShowDevelopmentTab();
+            if (IsBuilding)
+            {
+                _autoRelaunchCurrentBuild = true;
+                return;
+            }
+            _ = BuildAsync(BuildCompletionMode.AutoRelaunchRunningApp);
+        }
+
+        /// <summary>
+        /// Runs a build for the standalone Rebuild LEX window (when LEX was not already running) and launches the new build on success.
+        /// </summary>
+        public Task<bool> RebuildAndLaunchStandaloneAsync(CancellationToken cancellationToken, Action releaseSingleInstance) =>
+            BuildAsync(BuildCompletionMode.AutoRelaunchStandalone, cancellationToken, releaseSingleInstance);
 
         private static readonly Regex ErrorRegex = new(@"(^|[\s:(])error( [A-Za-z]+\d+)?\s*:", RegexOptions.Compiled);
         private static readonly Regex WarningRegex = new(@"(^|[\s:(])warning( [A-Za-z]+\d+)?\s*:", RegexOptions.Compiled);
@@ -712,10 +749,25 @@ namespace LegendaryExplorer.MainWindow.Development
             }
         }
 
-        private async Task BuildAsync()
+        private async Task<bool> BuildAsync(
+            BuildCompletionMode mode = BuildCompletionMode.PromptOnStaged,
+            CancellationToken cancellationToken = default,
+            Action releaseSingleInstance = null)
         {
-            if (IsBuilding || RepositoryRoot == null) return;
+            if (IsBuilding) return false;
+            var repoRoot = EnsureBuildRepositoryRoot();
+            if (repoRoot == null)
+            {
+                BuildStatus = "Build failed: source repository not found.";
+                AppendLog(string.IsNullOrWhiteSpace(RepositoryPathSetting)
+                    ? "Build failed: this LEX was not built from a source checkout. Set the repository path in Settings > Development."
+                    : $"Build failed: '{RepositoryPathSetting}' is not a LegendaryExplorer git checkout (it needs .git and LegendaryExplorer\\LegendaryExplorer.sln).",
+                    DevLogKind.Error);
+                return false;
+            }
+
             IsBuilding = true;
+            _autoRelaunchCurrentBuild = mode != BuildCompletionMode.PromptOnStaged;
             _buildErrors = _buildWarnings = 0;
             _buildCurrentProject = null;
             lock (_seenDiagnostics) _seenDiagnostics.Clear();
@@ -726,15 +778,16 @@ namespace LegendaryExplorer.MainWindow.Development
             try
             {
                 AppendLog($"=== Build LEX ({configuration}|x64) ===", DevLogKind.Command);
-                var project = LexBuilder.GetPaths(RepositoryRoot, configuration, "").Project;
+                var project = LexBuilder.GetPaths(repoRoot, configuration, "").Project;
                 var tfm = LexBuilder.ReadTargetFramework(project);
-                var paths = LexBuilder.GetPaths(RepositoryRoot, configuration, tfm);
+                var paths = LexBuilder.GetPaths(repoRoot, configuration, tfm);
 
                 if (_toolchain == null || _toolchain.TargetFramework != tfm)
                 {
                     BuildStatus = "Finding build tools...";
                     _toolchain = await LexBuilder.DetectToolchainAsync(tfm);
                 }
+                cancellationToken.ThrowIfCancellationRequested();
                 AppendLog($"Using {_toolchain.Description}; .NET SDK {_toolchain.DotnetSdk}.");
                 if (_toolchain.Notes != null) AppendLog(_toolchain.Notes, DevLogKind.Warning);
 
@@ -749,9 +802,28 @@ namespace LegendaryExplorer.MainWindow.Development
                     AppendLog($"LEX is running from {paths.OutputDirectory}, so this build goes to {paths.StagingDirectory} and is installed when LEX closes.");
                 }
 
-                var (exe, args) = LexBuilder.GetBuildCommand(_toolchain, paths, staged);
+                bool needsRestore = LexBuilder.NeedsRestore(paths);
+                bool buildProjectReferences = needsRestore || !LexBuilder.AreDependencyProjectsUpToDate(paths);
+                var (exe, args) = LexBuilder.GetBuildCommand(_toolchain, paths, staged, needsRestore, buildProjectReferences);
                 AppendLog($"> \"{exe}\" {string.Join(" ", args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a))}", DevLogKind.Command);
-                var result = await DevProcess.RunAsync(exe, args, Path.GetDirectoryName(paths.Solution), LexBuilder.GetBuildEnvironment(), null, OnBuildOutput);
+                var result = await DevProcess.RunAsync(exe, args, Path.GetDirectoryName(paths.Solution), LexBuilder.GetBuildEnvironment(), null, OnBuildOutput, cancellationToken);
+                if (!result.Success && (!needsRestore || !buildProjectReferences))
+                {
+                    bool missingRestore = !needsRestore && ContainsAnyDiagnostic(result, "NETSDK1004", "NETSDK1064", "NU1100");
+                    bool missingDep = !buildProjectReferences && ContainsAnyDiagnostic(result, "CS0006", "MSB3030", "MSB3245");
+                    if (missingRestore || missingDep)
+                    {
+                        AppendLog(missingRestore
+                            ? "NuGet restore state was out of date; retrying full build with restore..."
+                            : "A referenced dependency output was missing; retrying with full project references...",
+                            DevLogKind.Warning);
+                        _buildErrors = _buildWarnings = 0;
+                        lock (_seenDiagnostics) _seenDiagnostics.Clear();
+                        (exe, args) = LexBuilder.GetBuildCommand(_toolchain, paths, staged, restore: missingRestore || needsRestore, buildProjectReferences: true);
+                        AppendLog($"> \"{exe}\" {string.Join(" ", args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a))}", DevLogKind.Command);
+                        result = await DevProcess.RunAsync(exe, args, Path.GetDirectoryName(paths.Solution), LexBuilder.GetBuildEnvironment(), null, OnBuildOutput, cancellationToken);
+                    }
+                }
                 _buildStopwatch.Stop();
                 var summary = $"{_buildErrors} error(s), {_buildWarnings} warning(s) in {_buildStopwatch.Elapsed:mm\\:ss}";
 
@@ -759,41 +831,89 @@ namespace LegendaryExplorer.MainWindow.Development
                 {
                     BuildStatus = $"Build failed: {summary}";
                     AppendLog($"Build failed (exit code {result.ExitCode}): {summary}.{(staged ? " The installed LEX was not changed." : "")}", DevLogKind.Error);
-                    return;
+                    return false;
                 }
+
+                var logFile = Path.Combine(Path.GetTempPath(), "LegendaryExplorer", "InstallStagedBuild.log");
+                var builtExe = Path.Combine(paths.OutputDirectory, $"{LexBuilder.ProjectName}.exe");
+                bool autoRelaunch = _autoRelaunchCurrentBuild || mode != BuildCompletionMode.PromptOnStaged;
 
                 if (!staged)
                 {
-                    BuildStatus = $"Build succeeded: {summary}";
-                    AppendLog($"Build succeeded: {summary}. Output: {paths.OutputDirectory}", DevLogKind.Success);
-                    return;
+                    if (!autoRelaunch)
+                    {
+                        BuildStatus = $"Build succeeded: {summary}";
+                        AppendLog($"Build succeeded: {summary}. Output: {paths.OutputDirectory}", DevLogKind.Success);
+                        return true;
+                    }
+
+                    BuildStatus = $"Build succeeded: {summary}. Launching LEX...";
+                    AppendLog($"Build succeeded: {summary}. Launching {builtExe}...", DevLogKind.Success);
+                    if (mode == BuildCompletionMode.AutoRelaunchStandalone)
+                    {
+                        releaseSingleInstance?.Invoke();
+                        Process.Start(new ProcessStartInfo(builtExe)
+                        {
+                            WorkingDirectory = Path.GetDirectoryName(builtExe) ?? paths.OutputDirectory,
+                            UseShellExecute = true
+                        });
+                    }
+                    else
+                    {
+                        LexBuilder.ScheduleRelaunchAfterExit(builtExe, logFile);
+                        Application.Current.MainWindow?.Close();
+                    }
+                    return true;
                 }
 
                 LexBuilder.MarkStagingComplete(paths);
-                var logFile = Path.Combine(Path.GetTempPath(), "LegendaryExplorer", "InstallStagedBuild.log");
-                BuildStatus = $"Build succeeded: {summary}. Installs when LEX closes.";
+                BuildStatus = autoRelaunch
+                    ? $"Build succeeded: {summary}. Installing and launching LEX..."
+                    : $"Build succeeded: {summary}. Installs when LEX closes.";
                 AppendLog($"Build succeeded: {summary}.", DevLogKind.Success);
-                var restart = ShowMessage("LEX built successfully.\n\nThis LEX is running from the build folder, so the new build was staged and is installed when LEX closes.\n\nRestart LEX now to install it?",
+                bool restart = autoRelaunch || ShowMessage("LEX built successfully.\n\nThis LEX is running from the build folder, so the new build was staged and is installed when LEX closes.\n\nRestart LEX now to install it?",
                     "Build LEX", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
                 LexBuilder.ScheduleStagedInstall(paths, restart, logFile);
                 AppendLog(restart ? "Restarting LEX to install the new build..." : $"The new build will be installed when LEX closes (log: {logFile}).");
-                if (restart)
+                if (restart && mode != BuildCompletionMode.AutoRelaunchStandalone)
                 {
                     // Closing the main window shuts LEX down normally (tools get their usual close prompts). The installer waits for the exit.
                     Application.Current.MainWindow?.Close();
                 }
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                BuildStatus = "Build cancelled.";
+                AppendLog("Build cancelled.", DevLogKind.Warning);
+                return false;
             }
             catch (Exception ex)
             {
                 BuildStatus = "Build failed";
                 AppendLog($"Build failed: {ex.Message}", DevLogKind.Error);
+                return false;
             }
             finally
             {
                 _buildTimer.Stop();
                 _buildStopwatch.Stop();
+                _autoRelaunchCurrentBuild = false;
                 IsBuilding = false;
             }
+        }
+
+        private static bool ContainsAnyDiagnostic(DevProcessResult result, params string[] codes)
+        {
+            foreach (var code in codes)
+            {
+                if (result.StdOut.Contains(code, StringComparison.OrdinalIgnoreCase)
+                    || result.StdErr.Contains(code, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         #endregion

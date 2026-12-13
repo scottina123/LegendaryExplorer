@@ -132,6 +132,7 @@ namespace LegendaryExplorer.Startup
                 var mainWindow = new LEXMainWindow();
                 app.MainWindow = mainWindow;
                 app.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                DevShellIntegration.Refresh(app);
                 IsLoaded = true;
 
                 while (Arguments.Any())

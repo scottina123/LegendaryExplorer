@@ -1,0 +1,81 @@
+<Window x:Class="LegendaryExplorer.MainWindow.Development.RebuildLexWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:dev="clr-namespace:LegendaryExplorer.MainWindow.Development"
+        mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance dev:DevelopmentService}"
+        Title="Rebuild LEX and Launch"
+        Icon="pack://application:,,,/Resources/Images/LEX_icon.ico"
+        Width="640" Height="420" MinWidth="460" MinHeight="280"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+        Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+        <Style x:Key="VisibleWhenNotBuilding" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Visibility" Value="Visible"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsBuilding}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock FontSize="15" FontWeight="SemiBold">
+                <Run Text="Rebuilding Legendary Explorer ("/>
+                <Run Text="{Binding BuildConfiguration, Mode=OneWay}"/>
+                <Run Text="|x64)"/>
+            </TextBlock>
+            <TextBlock x:Name="StatusText" Margin="0,4,0,6" TextWrapping="Wrap"
+                       Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                       Text="{Binding BuildStatus}"/>
+            <ProgressBar x:Name="BuildProgressBar" Height="8" IsIndeterminate="{Binding IsBuilding}"
+                         Visibility="{Binding IsBuilding, Converter={StaticResource BoolToVisibility}}"/>
+        </StackPanel>
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <Button DockPanel.Dock="Left" Padding="10,4" Content="Copy Log" Command="{Binding CopyLogCommand}"
+                    ToolTip="Copy the build output log"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="CancelBuildButton" Padding="12,4" Content="Cancel" Click="Cancel_Click"
+                        Visibility="{Binding IsBuilding, Converter={StaticResource BoolToVisibility}}"/>
+                <Button x:Name="RetryButton" Padding="12,4" Margin="0,0,6,0" Content="Retry" Click="Retry_Click"
+                        Style="{StaticResource VisibleWhenNotBuilding}"/>
+                <Button x:Name="LaunchExistingButton" Padding="12,4" Margin="0,0,6,0" Content="Launch Existing LEX" Click="LaunchExisting_Click"
+                        Style="{StaticResource VisibleWhenNotBuilding}"
+                        ToolTip="Start the currently installed Legendary Explorer without waiting for a new build"/>
+                <Button x:Name="CloseWindowButton" Padding="12,4" Content="Close" Click="Close_Click"
+                        Style="{StaticResource VisibleWhenNotBuilding}"/>
+            </StackPanel>
+        </DockPanel>
+
+        <ListBox x:Name="LogList" ItemsSource="{Binding Log}" FontFamily="Consolas" FontSize="11" SelectionMode="Extended"
+                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                 KeyDown="LogList_KeyDown">
+            <ListBox.ItemTemplate>
+                <DataTemplate DataType="{x:Type dev:DevLogLine}">
+                    <TextBlock x:Name="LineText" Text="{Binding Text}" TextWrapping="NoWrap"/>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Kind}" Value="Error">
+                            <Setter TargetName="LineText" Property="Foreground" Value="#E05555"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Kind}" Value="Warning">
+                            <Setter TargetName="LineText" Property="Foreground" Value="#D09A20"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Kind}" Value="Success">
+                            <Setter TargetName="LineText" Property="Foreground" Value="#3AAA5A"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Kind}" Value="Command">
+                            <Setter TargetName="LineText" Property="FontWeight" Value="Bold"/>
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

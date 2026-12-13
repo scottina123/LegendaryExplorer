@@ -1,9 +1,14 @@
 ﻿using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Threading;
 using LegendaryExplorer.Dialogs;
+using LegendaryExplorer.MainWindow.Development;
+using LegendaryExplorer.Misc;
+using LegendaryExplorer.Misc.AppSettings;
+using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Startup;
 
 namespace LegendaryExplorer
@@ -25,21 +30,36 @@ namespace LegendaryExplorer
                 Environment.Exit(Lightmaps.Lightmass.LightmassBakeCli.Run(Environment.GetCommandLineArgs()));
             }
 
+            string[] commandLineArgs = Environment.GetCommandLineArgs();
+            bool isRebuildAndLaunch = CommandLineArgs.IsRebuildAndLaunchRequest(commandLineArgs);
+
+            // Fast-path forwarding for --rebuild-and-launch when LEX is already running so we don't pay WPF startup cost.
+            SingleInstance.SingleInstance preAcquiredSingleInstance = null;
+            if (isRebuildAndLaunch)
+            {
+                preAcquiredSingleInstance = new SingleInstance.SingleInstance(Misc.AppDirectories.AppDataFolderName);
+                if (!preAcquiredSingleInstance.IsFirstInstance)
+                {
+                    preAcquiredSingleInstance.PassArgumentsToFirstInstance(commandLineArgs.Skip(1).ToArray());
+                    preAcquiredSingleInstance.Dispose();
+                    return;
+                }
+            }
+
             TaskbarIdentity.InitializeProcess();
 
-            if (!IsInitialPccOpenRequest())
+            if (!IsInitialPccOpenRequest(commandLineArgs) && !isRebuildAndLaunch)
             {
                 DPIAwareSplashScreen.Show();
             }
 
-            var app = new App();
+            var app = new App { _singleInstance = preAcquiredSingleInstance };
             app.Startup += app.Application_Startup;
             app.Run();
         }
 
-        private static bool IsInitialPccOpenRequest()
+        private static bool IsInitialPccOpenRequest(string[] args)
         {
-            string[] args = Environment.GetCommandLineArgs();
             for (int i = 1; i < args.Length; i++)
             {
                 if ((args[i].Equals("-o", StringComparison.OrdinalIgnoreCase) || args[i].Equals("--open", StringComparison.OrdinalIgnoreCase))
@@ -64,11 +84,61 @@ namespace LegendaryExplorer
 
         public static int CoreCount;
 
-        public static readonly DateTime BuildDateTime = new(CompileTime, DateTimeKind.Utc);
+        public static readonly DateTime BuildDateTime = GetBuildDateTime();
+
+        private static DateTime GetBuildDateTime()
+        {
+#if DEBUG
+            // Debug builds keep BuildInfo.cs unchanged to preserve incremental builds,
+            // so read the latest write time of the compiled assemblies instead of the stale CompileTime constant.
+            DateTime? latest = GetLatestAssemblyWriteTimeUtc(
+            [
+                typeof(App).Assembly.Location,
+                typeof(LegendaryExplorerCore.LegendaryExplorerCoreLib).Assembly.Location,
+                Environment.ProcessPath
+            ]);
+            if (latest.HasValue)
+            {
+                return latest.Value;
+            }
+#endif
+            return new DateTime(CompileTime, DateTimeKind.Utc);
+        }
+
+        internal static DateTime? GetLatestAssemblyWriteTimeUtc(string[] paths)
+        {
+            if (paths == null) return null;
+            DateTime latest = DateTime.MinValue;
+            foreach (string path in paths)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                    {
+                        DateTime writeTime = File.GetLastWriteTimeUtc(path);
+                        if (writeTime > latest) latest = writeTime;
+                    }
+                }
+                catch
+                {
+                    // Ignore inaccessible paths
+                }
+            }
+            return latest == DateTime.MinValue ? null : latest;
+        }
 
         public static App Instance;
 
         #endregion
+
+        private SingleInstance.SingleInstance _singleInstance;
+        private RebuildLexWindow _standaloneRebuildWindow;
+
+        private void ReleaseSingleInstance()
+        {
+            _singleInstance?.Dispose();
+            _singleInstance = null;
+        }
 
         // PLEASE KEEP GENERAL CODE NOT IN APP CLASS
         // (Only required overrides should be here)
@@ -79,23 +149,49 @@ namespace LegendaryExplorer
             // TODO: UPDATER (using JPATCH?)
 
             // Boot single instance
-            var singleInstance = new SingleInstance.SingleInstance(Misc.AppDirectories.AppDataFolderName); // apart from official LEX builds, so both can run
-            Current.Exit += (_, _) => singleInstance.Dispose();
+            _singleInstance ??= new SingleInstance.SingleInstance(Misc.AppDirectories.AppDataFolderName); // apart from official LEX builds, so both can run
+            Current.Exit += (_, _) => ReleaseSingleInstance();
 
-            if(singleInstance.IsFirstInstance)
+            if (_singleInstance.IsFirstInstance)
             {
                 Instance = this;
+                if (CommandLineArgs.IsRebuildAndLaunchRequest(e.Args))
+                {
+                    StartStandaloneRebuildAndLaunch();
+                    return;
+                }
+
                 // Application bootup is handled in AppBoot class
-                singleInstance.ArgumentsReceived.Subscribe(OnInstanceInvoked);
-                singleInstance.ListenForArgumentsFromSuccessiveInstances();
+                _singleInstance.ArgumentsReceived.Subscribe(OnInstanceInvoked);
+                _singleInstance.ListenForArgumentsFromSuccessiveInstances();
                 AppBoot.Startup(this);
             }
             else
             {
                 // Arguments will be passed through on OnInstanceInvoked().
-                singleInstance.PassArgumentsToFirstInstance(e.Args);
+                _singleInstance.PassArgumentsToFirstInstance(e.Args);
                 Shutdown(0);
             }
+        }
+
+        private void StartStandaloneRebuildAndLaunch()
+        {
+            AppTypography.Initialize();
+            Resources = (ResourceDictionary)LoadComponent(new Uri("/LegendaryExplorer;component/AppResources.xaml", UriKind.Relative));
+            Directory.SetCurrentDirectory(Directory.GetParent(Process.GetCurrentProcess().MainModule.FileName).FullName);
+            Settings.LoadSettings();
+            ThemeManager.ApplyTheme();
+
+            _standaloneRebuildWindow = new RebuildLexWindow(ReleaseSingleInstance);
+            MainWindow = _standaloneRebuildWindow;
+            ShutdownMode = ShutdownMode.OnMainWindowClose;
+            Dispatcher.UnhandledException += OnDispatcherUnhandledException;
+
+            _singleInstance.ArgumentsReceived.Subscribe(_ =>
+                Dispatcher.BeginInvoke(() => _standaloneRebuildWindow?.RestoreAndBringToFront()));
+            _singleInstance.ListenForArgumentsFromSuccessiveInstances();
+
+            _standaloneRebuildWindow.Show();
         }
 
         /// <summary>

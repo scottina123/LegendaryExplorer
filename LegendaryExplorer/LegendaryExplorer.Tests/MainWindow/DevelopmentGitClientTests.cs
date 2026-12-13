@@ -279,14 +279,20 @@ public class DevelopmentGitClientTests
         Assert.AreEqual(@"C:\src\LEX\LegendaryExplorer\LegendaryExplorer\bin\x64\LexStaged\Debug\net10.0-windows\", paths.StagingDirectory);
 
         var vs = new LexToolchain(@"C:\VS\MSBuild.exe", @"C:\dotnet\dotnet.exe", "10.0.401", "net10.0-windows", null);
-        var (exe, args) = LexBuilder.GetBuildCommand(vs, paths, staged: false);
+        var (exe, args) = LexBuilder.GetBuildCommand(vs, paths, staged: false, restore: false, buildProjectReferences: false);
         Assert.AreEqual(@"C:\VS\MSBuild.exe", exe);
-        CollectionAssert.IsSubsetOf(new[] { paths.Solution, "-t:LegendaryExplorer", "-p:Configuration=Debug", "-p:Platform=x64", "-restore" }, args);
+        CollectionAssert.IsSubsetOf(new[] { "-p:Configuration=Debug", "-p:Platform=x64", "-p:EmitAssetsLogMessages=false", "-p:BuildProjectReferences=false" }, args);
+        Assert.IsFalse(args.Contains("-restore"), "Incremental builds must skip restore when assets are present.");
+        Assert.IsFalse(args.Contains("-nodeReuse:false"), "Node reuse should stay enabled to match Visual Studio build speed.");
         Assert.IsFalse(args.Any(a => a.Contains("LexStagedOutputPath")));
 
+        (_, args) = LexBuilder.GetBuildCommand(vs, paths, staged: false, restore: true, buildProjectReferences: true);
+        CollectionAssert.IsSubsetOf(new[] { paths.Solution, "-t:LegendaryExplorer", "-restore", "-p:EmitAssetsLogMessages=false" }, args);
+        Assert.IsFalse(args.Contains("-p:BuildProjectReferences=false"), "Full dependency builds must not skip project references.");
+
         var dotnetOnly = vs with { MSBuild = null };
-        (exe, args) = LexBuilder.GetBuildCommand(dotnetOnly, paths, staged: true);
+        (exe, args) = LexBuilder.GetBuildCommand(dotnetOnly, paths, staged: true, restore: false);
         Assert.AreEqual(@"C:\dotnet\dotnet.exe", exe);
-        CollectionAssert.IsSubsetOf(new[] { "build", paths.Project, $"-p:LexStagedOutputPath={paths.StagingOutputPath}" }, args);
+        CollectionAssert.IsSubsetOf(new[] { "build", paths.Project, "--no-restore", $"-p:LexStagedOutputPath={paths.StagingOutputPath}" }, args);
     }
 }

@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading.Tasks;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.DialogueEditor;
+using LegendaryExplorer.MainWindow.Development;
 using LegendaryExplorer.SharedUI.Bases;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.CoalescedEditor;
@@ -29,11 +30,16 @@ namespace LegendaryExplorer.Startup
 {
     public static class CommandLineArgs
     {
+        public const string RebuildAndLaunchOption = "--rebuild-and-launch";
+
         private const string PackageEditorTool = "Package Editor";
         private const string DialogueEditorTool = "Dialogue Editor";
         private const string SequenceEditorTool = "Sequence Editor";
         private const string LevelEditorTool = "Level Editor";
         private const string MeshplorerTool = "Meshplorer";
+
+        public static bool IsRebuildAndLaunchRequest(string[] args) =>
+            args != null && args.Any(a => string.Equals(a, RebuildAndLaunchOption, StringComparison.OrdinalIgnoreCase));
 
         // Documentation: 
         // https://github.com/dotnet/command-line-api
@@ -43,16 +49,23 @@ namespace LegendaryExplorer.Startup
             {
                 new Option<FileInfo>(["--open", "-o"], "A file you would like to open in the toolset"),
                 new Option<string>(["--tool", "-t"], "The tool to open"),
-                new Option<int>("--UIndex", "UIndex in the file to open")
+                new Option<int>("--UIndex", "UIndex in the file to open"),
+                new Option<bool>([RebuildAndLaunchOption], "Rebuild Legendary Explorer from source and launch the new build")
             };
 
-            root.Handler = CommandHandler.Create<FileInfo, string, int>(HandleCLIArgs);
+            root.Handler = CommandHandler.Create<FileInfo, string, int, bool>(HandleCLIArgs);
             return root;
         }
 
         // Method parameters MUST match option names in the RootCommand
-        private static void HandleCLIArgs(FileInfo open, string tool, int UIndex)
+        private static void HandleCLIArgs(FileInfo open, string tool, int UIndex, bool rebuildAndLaunch)
         {
+            if (rebuildAndLaunch)
+            {
+                DevelopmentService.Instance.TriggerRebuildAndLaunch();
+                return;
+            }
+
             var file = open;
 
             // Handle file opening
