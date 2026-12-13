@@ -294,6 +294,8 @@
                 <ColumnDefinition MinWidth="{Binding HexBoxMinWidth}" MaxWidth="{Binding HexBoxMaxWidth}" Width="{Binding HexBoxMinWidth, Mode=OneWay}" Name="HexboxColumnDefinition" />
                 <ColumnDefinition Width="1" Name="HexboxColumn_GridSplitter_ColumnDefinition"/>
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="0" x:Name="TextureSidePane_GridSplitter_ColumnDefinition"/>
+                <ColumnDefinition Width="0" x:Name="TextureSidePane_ColumnDefinition"/>
             </Grid.ColumnDefinitions>
             <Grid Name="hexBoxContainer">
                 <hb1:HexBoxWPF Grid.Row="0" x:Name="Interpreter_Hexbox" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
@@ -333,7 +335,9 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <Border x:Name="PropertyItem_PrimarySelectionBorder" Background="Transparent" MouseLeftButtonDown="PropertyItem_PrimarySelectionBorder_MouseDoubleClick">
+                                <Border x:Name="PropertyItem_PrimarySelectionBorder" Background="Transparent"
+                                        PreviewMouseLeftButtonDown="PropertyItem_PrimarySelectionBorder_PreviewMouseLeftButtonDown"
+                                        MouseLeftButtonDown="PropertyItem_PrimarySelectionBorder_MouseDoubleClick">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock x:Name="PropertyItem_Offset" Text="{Binding Property.StartOffset, StringFormat='{}{0:X5}:', Mode=OneTime}" VerticalAlignment="Top" Padding="0,0,4,0"
                                                    Visibility="{Binding ShowPropOffsets, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=global:InterpreterExportLoader}, Converter={StaticResource BoolToVisibilityConverter}}" />
@@ -355,6 +359,7 @@
                                             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource InlineArrayElementActionsTemplate}"/>
                                         </StackPanel>
                                         <StackPanel x:Name="PropertyItem_ObjectInlineEditor" Orientation="Horizontal" Margin="5,0,0,0" VerticalAlignment="Top"
+                                                    PreviewMouseLeftButtonDown="PropertyItem_InlineEditor_PreviewMouseLeftButtonDown"
                                                     Visibility="{Binding ShowObjectInlineEditor, Converter={StaticResource BoolToVisibilityConverter}}">
                                             <TextBox MinWidth="180" IsReadOnly="True" Text="{Binding InlineObjectDisplayValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Tag="{Binding}" MouseDoubleClick="InlineObjectDisplay_MouseDoubleClick" Style="{StaticResource InlineEditorTextBoxStyle}"/>
                                             <TextBox Width="60" Margin="5,0,0,0" Text="{Binding InlineObjectIndexValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Tag="{Binding}" TextChanged="InlineObjectIndex_TextChanged" KeyDown="InlineEditor_KeyDown" Style="{StaticResource InlineEditorTextBoxStyle}"/>
@@ -363,16 +368,6 @@
                                                     Command="{Binding GoToObjectCommand, RelativeSource={RelativeSource AncestorType=global:InterpreterExportLoader}}"
                                                     ToolTip="Open the referenced object in Package Editor. Outside Package Editor or with Shift-click, open a new window."/>
                                             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource VoTrackAudioActionsTemplate}"/>
-                                            <StackPanel Orientation="Horizontal"
-                                                        Visibility="{Binding ShowTextureFileActions, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                        IsEnabled="{Binding IsTextureFileActionIdle, RelativeSource={RelativeSource AncestorType=global:InterpreterExportLoader}}">
-                                                <Button Margin="5,0,0,0" Padding="8,0" Content="Export" Tag="{Binding}" CommandParameter="Export" Click="TextureFileActionButton_Click"
-                                                        IsEnabled="{Binding CanExportTextureParameter}" ToolTip="{Binding TextureFileActionsToolTip}" ToolTipService.ShowOnDisabled="True"/>
-                                                <Button Margin="5,0,0,0" Padding="8,0" Content="Import" Tag="{Binding}" CommandParameter="Import" Click="TextureFileActionButton_Click"
-                                                        IsEnabled="{Binding CanImportTextureParameter}" ToolTip="{Binding TextureFileActionsToolTip}" ToolTipService.ShowOnDisabled="True"/>
-                                                <Button Margin="5,0,0,0" Padding="8,0" Content="Move to TFC" Tag="{Binding}" CommandParameter="Move" Click="TextureFileActionButton_Click"
-                                                        IsEnabled="{Binding CanMoveTextureParameterToTfc}" ToolTip="{Binding TextureFileActionsToolTip}" ToolTipService.ShowOnDisabled="True"/>
-                                            </StackPanel>
                                             <Button Margin="5,0,0,0" Padding="8,0" Content="{Binding AssetPickerButtonText}" ToolTip="{Binding AssetPickerToolTip}" Tag="{Binding}" Click="AssetPickerButton_Click" Visibility="{Binding ShowAssetPicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                              <Button Margin="5,0,0,0" Padding="8,0" Content="Choose client effect..." ToolTip="Show pActionClientEffect values compatible with this nmProp" Tag="{Binding}" Click="ClientEffectPickerButton_Click" Visibility="{Binding ShowClientEffectPicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource InlineArrayElementActionsTemplate}"/>
@@ -900,6 +895,51 @@
                     </ContextMenu>
                 </controls:StretchingTreeView.ContextMenu>
             </controls:StretchingTreeView>
+            <GridSplitter x:Name="TextureSidePane_GridSplitter"
+                          Grid.Column="3"
+                          Grid.Row="0"
+                          HorizontalAlignment="Stretch"
+                          Visibility="Collapsed"
+                          ResizeDirection="Columns"
+                          ResizeBehavior="PreviousAndNext"/>
+            <Border x:Name="TextureSidePaneBorder"
+                    Grid.Column="4"
+                    Grid.Row="0"
+                    Visibility="Collapsed"
+                    BorderThickness="1,0,0,0"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                    Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Top"
+                            Padding="6,4"
+                            BorderThickness="0,0,0,1"
+                            BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                            Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                        <DockPanel>
+                            <Button x:Name="TextureSidePaneCloseButton"
+                                    DockPanel.Dock="Right"
+                                    Content="✕"
+                                    Padding="6,0"
+                                    Margin="4,0,0,0"
+                                    ToolTip="Close texture panel"
+                                    Click="CloseTextureSidePaneButton_Click"/>
+                            <Button x:Name="TextureSidePanePopOutButton"
+                                    DockPanel.Dock="Right"
+                                    Content="Pop out"
+                                    Padding="6,0"
+                                    Margin="4,0,0,0"
+                                    ToolTip="Open this texture in a separate Texture Viewer window"
+                                    Visibility="Collapsed"
+                                    Click="PopOutTextureSidePaneButton_Click"/>
+                            <TextBlock x:Name="TextureSidePaneTitle"
+                                       VerticalAlignment="Center"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                    </Border>
+                    <ContentControl x:Name="TextureSidePaneHost"/>
+                </DockPanel>
+            </Border>
         </Grid>
     </DockPanel>
 </global:ExportLoaderControl>

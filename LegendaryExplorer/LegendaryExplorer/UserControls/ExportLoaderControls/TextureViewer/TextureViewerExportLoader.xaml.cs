@@ -241,6 +241,36 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public static readonly DependencyProperty ViewerModeOnlyProperty = DependencyProperty.Register(
             "ViewerModeOnly", typeof(bool), typeof(TextureViewerExportLoader), new PropertyMetadata(false, ViewerModeOnlyCallback));
 
+        public bool IsReadOnly
+        {
+            get => (bool)GetValue(IsReadOnlyProperty);
+            set => SetValue(IsReadOnlyProperty, value);
+        }
+        /// <summary>
+        /// Disables texture-modifying actions (import, move to TFC, drop mip) while keeping viewing and export available.
+        /// </summary>
+        public static readonly DependencyProperty IsReadOnlyProperty = DependencyProperty.Register(
+            nameof(IsReadOnly), typeof(bool), typeof(TextureViewerExportLoader), new PropertyMetadata(false, IsReadOnlyCallback));
+
+        public bool CompactLayout
+        {
+            get => (bool)GetValue(CompactLayoutProperty);
+            set => SetValue(CompactLayoutProperty, value);
+        }
+        /// <summary>
+        /// Uses a narrow vertical layout suited for side panes.
+        /// </summary>
+        public static readonly DependencyProperty CompactLayoutProperty = DependencyProperty.Register(
+            nameof(CompactLayout), typeof(bool), typeof(TextureViewerExportLoader), new PropertyMetadata(false, CompactLayoutCallback));
+
+        public string ImportButtonToolTip => IsReadOnly
+            ? "Imported texture (read-only). Import requires a texture export in this package."
+            : "Replace this texture from an image file.";
+
+        public string MoveToTfcButtonToolTip => IsReadOnly
+            ? "Imported texture (read-only). Moving to a TFC requires a texture export in this package."
+            : "Moves the texture losslessly to a TFC, including lightmaps and shadow maps.";
+
         public IBusyUIHost HostingControl
         {
             get => (IBusyUIHost)GetValue(HostingControlProperty);
@@ -254,6 +284,22 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             TextureViewerExportLoader i = (TextureViewerExportLoader)obj;
             i.OnPropertyChanged(nameof(ViewerModeOnly));
+            CommandManager.InvalidateRequerySuggested();
+        }
+
+        private static void IsReadOnlyCallback(DependencyObject obj, DependencyPropertyChangedEventArgs e)
+        {
+            TextureViewerExportLoader i = (TextureViewerExportLoader)obj;
+            i.OnPropertyChanged(nameof(IsReadOnly));
+            i.OnPropertyChanged(nameof(ImportButtonToolTip));
+            i.OnPropertyChanged(nameof(MoveToTfcButtonToolTip));
+            CommandManager.InvalidateRequerySuggested();
+        }
+
+        private static void CompactLayoutCallback(DependencyObject obj, DependencyPropertyChangedEventArgs e)
+        {
+            TextureViewerExportLoader i = (TextureViewerExportLoader)obj;
+            i.OnPropertyChanged(nameof(CompactLayout));
         }
 
         public TextureViewerExportLoader() : base("Texture Viewer")
@@ -340,7 +386,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private bool CanMoveCurrentTextureToTfc()
         {
-            return !ViewerModeOnly && TextureFileActions.CanMoveToTfc(CurrentLoadedExport);
+            return !ViewerModeOnly && !IsReadOnly && TextureFileActions.CanMoveToTfc(CurrentLoadedExport);
         }
 
         private async void MoveCurrentTextureToTfc()
@@ -355,18 +401,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void DropTopMip()
         {
-            var props = CurrentLoadedExport.GetProperties();
+            if (!CanDropTopMip())
+                return;
+
+            ExportEntry export = CurrentLoadedExport;
+            var props = export.GetProperties();
 
             // Note: This will not remove TFC data if streamed mips are all removed.
             // Hopefully a dev doesn't do this
             // I'm sure someday I will read this comment again and regret it
             // -Mgamerz
-            var tex = ObjectBinary.From<UTexture2D>(CurrentLoadedExport);
+            var tex = ObjectBinary.From<UTexture2D>(export);
             tex.Mips.RemoveAt(Mips_ListBox.SelectedIndex);
             props.GetProp<IntProperty>("SizeX").Value = tex.Mips[0].SizeX;
             props.GetProp<IntProperty>("SizeY").Value = tex.Mips[0].SizeY;
             props.GetProp<IntProperty>("MipTailBaseIdx").Value = tex.Mips.Count - 1; // 0 based
-            CurrentLoadedExport.WritePropertiesAndBinary(props, tex);
+            export.WritePropertiesAndBinary(props, tex);
+            if (CurrentLoadedExport == export)
+                LoadExport(export);
         }
 
         private bool CanDropTopMip()
@@ -377,7 +429,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private bool CanReplaceTexture()
         {
-            return !ViewerModeOnly && TextureFileActions.CanEdit(CurrentLoadedExport);
+            return !ViewerModeOnly && !IsReadOnly && TextureFileActions.CanEdit(CurrentLoadedExport);
         }
 
         private async void ReplaceFromFile()
@@ -693,6 +745,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             MipList.ClearEx();
             ShowPreviewMessage(ViewerModeOnly ? string.Empty : "Select a mip to view");
             RequestRender();
+        }
+
+        public void ShowStatusMessage(string message)
+        {
+            UnloadExport();
+            ShowPreviewMessage(message);
         }
 
         private void ShowPreviewMessage(string message)
