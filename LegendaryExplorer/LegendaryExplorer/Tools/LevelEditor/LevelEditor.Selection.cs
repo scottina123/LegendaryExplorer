@@ -125,9 +125,16 @@ public partial class LevelEditor
         _ => $"{SelectionSummaryTypes}\n{SelectionSummaryFiles}"
     };
 
-    public string OutlinerActorCountText => SelectionCount > 1
-        ? $"{Actors.Count} actors loaded · {SelectionCount} selected"
-        : $"{Actors.Count} actors loaded";
+    public string OutlinerActorCountText
+    {
+        get
+        {
+            string scope = SelectedOutlinerFile is { } file
+                ? $"{Actors.Count(a => a.OwningFile == file)} actors in {file.FileName}"
+                : $"{Actors.Count} actors loaded";
+            return SelectionCount > 1 ? $"{scope} · {SelectionCount} selected" : scope;
+        }
+    }
 
     public string SelectionSummaryTitle => SelectionCount > 1 ? $"{SelectionCount} actors selected" : "";
 

@@ -72,14 +72,38 @@ public partial class LevelEditor
             if (IsPreviewLighting) PrepareGameShaders();
         }
     }
-    public bool PreserveAssignments => AssignmentPolicy == LightAssignmentPolicy.PreserveExistingAssignments;
-    public bool RecomputeAssignments => AssignmentPolicy == LightAssignmentPolicy.RecomputeAssignments;
+    public bool PreserveAssignments
+    {
+        get => AssignmentPolicy == LightAssignmentPolicy.PreserveExistingAssignments;
+        set { if (value) AssignmentPolicy = LightAssignmentPolicy.PreserveExistingAssignments; }
+    }
+    public bool RecomputeAssignments
+    {
+        get => AssignmentPolicy == LightAssignmentPolicy.RecomputeAssignments;
+        set { if (value) AssignmentPolicy = LightAssignmentPolicy.RecomputeAssignments; }
+    }
     public ICommand SetAssignmentPolicyCommand { get; private set; }
 
-    public bool IsLevelLighting => LightingMode == ViewportLightingMode.Level;
-    public bool IsNeutralLighting => LightingMode == ViewportLightingMode.Neutral;
-    public bool IsPreviewLighting => LightingMode == ViewportLightingMode.Preview;
-    public bool IsUnlit => LightingMode == ViewportLightingMode.Unlit;
+    public bool IsLevelLighting
+    {
+        get => LightingMode == ViewportLightingMode.Level;
+        set { if (value) LightingMode = ViewportLightingMode.Level; }
+    }
+    public bool IsNeutralLighting
+    {
+        get => LightingMode == ViewportLightingMode.Neutral;
+        set { if (value) LightingMode = ViewportLightingMode.Neutral; }
+    }
+    public bool IsPreviewLighting
+    {
+        get => LightingMode == ViewportLightingMode.Preview;
+        set { if (value) LightingMode = ViewportLightingMode.Preview; }
+    }
+    public bool IsUnlit
+    {
+        get => LightingMode == ViewportLightingMode.Unlit;
+        set { if (value) LightingMode = ViewportLightingMode.Unlit; }
+    }
     public string LightingMenuHeader => LightingMode switch
     {
         ViewportLightingMode.Unlit => "Unlit ▾",

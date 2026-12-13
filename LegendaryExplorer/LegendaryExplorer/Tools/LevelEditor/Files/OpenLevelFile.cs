@@ -22,6 +22,14 @@ public class OpenLevelFile : NotifyPropertyChangedBase, IPackageUser, IDisposabl
     public string FileName => Path.GetFileName(Package.FilePath);
     public string FilePath => Package.FilePath;
 
+    private bool _isVisible = true;
+    /// <summary>Whether this level's actors are shown in the viewport.</summary>
+    public bool IsVisible
+    {
+        get => _isVisible;
+        set => SetProperty(ref _isVisible, value);
+    }
+
     /// <summary>Stable for the lifetime of the file, including steps recorded before another level opens.</summary>
     internal string HistoryName { get; }
 

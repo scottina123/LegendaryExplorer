@@ -212,11 +212,13 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         Actors.CollectionChanged += (_, _) => OnPropertyChanged(nameof(OutlinerActorCountText));
         OpenFiles.CollectionChanged += (_, _) =>
         {
+            SyncLevelTabs();
             UpdatePlacementOptions();
             //(with no level open, the Terrain tab is disabled, so its tool couldn't be clicked off)
             if (OpenFiles.Count == 0) EndSculpting();
             RefreshCommandStates();
         };
+        SyncLevelTabs();
         RenderContext.SceneEditingChanged += () =>
         {
             RefreshCommandStates();
@@ -229,8 +231,10 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         {
             // Reclaim the space reserved for the editor's details and changes panes.
             DetailsColumn.MinWidth = 0;
+            DetailsColumn.MaxWidth = 0;
             DetailsColumn.Width = new GridLength(0);
             DetailsSplitterColumn.MinWidth = 0;
+            DetailsSplitterColumn.MaxWidth = 0;
             DetailsSplitterColumn.Width = new GridLength(0);
         }
         AllowDrop = !IsBakePreview;
@@ -300,7 +304,10 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         outlinedHitIds.Clear();
         if (ShowSelectionOutline)
         {
-            foreach (ActorProxy selected in RenderContext.SelectedActors) outlinedHitIds.Add(selected.HitID);
+            foreach (ActorProxy selected in RenderContext.SelectedActors)
+            {
+                if (RenderContext.IsActorVisible(selected)) outlinedHitIds.Add(selected.HitID);
+            }
         }
         RenderContext.SetOutlinedHitIDs(outlinedHitIds);
         visibleActors.Clear();

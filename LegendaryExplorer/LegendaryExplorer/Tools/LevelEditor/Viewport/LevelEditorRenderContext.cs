@@ -396,6 +396,7 @@ public partial class LevelEditorRenderContext : MeshRenderContext
     public override bool IsActorVisible(ActorProxy actor)
     {
         if (!actor.HasSpatialRepresentation) return false;
+        if (actor.OwningFile is { IsVisible: false }) return false;
         if (IsActorSelected(actor)) return true;
         if (IsHiddenByForkShowFlags(actor)) return false; //fork: per-type show flags (LevelEditorRenderContext.ForkCompat.cs)
         if (actor is DecalActorProxy)
@@ -406,8 +407,9 @@ public partial class LevelEditorRenderContext : MeshRenderContext
     }
 
     public override bool IsComponentVisible(PrimitiveComponentProxy component)
-        => IsActorSelected(component.Actor)
-            || base.IsComponentVisible(component) && (!component.HiddenGame || ShowHidden);
+        => component.Actor?.OwningFile is not { IsVisible: false }
+            && (IsActorSelected(component.Actor)
+                || base.IsComponentVisible(component) && (!component.HiddenGame || ShowHidden));
 
     private bool IsHitProxyVisible(IHitProxy hitProxy) => hitProxy switch
     {

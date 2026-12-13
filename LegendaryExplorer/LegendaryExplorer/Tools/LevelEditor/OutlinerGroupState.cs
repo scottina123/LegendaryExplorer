@@ -6,6 +6,14 @@ using System.Windows.Data;
 
 namespace LegendaryExplorer.Tools.LevelEditor;
 
+public sealed class OutlinerLevelTab(OpenLevelFile file) : NotifyPropertyChangedBase
+{
+    public OpenLevelFile File { get; } = file;
+    public bool IsAllLevels => File is null;
+    public string DisplayName => File?.FileName ?? "All Levels";
+    public string ToolTipText => File?.FilePath ?? "Show actors from all open levels";
+}
+
 public sealed class OutlinerGroupState : NotifyPropertyChangedBase
 {
     public OutlinerCategoryState Category { get; init; }

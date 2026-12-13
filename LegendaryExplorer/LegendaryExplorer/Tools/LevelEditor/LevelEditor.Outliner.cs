@@ -35,24 +35,136 @@ namespace LegendaryExplorer.Tools.LevelEditor;
 public partial class LevelEditor
 {
     private string _actorFilterText = "";
+    private string _levelFilterText = "";
     private bool _isSyncingOutlinerSelection;
+    private bool _isSyncingLevelTabs;
 
-    // Store expansion by group identity, not its recycled visual container.
-    // A level subgroup has independent state within each category.
+    private readonly OutlinerLevelTab _allLevelsTab = new(null);
+    private readonly Dictionary<OpenLevelFile, OutlinerLevelTab> _levelTabsByFile = [];
+    public ObservableCollectionExtended<OutlinerLevelTab> LevelTabs { get; } = [];
+
+    private OutlinerLevelTab _selectedLevelTab;
+    public OutlinerLevelTab SelectedLevelTab
+    {
+        get => _selectedLevelTab;
+        set
+        {
+            if (_isSyncingLevelTabs && value is null) return;
+            OutlinerLevelTab resolved = value ?? _allLevelsTab;
+            if (SetProperty(ref _selectedLevelTab, resolved))
+            {
+                OnPropertyChanged(nameof(SelectedOutlinerFile));
+                OnPropertyChanged(nameof(IsAllLevelsSelected));
+                OnPropertyChanged(nameof(OutlinerActorCountText));
+                RefreshOutlinerView();
+            }
+        }
+    }
+
+    public OpenLevelFile SelectedOutlinerFile => SelectedLevelTab?.File;
+    public bool IsAllLevelsSelected => SelectedOutlinerFile is null;
+    public bool HasMultipleOpenFiles => OpenFiles.Count > 1;
+
+    private void SyncLevelTabs()
+    {
+        OpenLevelFile previousFile = SelectedOutlinerFile;
+        foreach (OpenLevelFile stale in _levelTabsByFile.Keys.Where(f => !OpenFiles.Contains(f)).ToArray())
+        {
+            _levelTabsByFile.Remove(stale);
+        }
+
+        var desired = new List<OutlinerLevelTab>(OpenFiles.Count + 1) { _allLevelsTab };
+        foreach (OpenLevelFile file in OpenFiles.OrderBy(f => f.FileName, StringComparer.OrdinalIgnoreCase))
+        {
+            if (!_levelTabsByFile.TryGetValue(file, out var tab))
+            {
+                _levelTabsByFile[file] = tab = new OutlinerLevelTab(file);
+            }
+            if (MatchesLevelFilter(file))
+            {
+                desired.Add(tab);
+            }
+        }
+
+        _isSyncingLevelTabs = true;
+        try
+        {
+            if (!LevelTabs.SequenceEqual(desired))
+            {
+                LevelTabs.ReplaceAll(desired);
+            }
+        }
+        finally
+        {
+            _isSyncingLevelTabs = false;
+        }
+
+        OutlinerLevelTab target = previousFile is not null && _levelTabsByFile.TryGetValue(previousFile, out var previousTab)
+            ? previousTab
+            : _allLevelsTab;
+        if (!ReferenceEquals(SelectedLevelTab, target))
+        {
+            SelectedLevelTab = target;
+        }
+        else
+        {
+            OnPropertyChanged(nameof(SelectedLevelTab));
+            OnPropertyChanged(nameof(OutlinerActorCountText));
+        }
+        OnPropertyChanged(nameof(HasMultipleOpenFiles));
+    }
+
+    private bool MatchesLevelFilter(OpenLevelFile file)
+    {
+        if (string.IsNullOrEmpty(_levelFilterText)) return true;
+        return file.FileName.Contains(_levelFilterText, StringComparison.OrdinalIgnoreCase)
+               || file.FilePath.Contains(_levelFilterText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void LevelFilter_TextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _levelFilterText = ((TextBox)sender).Text.Trim();
+        SyncLevelTabs();
+    }
+
+    private void SwitchOutlinerToLevel(OpenLevelFile file)
+    {
+        if (file is null || SelectedOutlinerFile is null || SelectedOutlinerFile == file) return;
+        if (!MatchesLevelFilter(file) && LevelFilter_TextBox is not null)
+        {
+            LevelFilter_TextBox.Clear();
+        }
+        if (_levelTabsByFile.TryGetValue(file, out var owningTab))
+        {
+            SelectedLevelTab = owningTab;
+        }
+    }
+
+    private void RefreshOutlinerView()
+    {
+        if (ActorsView is null) return;
+        bool wasSyncing = _isSyncingOutlinerSelection;
+        _isSyncingOutlinerSelection = true;
+        try
+        {
+            ActorsView.Refresh();
+        }
+        finally
+        {
+            _isSyncingOutlinerSelection = wasSyncing;
+        }
+        if (!wasSyncing) SyncOutlinerSelection();
+    }
+
+    // Store expansion by category identity, not its recycled visual container.
     private readonly Dictionary<(string Category, object Name), OutlinerGroupState> _outlinerGroupStates = [];
 
     internal OutlinerGroupState GetOutlinerGroupState(CollectionViewGroup group)
     {
-        string category = null;
-        if (GroupActorsByCategory && group.IsBottomLevel)
-        {
-            category = ActorsView.Groups.Cast<CollectionViewGroup>()
-                .FirstOrDefault(parent => parent.Items.Contains(group))?.Name as string;
-        }
-        var key = (category, group.Name);
+        var key = ((string)null, group.Name);
         if (!_outlinerGroupStates.TryGetValue(key, out var state))
         {
-            // Categories start collapsed; levels, including those inside a category, start expanded.
+            // Categories start collapsed, matching upstream.
             _outlinerGroupStates[key] = state = new OutlinerGroupState
             {
                 Category = group.Name is string name ? RenderContext.GetCategoryState(name) : null,
@@ -80,19 +192,12 @@ public partial class LevelEditor
 
     private void RevealActorInOutliner(ActorProxy actor)
     {
+        SwitchOutlinerToLevel(actor.OwningFile);
         foreach (CollectionViewGroup group in ActorsView.Groups)
         {
-            if (group.IsBottomLevel)
-            {
-                if (group.Name == actor.OwningFile) GetOutlinerGroupState(group).IsExpanded = true;
-            }
-            else if (Equals(group.Name, actor.Category))
+            if (Equals(group.Name, actor.Category))
             {
                 GetOutlinerGroupState(group).IsExpanded = true;
-                foreach (CollectionViewGroup level in group.Items)
-                {
-                    if (level.Name == actor.OwningFile) GetOutlinerGroupState(level).IsExpanded = true;
-                }
             }
         }
         // A hidden outliner (another tab is in front) has no rows to scroll to: scroll when it's shown, if the actor is still selected then.
@@ -135,26 +240,6 @@ public partial class LevelEditor
         return bounds.Top >= -0.5 && bounds.Bottom <= MeshExportsList.ActualHeight + 0.5;
     }
 
-    private bool _groupActorsByCategory = true;
-    public bool GroupActorsByCategory
-    {
-        get => _groupActorsByCategory;
-        set
-        {
-            if (SetProperty(ref _groupActorsByCategory, value))
-            {
-                OnPropertyChanged(nameof(GroupActorsByLevel));
-                UpdateOutlinerGrouping();
-            }
-        }
-    }
-
-    public bool GroupActorsByLevel
-    {
-        get => !GroupActorsByCategory;
-        set { if (value) GroupActorsByCategory = false; }
-    }
-
     private void UpdateOutlinerGrouping()
     {
         var selection = RenderContext.SelectedActors.ToArray();
@@ -165,15 +250,10 @@ public partial class LevelEditor
             {
                 ActorsView.GroupDescriptions.Clear();
                 ActorsView.SortDescriptions.Clear();
-                if (GroupActorsByCategory)
-                {
-                    ActorsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(ActorProxy.Category)));
-                    ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.Category), ListSortDirection.Ascending));
-                }
-                // Keep package identity and package actions available in both modes.
-                ActorsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(ActorProxy.OwningFile)));
-                ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.OwningFileName), ListSortDirection.Ascending));
+                ActorsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(ActorProxy.Category)));
+                ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.Category), ListSortDirection.Ascending));
                 ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.DisplayText), ListSortDirection.Ascending));
+                ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.OwningFileName), ListSortDirection.Ascending));
                 ActorsView.SortDescriptions.Add(new SortDescription("Export.UIndex", ListSortDirection.Ascending));
             }
         }
@@ -188,31 +268,23 @@ public partial class LevelEditor
 
     private bool ActorFilter(object obj)
     {
+        if (obj is not ActorProxy actor) return false;
+        if (SelectedOutlinerFile is { } selectedFile && actor.OwningFile != selectedFile) return false;
         if (string.IsNullOrEmpty(_actorFilterText)) return true;
-        return obj is ActorProxy actor &&
-               (actor.DisplayText.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase)
-                //fork: also the actor's Tag and its outliner subtitle (an emitter's particle system, a flare's template)
-                || actor.Tag.Instanced?.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase) == true
-                || actor.DisplaySubtitle?.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase) == true
-                || actor.ClassName.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase)
-                || actor.CoverageLabel.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase)
-                || actor.Category.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase)
-                || (int.TryParse(_actorFilterText.TrimStart('#'), out int index) && actor.Export?.UIndex == index));
+        return actor.DisplayText.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase)
+               //fork: also the actor's Tag and its outliner subtitle (an emitter's particle system, a flare's template)
+               || actor.Tag.Instanced?.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase) == true
+               || actor.DisplaySubtitle?.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase) == true
+               || actor.ClassName.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase)
+               || actor.CoverageLabel.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase)
+               || actor.Category.Contains(_actorFilterText, StringComparison.OrdinalIgnoreCase)
+               || (int.TryParse(_actorFilterText.TrimStart('#'), out int index) && actor.Export?.UIndex == index);
     }
 
     private void ActorFilter_TextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         _actorFilterText = ((TextBox)sender).Text.Trim();
-        _isSyncingOutlinerSelection = true;
-        try
-        {
-            ActorsView.Refresh();
-        }
-        finally
-        {
-            _isSyncingOutlinerSelection = false;
-        }
-        SyncOutlinerSelection();
+        RefreshOutlinerView();
     }
 
     private void SyncOutlinerSelection()
@@ -326,6 +398,7 @@ public partial class LevelEditor
 
     private void SelectAndRevealActor(ActorProxy actor, bool focus = true)
     {
+        SwitchOutlinerToLevel(actor.OwningFile);
         if (!ActorFilter(actor)) ActorFilter_TextBox.Clear();
         SelectActor(actor, focus);
         RevealActorInOutliner(actor);
@@ -341,10 +414,16 @@ public partial class LevelEditor
 
     private void GotoButton_Clicked(object sender, RoutedEventArgs e)
     {
-        if (int.TryParse(Goto_TextBox.Text, out int uIdx)
-            && Actors.FirstOrDefault(a => a.Export?.UIndex == uIdx) is ActorProxy actor)
+        if (int.TryParse(Goto_TextBox.Text, out int uIdx))
         {
-            SelectAndRevealActor(actor);
+            ActorProxy actor = SelectedOutlinerFile is { } file
+                ? Actors.FirstOrDefault(a => a.OwningFile == file && a.Export?.UIndex == uIdx)
+                  ?? Actors.FirstOrDefault(a => a.Export?.UIndex == uIdx)
+                : Actors.FirstOrDefault(a => a.Export?.UIndex == uIdx);
+            if (actor is not null)
+            {
+                SelectAndRevealActor(actor);
+            }
         }
     }
 }

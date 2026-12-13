@@ -182,7 +182,7 @@ public partial class LevelEditor
         Vector3 eye = RenderContext.Camera.EyePosition;
         foreach (ActorProxy actor in RenderContext.DrawList_3D)
         {
-            if (actor is not ILightProxy || !actor.HasSpatialRepresentation) continue;
+            if (actor is not ILightProxy || !actor.HasSpatialRepresentation || actor.OwningFile is { IsVisible: false }) continue;
             float distanceSquared = Vector3.DistanceSquared(actor.Location, eye);
             if (radius <= 0 || distanceSquared <= radius * radius) lightIconCandidates.Add((actor, distanceSquared));
         }

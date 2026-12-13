@@ -67,40 +67,7 @@
                     </TextDecoration.Pen>
                 </TextDecoration>
             </TextDecorationCollection>
-            <!--outliner group headers: a level (the fork's per-file buttons) and, grouped by category, a category with its viewport eye toggle (upstream)-->
-            <DataTemplate x:Key="OutlinerLevelHeader">
-                <DockPanel x:Name="FileGroupHeader" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" Margin="0,2,0,0">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding Data.CanEditScene, Source={StaticResource bindingProxy}, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <ToggleButton Padding="2,0" Margin="2,0"
-                                      IsEnabled="{Binding Name.CanChangeReadOnly}"
-                                      IsChecked="{Binding Name.IsReadOnly, Mode=TwoWay}" ToolTipService.ShowOnDisabled="True"
-                                      AutomationProperties.Name="Read-only package">
-                            <ToggleButton.Style>
-                                <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
-                                    <Setter Property="ToolTip" Value="Toggle read-only — actors cannot be edited when enabled"/>
-                                    <Style.Triggers><DataTrigger Binding="{Binding Name.CanChangeReadOnly}" Value="False"><Setter Property="ToolTip" Value="Read-only is unavailable while the file has new or deleted actors to commit"/></DataTrigger><DataTrigger Binding="{Binding Data.IsMaterialEditing, Source={StaticResource bindingProxy}}" Value="True"><Setter Property="ToolTip" Value="Every file is read-only while the Material Editor is open"/></DataTrigger></Style.Triggers>
-                                </Style>
-                            </ToggleButton.Style>
-                            <Grid Width="12" Height="12">
-                                <fa:ImageAwesome Icon="Solid_Lock" Width="12" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
-                                                 Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                                <fa:ImageAwesome Icon="Solid_LockOpen" Width="12" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
-                                                 Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter='Not'}"/>
-                            </Grid>
-                        </ToggleButton>
-                        <Button Content="Commit" Padding="4,0" Margin="2,0"
-                                Command="{Binding Data.CommitSingleFileCommand, Source={StaticResource bindingProxy}}"
-                                CommandParameter="{Binding Name}" ToolTip="Commit Level Editor changes for this file" FontSize="10"/>
-                        <Button Content="Save" Padding="4,0" Margin="2,0"
-                                Command="{Binding Data.SaveSingleFileCommand, Source={StaticResource bindingProxy}}"
-                                CommandParameter="{Binding Name}" ToolTip="Save this file" FontSize="10"/>
-                        <Button Content="X" Padding="4,0" Margin="2,0"
-                                Command="{Binding Data.CloseFileCommand, Source={StaticResource bindingProxy}}"
-                                CommandParameter="{Binding Name}" ToolTip="Close this file" FontSize="10"/>
-                    </StackPanel>
-                    <TextBlock Text="{Binding Name.FileName, Mode=OneTime}" ToolTip="{Binding Name.FilePath, Mode=OneTime}" FontWeight="Bold" Padding="4,2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                </DockPanel>
-            </DataTemplate>
+            <!--outliner category header with viewport visibility eye toggle (upstream)-->
             <DataTemplate x:Key="OutlinerCategoryHeader">
                 <Border Background="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}" Padding="6,3" Margin="0,4,0,1">
                     <DockPanel>
@@ -484,10 +451,8 @@
                                               ToolTip="Show selection icons for light actors (the outliner's Lights category)"/>
                                     <CheckBox Content="Volumes / models" IsChecked="{Binding ShowVolumes}" Grid.Row="4" Grid.Column="1" VerticalAlignment="Center" Margin="0,1,0,1"
                                               ToolTip="Show volumes and actors that reference Model geometry (the outliner's Volumes category). Level Editor remembers this choice."/>
-                                    <CheckBox Content="Show volumetric meshes" IsChecked="{Binding ShowVolumetrics}" Grid.Row="5" Grid.Column="0" VerticalAlignment="Center" Margin="0,1,12,1"
+                                    <CheckBox Content="Show volumetric meshes" IsChecked="{Binding ShowVolumetrics}" Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="2" VerticalAlignment="Center" Margin="0,1,0,1"
                                               ToolTip="Volumetrics are large spheroids used for fog, dust, etc. Since LEX can't display those effects, they just get in the way."/>
-                                    <CheckBox Content="Unlit" IsChecked="{Binding Unlit}" Grid.Row="5" Grid.Column="1" VerticalAlignment="Center" Margin="0,1,0,1"
-                                              ToolTip="Display the scene without lighting (the Lighting menu's Unlit mode)"/>
                                     <Separator Grid.Row="6" Grid.ColumnSpan="2" Margin="0,4,0,6"/>
                                     <CheckBox Content="Red channel" IsChecked="{Binding ShowRedChannel}" Grid.Row="7" Grid.Column="0" VerticalAlignment="Center" Margin="0,1,12,1"/>
                                     <CheckBox Content="Green channel" IsChecked="{Binding ShowGreenChannel}" Grid.Row="7" Grid.Column="1" VerticalAlignment="Center" Margin="0,1,0,1"/>
@@ -497,6 +462,35 @@
                                     <TextBlock Text="Background color:" Grid.Column="0" Grid.Row="10" VerticalAlignment="Center" Margin="0,2,12,0"/>
                                     <lexui:ColorPicker UsingAlphaChannel="False" SelectedColor="{Binding BackgroundColor}" Grid.Row="10" Grid.Column="1" Margin="0,2,0,0"/>
                                 </Grid>
+
+                                <Separator Margin="0,4,0,4"/>
+                                <TextBlock Text="Lighting" FontWeight="SemiBold" Margin="4,0,4,2"
+                                           ToolTip="Choose viewport lighting and isolate lightmaps or runtime lighting."/>
+                                <Grid Margin="4,0,4,2">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <RadioButton x:Name="LevelLightingRadioButton" GroupName="ViewOptionsLightingMode" Content="Level lighting" IsChecked="{Binding IsLevelLighting}" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Margin="0,1,12,1"
+                                                 ToolTip="Use the level's lightmaps and runtime lighting. Unsupported materials use neutral lighting."/>
+                                    <RadioButton x:Name="PreviewLightingRadioButton" GroupName="ViewOptionsLightingMode" Content="Preview lighting" IsChecked="{Binding IsPreviewLighting}" Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Margin="0,1,0,1"
+                                                 ToolTip="Preview direct lighting and approximate shadows from the current level lights and geometry, without sampling existing lightmaps and shadowmaps. Eligibility follows the selected assignment policy. Does not include baked bounced lighting. Unsupported materials use neutral lighting."/>
+                                    <RadioButton x:Name="NeutralLightingRadioButton" GroupName="ViewOptionsLightingMode" Content="Neutral lighting" IsChecked="{Binding IsNeutralLighting}" Grid.Row="1" Grid.Column="0" VerticalAlignment="Center" Margin="0,1,12,1"
+                                                 ToolTip="Use a neutral light to inspect materials and geometry, independent of the level's lights and lightmaps."/>
+                                    <RadioButton x:Name="UnlitLightingRadioButton" GroupName="ViewOptionsLightingMode" Content="Unlit" IsChecked="{Binding IsUnlit}" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" Margin="0,1,0,1"
+                                                 ToolTip="Show material colors without lighting."/>
+                                </Grid>
+                                <CheckBox x:Name="DynamicLightingCheckBox" Content="Runtime lighting" Margin="18,1,4,1" IsChecked="{Binding UseDynamicLighting}" IsEnabled="{Binding IsLevelLighting}"
+                                          ToolTip="Include lighting evaluated at runtime, including lights with precomputed shadowmaps. Lights baked into a lightmap remain part of that lightmap."/>
+                                <CheckBox x:Name="LightMapsCheckBox" Content="Lightmaps" Margin="18,1,4,4" IsChecked="{Binding UseLightMaps}" IsEnabled="{Binding IsLevelLighting}"
+                                          ToolTip="Include baked texture and vertex lighting. Turn off Runtime lighting to view lightmaps alone."/>
+                                <TextBlock Text="Preview / bake assignments" Margin="4,2,4,1" Opacity="0.85"/>
+                                <RadioButton GroupName="ViewOptionsAssignmentPolicy" Content="Preserve existing assignments" Margin="12,1,4,1" IsChecked="{Binding PreserveAssignments}"/>
+                                <RadioButton GroupName="ViewOptionsAssignmentPolicy" Content="Recompute assignments" Margin="12,1,4,4" IsChecked="{Binding RecomputeAssignments}"/>
 
                                 <Separator Margin="0,4,0,4"/>
                                 <TextBlock Text="Show" FontWeight="SemiBold" Margin="4,0,4,2"/>
@@ -632,28 +626,13 @@
                                        ToolTip="Z position cutoff — actors at or above this height are hidden"/>
                 </ToolBar>
                 <ToolBar ToolBarTray.IsLocked="True" OverflowMode="Never">
-                    <!--upstream: gizmo mode, local axes, viewport lighting and camera speed-->
+                    <!--upstream: gizmo mode, local axes, material time and camera speed-->
                     <RadioButton GroupName="ToolbarWidgetMode" Content="Move" IsChecked="{Binding IsTranslateMode}" ToolTip="Translate the selected actor" VerticalAlignment="Center" Margin="2,0"/>
                     <RadioButton GroupName="ToolbarWidgetMode" Content="Rotate" IsChecked="{Binding IsRotateMode}" ToolTip="Rotate the selected actor" VerticalAlignment="Center" Margin="2,0"/>
                     <RadioButton GroupName="ToolbarWidgetMode" Content="Scale" IsChecked="{Binding IsScaleMode}" ToolTip="Scale the selected actor" VerticalAlignment="Center" Margin="2,0"/>
                     <RadioButton GroupName="ToolbarWidgetMode" Content="Uniform" IsChecked="{Binding IsUniformScaleMode}" ToolTip="Scale uniformly" VerticalAlignment="Center" Margin="2,0"/>
                     <ToggleButton Content="Local" IsChecked="{Binding UseLocalCoordsForWidget}" ToolTip="Use local transform axes (L). Off uses world axes." Margin="4,0,0,0"/>
                     <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
-                    <Menu Background="Transparent" VerticalAlignment="Center">
-                        <MenuItem x:Name="LightingMenu" Header="{Binding LightingMenuHeader}" Padding="6,2" ToolTip="Choose viewport lighting and isolate lightmaps or runtime lighting.">
-                            <MenuItem x:Name="LevelLightingMenuItem" Header="Level lighting" IsChecked="{Binding IsLevelLighting, Mode=OneWay}" Command="{Binding SetLightingModeCommand}" CommandParameter="{x:Static scene3D:ViewportLightingMode.Level}" StaysOpenOnClick="True" ToolTip="Use the level's lightmaps and runtime lighting. Unsupported materials use neutral lighting."/>
-                            <MenuItem x:Name="PreviewLightingMenuItem" Header="Preview lighting" IsChecked="{Binding IsPreviewLighting, Mode=OneWay}" Command="{Binding SetLightingModeCommand}" CommandParameter="{x:Static scene3D:ViewportLightingMode.Preview}" StaysOpenOnClick="True" ToolTip="Preview direct lighting and approximate shadows from the current level lights and geometry, without sampling existing lightmaps and shadowmaps. Eligibility follows the selected assignment policy. Does not include baked bounced lighting. Unsupported materials use neutral lighting."/>
-                            <MenuItem Header="Preview / bake assignments">
-                                <MenuItem Header="Preserve existing assignments" IsChecked="{Binding PreserveAssignments, Mode=OneWay}" Command="{Binding SetAssignmentPolicyCommand}" CommandParameter="{x:Static lightmass:LightAssignmentPolicy.PreserveExistingAssignments}" StaysOpenOnClick="True"/>
-                                <MenuItem Header="Recompute assignments" IsChecked="{Binding RecomputeAssignments, Mode=OneWay}" Command="{Binding SetAssignmentPolicyCommand}" CommandParameter="{x:Static lightmass:LightAssignmentPolicy.RecomputeAssignments}" StaysOpenOnClick="True"/>
-                            </MenuItem>
-                            <MenuItem x:Name="NeutralLightingMenuItem" Header="Neutral lighting" IsChecked="{Binding IsNeutralLighting, Mode=OneWay}" Command="{Binding SetLightingModeCommand}" CommandParameter="{x:Static scene3D:ViewportLightingMode.Neutral}" StaysOpenOnClick="True" ToolTip="Use a neutral light to inspect materials and geometry, independent of the level's lights and lightmaps."/>
-                            <MenuItem x:Name="UnlitMenuItem" Header="Unlit" IsChecked="{Binding IsUnlit, Mode=OneWay}" Command="{Binding SetLightingModeCommand}" CommandParameter="{x:Static scene3D:ViewportLightingMode.Unlit}" StaysOpenOnClick="True" ToolTip="Show material colors without lighting."/>
-                            <Separator/>
-                            <MenuItem x:Name="DynamicLightingMenuItem" Header="Runtime lighting" IsCheckable="True" IsChecked="{Binding UseDynamicLighting}" IsEnabled="{Binding IsLevelLighting}" StaysOpenOnClick="True" ToolTip="Include lighting evaluated at runtime, including lights with precomputed shadowmaps. Lights baked into a lightmap remain part of that lightmap."/>
-                            <MenuItem x:Name="LightMapsMenuItem" Header="Lightmaps" IsCheckable="True" IsChecked="{Binding UseLightMaps}" IsEnabled="{Binding IsLevelLighting}" StaysOpenOnClick="True" ToolTip="Include baked texture and vertex lighting. Turn off Runtime lighting to view lightmaps alone."/>
-                        </MenuItem>
-                    </Menu>
                     <ToggleButton Style="{StaticResource MaterialTimeToggle}" IsChecked="{Binding MaterialTimeTicks}" Margin="2,0,0,0"
                                   ToolTip="Toggle time-based rendering. This does not simulate the level, just certain material effects.">
                         <fa:ImageAwesome Icon="Solid_Stopwatch" Width="12" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
@@ -695,45 +674,168 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" MinHeight="300"/>
                 </Grid.RowDefinitions>
+            <AdornerDecorator>
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition MinWidth="80" Width="300"/>
+                    <ColumnDefinition x:Name="OpenLevelsColumn" MinWidth="120" Width="205"/>
                     <ColumnDefinition MinWidth="5" MaxWidth="5"/>
-                    <ColumnDefinition Width="*" MinWidth="300"/>
+                    <ColumnDefinition MinWidth="140" Width="285"/>
                     <ColumnDefinition x:Name="DetailsSplitterColumn" MinWidth="5" MaxWidth="5"/>
                     <ColumnDefinition x:Name="DetailsColumn" MinWidth="80" Width="340"/>
+                    <ColumnDefinition MinWidth="5" MaxWidth="5"/>
+                    <ColumnDefinition Width="*" MinWidth="300"/>
                 </Grid.ColumnDefinitions>
 
 
                 <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch"/>
                 <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch" Visibility="{Binding CanEditScene, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                <GridSplitter Grid.Column="5" Width="5" HorizontalAlignment="Stretch"/>
 
-                <TabControl Grid.Column="0" Padding="0">
+                <!--Dedicated far-left column for open level vertical tabs-->
+                <DockPanel Grid.Column="0" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                    <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="0,0,0,1" Padding="6,4">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Add File..." Command="{Binding AddFilesCommand}"
+                                    Style="{StaticResource {x:Type Button}}" Padding="6,1"
+                                    ToolTip="Add another level file to the scene (Ctrl+Shift+O)"/>
+                            <TextBlock Text="Open Levels" FontWeight="SemiBold" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        </DockPanel>
+                    </Border>
+                    <lexui:WatermarkTextBox DockPanel.Dock="Top" x:Name="LevelFilter_TextBox" Watermark="Search levels..."
+                                            Margin="5,4,5,2" Height="22" VerticalContentAlignment="Center"
+                                            TextChanged="LevelFilter_TextBox_TextChanged" IsEnabled="{Binding HasAnyFileOpen}"
+                                            ToolTip="Filter open levels by file name or path"/>
+                    <ListBox x:Name="OpenLevelsList" ItemsSource="{Binding LevelTabs}" SelectedItem="{Binding SelectedLevelTab, Mode=TwoWay}"
+                             HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             BorderThickness="0" Padding="0,2">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Margin" Value="0"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="TabBorder" Background="Transparent"
+                                                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                                    BorderThickness="0,0,0,1">
+                                                <Grid>
+                                                    <Border x:Name="ActiveBar" Width="3" HorizontalAlignment="Left" Background="Transparent"/>
+                                                    <ContentPresenter Margin="8,5,6,5" HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                                                    <Setter TargetName="ActiveBar" Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:OutlinerLevelTab}">
+                                <Grid ToolTip="{Binding ToolTipText}">
+                                    <DockPanel Visibility="{Binding IsAllLevels, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Data.OpenFiles.Count, Source={StaticResource bindingProxy}}"
+                                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="All Levels" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                    <StackPanel Visibility="{Binding IsAllLevels, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Not}">
+                                        <DockPanel>
+                                            <ToggleButton DockPanel.Dock="Right" Padding="3,1" Margin="4,0,0,0"
+                                                          IsChecked="{Binding File.IsVisible, Mode=TwoWay, FallbackValue=True}"
+                                                          AutomationProperties.Name="{Binding DisplayName, StringFormat='Show {0} in viewport'}"
+                                                          ToolTip="Show or hide this level in the viewport">
+                                                <Grid Width="13" Height="13">
+                                                    <fa:ImageAwesome Icon="Regular_Eye" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
+                                                                     Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                                    <fa:ImageAwesome Icon="Regular_EyeSlash" Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                                                     Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Not}"/>
+                                                </Grid>
+                                            </ToggleButton>
+                                            <TextBlock DockPanel.Dock="Right" Text="•" Foreground="{StaticResource EditorDirty}" FontWeight="Bold" Margin="4,0,0,0"
+                                                       VerticalAlignment="Center" ToolTip="Uncommitted changes"
+                                                       Visibility="{Binding File.IsDirty, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"/>
+                                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding File.IsVisible, FallbackValue=True}" Value="False">
+                                                                <Setter Property="Opacity" Value="0.55"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </DockPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0"
+                                                    Visibility="{Binding Data.CanEditScene, Source={StaticResource bindingProxy}, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <ToggleButton Padding="3,1" Margin="0,0,3,0"
+                                                          IsEnabled="{Binding File.CanChangeReadOnly, FallbackValue=False}"
+                                                          IsChecked="{Binding File.IsReadOnly, Mode=TwoWay, FallbackValue=False}" ToolTipService.ShowOnDisabled="True"
+                                                          AutomationProperties.Name="Read-only package">
+                                                <ToggleButton.Style>
+                                                    <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
+                                                        <Setter Property="ToolTip" Value="Toggle read-only — actors cannot be edited when enabled"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding File.CanChangeReadOnly}" Value="False">
+                                                                <Setter Property="ToolTip" Value="Read-only is unavailable while the file has new or deleted actors to commit"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Data.IsMaterialEditing, Source={StaticResource bindingProxy}}" Value="True">
+                                                                <Setter Property="ToolTip" Value="Every file is read-only while the Material Editor is open"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ToggleButton.Style>
+                                                <Grid Width="11" Height="11">
+                                                    <fa:ImageAwesome Icon="Solid_Lock" Width="11" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
+                                                                     Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                                    <fa:ImageAwesome Icon="Solid_LockOpen" Width="11" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
+                                                                     Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter='Not'}"/>
+                                                </Grid>
+                                            </ToggleButton>
+                                            <Button Content="Commit" Padding="4,0" Margin="0,0,3,0" FontSize="10"
+                                                    Command="{Binding Data.CommitSingleFileCommand, Source={StaticResource bindingProxy}}"
+                                                    CommandParameter="{Binding File}" ToolTip="Commit Level Editor changes for this file"/>
+                                            <Button Content="Save" Padding="4,0" Margin="0,0,3,0" FontSize="10"
+                                                    Command="{Binding Data.SaveSingleFileCommand, Source={StaticResource bindingProxy}}"
+                                                    CommandParameter="{Binding File}" ToolTip="Save this file"/>
+                                            <Button Content="X" Padding="4,0" FontSize="10"
+                                                    Command="{Binding Data.CloseFileCommand, Source={StaticResource bindingProxy}}"
+                                                    CommandParameter="{Binding File}" ToolTip="Close this file"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+
+                <TabControl Grid.Column="2" Padding="0">
                     <TabItem Header="World Outliner" IsSelected="True">
                 <DockPanel>
-                    <StackPanel  DockPanel.Dock="Top" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,0,0,0" Height="24">
-                        <lexui:WatermarkTextBox Watermark="UIndex" x:Name="Goto_TextBox" Width="70" KeyUp="Goto_TextBox_KeyUp" IsEnabled="{Binding HasAnyFileOpen}"  VerticalContentAlignment="Center"/>
-                        <Button Content="Goto #" Click="GotoButton_Clicked" IsEnabled="{Binding HasAnyFileOpen}" Style="{StaticResource {x:Type Button}}" Padding="7,0"/>
-                        <Button Content="Add File..." Command="{Binding AddFilesCommand}" Style="{StaticResource {x:Type Button}}" Padding="7,0" Margin="4,0,0,0"
-                                ToolTip="Add another level file to the scene (Ctrl+Shift+O)"/>
-                    </StackPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="5,2,5,0" Height="24">
+                        <Button DockPanel.Dock="Right" Content="Collapse all" Click="CollapseOutlinerGroups_Clicked" IsEnabled="{Binding HasAnyFileOpen}" Padding="6,0"
+                                ToolTip="Collapse all outliner categories"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <lexui:WatermarkTextBox Watermark="UIndex" x:Name="Goto_TextBox" Width="70" KeyUp="Goto_TextBox_KeyUp" IsEnabled="{Binding HasAnyFileOpen}" VerticalContentAlignment="Center"/>
+                            <Button Content="Goto #" Click="GotoButton_Clicked" IsEnabled="{Binding HasAnyFileOpen}" Style="{StaticResource {x:Type Button}}" Padding="7,0"/>
+                        </StackPanel>
+                    </DockPanel>
                     <lexui:WatermarkTextBox DockPanel.Dock="Top" Watermark="Search actors..." x:Name="ActorFilter_TextBox" Margin="5,2,5,2" Height="22"
                                            TextChanged="ActorFilter_TextBox_TextChanged" IsEnabled="{Binding HasAnyFileOpen}" VerticalContentAlignment="Center"
                                            ToolTip="Search actor names, tags, classes, subtitles, categories, or #UIndex"/>
-                    <DockPanel DockPanel.Dock="Top" Margin="5,0,5,2">
-                        <Button DockPanel.Dock="Right" Content="Collapse all" Click="CollapseOutlinerGroups_Clicked" IsEnabled="{Binding HasAnyFileOpen}" Padding="5,0"
-                                ToolTip="Collapse all outliner categories and level groups"/>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Group by" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                            <RadioButton GroupName="OutlinerGrouping" Content="Level" IsChecked="{Binding GroupActorsByLevel}" Margin="0,0,6,0" VerticalAlignment="Center"
-                                         ToolTip="Group actors by their level package"/>
-                            <RadioButton GroupName="OutlinerGrouping" Content="Category" IsChecked="{Binding GroupActorsByCategory}" VerticalAlignment="Center"
-                                         ToolTip="Group actors by category across all loaded levels. Each category's eye shows or hides it in the viewport (volumes, lights, effects helpers and others start hidden)."/>
-                        </StackPanel>
-                    </DockPanel>
 
                     <TextBlock DockPanel.Dock="Bottom" Text="{Binding OutlinerActorCountText}" Margin="5,2" FontSize="11"
-                               Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                               Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" TextTrimming="CharacterEllipsis"/>
                     <TextBlock DockPanel.Dock="Bottom" Text="{Binding TextBelowActors}" TextWrapping="Wrap"/>
 
                     <ListBox DockPanel.Dock="Bottom" ItemsSource="{Binding ActorsView}" Name="MeshExportsList" SelectionMode="Extended" SelectionChanged="MeshExportsList_SelectionChanged" HorizontalContentAlignment="Stretch"
@@ -743,7 +845,7 @@
                              MouseDoubleClick="MeshExportsList_MouseDoubleClick"
                              ContextMenuOpening="MeshExportsList_ContextMenuOpening">
                         <ListBox.GroupStyle>
-                            <GroupStyle>
+                            <GroupStyle HeaderTemplate="{StaticResource OutlinerCategoryHeader}">
                                 <GroupStyle.ContainerStyle>
                                     <Style TargetType="GroupItem">
                                         <Setter Property="Template">
@@ -764,22 +866,6 @@
                                         </Setter>
                                     </Style>
                                 </GroupStyle.ContainerStyle>
-                                <GroupStyle.HeaderTemplate>
-                                    <DataTemplate>
-                                        <ContentControl Content="{Binding}" HorizontalContentAlignment="Stretch">
-                                            <ContentControl.Style>
-                                                <Style TargetType="ContentControl">
-                                                    <Setter Property="ContentTemplate" Value="{StaticResource OutlinerCategoryHeader}"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsBottomLevel}" Value="True">
-                                                            <Setter Property="ContentTemplate" Value="{StaticResource OutlinerLevelHeader}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </ContentControl.Style>
-                                        </ContentControl>
-                                    </DataTemplate>
-                                </GroupStyle.HeaderTemplate>
                             </GroupStyle>
                         </ListBox.GroupStyle>
                         <ListBox.Resources>
@@ -793,8 +879,9 @@
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
-                                    <Button Grid.Row="0" Grid.RowSpan="2" Grid.Column="0" Margin="0,0,4,0" Padding="2" VerticalAlignment="Center"
+                                    <Button Grid.Row="0" Grid.RowSpan="3" Grid.Column="0" Margin="0,0,4,0" Padding="2" VerticalAlignment="Center"
                                             Command="{Binding Data.OpenActorInPackageEditorCommand, Source={StaticResource bindingProxy}}" CommandParameter="{Binding}"
                                             ToolTip="Open in Package Editor" AutomationProperties.Name="Open in Package Editor"
                                             Background="Transparent" BorderThickness="0" Focusable="False">
@@ -815,6 +902,24 @@
                                     <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding DisplaySubtitle}" FontSize="10" Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplaySubtitle}"
                                                Visibility="{Binding DisplaySubtitle, Converter={StaticResource NullVisibilityConverter}}"/>
+                                    <TextBlock Grid.Row="2" Grid.Column="2" Text="{Binding OwningFileName}" FontSize="10"
+                                               Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                               TextTrimming="CharacterEllipsis" ToolTip="{Binding OwningFile.FilePath}">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding Data.IsAllLevelsSelected, Source={StaticResource bindingProxy}}" Value="True"/>
+                                                            <Condition Binding="{Binding Data.HasMultipleOpenFiles, Source={StaticResource bindingProxy}}" Value="True"/>
+                                                        </MultiDataTrigger.Conditions>
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </MultiDataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                 </Grid>
                                 <DataTemplate.Triggers>
                                     <DataTrigger Binding="{Binding IsDirty}" Value="true">
@@ -843,11 +948,11 @@
                     </TabItem>
                 </TabControl>
 
-                <scene3D:SceneRenderControl Grid.Column="2" x:Name="SceneViewer" MaximumFramesPerSecond="60"
+                <scene3D:SceneRenderControl Grid.Column="6" x:Name="SceneViewer" MaximumFramesPerSecond="60"
                                             PreviewMouseDown="SceneViewer_PreviewMouseDownForMaterialPicking"
                                             PreviewMouseMove="VolumeDrawing_MouseMove"
                                             PreviewMouseUp="SceneViewer_PreviewMouseUpForMaterialPicking" />
-                <Border Grid.Column="2" Panel.ZIndex="10" VerticalAlignment="Top" Margin="8" Padding="8" CornerRadius="4"
+                <Border Grid.Column="6" Panel.ZIndex="10" VerticalAlignment="Top" Margin="8" Padding="8" CornerRadius="4"
                         HorizontalAlignment="Left" Width="760" MaxWidth="{Binding ActualWidth, ElementName=SceneViewer}"
                         Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
                         BorderBrush="DeepSkyBlue" BorderThickness="1"
@@ -1352,7 +1457,7 @@
 
                 </Grid>
 
-                <Grid Grid.Column="2" Grid.ColumnSpan="3" Panel.ZIndex="11"
+                <Grid Grid.Column="4" Grid.ColumnSpan="3" Panel.ZIndex="11"
                       Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
                       Visibility="{Binding IsLevelMorphEditorOpen, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}, Converter={StaticResource BoolToVisibilityConverter}}">
                     <Grid.RowDefinitions>
@@ -1372,9 +1477,11 @@
                                                               OpenMorphEditorOnLoad="True"
                                                               IsMorphEditorOnly="True"/>
                 </Grid>
+            </Grid>
+            </AdornerDecorator>
 
-                <Grid Grid.Column="0" Grid.ColumnSpan="5" Visibility="{Binding ShowLandingPage, Converter={StaticResource BoolToVisibilityConverter}}"
-                      Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                <AdornerDecorator Visibility="{Binding ShowLandingPage, Converter={StaticResource BoolToVisibilityConverter}}">
+                <Grid Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                   HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
                         <TabControl x:Name="RecentSetTabs" ItemsSource="{Binding RecentSetGroups}"
@@ -1554,7 +1661,7 @@
                         </TabControl>
                     </ScrollViewer>
                 </Grid>
-            </Grid>
+                </AdornerDecorator>
             </Grid>
         </DockPanel>
     </lexui:BusyIndicator>
