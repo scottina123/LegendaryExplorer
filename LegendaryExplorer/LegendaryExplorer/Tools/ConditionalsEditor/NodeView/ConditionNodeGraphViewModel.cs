@@ -171,6 +171,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         private static readonly Brush RawHeaderBrush = FreezeBrush(Color.FromRgb(54, 46, 24));
         private static readonly Brush DetachedAccentBrush = FreezeBrush(Color.FromRgb(138, 144, 156));
 
+        internal int NodeId { get; set; }
         public FlowNodeRole Role { get; }
         public ConditionNodeViewModel Model { get; }
 
@@ -416,12 +417,56 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         private const double DetachedGapY = 64;
         private const double DetachedGapX = 44;
 
+        public const int MaxHistoryEntries = 100;
+        private static readonly TimeSpan InlineEditCoalesceWindow = TimeSpan.FromMilliseconds(1500);
+
+        private sealed record VisualNodeSnapshot(
+            int NodeId,
+            FlowNodeRole Role,
+            ConditionNodeViewModel Model,
+            Point Location,
+            bool IsCollapsed,
+            Size MeasuredSize,
+            int? StartTargetId,
+            int? TrueTargetId,
+            int? FalseTargetId);
+
+        private sealed record FlowGraphSnapshot(
+            IReadOnlyList<VisualNodeSnapshot> Nodes,
+            int[] SelectedNodeIds,
+            ConditionGroupViewModel RootGroup,
+            Dictionary<ConditionNodeViewModel, int> RootLeafNodeIds);
+
+        private sealed record HistoryEntry(
+            FlowGraphSnapshot Snapshot,
+            string Description,
+            bool AffectsExpression,
+            bool IsLocationOnly);
+
+        private sealed record InlineEditCoalesceState(
+            object Target,
+            string PropertyName,
+            DateTime TimestampUtc,
+            bool IsPlotTypeCascade,
+            PlotVarType CascadePlotType);
+
         private readonly HashSet<INotifyPropertyChanged> _subscribedProperties = new();
         private readonly HashSet<ConditionVisualNode> _subscribedVisuals = new();
         private readonly HashSet<INotifyCollectionChanged> _subscribedCollections = new();
         private readonly Dictionary<ConditionVisualNode, List<ExpressionHighlightSpan>> _nodeExpressionSpans = new();
+        private readonly List<HistoryEntry> _undoStack = new();
+        private readonly List<HistoryEntry> _redoStack = new();
+        private Dictionary<ConditionNodeViewModel, int> _currentRootLeafNodeIds = new();
+        private FlowGraphSnapshot _currentSnapshot;
+        private FlowGraphSnapshot _moveStartSnapshot;
+        private List<ConditionConnection> _cuttingBatch;
+        private InlineEditCoalesceState _activeInlineEdit;
+        private int _nextNodeId = 1;
         private string _lastSyncedSignature;
         private bool _suppressPropertySync;
+        private bool _suppressSelectionEvents;
+        private bool _isInAtomicEdit;
+        private bool _atomicEditChanged;
 
         public ConditionGraphRootViewModel GraphRoot { get; }
 
@@ -477,9 +522,20 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             set => SetProperty(ref _statusMessage, value);
         }
 
+        public bool CanUndo => IsFullyParsed && _undoStack.Count > 0;
+        public bool CanRedo => IsFullyParsed && _redoStack.Count > 0;
+        public IReadOnlyList<string> UndoDescriptions => GetHistoryDescriptions(_undoStack);
+        public IReadOnlyList<string> RedoDescriptions => GetHistoryDescriptions(_redoStack);
+
+        public ICommand UndoCommand { get; }
+        public ICommand RedoCommand { get; }
         public ICommand ConnectCommand { get; }
         public ICommand DisconnectCommand { get; }
         public ICommand RemoveConnectionCommand { get; }
+        public ICommand CuttingStartedCommand { get; }
+        public ICommand CuttingCompletedCommand { get; }
+        public ICommand MoveStartedCommand { get; }
+        public ICommand MoveCompletedCommand { get; }
         public ICommand AutoLayoutCommand { get; }
         public ICommand DeleteNodeCommand { get; }
         public ICommand DeleteAndBypassNodeCommand { get; }
@@ -496,10 +552,16 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         {
             GraphRoot = graphRoot ?? throw new ArgumentNullException(nameof(graphRoot));
 
+            UndoCommand = new RelayCommand(param => Undo(param as int? ?? 1));
+            RedoCommand = new RelayCommand(param => Redo(param as int? ?? 1));
             ConnectCommand = new RelayCommand(HandleConnectCommand);
             DisconnectCommand = new RelayCommand(HandleDisconnectCommand);
             RemoveConnectionCommand = new RelayCommand(HandleRemoveConnectionCommand);
-            AutoLayoutCommand = new GenericCommand(AutoLayout);
+            CuttingStartedCommand = new GenericCommand(BeginCutting);
+            CuttingCompletedCommand = new GenericCommand(CompleteCutting);
+            MoveStartedCommand = new GenericCommand(BeginMove);
+            MoveCompletedCommand = new GenericCommand(CompleteMove);
+            AutoLayoutCommand = new GenericCommand(() => AutoLayout(recordHistory: true));
             DeleteNodeCommand = new RelayCommand(param =>
             {
                 if (param is ConditionVisualNode node) DeleteNode(node, bypass: false);
@@ -539,7 +601,12 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             string currentSig = GraphRoot?.GetStateSignature();
             if (!string.Equals(currentSig, _lastSyncedSignature, StringComparison.Ordinal))
             {
+                FlowGraphSnapshot before = _currentSnapshot;
                 BuildFlowFromGraphRoot(applyAutoLayout: true);
+                if (before != null && IsFullyParsed)
+                {
+                    RecordHistoryEntry(before, "Sync changes from Graph View", affectsExpression: true, isLocationOnly: false);
+                }
             }
             else
             {
@@ -587,9 +654,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 GroupFrames.Clear();
                 _nodeExpressionSpans.Clear();
 
-                StartNode = new ConditionVisualNode(FlowNodeRole.Start);
-                ResultTrueNode = new ConditionVisualNode(FlowNodeRole.ResultTrue);
-                ResultFalseNode = new ConditionVisualNode(FlowNodeRole.ResultFalse);
+                StartNode = new ConditionVisualNode(FlowNodeRole.Start) { NodeId = _nextNodeId++ };
+                ResultTrueNode = new ConditionVisualNode(FlowNodeRole.ResultTrue) { NodeId = _nextNodeId++ };
+                ResultFalseNode = new ConditionVisualNode(FlowNodeRole.ResultFalse) { NodeId = _nextNodeId++ };
 
                 var leafToVisual = new Dictionary<ConditionNodeViewModel, ConditionVisualNode>();
                 if (GraphRoot?.RootGroup != null && GraphRoot.IsFullyParsed)
@@ -609,9 +676,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                     UpdateGroupFrameBounds();
                 }
 
+                _currentRootLeafNodeIds = leafToVisual.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.NodeId);
                 _lastSyncedSignature = GraphRoot?.GetStateSignature();
                 RefreshGeneratedExpression();
                 RecomputeHighlightedSpans();
+                _currentSnapshot = IsFullyParsed ? CaptureSnapshot() : null;
             }
             finally
             {
@@ -663,6 +732,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
             var visual = new ConditionVisualNode(FlowNodeRole.Condition, clonedModel)
             {
+                NodeId = _nextNodeId++,
                 TrueTarget = onTrue,
                 FalseTarget = onFalse
             };
@@ -838,6 +908,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 }
 
                 GraphRoot.RootGroup = newRoot;
+                _currentRootLeafNodeIds = leafToVisual.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.NodeId);
                 _lastSyncedSignature = GraphRoot.GetStateSignature();
                 RebuildExpressionSpansAndGroupFrames(newRoot, leafToVisual);
                 UpdateGroupFrameBounds();
@@ -1262,10 +1333,92 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
         private void HandleRemoveConnectionCommand(object value)
         {
-            if (value is ConditionConnection conn)
+            if (value is not ConditionConnection conn)
             {
-                BreakConnection(conn);
+                return;
             }
+
+            if (_cuttingBatch != null)
+            {
+                if (!_cuttingBatch.Contains(conn))
+                {
+                    _cuttingBatch.Add(conn);
+                }
+                return;
+            }
+
+            BreakConnection(conn);
+        }
+
+        private void BeginCutting()
+        {
+            if (IsFullyParsed)
+            {
+                _cuttingBatch = new List<ConditionConnection>();
+            }
+        }
+
+        private void CompleteCutting()
+        {
+            List<ConditionConnection> cut = _cuttingBatch;
+            _cuttingBatch = null;
+            if (!IsFullyParsed || cut is not { Count: > 0 })
+            {
+                return;
+            }
+
+            List<ConditionConnection> liveConnections = cut
+                .Where(c => c?.Source != null && GetPinTarget(c.Source) == c.Target?.Owner)
+                .Distinct()
+                .ToList();
+            if (liveConnections.Count == 0)
+            {
+                return;
+            }
+
+            FlowGraphSnapshot before = CaptureSnapshot();
+            foreach (ConditionConnection conn in liveConnections)
+            {
+                SetPinTarget(conn.Source, null);
+            }
+
+            StatusMessage = null;
+            CommitFlowToGraphRoot();
+
+            string description = liveConnections.Count == 1
+                ? $"Break connection {DescribePin(liveConnections[0].Source)} → {DescribeNode(liveConnections[0].Target.Owner)}"
+                : $"Cut {liveConnections.Count} connections";
+            RecordHistoryEntry(before, description, affectsExpression: true, isLocationOnly: false);
+        }
+
+        private void BeginMove()
+        {
+            if (IsFullyParsed)
+            {
+                CommitInlineEditBoundary();
+                _moveStartSnapshot = CaptureSnapshot();
+            }
+        }
+
+        private void CompleteMove()
+        {
+            FlowGraphSnapshot before = _moveStartSnapshot;
+            _moveStartSnapshot = null;
+            if (!IsFullyParsed || before == null)
+            {
+                return;
+            }
+
+            List<ConditionVisualNode> moved = GetMovedNodes(before);
+            if (moved.Count == 0)
+            {
+                return;
+            }
+
+            string description = moved.Count == 1
+                ? $"Move {DescribeNode(moved[0])}"
+                : $"Move {moved.Count} nodes";
+            RecordHistoryEntry(before, description, affectsExpression: false, isLocationOnly: true);
         }
 
         public bool Connect(ConditionPin pinA, ConditionPin pinB)
@@ -1299,9 +1452,16 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return false;
             }
 
+            if (GetPinTarget(outPin) == dstNode)
+            {
+                return false;
+            }
+
+            FlowGraphSnapshot before = CaptureSnapshot();
             StatusMessage = null;
             SetPinTarget(outPin, dstNode);
             CommitFlowToGraphRoot();
+            RecordHistoryEntry(before, $"Connect {DescribePin(outPin)} → {DescribeNode(dstNode)}", affectsExpression: true, isLocationOnly: false);
             return true;
         }
 
@@ -1312,9 +1472,17 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return false;
             }
 
+            if (GetPinTarget(connection.Source) == null)
+            {
+                return false;
+            }
+
+            FlowGraphSnapshot before = CaptureSnapshot();
+            string description = $"Break connection {DescribePin(connection.Source)} → {DescribeNode(connection.Target?.Owner)}";
             SetPinTarget(connection.Source, null);
             StatusMessage = null;
             CommitFlowToGraphRoot();
+            RecordHistoryEntry(before, description, affectsExpression: true, isLocationOnly: false);
             return true;
         }
 
@@ -1325,6 +1493,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return false;
             }
 
+            FlowGraphSnapshot before = CaptureSnapshot();
             bool changed = false;
             if (pin.IsOutput)
             {
@@ -1355,6 +1524,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             {
                 StatusMessage = null;
                 CommitFlowToGraphRoot();
+                RecordHistoryEntry(before, $"Disconnect {DescribePin(pin)}", affectsExpression: true, isLocationOnly: false);
             }
 
             return changed;
@@ -1367,20 +1537,28 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return;
             }
 
-            node.TrueTarget = null;
-            node.FalseTarget = null;
+            FlowGraphSnapshot before = CaptureSnapshot();
+            bool changed = false;
+            if (node.TrueTarget != null) { node.TrueTarget = null; changed = true; }
+            if (node.FalseTarget != null) { node.FalseTarget = null; changed = true; }
             foreach (ConditionVisualNode other in Nodes)
             {
-                if (other.IsStart && other.StartTarget == node) other.StartTarget = null;
+                if (other.IsStart && other.StartTarget == node) { other.StartTarget = null; changed = true; }
                 if (other.IsCondition)
                 {
-                    if (other.TrueTarget == node) other.TrueTarget = null;
-                    if (other.FalseTarget == node) other.FalseTarget = null;
+                    if (other.TrueTarget == node) { other.TrueTarget = null; changed = true; }
+                    if (other.FalseTarget == node) { other.FalseTarget = null; changed = true; }
                 }
+            }
+
+            if (!changed)
+            {
+                return;
             }
 
             StatusMessage = null;
             CommitFlowToGraphRoot();
+            RecordHistoryEntry(before, $"Disconnect wires on {DescribeNode(node)}", affectsExpression: true, isLocationOnly: false);
         }
 
         /// <summary>
@@ -1391,6 +1569,25 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             ConditionPin attachFromPin = null,
             Point? preferredLocation = null,
             bool spliceExistingTarget = true)
+        {
+            string description = attachFromPin == null
+                ? $"Add unattached {DescribeNodeKind(kind)}"
+                : attachFromPin.Kind switch
+                {
+                    FlowPinKind.TrueOut => $"Add {DescribeNodeKind(kind)} (AND)",
+                    FlowPinKind.FalseOut => $"Add {DescribeNodeKind(kind)} (OR)",
+                    _ => $"Add {DescribeNodeKind(kind)}"
+                };
+
+            return AddConditionNodeCore(kind, attachFromPin, preferredLocation, spliceExistingTarget, description);
+        }
+
+        private ConditionVisualNode AddConditionNodeCore(
+            ConditionNodeKind kind,
+            ConditionPin attachFromPin,
+            Point? preferredLocation,
+            bool spliceExistingTarget,
+            string historyDescription)
         {
             if (GraphRoot == null || !GraphRoot.IsFullyParsed)
             {
@@ -1403,8 +1600,10 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return null;
             }
 
+            FlowGraphSnapshot before = CaptureSnapshot();
+
             SubscribeModel(model);
-            var newNode = new ConditionVisualNode(FlowNodeRole.Condition, model);
+            var newNode = new ConditionVisualNode(FlowNodeRole.Condition, model) { NodeId = _nextNodeId++ };
             SubscribeVisualNode(newNode);
 
             if (attachFromPin != null)
@@ -1490,6 +1689,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
             SelectedNodes.Clear();
             SelectedNodes.Add(newNode);
+            RecordHistoryEntry(before, historyDescription, affectsExpression: attachFromPin != null, isLocationOnly: false);
             return newNode;
         }
 
@@ -1507,7 +1707,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 Math.Round((connection.Source.Owner.Location.X + connection.Target.Owner.Location.X) / 2.0),
                 Math.Round((connection.Source.Owner.Location.Y + connection.Target.Owner.Location.Y) / 2.0));
 
-            return AddConditionNode(kind, attachFromPin: connection.Source, preferredLocation: mid, spliceExistingTarget: true);
+            return AddConditionNodeCore(kind, attachFromPin: connection.Source, preferredLocation: mid, spliceExistingTarget: true,
+                historyDescription: $"Insert {DescribeNodeKind(kind)} on wire");
         }
 
         /// <summary>
@@ -1521,13 +1722,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
             if (anchor != null && anchor.IsCondition)
             {
-                return AddConditionNode(kind, anchor.TrueOutPin, spliceExistingTarget: true);
+                return AddConditionNodeCore(kind, anchor.TrueOutPin, preferredLocation: null, spliceExistingTarget: true,
+                    historyDescription: $"Add {DescribeNodeKind(kind)} (AND)");
             }
 
             // If Start goes straight to terminal, attach to Start.Out
             if (StartNode?.StartTarget == null || StartNode.StartTarget.IsTerminal)
             {
-                return AddConditionNode(kind, StartNode?.StartOutPin, spliceExistingTarget: false);
+                return AddConditionNodeCore(kind, StartNode?.StartOutPin, preferredLocation: null, spliceExistingTarget: false,
+                    historyDescription: $"Add {DescribeNodeKind(kind)}");
             }
 
             // Otherwise find the last condition node feeding into ResultTrue (or last reachable condition)
@@ -1535,8 +1738,10 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 ?? Nodes.LastOrDefault(n => n.IsCondition && !n.IsDetached);
 
             return tail != null
-                ? AddConditionNode(kind, tail.TrueOutPin, spliceExistingTarget: true)
-                : AddConditionNode(kind, StartNode?.StartOutPin, spliceExistingTarget: true);
+                ? AddConditionNodeCore(kind, tail.TrueOutPin, preferredLocation: null, spliceExistingTarget: true,
+                    historyDescription: $"Add {DescribeNodeKind(kind)} (AND)")
+                : AddConditionNodeCore(kind, StartNode?.StartOutPin, preferredLocation: null, spliceExistingTarget: true,
+                    historyDescription: $"Add {DescribeNodeKind(kind)}");
         }
 
         /// <summary>
@@ -1550,10 +1755,12 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
             if (anchor != null && anchor.IsCondition)
             {
-                return AddConditionNode(kind, anchor.FalseOutPin, spliceExistingTarget: true);
+                return AddConditionNodeCore(kind, anchor.FalseOutPin, preferredLocation: null, spliceExistingTarget: true,
+                    historyDescription: $"Add {DescribeNodeKind(kind)} (OR)");
             }
 
-            return AddConditionNode(kind, StartNode?.StartOutPin, spliceExistingTarget: false);
+            return AddConditionNodeCore(kind, StartNode?.StartOutPin, preferredLocation: null, spliceExistingTarget: false,
+                historyDescription: $"Add {DescribeNodeKind(kind)}");
         }
 
         public bool DeleteNode(ConditionVisualNode node, bool bypass = false)
@@ -1562,6 +1769,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             {
                 return false;
             }
+
+            FlowGraphSnapshot before = CaptureSnapshot();
+            string description = bypass
+                ? $"Bypass & delete {DescribeNode(node)}"
+                : $"Delete {DescribeNode(node)}";
 
             ConditionVisualNode replacement = bypass
                 ? (node.TrueTarget ?? node.FalseTarget)
@@ -1582,6 +1794,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             SelectedNodes.Remove(node);
             StatusMessage = null;
             CommitFlowToGraphRoot();
+            RecordHistoryEntry(before, description, affectsExpression: true, isLocationOnly: false);
             return true;
         }
 
@@ -1592,6 +1805,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             {
                 return;
             }
+
+            FlowGraphSnapshot before = CaptureSnapshot();
+            string description = toDelete.Count == 1
+                ? $"Delete {DescribeNode(toDelete[0])}"
+                : $"Delete {toDelete.Count} nodes";
 
             var deleteSet = new HashSet<ConditionVisualNode>(toDelete);
             foreach (ConditionVisualNode other in Nodes)
@@ -1613,6 +1831,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
             StatusMessage = null;
             CommitFlowToGraphRoot();
+            RecordHistoryEntry(before, description, affectsExpression: true, isLocationOnly: false);
         }
 
         public bool SwapTrueFalse(ConditionVisualNode node)
@@ -1622,9 +1841,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return false;
             }
 
+            bool changed = node.TrueTarget != node.FalseTarget;
+            FlowGraphSnapshot before = changed ? CaptureSnapshot() : null;
             (node.TrueTarget, node.FalseTarget) = (node.FalseTarget, node.TrueTarget);
             StatusMessage = null;
             CommitFlowToGraphRoot();
+            if (changed)
+            {
+                RecordHistoryEntry(before, $"Swap True/False on {DescribeNode(node)}", affectsExpression: true, isLocationOnly: false);
+            }
             return true;
         }
 
@@ -1635,10 +1860,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return null;
             }
 
+            FlowGraphSnapshot before = CaptureSnapshot();
+
             ConditionNodeViewModel cloneModel = DeepCloneLeaf(node.Model);
             SubscribeModel(cloneModel);
             var clone = new ConditionVisualNode(FlowNodeRole.Condition, cloneModel)
             {
+                NodeId = _nextNodeId++,
                 Location = new Point(Math.Round(node.Location.X + 36), Math.Round(node.Location.Y + 48))
             };
             SubscribeVisualNode(clone);
@@ -1650,6 +1878,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             RebuildConnectionsAndReachability();
             SelectedNodes.Clear();
             SelectedNodes.Add(clone);
+            RecordHistoryEntry(before, $"Duplicate {DescribeNode(node)}", affectsExpression: false, isLocationOnly: false);
             return clone;
         }
 
@@ -1687,14 +1916,26 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
         #region Sequential Kismet Auto Layout
 
-        public void AutoLayout()
+        public void AutoLayout(bool recordHistory = true)
         {
             if (GraphRoot?.RootGroup == null || !GraphRoot.IsFullyParsed || StartNode == null)
             {
                 return;
             }
 
+            FlowGraphSnapshot before = recordHistory ? CaptureSnapshot() : null;
             ComputeAutoLayout();
+            if (recordHistory)
+            {
+                if (before != null && GetMovedNodes(before).Count > 0)
+                {
+                    RecordHistoryEntry(before, "Auto Layout", affectsExpression: false, isLocationOnly: true);
+                }
+            }
+            else
+            {
+                _currentSnapshot = CaptureSnapshot();
+            }
         }
 
         private void ComputeAutoLayout()
@@ -2146,6 +2387,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return;
             }
 
+            if (IsDerivedModelProperty(sender, e.PropertyName))
+            {
+                return;
+            }
+
             if (sender is ConditionNodeViewModel nodeModel)
             {
                 FindVisualNode(nodeModel)?.RefreshAppearance();
@@ -2159,7 +2405,18 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 SubscribeExpression(cmp.RightSide);
             }
 
+            if (_isInAtomicEdit)
+            {
+                _atomicEditChanged = true;
+                return;
+            }
+
+            FlowGraphSnapshot before = _currentSnapshot;
             CommitFlowToGraphRoot();
+            if (before != null)
+            {
+                RecordInlinePropertyEdit(before, sender, e.PropertyName);
+            }
         }
 
         private void OnModelCollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
@@ -2169,7 +2426,18 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return;
             }
 
+            if (_isInAtomicEdit)
+            {
+                _atomicEditChanged = true;
+                return;
+            }
+
+            FlowGraphSnapshot before = _currentSnapshot;
             CommitFlowToGraphRoot();
+            if (before != null)
+            {
+                RecordHistoryEntry(before, "Edit arithmetic operands", affectsExpression: true, isLocationOnly: false);
+            }
         }
 
         private bool CanReach(ConditionVisualNode from, ConditionVisualNode target)
@@ -2253,11 +2521,20 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             if (e.PropertyName is nameof(ConditionVisualNode.Location) or nameof(ConditionVisualNode.MeasuredSize) or nameof(ConditionVisualNode.IsCollapsed))
             {
                 UpdateGroupFrameBounds();
+                if (!_suppressPropertySync && e.PropertyName == nameof(ConditionVisualNode.IsCollapsed) && IsFullyParsed)
+                {
+                    _currentSnapshot = CaptureSnapshot();
+                }
             }
         }
 
         private void SelectedNodes_CollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
         {
+            if (_suppressSelectionEvents)
+            {
+                return;
+            }
+
             RecomputeHighlightedSpans();
             UpdateGroupFrameBounds();
         }
@@ -2713,6 +2990,657 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 ArithmeticExpressionViewModel a => ArithmeticExpressionViewModel.Create(a.Operator, a.Operands.Select(CloneExpression)),
                 _ => LiteralExpressionViewModel.Create(expr?.Serialize() ?? "i0")
             };
+        }
+
+        #endregion
+
+        #region Undo / Redo History
+
+        /// <summary>
+        /// Undoes up to <paramref name="count"/> history steps. Returns true if at least one step was undone.
+        /// </summary>
+        public bool Undo(int count = 1) => ApplyHistorySteps(_undoStack, _redoStack, count);
+
+        /// <summary>
+        /// Redoes up to <paramref name="count"/> history steps. Returns true if at least one step was redone.
+        /// </summary>
+        public bool Redo(int count = 1) => ApplyHistorySteps(_redoStack, _undoStack, count);
+
+        /// <summary>
+        /// Clears all undo and redo history entries, keeping the current graph state as the new baseline.
+        /// </summary>
+        public void ClearHistory()
+        {
+            _undoStack.Clear();
+            _redoStack.Clear();
+            _activeInlineEdit = null;
+            _moveStartSnapshot = null;
+            _cuttingBatch = null;
+            _currentSnapshot = IsFullyParsed ? CaptureSnapshot() : null;
+            RaiseHistoryChanged();
+        }
+
+        /// <summary>
+        /// Marks the end of an inline text edit so the next edit to the same field creates a new history entry.
+        /// </summary>
+        public void CommitInlineEditBoundary()
+        {
+            _activeInlineEdit = null;
+        }
+
+        /// <summary>
+        /// Groups multiple model mutations (e.g. Plot Picker setting both type and ID) into a single undo step.
+        /// </summary>
+        public void RunAtomicEdit(string description, Action editAction)
+        {
+            if (editAction == null || !IsFullyParsed)
+            {
+                return;
+            }
+
+            if (_isInAtomicEdit)
+            {
+                editAction();
+                return;
+            }
+
+            FlowGraphSnapshot before = CaptureSnapshot();
+            _isInAtomicEdit = true;
+            _atomicEditChanged = false;
+            try
+            {
+                editAction();
+            }
+            finally
+            {
+                _isInAtomicEdit = false;
+            }
+
+            if (_atomicEditChanged)
+            {
+                CommitFlowToGraphRoot();
+                RecordHistoryEntry(before, description, affectsExpression: true, isLocationOnly: false);
+            }
+        }
+
+        private bool ApplyHistorySteps(List<HistoryEntry> from, List<HistoryEntry> to, int count)
+        {
+            if (!IsFullyParsed || count <= 0 || from.Count == 0)
+            {
+                return false;
+            }
+
+            _activeInlineEdit = null;
+            _moveStartSnapshot = null;
+            _cuttingBatch = null;
+
+            FlowGraphSnapshot liveState = CaptureSnapshot();
+            FlowGraphSnapshot targetState = liveState;
+            bool anyAffectsExpression = false;
+            bool allLocationOnly = true;
+
+            int stepsToApply = Math.Min(count, from.Count);
+            for (int i = 0; i < stepsToApply; i++)
+            {
+                int topIdx = from.Count - 1;
+                HistoryEntry entry = from[topIdx];
+                from.RemoveAt(topIdx);
+
+                to.Add(entry with { Snapshot = targetState });
+                targetState = entry.Snapshot;
+                anyAffectsExpression |= entry.AffectsExpression;
+                allLocationOnly &= entry.IsLocationOnly;
+            }
+
+            RestoreSnapshot(targetState, isLocationOnly: allLocationOnly, notifyGraphModified: anyAffectsExpression);
+            RaiseHistoryChanged();
+            return true;
+        }
+
+        private void RecordHistoryEntry(FlowGraphSnapshot before, string description, bool affectsExpression, bool isLocationOnly)
+        {
+            if (before == null || !IsFullyParsed)
+            {
+                return;
+            }
+
+            _activeInlineEdit = null;
+            _undoStack.Add(new HistoryEntry(before, description, affectsExpression, isLocationOnly));
+            if (_undoStack.Count > MaxHistoryEntries)
+            {
+                _undoStack.RemoveAt(0);
+            }
+            _redoStack.Clear();
+            _currentSnapshot = CaptureSnapshot();
+            RaiseHistoryChanged();
+        }
+
+        private void RecordInlinePropertyEdit(FlowGraphSnapshot before, object sender, string propertyName)
+        {
+            DateTime now = DateTime.UtcNow;
+
+            // Absorb synchronous side-effect property resets fired by ConditionLeafViewModel.PlotType setter
+            if (_activeInlineEdit is { IsPlotTypeCascade: true } cascade &&
+                ReferenceEquals(cascade.Target, sender) &&
+                (now - cascade.TimestampUtc).TotalMilliseconds <= 100 &&
+                _undoStack.Count > 0 &&
+                IsPlotTypeCascadeSideEffect(sender, propertyName, cascade.CascadePlotType))
+            {
+                _redoStack.Clear();
+                _currentSnapshot = CaptureSnapshot();
+                return;
+            }
+
+            string description = DescribeInlinePropertyEdit(sender, propertyName);
+
+            if (IsCoalescableTextProperty(sender, propertyName) &&
+                _activeInlineEdit is { IsPlotTypeCascade: false } active &&
+                ReferenceEquals(active.Target, sender) &&
+                string.Equals(active.PropertyName, propertyName, StringComparison.Ordinal) &&
+                (now - active.TimestampUtc) <= InlineEditCoalesceWindow &&
+                _undoStack.Count > 0)
+            {
+                int topIdx = _undoStack.Count - 1;
+                _undoStack[topIdx] = _undoStack[topIdx] with { Description = description };
+                _activeInlineEdit = active with { TimestampUtc = now };
+                _redoStack.Clear();
+                _currentSnapshot = CaptureSnapshot();
+                RaiseHistoryChanged();
+                return;
+            }
+
+            _undoStack.Add(new HistoryEntry(before, description, AffectsExpression: true, IsLocationOnly: false));
+            if (_undoStack.Count > MaxHistoryEntries)
+            {
+                _undoStack.RemoveAt(0);
+            }
+
+            if (sender is ConditionLeafViewModel leaf && propertyName == nameof(ConditionLeafViewModel.PlotType))
+            {
+                _activeInlineEdit = new InlineEditCoalesceState(sender, propertyName, now, IsPlotTypeCascade: true, leaf.PlotType);
+            }
+            else if (IsCoalescableTextProperty(sender, propertyName))
+            {
+                _activeInlineEdit = new InlineEditCoalesceState(sender, propertyName, now, IsPlotTypeCascade: false, PlotVarType.Bool);
+            }
+            else
+            {
+                _activeInlineEdit = null;
+            }
+
+            _redoStack.Clear();
+            _currentSnapshot = CaptureSnapshot();
+            RaiseHistoryChanged();
+        }
+
+        private FlowGraphSnapshot CaptureSnapshot()
+        {
+            var nodeSnapshots = new List<VisualNodeSnapshot>(Nodes.Count);
+            foreach (ConditionVisualNode node in Nodes)
+            {
+                nodeSnapshots.Add(new VisualNodeSnapshot(
+                    node.NodeId,
+                    node.Role,
+                    node.Model != null ? DeepCloneLeaf(node.Model) : null,
+                    node.Location,
+                    node.IsCollapsed,
+                    node.MeasuredSize,
+                    node.StartTarget?.NodeId,
+                    node.TrueTarget?.NodeId,
+                    node.FalseTarget?.NodeId));
+            }
+
+            int[] selectedIds = SelectedNodes.Select(n => n.NodeId).ToArray();
+            var clonedLeafIds = new Dictionary<ConditionNodeViewModel, int>();
+            ConditionGroupViewModel clonedRoot = GraphRoot?.RootGroup != null
+                ? (ConditionGroupViewModel)DeepCloneAstWithLeafMap(GraphRoot.RootGroup, null, _currentRootLeafNodeIds, clonedLeafIds)
+                : null;
+
+            return new FlowGraphSnapshot(nodeSnapshots, selectedIds, clonedRoot, clonedLeafIds);
+        }
+
+        private void RestoreSnapshot(FlowGraphSnapshot snapshot, bool isLocationOnly, bool notifyGraphModified)
+        {
+            if (snapshot == null)
+            {
+                return;
+            }
+
+            if (isLocationOnly && TryApplyLocationsOnly(snapshot))
+            {
+                _currentSnapshot = CaptureSnapshot();
+                return;
+            }
+
+            _suppressPropertySync = true;
+            _suppressSelectionEvents = true;
+            try
+            {
+                DisposeSubscriptions();
+                Nodes.Clear();
+                Connections.Clear();
+                SelectedNodes.Clear();
+                GroupFrames.Clear();
+                _nodeExpressionSpans.Clear();
+
+                var byId = new Dictionary<int, ConditionVisualNode>(snapshot.Nodes.Count);
+                StartNode = null;
+                ResultTrueNode = null;
+                ResultFalseNode = null;
+
+                foreach (VisualNodeSnapshot snap in snapshot.Nodes)
+                {
+                    ConditionNodeViewModel clonedModel = snap.Model != null ? DeepCloneLeaf(snap.Model) : null;
+                    if (clonedModel != null)
+                    {
+                        SubscribeModel(clonedModel);
+                    }
+
+                    var visual = new ConditionVisualNode(snap.Role, clonedModel)
+                    {
+                        NodeId = snap.NodeId,
+                        Location = snap.Location,
+                        IsCollapsed = snap.IsCollapsed,
+                        MeasuredSize = snap.MeasuredSize
+                    };
+                    SubscribeVisualNode(visual);
+
+                    if (snap.NodeId >= _nextNodeId)
+                    {
+                        _nextNodeId = snap.NodeId + 1;
+                    }
+
+                    switch (snap.Role)
+                    {
+                        case FlowNodeRole.Start: StartNode = visual; break;
+                        case FlowNodeRole.ResultTrue: ResultTrueNode = visual; break;
+                        case FlowNodeRole.ResultFalse: ResultFalseNode = visual; break;
+                    }
+
+                    Nodes.Add(visual);
+                    byId[snap.NodeId] = visual;
+                }
+
+                foreach (VisualNodeSnapshot snap in snapshot.Nodes)
+                {
+                    ConditionVisualNode visual = byId[snap.NodeId];
+                    if (snap.StartTargetId.HasValue && byId.TryGetValue(snap.StartTargetId.Value, out ConditionVisualNode startTarget))
+                    {
+                        visual.StartTarget = startTarget;
+                    }
+                    if (snap.TrueTargetId.HasValue && byId.TryGetValue(snap.TrueTargetId.Value, out ConditionVisualNode trueTarget))
+                    {
+                        visual.TrueTarget = trueTarget;
+                    }
+                    if (snap.FalseTargetId.HasValue && byId.TryGetValue(snap.FalseTargetId.Value, out ConditionVisualNode falseTarget))
+                    {
+                        visual.FalseTarget = falseTarget;
+                    }
+                }
+
+                var restoredLeafNodeIds = new Dictionary<ConditionNodeViewModel, int>();
+                ConditionGroupViewModel restoredRoot = snapshot.RootGroup != null
+                    ? (ConditionGroupViewModel)DeepCloneAstWithLeafMap(snapshot.RootGroup, null, snapshot.RootLeafNodeIds, restoredLeafNodeIds)
+                    : null;
+
+                var leafToVisual = new Dictionary<ConditionNodeViewModel, ConditionVisualNode>(restoredLeafNodeIds.Count);
+                foreach ((ConditionNodeViewModel leaf, int nodeId) in restoredLeafNodeIds)
+                {
+                    if (byId.TryGetValue(nodeId, out ConditionVisualNode visual))
+                    {
+                        leafToVisual[leaf] = visual;
+                    }
+                }
+
+                GraphRoot.RootGroup = restoredRoot;
+                _currentRootLeafNodeIds = restoredLeafNodeIds;
+                _lastSyncedSignature = GraphRoot.GetStateSignature();
+
+                RebuildConnectionsAndReachability();
+                RebuildExpressionSpansAndGroupFrames(restoredRoot, leafToVisual);
+
+                foreach (int selectedId in snapshot.SelectedNodeIds)
+                {
+                    if (byId.TryGetValue(selectedId, out ConditionVisualNode selected))
+                    {
+                        SelectedNodes.Add(selected);
+                    }
+                }
+
+                StatusMessage = null;
+                UpdateGroupFrameBounds();
+                RefreshGeneratedExpression();
+                RecomputeHighlightedSpans();
+                _currentSnapshot = CaptureSnapshot();
+            }
+            finally
+            {
+                _suppressSelectionEvents = false;
+                _suppressPropertySync = false;
+            }
+
+            if (notifyGraphModified)
+            {
+                GraphModified?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        private bool TryApplyLocationsOnly(FlowGraphSnapshot snapshot)
+        {
+            if (Nodes.Count != snapshot.Nodes.Count)
+            {
+                return false;
+            }
+
+            var byId = new Dictionary<int, ConditionVisualNode>(Nodes.Count);
+            for (int i = 0; i < Nodes.Count; i++)
+            {
+                if (Nodes[i].NodeId != snapshot.Nodes[i].NodeId)
+                {
+                    return false;
+                }
+                byId[Nodes[i].NodeId] = Nodes[i];
+            }
+
+            _suppressPropertySync = true;
+            _suppressSelectionEvents = true;
+            try
+            {
+                for (int i = 0; i < Nodes.Count; i++)
+                {
+                    Nodes[i].DragPreviewLocation = null;
+                    Nodes[i].Location = snapshot.Nodes[i].Location;
+                    Nodes[i].IsCollapsed = snapshot.Nodes[i].IsCollapsed;
+                }
+
+                SelectedNodes.Clear();
+                foreach (int selectedId in snapshot.SelectedNodeIds)
+                {
+                    if (byId.TryGetValue(selectedId, out ConditionVisualNode selected))
+                    {
+                        SelectedNodes.Add(selected);
+                    }
+                }
+
+                StatusMessage = null;
+                UpdateGroupFrameBounds();
+                RecomputeHighlightedSpans();
+            }
+            finally
+            {
+                _suppressSelectionEvents = false;
+                _suppressPropertySync = false;
+            }
+
+            return true;
+        }
+
+        private List<ConditionVisualNode> GetMovedNodes(FlowGraphSnapshot before)
+        {
+            var moved = new List<ConditionVisualNode>();
+            var beforeById = before.Nodes.ToDictionary(n => n.NodeId);
+            foreach (ConditionVisualNode node in Nodes)
+            {
+                if (beforeById.TryGetValue(node.NodeId, out VisualNodeSnapshot oldSnap) &&
+                    (Math.Abs(node.Location.X - oldSnap.Location.X) > 0.5 ||
+                     Math.Abs(node.Location.Y - oldSnap.Location.Y) > 0.5))
+                {
+                    moved.Add(node);
+                }
+            }
+            return moved;
+        }
+
+        private static IReadOnlyList<string> GetHistoryDescriptions(List<HistoryEntry> stack)
+        {
+            if (stack.Count == 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            var result = new string[stack.Count];
+            for (int i = 0; i < stack.Count; i++)
+            {
+                result[i] = stack[stack.Count - 1 - i].Description;
+            }
+            return result;
+        }
+
+        private void RaiseHistoryChanged()
+        {
+            OnPropertyChanged(nameof(CanUndo));
+            OnPropertyChanged(nameof(CanRedo));
+            OnPropertyChanged(nameof(UndoDescriptions));
+            OnPropertyChanged(nameof(RedoDescriptions));
+        }
+
+        private static bool IsDerivedModelProperty(object sender, string propertyName)
+        {
+            return propertyName switch
+            {
+                nameof(ConditionNodeViewModel.Parent) => true,
+                nameof(ConditionLeafViewModel.IsBoolType) when sender is ConditionLeafViewModel => true,
+                nameof(ConditionLeafViewModel.IsNumericType) when sender is ConditionLeafViewModel => true,
+                nameof(ConditionLeafViewModel.PlotPath) when sender is ConditionLeafViewModel => true,
+                nameof(PlotRefExpressionViewModel.PlotPath) when sender is PlotRefExpressionViewModel => true,
+                nameof(ConditionFunctionViewModel.HasTag) when sender is ConditionFunctionViewModel => true,
+                nameof(FunctionExpressionViewModel.HasTag) when sender is FunctionExpressionViewModel => true,
+                _ => false
+            };
+        }
+
+        private static bool IsPlotTypeCascadeSideEffect(object sender, string propertyName, PlotVarType cascadePlotType)
+        {
+            if (sender is not ConditionLeafViewModel leaf)
+            {
+                return false;
+            }
+
+            if (cascadePlotType == PlotVarType.Bool)
+            {
+                return (propertyName == nameof(ConditionLeafViewModel.BoolValue) && leaf.BoolValue) ||
+                       (propertyName == nameof(ConditionLeafViewModel.Operator) && leaf.Operator == ComparisonOperator.Equal);
+            }
+
+            return propertyName == nameof(ConditionLeafViewModel.NumericValue) && leaf.NumericValue == "0";
+        }
+
+        private static bool IsCoalescableTextProperty(object sender, string propertyName)
+        {
+            return sender switch
+            {
+                ConditionLeafViewModel => propertyName is nameof(ConditionLeafViewModel.PlotIndex) or nameof(ConditionLeafViewModel.NumericValue),
+                ConditionFunctionViewModel => propertyName is nameof(ConditionFunctionViewModel.FunctionName) or nameof(ConditionFunctionViewModel.Value) or nameof(ConditionFunctionViewModel.Tag),
+                ConditionComplexLeafViewModel => propertyName == nameof(ConditionComplexLeafViewModel.RawExpression),
+                PlotRefExpressionViewModel => propertyName == nameof(PlotRefExpressionViewModel.PlotIndex),
+                LiteralExpressionViewModel => propertyName == nameof(LiteralExpressionViewModel.Value),
+                FunctionExpressionViewModel => propertyName is nameof(FunctionExpressionViewModel.FunctionName) or nameof(FunctionExpressionViewModel.Value) or nameof(FunctionExpressionViewModel.Tag),
+                _ => false
+            };
+        }
+
+        private string DescribeInlinePropertyEdit(object sender, string propertyName)
+        {
+            switch (sender)
+            {
+                case ConditionLeafViewModel leaf:
+                {
+                    ConditionVisualNode visual = FindVisualNode(leaf);
+                    string nodeLabel = visual != null ? DescribeNode(visual) : $"{leaf.PlotType}[{leaf.PlotIndex}]";
+                    return propertyName switch
+                    {
+                        nameof(ConditionLeafViewModel.PlotType) => $"Change type to {leaf.PlotType} on {nodeLabel}",
+                        nameof(ConditionLeafViewModel.PlotIndex) => $"Change plot ID to {leaf.PlotIndex} ({nodeLabel})",
+                        nameof(ConditionLeafViewModel.Operator) => $"Change operator to {FormatOperator(leaf.Operator)} on {nodeLabel}",
+                        nameof(ConditionLeafViewModel.BoolValue) => $"Set {nodeLabel} to {(leaf.BoolValue ? "True" : "False")}",
+                        nameof(ConditionLeafViewModel.NumericValue) => $"Set {nodeLabel} value to {leaf.NumericValue}",
+                        _ => $"Edit {nodeLabel}"
+                    };
+                }
+                case ConditionBoolLiteralViewModel lit:
+                    return $"Set Bool Literal to {(lit.Value ? "True" : "False")}";
+                case ConditionComparisonViewModel cmp:
+                    return propertyName == nameof(ConditionComparisonViewModel.Operator)
+                        ? $"Change compare operator to {FormatOperator(cmp.Operator)}"
+                        : "Edit Expression Compare";
+                case ConditionFunctionViewModel fn:
+                    return propertyName switch
+                    {
+                        nameof(ConditionFunctionViewModel.FunctionName) => $"Edit function name ({Truncate(fn.FunctionName, 24)})",
+                        nameof(ConditionFunctionViewModel.Value) => $"Edit function value → {fn.Value}",
+                        nameof(ConditionFunctionViewModel.Tag) => $"Edit function tag ({Truncate(fn.Tag, 24)})",
+                        _ => "Edit Function Check"
+                    };
+                case ConditionComplexLeafViewModel:
+                    return "Edit Raw Expression";
+                case PlotRefExpressionViewModel plotRef:
+                    return propertyName == nameof(PlotRefExpressionViewModel.PlotType)
+                        ? $"Change operand type to {plotRef.PlotType}"
+                        : $"Change operand plot ID to {plotRef.PlotIndex}";
+                case LiteralExpressionViewModel litExpr:
+                    return $"Edit literal → {Truncate(litExpr.Value, 24)}";
+                case FunctionExpressionViewModel fnExpr:
+                    return propertyName switch
+                    {
+                        nameof(FunctionExpressionViewModel.FunctionName) => $"Edit operand function ({Truncate(fnExpr.FunctionName, 24)})",
+                        nameof(FunctionExpressionViewModel.Value) => $"Edit operand function value → {fnExpr.Value}",
+                        nameof(FunctionExpressionViewModel.Tag) => $"Edit operand function tag ({Truncate(fnExpr.Tag, 24)})",
+                        _ => "Edit operand function"
+                    };
+                case ArithmeticExpressionViewModel arith:
+                    return $"Change arithmetic operator to {arith.Operator}";
+                default:
+                    return "Edit condition";
+            }
+        }
+
+        private static string DescribeNodeKind(ConditionNodeKind kind) => kind switch
+        {
+            ConditionNodeKind.BoolCondition => "Bool Condition",
+            ConditionNodeKind.IntCondition => "Int Condition",
+            ConditionNodeKind.FloatCondition => "Float Condition",
+            ConditionNodeKind.Expression => "Expression Compare",
+            ConditionNodeKind.Function => "Function Check",
+            ConditionNodeKind.BoolLiteral => "Bool Literal",
+            ConditionNodeKind.RawExpression => "Raw Expression",
+            _ => "Condition"
+        };
+
+        private static string DescribePin(ConditionPin pin)
+        {
+            if (pin == null) return "pin";
+            if (pin.Kind == FlowPinKind.StartOut) return "Start";
+            return $"{DescribeNode(pin.Owner)}.{pin.Label}";
+        }
+
+        private static string DescribeNode(ConditionVisualNode node)
+        {
+            if (node == null) return "node";
+            return node.Role switch
+            {
+                FlowNodeRole.Start => "Start",
+                FlowNodeRole.ResultTrue => "TRUE",
+                FlowNodeRole.ResultFalse => "FALSE",
+                _ => node.Model switch
+                {
+                    ConditionLeafViewModel leaf => FormatLeafLabel(leaf),
+                    ConditionComparisonViewModel => "Expression Compare",
+                    ConditionFunctionViewModel fn => string.IsNullOrWhiteSpace(fn.FunctionName)
+                        ? "Function Check"
+                        : $"Fn:{Truncate(fn.FunctionName, 24)}",
+                    ConditionBoolLiteralViewModel lit => lit.Value ? "Bool true" : "Bool false",
+                    ConditionComplexLeafViewModel => "Raw Expression",
+                    _ => "Condition"
+                }
+            };
+        }
+
+        private static string FormatLeafLabel(ConditionLeafViewModel leaf)
+        {
+            string baseRef = $"{leaf.PlotType}[{leaf.PlotIndex}]";
+            if (string.IsNullOrWhiteSpace(leaf.PlotPath))
+            {
+                return baseRef;
+            }
+
+            int lastDot = leaf.PlotPath.LastIndexOf('.');
+            string leafName = lastDot >= 0 && lastDot < leaf.PlotPath.Length - 1
+                ? leaf.PlotPath[(lastDot + 1)..]
+                : leaf.PlotPath;
+            return $"{Truncate(leafName, 26)} ({baseRef})";
+        }
+
+        private static string FormatOperator(ComparisonOperator op) => op switch
+        {
+            ComparisonOperator.Equal => "==",
+            ComparisonOperator.NotEqual => "!=",
+            ComparisonOperator.LessThan => "<",
+            ComparisonOperator.LessOrEqual => "<=",
+            ComparisonOperator.GreaterThan => ">",
+            ComparisonOperator.GreaterOrEqual => ">=",
+            _ => "=="
+        };
+
+        private static string Truncate(string text, int maxLen)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length <= maxLen)
+            {
+                return text ?? string.Empty;
+            }
+            return text[..(maxLen - 1)] + "…";
+        }
+
+        private static ConditionNodeViewModel DeepCloneAstWithLeafMap(
+            ConditionNodeViewModel source,
+            ConditionGroupViewModel newParent,
+            IReadOnlyDictionary<ConditionNodeViewModel, int> sourceLeafNodeIds,
+            Dictionary<ConditionNodeViewModel, int> targetLeafNodeIds)
+        {
+            ConditionNodeViewModel cloned;
+            switch (source)
+            {
+                case ConditionLeafViewModel leaf:
+                    cloned = ConditionLeafViewModel.Create(leaf.PlotType, leaf.PlotIndex, leaf.Operator, leaf.BoolValue, leaf.NumericValue, newParent);
+                    break;
+                case ConditionBoolLiteralViewModel literal:
+                    cloned = ConditionBoolLiteralViewModel.Create(literal.Value, newParent);
+                    break;
+                case ConditionFunctionViewModel func:
+                    cloned = ConditionFunctionViewModel.Create(func.FunctionName, func.Value, newParent, func.Tag);
+                    break;
+                case ConditionComplexLeafViewModel complex:
+                    cloned = ConditionComplexLeafViewModel.Create(complex.RawExpression, newParent);
+                    break;
+                case ConditionComparisonViewModel cmp:
+                    cloned = ConditionComparisonViewModel.Create(
+                        CloneExpression(cmp.LeftSide), cmp.Operator, CloneExpression(cmp.RightSide), newParent);
+                    break;
+                case ConditionGroupViewModel group:
+                    var clonedGroup = new ConditionGroupViewModel
+                    {
+                        LogicalOperator = group.LogicalOperator,
+                        IsNegated = group.IsNegated,
+                        UseExplicitBoolNegation = group.UseExplicitBoolNegation,
+                        Parent = newParent
+                    };
+                    foreach (ConditionNodeViewModel child in group.Children)
+                    {
+                        ConditionNodeViewModel childClone = DeepCloneAstWithLeafMap(child, clonedGroup, sourceLeafNodeIds, targetLeafNodeIds);
+                        if (childClone != null)
+                        {
+                            clonedGroup.Children.Add(childClone);
+                        }
+                    }
+                    return clonedGroup;
+                default:
+                    return null;
+            }
+
+            if (sourceLeafNodeIds != null && sourceLeafNodeIds.TryGetValue(source, out int nodeId))
+            {
+                targetLeafNodeIds[cloned] = nodeId;
+            }
+            return cloned;
         }
 
         #endregion

@@ -1,0 +1,235 @@
+<UserControl x:Class="LegendaryExplorer.Tools.ConditionalsEditor.NodeView.ConditionHistoryButton"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fa="http://schemas.fontawesome.com/icons/"
+             xmlns:local="clr-namespace:LegendaryExplorer.Tools.ConditionalsEditor.NodeView"
+             x:Name="Root"
+             Focusable="False">
+    <UserControl.Resources>
+        <local:ConditionHistoryRangeConverter x:Key="InRange"/>
+
+        <SolidColorBrush x:Key="HistoryButtonBg" Color="#2A2D36"/>
+        <SolidColorBrush x:Key="HistoryButtonHoverBg" Color="#353945"/>
+        <SolidColorBrush x:Key="HistoryButtonPressedBg" Color="#252831"/>
+        <SolidColorBrush x:Key="HistoryButtonBorder" Color="#3E4350"/>
+        <SolidColorBrush x:Key="HistoryButtonHoverBorder" Color="#5B6378"/>
+        <SolidColorBrush x:Key="HistoryTextBrush" Color="#EEF1F8"/>
+        <SolidColorBrush x:Key="HistoryMutedBrush" Color="#9AA3B5"/>
+        <SolidColorBrush x:Key="HistoryPopupBg" Color="#202228"/>
+        <SolidColorBrush x:Key="HistoryListBg" Color="#181A20"/>
+        <SolidColorBrush x:Key="HistoryRangeBg" Color="#273952"/>
+        <SolidColorBrush x:Key="HistorySelectedBg" Color="#345682"/>
+
+        <Style x:Key="HistoryActionButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource HistoryButtonBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource HistoryButtonBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{StaticResource HistoryTextBrush}"/>
+            <Setter Property="Padding" Value="7,5,6,5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4,0,0,4"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource HistoryButtonHoverBg}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource HistoryButtonHoverBorder}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource HistoryButtonPressedBg}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="HistoryArrowToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Background" Value="{StaticResource HistoryButtonBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource HistoryButtonBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{StaticResource HistoryMutedBrush}"/>
+            <Setter Property="Padding" Value="4,5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="0,4,4,0"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource HistoryButtonHoverBg}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource HistoryButtonHoverBorder}"/>
+                                <Setter Property="Foreground" Value="{StaticResource HistoryTextBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource HistoryButtonHoverBg}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource HistoryButtonHoverBorder}"/>
+                                <Setter Property="Foreground" Value="{StaticResource HistoryTextBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="HistoryRowStyle" TargetType="ListBoxItem">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource HistoryTextBrush}"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource HistorySelectedBg}"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <StackPanel Orientation="Horizontal">
+        <Button x:Name="SingleStep"
+                Command="{Binding Command, ElementName=Root}"
+                Style="{StaticResource HistoryActionButtonStyle}"
+                ToolTipService.ShowOnDisabled="True">
+            <fa:ImageAwesome x:Name="Icon"
+                             Width="12" Height="12"
+                             VerticalAlignment="Center"
+                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+        </Button>
+        <ToggleButton x:Name="Arrow"
+                      Margin="-1,0,0,0"
+                      Style="{StaticResource HistoryArrowToggleStyle}"
+                      ToolTipService.ShowOnDisabled="True">
+            <Path Data="M 0 0 L 4 4 L 8 0 Z"
+                  VerticalAlignment="Center"
+                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+        </ToggleButton>
+        <Popup x:Name="History"
+               Placement="Bottom"
+               PlacementTarget="{Binding ElementName=SingleStep}"
+               VerticalOffset="2"
+               StaysOpen="False"
+               AllowsTransparency="True"
+               IsOpen="{Binding IsChecked, ElementName=Arrow, Mode=TwoWay}"
+               Opened="History_Opened"
+               Closed="History_Closed">
+            <Border Background="{StaticResource HistoryPopupBg}"
+                    BorderBrush="{StaticResource HistoryButtonBorder}"
+                    BorderThickness="1"
+                    CornerRadius="5"
+                    Padding="4"
+                    Margin="0,0,8,8"
+                    MinWidth="240"
+                    MaxWidth="420"
+                    SnapsToDevicePixels="True">
+                <Border.Effect>
+                    <DropShadowEffect Color="Black" BlurRadius="12" ShadowDepth="3" Opacity="0.5"/>
+                </Border.Effect>
+                <DockPanel>
+                    <Border DockPanel.Dock="Bottom"
+                            BorderThickness="0,1,0,0"
+                            Margin="0,4,0,0"
+                            BorderBrush="{StaticResource HistoryButtonBorder}"
+                            Padding="8,5,8,3">
+                        <TextBlock x:Name="Summary"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource HistoryTextBrush}"
+                                   HorizontalAlignment="Center"/>
+                    </Border>
+                    <ListBox x:Name="Steps"
+                             Background="{StaticResource HistoryListBg}"
+                             BorderThickness="0"
+                             MaxHeight="320"
+                             ScrollViewer.CanContentScroll="False"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             HorizontalContentAlignment="Stretch"
+                             ItemContainerStyle="{StaticResource HistoryRowStyle}"
+                             SelectionChanged="Steps_SelectionChanged"
+                             PreviewKeyDown="Steps_PreviewKeyDown"
+                             PreviewMouseMove="Steps_PreviewMouseMove"
+                             PreviewMouseLeftButtonUp="Steps_PreviewMouseLeftButtonUp">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border x:Name="Row" Padding="8,5" Background="Transparent">
+                                    <DockPanel>
+                                        <TextBlock x:Name="CountText"
+                                                   Width="28"
+                                                   FontSize="11"
+                                                   Text="{Binding Count}"
+                                                   Foreground="{StaticResource HistoryMutedBrush}"
+                                                   VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding Description}"
+                                                   FontSize="12"
+                                                   TextWrapping="Wrap"
+                                                   ToolTip="{Binding Description}"/>
+                                    </DockPanel>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Value="True">
+                                        <DataTrigger.Binding>
+                                            <MultiBinding Converter="{StaticResource InRange}">
+                                                <Binding Path="Count"/>
+                                                <Binding Path="SelectedIndex" RelativeSource="{RelativeSource AncestorType=ListBox}"/>
+                                            </MultiBinding>
+                                        </DataTrigger.Binding>
+                                        <Setter TargetName="Row" Property="Background" Value="{StaticResource HistoryRangeBg}"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                        <Setter TargetName="CountText" Property="Foreground" Value="#DCEBFF"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Popup>
+    </StackPanel>
+</UserControl>

@@ -19,6 +19,7 @@
         mc:Ignorable="d"
         Loaded="ConditionalsEditorWindow_OnLoaded"
         Closing="ConditionalsEditorWindow_OnClosing"
+        PreviewKeyDown="ConditionalsEditorWindow_PreviewKeyDown"
         DragOver="Window_DragOver"
         Drop="Window_Drop"
         AllowDrop="True"

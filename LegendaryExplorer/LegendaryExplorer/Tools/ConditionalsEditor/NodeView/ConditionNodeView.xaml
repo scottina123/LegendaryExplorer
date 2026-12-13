@@ -245,6 +245,60 @@
                       CommandParameter="{Binding DataContext}"/>
         </ContextMenu>
 
+        <!-- Node ContextMenu (x:Shared=False so each ItemContainer gets its own menu instance) -->
+        <ContextMenu x:Key="NodeContextMenu" x:Shared="False"
+                     DataContext="{Binding PlacementTarget, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="Add Next on True (AND Step)"
+                      Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}">
+                <MenuItem Header="Bool Condition" Click="NodeContextMenu_AddAndStep_Click" Tag="BoolCondition"/>
+                <MenuItem Header="Int Condition" Click="NodeContextMenu_AddAndStep_Click" Tag="IntCondition"/>
+                <MenuItem Header="Float Condition" Click="NodeContextMenu_AddAndStep_Click" Tag="FloatCondition"/>
+                <Separator/>
+                <MenuItem Header="Expression Compare" Click="NodeContextMenu_AddAndStep_Click" Tag="Expression"/>
+                <MenuItem Header="Function Check" Click="NodeContextMenu_AddAndStep_Click" Tag="Function"/>
+                <MenuItem Header="Bool Literal" Click="NodeContextMenu_AddAndStep_Click" Tag="BoolLiteral"/>
+                <MenuItem Header="Raw Expression" Click="NodeContextMenu_AddAndStep_Click" Tag="RawExpression"/>
+            </MenuItem>
+            <MenuItem Header="Add Fallback on False (OR Branch)"
+                      Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}">
+                <MenuItem Header="Bool Condition" Click="NodeContextMenu_AddOrBranch_Click" Tag="BoolCondition"/>
+                <MenuItem Header="Int Condition" Click="NodeContextMenu_AddOrBranch_Click" Tag="IntCondition"/>
+                <MenuItem Header="Float Condition" Click="NodeContextMenu_AddOrBranch_Click" Tag="FloatCondition"/>
+                <Separator/>
+                <MenuItem Header="Expression Compare" Click="NodeContextMenu_AddOrBranch_Click" Tag="Expression"/>
+                <MenuItem Header="Function Check" Click="NodeContextMenu_AddOrBranch_Click" Tag="Function"/>
+                <MenuItem Header="Bool Literal" Click="NodeContextMenu_AddOrBranch_Click" Tag="BoolLiteral"/>
+                <MenuItem Header="Raw Expression" Click="NodeContextMenu_AddOrBranch_Click" Tag="RawExpression"/>
+            </MenuItem>
+            <Separator Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
+            <MenuItem Header="Swap True / False Outputs (Invert)"
+                      Command="{Binding Tag.SwapTrueFalseCommand}"
+                      CommandParameter="{Binding DataContext}"
+                      Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
+            <MenuItem Header="Select Downstream Branch"
+                      Command="{Binding Tag.SelectBranchCommand}"
+                      CommandParameter="{Binding DataContext}"
+                      Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
+            <MenuItem Header="Disconnect All Wires"
+                      Command="{Binding Tag.DisconnectNodeCommand}"
+                      CommandParameter="{Binding DataContext}"
+                      Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
+            <Separator Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
+            <MenuItem Header="Duplicate"
+                      Command="{Binding Tag.DuplicateNodeCommand}"
+                      CommandParameter="{Binding DataContext}"
+                      Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
+            <MenuItem Header="Bypass &amp; Delete (Keep Flow Connected)"
+                      Command="{Binding Tag.DeleteAndBypassNodeCommand}"
+                      CommandParameter="{Binding DataContext}"
+                      Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
+            <MenuItem Header="Delete"
+                      InputGestureText="Del"
+                      Command="{Binding Tag.DeleteNodeCommand}"
+                      CommandParameter="{Binding DataContext}"
+                      Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
+        </ContextMenu>
+
         <!-- Pure Circular Pin Dot Connector (keeps labels unclipped and anchors wires dead-center on the dot) -->
         <Style x:Key="KismetPinDotStyle" TargetType="nodify:Connector">
             <Setter Property="Width" Value="14"/>
@@ -777,8 +831,19 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- Left Add Controls -->
+                    <!-- Left Undo/Redo & Add Controls -->
                     <StackPanel Grid.Column="0" Orientation="Horizontal">
+                        <local:ConditionHistoryButton x:Name="UndoHistoryButton"
+                                                      Command="{Binding UndoCommand}"
+                                                      Descriptions="{Binding UndoDescriptions}"
+                                                      Margin="0,0,4,0"/>
+                        <local:ConditionHistoryButton x:Name="RedoHistoryButton"
+                                                      Command="{Binding RedoCommand}"
+                                                      Descriptions="{Binding RedoDescriptions}"
+                                                      IsRedo="True"/>
+
+                        <Border Width="1" Background="{StaticResource CanvasToolbarBorderBrush}" Margin="8,3"/>
+
                         <Button x:Name="AddNodeMenuButton"
                                 Style="{StaticResource CanvasPrimaryButton}"
                                 Click="AddNodeMenuButton_Click"
@@ -920,6 +985,10 @@
                                      ConnectionCompletedCommand="{Binding ConnectCommand}"
                                      DisconnectConnectorCommand="{Binding DisconnectCommand}"
                                      RemoveConnectionCommand="{Binding RemoveConnectionCommand}"
+                                     CuttingStartedCommand="{Binding CuttingStartedCommand}"
+                                     CuttingCompletedCommand="{Binding CuttingCompletedCommand}"
+                                     ItemsDragStartedCommand="{Binding MoveStartedCommand}"
+                                     ItemsDragCompletedCommand="{Binding MoveCompletedCommand}"
                                      HasCustomContextMenu="True"
                                      Background="Transparent"
                                      Foreground="{StaticResource NodeTextBrush}"
@@ -952,61 +1021,7 @@
                             <EventSetter Event="LocationChanged" Handler="ItemContainer_LocationChanged"/>
                             <EventSetter Event="SizeChanged" Handler="ItemContainer_SizeChanged"/>
                             <EventSetter Event="ContextMenuOpening" Handler="ItemContainer_ContextMenuOpening"/>
-                            <Setter Property="ContextMenu">
-                                <Setter.Value>
-                                    <ContextMenu DataContext="{Binding PlacementTarget, RelativeSource={RelativeSource Self}}">
-                                        <MenuItem Header="Add Next on True (AND Step)"
-                                                  Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}">
-                                            <MenuItem Header="Bool Condition" Click="NodeContextMenu_AddAndStep_Click" Tag="BoolCondition"/>
-                                            <MenuItem Header="Int Condition" Click="NodeContextMenu_AddAndStep_Click" Tag="IntCondition"/>
-                                            <MenuItem Header="Float Condition" Click="NodeContextMenu_AddAndStep_Click" Tag="FloatCondition"/>
-                                            <Separator/>
-                                            <MenuItem Header="Expression Compare" Click="NodeContextMenu_AddAndStep_Click" Tag="Expression"/>
-                                            <MenuItem Header="Function Check" Click="NodeContextMenu_AddAndStep_Click" Tag="Function"/>
-                                            <MenuItem Header="Bool Literal" Click="NodeContextMenu_AddAndStep_Click" Tag="BoolLiteral"/>
-                                            <MenuItem Header="Raw Expression" Click="NodeContextMenu_AddAndStep_Click" Tag="RawExpression"/>
-                                        </MenuItem>
-                                        <MenuItem Header="Add Fallback on False (OR Branch)"
-                                                  Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}">
-                                            <MenuItem Header="Bool Condition" Click="NodeContextMenu_AddOrBranch_Click" Tag="BoolCondition"/>
-                                            <MenuItem Header="Int Condition" Click="NodeContextMenu_AddOrBranch_Click" Tag="IntCondition"/>
-                                            <MenuItem Header="Float Condition" Click="NodeContextMenu_AddOrBranch_Click" Tag="FloatCondition"/>
-                                            <Separator/>
-                                            <MenuItem Header="Expression Compare" Click="NodeContextMenu_AddOrBranch_Click" Tag="Expression"/>
-                                            <MenuItem Header="Function Check" Click="NodeContextMenu_AddOrBranch_Click" Tag="Function"/>
-                                            <MenuItem Header="Bool Literal" Click="NodeContextMenu_AddOrBranch_Click" Tag="BoolLiteral"/>
-                                            <MenuItem Header="Raw Expression" Click="NodeContextMenu_AddOrBranch_Click" Tag="RawExpression"/>
-                                        </MenuItem>
-                                        <Separator Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
-                                        <MenuItem Header="Swap True / False Outputs (Invert)"
-                                                  Command="{Binding Tag.SwapTrueFalseCommand}"
-                                                  CommandParameter="{Binding DataContext}"
-                                                  Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
-                                        <MenuItem Header="Select Downstream Branch"
-                                                  Command="{Binding Tag.SelectBranchCommand}"
-                                                  CommandParameter="{Binding DataContext}"
-                                                  Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
-                                        <MenuItem Header="Disconnect All Wires"
-                                                  Command="{Binding Tag.DisconnectNodeCommand}"
-                                                  CommandParameter="{Binding DataContext}"
-                                                  Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
-                                        <Separator Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
-                                        <MenuItem Header="Duplicate"
-                                                  Command="{Binding Tag.DuplicateNodeCommand}"
-                                                  CommandParameter="{Binding DataContext}"
-                                                  Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
-                                        <MenuItem Header="Bypass &amp; Delete (Keep Flow Connected)"
-                                                  Command="{Binding Tag.DeleteAndBypassNodeCommand}"
-                                                  CommandParameter="{Binding DataContext}"
-                                                  Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
-                                        <MenuItem Header="Delete"
-                                                  InputGestureText="Del"
-                                                  Command="{Binding Tag.DeleteNodeCommand}"
-                                                  CommandParameter="{Binding DataContext}"
-                                                  Visibility="{Binding DataContext.IsCondition, Converter={StaticResource BoolToVisConverter}}"/>
-                                    </ContextMenu>
-                                </Setter.Value>
-                            </Setter>
+                            <Setter Property="ContextMenu" Value="{StaticResource NodeContextMenu}"/>
                             <Style.Triggers>
                                 <MultiTrigger>
                                     <MultiTrigger.Conditions>
@@ -1050,6 +1065,7 @@
                                                Target="{Binding Target.Anchor}"
                                                ArrowSize="7,6"
                                                Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=nodify:NodifyEditor}}"
+                                               ContextMenuOpening="Connection_ContextMenuOpening"
                                                ToolTip="Alt+click or right-click to break · Right-click to insert condition on wire">
                                 <nodify:Connection.Style>
                                     <Style TargetType="nodify:Connection">

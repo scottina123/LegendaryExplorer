@@ -33,6 +33,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         private readonly Paragraph _expressionParagraph;
 
         private ConditionNodeGraphViewModel _currentViewModel;
+        private ConditionVisualNode _contextMenuTargetNode;
+        private ConditionConnection _contextMenuTargetConnection;
         private Point? _leftClickEmptyCanvasStart;
         private Point? _rightClickStart;
         private bool _pendingInitialFit;
@@ -58,6 +60,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             DataContextChanged += ConditionNodeView_DataContextChanged;
             Loaded += ConditionNodeView_Loaded;
             IsVisibleChanged += ConditionNodeView_IsVisibleChanged;
+            AddHandler(Keyboard.LostKeyboardFocusEvent, new KeyboardFocusChangedEventHandler(ConditionNodeView_LostKeyboardFocus));
+        }
+
+        private void ConditionNodeView_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            if (e.OldFocus is TextBoxBase)
+            {
+                _currentViewModel?.CommitInlineEditBoundary();
+            }
         }
 
         private void ConfigureCanvasGestures()
@@ -234,7 +245,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                     return;
                 }
 
-                _currentViewModel.AutoLayout();
+                _currentViewModel.AutoLayout(recordHistory: false);
                 Dispatcher.BeginInvoke(DispatcherPriority.Render, FitGraphToView);
             });
         }
@@ -319,12 +330,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return;
             }
 
-            ConditionVisualNode visual = (item.DataContext as FrameworkElement)?.DataContext as ConditionVisualNode
-                ?? item.DataContext as ConditionVisualNode;
-
+            ConditionVisualNode visual = ResolveContextMenuNode(item);
             if (visual is { IsCondition: true })
             {
                 _currentViewModel.AppendAndStep(kind, visual);
+                e.Handled = true;
             }
         }
 
@@ -340,12 +350,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return;
             }
 
-            ConditionVisualNode visual = (item.DataContext as FrameworkElement)?.DataContext as ConditionVisualNode
-                ?? item.DataContext as ConditionVisualNode;
-
+            ConditionVisualNode visual = ResolveContextMenuNode(item);
             if (visual is { IsCondition: true })
             {
                 _currentViewModel.AppendOrBranch(kind, visual);
+                e.Handled = true;
             }
         }
 
@@ -361,13 +370,77 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return;
             }
 
-            ConditionConnection conn = (item.DataContext as FrameworkElement)?.DataContext as ConditionConnection
-                ?? item.DataContext as ConditionConnection;
-
+            ConditionConnection conn = ResolveContextMenuConnection(item);
             if (conn != null)
             {
                 _currentViewModel.InsertConditionOnWire(conn, kind);
+                e.Handled = true;
             }
+        }
+
+        private ConditionVisualNode ResolveContextMenuNode(MenuItem item)
+        {
+            DependencyObject current = item;
+            while (current != null)
+            {
+                if (current is FrameworkElement fe)
+                {
+                    if (fe.DataContext is ConditionVisualNode directNode)
+                    {
+                        return directNode;
+                    }
+                    if (fe.DataContext is FrameworkElement { DataContext: ConditionVisualNode nestedNode })
+                    {
+                        return nestedNode;
+                    }
+                }
+
+                if (current is ContextMenu { PlacementTarget: FrameworkElement { DataContext: ConditionVisualNode targetNode } })
+                {
+                    return targetNode;
+                }
+
+                current = LogicalTreeHelper.GetParent(current) ?? VisualTreeHelper.GetParent(current);
+            }
+
+            if (_contextMenuTargetNode != null && _currentViewModel?.Nodes.Contains(_contextMenuTargetNode) == true)
+            {
+                return _contextMenuTargetNode;
+            }
+
+            return _currentViewModel?.SelectedNodes.Count == 1
+                ? _currentViewModel.SelectedNodes[0]
+                : null;
+        }
+
+        private ConditionConnection ResolveContextMenuConnection(MenuItem item)
+        {
+            DependencyObject current = item;
+            while (current != null)
+            {
+                if (current is FrameworkElement fe)
+                {
+                    if (fe.DataContext is ConditionConnection directConn)
+                    {
+                        return directConn;
+                    }
+                    if (fe.DataContext is FrameworkElement { DataContext: ConditionConnection nestedConn })
+                    {
+                        return nestedConn;
+                    }
+                }
+
+                if (current is ContextMenu { PlacementTarget: FrameworkElement { DataContext: ConditionConnection targetConn } })
+                {
+                    return targetConn;
+                }
+
+                current = LogicalTreeHelper.GetParent(current) ?? VisualTreeHelper.GetParent(current);
+            }
+
+            return _contextMenuTargetConnection != null && _currentViewModel?.Connections.Contains(_contextMenuTargetConnection) == true
+                ? _contextMenuTargetConnection
+                : null;
         }
 
         private void ViewModel_EmptyCanvasConnectionRequested(object sender, ConditionPin sourcePin)
@@ -590,7 +663,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             menu.Items.Add(new Separator());
             AddMenuItem(menu, "Auto Layout", () =>
             {
-                _currentViewModel.AutoLayout();
+                _currentViewModel.AutoLayout(recordHistory: true);
                 Dispatcher.BeginInvoke(DispatcherPriority.Render, FitGraphToView);
             });
             AddMenuItem(menu, "Fit Graph to View", FitGraphToView);
@@ -658,16 +731,25 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 if (!visual.IsCondition)
                 {
                     // Start and Result terminals don't have delete/swap context menu actions
+                    _contextMenuTargetNode = null;
                     e.Handled = true;
                     return;
                 }
 
+                _contextMenuTargetNode = visual;
                 if (_currentViewModel != null && !_currentViewModel.SelectedNodes.Contains(visual))
                 {
                     _currentViewModel.SelectedNodes.Clear();
                     _currentViewModel.SelectedNodes.Add(visual);
                 }
             }
+        }
+
+        private void Connection_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            _contextMenuTargetConnection = sender is FrameworkElement { DataContext: ConditionConnection conn }
+                ? conn
+                : null;
         }
 
         private void AutoLayout_Click(object sender, RoutedEventArgs e)
@@ -712,6 +794,31 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return;
             }
 
+            if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                if (Keyboard.FocusedElement is not TextBoxBase)
+                {
+                    if (_currentViewModel.Undo())
+                    {
+                        e.Handled = true;
+                    }
+                }
+                return;
+            }
+
+            if ((e.Key == Key.Y && Keyboard.Modifiers == ModifierKeys.Control) ||
+                (e.Key == Key.Z && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)))
+            {
+                if (Keyboard.FocusedElement is not TextBoxBase)
+                {
+                    if (_currentViewModel.Redo())
+                    {
+                        e.Handled = true;
+                    }
+                }
+                return;
+            }
+
             if (Keyboard.FocusedElement is TextBoxBase or ComboBox or ComboBoxItem)
             {
                 return;
@@ -741,7 +848,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             }
             else if (e.Key == Key.L && Keyboard.Modifiers == ModifierKeys.Control)
             {
-                _currentViewModel.AutoLayout();
+                _currentViewModel.AutoLayout(recordHistory: true);
                 Dispatcher.BeginInvoke(DispatcherPriority.Render, FitGraphToView);
                 e.Handled = true;
             }
@@ -771,11 +878,14 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                     return;
                 }
 
-                if (TryToPlotVarType(pickedType, out PlotVarType newVarType) && leaf.PlotType != newVarType)
+                _currentViewModel?.RunAtomicEdit($"Pick plot {pickedType}[{pickedId}]", () =>
                 {
-                    leaf.PlotType = newVarType;
-                }
-                leaf.PlotIndex = pickedId;
+                    if (TryToPlotVarType(pickedType, out PlotVarType newVarType) && leaf.PlotType != newVarType)
+                    {
+                        leaf.PlotType = newVarType;
+                    }
+                    leaf.PlotIndex = pickedId;
+                });
             }
             else if (context is PlotRefExpressionViewModel plotRef)
             {
@@ -786,11 +896,14 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                     return;
                 }
 
-                if (TryToPlotVarType(pickedType, out PlotVarType newVarType) && plotRef.PlotType != newVarType)
+                _currentViewModel?.RunAtomicEdit($"Pick plot {pickedType}[{pickedId}]", () =>
                 {
-                    plotRef.PlotType = newVarType;
-                }
-                plotRef.PlotIndex = pickedId;
+                    if (TryToPlotVarType(pickedType, out PlotVarType newVarType) && plotRef.PlotType != newVarType)
+                    {
+                        plotRef.PlotType = newVarType;
+                    }
+                    plotRef.PlotIndex = pickedId;
+                });
             }
         }
 

@@ -428,4 +428,371 @@ public class ConditionNodeGraphTests
 
         Assert.IsNull(threadException, $"ConditionNodeView failed to instantiate/layout: {threadException}");
     }
+
+    [TestMethod]
+    public void UndoRedoSingleAndMultiStepRestoresNodesWiresAndExpressions()
+    {
+        const string initialExpr = "(plot.bools[10] == Bool true)";
+        var rootVm = ConditionGraphRootViewModel.FromDecompiledText(initialExpr);
+        var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+
+        Assert.IsFalse(nodeVm.CanUndo);
+        Assert.IsFalse(nodeVm.CanRedo);
+        Assert.HasCount(0, nodeVm.UndoDescriptions);
+        Assert.HasCount(0, nodeVm.RedoDescriptions);
+
+        ConditionVisualNode b10 = nodeVm.StartNode.StartTarget;
+
+        // Step 1: Append AND step
+        ConditionVisualNode i20 = nodeVm.AppendAndStep(ConditionNodeKind.IntCondition, b10);
+        // Step 2: Edit PlotIndex
+        i20.LeafModel.PlotIndex = 20;
+        // Step 3: Edit Operator
+        i20.LeafModel.Operator = ComparisonOperator.GreaterThan;
+        // Step 4: Edit NumericValue
+        i20.LeafModel.NumericValue = "5";
+        string afterStep4 = nodeVm.GeneratedExpression;
+        Assert.AreEqual("((plot.bools[10] == Bool true) && (plot.ints[20] > i5))", afterStep4);
+
+        // Step 5: Swap True/False on b10
+        Assert.IsTrue(nodeVm.SwapTrueFalse(b10));
+        string afterStep5 = nodeVm.GeneratedExpression;
+        Assert.AreNotEqual(afterStep4, afterStep5);
+
+        Assert.IsTrue(nodeVm.CanUndo);
+        Assert.IsFalse(nodeVm.CanRedo);
+        Assert.HasCount(5, nodeVm.UndoDescriptions);
+        Assert.IsTrue(nodeVm.UndoDescriptions[0].Contains("Swap True/False", StringComparison.Ordinal));
+
+        // Undo 1 step -> back to afterStep4
+        Assert.IsTrue(nodeVm.Undo());
+        Assert.AreEqual(afterStep4, nodeVm.GeneratedExpression);
+        Assert.AreEqual(afterStep4, rootVm.Serialize());
+        Assert.HasCount(4, nodeVm.UndoDescriptions);
+        Assert.HasCount(1, nodeVm.RedoDescriptions);
+
+        // Multi-step undo (3 steps at once) -> back to step 1 (default Int[0] == i0)
+        Assert.IsTrue(nodeVm.Undo(3));
+        Assert.AreEqual("((plot.bools[10] == Bool true) && (plot.ints[0] == i0))", nodeVm.GeneratedExpression);
+        Assert.HasCount(1, nodeVm.UndoDescriptions);
+        Assert.HasCount(4, nodeVm.RedoDescriptions);
+
+        // Undo final step -> back to initialExpr
+        Assert.IsTrue(nodeVm.Undo());
+        Assert.AreEqual(initialExpr, nodeVm.GeneratedExpression);
+        Assert.AreEqual(initialExpr, rootVm.Serialize());
+        Assert.IsFalse(nodeVm.CanUndo);
+        Assert.IsTrue(nodeVm.CanRedo);
+        Assert.HasCount(5, nodeVm.RedoDescriptions);
+
+        // Multi-step redo (4 steps at once) -> back to afterStep4
+        Assert.IsTrue(nodeVm.Redo(4));
+        Assert.AreEqual(afterStep4, nodeVm.GeneratedExpression);
+        Assert.HasCount(4, nodeVm.UndoDescriptions);
+        Assert.HasCount(1, nodeVm.RedoDescriptions);
+
+        // Performing a new edit clears the redo stack
+        nodeVm.AppendOrBranch(ConditionNodeKind.BoolCondition);
+        Assert.IsFalse(nodeVm.CanRedo);
+        Assert.HasCount(0, nodeVm.RedoDescriptions);
+        Assert.HasCount(5, nodeVm.UndoDescriptions);
+    }
+
+    [TestMethod]
+    public void InlineTypingCoalescesAndPlotTypeCascadeAndAtomicEditRecordSingleStep()
+    {
+        var rootVm = ConditionGraphRootViewModel.FromDecompiledText("(plot.bools[10] == Bool true)");
+        var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+        ConditionVisualNode b10 = nodeVm.StartNode.StartTarget;
+
+        // Rapid consecutive typing into PlotIndex coalesces into 1 history step
+        b10.LeafModel.PlotIndex = 2;
+        b10.LeafModel.PlotIndex = 24;
+        b10.LeafModel.PlotIndex = 245;
+        Assert.HasCount(1, nodeVm.UndoDescriptions);
+        Assert.AreEqual("(plot.bools[245] == Bool true)", nodeVm.GeneratedExpression);
+
+        // Focus boundary splits the next edit into a separate step
+        nodeVm.CommitInlineEditBoundary();
+        b10.LeafModel.PlotIndex = 999;
+        Assert.HasCount(2, nodeVm.UndoDescriptions);
+
+        // Changing PlotType resets NumericValue = "0" internally; should still be 1 undo step
+        b10.LeafModel.PlotType = PlotVarType.Int;
+        Assert.HasCount(3, nodeVm.UndoDescriptions);
+        Assert.AreEqual("(plot.ints[999] == i0)", nodeVm.GeneratedExpression);
+
+        // Atomic edit (e.g. Plot Picker changing both PlotType and PlotIndex) records 1 step
+        nodeVm.RunAtomicEdit("Pick plot Float[42]", () =>
+        {
+            b10.LeafModel.PlotType = PlotVarType.Float;
+            b10.LeafModel.PlotIndex = 42;
+        });
+        Assert.HasCount(4, nodeVm.UndoDescriptions);
+        Assert.AreEqual("Pick plot Float[42]", nodeVm.UndoDescriptions[0]);
+        Assert.AreEqual("(plot.floats[42] == f0)", nodeVm.GeneratedExpression);
+
+        // Undo atomic edit -> back to Int[999]
+        Assert.IsTrue(nodeVm.Undo());
+        Assert.AreEqual("(plot.ints[999] == i0)", nodeVm.GeneratedExpression);
+
+        // Undo PlotType change -> back to Bool[999] == true
+        Assert.IsTrue(nodeVm.Undo());
+        Assert.AreEqual("(plot.bools[999] == Bool true)", nodeVm.GeneratedExpression);
+
+        // Undo second PlotIndex edit -> back to 245
+        Assert.IsTrue(nodeVm.Undo());
+        Assert.AreEqual("(plot.bools[245] == Bool true)", nodeVm.GeneratedExpression);
+
+        // Undo coalesced typing -> straight back to 10
+        Assert.IsTrue(nodeVm.Undo());
+        Assert.AreEqual("(plot.bools[10] == Bool true)", nodeVm.GeneratedExpression);
+        Assert.IsFalse(nodeVm.CanUndo);
+    }
+
+    [TestMethod]
+    public void MoveAutoLayoutDuplicateAndBatchCutRecordAndRestoreCleanly()
+    {
+        const string expr = "((plot.bools[10] == Bool true) && (plot.ints[20] > i5))";
+        var rootVm = ConditionGraphRootViewModel.FromDecompiledText(expr);
+        var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+
+        // Initial auto-layout (recordHistory: false) must not pollute undo stack
+        nodeVm.AutoLayout(recordHistory: false);
+        Assert.IsFalse(nodeVm.CanUndo);
+
+        int graphModifiedCount = 0;
+        nodeVm.GraphModified += (_, _) => graphModifiedCount++;
+
+        ConditionVisualNode b10 = nodeVm.StartNode.StartTarget;
+        Point originalPos = b10.Location;
+
+        // Drag-move b10 -> 1 location-only undo step, does NOT raise GraphModified
+        nodeVm.MoveStartedCommand.Execute(null);
+        b10.Location = new Point(originalPos.X + 180, originalPos.Y + 95);
+        nodeVm.MoveCompletedCommand.Execute(null);
+
+        Assert.HasCount(1, nodeVm.UndoDescriptions);
+        Assert.AreEqual(0, graphModifiedCount);
+
+        // No-op drag (same position) records nothing
+        nodeVm.MoveStartedCommand.Execute(null);
+        nodeVm.MoveCompletedCommand.Execute(null);
+        Assert.HasCount(1, nodeVm.UndoDescriptions);
+
+        // User Auto Layout moves b10 back and records 1 undo step
+        nodeVm.AutoLayout(recordHistory: true);
+        Assert.HasCount(2, nodeVm.UndoDescriptions);
+        Assert.AreEqual("Auto Layout", nodeVm.UndoDescriptions[0]);
+        Assert.AreEqual(0, graphModifiedCount);
+
+        // Undo Auto Layout -> restores dragged position
+        Assert.IsTrue(nodeVm.Undo());
+        Assert.AreEqual(originalPos.X + 180, b10.Location.X, 0.01);
+        Assert.AreEqual(originalPos.Y + 95, b10.Location.Y, 0.01);
+
+        // Undo Move -> restores original position
+        Assert.IsTrue(nodeVm.Undo());
+        Assert.AreEqual(originalPos.X, b10.Location.X, 0.01);
+        Assert.AreEqual(originalPos.Y, b10.Location.Y, 0.01);
+
+        // Duplicate unattached node -> Undo removes it, Redo restores it
+        int countBeforeDup = nodeVm.Nodes.Count;
+        ConditionVisualNode dup = nodeVm.DuplicateNode(b10);
+        Assert.IsNotNull(dup);
+        Assert.HasCount(countBeforeDup + 1, nodeVm.Nodes);
+        Assert.AreEqual(1, nodeVm.DetachedNodeCount);
+
+        Assert.IsTrue(nodeVm.Undo());
+        Assert.HasCount(countBeforeDup, nodeVm.Nodes);
+        Assert.AreEqual(0, nodeVm.DetachedNodeCount);
+
+        Assert.IsTrue(nodeVm.Redo());
+        Assert.HasCount(countBeforeDup + 1, nodeVm.Nodes);
+        Assert.AreEqual(1, nodeVm.DetachedNodeCount);
+
+        // Batch-cut multiple wires via CuttingStarted/RemoveConnection/CuttingCompleted -> single undo step
+        var wiresToCut = nodeVm.Connections.Take(2).ToList();
+        Assert.HasCount(2, wiresToCut);
+        int historyBeforeCut = nodeVm.UndoDescriptions.Count;
+        nodeVm.CuttingStartedCommand.Execute(null);
+        foreach (ConditionConnection wire in wiresToCut)
+        {
+            nodeVm.RemoveConnectionCommand.Execute(wire);
+        }
+        nodeVm.CuttingCompletedCommand.Execute(null);
+
+        Assert.HasCount(historyBeforeCut + 1, nodeVm.UndoDescriptions);
+        Assert.AreEqual("Cut 2 connections", nodeVm.UndoDescriptions[0]);
+        Assert.AreNotEqual(expr, nodeVm.GeneratedExpression);
+
+        // Undo batch cut restores both wires and original expression in one step
+        Assert.IsTrue(nodeVm.Undo());
+        Assert.AreEqual(expr, nodeVm.GeneratedExpression);
+    }
+
+    [TestMethod]
+    public void ConditionNodeViewHistoryButtonsBindAndExecuteMultiStepUndoRedoOnStaThread()
+    {
+        Exception threadException = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                const string initialExpr = "(plot.bools[180] == Bool true)";
+                var rootVm = ConditionGraphRootViewModel.FromDecompiledText(initialExpr);
+                var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+
+                var view = new ConditionNodeView
+                {
+                    DataContext = nodeVm
+                };
+                var hostWindow = new Window
+                {
+                    Content = view,
+                    Width = 1100,
+                    Height = 720,
+                    ShowActivated = false,
+                    ShowInTaskbar = false,
+                    WindowStyle = WindowStyle.None,
+                    Left = -10000,
+                    Top = -10000
+                };
+                try
+                {
+                    hostWindow.Show();
+                    hostWindow.UpdateLayout();
+
+                    Assert.IsFalse(view.UndoHistoryButton.IsEnabled);
+                    Assert.IsFalse(view.RedoHistoryButton.IsEnabled);
+
+                    nodeVm.AppendAndStep(ConditionNodeKind.IntCondition);
+                    nodeVm.AppendOrBranch(ConditionNodeKind.FloatCondition);
+
+                    Assert.IsTrue(view.UndoHistoryButton.IsEnabled);
+                    Assert.IsFalse(view.RedoHistoryButton.IsEnabled);
+                    Assert.HasCount(2, nodeVm.UndoDescriptions);
+
+                    // Multi-step apply through the history dropdown button
+                    view.UndoHistoryButton.Apply(2);
+                    Assert.AreEqual(initialExpr, nodeVm.GeneratedExpression);
+                    Assert.IsFalse(view.UndoHistoryButton.IsEnabled);
+                    Assert.IsTrue(view.RedoHistoryButton.IsEnabled);
+
+                    view.RedoHistoryButton.Apply(1);
+                    Assert.IsTrue(view.UndoHistoryButton.IsEnabled);
+                    Assert.IsTrue(view.RedoHistoryButton.IsEnabled);
+                    Assert.AreEqual("((plot.bools[180] == Bool true) && (plot.ints[0] == i0))", nodeVm.GeneratedExpression);
+                }
+                finally
+                {
+                    hostWindow.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                threadException = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.IsNull(threadException, $"ConditionNodeView history buttons failed: {threadException}");
+    }
+
+    [TestMethod]
+    public void NodeAndWireContextMenuSubmenuActionsWorkEvenAfterPlacementTargetClears()
+    {
+        Exception threadException = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                const string initialExpr = "(plot.bools[180] == Bool true)";
+                var rootVm = ConditionGraphRootViewModel.FromDecompiledText(initialExpr);
+                var nodeVm = new ConditionNodeGraphViewModel(rootVm);
+
+                var view = new ConditionNodeView
+                {
+                    DataContext = nodeVm
+                };
+                var hostWindow = new Window
+                {
+                    Content = view,
+                    Width = 1100,
+                    Height = 720,
+                    ShowActivated = false,
+                    ShowInTaskbar = false,
+                    WindowStyle = WindowStyle.None,
+                    Left = -10000,
+                    Top = -10000
+                };
+                try
+                {
+                    hostWindow.Show();
+                    hostWindow.UpdateLayout();
+
+                    ConditionVisualNode b180 = nodeVm.StartNode.StartTarget;
+                    var container = (Nodify.ItemContainer)view.NodeCanvas.ItemContainerGenerator.ContainerFromItem(b180);
+                    Assert.IsNotNull(container);
+                    Assert.IsNotNull(container.ContextMenu);
+
+                    // Helper to raise real WPF ContextMenuOpening event on an element
+                    static void RaiseContextMenuOpening(FrameworkElement target)
+                    {
+                        var args = (System.Windows.Controls.ContextMenuEventArgs)Activator.CreateInstance(
+                            typeof(System.Windows.Controls.ContextMenuEventArgs),
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                            binder: null,
+                            args: [target, true],
+                            culture: null)!;
+                        args.RoutedEvent = System.Windows.Controls.ContextMenuService.ContextMenuOpeningEvent;
+                        target.RaiseEvent(args);
+                    }
+
+                    // Simulate WPF opening the node context menu, then clearing PlacementTarget on close before MenuItem.Click fires
+                    RaiseContextMenuOpening(container);
+                    container.ContextMenu.PlacementTarget = null;
+
+                    var addNextMenu = container.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>()
+                        .Single(m => Equals(m.Header, "Add Next on True (AND Step)"));
+                    var addIntAndItem = addNextMenu.Items.OfType<System.Windows.Controls.MenuItem>()
+                        .Single(m => Equals(m.Tag, "IntCondition"));
+                    addIntAndItem.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+
+                    Assert.AreEqual("((plot.bools[180] == Bool true) && (plot.ints[0] == i0))", nodeVm.GeneratedExpression);
+                    Assert.HasCount(1, nodeVm.UndoDescriptions);
+
+                    // Now test "Add Fallback on False (OR Branch)" on b180 after PlacementTarget clears
+                    RaiseContextMenuOpening(container);
+                    container.ContextMenu.PlacementTarget = null;
+
+                    var addFallbackMenu = container.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>()
+                        .Single(m => Equals(m.Header, "Add Fallback on False (OR Branch)"));
+                    var addFloatOrItem = addFallbackMenu.Items.OfType<System.Windows.Controls.MenuItem>()
+                        .Single(m => Equals(m.Tag, "FloatCondition"));
+                    addFloatOrItem.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+
+                    Assert.AreEqual(
+                        "(((plot.bools[180] == Bool true) || (plot.floats[0] == f0)) && (plot.ints[0] == i0))",
+                        nodeVm.GeneratedExpression);
+                    Assert.HasCount(2, nodeVm.UndoDescriptions);
+                }
+                finally
+                {
+                    hostWindow.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                threadException = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.IsNull(threadException, $"Node/wire context menu test failed: {threadException}");
+    }
 }

@@ -1948,12 +1948,46 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             }
         }
 
+        private void ConditionalsEditorWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (_activeViewMode != ConditionalEditorViewMode.Nodes ||
+                NodeViewControl?.DataContext is not ConditionNodeGraphViewModel { IsFullyParsed: true } nodeVm ||
+                e.OriginalSource is TextBoxBase ||
+                Keyboard.FocusedElement is TextBoxBase)
+            {
+                return;
+            }
+
+            if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                if (nodeVm.Undo())
+                {
+                    e.Handled = true;
+                }
+            }
+            else if ((e.Key == Key.Y && Keyboard.Modifiers == ModifierKeys.Control) ||
+                     (e.Key == Key.Z && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)))
+            {
+                if (nodeVm.Redo())
+                {
+                    e.Handled = true;
+                }
+            }
+        }
+
         private void NodeView_OnGraphModified(object sender, EventArgs e)
         {
             if (!_isDisplayingCondition && !_isInitializingGraphView && _activeViewMode == ConditionalEditorViewMode.Nodes &&
                 SelectedCond is not null && NodeViewControl.DataContext is ConditionNodeGraphViewModel nodeVm)
             {
-                MarkGraphDraftIfChanged(SelectedCond, nodeVm.GraphRoot);
+                if (SelectedCond.HasDraft && SelectedCond.DraftText is null && !SelectedCond.HasGraphViewChanges(nodeVm.GraphRoot))
+                {
+                    SelectedCond.ClearDraft();
+                }
+                else
+                {
+                    MarkGraphDraftIfChanged(SelectedCond, nodeVm.GraphRoot);
+                }
             }
         }
 
