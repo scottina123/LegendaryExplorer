@@ -1035,8 +1035,46 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public ICommand TogglePlotFavoriteCommand { get; set; }
         public ICommand AddPlotElementCommand { get; set; }
         public ICommand RemoveCustomPlotElementCommand { get; set; }
+        public ICommand NewPlotCategoryCommand { get; set; }
+        public ICommand RenamePlotCategoryCommand { get; set; }
+        public ICommand DeletePlotCategoryCommand { get; set; }
+        public ICommand ExportPlotsToExcelCommand { get; set; }
         public ICommand SetPlotSemanticLabelCommand { get; set; }
         public ICommand ClearPlotSemanticLabelCommand { get; set; }
+
+        private const string BuiltInFavoritesCategoryDisplay = "★ Favorites";
+        public ObservableCollectionExtended<string> PlotCategoryNames { get; } = new() { BuiltInFavoritesCategoryDisplay };
+
+        private string _selectedPlotCategory = BuiltInFavoritesCategoryDisplay;
+        public string SelectedPlotCategory
+        {
+            get => _selectedPlotCategory;
+            set
+            {
+                string next = string.IsNullOrWhiteSpace(value) ? BuiltInFavoritesCategoryDisplay : value;
+                if (SetProperty(ref _selectedPlotCategory, next))
+                {
+                    RefreshFavoritePlotCollections(CurrentGame, refreshCategoryNames: false);
+                    if (currentView == 9 && tabCtrl_plotUsage?.SelectedIndex == 5)
+                    {
+                        Filter();
+                        PlotRecord selectedRecord = GetSelectedPlotRecord();
+                        SelectedPlotUsages.Clear();
+                        if (selectedRecord != null)
+                        {
+                            SelectedPlotUsages.AddRange(selectedRecord.Usages);
+                        }
+                        RefreshUsageView(lstbx_PlotUsages);
+                        SyncSelectedPlotSemanticLabel();
+                    }
+                    CommandManager.InvalidateRequerySuggested();
+                }
+            }
+        }
+
+        private bool IsCustomPlotCategorySelected =>
+            !string.IsNullOrWhiteSpace(SelectedPlotCategory)
+            && !string.Equals(SelectedPlotCategory, BuiltInFavoritesCategoryDisplay, StringComparison.Ordinal);
 
         public string AddPlotElementButtonText => GetActivePlotRecordType() switch
         {
@@ -1202,6 +1240,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             PlotDatabases.UserPlotLabelChanged += OnUserPlotLabelChanged;
             PlotDatabases.UserPlotFavoriteChanged += OnUserPlotFavoriteChanged;
             PlotDatabases.UserCustomPlotElementChanged += OnUserCustomPlotElementChanged;
+            PlotDatabases.UserPlotCategoriesChanged += OnUserPlotCategoriesChanged;
         }
 
         public AssetDatabaseWindow(MEGame game, bool materialSelectionMode, bool selectMaterialInstancesOnly, string initialMaterialSearchText = null) : this()
@@ -1284,6 +1323,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             TogglePlotFavoriteCommand = new GenericCommand(ToggleSelectedPlotFavorite, () => CanEditPlotSemanticLabel);
             AddPlotElementCommand = new GenericCommand(AddPlotElementFromInputs, CanAddPlotElement);
             RemoveCustomPlotElementCommand = new GenericCommand(RemoveSelectedCustomPlotElement, CanRemoveSelectedCustomPlotElement);
+            NewPlotCategoryCommand = new GenericCommand(CreateNewPlotCategory, CanAddPlotElement);
+            RenamePlotCategoryCommand = new GenericCommand(RenameSelectedPlotCategory, () => CanAddPlotElement() && IsCustomPlotCategorySelected);
+            DeletePlotCategoryCommand = new GenericCommand(DeleteSelectedPlotCategory, () => CanAddPlotElement() && IsCustomPlotCategorySelected);
+            ExportPlotsToExcelCommand = new GenericCommand(ExportPlotsToExcel, CanAddPlotElement);
             SetPlotSemanticLabelCommand = new GenericCommand(PromptSetPlotSemanticLabel, () => CanEditPlotSemanticLabel);
             ClearPlotSemanticLabelCommand = new GenericCommand(ClearPlotSemanticLabel, () => CanEditPlotSemanticLabel && HasSelectedPlotSemanticLabel);
             ChangeLocalizationCommand = new RelayCommand((e) => { Localization = (MELocalization)e; });
@@ -1371,6 +1414,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             PlotDatabases.UserPlotLabelChanged -= OnUserPlotLabelChanged;
             PlotDatabases.UserPlotFavoriteChanged -= OnUserPlotFavoriteChanged;
             PlotDatabases.UserCustomPlotElementChanged -= OnUserCustomPlotElementChanged;
+            PlotDatabases.UserPlotCategoriesChanged -= OnUserPlotCategoriesChanged;
             // An already-open database can keep its current session without replacing
             // the restored defaults when LEX closes. Subsequent user changes still save.
             if (sessionPreferencesBeforePreset is not { } previous || previous.DatabasePath != CurrentDBPath)
@@ -3602,51 +3646,81 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             CollectionViewSource.GetDefaultView(FavoritePlotConditionals)?.Refresh();
         }
 
-        private void RefreshFavoritePlotCollections(MEGame game)
+        private void RefreshPlotCategoryNames(MEGame game, string preferredSelection = null)
         {
+            string targetSelection = preferredSelection ?? _selectedPlotCategory ?? BuiltInFavoritesCategoryDisplay;
+            var names = new List<string> { BuiltInFavoritesCategoryDisplay };
+            if (game is not (MEGame.Unknown or MEGame.UDK))
+            {
+                names.AddRange(PlotDatabases.GetPlotCategoryNames(game));
+            }
+
+            PlotCategoryNames.ReplaceAll(names);
+
+            string resolvedSelection = names.FirstOrDefault(n => string.Equals(n, targetSelection, StringComparison.OrdinalIgnoreCase))
+                ?? BuiltInFavoritesCategoryDisplay;
+            if (!string.Equals(_selectedPlotCategory, resolvedSelection, StringComparison.Ordinal))
+            {
+                _selectedPlotCategory = resolvedSelection;
+                OnPropertyChanged(nameof(SelectedPlotCategory));
+            }
+            CommandManager.InvalidateRequerySuggested();
+        }
+
+        private void RefreshFavoritePlotCollections(MEGame game, bool refreshCategoryNames = true)
+        {
+            if (refreshCategoryNames)
+            {
+                RefreshPlotCategoryNames(game);
+            }
+
             if (game == MEGame.Unknown || CurrentDataBase?.PlotUsages == null)
             {
                 ClearFavoritePlotCollections();
                 return;
             }
 
-            RebuildFavoritePlotList(FavoritePlotBools, CurrentDataBase.PlotUsages.Bools, PlotRecordType.Bool, game);
-            RebuildFavoritePlotList(FavoritePlotInts, CurrentDataBase.PlotUsages.Ints, PlotRecordType.Int, game);
-            RebuildFavoritePlotList(FavoritePlotFloats, CurrentDataBase.PlotUsages.Floats, PlotRecordType.Float, game);
-            RebuildFavoritePlotList(FavoritePlotTransitions, CurrentDataBase.PlotUsages.Transitions, PlotRecordType.Transition, game);
-            RebuildFavoritePlotList(FavoritePlotConditionals, CurrentDataBase.PlotUsages.Conditionals, PlotRecordType.Conditional, game);
+            string customCategory = IsCustomPlotCategorySelected ? SelectedPlotCategory : null;
+            RebuildFavoritePlotList(FavoritePlotBools, CurrentDataBase.PlotUsages.Bools, PlotRecordType.Bool, game, customCategory);
+            RebuildFavoritePlotList(FavoritePlotInts, CurrentDataBase.PlotUsages.Ints, PlotRecordType.Int, game, customCategory);
+            RebuildFavoritePlotList(FavoritePlotFloats, CurrentDataBase.PlotUsages.Floats, PlotRecordType.Float, game, customCategory);
+            RebuildFavoritePlotList(FavoritePlotTransitions, CurrentDataBase.PlotUsages.Transitions, PlotRecordType.Transition, game, customCategory);
+            RebuildFavoritePlotList(FavoritePlotConditionals, CurrentDataBase.PlotUsages.Conditionals, PlotRecordType.Conditional, game, customCategory);
         }
 
         private static void RebuildFavoritePlotList(
             List<PlotRecord> target,
             List<PlotRecord> sourceRecords,
             PlotRecordType recordType,
-            MEGame game)
+            MEGame game,
+            string customCategoryName = null)
         {
             PlotElementType elementType = recordType.ToPlotElementType();
             var favoriteIds = new HashSet<int>(PlotDatabases.GetFavoritePlotIDs(elementType, game));
+            HashSet<int> memberIds = string.IsNullOrEmpty(customCategoryName)
+                ? favoriteIds
+                : new HashSet<int>(PlotDatabases.GetPlotCategoryIDs(customCategoryName, elementType, game));
             var byId = new Dictionary<int, PlotRecord>();
 
             if (sourceRecords != null)
             {
                 foreach (PlotRecord rec in sourceRecords)
                 {
-                    bool isFav = favoriteIds.Contains(rec.ElementID);
-                    rec.IsFavorite = isFav;
-                    if (isFav)
+                    rec.IsFavorite = favoriteIds.Contains(rec.ElementID);
+                    if (memberIds.Contains(rec.ElementID))
                     {
                         byId[rec.ElementID] = rec;
                     }
                 }
             }
 
-            foreach (int favId in favoriteIds)
+            foreach (int memberId in memberIds)
             {
-                if (!byId.ContainsKey(favId))
+                if (!byId.ContainsKey(memberId))
                 {
-                    var synthetic = new PlotRecord(recordType, favId);
+                    var synthetic = new PlotRecord(recordType, memberId);
                     synthetic.LoadPath(game);
-                    byId[favId] = synthetic;
+                    byId[memberId] = synthetic;
                 }
             }
 
@@ -3695,7 +3769,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     matchingPrimary.IsFavorite = isFavorite;
                 }
 
-                RebuildFavoritePlotList(favoriteList, primaryList, recordType, CurrentGame);
+                string customCategory = IsCustomPlotCategorySelected ? SelectedPlotCategory : null;
+                RebuildFavoritePlotList(favoriteList, primaryList, recordType, CurrentGame, customCategory);
 
                 if (currentView == 9 && tabCtrl_plotUsage?.SelectedIndex == 5)
                 {
@@ -3823,7 +3898,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             if (addingOnFavoritesTab)
             {
-                PlotDatabases.SetPlotFavorite(plotId, elementType, CurrentGame, true, AppDirectories.AppDataFolder);
+                if (IsCustomPlotCategorySelected)
+                {
+                    PlotDatabases.SetPlotInCategory(SelectedPlotCategory, plotId, elementType, CurrentGame, true, AppDirectories.AppDataFolder);
+                }
+                else
+                {
+                    PlotDatabases.SetPlotFavorite(plotId, elementType, CurrentGame, true, AppDirectories.AppDataFolder);
+                }
             }
 
             PlotRecord record = CurrentDataBase.PlotUsages.EnsurePlotRecord(targetType, plotId, CurrentGame, out _);
@@ -3900,6 +3982,310 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             CurrentOverallOperationText = $"Removed custom {recordType} {plotId}";
+        }
+
+        private void CreateNewPlotCategory()
+        {
+            if (!CanAddPlotElement())
+            {
+                return;
+            }
+
+            string entered = PromptDialog.Prompt(
+                this,
+                $"Enter a name for the new {CurrentGame} plot category:",
+                "New Plot Category",
+                string.Empty,
+                selectText: true);
+            string trimmed = entered?.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                return;
+            }
+
+            if (!PlotDatabases.CreatePlotCategory(trimmed, CurrentGame, AppDirectories.AppDataFolder))
+            {
+                MessageBox.Show(this, $"Could not create category \"{trimmed}\". It may already exist or use a reserved name.", "New Plot Category", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            RefreshPlotCategoryNames(CurrentGame, trimmed);
+            SelectedPlotCategory = trimmed;
+            CurrentOverallOperationText = $"Created plot category \"{trimmed}\"";
+        }
+
+        private void RenameSelectedPlotCategory()
+        {
+            if (!CanAddPlotElement() || !IsCustomPlotCategorySelected)
+            {
+                return;
+            }
+
+            string oldName = SelectedPlotCategory;
+            string entered = PromptDialog.Prompt(
+                this,
+                $"Enter a new name for plot category \"{oldName}\":",
+                "Rename Plot Category",
+                oldName,
+                selectText: true);
+            string trimmed = entered?.Trim();
+            if (string.IsNullOrEmpty(trimmed) || string.Equals(trimmed, oldName, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (!PlotDatabases.RenamePlotCategory(oldName, trimmed, CurrentGame, AppDirectories.AppDataFolder))
+            {
+                MessageBox.Show(this, $"Could not rename category to \"{trimmed}\". That name may already exist or be reserved.", "Rename Plot Category", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            RefreshPlotCategoryNames(CurrentGame, trimmed);
+            SelectedPlotCategory = trimmed;
+            CurrentOverallOperationText = $"Renamed plot category \"{oldName}\" to \"{trimmed}\"";
+        }
+
+        private void DeleteSelectedPlotCategory()
+        {
+            if (!CanAddPlotElement() || !IsCustomPlotCategorySelected)
+            {
+                return;
+            }
+
+            string categoryName = SelectedPlotCategory;
+            if (MessageBox.Show(
+                    this,
+                    $"Delete plot category \"{categoryName}\"?\n(Plot elements and their semantic labels will not be deleted.)",
+                    "Delete Plot Category",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            if (PlotDatabases.DeletePlotCategory(categoryName, CurrentGame, AppDirectories.AppDataFolder))
+            {
+                RefreshPlotCategoryNames(CurrentGame, BuiltInFavoritesCategoryDisplay);
+                SelectedPlotCategory = BuiltInFavoritesCategoryDisplay;
+                CurrentOverallOperationText = $"Deleted plot category \"{categoryName}\"";
+            }
+        }
+
+        private void OnUserPlotCategoriesChanged(MEGame changedGame)
+        {
+            if (_isClosing || IsBusy || CurrentDataBase?.PlotUsages == null || CurrentGame == MEGame.Unknown)
+            {
+                return;
+            }
+
+            if (CurrentGame.ToLEVersion() != changedGame.ToLEVersion())
+            {
+                return;
+            }
+
+            void Refresh()
+            {
+                if (_isClosing || IsBusy || CurrentDataBase?.PlotUsages == null)
+                {
+                    return;
+                }
+
+                RefreshFavoritePlotCollections(CurrentGame, refreshCategoryNames: true);
+                if (currentView == 9 && tabCtrl_plotUsage?.SelectedIndex == 5)
+                {
+                    Filter();
+                    PlotRecord selected = GetSelectedPlotRecord();
+                    SelectedPlotUsages.Clear();
+                    if (selected != null)
+                    {
+                        SelectedPlotUsages.AddRange(selected.Usages);
+                    }
+                    RefreshUsageView(lstbx_PlotUsages);
+                    SyncSelectedPlotSemanticLabel();
+                }
+            }
+
+            if (Dispatcher.CheckAccess())
+            {
+                Refresh();
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(Refresh);
+            }
+        }
+
+        private void PlotElementContextMenu_Opened(object sender, RoutedEventArgs e)
+        {
+            UsageToolsContextMenu_Opened(sender, e);
+
+            if (sender is not ContextMenu menu)
+            {
+                return;
+            }
+
+            MenuItem categoriesMenu = menu.Items.OfType<MenuItem>()
+                .FirstOrDefault(m => string.Equals(m.Tag as string, "PlotCategoriesMenu", StringComparison.Ordinal));
+            if (categoriesMenu == null)
+            {
+                return;
+            }
+
+            PopulatePlotCategoriesSubmenu(categoriesMenu.Items, GetSelectedPlotRecord(), includeFavoritesToggle: false);
+        }
+
+        private void PlotCategoriesButton_Click(object sender, RoutedEventArgs e)
+        {
+            PlotRecord record = GetSelectedPlotRecord();
+            if (record == null || CurrentGame is MEGame.Unknown or MEGame.UDK || sender is not Button btn)
+            {
+                return;
+            }
+
+            var menu = new ContextMenu();
+            PopulatePlotCategoriesSubmenu(menu.Items, record, includeFavoritesToggle: true);
+            menu.PlacementTarget = btn;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+            menu.IsOpen = true;
+        }
+
+        private void PopulatePlotCategoriesSubmenu(ItemCollection targetItems, PlotRecord record, bool includeFavoritesToggle)
+        {
+            targetItems.Clear();
+            if (record == null || CurrentGame is MEGame.Unknown or MEGame.UDK)
+            {
+                return;
+            }
+
+            PlotElementType elementType = record.ElementType.ToPlotElementType();
+            int plotId = record.ElementID;
+
+            if (includeFavoritesToggle)
+            {
+                var favItem = new MenuItem
+                {
+                    Header = BuiltInFavoritesCategoryDisplay,
+                    IsCheckable = true,
+                    IsChecked = PlotDatabases.IsPlotFavorite(plotId, elementType, CurrentGame)
+                };
+                favItem.Click += (_, _) =>
+                    PlotDatabases.TogglePlotFavorite(plotId, elementType, CurrentGame, AppDirectories.AppDataFolder);
+                targetItems.Add(favItem);
+            }
+
+            IReadOnlyList<string> categoryNames = PlotDatabases.GetPlotCategoryNames(CurrentGame);
+            if (includeFavoritesToggle && categoryNames.Count > 0)
+            {
+                targetItems.Add(new Separator());
+            }
+
+            foreach (string categoryName in categoryNames)
+            {
+                string capturedCategory = categoryName;
+                var catItem = new MenuItem
+                {
+                    Header = capturedCategory,
+                    IsCheckable = true,
+                    IsChecked = PlotDatabases.IsPlotInCategory(capturedCategory, plotId, elementType, CurrentGame)
+                };
+                catItem.Click += (_, _) =>
+                    PlotDatabases.TogglePlotInCategory(capturedCategory, plotId, elementType, CurrentGame, AppDirectories.AppDataFolder);
+                targetItems.Add(catItem);
+            }
+
+            if (categoryNames.Count > 0 || includeFavoritesToggle)
+            {
+                targetItems.Add(new Separator());
+            }
+
+            var addNewItem = new MenuItem { Header = "+ New Category..." };
+            addNewItem.Click += (_, _) =>
+            {
+                string entered = PromptDialog.Prompt(
+                    this,
+                    $"Create a new {CurrentGame} category and add {record.ElementType} {plotId} to it:",
+                    "New Plot Category",
+                    string.Empty,
+                    selectText: true);
+                string trimmed = entered?.Trim();
+                if (string.IsNullOrEmpty(trimmed))
+                {
+                    return;
+                }
+
+                if (!PlotDatabases.CreatePlotCategory(trimmed, CurrentGame, AppDirectories.AppDataFolder)
+                    && !PlotDatabases.GetPlotCategoryNames(CurrentGame).Any(c => string.Equals(c, trimmed, StringComparison.OrdinalIgnoreCase)))
+                {
+                    MessageBox.Show(this, $"Could not create category \"{trimmed}\".", "New Plot Category", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                PlotDatabases.SetPlotInCategory(trimmed, plotId, elementType, CurrentGame, true, AppDirectories.AppDataFolder);
+                CurrentOverallOperationText = $"Added {record.ElementType} {plotId} to category \"{trimmed}\"";
+            };
+            targetItems.Add(addNewItem);
+        }
+
+        private async void ExportPlotsToExcel()
+        {
+            if (!CanAddPlotElement())
+            {
+                return;
+            }
+
+            CommitPendingPlotSemanticLabelEdit();
+
+            var saveDlg = new SaveFileDialog
+            {
+                Title = $"Export {CurrentGame} Plot Elements to Excel",
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                DefaultExt = ".xlsx",
+                FileName = $"{CurrentGame}_PlotElements.xlsx"
+            };
+
+            if (saveDlg.ShowDialog(this) != true)
+            {
+                return;
+            }
+
+            string outputPath = saveDlg.FileName;
+            MEGame game = CurrentGame;
+            PlotUsageDB plotUsages = CurrentDataBase?.PlotUsages;
+
+            IsBusy = true;
+            BusyHeader = "Exporting Plot Elements";
+            BusyText = $"Writing {game} plot elements to Excel...";
+            try
+            {
+                AssetDBPlotExcelExportResult result = await Task.Run(() =>
+                    AssetDBPlotExcelExporter.ExportToExcel(outputPath, game, plotUsages));
+
+                CurrentOverallOperationText = $"Exported {result.TotalRows:N0} {game} plot elements to {Path.GetFileName(outputPath)}";
+                string categorySummary = result.CustomCategorySheetCount > 0
+                    ? $"\nCustom category sheets: {result.CustomCategorySheetCount}"
+                    : string.Empty;
+
+                MessageBox.Show(
+                    this,
+                    $"Exported {result.TotalRows:N0} {game} plot elements to:\n{outputPath}\n\n" +
+                    $"Bools: {result.BoolCount:N0}\n" +
+                    $"Ints: {result.IntCount:N0}\n" +
+                    $"Floats: {result.FloatCount:N0}\n" +
+                    $"Transitions: {result.TransitionCount:N0}\n" +
+                    $"Conditionals: {result.ConditionalCount:N0}\n" +
+                    $"Favorites: {result.FavoriteCount:N0}{categorySummary}",
+                    "Export Plot Elements to Excel",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"Failed to export plot elements to Excel:\n{ex.Message}", "Export Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                IsBusy = false;
+            }
         }
 
         private void OnUserCustomPlotElementChanged(MEGame changedGame, PlotElementType elementType, int plotId, bool added)

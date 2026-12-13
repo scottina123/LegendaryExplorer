@@ -200,6 +200,7 @@ namespace LegendaryExplorer.Dialogs
                     }
 
                     OnPropertyChanged(nameof(IsFavoritesTabSelected));
+                    OnPropertyChanged(nameof(ShowCategorySelector));
                     OnPropertyChanged(nameof(ShowFavoritesSubTabs));
                     OnPropertyChanged(nameof(ActiveItemsView));
                     OnPropertyChanged(nameof(ActiveSelectedEntry));
@@ -228,7 +229,26 @@ namespace LegendaryExplorer.Dialogs
             }
         }
 
+        private const string BuiltInFavoritesCategory = "★ Favorites";
+
+        public System.Collections.ObjectModel.ObservableCollection<string> CategoryNames { get; } = new() { BuiltInFavoritesCategory };
+
+        private string _selectedCategory = BuiltInFavoritesCategory;
+        public string SelectedCategory
+        {
+            get => _selectedCategory;
+            set
+            {
+                string next = string.IsNullOrWhiteSpace(value) ? BuiltInFavoritesCategory : value;
+                if (SetProperty(ref _selectedCategory, next) && IsFavoritesTabSelected)
+                {
+                    ApplyFilterToActiveTab();
+                }
+            }
+        }
+
         public bool IsFavoritesTabSelected => SelectedTabIndex == FavoritesTabIndex;
+        public bool ShowCategorySelector => IsFavoritesTabSelected && CategoryNames.Count > 1;
         public bool ShowFavoritesSubTabs => IsFavoritesTabSelected && _allowedTypes.Count > 1;
         public string SearchWatermark => _allowedTypes.Count == 1
             ? $"Search {TabHeaderForType(_allowedTypes[0]).ToLowerInvariant()} by semantic name, BioWare / Plot DB name, or ID..."
@@ -339,7 +359,8 @@ namespace LegendaryExplorer.Dialogs
                 PlotTypeTabControl.Items.Add(new TabItem { Header = TabHeaderForType(type) });
                 FavoritesSubTabControl.Items.Add(new TabItem { Header = TabHeaderForType(type) });
             }
-            PlotTypeTabControl.Items.Add(new TabItem { Header = "★ Favorites" });
+            RefreshCategoryNames();
+            PlotTypeTabControl.Items.Add(new TabItem { Header = CategoryNames.Count > 1 ? "★ Categories" : BuiltInFavoritesCategory });
 
             DataContext = this;
             Title = _allowedTypes.Count == 1
@@ -354,6 +375,7 @@ namespace LegendaryExplorer.Dialogs
             Loaded += PlotPickerDialog_Loaded;
             Closed += PlotPickerDialog_Closed;
             PlotDatabases.UserPlotFavoriteChanged += OnUserPlotFavoriteChanged;
+            PlotDatabases.UserPlotCategoriesChanged += OnUserPlotCategoriesChanged;
         }
 
         public static bool TryPickPlot(
@@ -454,6 +476,57 @@ namespace LegendaryExplorer.Dialogs
         private void PlotPickerDialog_Closed(object sender, EventArgs e)
         {
             PlotDatabases.UserPlotFavoriteChanged -= OnUserPlotFavoriteChanged;
+            PlotDatabases.UserPlotCategoriesChanged -= OnUserPlotCategoriesChanged;
+        }
+
+        private void RefreshCategoryNames()
+        {
+            string previous = _selectedCategory;
+            CategoryNames.Clear();
+            CategoryNames.Add(BuiltInFavoritesCategory);
+            foreach (string cat in PlotDatabases.GetPlotCategoryNames(_game))
+            {
+                CategoryNames.Add(cat);
+            }
+
+            string resolved = CategoryNames.FirstOrDefault(c => string.Equals(c, previous, StringComparison.OrdinalIgnoreCase))
+                ?? BuiltInFavoritesCategory;
+            if (!string.Equals(_selectedCategory, resolved, StringComparison.Ordinal))
+            {
+                _selectedCategory = resolved;
+                OnPropertyChanged(nameof(SelectedCategory));
+            }
+            OnPropertyChanged(nameof(ShowCategorySelector));
+        }
+
+        private void OnUserPlotCategoriesChanged(MEGame changedGame)
+        {
+            if (_game == MEGame.Unknown || _game.ToLEVersion() != changedGame.ToLEVersion())
+            {
+                return;
+            }
+
+            void Refresh()
+            {
+                RefreshCategoryNames();
+                if (PlotTypeTabControl != null && FavoritesTabIndex < PlotTypeTabControl.Items.Count && PlotTypeTabControl.Items[FavoritesTabIndex] is TabItem favTab)
+                {
+                    favTab.Header = CategoryNames.Count > 1 ? "★ Categories" : BuiltInFavoritesCategory;
+                }
+                if (IsFavoritesTabSelected)
+                {
+                    ApplyFilterToActiveTab();
+                }
+            }
+
+            if (Dispatcher.CheckAccess())
+            {
+                Refresh();
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(Refresh);
+            }
         }
 
         private void OnUserPlotFavoriteChanged(MEGame changedGame, PlotElementType elementType, int plotId, bool isFavorite)
@@ -544,11 +617,31 @@ namespace LegendaryExplorer.Dialogs
             }
 
             string query = SearchText;
-            bool favoritesOnly = IsFavoritesTabSelected;
-            tab.ItemsView.Filter = !favoritesOnly && string.IsNullOrWhiteSpace(query)
+            bool categoryTabSelected = IsFavoritesTabSelected;
+            bool customCategorySelected = categoryTabSelected
+                && !string.IsNullOrWhiteSpace(SelectedCategory)
+                && !string.Equals(SelectedCategory, BuiltInFavoritesCategory, StringComparison.Ordinal);
+
+            HashSet<int> customCategoryIds = customCategorySelected
+                ? new HashSet<int>(PlotDatabases.GetPlotCategoryIDs(SelectedCategory, tab.ElementType.ToPlotElementType(), _game))
+                : null;
+
+            bool MatchesScope(PlotPickerEntry entry)
+            {
+                if (!categoryTabSelected)
+                {
+                    return true;
+                }
+
+                return customCategoryIds != null
+                    ? customCategoryIds.Contains(entry.ElementID)
+                    : entry.IsFavorite;
+            }
+
+            tab.ItemsView.Filter = !categoryTabSelected && string.IsNullOrWhiteSpace(query)
                 ? null
                 : obj => obj is PlotPickerEntry entry
-                         && (!favoritesOnly || entry.IsFavorite)
+                         && MatchesScope(entry)
                          && entry.MatchesSearch(query);
             tab.ItemsView.Refresh();
 
@@ -573,7 +666,7 @@ namespace LegendaryExplorer.Dialogs
                 tab.SelectedEntry = firstVisible;
             }
 
-            int totalInScope = favoritesOnly ? tab.Items.Count(item => item.IsFavorite) : tab.Items.Count;
+            int totalInScope = categoryTabSelected ? tab.Items.Count(MatchesScope) : tab.Items.Count;
             MatchCountText = $"{shown:N0} / {totalInScope:N0}";
             OnPropertyChanged(nameof(HasSelectedEntry));
         }
@@ -770,7 +863,8 @@ namespace LegendaryExplorer.Dialogs
                             modContainer?.Mods.SelectMany(m => m.Bools.Keys),
                             PlotDatabases.GetUserBoolLabelIDs(game),
                             PlotDatabases.GetFavoritePlotIDs(PlotElementType.State, game),
-                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.State, game)))
+                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.State, game),
+                            PlotDatabases.GetAllCategorizedPlotIDs(PlotElementType.State, game)))
                     : [],
                 Ints = Include(PlotRecordType.Int)
                     ? BuildEntriesForType(
@@ -782,7 +876,8 @@ namespace LegendaryExplorer.Dialogs
                             modContainer?.Mods.SelectMany(m => m.Ints.Keys),
                             PlotDatabases.GetUserIntLabelIDs(game),
                             PlotDatabases.GetFavoritePlotIDs(PlotElementType.Integer, game),
-                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Integer, game)))
+                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Integer, game),
+                            PlotDatabases.GetAllCategorizedPlotIDs(PlotElementType.Integer, game)))
                     : [],
                 Floats = Include(PlotRecordType.Float)
                     ? BuildEntriesForType(
@@ -794,7 +889,8 @@ namespace LegendaryExplorer.Dialogs
                             modContainer?.Mods.SelectMany(m => m.Floats.Keys),
                             PlotDatabases.GetUserFloatLabelIDs(game),
                             PlotDatabases.GetFavoritePlotIDs(PlotElementType.Float, game),
-                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Float, game)))
+                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Float, game),
+                            PlotDatabases.GetAllCategorizedPlotIDs(PlotElementType.Float, game)))
                     : [],
                 Transitions = Include(PlotRecordType.Transition)
                     ? BuildEntriesForType(
@@ -806,7 +902,8 @@ namespace LegendaryExplorer.Dialogs
                             modContainer?.Mods.SelectMany(m => m.Transitions.Keys),
                             PlotDatabases.GetUserTransitionLabelIDs(game),
                             PlotDatabases.GetFavoritePlotIDs(PlotElementType.Transition, game),
-                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Transition, game)))
+                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Transition, game),
+                            PlotDatabases.GetAllCategorizedPlotIDs(PlotElementType.Transition, game)))
                     : [],
                 Conditionals = Include(PlotRecordType.Conditional)
                     ? BuildEntriesForType(
@@ -818,7 +915,8 @@ namespace LegendaryExplorer.Dialogs
                             modContainer?.Mods.SelectMany(m => m.Conditionals.Keys),
                             PlotDatabases.GetUserConditionalLabelIDs(game),
                             PlotDatabases.GetFavoritePlotIDs(PlotElementType.Conditional, game),
-                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Conditional, game)))
+                            PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Conditional, game),
+                            PlotDatabases.GetAllCategorizedPlotIDs(PlotElementType.Conditional, game)))
                     : []
             };
         }

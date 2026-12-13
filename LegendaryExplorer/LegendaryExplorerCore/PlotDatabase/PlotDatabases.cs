@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -68,6 +68,25 @@ namespace LegendaryExplorerCore.PlotDatabase
         private static readonly Dictionary<int, Dictionary<string, HashSet<int>>> UserCustomPlotElementsByGameNumber = new();
         private static string _userCustomPlotElementsAppDataFolder;
         private static bool _userCustomPlotElementsLoaded;
+
+        private const string UserPlotCategoriesSubfolder = "PlotDatabase";
+        private const string UserPlotCategoriesFileName = "user_plot_categories.json";
+        private static readonly object UserPlotCategoriesLock = new();
+        private static readonly Dictionary<int, List<UserPlotCategoryData>> UserPlotCategoriesByGameNumber = new();
+        private static string _userPlotCategoriesAppDataFolder;
+        private static bool _userPlotCategoriesLoaded;
+
+        private sealed class UserPlotCategoryData
+        {
+            public string Name { get; set; }
+            public Dictionary<string, HashSet<int>> Plots { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private sealed class SerializedUserPlotCategory
+        {
+            public string Name { get; set; }
+            public Dictionary<string, List<int>> Plots { get; set; } = new();
+        }
 
         private sealed class UserPlotLabelStore
         {
@@ -262,6 +281,11 @@ namespace LegendaryExplorerCore.PlotDatabase
         /// Fired after a user-added custom plot element ID is added or removed.
         /// </summary>
         public static event Action<MEGame, PlotElementType, int, bool> UserCustomPlotElementChanged;
+
+        /// <summary>
+        /// Fired after custom plot categories or their plot memberships change for a game.
+        /// </summary>
+        public static event Action<MEGame> UserPlotCategoriesChanged;
 
         private static int GetConditionalLabelGameNumber(MEGame game)
         {
@@ -736,6 +760,7 @@ namespace LegendaryExplorerCore.PlotDatabase
             LoadUserFloatLabels(appDataFolder);
             LoadUserPlotFavorites(appDataFolder);
             LoadUserCustomPlotElements(appDataFolder);
+            LoadUserPlotCategories(appDataFolder);
         }
 
         public static void ResetAllUserPlotLabels()
@@ -747,6 +772,7 @@ namespace LegendaryExplorerCore.PlotDatabase
             ResetUserFloatLabels();
             ResetUserPlotFavorites();
             ResetUserCustomPlotElements();
+            ResetUserPlotCategories();
         }
 
         private static string GetCanonicalFavoriteTypeKey(PlotElementType type, out PlotElementType canonicalType)
@@ -1244,6 +1270,478 @@ namespace LegendaryExplorerCore.PlotDatabase
                     orderedTypes[typeKey] = ids.OrderBy(i => i).ToList();
                 }
                 ordered[gameNumber] = orderedTypes;
+            }
+
+            string json = JsonConvert.SerializeObject(ordered, Formatting.Indented);
+            File.WriteAllText(filePath, json);
+        }
+
+        private static string GetUserPlotCategoriesFilePath(string appDataFolder) =>
+            string.IsNullOrWhiteSpace(appDataFolder)
+                ? null
+                : Path.Combine(appDataFolder, UserPlotCategoriesSubfolder, UserPlotCategoriesFileName);
+
+        private static bool IsReservedCategoryName(string name) =>
+            string.IsNullOrWhiteSpace(name)
+            || string.Equals(name, "Favorites", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "★ Favorites", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Loads user-defined plot categories from disk.
+        /// </summary>
+        public static void LoadUserPlotCategories(string appDataFolder)
+        {
+            lock (UserPlotCategoriesLock)
+            {
+                _userPlotCategoriesAppDataFolder = appDataFolder;
+                _userPlotCategoriesLoaded = true;
+                UserPlotCategoriesByGameNumber.Clear();
+
+                string filePath = GetUserPlotCategoriesFilePath(appDataFolder);
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                {
+                    return;
+                }
+
+                try
+                {
+                    string json = File.ReadAllText(filePath);
+                    var raw = JsonConvert.DeserializeObject<Dictionary<int, List<SerializedUserPlotCategory>>>(json);
+                    if (raw == null)
+                    {
+                        return;
+                    }
+
+                    foreach (var (gameNumber, categories) in raw)
+                    {
+                        if (gameNumber is < 1 or > 3 || categories == null)
+                        {
+                            continue;
+                        }
+
+                        var cleanList = new List<UserPlotCategoryData>();
+                        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (SerializedUserPlotCategory rawCat in categories)
+                        {
+                            string trimmedName = rawCat?.Name?.Trim();
+                            if (IsReservedCategoryName(trimmedName) || !seenNames.Add(trimmedName))
+                            {
+                                continue;
+                            }
+
+                            var plots = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+                            if (rawCat.Plots != null)
+                            {
+                                foreach (var (typeKey, ids) in rawCat.Plots)
+                                {
+                                    if (string.IsNullOrWhiteSpace(typeKey) || ids == null)
+                                    {
+                                        continue;
+                                    }
+
+                                    var cleanIds = new HashSet<int>();
+                                    foreach (int id in ids)
+                                    {
+                                        if (id >= 0)
+                                        {
+                                            cleanIds.Add(id);
+                                        }
+                                    }
+
+                                    if (cleanIds.Count > 0)
+                                    {
+                                        plots[typeKey.Trim()] = cleanIds;
+                                    }
+                                }
+                            }
+
+                            cleanList.Add(new UserPlotCategoryData { Name = trimmedName, Plots = plots });
+                        }
+
+                        if (cleanList.Count > 0)
+                        {
+                            UserPlotCategoriesByGameNumber[gameNumber] = cleanList;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Unable to load user plot categories from {filePath}: {ex.Message}");
+                }
+            }
+        }
+
+        public static IReadOnlyList<string> GetPlotCategoryNames(MEGame game)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            if (gameNumber == 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            lock (UserPlotCategoriesLock)
+            {
+                if (UserPlotCategoriesByGameNumber.TryGetValue(gameNumber, out var list) && list.Count > 0)
+                {
+                    return list.Select(c => c.Name).ToList();
+                }
+
+                return Array.Empty<string>();
+            }
+        }
+
+        public static bool CreatePlotCategory(string categoryName, MEGame game, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string trimmed = categoryName?.Trim();
+            if (gameNumber == 0 || IsReservedCategoryName(trimmed))
+            {
+                return false;
+            }
+
+            lock (UserPlotCategoriesLock)
+            {
+                EnsurePlotCategoriesLoadedLocked(appDataFolder);
+                if (!UserPlotCategoriesByGameNumber.TryGetValue(gameNumber, out var list))
+                {
+                    list = new List<UserPlotCategoryData>();
+                    UserPlotCategoriesByGameNumber[gameNumber] = list;
+                }
+
+                if (list.Any(c => string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return false;
+                }
+
+                list.Add(new UserPlotCategoryData { Name = trimmed });
+                SaveUserPlotCategoriesLocked();
+            }
+
+            UserPlotCategoriesChanged?.Invoke(game);
+            return true;
+        }
+
+        public static bool RenamePlotCategory(string oldName, string newName, MEGame game, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string trimmedOld = oldName?.Trim();
+            string trimmedNew = newName?.Trim();
+            if (gameNumber == 0 || string.IsNullOrEmpty(trimmedOld) || IsReservedCategoryName(trimmedNew))
+            {
+                return false;
+            }
+
+            lock (UserPlotCategoriesLock)
+            {
+                EnsurePlotCategoriesLoadedLocked(appDataFolder);
+                if (!UserPlotCategoriesByGameNumber.TryGetValue(gameNumber, out var list))
+                {
+                    return false;
+                }
+
+                UserPlotCategoryData existing = list.FirstOrDefault(c => string.Equals(c.Name, trimmedOld, StringComparison.OrdinalIgnoreCase));
+                if (existing == null)
+                {
+                    return false;
+                }
+
+                if (!string.Equals(existing.Name, trimmedNew, StringComparison.OrdinalIgnoreCase)
+                    && list.Any(c => string.Equals(c.Name, trimmedNew, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return false;
+                }
+
+                if (string.Equals(existing.Name, trimmedNew, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                existing.Name = trimmedNew;
+                SaveUserPlotCategoriesLocked();
+            }
+
+            UserPlotCategoriesChanged?.Invoke(game);
+            return true;
+        }
+
+        public static bool DeletePlotCategory(string categoryName, MEGame game, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string trimmed = categoryName?.Trim();
+            if (gameNumber == 0 || string.IsNullOrEmpty(trimmed))
+            {
+                return false;
+            }
+
+            bool removed = false;
+            lock (UserPlotCategoriesLock)
+            {
+                EnsurePlotCategoriesLoadedLocked(appDataFolder);
+                if (UserPlotCategoriesByGameNumber.TryGetValue(gameNumber, out var list))
+                {
+                    int idx = list.FindIndex(c => string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+                    if (idx >= 0)
+                    {
+                        list.RemoveAt(idx);
+                        removed = true;
+                        if (list.Count == 0)
+                        {
+                            UserPlotCategoriesByGameNumber.Remove(gameNumber);
+                        }
+                        SaveUserPlotCategoriesLocked();
+                    }
+                }
+            }
+
+            if (removed)
+            {
+                UserPlotCategoriesChanged?.Invoke(game);
+            }
+
+            return removed;
+        }
+
+        public static bool IsPlotInCategory(string categoryName, int id, PlotElementType type, MEGame game)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out _);
+            string trimmed = categoryName?.Trim();
+            if (gameNumber == 0 || typeKey == null || id < 0 || string.IsNullOrEmpty(trimmed))
+            {
+                return false;
+            }
+
+            lock (UserPlotCategoriesLock)
+            {
+                if (!UserPlotCategoriesByGameNumber.TryGetValue(gameNumber, out var list))
+                {
+                    return false;
+                }
+
+                UserPlotCategoryData cat = list.FirstOrDefault(c => string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+                return cat != null
+                    && cat.Plots.TryGetValue(typeKey, out var ids)
+                    && ids.Contains(id);
+            }
+        }
+
+        public static IReadOnlyList<int> GetPlotCategoryIDs(string categoryName, PlotElementType type, MEGame game)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out _);
+            string trimmed = categoryName?.Trim();
+            if (gameNumber == 0 || typeKey == null || string.IsNullOrEmpty(trimmed))
+            {
+                return Array.Empty<int>();
+            }
+
+            lock (UserPlotCategoriesLock)
+            {
+                if (!UserPlotCategoriesByGameNumber.TryGetValue(gameNumber, out var list))
+                {
+                    return Array.Empty<int>();
+                }
+
+                UserPlotCategoryData cat = list.FirstOrDefault(c => string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+                if (cat != null && cat.Plots.TryGetValue(typeKey, out var ids) && ids.Count > 0)
+                {
+                    return ids.OrderBy(i => i).ToList();
+                }
+
+                return Array.Empty<int>();
+            }
+        }
+
+        public static IReadOnlyList<int> GetAllCategorizedPlotIDs(PlotElementType type, MEGame game)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out _);
+            if (gameNumber == 0 || typeKey == null)
+            {
+                return Array.Empty<int>();
+            }
+
+            lock (UserPlotCategoriesLock)
+            {
+                if (!UserPlotCategoriesByGameNumber.TryGetValue(gameNumber, out var list) || list.Count == 0)
+                {
+                    return Array.Empty<int>();
+                }
+
+                var combined = new HashSet<int>();
+                foreach (UserPlotCategoryData cat in list)
+                {
+                    if (cat.Plots.TryGetValue(typeKey, out var ids))
+                    {
+                        combined.UnionWith(ids);
+                    }
+                }
+
+                return combined.Count > 0 ? combined.OrderBy(i => i).ToList() : Array.Empty<int>();
+            }
+        }
+
+        public static IReadOnlyList<string> GetCategoriesForPlot(int id, PlotElementType type, MEGame game)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out _);
+            if (gameNumber == 0 || typeKey == null || id < 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            lock (UserPlotCategoriesLock)
+            {
+                if (!UserPlotCategoriesByGameNumber.TryGetValue(gameNumber, out var list) || list.Count == 0)
+                {
+                    return Array.Empty<string>();
+                }
+
+                var matches = new List<string>();
+                foreach (UserPlotCategoryData cat in list)
+                {
+                    if (cat.Plots.TryGetValue(typeKey, out var ids) && ids.Contains(id))
+                    {
+                        matches.Add(cat.Name);
+                    }
+                }
+
+                return matches;
+            }
+        }
+
+        public static bool SetPlotInCategory(string categoryName, int id, PlotElementType type, MEGame game, bool included, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out _);
+            string trimmed = categoryName?.Trim();
+            if (gameNumber == 0 || typeKey == null || id < 0 || IsReservedCategoryName(trimmed))
+            {
+                return false;
+            }
+
+            bool changed = false;
+            lock (UserPlotCategoriesLock)
+            {
+                EnsurePlotCategoriesLoadedLocked(appDataFolder);
+                if (!UserPlotCategoriesByGameNumber.TryGetValue(gameNumber, out var list))
+                {
+                    if (!included)
+                    {
+                        return false;
+                    }
+                    list = new List<UserPlotCategoryData>();
+                    UserPlotCategoriesByGameNumber[gameNumber] = list;
+                }
+
+                UserPlotCategoryData cat = list.FirstOrDefault(c => string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+                if (cat == null)
+                {
+                    if (!included)
+                    {
+                        return false;
+                    }
+                    cat = new UserPlotCategoryData { Name = trimmed };
+                    list.Add(cat);
+                }
+
+                if (included)
+                {
+                    if (!cat.Plots.TryGetValue(typeKey, out var ids))
+                    {
+                        ids = new HashSet<int>();
+                        cat.Plots[typeKey] = ids;
+                    }
+                    changed = ids.Add(id);
+                }
+                else
+                {
+                    if (cat.Plots.TryGetValue(typeKey, out var ids) && ids.Remove(id))
+                    {
+                        changed = true;
+                        if (ids.Count == 0)
+                        {
+                            cat.Plots.Remove(typeKey);
+                        }
+                    }
+                }
+
+                if (changed)
+                {
+                    SaveUserPlotCategoriesLocked();
+                }
+            }
+
+            if (changed)
+            {
+                UserPlotCategoriesChanged?.Invoke(game);
+            }
+
+            return changed;
+        }
+
+        public static bool TogglePlotInCategory(string categoryName, int id, PlotElementType type, MEGame game, string appDataFolder = null)
+        {
+            bool nextState = !IsPlotInCategory(categoryName, id, type, game);
+            SetPlotInCategory(categoryName, id, type, game, nextState, appDataFolder);
+            return nextState;
+        }
+
+        public static void ResetUserPlotCategories()
+        {
+            lock (UserPlotCategoriesLock)
+            {
+                UserPlotCategoriesByGameNumber.Clear();
+                _userPlotCategoriesAppDataFolder = null;
+                _userPlotCategoriesLoaded = false;
+            }
+        }
+
+        private static void EnsurePlotCategoriesLoadedLocked(string appDataFolder)
+        {
+            if (!string.IsNullOrWhiteSpace(appDataFolder)
+                && (!_userPlotCategoriesLoaded
+                    || !string.Equals(_userPlotCategoriesAppDataFolder, appDataFolder, StringComparison.OrdinalIgnoreCase)))
+            {
+                LoadUserPlotCategories(appDataFolder);
+            }
+        }
+
+        private static void SaveUserPlotCategoriesLocked()
+        {
+            string filePath = GetUserPlotCategoriesFilePath(_userPlotCategoriesAppDataFolder);
+            if (string.IsNullOrEmpty(filePath))
+            {
+                return;
+            }
+
+            string dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            var ordered = new Dictionary<int, List<SerializedUserPlotCategory>>();
+            foreach (var (gameNumber, list) in UserPlotCategoriesByGameNumber.OrderBy(kv => kv.Key))
+            {
+                var serializedList = new List<SerializedUserPlotCategory>(list.Count);
+                foreach (UserPlotCategoryData cat in list)
+                {
+                    var orderedPlots = new Dictionary<string, List<int>>();
+                    foreach (var (typeKey, ids) in cat.Plots.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                    {
+                        if (ids.Count > 0)
+                        {
+                            orderedPlots[typeKey] = ids.OrderBy(i => i).ToList();
+                        }
+                    }
+                    serializedList.Add(new SerializedUserPlotCategory
+                    {
+                        Name = cat.Name,
+                        Plots = orderedPlots
+                    });
+                }
+                ordered[gameNumber] = serializedList;
             }
 
             string json = JsonConvert.SerializeObject(ordered, Formatting.Indented);

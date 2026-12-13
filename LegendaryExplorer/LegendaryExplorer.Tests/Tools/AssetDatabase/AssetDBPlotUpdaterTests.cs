@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Threading.Tasks;
 using BinaryPack;
+using ClosedXML.Excel;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.AssetDatabase.Filters;
@@ -858,6 +859,166 @@ public class AssetDBPlotUpdaterTests
         finally
         {
             PlotDatabases.UserCustomPlotElementChanged -= Handler;
+            PlotDatabases.ResetAllUserPlotLabels();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void CustomPlotCategories_CreateRenameDeleteToggleAndPersistAcrossReload()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_plot_cats_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        int changeEvents = 0;
+        void Handler(MEGame _) => changeEvents++;
+        PlotDatabases.UserPlotCategoriesChanged += Handler;
+
+        try
+        {
+            PlotDatabases.LoadAllUserPlotLabels(tempDir);
+
+            // Reserved / empty names rejected
+            Assert.IsFalse(PlotDatabases.CreatePlotCategory("", MEGame.LE3, tempDir));
+            Assert.IsFalse(PlotDatabases.CreatePlotCategory("Favorites", MEGame.LE3, tempDir));
+            Assert.IsFalse(PlotDatabases.CreatePlotCategory("★ Favorites", MEGame.LE3, tempDir));
+
+            Assert.IsTrue(PlotDatabases.CreatePlotCategory("Romance Flags", MEGame.LE3, tempDir));
+            Assert.IsFalse(PlotDatabases.CreatePlotCategory("romance flags", MEGame.LE3, tempDir));
+            Assert.IsTrue(PlotDatabases.CreatePlotCategory("Cabin Scene", MEGame.LE3, tempDir));
+
+            Assert.IsTrue(PlotDatabases.SetPlotInCategory("Romance Flags", 101, PlotElementType.State, MEGame.LE3, true, tempDir));
+            Assert.IsTrue(PlotDatabases.SetPlotInCategory("Romance Flags", 505, PlotElementType.Conditional, MEGame.LE3, true, tempDir));
+            Assert.IsTrue(PlotDatabases.SetPlotInCategory("Cabin Scene", 101, PlotElementType.State, MEGame.LE3, true, tempDir));
+
+            CollectionAssert.AreEqual(new[] { "Romance Flags", "Cabin Scene" }, PlotDatabases.GetCategoriesForPlot(101, PlotElementType.State, MEGame.LE3).ToArray());
+            Assert.IsFalse(PlotDatabases.IsPlotInCategory("Romance Flags", 101, PlotElementType.State, MEGame.LE2));
+
+            // Rename preserves members
+            Assert.IsTrue(PlotDatabases.RenamePlotCategory("Romance Flags", "Romance Arc", MEGame.LE3, tempDir));
+            Assert.IsTrue(PlotDatabases.IsPlotInCategory("Romance Arc", 101, PlotElementType.State, MEGame.LE3));
+            Assert.IsTrue(PlotDatabases.IsPlotInCategory("Romance Arc", 505, PlotElementType.Conditional, MEGame.LE3));
+
+            // Reload from disk into clean memory
+            PlotDatabases.ResetUserPlotCategories();
+            Assert.IsEmpty(PlotDatabases.GetPlotCategoryNames(MEGame.LE3));
+            PlotDatabases.LoadUserPlotCategories(tempDir);
+
+            CollectionAssert.AreEqual(new[] { "Romance Arc", "Cabin Scene" }, PlotDatabases.GetPlotCategoryNames(MEGame.LE3).ToArray());
+            CollectionAssert.AreEqual(new[] { 101 }, PlotDatabases.GetPlotCategoryIDs("Romance Arc", PlotElementType.State, MEGame.LE3).ToArray());
+            CollectionAssert.AreEqual(new[] { 505 }, PlotDatabases.GetPlotCategoryIDs("Romance Arc", PlotElementType.Conditional, MEGame.LE3).ToArray());
+
+            // Toggle removal and delete category
+            Assert.IsFalse(PlotDatabases.TogglePlotInCategory("Romance Arc", 101, PlotElementType.State, MEGame.LE3, tempDir));
+            Assert.IsFalse(PlotDatabases.IsPlotInCategory("Romance Arc", 101, PlotElementType.State, MEGame.LE3));
+            Assert.IsTrue(PlotDatabases.DeletePlotCategory("Cabin Scene", MEGame.LE3, tempDir));
+            CollectionAssert.AreEqual(new[] { "Romance Arc" }, PlotDatabases.GetPlotCategoryNames(MEGame.LE3).ToArray());
+            Assert.IsGreaterThan(0, changeEvents);
+        }
+        finally
+        {
+            PlotDatabases.UserPlotCategoriesChanged -= Handler;
+            PlotDatabases.ResetAllUserPlotLabels();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void PlotExcelExporter_WritesSeparateBioWareAndSemanticColumnsPlusCategorySheets()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_plot_xlsx_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string xlsxPath = Path.Combine(tempDir, "LE3_PlotElements.xlsx");
+
+        try
+        {
+            PlotDatabases.LoadAllUserPlotLabels(tempDir);
+
+            PlotBool baseBool = PlotDatabases.Le3PlotDatabase.Bools.Values.First(b => !string.IsNullOrWhiteSpace(b.Path));
+            PlotConditional baseCond = PlotDatabases.Le3PlotDatabase.Conditionals.Values.First(c => !string.IsNullOrWhiteSpace(c.Path));
+
+            PlotDatabases.SetUserBoolLabel(baseBool.PlotId, MEGame.LE3, "User Friendly Bool Name", tempDir);
+            PlotDatabases.SetUserConditionalLabel(baseCond.PlotId, MEGame.LE3, "User Friendly Conditional Name", tempDir);
+            PlotDatabases.SetPlotFavorite(baseBool.PlotId, PlotElementType.State, MEGame.LE3, true, tempDir);
+            PlotDatabases.AddUserCustomPlotElement(98765, PlotElementType.Integer, MEGame.LE3, tempDir);
+            PlotDatabases.SetUserIntLabel(98765, MEGame.LE3, "Custom Mod Counter", tempDir);
+            PlotDatabases.CreatePlotCategory("Romance / Cabin: Arc", MEGame.LE3, tempDir);
+            PlotDatabases.SetPlotInCategory("Romance / Cabin: Arc", baseBool.PlotId, PlotElementType.State, MEGame.LE3, true, tempDir);
+            PlotDatabases.SetPlotInCategory("Romance / Cabin: Arc", 98765, PlotElementType.Integer, MEGame.LE3, true, tempDir);
+
+            var plotUsages = new PlotUsageDB
+            {
+                Bools =
+                [
+                    new PlotRecord(PlotRecordType.Bool, baseBool.PlotId)
+                    {
+                        Usages =
+                        [
+                            new PlotUsage(0, 1, false, PlotUsageContext.Sequence),
+                            new PlotUsage(1, 2, false, PlotUsageContext.Dialogue)
+                        ]
+                    }
+                ]
+            };
+
+            AssetDBPlotExcelExportResult result = AssetDBPlotExcelExporter.ExportToExcel(xlsxPath, MEGame.LE3, plotUsages);
+
+            Assert.IsTrue(File.Exists(xlsxPath));
+            Assert.AreEqual(1, result.CustomCategorySheetCount);
+            Assert.IsGreaterThan(0, result.BoolCount);
+            Assert.AreEqual(1, result.FavoriteCount);
+
+            using var workbook = new XLWorkbook(xlsxPath);
+            Assert.IsTrue(workbook.Worksheets.Contains("All Plot Elements"));
+            Assert.IsTrue(workbook.Worksheets.Contains("Bools"));
+            Assert.IsTrue(workbook.Worksheets.Contains("Ints"));
+            Assert.IsTrue(workbook.Worksheets.Contains("Floats"));
+            Assert.IsTrue(workbook.Worksheets.Contains("Transitions"));
+            Assert.IsTrue(workbook.Worksheets.Contains("Conditionals"));
+            Assert.IsTrue(workbook.Worksheets.Contains("Favorites"));
+            Assert.IsTrue(workbook.Worksheets.Contains("Romance _ Cabin_ Arc"));
+
+            // Verify Bools sheet has BioWare / Plot DB Name and User Semantic Name as separate columns
+            IXLWorksheet boolsSheet = workbook.Worksheet("Bools");
+            Assert.AreEqual("ID", boolsSheet.Cell(1, 1).GetString());
+            Assert.AreEqual("BioWare / Plot DB Name", boolsSheet.Cell(1, 2).GetString());
+            Assert.AreEqual("User Semantic Name", boolsSheet.Cell(1, 3).GetString());
+            Assert.AreEqual("Favorite", boolsSheet.Cell(1, 4).GetString());
+            Assert.AreEqual("Categories", boolsSheet.Cell(1, 5).GetString());
+            Assert.AreEqual("Usages", boolsSheet.Cell(1, 6).GetString());
+            Assert.AreEqual("Custom Added", boolsSheet.Cell(1, 7).GetString());
+
+            IXLRow boolRow = boolsSheet.RowsUsed().Skip(1).First(r => r.Cell(1).GetValue<int>() == baseBool.PlotId);
+            Assert.AreEqual(baseBool.Path, boolRow.Cell(2).GetString());
+            Assert.AreEqual("User Friendly Bool Name", boolRow.Cell(3).GetString());
+            Assert.AreEqual("Yes", boolRow.Cell(4).GetString());
+            Assert.AreEqual("Romance / Cabin: Arc", boolRow.Cell(5).GetString());
+            Assert.AreEqual(2, boolRow.Cell(6).GetValue<int>());
+
+            // Verify Conditionals sheet keeps BioWare and User Semantic separate too
+            IXLWorksheet condsSheet = workbook.Worksheet("Conditionals");
+            IXLRow condRow = condsSheet.RowsUsed().Skip(1).First(r => r.Cell(1).GetValue<int>() == baseCond.PlotId);
+            Assert.AreEqual(baseCond.Path, condRow.Cell(2).GetString());
+            Assert.AreEqual("User Friendly Conditional Name", condRow.Cell(3).GetString());
+
+            // Verify custom category sheet contains both members with Type column
+            IXLWorksheet catSheet = workbook.Worksheet("Romance _ Cabin_ Arc");
+            Assert.AreEqual("Type", catSheet.Cell(1, 1).GetString());
+            Assert.AreEqual("ID", catSheet.Cell(1, 2).GetString());
+            Assert.AreEqual("BioWare / Plot DB Name", catSheet.Cell(1, 3).GetString());
+            Assert.AreEqual("User Semantic Name", catSheet.Cell(1, 4).GetString());
+            List<IXLRow> catRows = catSheet.RowsUsed().Skip(1).ToList();
+            Assert.HasCount(2, catRows);
+            Assert.IsTrue(catRows.Any(r => r.Cell(1).GetString() == "Bool" && r.Cell(2).GetValue<int>() == baseBool.PlotId));
+            Assert.IsTrue(catRows.Any(r => r.Cell(1).GetString() == "Int" && r.Cell(2).GetValue<int>() == 98765 && r.Cell(4).GetString() == "Custom Mod Counter" && r.Cell(8).GetString() == "Yes"));
+        }
+        finally
+        {
             PlotDatabases.ResetAllUserPlotLabels();
             if (Directory.Exists(tempDir))
             {

@@ -467,6 +467,7 @@
                             <MenuItem Header="Rebuild Cutscene Corpus (ignore cache)..." Command="{Binding RebuildCutsceneCorpusCommand}" ToolTip="Rescan every conversation and stage package from scratch."/>
                             <MenuItem Header="Open Cutscene Corpus Folder" Command="{Binding OpenCutsceneCorpusFolderCommand}"/>
                         </MenuItem>
+                        <MenuItem Header="Export Plot Elements to Excel..." Command="{Binding ExportPlotsToExcelCommand}" ToolTip="Export all plot elements (Bools, Ints, Floats, Transitions, Conditionals, Favorites, and custom categories) to an Excel (.xlsx) workbook"/>
                         <MenuItem Header="Save Database" Command="{Binding SaveDBCommand}" ToolTip="Save Database Properties" Visibility="{x:Static global:App.IsDebugVisibility}"/>
                         <Separator />
                         <MenuItem Name="switchME1_menu" Header="ME1 Database" Command="{Binding SwitchMECommand}" CommandParameter="ME1" InputGestureText="Ctrl+1" ToolTip="Switch to ME1 Database">
@@ -1643,9 +1644,10 @@
                                                               ItemTemplate="{StaticResource PlotRecordItemTemplate}"
                                                               SelectionChanged="lstbx_PlotElement_SelectionChanged">
                                             <controls:ListBoxScroll.ContextMenu>
-                                                <ContextMenu>
+                                                <ContextMenu Opened="PlotElementContextMenu_Opened">
                                                     <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
                                                     <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Add or remove this plot element from Favorites" />
+                                                    <MenuItem Header="Categories" Tag="PlotCategoriesMenu" ToolTip="Assign this plot element to custom categories" />
                                                     <Separator />
                                                     <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this bool without modifying game files" />
                                                     <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
@@ -1660,9 +1662,10 @@
                                                                 ItemTemplate="{StaticResource PlotRecordItemTemplate}"
                                                                 SelectionChanged="lstbx_PlotElement_SelectionChanged">
                                             <controls:ListBoxScroll.ContextMenu>
-                                                <ContextMenu>
+                                                <ContextMenu Opened="PlotElementContextMenu_Opened">
                                                     <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
                                                     <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Add or remove this plot element from Favorites" />
+                                                    <MenuItem Header="Categories" Tag="PlotCategoriesMenu" ToolTip="Assign this plot element to custom categories" />
                                                     <Separator />
                                                     <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this int without modifying game files" />
                                                     <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
@@ -1677,9 +1680,10 @@
                                                                ItemTemplate="{StaticResource PlotRecordItemTemplate}"
                                                                SelectionChanged="lstbx_PlotElement_SelectionChanged">
                                             <controls:ListBoxScroll.ContextMenu>
-                                                <ContextMenu>
+                                                <ContextMenu Opened="PlotElementContextMenu_Opened">
                                                     <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
                                                     <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Add or remove this plot element from Favorites" />
+                                                    <MenuItem Header="Categories" Tag="PlotCategoriesMenu" ToolTip="Assign this plot element to custom categories" />
                                                     <Separator />
                                                     <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this float without modifying game files" />
                                                     <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
@@ -1694,10 +1698,11 @@
                                                                 ItemTemplate="{StaticResource PlotRecordItemTemplate}"
                                                                 SelectionChanged="lstbx_PlotElement_SelectionChanged">
                                             <controls:ListBoxScroll.ContextMenu>
-                                                <ContextMenu Opened="UsageToolsContextMenu_Opened">
+                                                <ContextMenu Opened="PlotElementContextMenu_Opened">
                                                     <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
                                                     <MenuItem Icon="{StaticResource PlotEditorMenuIcon}" Header="Open Transition" Command="{Binding OpenPEDefinitionCommand}" ToolTip="Opens this transition in Plot Editor" />
                                                     <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Add or remove this plot element from Favorites" />
+                                                    <MenuItem Header="Categories" Tag="PlotCategoriesMenu" ToolTip="Assign this plot element to custom categories" />
                                                     <Separator />
                                                     <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this transition without modifying game files" />
                                                     <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
@@ -1712,10 +1717,11 @@
                                                                 ItemTemplate="{StaticResource PlotRecordItemTemplate}"
                                                                 SelectionChanged="lstbx_PlotElement_SelectionChanged">
                                             <controls:ListBoxScroll.ContextMenu>
-                                                <ContextMenu Opened="UsageToolsContextMenu_Opened">
+                                                <ContextMenu Opened="PlotElementContextMenu_Opened">
                                                     <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
                                                     <MenuItem Icon="{StaticResource PackageEditorMenuIcon}" Header="Open Conditional" Command="{Binding OpenPEDefinitionCommand}" ToolTip="Opens this conditional in the toolset" />
                                                     <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Add or remove this plot element from Favorites" />
+                                                    <MenuItem Header="Categories" Tag="PlotCategoriesMenu" ToolTip="Assign this plot element to custom categories" />
                                                     <Separator />
                                                     <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this conditional without modifying game files" />
                                                     <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
@@ -1725,86 +1731,122 @@
                                             </controls:ListBoxScroll.ContextMenu>
                                         </controls:ListBoxScroll>
                                     </TabItem>
-                                    <TabItem Header="★ Favorites" TabIndex="6">
-                                        <TabControl x:Name="tabCtrl_plotFavorites" SelectionChanged="PEFavoritesTabControl_SelectionChanged">
-                                            <TabItem Header="Bools">
-                                                <controls:ListBoxScroll x:Name="lstbx_FavPlotBool" ItemsSource="{Binding FavoritePlotBools}"
-                                                                        ItemTemplate="{StaticResource PlotRecordItemTemplate}"
-                                                                        SelectionChanged="lstbx_PlotElement_SelectionChanged">
-                                                    <controls:ListBoxScroll.ContextMenu>
-                                                        <ContextMenu>
-                                                            <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
-                                                            <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Remove this plot element from Favorites" />
-                                                            <Separator />
-                                                            <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this bool without modifying game files" />
-                                                            <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
-                                                        </ContextMenu>
-                                                    </controls:ListBoxScroll.ContextMenu>
-                                                </controls:ListBoxScroll>
-                                            </TabItem>
-                                            <TabItem Header="Ints">
-                                                <controls:ListBoxScroll x:Name="lstbx_FavPlotInt" ItemsSource="{Binding FavoritePlotInts}"
-                                                                        ItemTemplate="{StaticResource PlotRecordItemTemplate}"
-                                                                        SelectionChanged="lstbx_PlotElement_SelectionChanged">
-                                                    <controls:ListBoxScroll.ContextMenu>
-                                                        <ContextMenu>
-                                                            <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
-                                                            <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Remove this plot element from Favorites" />
-                                                            <Separator />
-                                                            <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this int without modifying game files" />
-                                                            <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
-                                                        </ContextMenu>
-                                                    </controls:ListBoxScroll.ContextMenu>
-                                                </controls:ListBoxScroll>
-                                            </TabItem>
-                                            <TabItem Header="Floats">
-                                                <controls:ListBoxScroll x:Name="lstbx_FavPlotFloat" ItemsSource="{Binding FavoritePlotFloats}"
-                                                                        ItemTemplate="{StaticResource PlotRecordItemTemplate}"
-                                                                        SelectionChanged="lstbx_PlotElement_SelectionChanged">
-                                                    <controls:ListBoxScroll.ContextMenu>
-                                                        <ContextMenu>
-                                                            <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
-                                                            <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Remove this plot element from Favorites" />
-                                                            <Separator />
-                                                            <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this float without modifying game files" />
-                                                            <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
-                                                        </ContextMenu>
-                                                    </controls:ListBoxScroll.ContextMenu>
-                                                </controls:ListBoxScroll>
-                                            </TabItem>
-                                            <TabItem Header="Transitions">
-                                                <controls:ListBoxScroll x:Name="lstbx_FavPlotTrans" ItemsSource="{Binding FavoritePlotTransitions}"
-                                                                        ItemTemplate="{StaticResource PlotRecordItemTemplate}"
-                                                                        SelectionChanged="lstbx_PlotElement_SelectionChanged">
-                                                    <controls:ListBoxScroll.ContextMenu>
-                                                        <ContextMenu Opened="UsageToolsContextMenu_Opened">
-                                                            <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
-                                                            <MenuItem Icon="{StaticResource PlotEditorMenuIcon}" Header="Open Transition" Command="{Binding OpenPEDefinitionCommand}" ToolTip="Opens this transition in Plot Editor" />
-                                                            <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Remove this plot element from Favorites" />
-                                                            <Separator />
-                                                            <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this transition without modifying game files" />
-                                                            <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
-                                                        </ContextMenu>
-                                                    </controls:ListBoxScroll.ContextMenu>
-                                                </controls:ListBoxScroll>
-                                            </TabItem>
-                                            <TabItem Header="Conditionals">
-                                                <controls:ListBoxScroll x:Name="lstbx_FavPlotCond" ItemsSource="{Binding FavoritePlotConditionals}"
-                                                                        ItemTemplate="{StaticResource PlotRecordItemTemplate}"
-                                                                        SelectionChanged="lstbx_PlotElement_SelectionChanged">
-                                                    <controls:ListBoxScroll.ContextMenu>
-                                                        <ContextMenu Opened="UsageToolsContextMenu_Opened">
-                                                            <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
-                                                            <MenuItem Icon="{StaticResource PackageEditorMenuIcon}" Header="Open Conditional" Command="{Binding OpenPEDefinitionCommand}" ToolTip="Opens this conditional in the toolset" />
-                                                            <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Remove this plot element from Favorites" />
-                                                            <Separator />
-                                                            <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this conditional without modifying game files" />
-                                                            <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
-                                                        </ContextMenu>
-                                                    </controls:ListBoxScroll.ContextMenu>
-                                                </controls:ListBoxScroll>
-                                            </TabItem>
-                                        </TabControl>
+                                    <TabItem Header="★ Categories" TabIndex="6" ToolTip="Favorites and user-defined custom plot categories">
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="*"/>
+                                            </Grid.RowDefinitions>
+                                            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="4,4,4,4" VerticalAlignment="Center">
+                                                <TextBlock Text="Category:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                <ComboBox x:Name="cmb_PlotCategory" MinWidth="170" Margin="0,0,6,0"
+                                                          ItemsSource="{Binding PlotCategoryNames}"
+                                                          SelectedItem="{Binding SelectedPlotCategory, Mode=TwoWay}"/>
+                                                <Button x:Name="NewPlotCategoryButton" Content="+ New" Padding="7,2" Margin="0,0,4,0"
+                                                        Command="{Binding NewPlotCategoryCommand}"
+                                                        ToolTip="Create a new custom plot category"/>
+                                                <Button x:Name="RenamePlotCategoryButton" Content="Rename" Padding="7,2" Margin="0,0,4,0"
+                                                        Command="{Binding RenamePlotCategoryCommand}"
+                                                        ToolTip="Rename the selected custom plot category"/>
+                                                <Button x:Name="DeletePlotCategoryButton" Content="Delete" Padding="7,2"
+                                                        Command="{Binding DeletePlotCategoryCommand}"
+                                                        ToolTip="Delete the selected custom plot category"/>
+                                            </StackPanel>
+                                            <TabControl Grid.Row="1" x:Name="tabCtrl_plotFavorites" SelectionChanged="PEFavoritesTabControl_SelectionChanged">
+                                                <TabItem Header="Bools">
+                                                    <controls:ListBoxScroll x:Name="lstbx_FavPlotBool" ItemsSource="{Binding FavoritePlotBools}"
+                                                                            ItemTemplate="{StaticResource PlotRecordItemTemplate}"
+                                                                            SelectionChanged="lstbx_PlotElement_SelectionChanged">
+                                                        <controls:ListBoxScroll.ContextMenu>
+                                                            <ContextMenu Opened="PlotElementContextMenu_Opened">
+                                                                <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
+                                                                <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Add or remove this plot element from Favorites" />
+                                                                <MenuItem Header="Categories" Tag="PlotCategoriesMenu" ToolTip="Assign or remove this plot element in custom categories" />
+                                                                <Separator />
+                                                                <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this bool without modifying game files" />
+                                                                <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                                <Separator />
+                                                                <MenuItem Header="Remove Custom Plot Element" Command="{Binding RemoveCustomPlotElementCommand}" ToolTip="Remove this manually added plot element (only available for user-added entries with no scanned usages)" />
+                                                            </ContextMenu>
+                                                        </controls:ListBoxScroll.ContextMenu>
+                                                    </controls:ListBoxScroll>
+                                                </TabItem>
+                                                <TabItem Header="Ints">
+                                                    <controls:ListBoxScroll x:Name="lstbx_FavPlotInt" ItemsSource="{Binding FavoritePlotInts}"
+                                                                            ItemTemplate="{StaticResource PlotRecordItemTemplate}"
+                                                                            SelectionChanged="lstbx_PlotElement_SelectionChanged">
+                                                        <controls:ListBoxScroll.ContextMenu>
+                                                            <ContextMenu Opened="PlotElementContextMenu_Opened">
+                                                                <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
+                                                                <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Add or remove this plot element from Favorites" />
+                                                                <MenuItem Header="Categories" Tag="PlotCategoriesMenu" ToolTip="Assign or remove this plot element in custom categories" />
+                                                                <Separator />
+                                                                <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this int without modifying game files" />
+                                                                <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                                <Separator />
+                                                                <MenuItem Header="Remove Custom Plot Element" Command="{Binding RemoveCustomPlotElementCommand}" ToolTip="Remove this manually added plot element (only available for user-added entries with no scanned usages)" />
+                                                            </ContextMenu>
+                                                        </controls:ListBoxScroll.ContextMenu>
+                                                    </controls:ListBoxScroll>
+                                                </TabItem>
+                                                <TabItem Header="Floats">
+                                                    <controls:ListBoxScroll x:Name="lstbx_FavPlotFloat" ItemsSource="{Binding FavoritePlotFloats}"
+                                                                            ItemTemplate="{StaticResource PlotRecordItemTemplate}"
+                                                                            SelectionChanged="lstbx_PlotElement_SelectionChanged">
+                                                        <controls:ListBoxScroll.ContextMenu>
+                                                            <ContextMenu Opened="PlotElementContextMenu_Opened">
+                                                                <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
+                                                                <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Add or remove this plot element from Favorites" />
+                                                                <MenuItem Header="Categories" Tag="PlotCategoriesMenu" ToolTip="Assign or remove this plot element in custom categories" />
+                                                                <Separator />
+                                                                <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this float without modifying game files" />
+                                                                <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                                <Separator />
+                                                                <MenuItem Header="Remove Custom Plot Element" Command="{Binding RemoveCustomPlotElementCommand}" ToolTip="Remove this manually added plot element (only available for user-added entries with no scanned usages)" />
+                                                            </ContextMenu>
+                                                        </controls:ListBoxScroll.ContextMenu>
+                                                    </controls:ListBoxScroll>
+                                                </TabItem>
+                                                <TabItem Header="Transitions">
+                                                    <controls:ListBoxScroll x:Name="lstbx_FavPlotTrans" ItemsSource="{Binding FavoritePlotTransitions}"
+                                                                            ItemTemplate="{StaticResource PlotRecordItemTemplate}"
+                                                                            SelectionChanged="lstbx_PlotElement_SelectionChanged">
+                                                        <controls:ListBoxScroll.ContextMenu>
+                                                            <ContextMenu Opened="PlotElementContextMenu_Opened">
+                                                                <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
+                                                                <MenuItem Icon="{StaticResource PlotEditorMenuIcon}" Header="Open Transition" Command="{Binding OpenPEDefinitionCommand}" ToolTip="Opens this transition in Plot Editor" />
+                                                                <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Add or remove this plot element from Favorites" />
+                                                                <MenuItem Header="Categories" Tag="PlotCategoriesMenu" ToolTip="Assign or remove this plot element in custom categories" />
+                                                                <Separator />
+                                                                <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this transition without modifying game files" />
+                                                                <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                                <Separator />
+                                                                <MenuItem Header="Remove Custom Plot Element" Command="{Binding RemoveCustomPlotElementCommand}" ToolTip="Remove this manually added plot element (only available for user-added entries with no scanned usages)" />
+                                                            </ContextMenu>
+                                                        </controls:ListBoxScroll.ContextMenu>
+                                                    </controls:ListBoxScroll>
+                                                </TabItem>
+                                                <TabItem Header="Conditionals">
+                                                    <controls:ListBoxScroll x:Name="lstbx_FavPlotCond" ItemsSource="{Binding FavoritePlotConditionals}"
+                                                                            ItemTemplate="{StaticResource PlotRecordItemTemplate}"
+                                                                            SelectionChanged="lstbx_PlotElement_SelectionChanged">
+                                                        <controls:ListBoxScroll.ContextMenu>
+                                                            <ContextMenu Opened="PlotElementContextMenu_Opened">
+                                                                <MenuItem Icon="{StaticResource PlotDatabaseMenuIcon}" Header="Open in Plot Database" Command="{Binding OpenInPlotDBCommand}" ToolTip="Opens this plot element in the Plot Database" />
+                                                                <MenuItem Icon="{StaticResource PackageEditorMenuIcon}" Header="Open Conditional" Command="{Binding OpenPEDefinitionCommand}" ToolTip="Opens this conditional in the toolset" />
+                                                                <MenuItem Header="Toggle Favorite" Command="{Binding TogglePlotFavoriteCommand}" ToolTip="Add or remove this plot element from Favorites" />
+                                                                <MenuItem Header="Categories" Tag="PlotCategoriesMenu" ToolTip="Assign or remove this plot element in custom categories" />
+                                                                <Separator />
+                                                                <MenuItem Header="Set Semantic Label" Command="{Binding SetPlotSemanticLabelCommand}" ToolTip="Set a user-chosen semantic name for this conditional without modifying game files" />
+                                                                <MenuItem Header="Clear Semantic Label" Command="{Binding ClearPlotSemanticLabelCommand}" ToolTip="Clear the user-chosen semantic name and revert to the BioWare / Plot Database fallback" />
+                                                                <Separator />
+                                                                <MenuItem Header="Remove Custom Plot Element" Command="{Binding RemoveCustomPlotElementCommand}" ToolTip="Remove this manually added plot element (only available for user-added entries with no scanned usages)" />
+                                                            </ContextMenu>
+                                                        </controls:ListBoxScroll.ContextMenu>
+                                                    </controls:ListBoxScroll>
+                                                </TabItem>
+                                            </TabControl>
+                                        </Grid>
                                     </TabItem>
                                 </TabControl>
                                 <Border Grid.Row="1" Margin="0,4,0,0" Padding="5,4"
@@ -1849,6 +1891,7 @@
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Grid.Column="0" Text="Semantic Label:" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                         <lexui:WatermarkTextBox Grid.Column="1" x:Name="PlotSemanticLabelTextBox"
@@ -1862,6 +1905,10 @@
                                                 ToolTip="Clear user semantic label (revert to BioWare / Plot Database fallback)"
                                                 Command="{Binding ClearPlotSemanticLabelCommand}"
                                                 Visibility="{Binding HasSelectedPlotSemanticLabel, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                        <Button Grid.Column="3" x:Name="PlotCategoriesButton" Content="Categories ▾" Padding="7,2" Margin="6,0,0,0"
+                                                VerticalAlignment="Center"
+                                                Click="PlotCategoriesButton_Click"
+                                                ToolTip="Assign this plot element to Favorites or custom categories"/>
                                     </Grid>
                                 </Border>
                             </Grid>
@@ -1871,10 +1918,15 @@
                                     <RowDefinition Height="24"/>
                                     <RowDefinition Height="*"/>
                                 </Grid.RowDefinitions>
-                                <StackPanel Orientation="Horizontal" Grid.Row="0" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
-                                    <TextBlock Text="Usages"  HorizontalAlignment="Stretch" Padding="3"
-                                               ToolTip="Shows all the files that use this class, and the first export number&#x0a;Right click to open in Package Editor" />
-                                </StackPanel>
+                                <DockPanel Grid.Row="0" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                                    <Button DockPanel.Dock="Right" x:Name="ExportPlotsToExcelButton"
+                                            Content="Export to Excel..." Padding="8,1" Margin="4,1"
+                                            VerticalAlignment="Center"
+                                            Command="{Binding ExportPlotsToExcelCommand}"
+                                            ToolTip="Export all plot elements (Bools, Ints, Floats, Transitions, Conditionals, Favorites, and custom categories) to an Excel (.xlsx) workbook" />
+                                    <TextBlock Text="Usages" HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="3"
+                                               ToolTip="Shows all the files that use this plot element&#x0a;Right click to open in the relevant tool" />
+                                </DockPanel>
                                 <controls:ListBoxScroll x:Name="lstbx_PlotUsages" MinWidth="200" ItemsSource="{Binding SelectedPlotUsages}" Grid.Row="1" >
                                     <controls:ListBoxScroll.Resources>
                                         <DataTemplate DataType="{x:Type assetDatabase:PlotUsage}">

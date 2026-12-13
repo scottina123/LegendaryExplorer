@@ -42,6 +42,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
@@ -52,7 +53,18 @@
                             SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}"
                             SelectionChanged="PlotTypeTabControl_SelectionChanged" />
 
-                <TabControl Grid.Row="1"
+                <StackPanel Grid.Row="1"
+                            Orientation="Horizontal"
+                            Margin="2,4,0,4"
+                            Visibility="{Binding ShowCategorySelector, Converter={StaticResource BoolToVisConverter}}">
+                    <TextBlock Text="Category:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox x:Name="CategoryComboBox"
+                              MinWidth="170"
+                              ItemsSource="{Binding CategoryNames}"
+                              SelectedItem="{Binding SelectedCategory, Mode=TwoWay}" />
+                </StackPanel>
+
+                <TabControl Grid.Row="2"
                             x:Name="FavoritesSubTabControl"
                             BorderThickness="0"
                             Padding="0"
@@ -61,7 +73,7 @@
                             SelectedIndex="{Binding SelectedFavoritesSubTabIndex, Mode=TwoWay}"
                             SelectionChanged="FavoritesSubTabControl_SelectionChanged" />
 
-                <DataGrid Grid.Row="2"
+                <DataGrid Grid.Row="3"
                           x:Name="PlotsGrid"
                           ItemsSource="{Binding ActiveItemsView}"
                           SelectedItem="{Binding ActiveSelectedEntry, Mode=TwoWay}"
