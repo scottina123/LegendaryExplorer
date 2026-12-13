@@ -143,7 +143,7 @@
                  Text="{Binding CommitMessage, UpdateSourceTrigger=PropertyChanged}"/>
         <TextBlock Style="{StaticResource StatusText}" Margin="0,2,0,0" TextWrapping="Wrap"
                    Visibility="{Binding ChangelogStatus, Converter={StaticResource NullVisibilityConverter}}"
-                   ToolTip="Coding agents log each change they make in PENDING_CHANGELOG.md at the repository root (see AGENTS.md). A push removes the entries it committed.">
+                   ToolTip="Coding agents log uncommitted changes in PENDING_CHANGELOG.md at the repository root (see AGENTS.md). Only entries matching currently ticked files are used, and committed or stale entries are removed on push.">
             <Run Text="{Binding ChangelogStatus, Mode=OneWay}"/>
             <InlineUIContainer BaselineAlignment="Baseline">
                 <TextBlock Margin="4,0,0,0" Visibility="{Binding CanUseChangelog, Converter={StaticResource BoolToVisibility}}">

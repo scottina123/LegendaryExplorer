@@ -48,7 +48,7 @@ namespace LegendaryExplorer.MainWindow.Development
             RefreshCommand = new GenericCommand(() => _ = RefreshAsync(), () => !IsPushing && !IsRefreshing);
             ClearLogCommand = new GenericCommand(() => Log.Clear(), () => Log.Count > 0);
             CopyLogCommand = new GenericCommand(() => Clipboard.SetText(string.Join(Environment.NewLine, Log.Select(l => l.Text))), () => Log.Count > 0);
-            UseChangelogCommand = new GenericCommand(() => FillFromChangelog(_changelogText), () => _changelogText != null && !IsPushing);
+            UseChangelogCommand = new GenericCommand(() => FillFromChangelog(_matchingEntries, _matchingChangelogText), () => _matchingChangelogText != null && !IsPushing);
             _buildTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => UpdateBuildStatus(), _dispatcher);
             _buildTimer.Stop();
             ChangesTree.CheckedChanged += OnSelectionChanged;
@@ -162,6 +162,7 @@ namespace LegendaryExplorer.MainWindow.Development
         {
             OnPropertyChanged(nameof(SelectedCount));
             OnPropertyChanged(nameof(ChangesHeader));
+            ApplyMatchingChangelog();
         }
 
         private string _commitMessage = "";
@@ -184,10 +185,14 @@ namespace LegendaryExplorer.MainWindow.Development
 
         #region Pending changelog
 
-        private string _changelogRoot;       // repository whose PENDING_CHANGELOG.md was read last
-        private string _changelogText;       // its entries as last read, or null when there are none
-        private string _filledFromChangelog; // the file text the commit message was filled in from
-        private string _filledMessage;       // the message as filled in, to tell whether it was edited since
+        private string _changelogRoot;                            // repository whose PENDING_CHANGELOG.md was read last
+        private string _changelogRawText;                         // raw file text as last read, or null when missing/empty
+        private IReadOnlyList<ChangelogEntry> _changelogEntries = Array.Empty<ChangelogEntry>();
+        private IReadOnlyList<ChangelogEntry> _matchingEntries = Array.Empty<ChangelogEntry>();
+        private string _matchingChangelogText;                    // markdown of entries matching the currently ticked files
+        private int _matchingChangedCount;                        // count of entries matching any currently changed file (ticked or unticked)
+        private string _filledFromChangelog;                      // the matching entries markdown the commit message was filled in from
+        private string _filledMessage;                            // the message as filled in, to tell whether it was edited since
 
         private string _changelogStatus;
         /// <summary>Under the commit message: where it came from, or that agents have logged changes it doesn't use.</summary>
@@ -196,26 +201,59 @@ namespace LegendaryExplorer.MainWindow.Development
         private bool _canUseChangelog;
         public bool CanUseChangelog { get => _canUseChangelog; private set => SetProperty(ref _canUseChangelog, value); }
 
+        private static IEnumerable<string> GetChangePaths(IEnumerable<GitChange> changes)
+        {
+            foreach (var change in changes)
+            {
+                if (!string.IsNullOrEmpty(change.Path)) yield return change.Path;
+                if (!string.IsNullOrEmpty(change.OriginalPath)) yield return change.OriginalPath;
+            }
+        }
+
         /// <summary>
-        /// Reads PENDING_CHANGELOG.md, which coding agents add to as they work (AGENTS.md), and fills the commit message in from it unless
-        /// the message was typed or edited by hand; then it only offers it.
+        /// Reads PENDING_CHANGELOG.md, which coding agents add to as they work (AGENTS.md), and applies only entries matching
+        /// the currently ticked changes unless the message was typed or edited by hand; then it only offers them.
         /// </summary>
         private void LoadPendingChangelog()
         {
             var root = RepositoryRoot;
             WatchChangelog(root);
             var text = root == null ? null : PendingChangelog.ReadText(root);
-            if (root == _changelogRoot && text == _changelogText) return;
-            _changelogRoot = root;
-            _changelogText = text;
+            if (root != _changelogRoot || text != _changelogRawText)
+            {
+                _changelogRoot = root;
+                _changelogRawText = text;
+                _changelogEntries = text == null ? Array.Empty<ChangelogEntry>() : PendingChangelog.Parse(text);
+            }
+            ApplyMatchingChangelog();
+        }
+
+        private void ApplyMatchingChangelog()
+        {
+            var matchingSelected = PendingChangelog.FilterForPaths(_changelogEntries, GetChangePaths(Changes.Where(c => c.IsSelected)));
+            var matchingChanged = PendingChangelog.FilterForPaths(_changelogEntries, GetChangePaths(Changes));
+            var matchingText = PendingChangelog.FormatEntries(matchingSelected);
+
+            bool changed = matchingText != _matchingChangelogText || matchingChanged.Count != _matchingChangedCount;
+            _matchingEntries = matchingSelected;
+            _matchingChangelogText = matchingText;
+            _matchingChangedCount = matchingChanged.Count;
 
             bool untouched = string.IsNullOrWhiteSpace(CommitMessage) || CommitMessage == _filledMessage;
             if (untouched)
             {
-                if (text != null) FillFromChangelog(text);
-                else if (_filledFromChangelog != null) CommitMessage = ""; // the entries were committed or removed elsewhere
+                if (matchingText != null)
+                {
+                    if (_filledFromChangelog != matchingText) FillFromChangelog(matchingSelected, matchingText);
+                }
+                else if (_filledFromChangelog != null)
+                {
+                    CommitMessage = ""; // no ticked changes match any pending changelog entry
+                }
             }
+
             UpdateChangelogStatus();
+            if (changed) CommandManager.InvalidateRequerySuggested();
         }
 
         private FileSystemWatcher _changelogWatcher;
@@ -231,7 +269,7 @@ namespace LegendaryExplorer.MainWindow.Development
             _changelogDebounce ??= new DispatcherTimer(TimeSpan.FromMilliseconds(400), DispatcherPriority.Background, (_, _) =>
             {
                 _changelogDebounce.Stop();
-                if (!IsPushing) LoadPendingChangelog();
+                if (!IsPushing && !IsRefreshing) _ = OnChangelogFileChangedAsync();
             }, _dispatcher);
             _changelogDebounce.Stop();
             try
@@ -256,30 +294,49 @@ namespace LegendaryExplorer.MainWindow.Development
             }
         }
 
-        private void FillFromChangelog(string text)
+        private async Task OnChangelogFileChangedAsync()
         {
-            if (text == null) return;
-            _filledFromChangelog = text;
-            _filledMessage = PendingChangelog.ComposeCommitMessage(PendingChangelog.Parse(text));
+            if (IsPushing || IsRefreshing) return;
+            try
+            {
+                if (_git != null) SetChanges(await _git.GetChangesAsync());
+            }
+            catch
+            {
+                // Keep the existing changes list if git status is momentarily busy
+            }
+            LoadPendingChangelog();
+        }
+
+        private void FillFromChangelog(IReadOnlyList<ChangelogEntry> entries, string matchingText)
+        {
+            if (matchingText == null || entries == null || entries.Count == 0) return;
+            _filledFromChangelog = matchingText;
+            _filledMessage = PendingChangelog.ComposeCommitMessage(entries);
             CommitMessage = _filledMessage;
             UpdateChangelogStatus();
         }
 
         private void UpdateChangelogStatus()
         {
-            int pending = _changelogText == null ? 0 : PendingChangelog.Parse(_changelogText).Count;
+            int matchingSelected = _matchingEntries.Count;
             string changes(int n) => $"{n} change{(n == 1 ? "" : "s")}";
-            if (_filledFromChangelog != null && _filledFromChangelog == _changelogText)
+            if (matchingSelected > 0 && _filledFromChangelog != null && _filledFromChangelog == _matchingChangelogText)
             {
-                ChangelogStatus = $"Filled in from {PendingChangelog.FileName} ({changes(pending)} logged by agents).";
+                ChangelogStatus = $"Filled in from {PendingChangelog.FileName} ({changes(matchingSelected)} matching ticked files).";
                 CanUseChangelog = false;
             }
-            else if (pending > 0)
+            else if (matchingSelected > 0)
             {
                 ChangelogStatus = _filledFromChangelog != null
-                    ? $"Agents have logged more since this was filled in: {PendingChangelog.FileName} now has {changes(pending)}."
-                    : $"{PendingChangelog.FileName} has {changes(pending)} logged by agents.";
+                    ? $"Ticked changes now match {changes(matchingSelected)} in {PendingChangelog.FileName}."
+                    : $"{PendingChangelog.FileName} has {changes(matchingSelected)} matching ticked files.";
                 CanUseChangelog = true;
+            }
+            else if (_matchingChangedCount > 0)
+            {
+                ChangelogStatus = $"{PendingChangelog.FileName} has {changes(_matchingChangedCount)} for unticked files.";
+                CanUseChangelog = false;
             }
             else
             {
@@ -288,21 +345,29 @@ namespace LegendaryExplorer.MainWindow.Development
             }
         }
 
-        /// <summary>After a push committed a message filled in from the changelog, drops those entries from the file.</summary>
-        private void RemoveCommittedChangelogEntries()
+        /// <summary>
+        /// After a push commits changes, removes the committed entries and prunes any stale entries whose files are no longer changed.
+        /// </summary>
+        private void RemoveCommittedChangelogEntries(IReadOnlyCollection<GitChange> remainingChanges)
         {
-            if (_filledFromChangelog == null || RepositoryRoot == null) return;
+            if (RepositoryRoot == null) return;
             try
             {
-                PendingChangelog.RemoveCommitted(RepositoryRoot, _filledFromChangelog);
-                AppendLog($"Removed the committed entries from {PendingChangelog.FileName}.");
+                int removed = PendingChangelog.RemoveCommittedAndStale(RepositoryRoot, _filledFromChangelog, GetChangePaths(remainingChanges));
+                if (removed > 0)
+                {
+                    AppendLog($"Removed {removed} committed/stale {(removed == 1 ? "entry" : "entries")} from {PendingChangelog.FileName}.");
+                }
             }
             catch (Exception ex)
             {
                 AppendLog($"Could not update {PendingChangelog.FileName}: {ex.Message}. Remove the committed entries yourself.", DevLogKind.Warning);
             }
             _filledFromChangelog = _filledMessage = null;
-            _changelogRoot = _changelogText = null; // read it again
+            _changelogRoot = _changelogRawText = null; // read it again
+            _changelogEntries = _matchingEntries = Array.Empty<ChangelogEntry>();
+            _matchingChangelogText = null;
+            _matchingChangedCount = 0;
         }
 
         #endregion
@@ -821,7 +886,8 @@ namespace LegendaryExplorer.MainWindow.Development
                     }
                     ahead++;
                     // The commit exists now whatever happens to the push, so its message and changelog entries are used up
-                    RemoveCommittedChangelogEntries();
+                    var remainingChanges = await _git.GetChangesAsync();
+                    RemoveCommittedChangelogEntries(remainingChanges);
                     CommitMessage = "";
                 }
 

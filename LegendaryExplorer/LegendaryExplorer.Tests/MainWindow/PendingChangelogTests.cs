@@ -90,4 +90,97 @@ public class PendingChangelogTests
         PendingChangelog.RemoveCommitted(_root, "- B revised\n");
         Assert.IsFalse(File.Exists(FilePath));
     }
+
+    [TestMethod]
+    public void ExtractFilesSupportsFilesLineShorthandAndProseFallback()
+    {
+        var entries = PendingChangelog.Parse(
+            "- Explicit repo-relative files\n" +
+            "  Updated changelog rules.\n" +
+            "  Files: `AGENTS.md`, LegendaryExplorer/LegendaryExplorer/MainWindow/Development/PendingChangelog.cs\n" +
+            "- Inline File label with shorthand\n" +
+            "  Merged UI changes. Files:\n" +
+            "  Dialogs/PlotPickerDialog.xaml(.cs), SharedUI\\ToolBarBehavior.cs.\n" +
+            "- Prose fallback without Files label\n" +
+            "  Updated StateEventMapView.xaml and StateEventMapView.xaml.cs.\n" +
+            "- Entry with no files mentioned\n" +
+            "  General cleanup without paths.\n");
+
+        CollectionAssert.AreEqual(
+            new[] { "AGENTS.md", "LegendaryExplorer/LegendaryExplorer/MainWindow/Development/PendingChangelog.cs" },
+            (System.Collections.ICollection)PendingChangelog.ExtractFiles(entries[0]));
+
+        CollectionAssert.AreEqual(
+            new[] { "Dialogs/PlotPickerDialog.xaml", "Dialogs/PlotPickerDialog.xaml.cs", "SharedUI/ToolBarBehavior.cs" },
+            (System.Collections.ICollection)PendingChangelog.ExtractFiles(entries[1]));
+
+        CollectionAssert.AreEqual(
+            new[] { "StateEventMapView.xaml", "StateEventMapView.xaml.cs" },
+            (System.Collections.ICollection)PendingChangelog.ExtractFiles(entries[2]));
+
+        Assert.AreEqual(0, PendingChangelog.ExtractFiles(entries[3]).Count);
+    }
+
+    [TestMethod]
+    public void MatchesPathRequiresExactOrPathBoundarySuffixMatch()
+    {
+        Assert.IsTrue(PendingChangelog.MatchesPath("AGENTS.md", "AGENTS.md"));
+        Assert.IsTrue(PendingChangelog.MatchesPath("Dialogs/PlotPickerDialog.xaml", "LegendaryExplorer/LegendaryExplorer/Dialogs/PlotPickerDialog.xaml"));
+        Assert.IsTrue(PendingChangelog.MatchesPath("SharedUI\\ToolBarBehavior.cs", "LegendaryExplorer/LegendaryExplorer/SharedUI/ToolBarBehavior.cs"));
+        Assert.IsTrue(PendingChangelog.MatchesPath("PlotPickerDialog.xaml", "LegendaryExplorer/LegendaryExplorer/Dialogs/PlotPickerDialog.xaml"));
+
+        Assert.IsFalse(PendingChangelog.MatchesPath("PickerDialog.xaml", "LegendaryExplorer/LegendaryExplorer/Dialogs/PlotPickerDialog.xaml"));
+        Assert.IsFalse(PendingChangelog.MatchesPath("Dialogs/PlotPickerDialog.xaml", "LegendaryExplorer/LegendaryExplorer/Tools/PlotEditor/StateEventMapView.xaml"));
+    }
+
+    [TestMethod]
+    public void FilterForPathsExcludesStaleUntickedAndFilelessEntries()
+    {
+        var entries = PendingChangelog.Parse(
+            "- Already pushed UI change\n" +
+            "  Old plot picker change.\n" +
+            "  Files: LegendaryExplorer/LegendaryExplorer/Dialogs/PlotPickerDialog.xaml\n" +
+            "- Currently ticked change\n" +
+            "  Updated changelog matching.\n" +
+            "  Files: AGENTS.md, LegendaryExplorer/LegendaryExplorer/MainWindow/Development/PendingChangelog.cs\n" +
+            "- Currently changed but unticked\n" +
+            "  Edited another tool.\n" +
+            "  Files: LegendaryExplorer/LegendaryExplorer/Tools/PlotEditor/StateEventMapView.xaml\n" +
+            "- Entry without files\n" +
+            "  Cannot be tied to any file.\n");
+
+        var matched = PendingChangelog.FilterForPaths(entries, new[] { "AGENTS.md" });
+        Assert.AreEqual(1, matched.Count);
+        Assert.AreEqual("Currently ticked change", matched[0].Summary);
+
+        Assert.AreEqual(0, PendingChangelog.FilterForPaths(entries, Array.Empty<string>()).Count);
+    }
+
+    [TestMethod]
+    public void RemoveCommittedAndStalePrunesAlreadyPushedEntriesAndKeepsStillChangedOnes()
+    {
+        File.WriteAllText(FilePath,
+            "- Stale UI entry already pushed\n" +
+            "  Files: LegendaryExplorer/LegendaryExplorer/Dialogs/PlotPickerDialog.xaml\n" +
+            "- Committed now\n" +
+            "  Files: AGENTS.md\n" +
+            "- Still uncommitted in working tree\n" +
+            "  Files: LegendaryExplorer/LegendaryExplorer/MainWindow/Development/DevelopmentService.cs\n");
+
+        // Even when the user typed a custom commit message (committedText == null), entries with no remaining changed files are pruned
+        int removed = PendingChangelog.RemoveCommittedAndStale(
+            _root,
+            committedText: null,
+            remainingChangedPaths: new[] { "LegendaryExplorer/LegendaryExplorer/MainWindow/Development/DevelopmentService.cs" });
+
+        Assert.AreEqual(2, removed);
+        var remaining = PendingChangelog.Parse(File.ReadAllText(FilePath));
+        Assert.AreEqual(1, remaining.Count);
+        Assert.AreEqual("Still uncommitted in working tree", remaining[0].Summary);
+
+        // Once no changed files remain, the file is deleted
+        int removedLast = PendingChangelog.RemoveCommittedAndStale(_root, committedText: null, remainingChangedPaths: Array.Empty<string>());
+        Assert.AreEqual(1, removedLast);
+        Assert.IsFalse(File.Exists(FilePath));
+    }
 }
