@@ -22,12 +22,21 @@ public class OpenLevelFile : NotifyPropertyChangedBase, IPackageUser, IDisposabl
     public string FileName => Path.GetFileName(Package.FilePath);
     public string FilePath => Package.FilePath;
 
-    private bool _isVisible = true;
-    /// <summary>Whether this level's actors are shown in the viewport.</summary>
+    private bool isVisible = true;
+    /// <summary>Viewport only. Hiding a file leaves its actors, edits and category settings intact.</summary>
     public bool IsVisible
     {
-        get => _isVisible;
-        set => SetProperty(ref _isVisible, value);
+        get => isVisible;
+        set
+        {
+            if (!SetProperty(ref isVisible, value)) return;
+            if (Lights.Count > 0)
+            {
+                if (value) lightingContext.AddLights(Lights);
+                else lightingContext.RemoveLights(Lights);
+                Owner?.InvalidateLightingDiagnostics();
+            }
+        }
     }
 
     /// <summary>Stable for the lifetime of the file, including steps recorded before another level opens.</summary>
@@ -116,11 +125,12 @@ public class OpenLevelFile : NotifyPropertyChangedBase, IPackageUser, IDisposabl
     }
 
     /// <summary>
-    /// The level's lights, which are in the render context's lights while the file is open
+    /// The level's lights, kept up to date even while the file is hidden from the viewport.
     /// </summary>
     public IReadOnlyList<Scene3D.SceneLight> Lights => Lighting?.Lights ?? Array.Empty<Scene3D.SceneLight>();
 
     public Scene3D.LevelLightSet Lighting { get; private set; }
+    private Scene3D.MeshRenderContext lightingContext;
 
     /// <summary>
     /// Rereads the level's lights. Uncommitted edits of the file's light proxies are kept, and a light out of the scene (pending deletion) is left out
@@ -148,7 +158,8 @@ public class OpenLevelFile : NotifyPropertyChangedBase, IPackageUser, IDisposabl
         {
             if (DraftLight(draft, context.PackageCache, inActors: true) is { } light) replacement.ReplaceLight(draft.Light.Component, light);
         }
-        context.ReplaceLights(Lights, replacement.Lights);
+        lightingContext = context;
+        if (IsVisible) context.ReplaceLights(Lights, replacement.Lights);
         Lighting = replacement;
     }
 
@@ -160,7 +171,7 @@ public class OpenLevelFile : NotifyPropertyChangedBase, IPackageUser, IDisposabl
         if (Lighting is null) return;
         bool inActors = light is not ActorProxy actor || Actors.Contains(actor);
         var (previous, rebuilt) = RebuildLight(light, context.PackageCache, inActors);
-        if (previous is not null || rebuilt is not null)
+        if (IsVisible && (previous is not null || rebuilt is not null))
             context.ReplaceLights(previous is null ? [] : [previous], rebuilt is null ? [] : [rebuilt]);
     }
 
@@ -180,7 +191,7 @@ public class OpenLevelFile : NotifyPropertyChangedBase, IPackageUser, IDisposabl
             if (previous is not null) (removed ??= []).Add(previous);
             if (rebuilt is not null) (added ??= []).Add(rebuilt);
         }
-        if (removed is not null || added is not null)
+        if (IsVisible && (removed is not null || added is not null))
             context.ReplaceLights(removed ?? (IReadOnlyCollection<Scene3D.SceneLight>)[], added ?? (IReadOnlyCollection<Scene3D.SceneLight>)[]);
     }
 
