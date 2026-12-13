@@ -342,6 +342,11 @@ namespace LegendaryExplorer.Misc.AppSettings
             get => _leveleditor_cameraspeed;
             set => SetProperty(ref _leveleditor_cameraspeed, value);
         }
+        private static Dictionary<string, string> _leveleditor_gamepadbindings = new Dictionary<string, string>();
+        public static Dictionary<string, string> LevelEditor_GamepadBindings {
+            get => _leveleditor_gamepadbindings;
+            set => SetProperty(ref _leveleditor_gamepadbindings, value);
+        }
         private static bool _leveleditor_showselectionoutline = false;
         public static bool LevelEditor_ShowSelectionOutline {
             get => _leveleditor_showselectionoutline;
@@ -765,6 +770,7 @@ namespace LegendaryExplorer.Misc.AppSettings
             LevelEditor_ShowVolumetrics = TryGetSetting(settingsJson, "leveleditor_showvolumetrics", true);
             PathfindingNetworkEditor_RotationArrowMinZoom = TryGetSetting(settingsJson, "pathfindingnetworkeditor_rotationarrowminzoom", 1.0);
             LevelEditor_CameraSpeed = TryGetSetting(settingsJson, "leveleditor_cameraspeed", 500);
+            LevelEditor_GamepadBindings = TryGetSetting(settingsJson, "leveleditor_gamepadbindings", new Dictionary<string, string>());
             LevelEditor_ShowSelectionOutline = TryGetSetting(settingsJson, "leveleditor_showselectionoutline", false);
             LightmassBaker_OpenPreviewAfterBake = TryGetSetting(settingsJson, "lightmassbaker_openpreviewafterbake", true);
             AssetDB_DefaultGame = TryGetSetting(settingsJson, "assetdb_defaultgame", "");
@@ -909,6 +915,7 @@ namespace LegendaryExplorer.Misc.AppSettings
                     settingsJson["leveleditor_showvolumetrics"] = LevelEditor_ShowVolumetrics.ToString();
                     settingsJson["pathfindingnetworkeditor_rotationarrowminzoom"] = PathfindingNetworkEditor_RotationArrowMinZoom.ToString();
                     settingsJson["leveleditor_cameraspeed"] = LevelEditor_CameraSpeed.ToString();
+                    settingsJson["leveleditor_gamepadbindings"] = LevelEditor_GamepadBindings;
                     settingsJson["leveleditor_showselectionoutline"] = LevelEditor_ShowSelectionOutline.ToString();
                     settingsJson["lightmassbaker_openpreviewafterbake"] = LightmassBaker_OpenPreviewAfterBake.ToString();
                     settingsJson["assetdb_defaultgame"] = AssetDB_DefaultGame.ToString();

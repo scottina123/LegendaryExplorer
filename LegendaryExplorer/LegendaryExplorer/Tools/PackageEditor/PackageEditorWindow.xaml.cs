@@ -8091,7 +8091,6 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 //sw.Stop();
                 //MessageBox.Show($"Took {sw.ElapsedMilliseconds}ms");
                 //MeasureProfiler.SaveData(); // End profiling
-                relinkResults = [.. portErrors.Select(message => new EntryStringPair(message)), .. relinkResults ?? []];
                 string rebuilt = "";
                 // Materials upstream's rebuild left without shaders (for a reason other than a cancel), for the fork's recompile to try
                 var fallback = new HashSet<ExportEntry>();
@@ -8136,6 +8135,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                                   (left == 0 ? "" : $" {left} {(left == 1 ? "wasn't" : "weren't")} reached: the rebuild {stopped}.");
                     }
                 }
+                relinkResults.InsertRange(0, portErrors.Select(message => new EntryStringPair(message)));
                 if (relinkResults.Count > 0)
                 {
                     var ld = new ListDialog(relinkResults, "Relink report",

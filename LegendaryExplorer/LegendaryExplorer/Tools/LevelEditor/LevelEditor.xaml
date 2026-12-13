@@ -183,7 +183,10 @@
                     <MenuItem Header="Generate Navigation" Command="{Binding GenerateNavigationCommand}"
                               ToolTip="Generate pathing and cover with the settings in the toolbar's Navigation dropdown"/>
                 </MenuItem>
-                <MenuItem Header="Help" Padding="4">
+                <MenuItem Header="_Settings" Padding="4">
+                    <MenuItem Header="Controller Bindings..." Click="ControllerBindings_Click"/>
+                </MenuItem>
+                <MenuItem Header="_Help" Padding="4">
                     <MenuItem Header="Level Editor Help" Click="Help_Click"/>
                 </MenuItem>
             </Menu>
@@ -638,7 +641,7 @@
                         <fa:ImageAwesome Icon="Solid_Stopwatch" Width="12" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
                     </ToggleButton>
                     <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="How fast the camera flies, in units per second, with W A S D Q E. The scroll wheel and left or middle dragging scale with it. Hold Shift with the keys or the wheel to go ten times faster.">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="Flight speed with W A S D Q E or an XInput controller. Hold Shift or the controller's boost button for 10× speed. The scroll wheel and left or middle dragging scale with camera speed.">
                         <TextBlock Text="Camera speed" VerticalAlignment="Center" Margin="0,0,4,0"/>
                         <lexui:SingleUpDown Width="80" Value="{Binding CameraSpeed}" Minimum="1" DefaultValue="500" DisplayDefaultValueOnEmptyText="True" Increment="250" FormatString="F0"
                                            ButtonSpinnerLocation="Left" VerticalContentAlignment="Center" AutomationProperties.Name="Camera speed"/>
@@ -952,6 +955,19 @@
                                             PreviewMouseDown="SceneViewer_PreviewMouseDownForMaterialPicking"
                                             PreviewMouseMove="VolumeDrawing_MouseMove"
                                             PreviewMouseUp="SceneViewer_PreviewMouseUpForMaterialPicking" />
+                <Grid Grid.Column="6" x:Name="GamepadOverlay" IsHitTestVisible="False" Visibility="Collapsed">
+                    <Grid Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Path Stroke="#D0000000" StrokeThickness="4" Data="M 1,12 H 8 M 16,12 H 23 M 12,1 V 8 M 12,16 V 23"/>
+                        <Path Stroke="White" StrokeThickness="2" Data="M 1,12 H 8 M 16,12 H 23 M 12,1 V 8 M 12,16 V 23"/>
+                    </Grid>
+                    <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Background="#D5161B22"
+                            CornerRadius="4" Padding="12,6" Margin="10,12">
+                        <StackPanel>
+                            <TextBlock x:Name="GamepadMode" Foreground="#97D3FF" FontSize="13" FontWeight="Bold" TextAlignment="Center" Margin="0,0,0,3"/>
+                            <TextBlock x:Name="GamepadHelp" Foreground="White" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" LineHeight="18"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
                 <Border Grid.Column="6" Panel.ZIndex="10" VerticalAlignment="Top" Margin="8" Padding="8" CornerRadius="4"
                         HorizontalAlignment="Left" Width="760" MaxWidth="{Binding ActualWidth, ElementName=SceneViewer}"
                         Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
