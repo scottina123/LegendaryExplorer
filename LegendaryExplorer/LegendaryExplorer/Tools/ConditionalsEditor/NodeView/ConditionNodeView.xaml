@@ -906,11 +906,6 @@
 
             <!-- MAIN NODIFY CANVAS -->
             <Grid Background="{StaticResource CanvasBackgroundBrush}" ClipToBounds="True">
-                <local:ConditionNodeGrid x:Name="NodeGrid"
-                                         IsHitTestVisible="False"
-                                         Origin="{Binding ViewportLocation, ElementName=NodeCanvas}"
-                                         Zoom="{Binding ViewportZoom, ElementName=NodeCanvas}"/>
-
                 <local:ConditionGroupBackdrop x:Name="GroupBackdrop"
                                               IsHitTestVisible="False"
                                               Origin="{Binding ViewportLocation, ElementName=NodeCanvas}"

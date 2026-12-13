@@ -21,7 +21,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         private static readonly Brush OrFillSelected = FreezeBrush(Color.FromArgb(48, 168, 85, 247));
         private static readonly Pen OrBorder = FreezePen(Color.FromArgb(215, 168, 85, 247), 1.9);
         private static readonly Pen OrBorderSelected = FreezePen(Color.FromArgb(255, 216, 180, 254), 2.4);
-        private static readonly Pen OrDividerPen = FreezePen(Color.FromArgb(205, 192, 132, 252), 1.6, dashed: true);
+        private static readonly Pen OrDividerPen = FreezePen(Color.FromArgb(205, 192, 132, 252), 1.6);
         private static readonly Pen OrDividerPillBorder = FreezePen(Color.FromArgb(225, 192, 132, 252), 1.2);
         private static readonly Brush OrBadgeFill = FreezeBrush(Color.FromRgb(88, 44, 138));
         private static readonly Brush OrBadgeText = FreezeBrush(Color.FromRgb(243, 232, 255));
@@ -29,8 +29,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         // Nested AND group palette (sky cyan)
         private static readonly Brush AndFill = FreezeBrush(Color.FromArgb(28, 56, 189, 248));
         private static readonly Brush AndFillSelected = FreezeBrush(Color.FromArgb(42, 56, 189, 248));
-        private static readonly Pen AndBorder = FreezePen(Color.FromArgb(195, 56, 189, 248), 1.6, dashed: true);
-        private static readonly Pen AndBorderSelected = FreezePen(Color.FromArgb(245, 125, 211, 252), 2.2, dashed: false);
+        private static readonly Pen AndBorder = FreezePen(Color.FromArgb(195, 56, 189, 248), 1.6);
+        private static readonly Pen AndBorderSelected = FreezePen(Color.FromArgb(245, 125, 211, 252), 2.2);
         private static readonly Brush AndBadgeFill = FreezeBrush(Color.FromRgb(23, 66, 94));
         private static readonly Brush AndBadgeText = FreezeBrush(Color.FromRgb(224, 242, 254));
 
@@ -39,7 +39,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         private static readonly Brush NotFillSelected = FreezeBrush(Color.FromArgb(52, 239, 68, 68));
         private static readonly Pen NotBorder = FreezePen(Color.FromArgb(215, 248, 113, 113), 1.9);
         private static readonly Pen NotBorderSelected = FreezePen(Color.FromArgb(255, 254, 202, 202), 2.4);
-        private static readonly Pen NotDividerPen = FreezePen(Color.FromArgb(205, 252, 165, 165), 1.6, dashed: true);
+        private static readonly Pen NotDividerPen = FreezePen(Color.FromArgb(205, 252, 165, 165), 1.6);
         private static readonly Pen NotDividerPillBorder = FreezePen(Color.FromArgb(225, 252, 165, 165), 1.2);
         private static readonly Brush NotBadgeFill = FreezeBrush(Color.FromRgb(127, 29, 29));
         private static readonly Brush NotBadgeText = FreezeBrush(Color.FromRgb(254, 226, 226));
@@ -244,15 +244,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             return brush;
         }
 
-        private static Pen FreezePen(Color color, double thickness, bool dashed = false)
+        private static Pen FreezePen(Color color, double thickness)
         {
             var brush = new SolidColorBrush(color);
             brush.Freeze();
             var pen = new Pen(brush, thickness);
-            if (dashed)
-            {
-                pen.DashStyle = new DashStyle([6, 4], 0);
-            }
             pen.Freeze();
             return pen;
         }
