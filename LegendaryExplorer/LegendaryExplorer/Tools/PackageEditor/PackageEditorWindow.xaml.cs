@@ -1587,25 +1587,40 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (TryGetSelectedEntry(out IEntry entry) && entry is ImportEntry curImport)
             {
-                BusyText = "Attempting to find source of import...";
-                IsBusy = true;
-                Task.Run(() => EntryImporter.ResolveImport(curImport, new PackageCache())).ContinueWithOnUIThread(prevTask =>
-                {
-                    IsBusy = false;
-                    if (prevTask.Result is ExportEntry res)
-                    {
-                        var pwpf = new PackageEditorWindow();
-                        pwpf.Show();
-                        pwpf.LoadEntry(res);
-                        pwpf.RestoreAndBringToFront();
-                    }
-                    else
-                    {
-                        MessageBox.Show(
-                            "Could not find the export that this import references.\nHas the link or name (including parents) of this import been changed?\nDo the filenames match the BioWare naming scheme if it's a BioX file?");
-                    }
-                });
+                OpenImportDefinition(curImport);
             }
+        }
+
+        private void ResolveRowImport_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement { DataContext: TreeViewEntry { Entry: ImportEntry import } }
+                && ReferenceEquals(import.FileRef, Pcc))
+            {
+                OpenImportDefinition(import);
+            }
+        }
+
+        private void OpenImportDefinition(ImportEntry curImport)
+        {
+            BusyText = "Attempting to find source of import...";
+            IsBusy = true;
+            Task.Run(() => EntryImporter.ResolveImport(curImport, new PackageCache())).ContinueWithOnUIThread(prevTask =>
+            {
+                IsBusy = false;
+                if (prevTask.Result is ExportEntry res)
+                {
+                    var pwpf = new PackageEditorWindow();
+                    pwpf.Show();
+                    pwpf.LoadEntry(res);
+                    pwpf.RestoreAndBringToFront();
+                }
+                else
+                {
+                    MessageBox.Show(
+                        "Could not find the export that this import references.\nHas the link or name (including parents) of this import been changed?\nDo the filenames match the BioWare naming scheme if it's a BioX file?");
+                }
+            });
         }
 
         public void LoadEntry(IEntry entry)
@@ -1740,13 +1755,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             switch (toolName)
             {
-                case "SequenceEditor":
-                    if (TryGetSequenceEditorTargetExport(exp, out var sequenceTarget))
+                case PackageEditorOpenInTools.SequenceEditorTool:
+                    if (PackageEditorOpenInTools.TryGetSequenceEditorTargetExport(exp, out var sequenceTarget))
                     {
                         ShowAndActivateTool(new Sequence_Editor.SequenceEditorWPF(sequenceTarget));
                     }
                     break;
-                case "InterpViewer":
+                case PackageEditorOpenInTools.InterpViewerTool:
                     if (Timeline.CanParseStatic(exp))
                     {
                         var p = new InterpEditor.InterpEditorWindow();
@@ -1758,117 +1773,98 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         }
                     }
                     break;
-                case "Soundplorer":
+                case PackageEditorOpenInTools.SoundplorerTool:
                     if (Soundpanel.CanParseStatic(exp))
                     {
                         ShowAndActivateTool(new Soundplorer.SoundplorerWPF(exp));
                     }
                     break;
-                case "FaceFXEditor":
+                case PackageEditorOpenInTools.FaceFXEditorTool:
                     if (exp.ClassName == "FaceFXAnimSet")
                     {
                         ShowAndActivateTool(new FaceFXEditor.FaceFXEditorWindow(exp));
                     }
                     break;
-                case "DialogueEditor":
+                case PackageEditorOpenInTools.DialogueEditorTool:
                     if (exp.ClassName == "BioConversation")
                     {
                         ShowAndActivateTool(new DialogueEditorWindow(exp));
                     }
                     break;
-                case "PathfindingEditor":
+                case PackageEditorOpenInTools.PathfindingEditorTool:
                     if (PathfindingEditor.PathfindingEditorWindow.CanParseStatic(exp))
                     {
                         ShowAndActivateTool(new PathfindingEditor.PathfindingEditorWindow(exp));
                     }
                     break;
-                case "Meshplorer":
+                case PackageEditorOpenInTools.MeshplorerTool:
                     if (MeshRenderer.CanParseStatic(exp))
                     {
                         ShowAndActivateTool(new Meshplorer.MeshplorerWindow(exp));
                     }
                     break;
-                case "PlotEditor":
+                case PackageEditorOpenInTools.PlotEditorTool:
                     PlotEditorWindow.OpenExportInPlotEditor(exp);
                     break;
-                case "WwiseEditor":
+                case PackageEditorOpenInTools.WwiseEditorTool:
                     if (exp.ClassName == "WwiseBank")
                     {
                         ShowAndActivateTool(new WwiseEditor.WwiseEditorWindow(exp));
                     }
                     break;
-                case "LevelEditor":
+                case PackageEditorOpenInTools.LevelEditorTool:
                     ShowAndActivateTool(new LevelEditor.LevelEditor(exp));
                     break;
-                case "MaterialEditor":
+                case PackageEditorOpenInTools.MaterialEditorTool:
                     if (MaterialEditor.MaterialGraphDocument.Supports(exp))
                     {
                         MaterialEditor.MaterialEditorWindow.Open(exp);
                     }
                     break;
-                case "SFXGalaxyEditor":
-                    if (TryGetSFXGalaxyEditorTargetExport(exp, out var galaxyMapTarget))
+                case PackageEditorOpenInTools.SFXGalaxyEditorTool:
+                    if (PackageEditorOpenInTools.TryGetSFXGalaxyEditorTargetExport(exp, out var galaxyMapTarget))
                     {
                         ShowAndActivateTool(new LegendaryExplorer.Tools.SFXGalaxyEditor.SFXGalaxyEditorWindow(galaxyMapTarget));
                     }
                     break;
+                case PackageEditorOpenInTools.GestureImporterTool:
+                    OpenGestureImporter(exp);
+                    break;
             }
+        }
+
+        private void OpenRowInTool_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is not FrameworkElement { DataContext: ExportOpenInToolAction action } button)
+            {
+                return;
+            }
+
+            TreeViewEntry node = null;
+            for (DependencyObject ancestor = button; ancestor != null; ancestor = VisualTreeHelper.GetParent(ancestor))
+            {
+                if (ancestor is TreeViewEntryContainer { DataContext: TreeViewEntry entryNode })
+                {
+                    node = entryNode;
+                    break;
+                }
+            }
+
+            if (node?.Entry is not ExportEntry export
+                || !ReferenceEquals(export.FileRef, Pcc)
+                || !PackageEditorOpenInTools.CanOpenExportIn(export, action.ToolName))
+            {
+                return;
+            }
+
+            OpenExportInAfterMenuClosed(action.ToolName, export);
         }
 
         private static void ShowAndActivateTool(Window toolWindow)
         {
             toolWindow.Show();
             toolWindow.Activate();
-        }
-
-        private static bool TryGetSFXGalaxyEditorTargetExport(ExportEntry export, [NotNullWhen(true)] out ExportEntry? galaxyMapTarget)
-        {
-            if (export.Game is MEGame.LE2 or MEGame.LE3
-                && LegendaryExplorer.Tools.SFXGalaxyEditor.SFXGalaxyEditorWindow.TryGetGalaxyObject(export, out ExportEntry mapObject))
-            {
-                galaxyMapTarget = mapObject;
-                return true;
-            }
-            galaxyMapTarget = null;
-            return false;
-        }
-
-        private static bool CanOpenInSequenceEditor(ExportEntry export)
-        {
-            return TryGetSequenceEditorTargetExport(export, out _);
-        }
-
-        private static bool TryGetSequenceEditorTargetExport(ExportEntry export, [NotNullWhen(true)] out ExportEntry? sequenceTarget)
-        {
-            if (export.IsA("Sequence"))
-            {
-                if (export.Parent is ExportEntry parent && parent.IsA("SequenceReference"))
-                {
-                    sequenceTarget = parent;
-                    return true;
-                }
-
-                sequenceTarget = export;
-                return true;
-            }
-
-            if (export.IsA("SequenceObject") || export.IsA("SFXSceneShopGameData"))
-            {
-                sequenceTarget = export;
-                return true;
-            }
-
-            for (ExportEntry current = export.Parent as ExportEntry; current is not null; current = current.Parent as ExportEntry)
-            {
-                if (current.IsA("SFXSceneShopGameData"))
-                {
-                    sequenceTarget = export;
-                    return true;
-                }
-            }
-
-            sequenceTarget = null;
-            return false;
         }
 
         private bool CanAddInterpGroup(object obj)
@@ -1897,7 +1893,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         private bool CanGenerateCameraPresets() => TryGetSelectedExport(out ExportEntry exp)
                                                    && exp.ClassName is "InterpTrackMove" or "InterpTrackDirector";
 
-        private bool CanOpenGestureImporter() => TryGetSelectedExport(out ExportEntry exp) && exp.ClassName is "BioEvtSysTrackGesture" or "SFXModule_Gestures" or "SFXSkeletalMeshActor" or "SFXSeqAct_SetAmbientPerformance";
+        private bool CanOpenGestureImporter() => TryGetSelectedExport(out ExportEntry exp) && PackageEditorOpenInTools.CanOpenGestureImporter(exp);
 
         private bool CanAddGestureTrackFavorite() => TryGetSelectedExport(out ExportEntry exp) && exp.ClassName == "BioEvtSysTrackGesture";
 
@@ -1905,7 +1901,15 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void OpenGestureImporter()
         {
-            if (TryGetSelectedExport(out ExportEntry exp) && exp.ClassName is "BioEvtSysTrackGesture" or "SFXModule_Gestures" or "SFXSkeletalMeshActor" or "SFXSeqAct_SetAmbientPerformance")
+            if (TryGetSelectedExport(out ExportEntry exp))
+            {
+                OpenGestureImporter(exp);
+            }
+        }
+
+        private void OpenGestureImporter(ExportEntry exp)
+        {
+            if (PackageEditorOpenInTools.CanOpenGestureImporter(exp))
             {
                 var dialog = new Dialogs.GestureAnimationImporterDialog(exp, InteractionOwner);
                 dialog.ShowDialog();
@@ -2159,38 +2163,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private bool CanOpenExportIn(object obj)
         {
-            if (obj is string toolName && TryGetSelectedExport(out ExportEntry exp) && !exp.IsDefaultObject)
-            {
-                switch (toolName)
-                {
-                    case "DialogueEditor":
-                        return exp.ClassName == "BioConversation";
-                    case "FaceFXEditor":
-                        return exp.ClassName == "FaceFXAnimSet";
-                    case "Meshplorer":
-                        return MeshRenderer.CanParseStatic(exp);
-                    case "PlotEditor":
-                        return PlotEditorWindow.CanOpenExport(exp);
-                    case "PathfindingEditor":
-                        return PathfindingEditor.PathfindingEditorWindow.CanParseStatic(exp);
-                    case "Soundplorer":
-                        return Soundpanel.CanParseStatic(exp);
-                    case "SequenceEditor":
-                        return CanOpenInSequenceEditor(exp);
-                    case "InterpViewer":
-                        return exp.ClassName == "InterpData";
-                    case "WwiseEditor":
-                        return exp.ClassName == "WwiseBank";
-                    case "LevelEditor":
-                        return exp.ClassName is "Level" or "World" || exp.IsA("Actor") || (exp.ClassName is "StaticMeshComponent" && exp.Parent?.ClassName is "StaticMeshCollectionActor");
-                    case "SFXGalaxyEditor":
-                        return TryGetSFXGalaxyEditorTargetExport(exp, out _);
-                    case "MaterialEditor":
-                        return MaterialEditor.MaterialGraphDocument.Supports(exp);
-                }
-            }
-
-            return false;
+            return obj is string toolName
+                   && TryGetSelectedExport(out ExportEntry exp)
+                   && PackageEditorOpenInTools.CanOpenExportIn(exp, toolName);
         }
 
         private void ExportEmbeddedFilePrompt()
@@ -3814,12 +3789,31 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void CopyName()
         {
+            if (LeftSide_ListView.SelectedItem is IndexedName iName)
+            {
+                CopyName(iName);
+            }
+        }
+
+        private void CopyRowName_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement { DataContext: IndexedName iName })
+            {
+                CopyName(iName);
+            }
+        }
+
+        private static void CopyName(IndexedName iName)
+        {
+            if (iName is null)
+            {
+                return;
+            }
+
             try
             {
-                if (LeftSide_ListView.SelectedItem is IndexedName iName)
-                {
-                    Clipboard.SetText(iName.Name);
-                }
+                Clipboard.SetText(iName.Name);
             }
             catch (Exception)
             {
@@ -3831,43 +3825,62 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (LeftSide_ListView.SelectedItem is IndexedName iName)
             {
-                string name = iName.Name;
-                BusyText = $"Finding usages of '{name}'...";
-                IsBusy = true;
-                Task.Run(() =>
-                {
-                    var usages = Pcc.FindUsagesOfName(name);
-                    var addableUsages = FindAddableNameUsages(name);
-                    var movableTextureUsages = FindTextureCacheUsages(name);
-                    return (Usages: usages, AddableUsages: addableUsages, MovableTextureUsages: movableTextureUsages);
-                }).ContinueWithOnUIThread(prevTask =>
-                {
-                    IsBusy = false;
-                    var dlg = new ListDialog(
-                            prevTask.Result.Usages.SelectMany(kvp => kvp.Value.Select(refName =>
-                                new NameUsageResult(kvp.Key, refName, iName.TlkText))).ToList(),
-                            $"{prevTask.Result.Usages.Count} Objects that use '{name}'",
-                            "There may be additional usages of this name in the unparsed binary of some objects", this)
-                    {
-                        DoubleClickEntryHandler = nameUsageDoubleClick,
-                        QuinaryActionText = $"Replace editable references to '{name}'",
-                        QuinaryActionHandler = () => ReplaceEditableNameReferences(name, prevTask.Result.Usages)
-                    };
-                    if (prevTask.Result.AddableUsages.Count > 0)
-                    {
-                        dlg.SecondaryActionText = $"Add another name to {prevTask.Result.AddableUsages.Count} matching array entr{(prevTask.Result.AddableUsages.Count == 1 ? "y" : "ies")}";
-                        dlg.SecondaryActionHandler = () => AddNameToMatchingUsages(name, prevTask.Result.AddableUsages);
-                        dlg.TertiaryActionText = $"Remove this name from {prevTask.Result.AddableUsages.Count} matching array entr{(prevTask.Result.AddableUsages.Count == 1 ? "y" : "ies")}";
-                        dlg.TertiaryActionHandler = () => RemoveNameFromMatchingUsages(name, prevTask.Result.AddableUsages);
-                    }
-                    if (prevTask.Result.MovableTextureUsages.Count > 0)
-                    {
-                        dlg.QuaternaryActionText = $"Move {prevTask.Result.MovableTextureUsages.Count} texture{(prevTask.Result.MovableTextureUsages.Count == 1 ? string.Empty : "s")} to another TFC";
-                        dlg.QuaternaryActionHandler = () => MoveTexturesToAnotherTfc(name, prevTask.Result.MovableTextureUsages);
-                    }
-                    dlg.Show();
-                });
+                FindNameUsages(iName);
             }
+        }
+
+        private void FindRowNameUsages_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement { DataContext: IndexedName iName })
+            {
+                FindNameUsages(iName);
+            }
+        }
+
+        private void FindNameUsages(IndexedName iName)
+        {
+            if (iName is null || Pcc is null)
+            {
+                return;
+            }
+
+            string name = iName.Name;
+            BusyText = $"Finding usages of '{name}'...";
+            IsBusy = true;
+            Task.Run(() =>
+            {
+                var usages = Pcc.FindUsagesOfName(name);
+                var addableUsages = FindAddableNameUsages(name);
+                var movableTextureUsages = FindTextureCacheUsages(name);
+                return (Usages: usages, AddableUsages: addableUsages, MovableTextureUsages: movableTextureUsages);
+            }).ContinueWithOnUIThread(prevTask =>
+            {
+                IsBusy = false;
+                var dlg = new ListDialog(
+                        prevTask.Result.Usages.SelectMany(kvp => kvp.Value.Select(refName =>
+                            new NameUsageResult(kvp.Key, refName, iName.TlkText))).ToList(),
+                        $"{prevTask.Result.Usages.Count} Objects that use '{name}'",
+                        "There may be additional usages of this name in the unparsed binary of some objects", this)
+                {
+                    DoubleClickEntryHandler = nameUsageDoubleClick,
+                    QuinaryActionText = $"Replace editable references to '{name}'",
+                    QuinaryActionHandler = () => ReplaceEditableNameReferences(name, prevTask.Result.Usages)
+                };
+                if (prevTask.Result.AddableUsages.Count > 0)
+                {
+                    dlg.SecondaryActionText = $"Add another name to {prevTask.Result.AddableUsages.Count} matching array entr{(prevTask.Result.AddableUsages.Count == 1 ? "y" : "ies")}";
+                    dlg.SecondaryActionHandler = () => AddNameToMatchingUsages(name, prevTask.Result.AddableUsages);
+                    dlg.TertiaryActionText = $"Remove this name from {prevTask.Result.AddableUsages.Count} matching array entr{(prevTask.Result.AddableUsages.Count == 1 ? "y" : "ies")}";
+                    dlg.TertiaryActionHandler = () => RemoveNameFromMatchingUsages(name, prevTask.Result.AddableUsages);
+                }
+                if (prevTask.Result.MovableTextureUsages.Count > 0)
+                {
+                    dlg.QuaternaryActionText = $"Move {prevTask.Result.MovableTextureUsages.Count} texture{(prevTask.Result.MovableTextureUsages.Count == 1 ? string.Empty : "s")} to another TFC";
+                    dlg.QuaternaryActionHandler = () => MoveTexturesToAnotherTfc(name, prevTask.Result.MovableTextureUsages);
+                }
+                dlg.Show();
+            });
         }
 
         private void ReplaceEditableNameReferences(string sourceName, Dictionary<IEntry, List<string>> usages)
@@ -4879,29 +4892,48 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (LeftSide_ListView.SelectedItem is IndexedName iName)
             {
-                string name = iName.Name;
-                string input = $"Enter a new name to replace this name ({name}) with.";
-                string result =
-                    PromptDialog.Prompt(this, input, "Enter new name", defaultValue: name, selectText: true);
-                if (!string.IsNullOrEmpty(result))
+                EditName(iName);
+            }
+        }
+
+        private void EditRowName_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement { DataContext: IndexedName iName })
+            {
+                EditName(iName);
+            }
+        }
+
+        private void EditName(IndexedName iName)
+        {
+            if (iName is null || Pcc is null || iName.Index < 0 || iName.Index >= Pcc.NameCount)
+            {
+                return;
+            }
+
+            string name = iName.Name;
+            string input = $"Enter a new name to replace this name ({name}) with.";
+            string result =
+                PromptDialog.Prompt(this, input, "Enter new name", defaultValue: name, selectText: true);
+            if (!string.IsNullOrEmpty(result))
+            {
+                // Before renaming in the name table, find FaceFXAnimSet exports
+                // that use this name, so we can update their internal binary names
+                List<ExportEntry> affectedFxaExports = null;
+                if (Pcc.Game is not MEGame.ME1)
                 {
-                    // Before renaming in the name table, find FaceFXAnimSet exports
-                    // that use this name, so we can update their internal binary names
-                    List<ExportEntry> affectedFxaExports = null;
-                    if (Pcc.Game is not MEGame.ME1)
-                    {
-                        affectedFxaExports = Pcc.Exports
-                            .Where(exp => exp.ClassName == "FaceFXAnimSet" && exp.ObjectName.Name == name)
-                            .ToList();
-                    }
+                    affectedFxaExports = Pcc.Exports
+                        .Where(exp => exp.ClassName == "FaceFXAnimSet" && exp.ObjectName.Name == name)
+                        .ToList();
+                }
 
-                    Pcc.replaceName(LeftSide_ListView.SelectedIndex, result);
+                Pcc.replaceName(iName.Index, result);
 
-                    // Update FaceFXAnimSet internal binary names to match
-                    if (affectedFxaExports is { Count: > 0 })
-                    {
-                        UpdateFaceFXAnimSetBinaryNames(affectedFxaExports, name, result);
-                    }
+                // Update FaceFXAnimSet internal binary names to match
+                if (affectedFxaExports is { Count: > 0 })
+                {
+                    UpdateFaceFXAnimSetBinaryNames(affectedFxaExports, name, result);
                 }
             }
         }

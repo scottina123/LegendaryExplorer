@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
+using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorerCore.Dialogue;
@@ -183,6 +184,12 @@ namespace LegendaryExplorer.SharedUI
         public string AddInterpChildToolTip => Entry?.ClassName == "InterpData"
             ? "Add InterpGroup to InterpData" : "Add InterpTrack to group";
 
+        private IReadOnlyList<ExportOpenInToolAction> _openInToolActions;
+        public IReadOnlyList<ExportOpenInToolAction> OpenInToolActions =>
+            _openInToolActions ??= PackageEditorOpenInTools.GetAvailableActions(Entry);
+
+        public bool HasOpenInToolActions => OpenInToolActions.Count > 0;
+
         /// <summary>
         /// Only used on the root node - used to tell what package this entry represent the root for
         /// </summary>
@@ -222,12 +229,26 @@ namespace LegendaryExplorer.SharedUI
                 OnPropertyChanged(nameof(CanCreateSubsequence));
                 OnPropertyChanged(nameof(CanAddInterpChild));
                 OnPropertyChanged(nameof(AddInterpChildToolTip));
+                RefreshOpenInToolActions();
+            }
+            else if (e.PropertyName == nameof(ExportEntry.DataChanged)
+                     && Entry is ExportEntry export
+                     && PackageEditorOpenInTools.DependsOnExportData(export))
+            {
+                RefreshOpenInToolActions();
             }
 
             if (_alwaysShowSubText || Settings.PackageEditor_ShowTreeEntrySubText)
             {
                 RefreshSubText();
             }
+        }
+
+        private void RefreshOpenInToolActions()
+        {
+            _openInToolActions = null;
+            OnPropertyChanged(nameof(OpenInToolActions));
+            OnPropertyChanged(nameof(HasOpenInToolActions));
         }
 
         public void RefreshDisplayName()

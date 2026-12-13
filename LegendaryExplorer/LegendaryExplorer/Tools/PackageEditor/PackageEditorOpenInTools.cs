@@ -1,0 +1,195 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Windows;
+using System.Windows.Media;
+using LegendaryExplorer.Tools.MaterialEditor;
+using LegendaryExplorer.Tools.PathfindingEditor;
+using LegendaryExplorer.Tools.PlotEditor;
+using LegendaryExplorer.Tools.SFXGalaxyEditor;
+using LegendaryExplorer.UserControls.ExportLoaderControls;
+using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Unreal.ObjectInfo;
+
+namespace LegendaryExplorer.Tools.PackageEditor;
+
+public sealed class ExportOpenInToolAction
+{
+    public string ToolName { get; }
+    public string ToolTip { get; }
+    public string IconResourceKey { get; }
+
+    public ImageSource Icon => Application.Current?.TryFindResource(IconResourceKey) as ImageSource;
+
+    internal IReadOnlyList<ExportOpenInToolAction> AsSingleList { get; }
+
+    internal ExportOpenInToolAction(string toolName, string toolTip, string iconResourceKey)
+    {
+        ToolName = toolName;
+        ToolTip = toolTip;
+        IconResourceKey = iconResourceKey;
+        AsSingleList = [this];
+    }
+}
+
+public static class PackageEditorOpenInTools
+{
+    public const string DialogueEditorTool = "DialogueEditor";
+    public const string FaceFXEditorTool = "FaceFXEditor";
+    public const string MeshplorerTool = "Meshplorer";
+    public const string PlotEditorTool = "PlotEditor";
+    public const string SoundplorerTool = "Soundplorer";
+    public const string SequenceEditorTool = "SequenceEditor";
+    public const string InterpViewerTool = "InterpViewer";
+    public const string GestureImporterTool = "GestureImporter";
+    public const string PathfindingEditorTool = "PathfindingEditor";
+    public const string WwiseEditorTool = "WwiseEditor";
+    public const string LevelEditorTool = "LevelEditor";
+    public const string SFXGalaxyEditorTool = "SFXGalaxyEditor";
+    public const string MaterialEditorTool = "MaterialEditor";
+
+    private static readonly ExportOpenInToolAction[] AllActions =
+    [
+        new(DialogueEditorTool, "Open in Dialogue Editor", "iconDialogueEditor16"),
+        new(FaceFXEditorTool, "Open in FaceFX Editor", "iconFaceFXEditor16"),
+        new(MeshplorerTool, "Open in Mesh Explorer", "iconMeshplorer16"),
+        new(PlotEditorTool, "Open in Plot Editor", "iconPlotEditor16"),
+        new(SoundplorerTool, "Open in Sound Explorer", "iconSoundplorer16"),
+        new(SequenceEditorTool, "Open in Sequence Editor", "iconSequenceEditor16"),
+        new(InterpViewerTool, "Open in Interp Editor", "iconInterpEditor16"),
+        new(GestureImporterTool, "Open Gesture Animation Importer", "iconAnimationImporter16"),
+        new(PathfindingEditorTool, "Open in Pathfinding Editor", "iconPathfindingEditor16"),
+        new(WwiseEditorTool, "Open in WwiseEditor", "iconWwiseEditor16"),
+        new(LevelEditorTool, "Open in Level Editor", "iconLevelEditor"),
+        new(SFXGalaxyEditorTool, "Open in SFXGalaxy Editor", "iconSFXGalaxyEditor"),
+        new(MaterialEditorTool, "Open in Material Editor", "iconMaterialEditor16"),
+    ];
+
+    public static bool CanOpenExportIn(ExportEntry export, string toolName)
+    {
+        if (export is null || export.IsDefaultObject || string.IsNullOrEmpty(toolName))
+        {
+            return false;
+        }
+
+        return toolName switch
+        {
+            DialogueEditorTool => export.ClassName == "BioConversation",
+            FaceFXEditorTool => export.ClassName == "FaceFXAnimSet",
+            MeshplorerTool => MeshRenderer.CanParseStatic(export),
+            PlotEditorTool => PlotEditorWindow.CanOpenExport(export),
+            SoundplorerTool => Soundpanel.CanParseStatic(export),
+            SequenceEditorTool => CanOpenInSequenceEditor(export),
+            InterpViewerTool => export.ClassName == "InterpData",
+            GestureImporterTool => CanOpenGestureImporter(export),
+            PathfindingEditorTool => PathfindingEditorWindow.CanParseStatic(export),
+            WwiseEditorTool => export.ClassName == "WwiseBank",
+            LevelEditorTool => export.ClassName is "Level" or "World"
+                               || export.IsA("Actor")
+                               || (export.ClassName is "StaticMeshComponent" && export.Parent?.ClassName is "StaticMeshCollectionActor"),
+            SFXGalaxyEditorTool => TryGetSFXGalaxyEditorTargetExport(export, out _),
+            MaterialEditorTool => MaterialGraphDocument.Supports(export),
+            _ => false
+        };
+    }
+
+    public static bool CanOpenGestureImporter(ExportEntry export)
+    {
+        return export is { IsDefaultObject: false }
+               && export.ClassName is "BioEvtSysTrackGesture" or "SFXModule_Gestures" or "SFXSkeletalMeshActor" or "SFXSeqAct_SetAmbientPerformance";
+    }
+
+    public static bool CanOpenInSequenceEditor(ExportEntry export)
+    {
+        return TryGetSequenceEditorTargetExport(export, out _);
+    }
+
+    public static bool TryGetSequenceEditorTargetExport(ExportEntry export, [NotNullWhen(true)] out ExportEntry sequenceTarget)
+    {
+        if (export.IsA("Sequence"))
+        {
+            if (export.Parent is ExportEntry parent && parent.IsA("SequenceReference"))
+            {
+                sequenceTarget = parent;
+                return true;
+            }
+
+            sequenceTarget = export;
+            return true;
+        }
+
+        if (export.IsA("SequenceObject") || export.IsA("SFXSceneShopGameData"))
+        {
+            sequenceTarget = export;
+            return true;
+        }
+
+        for (ExportEntry current = export.Parent as ExportEntry; current is not null; current = current.Parent as ExportEntry)
+        {
+            if (current.IsA("SFXSceneShopGameData"))
+            {
+                sequenceTarget = export;
+                return true;
+            }
+        }
+
+        sequenceTarget = null;
+        return false;
+    }
+
+    public static bool TryGetSFXGalaxyEditorTargetExport(ExportEntry export, [NotNullWhen(true)] out ExportEntry galaxyMapTarget)
+    {
+        if (export.Game is MEGame.LE2 or MEGame.LE3
+            && SFXGalaxyEditorWindow.TryGetGalaxyObject(export, out ExportEntry mapObject))
+        {
+            galaxyMapTarget = mapObject;
+            return true;
+        }
+
+        galaxyMapTarget = null;
+        return false;
+    }
+
+    public static IReadOnlyList<ExportOpenInToolAction> GetAvailableActions(IEntry entry)
+    {
+        if (entry is not ExportEntry { IsDefaultObject: false } export)
+        {
+            return Array.Empty<ExportOpenInToolAction>();
+        }
+
+        ExportOpenInToolAction firstMatch = null;
+        List<ExportOpenInToolAction> matches = null;
+        foreach (ExportOpenInToolAction action in AllActions)
+        {
+            if (!CanOpenExportIn(export, action.ToolName))
+            {
+                continue;
+            }
+
+            if (firstMatch is null)
+            {
+                firstMatch = action;
+            }
+            else
+            {
+                matches ??= [firstMatch];
+                matches.Add(action);
+            }
+        }
+
+        if (matches is not null)
+        {
+            return matches;
+        }
+
+        return firstMatch is not null ? firstMatch.AsSingleList : Array.Empty<ExportOpenInToolAction>();
+    }
+
+    internal static bool DependsOnExportData(ExportEntry export)
+    {
+        return export is not null
+               && (export.ClassName.Equals("StaticMeshComponent", StringComparison.OrdinalIgnoreCase)
+                   || export.ClassName.Equals("BrushComponent", StringComparison.OrdinalIgnoreCase)
+                   || export.ClassName == "WwiseEvent");
+    }
+}

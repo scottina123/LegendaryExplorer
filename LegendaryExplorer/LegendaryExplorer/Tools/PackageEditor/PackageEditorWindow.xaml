@@ -532,17 +532,39 @@
                     <controls:ListBoxScroll.Resources>
                         <DataTemplate DataType="{x:Type SharedUI:IndexedName}">
                             <Grid ContextMenu="{StaticResource EntryContextMenu}" Background="Transparent">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="{Binding Path=Index, Mode=OneTime}" Foreground="{DynamicResource SecondaryTextBrush}"/>
-                                <StackPanel Grid.Column="1" Margin="5,0,0,0">
-                                    <TextBlock Text="{Binding Path=Name, Mode=OneTime}" Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
-                                    <TextBlock Text="{Binding TlkText}" FontSize="10" TextWrapping="Wrap" MaxWidth="300" HorizontalAlignment="Left"
-                                               Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
-                                               Visibility="{Binding TlkText, Converter={StaticResource NullVisibilityConverter}}"/>
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding Path=Index, Mode=OneTime}" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}"/>
+                                <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Margin="5,0,0,0">
+                                    <TextBlock Text="{Binding Path=Name, Mode=OneTime}" VerticalAlignment="Center" Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+                                    <Button x:Name="EditNameRowButton" Style="{StaticResource InlineTreeActionButtonStyle}"
+                                            Click="EditRowName_Click" ToolTip="Edit name"
+                                            AutomationProperties.Name="Edit name">
+                                        <fa5:FontAwesome Icon="Solid_PencilAlt" Width="11" Height="11"
+                                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    </Button>
+                                    <Button x:Name="CopyNameRowButton" Style="{StaticResource InlineTreeActionButtonStyle}"
+                                            Click="CopyRowName_Click" ToolTip="Copy name text"
+                                            AutomationProperties.Name="Copy name text">
+                                        <fa5:FontAwesome Icon="Solid_Copy" Width="11" Height="11"
+                                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    </Button>
+                                    <Button x:Name="FindNameUsagesRowButton" Style="{StaticResource InlineTreeActionButtonStyle}"
+                                            Click="FindRowNameUsages_Click" ToolTip="Find usages"
+                                            AutomationProperties.Name="Find usages">
+                                        <fa5:FontAwesome Icon="Solid_Search" Width="11" Height="11"
+                                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    </Button>
                                 </StackPanel>
+                                <TextBlock Grid.Row="1" Grid.Column="1" Margin="5,0,0,0" Text="{Binding TlkText}" FontSize="10" TextWrapping="Wrap" MaxWidth="300" HorizontalAlignment="Left"
+                                           Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
+                                           Visibility="{Binding TlkText, Converter={StaticResource NullVisibilityConverter}}"/>
                             </Grid>
                         </DataTemplate>
                         <DataTemplate DataType="{x:Type Packages:ImportEntry}">
@@ -704,6 +726,37 @@
                                                 Click="CreateRowEmptySubsequence_Click" ToolTip="Create empty subsequence"
                                                 AutomationProperties.Name="Create empty subsequence">
                                             <fa5:FontAwesome Icon="Solid_Plus" Width="11" Height="11"
+                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                        </Button>
+                                        <ItemsControl x:Name="OpenInToolButtons"
+                                                      ItemsSource="{Binding OpenInToolActions}"
+                                                      Visibility="{Binding HasOpenInToolActions, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                      VerticalAlignment="Center"
+                                                      Focusable="False"
+                                                      IsTabStop="False">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Orientation="Horizontal"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Style="{StaticResource InlineTreeActionButtonStyle}"
+                                                            Click="OpenRowInTool_Click"
+                                                            ToolTip="{Binding ToolTip}"
+                                                            AutomationProperties.Name="{Binding ToolTip}">
+                                                        <Image Source="{Binding Icon}" Width="14" Height="14"
+                                                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <Button x:Name="ResolveImportButton" Style="{StaticResource InlineTreeActionButtonStyle}"
+                                                Visibility="{Binding IsImport, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                Click="ResolveRowImport_Click"
+                                                ToolTip="Attempt to find definition of import"
+                                                AutomationProperties.Name="Attempt to find definition of import">
+                                            <fa5:FontAwesome Icon="Solid_ExternalLinkAlt" Width="11" Height="11"
                                                              Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                                         </Button>
                                         <StackPanel x:Name="ObjectNameEditorPanel" Visibility="Collapsed" Orientation="Horizontal" LostKeyboardFocus="ObjectNameEditor_LostKeyboardFocus">
