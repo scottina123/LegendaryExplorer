@@ -1769,8 +1769,15 @@ namespace LegendaryExplorer.DialogueEditor
             float editorX = 4;
             float editorWidth = MathF.Max(width - 8, 80);
             bool hasPlotPickerButton = isEditable && fieldTag is "ConditionalOrBool" or "Transition";
+            bool isTransitionField = fieldTag == "Transition";
+            bool hasOpenPlotButton = hasPlotPickerButton && (isTransitionField || Node.FiresConditional);
+            const float openButtonWidth = 18;
+            const float buttonGap = 2;
             const float searchButtonWidth = 18;
-            float valueEditorWidth = hasPlotPickerButton ? editorWidth - searchButtonWidth : editorWidth;
+            float rightButtonsWidth = hasPlotPickerButton
+                ? (hasOpenPlotButton ? openButtonWidth + buttonGap + searchButtonWidth : searchButtonWidth)
+                : 0;
+            float valueEditorWidth = editorWidth - rightButtonsWidth;
 
             var labelText = new DText($"{label} ", PlotLabelColor, false)
             {
@@ -1837,12 +1844,110 @@ namespace LegendaryExplorer.DialogueEditor
             container.AddChild(labelText);
             container.AddChild(valueText);
 
+            if (hasOpenPlotButton)
+            {
+                int plotId = isTransitionField ? Node.Transition : Node.ConditionalOrBool;
+                bool canOpen = plotId > 0;
+                float openX = editorX + valueEditorWidth;
+
+                Color baseFillColor = canOpen
+                    ? Color.FromArgb(80, 48, 145, 210)
+                    : Color.FromArgb(24, 48, 145, 210);
+                Color hoverFillColor = Color.FromArgb(135, 62, 168, 235);
+                Color borderColor = canOpen
+                    ? Color.FromArgb(220, 95, 190, 245)
+                    : Color.FromArgb(85, 95, 190, 245);
+                Color iconColor = canOpen
+                    ? Color.FromArgb(245, 230, 248, 255)
+                    : Color.FromArgb(100, 180, 215, 235);
+
+                string openTooltip = isTransitionField
+                    ? (canOpen ? $"Open Transition {plotId} in Plot Editor" : "No transition set")
+                    : (canOpen ? $"Open Conditional {plotId} in Conditionals Editor" : "No conditional set");
+
+                var openButton = PPath.CreateRectangle(openX, y, openButtonWidth, editorHeight);
+                openButton.Brush = new SolidBrush(baseFillColor);
+                openButton.Pen = new Pen(borderColor);
+                openButton.MouseEnter += (_, _) =>
+                {
+                    if (canOpen)
+                    {
+                        openButton.Brush = new SolidBrush(hoverFillColor);
+                        g?.Refresh();
+                    }
+                    g?.ShowPlotTooltip(openTooltip, Cursor.Position);
+                };
+                openButton.MouseLeave += (_, _) =>
+                {
+                    if (canOpen)
+                    {
+                        openButton.Brush = new SolidBrush(baseFillColor);
+                        g?.Refresh();
+                    }
+                    g?.HidePlotTooltip();
+                };
+                openButton.MouseDown += (_, e) =>
+                {
+                    if (e.Button == MouseButtons.Left)
+                    {
+                        e.Handled = true;
+                    }
+                };
+                openButton.Click += (_, e) =>
+                {
+                    if (e.Button != MouseButtons.Left)
+                    {
+                        return;
+                    }
+
+                    e.Handled = true;
+                    if (canOpen)
+                    {
+                        Editor?.OpenPlotToolFromGraph(this, isTransitionField);
+                    }
+                };
+
+                // Vector "open in external editor" icon (box + top-right arrow) so it looks distinct from "..."
+                float cx = openX + (openButtonWidth / 2f);
+                float cy = y + (editorHeight / 2f);
+                float left = cx - 4.5f;
+                float right = cx + 4.5f;
+                float top = cy - 4.5f;
+                float bottom = cy + 4.5f;
+
+                var iconPen = new Pen(iconColor, 1.35f);
+                PPath MakeIconLine(float x1, float y1, float x2, float y2)
+                {
+                    var line = PPath.CreateLine(x1, y1, x2, y2);
+                    line.Pen = iconPen;
+                    line.Pickable = false;
+                    return line;
+                }
+
+                container.AddChild(openButton);
+                // Open box (top-left, left, bottom, bottom-right)
+                container.AddChild(MakeIconLine(cx + 0.5f, top + 1.5f, left, top + 1.5f));
+                container.AddChild(MakeIconLine(left, top + 1.5f, left, bottom));
+                container.AddChild(MakeIconLine(left, bottom, right - 1.5f, bottom));
+                container.AddChild(MakeIconLine(right - 1.5f, bottom, right - 1.5f, cy - 0.5f));
+                // Diagonal arrow pointing top-right
+                container.AddChild(MakeIconLine(cx - 1.0f, cy + 1.0f, right, top));
+                container.AddChild(MakeIconLine(right - 3.5f, top, right, top));
+                container.AddChild(MakeIconLine(right, top, right, top + 3.5f));
+            }
+
             if (hasPlotPickerButton)
             {
-                bool isTransitionField = fieldTag == "Transition";
-                var searchButton = PPath.CreateRectangle(editorX + valueEditorWidth, y, searchButtonWidth, editorHeight);
+                float searchX = editorX + valueEditorWidth + (hasOpenPlotButton ? openButtonWidth + buttonGap : 0);
+                string searchTooltip = isTransitionField
+                    ? "Search Plot Transitions..."
+                    : (Node.FiresConditional ? "Search Plot Conditionals..." : "Search Plot Bools...");
+
+                var searchButton = PPath.CreateRectangle(searchX, y, searchButtonWidth, editorHeight);
                 searchButton.Brush = new SolidBrush(Color.FromArgb(30, boxTextColor));
                 searchButton.Pen = new Pen(Color.FromArgb(150, boxTextColor));
+                searchButton.MouseEnter += (_, _) => g?.ShowPlotTooltip(searchTooltip, Cursor.Position);
+                searchButton.MouseLeave += (_, _) => g?.HidePlotTooltip();
                 searchButton.MouseDown += (_, e) =>
                 {
                     if (e.Button == MouseButtons.Left)
@@ -1866,7 +1971,7 @@ namespace LegendaryExplorer.DialogueEditor
                     Pickable = false,
                     ConstrainWidthToTextWidth = false,
                     TextAlignment = StringAlignment.Center,
-                    X = editorX + valueEditorWidth,
+                    X = searchX,
                     Y = y + ((editorHeight - valueText.Height) / 2),
                     Width = searchButtonWidth
                 };

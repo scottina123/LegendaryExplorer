@@ -13313,7 +13313,7 @@ namespace LegendaryExplorer.DialogueEditor
                 case "PlotDbCnd":
                     {
                         int cndId = SelectedDialogueNode.ConditionalOrBool;
-                        if (cndId != 0)
+                        if (cndId > 0)
                         {
                             if (SelectedDialogueNode.FiresConditional && Pcc.Game.IsGame3())
                             {
@@ -13370,7 +13370,7 @@ namespace LegendaryExplorer.DialogueEditor
                 case "PlotDbTrans":
                     {
                         int transId = SelectedDialogueNode.Transition;
-                        if (transId != 0)
+                        if (transId > 0)
                         {
                             IEnumerable<string> plotFiles = Pcc.Game switch
                             {
@@ -13448,8 +13448,8 @@ namespace LegendaryExplorer.DialogueEditor
                 "SoundP_StreamM" => SelectedDialogueNode?.WwiseStream_Male != null,
                 "SoundP_StreamF" => SelectedDialogueNode?.WwiseStream_Female != null,
                 "InterpEdLine" => SelectedDialogueNode?.InterpData != null,
-                "PlotDbCnd" => SelectedDialogueNode != null && SelectedDialogueNode.ConditionalOrBool != 0,
-                "PlotDbTrans" => SelectedDialogueNode != null && SelectedDialogueNode.Transition != 0,
+                "PlotDbCnd" => SelectedDialogueNode != null && SelectedDialogueNode.ConditionalOrBool > 0,
+                "PlotDbTrans" => SelectedDialogueNode != null && SelectedDialogueNode.Transition > 0,
                 _ => true
             };
         }
