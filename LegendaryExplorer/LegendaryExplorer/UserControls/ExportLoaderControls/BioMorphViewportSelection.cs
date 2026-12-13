@@ -5,11 +5,10 @@ using System.Numerics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;
+using LegendaryExplorer.Tools.LevelEditor.Scene3D;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
-using MaterialInstance = LegendaryExplorerCore.Unreal.Classes.MaterialInstanceConstant;
 using Point = System.Windows.Point;
 
 namespace LegendaryExplorer.UserControls.ExportLoaderControls;
@@ -31,7 +30,7 @@ public sealed class MorphViewportMatch
 public partial class MeshRenderer
 {
     private sealed record MorphViewportHit(bool Hair, int Lod, int A, int B, int C, Vector3 Barycentric,
-        float Distance, string MaterialName, MaterialInstance Material, int TriangleIndex = -1);
+        float Distance, string MaterialName, ExportEntry MaterialExport, MaterialRenderProxy MaterialProxy, int TriangleIndex = -1);
 
     private MorphViewportHit morphViewportHit;
     private MorphViewportPickMode morphViewportPickMode;
@@ -186,16 +185,9 @@ public partial class MeshRenderer
 
     private MorphViewportHit FindMorphViewportHit(Point screenPosition)
     {
-        if (SceneViewer.ActualWidth <= 0 || SceneViewer.ActualHeight <= 0
-            || !Matrix4x4.Invert(MeshContext.Camera.ViewMatrix * MeshContext.Camera.ProjectionMatrix, out var inverse)) return null;
-        float x = (float)(2 * screenPosition.X / SceneViewer.ActualWidth - 1);
-        float y = (float)(1 - 2 * screenPosition.Y / SceneViewer.ActualHeight);
-        Vector4 near = Vector4.Transform(new Vector4(x, y, 0, 1), inverse);
-        Vector4 far = Vector4.Transform(new Vector4(x, y, 1, 1), inverse);
-        if (Math.Abs(near.W) < float.Epsilon || Math.Abs(far.W) < float.Epsilon) return null;
-        Vector3 origin = new(near.X / near.W, near.Y / near.W, near.Z / near.W);
-        Vector3 end = new(far.X / far.W, far.Y / far.W, far.Z / far.W);
-        Vector3 direction = Vector3.Normalize(end - origin);
+        if (SceneViewer.ActualWidth <= 0 || SceneViewer.ActualHeight <= 0) return null;
+        (Vector3 origin, Vector3 direction) = MeshContext.Camera.GetViewRay(screenPosition.X, screenPosition.Y,
+            SceneViewer.ActualWidth, SceneViewer.ActualHeight);
         MorphViewportHit nearest = null;
         if (RenderGameShader && GameShaderPreview != null) Scan(GameShaderPreview, false);
         else if (RenderSolid || RenderWireframe) Scan(LEXPreview, false);
@@ -225,8 +217,10 @@ public partial class MeshRenderer
                     if (!MorphViewportPicking.IntersectTriangle(origin, direction, vertices[a].Position, vertices[b].Position,
                             vertices[c].Position, out float distance, out var barycentric)
                         || nearest != null && distance >= nearest.Distance) continue;
-                    preview.Materials.TryGetValue(section.MaterialName, out var material);
-                    nearest = new MorphViewportHit(hair, lodIndex, a, b, c, barycentric, distance, section.MaterialName, material?.Material, i);
+                    ModelPreviewMaterial<T> material = null;
+                    if (!string.IsNullOrEmpty(section.MaterialName))
+                        preview.Materials.TryGetValue(section.MaterialName, out material);
+                    nearest = new MorphViewportHit(hair, lodIndex, a, b, c, barycentric, distance, section.MaterialName, material?.MaterialExport, material?.RenderMaterial as MaterialRenderProxy, i);
                 }
             }
         }
@@ -300,18 +294,18 @@ public partial class MeshRenderer
         {
             // Prefer the retained shader material even when the viewport currently uses the solid renderer.
             var preview = hit.Hair ? MorphHairGameShaderPreview : GameShaderPreview;
-            MaterialRenderProxy material = hit.Material as MaterialRenderProxy;
-            if (material == null && preview?.Materials.TryGetValue(hit.MaterialName, out var shaderMaterial) == true)
-                material = shaderMaterial.Material as MaterialRenderProxy;
-            if (material == null && hit.Material?.Export is { } export)
+            MaterialRenderProxy material = hit.MaterialProxy;
+            if (material == null && !string.IsNullOrEmpty(hit.MaterialName)
+                && preview?.Materials.TryGetValue(hit.MaterialName, out var shaderMaterial) == true)
+                material = shaderMaterial.RenderMaterial as MaterialRenderProxy;
+            if (material == null && hit.MaterialExport is { } export)
             {
-                using var cache = new PackageCache();
-                material = new MaterialRenderProxy(export, cache);
+                material = new MaterialRenderProxy(MeshContext, export);
             }
             matches.Add(new MorphViewportMatch
             {
-                Mode = MorphViewportPickMode.Materials, TargetName = hit.Material?.Export?.ObjectName.Instanced ?? hit.MaterialName,
-                Material = material, Description = hit.Material?.Export?.InstancedFullPath ?? "Surface material"
+                Mode = MorphViewportPickMode.Materials, TargetName = hit.MaterialExport?.ObjectName.Instanced ?? hit.MaterialName ?? "(No material)",
+                Material = material, Description = hit.MaterialExport?.InstancedFullPath ?? "Surface material"
             });
         }
         return matches.OrderByDescending(item => item.Strength).ThenBy(item => item.Name).ToList();

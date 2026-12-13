@@ -11,7 +11,7 @@ using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.Meshplorer;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorer.UserControls.SharedToolControls;
-using LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;
+using LegendaryExplorer.Tools.LevelEditor.Scene3D;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Gammtek;
 using LegendaryExplorerCore.Packages;
@@ -147,15 +147,13 @@ public class MeshplorerAnimationTests
     }
 
     [TestMethod]
-    [DataRow(MEGame.LE3)]
-    [DataRow(MEGame.ME3)]
-    public void SkinnedGameShaderGeometryUpdatesTangentAndNormalWhilePreservingUvs(MEGame game)
+    public void SkinnedGameShaderGeometryUpdatesTangentAndNormalWhilePreservingUvs()
     {
         Fixed4<Vector4> uvs = default;
         uvs[0] = new Vector4(0.25f, 0.75f, 0, 0);
-        var vertex = (LEVertex)LEVertex.Create(game, Vector3.Zero, Vector3.UnitX, new Vector4(0, 0, 1, -1), uvs);
-        LEVertex skinned = vertex.WithSkinnedGeometry(game, new Vector3(5, 6, 7), Vector3.UnitY, new Vector4(1, 0, 0, -1));
-        var expected = (LEVertex)LEVertex.Create(game, new Vector3(5, 6, 7), Vector3.UnitY, new Vector4(1, 0, 0, -1), uvs);
+        var vertex = (LEVertex)LEVertex.Create(Vector3.Zero, Vector3.UnitX, new Vector4(0, 0, 1, -1), uvs);
+        LEVertex skinned = vertex.WithSkinnedGeometry(new Vector3(5, 6, 7), Vector3.UnitY, new Vector4(1, 0, 0, -1));
+        var expected = (LEVertex)LEVertex.Create(new Vector3(5, 6, 7), Vector3.UnitY, new Vector4(1, 0, 0, -1), uvs);
         float[] actualFloats = new float[LEVertex.Stride / 4];
         float[] expectedFloats = new float[LEVertex.Stride / 4];
         skinned.ToFloats(actualFloats);
@@ -201,13 +199,14 @@ public class MeshplorerAnimationTests
             SharpDX.Direct3D11.DeviceCreationFlags.None);
         Fixed4<Vector4> uvs = default;
         uvs[0] = new Vector4(0.25f, 0.75f, 0, 0);
+        // The renderer draws in Unreal space
         using var standard = new Mesh<WorldVertex>(device, [new Triangle(0, 0, 0)],
-            [new WorldVertex(-Vector3.UnitX, Vector3.UnitY, new Vector2(0.25f, 0.75f))]);
+            [new WorldVertex(Vector3.UnitX, Vector4.UnitZ, new Vector2(0.25f, 0.75f))]);
         using var shader = new Mesh<LEVertex>(device, [new Triangle(0, 0, 0)],
-            [(LEVertex)LEVertex.Create(game, -Vector3.UnitX, -Vector3.UnitX, new Vector4(0, 1, 0, -1), uvs)]);
+            [(LEVertex)LEVertex.Create(Vector3.UnitX, Vector3.UnitX, new Vector4(0, 0, 1, -1), uvs)]);
         renderer.UpdateSkinning(device.ImmediateContext, standard, player);
-        renderer.UpdateSkinning(device.ImmediateContext, shader, player, game);
-        Vector3 expected = new(-MathF.Sqrt(0.5f), 0, -MathF.Sqrt(0.5f));
+        renderer.UpdateSkinning(device.ImmediateContext, shader, player);
+        Vector3 expected = new(MathF.Sqrt(0.5f), -MathF.Sqrt(0.5f), 0);
         Assert.AreEqual(0, Vector3.Distance(expected, standard.Vertices[0].Position), 0.0001);
         Assert.AreEqual(0, Vector3.Distance(expected, shader.Vertices[0].Position), 0.0001);
         Assert.IsNotNull(standard.VertexBuffer);
@@ -215,9 +214,9 @@ public class MeshplorerAnimationTests
 
         player.SetAnimation(null);
         renderer.UpdateSkinning(device.ImmediateContext, standard, player);
-        renderer.UpdateSkinning(device.ImmediateContext, shader, player, game);
-        Assert.AreEqual(-Vector3.UnitX, standard.Vertices[0].Position);
-        Assert.AreEqual(-Vector3.UnitX, shader.Vertices[0].Position);
+        renderer.UpdateSkinning(device.ImmediateContext, shader, player);
+        Assert.AreEqual(Vector3.UnitX, standard.Vertices[0].Position);
+        Assert.AreEqual(Vector3.UnitX, shader.Vertices[0].Position);
     }
 
     private static MeshRenderer CreateRenderer()

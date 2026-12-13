@@ -11,6 +11,9 @@ public abstract partial class ModelPreviewMaterial<Vertex>
     /// <summary>The material export this preview material was made from</summary>
     public ExportEntry MaterialExport { get; }
 
+    /// <summary>Fork (Meshplorer's live material editor, morph editor): the material it renders with. A <see cref="MaterialRenderProxy"/> for game shader previews</summary>
+    public LegendaryExplorerCore.Unreal.Classes.MaterialInstanceConstantLevelEditor RenderMaterial => Material;
+
     /// <summary>Whether its uniform expressions change with time (fork: frame reuse checks)</summary>
     public virtual bool HasFrameDependentUniforms => false;
 }

@@ -189,13 +189,23 @@ public partial class LevelEditor
     private void ReplaceUpgradedMember(ActorProxy member, ExportEntry actorExport)
     {
         var file = member.OwningFile;
-        bool selected = SelectedActor == member;
-        if (selected) SelectedActor = null;
+        var oldId = member.Id;
+        var prevSelected = RenderContext.SelectedActors.ToList();
+        bool wasSelected = prevSelected.Contains(member);
         RemoveActor(member);
         var actor = ActorProxy.Create(this, actorExport);
-        actor.OwningFile = file;
-        AddActor(actor);
-        if (selected) SelectedActor = actor;
+        if (actor is not null)
+        {
+            actor.OwningFile = file;
+            AddActor(actor);
+            selectionHistory.UpdateActors(id => id == oldId ? actor.Id : id);
+            if (wasSelected)
+            {
+                SetSelection([.. prevSelected.Select(a => a == member ? actor : a)
+                    .Where(a => a is { IsDisposed: false, IsInScene: true })], recordHistory: false);
+            }
+        }
+        PruneSelectionHistory();
     }
 
     /// <summary>
@@ -241,6 +251,7 @@ public partial class LevelEditor
             MessageBox.Show(this, error.Message, "Commit Changes");
             return false;
         }
+        var movedReplacements = new Dictionary<ActorProxy, ActorProxy>();
         using (migration)
         {
             // Before the commit begins, which then installs them: the shaders of the terrains its materials change, compiled with progress shown
@@ -269,7 +280,6 @@ public partial class LevelEditor
             }
             ClearCommittedMaterials(OpenFiles.Where(files.Contains));
             var prevSelected = RenderContext.SelectedActors.ToList();
-            var movedReplacements = new Dictionary<ActorProxy, ActorProxy>();
             if (migration.Moves.Count > 0)
             {
                 var removedMoves = new List<ActorProxy>(migration.Moves.Count);
@@ -293,7 +303,7 @@ public partial class LevelEditor
             }
             if (movedReplacements.Count > 0 && prevSelected.Any(movedReplacements.ContainsKey))
             {
-                SetSelection([.. prevSelected.Select(a => movedReplacements.GetValueOrDefault(a, a))]);
+                SetSelection([.. prevSelected.Select(a => movedReplacements.GetValueOrDefault(a, a))], recordHistory: false);
             }
             foreach (var member in upgrading)
             {
@@ -305,6 +315,7 @@ public partial class LevelEditor
         //(undone pastes go with the history, which releases their copied actors. A committed paste's view still has its copied actor until it's drawn from
         //its export: ProcessPreviewUpdates)
         ClearUndoHistory();
+        PruneSelectionHistory(movedReplacements.ToDictionary(pair => pair.Key.Id, pair => pair.Value.Id));
         //(the history's steps, and the committed actors' picks, are let go of: an empty history raises nothing)
         ReleaseUnused();
         return true;

@@ -1,5 +1,4 @@
 using Scene3D = LegendaryExplorer.Tools.LevelEditor.Scene3D;
-using LegacyScene3D = LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;
 
 namespace LegendaryExplorer.Misc;
 
@@ -14,13 +13,6 @@ internal static class MorphPreviewSettings
     private const float InvGamma = 1f;
 
     public static void Apply(Scene3D.MeshRenderContext context)
-    {
-        context.UseSrgbColorManagement = true;
-        context.GameShaderLightScale = LightScale;
-        context.GameShaderInvGamma = InvGamma;
-    }
-
-    public static void Apply(LegacyScene3D.MeshRenderContext context)
     {
         context.UseSrgbColorManagement = true;
         context.GameShaderLightScale = LightScale;

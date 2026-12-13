@@ -122,7 +122,8 @@ public partial class FaceFXEmotionPreviewControl : NotifyPropertyChangedControlB
     private void LoadHeadMesh()
     {
         headPreview.LoadSkeletalMesh(meshExport);
-        headPreview.SetCameraOrientation(-MathF.PI / 2, 0);
+        // Look back along -X at the front of the head (meshes face +X)
+        headPreview.SetCameraOrientation(MathF.PI, 0);
     }
 
     private void LoadDraft()

@@ -28,6 +28,10 @@ namespace LegendaryExplorer.Tools.LevelEditor.Scene3D;
 /// </summary>
 public sealed partial class SceneRenderControl : ContentControl, IDisposable, INotifyPropertyChanged
 {
+    //guards the creation and deletion of the D3DImage on the UI thread, and the access on the FramePacer thread.
+    //other accesses on the UI thread need not be guarded.
+    private Lock D3DImageCreationDeletionLock = new();
+
     private Microsoft.Wpf.Interop.DirectX.D3D11Image D3DImage;
     private Image Image;
     private readonly Stopwatch Stopwatch = new();
@@ -91,11 +95,14 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
                     }
                 };
             }
-            // Debug.WriteLine("SceneRenderControl_Loaded");
-            D3DImage = new Microsoft.Wpf.Interop.DirectX.D3D11Image
+            lock (D3DImageCreationDeletionLock)
             {
-                OnRender = D3DImage_OnRender,
-            };
+                // Debug.WriteLine("SceneRenderControl_Loaded");
+                D3DImage = new Microsoft.Wpf.Interop.DirectX.D3D11Image
+                {
+                    OnRender = D3DImage_OnRender,
+                };
+            }
             Image = new Image
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -176,9 +183,11 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
 
         if (Context?.Device != null)
             Context.DisposeResources();
-
-        D3DImage?.Dispose();
-        D3DImage = null;
+        lock (D3DImageCreationDeletionLock)
+        {
+            D3DImage?.Dispose();
+            D3DImage = null;
+        }
         Image = null;
         Content = null;
         
@@ -284,7 +293,10 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
         //(not once disposed, which removes it from rounds, though one drawing before it may have disposed it)
         if (D3DImage is not null && _shouldRender && Context is { IsReady: true } && IsFrameDue())
         {
-            D3DImage.RequestRender();
+            lock (D3DImageCreationDeletionLock)
+            {
+                D3DImage?.RequestRender();
+            }
         }
     }
 

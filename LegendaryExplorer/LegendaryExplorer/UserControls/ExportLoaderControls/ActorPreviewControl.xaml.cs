@@ -41,6 +41,9 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
 
     private ActorProxy _actor;
     private bool _controlIsLoaded;
+    private bool _loadingShaders;
+    private bool _pendingEmptyCaches;
+    private bool _disposed;
     private int _actorLoadVersion;
     private TabControl _hostingTabControl;
     private TabItem _hostingTabItem;
@@ -358,12 +361,20 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
 
     private void OnUpdateScene(object sender, float deltaTime)
     {
+        if (_loadingShaders)
+        {
+            return;
+        }
         UpdatePreviewAnimation(deltaTime);
         _actor?.UpdateScene(RenderContext, deltaTime);
     }
 
     private void OnRenderScene(object sender, EventArgs e)
     {
+        if (_loadingShaders)
+        {
+            return;
+        }
         ConfigurePreviewLighting();
 
         Span<RenderPass> passes = ShowCollision
@@ -420,6 +431,10 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
 
     private async void LoadActor()
     {
+        if (_disposed)
+        {
+            return;
+        }
         ExportEntry requestedExport = CurrentLoadedExport;
         int loadVersion = ++_actorLoadVersion;
         IsBusy = true;
@@ -428,33 +443,25 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
         {
             if (requestedExport.Game.IsMEGame())
             {
-                await Task.Run(() => RefShaderCacheReader.PopulateOffsets(requestedExport.Game));
+                await Task.Run(() => RefShaderCacheReader.PopulateOffsets(requestedExport.Game)).ConfigureAwait(true);
             }
-            if (loadVersion != _actorLoadVersion || !ReferenceEquals(CurrentLoadedExport, requestedExport))
+            if (_disposed || loadVersion != _actorLoadVersion || !ReferenceEquals(CurrentLoadedExport, requestedExport))
             {
                 return;
             }
 
             BusyText = "Loading actor";
-            _actor = CreatePreviewActor(requestedExport);
-            if (_actor is null)
+            ActorProxy actor = CreatePreviewActor(requestedExport);
+            if (actor is null)
             {
                 RenderContext.ErrorText = $"Could not create preview object of type: '{requestedExport.ClassName}'";
             }
             else
             {
                 RenderContext.ErrorText = null;
-                RenderContext.LoadActors([_actor]);
-                if (RenderContext.HasPendingGameShaderLoads)
-                {
-                    BusyText = "Loading game shaders...";
-                    await Task.Run(() => RenderContext.LoadPendingGameShaders());
-                    if (loadVersion != _actorLoadVersion || !ReferenceEquals(CurrentLoadedExport, requestedExport))
-                    {
-                        return;
-                    }
-                }
-                RecenterActorAtOrigin(_actor);
+                RenderContext.LoadActors([actor]);
+                RecenterActorAtOrigin(actor);
+                _actor = actor;
                 BoxSphereBounds bounds = _actor.GetBounds();
                 FrameFirstPersonCamera(bounds);
                 ConfigureDepthRangeForBounds(bounds);
@@ -465,23 +472,78 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
                 {
                     OpenActorMorphEditor();
                 }
-                SceneViewer.MarkRenderDirty();
+                SceneViewer?.MarkRenderDirty();
             }
         }
         catch (Exception ex)
         {
-            if (loadVersion == _actorLoadVersion)
+            if (!_disposed && loadVersion == _actorLoadVersion)
             {
                 RenderContext.ErrorText = ex.FlattenException();
             }
         }
         finally
         {
-            if (loadVersion == _actorLoadVersion)
+            if (!_disposed && loadVersion == _actorLoadVersion)
             {
                 BusyText = null;
                 IsBusy = false;
             }
+        }
+
+        if (!_disposed && loadVersion == _actorLoadVersion && _actor is not null)
+        {
+            LoadGameShaders();
+        }
+    }
+
+    // Load game shaders on a background thread so the UI doesn't stall on first load.
+    // OT/UDK materials don't queue shader loads and automatically fall back to LEX's shader.
+    private async void LoadGameShaders()
+    {
+        if (_disposed || _loadingShaders || !RenderContext.HasPendingGameShaderLoads)
+        {
+            return;
+        }
+        _loadingShaders = true;
+        IsBusy = true;
+        BusyText = "Loading game shaders...";
+        try
+        {
+            await Task.Run(() => RenderContext.LoadPendingGameShaders()).ConfigureAwait(true);
+        }
+        catch (Exception e)
+        {
+            // Materials that failed to load will be retried, and fall back to LEX's shader, when rendered
+            Debug.WriteLine($"Failed to load game shaders: {e}");
+        }
+        finally
+        {
+            _loadingShaders = false;
+            BusyText = null;
+            IsBusy = false;
+        }
+        if (_disposed)
+        {
+            SceneViewer?.Dispose();
+            return;
+        }
+        if (_pendingEmptyCaches)
+        {
+            _pendingEmptyCaches = false;
+            if (_actor is null)
+            {
+                RenderContext.EmptyCaches();
+                return;
+            }
+        }
+        if (RenderContext.HasPendingGameShaderLoads)
+        {
+            LoadGameShaders();
+        }
+        else
+        {
+            SceneViewer?.MarkRenderDirty();
         }
     }
 
@@ -1024,24 +1086,8 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
             return false;
         }
 
-        float normalizedX = (float)(screenPosition.X / viewport.ActualWidth * 2.0 - 1.0);
-        float normalizedY = (float)(1.0 - screenPosition.Y / viewport.ActualHeight * 2.0);
-        Matrix4x4 viewProjection = renderContext.Camera.ViewMatrix * renderContext.Camera.ProjectionMatrix;
-        if (!Matrix4x4.Invert(viewProjection, out Matrix4x4 inverseViewProjection))
-        {
-            return false;
-        }
-
-        Vector4 nearClip = Vector4.Transform(new Vector4(normalizedX, normalizedY, 0, 1), inverseViewProjection);
-        Vector4 farClip = Vector4.Transform(new Vector4(normalizedX, normalizedY, 1, 1), inverseViewProjection);
-        if (Math.Abs(nearClip.W) < float.Epsilon || Math.Abs(farClip.W) < float.Epsilon)
-        {
-            return false;
-        }
-
-        Vector3 rayOrigin = new(nearClip.X / nearClip.W, nearClip.Y / nearClip.W, nearClip.Z / nearClip.W);
-        Vector3 farPoint = new(farClip.X / farClip.W, farClip.Y / farClip.W, farClip.Z / farClip.W);
-        Vector3 rayDirection = Vector3.Normalize(farPoint - rayOrigin);
+        (Vector3 rayOrigin, Vector3 rayDirection) = renderContext.Camera.GetViewRay(screenPosition.X, screenPosition.Y,
+            viewport.ActualWidth, viewport.ActualHeight);
         var nearestByMaterial = new Dictionary<LiveMaterialEditorMaterial, float>();
         foreach (MeshComponentProxy component in EnumerateActors(actor)
                      .SelectMany(actor => actor.Components.OfType<MeshComponentProxy>()))
@@ -1460,7 +1506,14 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
             _actor = null;
         }
         ClearLiveMaterialEditor();
-        RenderContext.EmptyCaches();
+        if (_loadingShaders)
+        {
+            _pendingEmptyCaches = true;
+        }
+        else
+        {
+            RenderContext.EmptyCaches();
+        }
         CurrentLoadedExport = null;
     }
 
@@ -1469,6 +1522,7 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
 
     public override void Dispose()
     {
+        _disposed = true;
         _actorLoadVersion++;
         _animationDisposed = true;
         UnloadActorAnimationPreview();
@@ -1484,7 +1538,14 @@ public partial class ActorPreviewControl : ExportLoaderControl, IActorEditorCont
         _externalLiveMaterialActor = null;
         _externalLiveMaterialRenderContext = null;
         ClearLiveMaterialEditor();
-        SceneViewer?.Dispose();
+        if (_loadingShaders)
+        {
+            SceneViewer?.SetShouldRender(false);
+        }
+        else
+        {
+            SceneViewer?.Dispose();
+        }
     }
 
 

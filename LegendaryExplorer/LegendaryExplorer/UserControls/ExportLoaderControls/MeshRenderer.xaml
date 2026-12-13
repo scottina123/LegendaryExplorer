@@ -5,7 +5,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
              xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
-             xmlns:scene3D="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D"
+             xmlns:scene3D="clr-namespace:LegendaryExplorer.Tools.LevelEditor.Scene3D"
              xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
              xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
              xmlns:legendaryExplorer="clr-namespace:LegendaryExplorer"
@@ -691,14 +691,6 @@
                                                Maximum="1"
                                                Minimum="0.00000001"/>
                         </Grid>
-                        <Grid Margin="3,2">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="40"/>
-                                <ColumnDefinition Width="60"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="ZFar:" Margin="0,0,3,0" VerticalAlignment="Center"/>
-                            <lexui:DoubleUpDown Grid.Column="1" Value="{Binding CameraZFar}"/>
-                        </Grid>
                         <StackPanel Orientation="Horizontal">
                             <RadioButton Content="Degrees" GroupName="UnitType" IsChecked="{Binding UseDegrees}"/>
                             <RadioButton Content="Radians" GroupName="UnitType"  IsChecked="{Binding UseRadians}" Margin="3,0"/>
@@ -737,7 +729,7 @@
                            Foreground="White" Background="#B320242A" Padding="5"
                            VerticalAlignment="Top" HorizontalAlignment="Left" TextWrapping="Wrap" IsHitTestVisible="False"
                            Visibility="{Binding IsModel, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                <scene3D:LegacySceneRenderControl Canvas.ZIndex="0"  x:Name="SceneViewer" />
+                <scene3D:SceneRenderControl Canvas.ZIndex="0"  x:Name="SceneViewer" />
                 </Grid>
             </DockPanel>
         </DockPanel>

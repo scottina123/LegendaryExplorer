@@ -157,7 +157,9 @@ public partial class LevelEditor
             file.IsDirty = true;
             CancelVolumeDrawing();
             RefreshActorInViewport(actor);
-            UndoHistory.Clear(); _preEditSnapshot = null;
+            UndoHistory.Clear();
+            PruneSelectionHistory();
+            _preEditSnapshot = null;
         }
         catch (Exception exception) { VolumeDrawStatus = $"Could not commit volume edit: {exception.Message}"; }
         finally { IsBusy = false; BusyText = null; OnPropertyChanged(nameof(CanFinishVolume)); SceneViewer.MarkRenderDirty(); }

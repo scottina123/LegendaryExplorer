@@ -74,8 +74,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public ObservableCollectionExtended<NavigationTarget> NavigationTargets { get; } = new();
         public ObservableCollectionExtended<HIRCNotableItem> HIRCNotableItems { get; } = new();
         public ObservableCollectionExtended<string> HIRCCategoryOptions { get; } = new();
-        private readonly List<EmbeddedWEMFile> AllWems = new(); //used only for rebuilding soundbank
-        WwiseStream wwiseStream;
         public string afcPath = "";
         readonly DispatcherTimer seekbarUpdateTimer = new();
         private bool SeekUpdatingDueToTimer;
@@ -103,6 +101,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public ISACTListBankChunk CurrentLoadedISACTEntry { get; private set; }
         public AFCFileEntry CurrentLoadedAFCFileEntry { get; private set; }
         public WwiseBankParsed CurrentLoadedWwisebank { get; private set; }
+        private bool canEditBank;
+        public bool CanEditBank
+        {
+            get => canEditBank;
+            private set => SetProperty(ref canEditBank, value);
+        }
 
         /// <summary>
         /// The cached stream source is used to determine if we should unload the current vorbis stream
@@ -443,38 +447,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             PlayHIRCCommand = new RelayCommand(PlayHIRC, CanPlayHIRC);
         }
 
-        private bool CanCommitBankToFile() => HasPendingHIRCChanges;
+        private bool CanCommitBankToFile() => CanEditBank && HasPendingHIRCChanges;
 
         private void CommitBankToFile()
         {
-            // byte[] dataBefore = CurrentLoadedWwisebank.Export.Data;
-            CurrentLoadedWwisebank.HIRCObjects.Empty(HIRCObjects.Count);
-            CurrentLoadedWwisebank.HIRCObjects.AddRange(HIRCObjects.Select(x => new KeyValuePair<uint, WwiseBankParsed.HIRCObject>(x.ID, CreateHircObjectFromHex(x.Data))));
-
-            // We must restore the original wem datas. In preloading entries, the length on the RIFF is the actual full length. But the data on disk is only like .1s long. 
-            // wwise does some trickery to load the rest of the audio later but we don't have that kind of code so we interally adjust it for local playback
-            CurrentLoadedWwisebank.EmbeddedFiles.Empty(AllWems.Count);
-            CurrentLoadedWwisebank.EmbeddedFiles.AddRange(AllWems.Select(w => new KeyValuePair<uint, byte[]>(w.Id, w.HasBeenFixed ? w.OriginalWemData : w.WemData)));
-            CurrentLoadedExport.WriteBinary(CurrentLoadedWwisebank);
+            CurrentLoadedWwisebank = WwiseAudio.ReplaceHierarchy(CurrentLoadedExport, HIRCObjects.Select(x => CreateHircObjectFromHex(x.Data)));
             foreach (var hircObject in HIRCObjects)
-            {
                 hircObject.DataChanged = false;
-            }
-            //byte[] dataAfter = CurrentLoadedWwisebank.Export.Data;
-
-            //if (dataBefore.Length == dataAfter.Length)
-            //{
-            //    for (int i = 0; i < dataAfter.Length; i++)
-            //    {
-            //        if (dataAfter[i] != dataBefore[i])
-            //        {
-            //            MessageBox.Show($@"Commited data has changed! Change starts at 0x{i:X8}");
-            //            break;
-            //        }
-            //    }
-            //}
-
-            //CurrentLoadedWwisebank.Export.Data = dataBefore;
         }
 
         #endregion
@@ -486,12 +465,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             try
             {
                 ExportEntry requestedExport = exportEntry;
+                bool refreshingBank = CurrentLoadedExport == exportEntry && CurrentLoadedWwisebank != null;
+                var selectedWem = refreshingBank ? ExportInfoListBox.SelectedItem as EmbeddedWEMFile : null;
                 ExportInformationList.ClearEx();
                 ClearNavigationTargets();
-                AllWems.Clear();
-                HIRCFilterText = string.Empty;
-                SelectedHIRCCategory = AllHircCategories;
+                if (!refreshingBank)
+                {
+                    HIRCFilterText = string.Empty;
+                    SelectedHIRCCategory = AllHircCategories;
+                }
                 CurrentLoadedWwisebank = null;
+                CanEditBank = false;
                 HircWwiseStreamPlaybackSource = null;
                 StopPlaying();
                 CurrentLoadedExport = null;
@@ -604,27 +588,38 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     var wb = CurrentLoadedWwisebank = exportEntry.GetBinaryData<WwiseBankParsed>();
                     ExportInformationList.Add($"#{exportEntry.UIndex} {exportEntry.ClassName} : {exportEntry.ObjectName.Instanced} (Bank ID 0x{wb.ID:X8})");
 
-                    var hircDisplayObjects = wb.HIRCObjects.Values
-                        .Select((ho, i) => new HIRCDisplayObject(i, ho, exportEntry.Game))
-                        .ToList();
-                    if (exportEntry.Game.IsLEGame())
+                    CanEditBank = !wb.IsLegacyLE2(exportEntry.Game);
+                    if (!CanEditBank)
                     {
-                        try
-                        {
-                            using var input = new MemoryStream(wb.BnkFile, false);
-                            var wwiserBank = WwiseBankParser.Deserialize(input);
-                            ApplyWwiserHircContainerMetadata(hircDisplayObjects,
-                                wwiserBank.HIRC?.Items ?? [], wb.ID, exportEntry.Game);
-                        }
-                        catch (Exception exception)
-                        {
-                            Debug.WriteLine($"Soundpanel: Could not parse LE Wwise sound metadata: {exception.Message}");
-                        }
+                        ExportInformationList.Add("Legacy LE2 soundbank (version 38) is read-only.");
+                        SoundPanel_TabsControl.SelectedItem = SoundPanel_PlayerTab;
+                        HIRCObjects.Clear();
+                        RefreshHircCategoryOptions();
                     }
+                    else if (!refreshingBank || !HasPendingHIRCChanges)
+                    {
+                        var hircDisplayObjects = wb.HIRCObjects.Values
+                            .Select((ho, i) => new HIRCDisplayObject(i, ho, exportEntry.Game))
+                            .ToList();
+                        if (exportEntry.Game.IsLEGame())
+                        {
+                            try
+                            {
+                                using var input = new MemoryStream(wb.BnkFile, false);
+                                var wwiserBank = WwiseBankParser.Deserialize(input);
+                                ApplyWwiserHircContainerMetadata(hircDisplayObjects,
+                                    wwiserBank.HIRC?.Items ?? [], wb.ID, exportEntry.Game);
+                            }
+                            catch (Exception exception)
+                            {
+                                Debug.WriteLine($"Soundpanel: Could not parse LE Wwise sound metadata: {exception.Message}");
+                            }
+                        }
 
-                    HIRCObjects.Clear();
-                    HIRCObjects.AddRange(hircDisplayObjects);
-                    RefreshHircCategoryOptions();
+                        HIRCObjects.Clear();
+                        HIRCObjects.AddRange(hircDisplayObjects);
+                        RefreshHircCategoryOptions();
+                    }
 
                     if (wb.EmbeddedFiles.Count > 0)
                     {
@@ -637,19 +632,19 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 wemId = $"{ReverseBytes(id):X8} (Reversed)";
                             }
 
-                            string wemHeader = $"{(char)bytes[0]}{(char)bytes[1]}{(char)bytes[2]}{(char)bytes[3]}";
+                            string wemHeader = Encoding.ASCII.GetString(bytes, 0, Math.Min(4, bytes.Length));
                             string wemName = $"{i}: Embedded WEM 0x{wemId}";
-                            EmbeddedWEMFile wem = new EmbeddedWEMFile(bytes, wemName, exportEntry, id);
+                            EmbeddedWEMFile wem = new EmbeddedWEMFile(bytes, wemName, id);
                             if (wemHeader is "RIFF" or "RIFX")
                             {
                                 ExportInformationList.Add(wem);
+                                if (selectedWem?.Id == id) ExportInfoListBox.SelectedItem = wem;
                             }
                             else
                             {
                                 ExportInformationList.Add($"{wemName} - No RIFF/RIFX header ({wemHeader})");
                             }
 
-                            AllWems.Add(wem);
                             i++;
                         }
                     }
@@ -669,99 +664,19 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     CurrentLoadedExport = exportEntry;
 
                     ExportInformationList.Add($"#{exportEntry.UIndex} {exportEntry.ClassName} : {exportEntry.ObjectName.Instanced}");
-                    var soundNodeWave = exportEntry.GetBinaryData<SoundNodeWave>();
-                    if (soundNodeWave.RawData.Length > 0)
+                    try
                     {
-                        ISACTBankPair ibp = ISACTHelper.GetPairedBanks(soundNodeWave.RawData);
-                        foreach (var isbC in ibp.ISBBank.GetAllBankChunks().Where(x => x.ChunkName == "data"))
-                        {
-                            var objectParent = isbC.GetParent();
-                            if (objectParent != null)
-                            {
-                                ExportInformationList.Add(objectParent);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        var bsd = exportEntry.GetProperty<ObjectProperty>("BioStreamingData");
-                        if (bsd == null)
-                        {
-                            ExportInformationList.Add("This export contains no embedded audio");
-                            return;
-                        }
-
-                        // Imports are very unreliable here and will be slow to load
-                        if (bsd.ResolveToEntry(exportEntry.FileRef) is ExportEntry streamingData)
-                        {
-                            // Remove the ISB: prefix
-                            var indexEntryName = exportEntry.ObjectName.Instanced.Substring(exportEntry.ObjectName.Instanced.IndexOf(":") + 1);
-                            ISACTBankPair ibp = ISACTHelper.GetPairedBanks(streamingData.GetBinaryData().Skip(4).ToArray());
-                            IndexEntry foundICBInfo = null;
-                            if (ibp.ICBBank.GetAllBankChunks().FirstOrDefault(x => x.ChunkName == ContentIndexBankChunk.FixedChunkTitle) is ContentIndexBankChunk contentIndex)
-                            {
-                                // Find info about sample in ICB so we can get entry in ISB
-                                foreach (var p in contentIndex.IndexPages)
-                                {
-                                    if (foundICBInfo != null)
-                                        break;
-                                    foreach (var indexEntry in p.IndexEntries)
-                                    {
-                                        if (indexEntry.Title == indexEntryName)
-                                        {
-                                            foundICBInfo = indexEntry;
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (foundICBInfo == null)
-                            {
-                                ExportInformationList.Add("Could not find information about this sound in the streaming data ICB");
-                                return;
-                            }
-
-                            var referencedSndeChunk = ibp.ICBBank.GetAllBankChunks().OfType<ISACTListBankChunk>().FirstOrDefault(x => x.GetAllSubChunks().Any(a => a is IntBankChunk { ChunkName: "indx" } ac && ac.Value == foundICBInfo.ObjectIndex));
-                            if (referencedSndeChunk == null)
-                            {
-                                ExportInformationList.Add("Could not find snde chunk about this sound in the streaming data ICB");
-                                return;
-                            }
-
-                            var soundTracks = referencedSndeChunk.GetAllSubChunks().OfType<SoundEventSoundTracksFour>().FirstOrDefault()?.SoundTracks;
-                            soundTracks ??= referencedSndeChunk.GetAllSubChunks().OfType<SoundEventSoundTracks>().FirstOrDefault()?.SoundTracks; // ISACT generated soundtracks
-                            if (soundTracks == null)
-                            {
-                                ExportInformationList.Add("Could not find sound track about this sound in the streaming data ICB");
-                                return;
-                            }
-
-                            foreach (var soundTrack in soundTracks)
-                            {
-                                var isbIndex = soundTrack.BufferIndex & 0xFFFF;
-                                var sampChunk = ibp.ISBBank.GetAllBankChunks().OfType<ISACTListBankChunk>().FirstOrDefault(x => x.ObjectType == "samp" && x.GetAllSubChunks().Any(a => a is IntBankChunk { ChunkName: "indx" } ac && ac.Value == isbIndex));
-                                if (sampChunk == null)
-                                {
-                                    ExportInformationList.Add($"Could not find samp resource index {isbIndex} in streaming ISB referenced by ICB");
-                                    continue;
-                                }
-
-                                if (sampChunk.SampleOffset != null)
-                                {
-                                    ExportInformationList.Add(sampChunk);
-                                    ExportInfoListBox.SelectedItem = sampChunk; // Select it so playback is easier to start
-                                }
-                                else
-                                {
-                                    ExportInformationList.Add("The ISB data for this entry does not list an external ISB offset for some reason");
-                                }
-                            }
-                        }
+                        var samples = ISACTAudio.GetSamples(exportEntry);
+                        foreach (var sample in samples)
+                            ExportInformationList.Add(sample);
+                        if (samples.Count == 0)
+                            ExportInformationList.Add("This export contains no playable audio.");
                         else
-                        {
-                            ExportInformationList.Add("Audio data can only load in the toolset if the streaming data is an export");
-                        }
+                            ExportInfoListBox.SelectedItem = samples[0];
+                    }
+                    catch (Exception exception)
+                    {
+                        ExportInformationList.Add(exception.Message);
                     }
                 }
             }
@@ -782,7 +697,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             ClearNavigationTargets();
             HircWwiseStreamPlaybackSource = null;
             CachedStreamSource = null;
-            wwiseStream = null;
+            CanEditBank = false;
             CurrentLoadedExport = null;
         }
 
@@ -878,7 +793,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             ExportInformationList.ClearEx();
             ClearNavigationTargets();
-            AllWems.Clear();
             HircWwiseStreamPlaybackSource = null;
 
             ExportInformationList.Add($"Audio file in Audio File Cache");
@@ -962,7 +876,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             try
             {
                 ExportInformationList.Clear();
-                AllWems.Clear();
                 HircWwiseStreamPlaybackSource = null;
 
                 CurrentLoadedISACTEntry = entry;
@@ -982,66 +895,28 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         #region Audio Playback
 
         /// <summary>
-        /// Gets a PCM stream of data (WAV) from either the currently loaded export or selected WEM
+        /// Gets a PCM (WAV) stream for the selected ISACT sample, AFC entry, WwiseStream or embedded WEM.
         /// </summary>
-        /// <param name="forcedWemFile">WEM that we will force to get a stream for</param>
-        /// <returns></returns>
-        public Stream GetPCMStream(ExportEntry forcedWwiseStreamExport = null, EmbeddedWEMFile forcedWemFile = null)
+        public Stream GetPCMStream()
         {
             if (CurrentLoadedISACTEntry != null)
-            {
                 return AudioStreamHelper.GetWaveStreamFromISBEntry(CurrentLoadedISACTEntry);
-            }
-
+            if (CurrentLoadedExport?.ClassName == "SoundNodeWave" && ExportInfoListBox.SelectedItem is ISACTListBankChunk entry)
+                return AudioStreamHelper.GetWaveStreamFromISBEntry(entry);
             if (CurrentLoadedAFCFileEntry != null)
+                return WwiseAudio.DecodeWave(CurrentLoadedAFCFileEntry.Entry.ReadRaw());
+
+            // A HIRC row can point playback at a WwiseStream other than the loaded export.
+            ExportEntry localCurrentExport = HircWwiseStreamPlaybackSource ?? CurrentLoadedExport;
+            if (localCurrentExport?.ClassName == "WwiseStream")
             {
-                return AudioStreamHelper.CreateWaveStreamFromRaw(CurrentLoadedAFCFileEntry.AFCPath, CurrentLoadedAFCFileEntry.Offset, CurrentLoadedAFCFileEntry.DataSize, CurrentLoadedAFCFileEntry.ME2);
+                var stream = localCurrentExport.GetBinaryData<WwiseStream>();
+                if (!stream.IsPCCStored && stream.GetPathToAFC() == "")
+                    return null;
+                return WwiseAudio.DecodeWave(stream.ReadRaw());
             }
-
-            ExportEntry localCurrentExport = forcedWwiseStreamExport ?? HircWwiseStreamPlaybackSource ?? CurrentLoadedExport;
-            if (localCurrentExport != null || forcedWemFile != null)
-            {
-                if (localCurrentExport?.ClassName == "WwiseStream")
-                {
-                    wwiseStream = localCurrentExport.GetBinaryData<WwiseStream>();
-
-                    if (wwiseStream.IsPCCStored || wwiseStream.GetPathToAFC() != "")
-                    {
-                        return wwiseStream.CreateWaveStream();
-                    }
-                }
-                else if (localCurrentExport?.ClassName == "SoundNodeWave")
-                {
-                    if (ExportInfoListBox.SelectedItem is ISACTListBankChunk bankEntry)
-                    {
-                        string isbName = null;
-                        try
-                        {
-                            // This is to prevent error if malformed names
-                            isbName = localCurrentExport.ObjectName.Instanced.Substring(0, localCurrentExport.ObjectName.Instanced.IndexOf(":"));
-                        }
-                        catch
-                        {
-                        }
-                        return AudioStreamHelper.GetWaveStreamFromISBEntry(bankEntry, isbName: isbName, game: localCurrentExport.Game);
-                    }
-                }
-                else if (forcedWemFile != null || (localCurrentExport?.ClassName == "WwiseBank"))
-                {
-                    object currentWEMItem = forcedWemFile ?? ExportInfoListBox.SelectedItem;
-                    if (currentWEMItem == null || currentWEMItem is string)
-                    {
-                        return null; //nothing selected, or current wem is not playable
-                    }
-
-                    var wemObject = (EmbeddedWEMFile)currentWEMItem;
-                    string basePath = $"{Path.GetTempPath()}ME3EXP_SOUND_{Guid.NewGuid()}";
-                    var outpath = basePath + ".wem";
-                    File.WriteAllBytes(outpath, wemObject.WemData);
-                    return AudioStreamHelper.ConvertRIFFToWaveVGMStream(outpath); //use vgmstream
-                }
-            }
-
+            if (ExportInfoListBox.SelectedItem is EmbeddedWEMFile wem)
+                return WwiseAudio.DecodeWave(wem.WemData);
             return null;
         }
 
@@ -1323,7 +1198,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void UpdateAudioStream()
         {
-            audioStream = GetPCMStream();
+            try
+            {
+                audioStream = GetPCMStream();
+            }
+            catch (Exception ex)
+            {
+                audioStream = null;
+                CachedStreamSource = null;
+                MessageBox.Show(ex.Message, "Audio playback failed");
+                return;
+            }
             if (CurrentLoadedISACTEntry != null)
             {
                 CachedStreamSource = CurrentLoadedISACTEntry;
@@ -1557,114 +1442,57 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         #region Audio Exporting
 
+        internal static void ExportISACTWave(ISACTListBankChunk entry)
+        {
+            var dialog = new SaveFileDialog
+            {
+                Filter = "Wave PCM File|*.wav",
+                FileName = Path.GetFileNameWithoutExtension(entry.TitleInfo.Value) + ".wav"
+            };
+            if (DirectoryMemory.ShowDialog(dialog) != true)
+                return;
+            try
+            {
+                AudioStreamHelper.ExportISACTWave(entry, dialog.FileName);
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(exception.Message, "ISACT export failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
         private void ExportAudio(object p)
         {
-            if (CurrentLoadedExport != null)
-            {
-                if (CurrentLoadedExport.ClassName == "WwiseStream")
-                {
-                    SaveFileDialog d = new SaveFileDialog
-                    {
-                        Filter = "Wave PCM File|*.wav",
-                        FileName = CurrentLoadedExport.ObjectName + ".wav"
-                    };
-                    if (DirectoryMemory.ShowDialog(d) == true)
-                    {
-                        WwiseStream w = CurrentLoadedExport.GetBinaryData<WwiseStream>();
-                        string wavPath = w.CreateWave();
-                        if (wavPath != null && File.Exists(wavPath))
-                        {
-                            File.Copy(wavPath, d.FileName, true);
-                        }
-
-                        MessageBox.Show("Done.");
-                    }
-                }
-
-                if (CurrentLoadedExport.ClassName == "WwiseBank")
-                {
-                    EmbeddedWEMFile currentWEMItem = (EmbeddedWEMFile)ExportInfoListBox.SelectedItem;
-                    SaveFileDialog d = new SaveFileDialog
-                    {
-                        Filter = "Wave PCM|*.wav",
-                        FileName = $"{CurrentLoadedExport.ObjectName}_0x{currentWEMItem.Id:X8}.wav"
-                    };
-                    if (DirectoryMemory.ShowDialog(d) == true)
-                    {
-                        Stream ms = GetPCMStream();
-                        ms.Seek(0, SeekOrigin.Begin);
-                        using (FileStream fs = new FileStream(d.FileName, FileMode.OpenOrCreate))
-                        {
-                            ms.CopyTo(fs);
-                            fs.Flush();
-                        }
-
-                        MessageBox.Show("Done.");
-                    }
-                }
-
-                if (CurrentLoadedExport.ClassName == "SoundNodeWave" && ExportInfoListBox.SelectedItem is ISACTListBankChunk bankEntry)
-                {
-                    var pcmStream = GetPCMStream();
-                    if (pcmStream == null)
-                    {
-                        MessageBox.Show("An error occurred converting the audio to .wav.", "Error converting", MessageBoxButton.OK, MessageBoxImage.Error);
-                        return;
-                    }
-
-                    SaveFileDialog d = new SaveFileDialog
-                    {
-                        Filter = "Wave PCM File|*.wav",
-                        FileName = CurrentLoadedExport.ObjectName.Instanced.GetPathWithoutInvalids() + ".wav"
-                    };
-                    if (DirectoryMemory.ShowDialog(d) == true)
-                    {
-                        pcmStream.WriteToFile(d.FileName);
-                        MessageBox.Show("Done.");
-                    }
-                }
-            }
-
             if (CurrentLoadedISACTEntry != null)
             {
-                SaveFileDialog d = new SaveFileDialog
-                {
-                    Filter = "Wave PCM File|*.wav",
-                    FileName = CurrentLoadedISACTEntry.TitleInfo.Value
-                };
-                    if (DirectoryMemory.ShowDialog(d) == true)
-                {
-                    MemoryStream waveStream = AudioStreamHelper.GetWaveStreamFromISBEntry(CurrentLoadedISACTEntry);
-                    waveStream.Seek(0, SeekOrigin.Begin);
-                    using (FileStream fs = new FileStream(d.FileName, FileMode.OpenOrCreate))
-                    {
-                        waveStream.CopyTo(fs);
-                        fs.Flush();
-                    }
-
-                    MessageBox.Show("Done.");
-                }
+                ExportISACTWave(CurrentLoadedISACTEntry);
+                return;
+            }
+            if (ExportInfoListBox.SelectedItem is ISACTListBankChunk entry)
+            {
+                ExportISACTWave(entry);
+                return;
             }
 
-            if (CurrentLoadedAFCFileEntry != null)
+            var afc = CurrentLoadedAFCFileEntry;
+            var wem = ExportInfoListBox.SelectedItem as EmbeddedWEMFile;
+            var export = CurrentLoadedExport;
+            var dialog = new SaveFileDialog
             {
-                string presetfilename = $"{Path.GetFileNameWithoutExtension(CurrentLoadedAFCFileEntry.AFCPath)}_{CurrentLoadedAFCFileEntry.Offset}.wav";
-                SaveFileDialog d = new SaveFileDialog
-                {
-                    Filter = "Wave PCM File|*.wav",
-                    FileName = presetfilename
-                };
-                    if (DirectoryMemory.ShowDialog(d) == true)
-                {
-                    Stream s = AudioStreamHelper.CreateWaveStreamFromRaw(CurrentLoadedAFCFileEntry.AFCPath, CurrentLoadedAFCFileEntry.Offset, CurrentLoadedAFCFileEntry.DataSize, CurrentLoadedAFCFileEntry.ME2);
-                    using (var fileStream = File.Create(d.FileName))
-                    {
-                        s.Seek(0, SeekOrigin.Begin);
-                        s.CopyTo(fileStream);
-                    }
-
-                    MessageBox.Show("Done.");
-                }
+                Filter = "Wave PCM File|*.wav",
+                FileName = afc != null ? $"{Path.GetFileNameWithoutExtension(afc.AFCPath)}_{afc.Offset}.wav"
+                    : wem != null ? $"{export.ObjectName.Instanced}_0x{wem.Id:X8}.wav" : $"{export.ObjectName.Instanced}.wav"
+            };
+            if (DirectoryMemory.ShowDialog(dialog) != true) return;
+            try
+            {
+                var media = afc?.Entry.ReadRaw() ?? wem?.WemData ?? export.GetBinaryData<WwiseStream>().ReadRaw();
+                WwiseAudio.ExportWave(media, dialog.FileName);
+                MessageBox.Show("Done.");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Wwise export failed");
             }
         }
 
@@ -1694,6 +1522,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         #region Audio Replacement
 
+        /// <summary>
+        /// Determines whether the selected ISACT sample or package audio export supports replacement.
+        /// </summary>
         private bool CanReplaceAudio(object obj)
         {
             if (CurrentLoadedISACTEntry != null && HostingControl is SoundplorerWPF soundplorer)
@@ -1702,14 +1533,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             if (CurrentLoadedExport.IsDefaultObject) return false;
             if (CurrentLoadedExport.ClassName == "WwiseStream")
             {
-                return CurrentLoadedExport.FileRef.Game is MEGame.ME3 or MEGame.LE2 or MEGame.LE3;
+                return WwiseAudio.SupportsReplacement(CurrentLoadedExport.Game);
             }
 
             if (CurrentLoadedExport.ClassName == "WwiseBank")
             {
-                object currentWEMItem = ExportInfoListBox.SelectedItem;
-                bool result = currentWEMItem != null && currentWEMItem is EmbeddedWEMFile && CurrentLoadedExport.FileRef.Game is MEGame.ME3 or MEGame.LE2 or MEGame.LE3;
-                return result;
+                return CanEditBank && ExportInfoListBox.SelectedItem is EmbeddedWEMFile &&
+                       WwiseAudio.SupportsReplacement(CurrentLoadedExport.Game);
             }
 
             if (Settings.PackageEditor_ShowExperiments && CurrentLoadedExport.ClassName == "SoundNodeWave")
@@ -1721,22 +1551,22 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return false;
         }
 
+        /// <summary>
+        /// Dispatches replacement to the handler for an external ISB sample or package audio export.
+        /// </summary>
         private async void ReplaceAudio(object obj)
         {
             if (CurrentLoadedISACTEntry != null)
             {
+                // External ISBs need refreshed package offsets after replacement.
                 await ReplaceExternalISBSample();
                 return;
             }
             if (CurrentLoadedExport == null) return;
-            if (CurrentLoadedExport.ClassName == "WwiseStream")
+            if (CurrentLoadedExport.ClassName is "WwiseStream" or "WwiseBank")
             {
                 await ReplaceAudioFromWave();
-            }
-
-            if (CurrentLoadedExport.ClassName == "WwiseBank")
-            {
-                ReplaceEmbeddedWEMFromWave();
+                return;
             }
 
             if (CurrentLoadedExport.ClassName == "SoundNodeWave")
@@ -1745,40 +1575,42 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
+        /// <summary>
+        /// Converts a non-WAV input (such as MP3) to a temporary 16-bit PCM WAV for the ISACT encoders.
+        /// The caller deletes the returned file.
+        /// </summary>
+        private static string CreateTemporaryPcmWave(string sourceFile)
+        {
+            string temporaryWave = Path.Combine(Path.GetTempPath(), $"LEX_ISACTReplaceInput_{Guid.NewGuid():N}.wav");
+            try
+            {
+                AudioInputConverter.ConvertToPcmWave(sourceFile, temporaryWave);
+                return temporaryWave;
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(temporaryWave)) File.Delete(temporaryWave);
+                }
+                catch
+                {
+                    // Best-effort cleanup of a partial temp file; preserve the original error.
+                }
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Replaces the selected external ISB sample and optionally refreshes its package metadata.
+        /// </summary>
         private async Task ReplaceExternalISBSample()
         {
             if (CurrentLoadedISACTEntry == null || HostingControl is not SoundplorerWPF soundplorer ||
                 !File.Exists(soundplorer.LoadedISBFilePath))
                 return;
 
-            var audioDialog = new OpenFileDialog
-            {
-                Title = $"Replace {CurrentLoadedISACTEntry.TitleInfo.Value}",
-                Filter = AudioInputConverter.OpenFileDialogFilter,
-                CustomPlaces = AppDirectories.GameCustomPlaces
-            };
-            if (DirectoryMemory.ShowDialog(audioDialog, Window.GetWindow(this)) != true)
-                return;
-
-            string packagePath = null;
-            MessageBoxResult updatePackage = MessageBox.Show(
-                "A replacement changes compressed sizes and external ISB offsets. The matching BioSoundNodeWaveStreamingData should also be refreshed.\n\nSelect the package containing it now?",
-                "Refresh LE1 streaming metadata", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            if (updatePackage == MessageBoxResult.Cancel)
-                return;
-            if (updatePackage == MessageBoxResult.Yes)
-            {
-                var packageDialog = new OpenFileDialog
-                {
-                    Title = "Select the package containing BioSoundNodeWaveStreamingData",
-                    Filter = "Unreal package (*.pcc;*.upk)|*.pcc;*.upk",
-                    CustomPlaces = AppDirectories.GameCustomPlaces
-                };
-                if (DirectoryMemory.ShowDialog(packageDialog, Window.GetWindow(this)) != true)
-                    return;
-                packagePath = packageDialog.FileName;
-            }
-
+            // A publication from another window can reload the selection while a picker is open.
             IntBankChunk sampleIndexChunk = CurrentLoadedISACTEntry.GetChunk("indx") as IntBankChunk;
             if (sampleIndexChunk is null)
             {
@@ -1787,48 +1619,56 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            string normalizedWave = Path.Combine(Path.GetTempPath(), $"LEX_ISACTReplaceInput_{Guid.NewGuid():N}.wav");
+            string bankPath = soundplorer.LoadedISBFilePath;
+            int sampleIndex = sampleIndexChunk.Value;
+            string sampleName = CurrentLoadedISACTEntry.TitleInfo.Value;
+
+            var audioDialog = new OpenFileDialog
+            {
+                Title = $"Replace {sampleName}",
+                Filter = AudioInputConverter.OpenFileDialogFilter,
+                CustomPlaces = AppDirectories.GameCustomPlaces
+            };
+            if (DirectoryMemory.ShowDialog(audioDialog, Window.GetWindow(this)) != true)
+                return;
+
+            string[] packages = [];
+            MessageBoxResult updatePackage = MessageBox.Show(
+                "Replacing audio can shift offsets in every package that uses this ISB.\n\nSelect all matching LE1 packages to refresh now?",
+                "Refresh LE1 streaming metadata", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (updatePackage == MessageBoxResult.Cancel)
+                return;
+            if (updatePackage == MessageBoxResult.Yes)
+            {
+                packages = SoundplorerWPF.SelectStreamingPackages(Window.GetWindow(this));
+                if (packages.Length == 0)
+                    return;
+            }
+
+            string temporaryWave = null;
             try
             {
-                AudioInputConverter.ConvertToPcmWave(audioDialog.FileName, normalizedWave);
-                using (var waveReader = new WaveFileReader(normalizedWave))
-                {
-                    if (waveReader.WaveFormat.Channels is not (1 or 2))
-                        throw new InvalidDataException("ISACT dialogue audio must be mono or stereo.");
-                }
-
-                string bankBuilderPath = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-                    "ISACT", "ISACT SDK", "Win", "Bin", "BankBuilder.exe");
-                if (!File.Exists(bankBuilderPath))
-                {
-                    var builderDialog = new OpenFileDialog
-                    {
-                        Title = "Select BankBuilder.exe",
-                        Filter = "BankBuilder.exe|BankBuilder.exe|Executable (*.exe)|*.exe"
-                    };
-                    if (DirectoryMemory.ShowDialog(builderDialog, Window.GetWindow(this)) != true)
-                        return;
-                    bankBuilderPath = builderDialog.FileName;
-                }
-
+                // Release the loaded ISB before replacing it on disk.
                 FreeAudioResources();
                 HostingControl.IsBusy = true;
                 HostingControl.BusyText = "Compiling and replacing ISACT sample";
-                var result = await ISACTDialogueBankBuilder.ReplaceFinalBankSampleFromWave(
-                    soundplorer.LoadedISBFilePath, sampleIndexChunk.Value, normalizedWave,
-                    soundplorer.LoadedISBFilePath, bankBuilderPath);
-
-                if (packagePath is not null)
-                    await Task.Run(() => RefreshExternalISBMetadata(packagePath, result.ISBPath));
-
-                soundplorer.ReloadLoadedISB();
-                string packageMessage = packagePath is null
-                    ? "\n\nThe ISB was updated, but the package metadata was not. Refresh its BSNWSD before testing in game."
-                    : "\n\nThe matching BSNWSD metadata was also refreshed.";
-                MessageBox.Show($"Replaced sample {result.SampleIndex}: {result.SampleName}{packageMessage}",
+                string inputWave;
+                if (Path.GetExtension(audioDialog.FileName).Equals(".wav", StringComparison.OrdinalIgnoreCase))
+                {
+                    inputWave = audioDialog.FileName;
+                }
+                else
+                {
+                    temporaryWave = await Task.Run(() => CreateTemporaryPcmWave(audioDialog.FileName));
+                    inputWave = temporaryWave;
+                }
+                var result = await ISACTBankBuilder.ReplaceFinalBankSampleFromWave(bankPath, sampleIndex, inputWave,
+                    bankPath, expectedSampleName: sampleName, packagePaths: packages);
+                SoundplorerWPF.ReloadPublishedBanks(bankPath);
+                MessageBox.Show($"Replaced sample {result.SampleIndex}: {result.SampleName}\n\n" +
+                    $"Refreshed {packages.Length} package(s). For any other packages using this ISB, use ISACT > Refresh streaming metadata.",
                     "ISACT sample replaced", MessageBoxButton.OK,
-                    packagePath is null ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                    packages.Length == 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
             }
             catch (Exception exception)
             {
@@ -1837,51 +1677,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             finally
             {
                 HostingControl.IsBusy = false;
-                if (File.Exists(normalizedWave)) File.Delete(normalizedWave);
+                if (temporaryWave != null && File.Exists(temporaryWave)) File.Delete(temporaryWave);
             }
-        }
-
-        private static void RefreshExternalISBMetadata(string packagePath, string isbPath)
-        {
-            string isbTitle;
-            using (var stream = File.OpenRead(isbPath))
-            {
-                var bank = new ISACTBank(stream);
-                isbTitle = bank.BankChunks.OfType<TitleBankChunk>().FirstOrDefault()?.Value
-                    ?? throw new InvalidDataException("The updated ISB has no bank title.");
-            }
-
-            using IMEPackage package = MEPackageHandler.OpenMEPackage(packagePath, forceLoadFromDisk: true);
-            if (package.Game != MEGame.LE1)
-                throw new InvalidDataException("The streaming-data package must be an LE1 package.");
-            var matches = package.Exports.Where(export => export.ClassName == "BioSoundNodeWaveStreamingData")
-                .Where(export =>
-                {
-                    try
-                    {
-                        string embeddedTitle = export.GetBinaryData<BioSoundNodeWaveStreamingData>().BankPair.ISBBank
-                            .BankChunks.OfType<TitleBankChunk>().FirstOrDefault()?.Value;
-                        return embeddedTitle?.Equals(isbTitle, StringComparison.OrdinalIgnoreCase) == true;
-                    }
-                    catch
-                    {
-                        return false;
-                    }
-                }).ToList();
-            if (matches.Count != 1)
-                throw new InvalidDataException(
-                    $"Expected exactly one BSNWSD for '{isbTitle}' in the selected package, but found {matches.Count}.");
-
-            ISACTHelper.RefreshStreamingDataSampleBank(matches[0], isbPath);
-            package.Save();
         }
 
         private void ReplaceEmbeddedSoundNodeWave()
         {
-            //#if !DEBUG
-            //            MessageBox.Show("This feature is disabled due to stability issues, please check back later.");
-            //            return;
-            //#endif
             var replacementTarget = ExportInfoListBox.SelectedItem as ISACTListBankChunk;
             if (replacementTarget == null)
                 return;
@@ -1897,272 +1698,135 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 return;
             }
-            /*
-            if (conversionSettings == null)
+
+            string temporaryWave = null;
+            try
             {
-                SoundReplaceOptionsDialog srod = new SoundReplaceOptionsDialog(Window.GetWindow(this), false, Pcc.Game);
-                if (srod.ShowDialog().Value)
+                if (replacementTarget.GetChunk("indx") is not IntBankChunk index)
+                    throw new InvalidDataException("The selected recording has no resource index.");
+                FreeAudioResources();
+                string inputWave;
+                if (Path.GetExtension(d.FileName).Equals(".wav", StringComparison.OrdinalIgnoreCase))
                 {
-                    conversionSettings = srod.ChosenSettings;
+                    inputWave = d.FileName;
                 }
                 else
                 {
-                    return; //user didn't choose any settings
+                    temporaryWave = CreateTemporaryPcmWave(d.FileName);
+                    inputWave = temporaryWave;
                 }
-            }*/
-
-            var quality = 0.8f; // Changable with UI?
-            byte[] wavData;
-            try
-            {
-                wavData = ReadAudioInputAsWaveBytes(d.FileName);
+                var export = CurrentLoadedExport;
+                ISACTAudio.ReplaceEmbeddedSample(export, index.Value, inputWave,
+                    expectedSampleName: replacementTarget.TitleInfo.Value);
+                if (CurrentLoadedExport == export)
+                {
+                    LoadExport(export);
+                    var updated = ExportInformationList.OfType<ISACTListBankChunk>()
+                        .FirstOrDefault(sample => sample.GetChunk("indx") is IntBankChunk sampleIndex && sampleIndex.Value == index.Value);
+                    if (updated != null)
+                        ExportInfoListBox.SelectedItem = updated;
+                    UpdateAudioStream();
+                }
             }
             catch (Exception exception)
             {
-                MessageBox.Show($"Audio conversion failed:\n{exception.Message}", "Audio conversion failed",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-                return;
-            }
-
-            if (wavData.Length < 0x2E)
-            {
-                MessageBox.Show("The specified file is not a valid .wav file.");
-                return;
-            }
-
-            var oggData = ISACTHelperExtended.ConvertWaveToOgg(wavData, quality);
-            if (oggData == null)
-            {
-                MessageBox.Show("An error occurred converting the file to .ogg.", "Error converting", MessageBoxButton.OK, MessageBoxImage.Error);
-                return;
-            }
-#if DEBUG
-            // File.WriteAllBytes(@"C:\users\mgame\desktop\ogg.ogg", oggData);
-#endif
-
-            var bin = ObjectBinary.From<SoundNodeWave>(CurrentLoadedExport);
-            var isactBankPair = ISACTHelper.GetPairedBanks(bin.RawData);
-            using (var wfr = new WaveFileReader(new MemoryStream(wavData)))
-            {
-                var allChunks = isactBankPair.ISBBank.GetAllBankChunks();
-                // Find same bank chunk
-                var listChunk = allChunks.OfType<ISACTListBankChunk>().FirstOrDefault(x => x.ChunkDataStartOffset == replacementTarget.ChunkDataStartOffset);
-                if (listChunk == null)
-                {
-                    MessageBox.Show("Could not find original audio to replace! This is a bug.");
-                    return;
-                }
-
-                listChunk.GetChunk(DataBankChunk.FixedChunkTitle).RawData = oggData; // Update ogg data.
-
-                var c2Chunk = listChunk.GetChunk(CompressionInfoBankChunk.FixedChunkTitle) as CompressionInfoBankChunk;
-                c2Chunk.TotalSize = oggData.Length;
-                c2Chunk.CurrentFormat = CompressionInfoBankChunk.ISACTCompressionFormat.OGGVORBIS;
-                c2Chunk.TargetFormat = CompressionInfoBankChunk.ISACTCompressionFormat.OGGVORBIS;
-                c2Chunk.CompressionQuality = quality;
-
-                var sinfChunk = listChunk.GetChunk(SampleInfoBankChunk.FixedChunkTitle) as SampleInfoBankChunk;
-                sinfChunk.TimeLength = (int)wfr.TotalTime.TotalMilliseconds;
-                sinfChunk.ByteLength = (int)wfr.Length; // Appears to be the size of the original WAV data segment, maybe this is the size of the buffer
-                // it will need to allocate for decompressed sample data
-                sinfChunk.BufferOffset = 0; // Pretty sure this is always zero
-                sinfChunk.BitsPerSample = (ushort)wfr.WaveFormat.BitsPerSample;
-                sinfChunk.SamplesPerSecond = wfr.WaveFormat.SampleRate;
-
-                var channelChunk = listChunk.GetChunk(ChannelBankChunk.FixedChunkTitle) as ChannelBankChunk;
-                channelChunk.ChannelCount = wfr.WaveFormat.Channels;
-                // Not sure if other data needs to be updated here.
-
-            }
-
-            bin.RawData = ISACTHelper.SerializePairedBanks(isactBankPair);
-            CurrentLoadedExport.WriteBinary(bin);
-        }
-
-        private static byte[] ReadAudioInputAsWaveBytes(string sourceFile)
-        {
-            if (Path.GetExtension(sourceFile).Equals(".wav", StringComparison.OrdinalIgnoreCase))
-            {
-                return File.ReadAllBytes(sourceFile);
-            }
-
-            var temporaryWave = Path.Combine(Path.GetTempPath(), $"LEX_AudioInput_{Guid.NewGuid():N}.wav");
-            try
-            {
-                AudioInputConverter.ConvertToPcmWave(sourceFile, temporaryWave);
-                return File.ReadAllBytes(temporaryWave);
+                MessageBox.Show(exception.Message, "ISACT replacement failed", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
-                File.Delete(temporaryWave);
-            }
-        }
-
-        private async void ReplaceEmbeddedWEMFromWave(string sourceFile = null, WwiseConversionSettingsPackage conversionSettings = null)
-        {
-            if (ExportInfoListBox.SelectedItem is EmbeddedWEMFile wemToReplace && (CurrentLoadedExport.FileRef.Game.IsGame3() || CurrentLoadedExport.FileRef.Game == MEGame.LE2))
-            {
-                if (sourceFile == null)
-                {
-                    OpenFileDialog d = new OpenFileDialog
-                    {
-                        Filter = AudioInputConverter.OpenFileDialogFilter,
-                        CustomPlaces = AppDirectories.GameCustomPlaces
-                    };
-                    bool? res = DirectoryMemory.ShowDialog(d);
-                    if (res.HasValue && res.Value)
-                    {
-                        sourceFile = d.FileName;
-                    }
-                    else
-                    {
-                        return;
-                    }
-
-                    if (conversionSettings == null)
-                    {
-                        SoundReplaceOptionsDialog srod = new SoundReplaceOptionsDialog(Window.GetWindow(this), false, Pcc.Game);
-                        if (srod.ShowDialog().Value)
-                        {
-                            conversionSettings = srod.ChosenSettings;
-                        }
-                        else
-                        {
-                            return; //user didn't choose any settings
-                        }
-                    }
-                }
-
-                try
-                {
-                    var convertedFile = await WwiseAudioConversion.ConvertAsync(Pcc.Game, sourceFile, conversionSettings);
-                    ReplaceEmbeddedWEMFromWwiseEncodedFile(convertedFile, wemToReplace);
-                }
-                catch (Exception exception)
-                {
-                    MessageBox.Show($"Audio conversion failed:\n{exception.Message}", "Audio conversion failed",
-                        MessageBoxButton.OK, MessageBoxImage.Error);
-                }
+                if (temporaryWave != null && File.Exists(temporaryWave)) File.Delete(temporaryWave);
             }
         }
 
         /// <summary>
-        /// Rewrites the soundbank export with new data from the Wwise Encoded Audio file (.ogg or .wem)
+        /// Encodes a WAV or MP3 file and replaces a WwiseStream, or the embedded WEM selected in a WwiseBank.
+        /// A pre-encoded .ogg/.wem can also be chosen for an embedded WEM. Streams can optionally replace every
+        /// export with the same name in a folder of packages.
         /// </summary>
-        /// <param name="oggPath"></param>
-        /// <param name="wem"></param>
-        private void ReplaceEmbeddedWEMFromWwiseEncodedFile(string oggPath, EmbeddedWEMFile wem)
-        {
-            if (oggPath == null)
-            {
-                OpenFileDialog d = new OpenFileDialog
-                {
-                    Filter = Pcc.Game is MEGame.ME3 ? "Wwise Encoded Ogg|*.ogg" : "Wwise Wem File|*.wem",
-                    CustomPlaces = AppDirectories.GameCustomPlaces
-                };
-            bool? res = DirectoryMemory.ShowDialog(d);
-                if (res.HasValue && res.Value)
-                {
-                    oggPath = d.FileName;
-                }
-                else
-                {
-                    return;
-                }
-            }
-            StopPlaying();
-            byte[] replacementAudio = AudioStreamHelper.ReadAudioForImport(oggPath, Pcc.Game);
-
-            //Update the EmbeddedWEMFile. As this is an object it will be updated in the references.
-            if (wem.HasBeenFixed)
-            {
-                wem.OriginalWemData = replacementAudio;
-            }
-            else
-            {
-                wem.WemData = replacementAudio;
-            }
-            CurrentLoadedWwisebank.EmbeddedFiles.Empty(AllWems.Count);
-            CurrentLoadedWwisebank.EmbeddedFiles.AddRange(AllWems.Select(w => new KeyValuePair<uint, byte[]>(w.Id, w.HasBeenFixed ? w.OriginalWemData : w.WemData)));
-            CurrentLoadedExport.WriteBinary(CurrentLoadedWwisebank);
-            UpdateAudioStream();
-        }
-
         public async Task ReplaceAudioFromWave(string sourceFile = null, ExportEntry forcedExport = null, WwiseConversionSettingsPackage conversionSettings = null)
         {
-            ExportEntry exportToReplace = forcedExport ?? CurrentLoadedExport;
-            if (exportToReplace == null)
-            {
-                return;
-            }
+            var export = forcedExport ?? CurrentLoadedExport;
+            if (export == null || export.IsDefaultObject || !WwiseAudio.SupportsReplacement(export.Game)) return;
+            if (export.ClassName == "WwiseBank" && !CanEditBank) return;
+            var wem = export.ClassName == "WwiseBank" ? ExportInfoListBox.SelectedItem as EmbeddedWEMFile : null;
+            if (wem == null && export.ClassName != "WwiseStream") return;
 
             if (sourceFile == null)
             {
-                OpenFileDialog d = new OpenFileDialog
-                {
-                    Filter = AudioInputConverter.OpenFileDialogFilter,
-                    CustomPlaces = AppDirectories.GameCustomPlaces
-                };
-                if (DirectoryMemory.ShowDialog(d) == true)
-                {
-                    sourceFile = d.FileName;
-                }
-                else
-                {
-                    return;
-                }
+                string filter = AudioInputConverter.OpenFileDialogFilter;
+                if (wem != null) filter += export.Game == MEGame.ME3 ? "|Wwise Encoded Ogg|*.ogg" : "|Wwise WEM|*.wem";
+                var dialog = new OpenFileDialog { Filter = filter, CustomPlaces = AppDirectories.GameCustomPlaces };
+                if (DirectoryMemory.ShowDialog(dialog) != true) return;
+                sourceFile = dialog.FileName;
             }
 
-            if (conversionSettings == null)
+            bool preEncoded = wem != null && !AudioInputConverter.IsSupportedAudioFile(sourceFile);
+            if (!preEncoded && conversionSettings == null)
             {
-                SoundReplaceOptionsDialog srod = new SoundReplaceOptionsDialog(Window.GetWindow(this), Pcc.Game.IsGame3(), Pcc.Game, exportToReplace.GetProperty<NameProperty>("Filename").Value, showBulkReplaceOption: true);
-                if (srod.ShowDialog() == true)
-                {
-                    conversionSettings = srod.ChosenSettings;
-                }
-                else
-                {
-                    return; //user didn't choose any settings
-                }
+                var options = new SoundReplaceOptionsDialog(Window.GetWindow(this), wem == null && export.Game.IsGame3(),
+                    export.Game, wem == null ? export.GetProperty<NameProperty>("Filename")?.Value.Instanced : null,
+                    showBulkReplaceOption: wem == null);
+                if (options.ShowDialog() != true) return;
+                conversionSettings = options.ChosenSettings;
             }
 
-            //Convert and replace
-            if (HostingControl != null)
-            {
-                HostingControl.BusyText = conversionSettings.BulkReplaceSameExportName ? "Converting and bulk replacing audio" : "Converting and replacing audio";
-                HostingControl.IsBusy = true;
-            }
-
-            BulkSoundReplaceResult bulkReplaceResult;
+            bool bulkReplace = wem == null && conversionSettings?.BulkReplaceSameExportName == true;
+            BulkSoundReplaceResult bulkReplaceResult = null;
             try
             {
-                bulkReplaceResult = await Task.Run(async () =>
+                StopPlaying();
+                if (HostingControl != null)
                 {
-                    var conversion = await WwiseAudioConversion.ConvertAsync(Pcc.Game, sourceFile, conversionSettings);
-                    if (conversionSettings.BulkReplaceSameExportName)
-                    {
-                        return BulkReplaceAudioFromWwiseEncodedFile(conversion, exportToReplace, conversionSettings.UpdateReferencedEvents, conversionSettings.DestinationAFCFile, conversionSettings.BulkReplaceFolder);
-                    }
+                    HostingControl.BusyText = bulkReplace ? "Converting and bulk replacing audio" : "Converting and replacing audio";
+                    HostingControl.IsBusy = true;
+                }
 
-                    ReplaceAudioFromWwiseEncodedFile(conversion, exportToReplace, conversionSettings.UpdateReferencedEvents, conversionSettings.DestinationAFCFile);
-                    return null;
-                });
+                MEGame game = export.Game;
+                int sampleRate = conversionSettings?.TargetSamplerate ?? 0;
+                byte[] encoded = preEncoded
+                    ? AudioStreamHelper.ReadAudioForImport(sourceFile, game)
+                    : await Task.Run(() => WwiseAudioEncoder.Encode(game, sourceFile, sampleRate));
+
+                if (wem == null)
+                {
+                    if (bulkReplace)
+                    {
+                        bulkReplaceResult = await Task.Run(() => BulkReplaceAudioFromWwiseEncodedFile(encoded, export,
+                            conversionSettings.UpdateReferencedEvents, conversionSettings.DestinationAFCFile,
+                            conversionSettings.BulkReplaceFolder));
+                    }
+                    else
+                    {
+                        WwiseAudio.ReplaceStream(export, encoded, conversionSettings.DestinationAFCFile, conversionSettings.UpdateReferencedEvents);
+                    }
+                }
+                else
+                {
+                    var bank = WwiseAudio.ReplaceEmbedded(export, wem.Id, encoded);
+                    if (CurrentLoadedExport == export)
+                    {
+                        CurrentLoadedWwisebank = bank;
+                        int index = ExportInformationList.IndexOf(wem);
+                        if (index >= 0)
+                        {
+                            bool selected = ExportInfoListBox.SelectedItem == wem;
+                            ExportInformationList[index] = new EmbeddedWEMFile(bank.EmbeddedFiles[wem.Id], wem.Name, wem.Id);
+                            if (selected) ExportInfoListBox.SelectedIndex = index;
+                        }
+                    }
+                }
+                if (CurrentLoadedExport == export) UpdateAudioStream();
             }
-            catch (Exception exception)
+            catch (Exception ex)
             {
-                MessageBox.Show($"Audio conversion failed:\n{exception.Message}", "Audio conversion failed",
+                MessageBox.Show($"Audio replacement failed:\n{ex.Message}", "Wwise replacement failed",
                     MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
             finally
             {
-                if (HostingControl != null)
-                {
-                    HostingControl.IsBusy = false;
-                }
+                if (HostingControl != null) HostingControl.IsBusy = false;
             }
-
-            UpdateAudioStream();
 
             if (bulkReplaceResult != null)
             {
@@ -2178,67 +1842,66 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         }
 
         /// <summary>
-        /// Replaces the audio in the current loaded export, or the forced export. Will prompt user for a Wwise Encoded Audio file. (.ogg for ME3, .wem otherwise)
+        /// Replaces a WwiseStream with an already Wwise-encoded file (.ogg for ME3, .wem for LE2/LE3).
         /// </summary>
-        /// <param name="forcedExport">Export to update. If null, the currently loaded one is used instead.</param>
-        /// <param name="updateReferencedEvents">If true will find all WwiseEvents referencing this export and update their Duration property</param>
         public void ReplaceAudioFromWwiseEncodedFile(string filePath = null, ExportEntry forcedExport = null, bool updateReferencedEvents = false, string destAFCBasename = null)
         {
-            StopPlaying();
-            ExportEntry exportToWorkOn = forcedExport ?? CurrentLoadedExport;
-            if (exportToWorkOn != null && exportToWorkOn.ClassName == "WwiseStream")
+            var export = forcedExport ?? CurrentLoadedExport;
+            if (export?.ClassName != "WwiseStream" || export.IsDefaultObject || !WwiseAudio.SupportsReplacement(export.Game)) return;
+            if (filePath == null)
             {
-                WwiseStream w = exportToWorkOn.GetBinaryData<WwiseStream>();
-                if (filePath == null)
+                var dialog = new OpenFileDialog
                 {
-                    OpenFileDialog d = new OpenFileDialog
+                    Filter = export.Game == MEGame.ME3 ? "Wwise Encoded Ogg|*.ogg" : "Wwise Wem File|*.wem",
+                    CustomPlaces = AppDirectories.GameCustomPlaces
+                };
+                if (DirectoryMemory.ShowDialog(dialog) != true) return;
+                filePath = dialog.FileName;
+            }
+            try
+            {
+                string destination = destAFCBasename;
+                if (destination == null)
+                {
+                    var stream = export.GetBinaryData<WwiseStream>();
+                    destination = stream.GetPathToAFC();
+                    if (!stream.IsPCCStored && string.IsNullOrEmpty(destination))
                     {
-                        Filter = Pcc.Game is MEGame.ME3 ? "Wwise Encoded Ogg|*.ogg" : "Wwise Wem File|*.wem",
-                        CustomPlaces = AppDirectories.GameCustomPlaces
-                    };
-            bool? res = DirectoryMemory.ShowDialog(d);
-                    if (res.HasValue && res.Value)
-                    {
-                        filePath = d.FileName;
-                    }
-                    else
-                    {
-                        return;
+                        var afc = new OpenFileDialog { Filter = $"{stream.Filename}.afc|{stream.Filename}.afc" };
+                        if (DirectoryMemory.ShowDialog(afc) != true) return;
+                        destination = afc.FileName;
                     }
                 }
-
-                ReplaceWwiseStreamAudio(exportToWorkOn, filePath, updateReferencedEvents, destAFCBasename);
+                StopPlaying();
+                WwiseAudio.ReplaceStream(export, AudioStreamHelper.ReadAudioForImport(filePath, export.Game),
+                    string.IsNullOrEmpty(destination) ? null : destination, updateReferencedEvents);
+                if (CurrentLoadedExport == export) UpdateAudioStream();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Wwise replacement failed");
             }
         }
 
-        private static bool ReplaceWwiseStreamAudio(ExportEntry exportToWorkOn, string filePath, bool updateReferencedEvents, string destAFCBasename)
+        private static bool ReplaceWwiseStreamAudio(ExportEntry exportToWorkOn, byte[] encoded, bool updateReferencedEvents, string destAFCBasename)
         {
             if (exportToWorkOn?.ClassName != "WwiseStream")
             {
                 return false;
             }
 
-            WwiseStream w = exportToWorkOn.GetBinaryData<WwiseStream>();
-            w.ImportFromFile(filePath, w.GetPathToAFC(destAFCBasename), destAFCBasename);
-            exportToWorkOn.WriteBinary(w);
-
-            if (updateReferencedEvents)
-            {
-                var ms = (float)w.GetAudioInfo().GetLength().TotalMilliseconds;
-                WwiseHelper.UpdateReferencedWwiseEventLengths(exportToWorkOn, ms);
-            }
-
+            WwiseAudio.ReplaceStream(exportToWorkOn, encoded, destAFCBasename, updateReferencedEvents);
             return true;
         }
 
-        private BulkSoundReplaceResult BulkReplaceAudioFromWwiseEncodedFile(string filePath, ExportEntry sourceExport, bool updateReferencedEvents, string destAFCBasename, string folderPath)
+        private static BulkSoundReplaceResult BulkReplaceAudioFromWwiseEncodedFile(byte[] encoded, ExportEntry sourceExport, bool updateReferencedEvents, string destAFCBasename, string folderPath)
         {
             BulkSoundReplaceResult result = new BulkSoundReplaceResult();
             string targetName = sourceExport.ObjectName.Instanced;
             string targetClass = sourceExport.ClassName;
             string currentPackagePath = Path.GetFullPath(sourceExport.FileRef.FilePath);
 
-            int currentPackageUpdates = ReplaceMatchingAudioExports(sourceExport.FileRef, targetName, targetClass, filePath, updateReferencedEvents, destAFCBasename);
+            int currentPackageUpdates = ReplaceMatchingAudioExports(sourceExport.FileRef, targetName, targetClass, encoded, updateReferencedEvents, destAFCBasename);
             if (currentPackageUpdates > 0)
             {
                 sourceExport.FileRef.Save();
@@ -2263,7 +1926,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         continue;
                     }
 
-                    int updatedExports = ReplaceMatchingAudioExports(package, targetName, targetClass, filePath, updateReferencedEvents, destAFCBasename);
+                    int updatedExports = ReplaceMatchingAudioExports(package, targetName, targetClass, encoded, updateReferencedEvents, destAFCBasename);
                     if (updatedExports <= 0)
                     {
                         continue;
@@ -2282,12 +1945,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return result;
         }
 
-        private static int ReplaceMatchingAudioExports(IMEPackage package, string targetName, string targetClass, string filePath, bool updateReferencedEvents, string destAFCBasename)
+        private static int ReplaceMatchingAudioExports(IMEPackage package, string targetName, string targetClass, byte[] encoded, bool updateReferencedEvents, string destAFCBasename)
         {
             int updatedExports = 0;
             foreach (ExportEntry export in package.Exports.Where(x => x.ClassName == targetClass && x.ObjectName.Instanced.Equals(targetName, StringComparison.OrdinalIgnoreCase)))
             {
-                if (ReplaceWwiseStreamAudio(export, filePath, updateReferencedEvents, destAFCBasename))
+                if (ReplaceWwiseStreamAudio(export, encoded, updateReferencedEvents, destAFCBasename))
                 {
                     updatedExports++;
                 }
@@ -2563,7 +2226,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 ? string.Empty
                 : AudioStreamHelper.GetHircObjTypeString(hirc.ObjType));
 
-        private bool CanSaveHIRCHex() => HIRCHexChanged;
+        private bool CanSaveHIRCHex() => CanEditBank && HIRCHexChanged;
 
         private void SaveHIRCHex()
         {
@@ -2839,7 +2502,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 s += $", HIRC Object (by ID) Index: {referencedHIRCbyID.Index}";
                             }
 
-                            EmbeddedWEMFile referencedWEMbyID = AllWems.FirstOrDefault(x => x.Id == val);
+                            EmbeddedWEMFile referencedWEMbyID = ExportInformationList.OfType<EmbeddedWEMFile>().FirstOrDefault(x => x.Id == val);
 
                             if (referencedWEMbyID != null)
                             {
@@ -2906,7 +2569,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void CloneHIRCObject(object sender, RoutedEventArgs e)
         {
-            if (HIRC_ListBox.SelectedItem is HIRCDisplayObject h)
+            if (CanEditBank && HIRC_ListBox.SelectedItem is HIRCDisplayObject h)
             {
                 WwiseBankParsed.HIRCObject clone = CreateHircObjectFromHex(h.Data).Clone();
                 var cloneDisplay = new HIRCDisplayObject(HIRCObjects.Count, clone, Pcc.Game)

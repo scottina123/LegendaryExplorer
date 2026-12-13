@@ -35,9 +35,9 @@ public class EditorActorProxy : ActorProxy
     /// <summary>Fork: how it's classified (its category and coverage), which a copy of it is classified by. Null for a failed view</summary>
     internal ActorClassInfo ClassInfo => info;
 
-    internal EditorActorProxy(IActorEditorContext context, ExportEntry export, ActorClassInfo info) : base(export)
+    internal EditorActorProxy(IActorEditorContext context, ExportEntry export, ActorClassInfo info)
+        : base(export, context)
     {
-        Editor = context;
         category = info.Category;
         this.info = info;
         previewContext = context;
@@ -158,9 +158,9 @@ public class EditorActorProxy : ActorProxy
         Track(EffectiveLightingProperties.ClassDefault(cylinder, cache));
     }
 
-    private EditorActorProxy(IActorEditorContext context, ExportEntry export, string failure) : base(export)
+    private EditorActorProxy(IActorEditorContext context, ExportEntry export, string failure)
+        : base(export, context)
     {
-        Editor = context;
         category = "Unsupported";
         coverage = new(ActorRepresentation.Unsupported, $"Could not load actor preview: {failure}");
     }

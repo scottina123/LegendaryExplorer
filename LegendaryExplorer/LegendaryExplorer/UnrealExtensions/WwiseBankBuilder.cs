@@ -1,4 +1,5 @@
 using System;
+using LegendaryExplorerCore.Sound.Wwise;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -30,20 +31,7 @@ internal static class WwiseBankBuilder
     private const string PlayActionTemplate = "AxIAAADiy7g3AwS5w3QnAAAABBb684k=";
     private const string StopActionTemplate = "AxAAAADjMU8WAwG5w3QnAAAABAYA";
 
-    internal static uint GenerateId(string name)
-    {
-        uint hash = 2166136261;
-        foreach (byte character in Encoding.UTF8.GetBytes(name))
-        {
-            // The SDK folds ASCII capitals on the UTF-8 byte sequence; Unicode bytes
-            // remain unchanged, unlike applying ToLowerInvariant to UTF-16 characters.
-            byte folded = character is >= (byte)'A' and <= (byte)'Z'
-                ? (byte)(character + ('a' - 'A'))
-                : character;
-            hash = unchecked(hash * 16777619) ^ folded;
-        }
-        return hash;
-    }
+    internal static uint GenerateId(string name) => WwiseHelper.GetId(name);
 
     // Event-style LE2 input names and the shared Stop event must retain their public event
     // IDs. Give the corresponding Sound a separate ID because HIRC IDs share one namespace.

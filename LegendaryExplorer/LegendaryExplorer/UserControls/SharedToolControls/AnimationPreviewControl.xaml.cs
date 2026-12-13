@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -18,7 +18,7 @@ using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal.Animation;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using SkeletalMesh = LegendaryExplorerCore.Unreal.BinaryConverters.SkeletalMesh;
-using LegacyScene3D = LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;
+using Scene3D = LegendaryExplorer.Tools.LevelEditor.Scene3D;
 
 namespace LegendaryExplorer.UserControls.SharedToolControls;
 
@@ -30,8 +30,8 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 {
     private sealed class PreviewMeshComponent : IDisposable
     {
-        public LegacyScene3D.ModelPreview<LegacyScene3D.WorldVertex> Preview { get; init; }
-        public LegacyScene3D.ModelPreview<LegacyScene3D.LEVertex> GameShaderPreview { get; set; }
+        public Scene3D.ModelPreview<Scene3D.WorldVertex> Preview { get; init; }
+        public Scene3D.ModelPreview<Scene3D.LEVertex> GameShaderPreview { get; set; }
         public SkeletalMesh Mesh { get; init; }
         public LegacySkinnedMeshRenderer Renderer { get; init; }
 
@@ -60,8 +60,8 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
     }
 
     private readonly PackageCache _packageCache = new();
-    private LegacyScene3D.MeshRenderContext _meshContext;
-    private LegacyScene3D.ModelPreview<LegacyScene3D.WorldVertex> _meshPreview;
+    private Scene3D.MeshRenderContext _meshContext;
+    private Scene3D.ModelPreview<Scene3D.WorldVertex> _meshPreview;
     private LegacySkinnedMeshRenderer _skinnedRenderer;
     private AnimPlayer _animPlayer;
     private SkeletalMesh _skm;
@@ -179,9 +179,9 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             if (SetProperty(ref _setAlphaToBlack, value))
             {
                 if (value)
-                    _meshContext.CurrentTextureViewFlags |= TextureRenderContext.TextureViewFlags.AlphaAsBlack;
+                    _meshContext.RenderFlags |= Scene3D.RenderContext.ShaderFlags.AlphaAsBlack;
                 else
-                    _meshContext.CurrentTextureViewFlags &= ~TextureRenderContext.TextureViewFlags.AlphaAsBlack;
+                    _meshContext.RenderFlags &= ~Scene3D.RenderContext.ShaderFlags.AlphaAsBlack;
             }
         }
     }
@@ -195,9 +195,9 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             if (SetProperty(ref _showRedChannel, value))
             {
                 if (value)
-                    _meshContext.CurrentTextureViewFlags |= TextureRenderContext.TextureViewFlags.EnableRedChannel;
+                    _meshContext.RenderFlags |= Scene3D.RenderContext.ShaderFlags.EnableRedChannel;
                 else
-                    _meshContext.CurrentTextureViewFlags &= ~TextureRenderContext.TextureViewFlags.EnableRedChannel;
+                    _meshContext.RenderFlags &= ~Scene3D.RenderContext.ShaderFlags.EnableRedChannel;
             }
         }
     }
@@ -211,9 +211,9 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             if (SetProperty(ref _showGreenChannel, value))
             {
                 if (value)
-                    _meshContext.CurrentTextureViewFlags |= TextureRenderContext.TextureViewFlags.EnableGreenChannel;
+                    _meshContext.RenderFlags |= Scene3D.RenderContext.ShaderFlags.EnableGreenChannel;
                 else
-                    _meshContext.CurrentTextureViewFlags &= ~TextureRenderContext.TextureViewFlags.EnableGreenChannel;
+                    _meshContext.RenderFlags &= ~Scene3D.RenderContext.ShaderFlags.EnableGreenChannel;
             }
         }
     }
@@ -227,9 +227,9 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             if (SetProperty(ref _showBlueChannel, value))
             {
                 if (value)
-                    _meshContext.CurrentTextureViewFlags |= TextureRenderContext.TextureViewFlags.EnableBlueChannel;
+                    _meshContext.RenderFlags |= Scene3D.RenderContext.ShaderFlags.EnableBlueChannel;
                 else
-                    _meshContext.CurrentTextureViewFlags &= ~TextureRenderContext.TextureViewFlags.EnableBlueChannel;
+                    _meshContext.RenderFlags &= ~Scene3D.RenderContext.ShaderFlags.EnableBlueChannel;
             }
         }
     }
@@ -243,9 +243,9 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             if (SetProperty(ref _showAlphaChannel, value))
             {
                 if (value)
-                    _meshContext.CurrentTextureViewFlags |= TextureRenderContext.TextureViewFlags.EnableAlphaChannel;
+                    _meshContext.RenderFlags |= Scene3D.RenderContext.ShaderFlags.EnableAlphaChannel;
                 else
-                    _meshContext.CurrentTextureViewFlags &= ~TextureRenderContext.TextureViewFlags.EnableAlphaChannel;
+                    _meshContext.RenderFlags &= ~Scene3D.RenderContext.ShaderFlags.EnableAlphaChannel;
             }
         }
     }
@@ -307,12 +307,14 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         _backgroundColor = GetThemeDefaultBackgroundColor();
         InitializeComponent();
 
-        _meshContext = new LegacyScene3D.MeshRenderContext
+        _meshContext = new Scene3D.MeshRenderContext
         {
             BackgroundColor = _backgroundColor,
             UseSrgbColorManagement = true
         };
-        _meshContext.CurrentTextureViewFlags |= TextureRenderContext.TextureViewFlags.AlphaAsBlack;
+        // The legacy renderer's default view: looking along +Y
+        _meshContext.Camera.Yaw = MathF.PI / 2;
+        _meshContext.RenderFlags |= Scene3D.RenderContext.ShaderFlags.AlphaAsBlack;
         SceneViewer.Context = _meshContext;
         SceneViewer.Loaded += SceneViewer_Loaded;
 
@@ -337,6 +339,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     #region Public API
 
+    /// <param name="yaw">Radians from +X towards +Y, in Unreal space (meshes face +X)</param>
     public void SetCameraOrientation(float yaw, float pitch)
     {
         _meshContext.Camera.Yaw = yaw;
@@ -376,7 +379,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             {
                 throw new Exception("Mesh has no LODs!");
             }
-            _meshPreview = new LegacyScene3D.ModelPreview<LegacyScene3D.WorldVertex>(_meshContext.Device, skm, _meshContext.TextureCache, _packageCache);
+            _meshPreview = new Scene3D.ModelPreview<Scene3D.WorldVertex>(_meshContext, skm);
 
             _skinnedRenderer = new LegacySkinnedMeshRenderer();
             _skinnedRenderer.BuildFromSkeletalMesh(skeletalMeshExport.FileRef.Game, skm.LODModels[0]);
@@ -386,8 +389,8 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
             var mesh = _meshPreview.LODs[0].Mesh;
             // Center camera on mesh
-            _meshContext.Camera.FocusDepth = mesh.AABBHalfSize.Length() * 1.75f;
-            _meshContext.Camera.Position = mesh.AABBCenter;
+            _meshContext.Camera.FocusDepth = mesh.TransformedBounds.BoxExtent.Length() * 1.75f;
+            _meshContext.Camera.Position = mesh.TransformedBounds.Origin;
             _meshContext.Camera.Pitch = -MathF.PI / 7.0f;
 
             // Reload last animation if any
@@ -425,8 +428,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
                 throw new Exception("Mesh has no LODs!");
             }
 
-            var preview = new LegacyScene3D.ModelPreview<LegacyScene3D.WorldVertex>(_meshContext.Device,
-                skeletalMesh, _meshContext.TextureCache, _packageCache);
+            var preview = new Scene3D.ModelPreview<Scene3D.WorldVertex>(_meshContext, skeletalMesh);
             var renderer = new LegacySkinnedMeshRenderer();
             renderer.BuildFromSkeletalMesh(skeletalMeshExport.FileRef.Game, skeletalMesh.LODModels[0],
                 skeletalMesh.RefSkeleton, _skm?.RefSkeleton);
@@ -735,6 +737,14 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         _animSliderValue = 0;
         OnPropertyChanged(nameof(AnimSliderValue));
         OnPropertyChanged(nameof(AnimPositionText));
+        if (_loadingShaders)
+        {
+            _pendingEmptyCaches = true;
+        }
+        else
+        {
+            _meshContext.EmptyCaches();
+        }
     }
 
     public void TogglePlayPause()
@@ -763,7 +773,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     public void Dispose()
     {
-        _renderingDisposed = true;
+        _disposed = true;
         ResetRenderingMesh();
         ThemeManager.ThemeChanged -= OnThemeChanged;
         if (_previewInitialized)
@@ -778,7 +788,14 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         }
         _additionalMeshComponents.Clear();
         _packageCache.Dispose();
-        SceneViewer?.Dispose();
+        if (_loadingShaders)
+        {
+            SceneViewer?.SetShouldRender(false);
+        }
+        else
+        {
+            SceneViewer?.Dispose();
+        }
     }
 
     #endregion
@@ -792,7 +809,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
         _skinnedRenderer.UpdateSkinning(_meshContext.ImmediateContext, _meshPreview.LODs[0].Mesh, _animPlayer);
         if (_gameShaderPreview is { LODs.Count: > 0 })
-            _skinnedRenderer.UpdateSkinning(_meshContext.ImmediateContext, _gameShaderPreview.LODs[0].Mesh, _animPlayer, _skm.Export.Game);
+            _skinnedRenderer.UpdateSkinning(_meshContext.ImmediateContext, _gameShaderPreview.LODs[0].Mesh, _animPlayer);
         foreach (PreviewMeshComponent meshComponent in _additionalMeshComponents.Values)
         {
             if (meshComponent.Preview is { LODs.Count: > 0 })
@@ -801,7 +818,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
                     meshComponent.Preview.LODs[0].Mesh, _animPlayer);
                 if (meshComponent.GameShaderPreview is { LODs.Count: > 0 })
                     meshComponent.Renderer.UpdateSkinning(_meshContext.ImmediateContext,
-                        meshComponent.GameShaderPreview.LODs[0].Mesh, _animPlayer, meshComponent.Mesh.Export.Game);
+                        meshComponent.GameShaderPreview.LODs[0].Mesh, _animPlayer);
             }
         }
         UpdateSkeletonPreview();
@@ -860,8 +877,8 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         }
 
         var mesh = _meshPreview.LODs[0].Mesh;
-        _meshContext.Camera.FocusDepth = MathF.Max(mesh.AABBHalfSize.Length() * 1.75f, 1f);
-        _meshContext.Camera.Position = mesh.AABBCenter;
+        _meshContext.Camera.FocusDepth = MathF.Max(mesh.TransformedBounds.BoxExtent.Length() * 1.75f, 1f);
+        _meshContext.Camera.Position = mesh.TransformedBounds.Origin;
         _meshContext.Camera.Pitch = -MathF.PI / 7.0f;
         if (_meshContext.Camera.FirstPerson)
         {
@@ -871,13 +888,13 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     private void OnRenderScene(object sender, EventArgs e)
     {
-        if (_meshPreview is not { LODs.Count: > 0 })
+        if (_loadingShaders || _meshPreview is not { LODs.Count: > 0 })
         {
             return;
         }
         if (RemoveOffset)
         {
-            _meshContext.Camera.Position = _meshPreview.LODs[0].Mesh.AABBCenter;
+            _meshContext.Camera.Position = _meshPreview.LODs[0].Mesh.TransformedBounds.Origin;
         }
         _meshContext.Wireframe = false;
         try
@@ -1040,7 +1057,7 @@ internal sealed class LegacySkinnedMeshRenderer
         return map;
     }
 
-    public void UpdateSkinning(SharpDX.Direct3D11.DeviceContext context, LegacyScene3D.Mesh<LegacyScene3D.WorldVertex> mesh, AnimPlayer animPlayer)
+    public void UpdateSkinning(SharpDX.Direct3D11.DeviceContext context, Scene3D.Mesh<Scene3D.WorldVertex> mesh, AnimPlayer animPlayer)
     {
         if (_skinVertices == null || mesh == null)
             return;
@@ -1063,17 +1080,15 @@ internal sealed class LegacySkinnedMeshRenderer
             var skinnedPos = Vector3.Transform(sv.BindPosition, blended);
             var skinnedNormal = Vector3.TransformNormal(sv.BindNormal, blended);
 
-            mesh.Vertices[i] = new LegacyScene3D.WorldVertex(
-                new Vector3(-skinnedPos.X, skinnedPos.Z, skinnedPos.Y),
-                new Vector3(-skinnedNormal.X, skinnedNormal.Z, skinnedNormal.Y),
-                sv.UV);
+            // The renderer draws in Unreal space
+            mesh.Vertices[i] = new Scene3D.WorldVertex(skinnedPos, new Vector4(skinnedNormal, 0), sv.UV);
         }
 
         mesh.RebuildBuffer(context.Device);
     }
 
     public void UpdateSkinning(SharpDX.Direct3D11.DeviceContext context,
-        LegacyScene3D.Mesh<LegacyScene3D.LEVertex> mesh, AnimPlayer animPlayer, MEGame game)
+        Scene3D.Mesh<Scene3D.LEVertex> mesh, AnimPlayer animPlayer)
     {
         if (_skinVertices == null || mesh == null) return;
         var matrices = animPlayer.ComputeSkinningMatrices();
@@ -1086,10 +1101,7 @@ internal sealed class LegacySkinnedMeshRenderer
             Vector3 position = Vector3.Transform(vertex.BindPosition, transform);
             Vector3 normal = Vector3.TransformNormal(vertex.BindNormal, transform);
             Vector3 tangent = Vector3.TransformNormal(vertex.BindTangent, transform);
-            mesh.Vertices[i] = mesh.Vertices[i].WithSkinnedGeometry(game,
-                new Vector3(-position.X, position.Z, position.Y),
-                new Vector3(-tangent.X, tangent.Z, tangent.Y),
-                new Vector4(-normal.X, normal.Z, normal.Y, vertex.NormalW));
+            mesh.Vertices[i] = mesh.Vertices[i].WithSkinnedGeometry(position, tangent, new Vector4(normal, vertex.NormalW));
         }
         mesh.RebuildBuffer(context.Device);
     }

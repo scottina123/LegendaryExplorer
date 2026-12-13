@@ -132,6 +132,7 @@ namespace LegendaryExplorer.SharedUI
         private static readonly Dictionary<Window, object> _hiddenContentWindows = new();
         private static readonly HashSet<Window> _eraseBkgndHookedWindows = new();
         private static bool _themeChangedSubscribed;
+        internal static bool SuppressAutomaticWindowChrome;
         private static ResourceDictionary _captionChromeResources;
         private static ControlTemplate _captionWindowTemplate;
 
@@ -153,6 +154,7 @@ namespace LegendaryExplorer.SharedUI
 
         private static void OnWindowLoaded(object sender, RoutedEventArgs e)
         {
+            if (SuppressAutomaticWindowChrome) return;
             if (sender is Window window && ReferenceEquals(e.OriginalSource, window)
                 && !window.AllowsTransparency && window.WindowStyle != WindowStyle.None)
             {

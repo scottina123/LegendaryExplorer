@@ -160,8 +160,16 @@
                                VerticalAlignment="Center" TextAlignment="Right" Margin="8,0,5,0" ToolTip="Build date and time"/>
                 </Grid>
             </Border>
-            <Grid Background="Transparent" PreviewMouseWheel="ToolPanel_PreviewMouseWheel">
-                <mainWindow:ToolPanel x:Name="mainToolPanel"/>
+            <Grid x:Name="ToolPagesViewport" Background="Transparent" ClipToBounds="True"
+                  PreviewMouseWheel="ToolPanel_PreviewMouseWheel" SizeChanged="ToolPagesViewport_SizeChanged">
+                <Canvas>
+                    <StackPanel x:Name="ToolPagesTrack" Orientation="Horizontal"
+                                Height="{Binding ActualHeight, ElementName=ToolPagesViewport}">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="ToolPagesTransform" X="0"/>
+                        </StackPanel.RenderTransform>
+                    </StackPanel>
+                </Canvas>
                 <TextBlock x:Name="NoToolsHint" Text="No tools match your search." Visibility="Collapsed"
                            Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Grid>

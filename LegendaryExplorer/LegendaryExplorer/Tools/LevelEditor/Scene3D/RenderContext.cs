@@ -126,24 +126,27 @@ public abstract class RenderContext
 
     public virtual void DisposeSizeDependentResources()
     {
-        Backbuffer.Dispose();
+        Backbuffer?.Dispose();
         Backbuffer = null;
     }
 
     public virtual void DisposeResources()
     {
-        AlphaBlendState.Dispose();
+        AlphaBlendState?.Dispose();
         AlphaBlendState = null;
-        ImmediateContext.Dispose();
+        ImmediateContext?.Dispose();
         ImmediateContext = null;
 
 #if D3D11_DEBUG
-        var debug = Device.QueryInterface<DeviceDebug>();
-        debug.ReportLiveDeviceObjects(ReportingLevel.Detail);
-        debug.Dispose();
+        if (Device != null)
+        {
+            var debug = Device.QueryInterface<DeviceDebug>();
+            debug.ReportLiveDeviceObjects(ReportingLevel.Detail);
+            debug.Dispose();
+        }
 #endif
 
-        Device.Dispose();
+        Device?.Dispose();
         Device = null;
     }
 

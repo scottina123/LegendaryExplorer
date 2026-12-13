@@ -577,13 +577,7 @@ public class InterpreterVoTrackNavigationTests
         method.Invoke(interpreter, [node, isFemale, isStream, newWindow]);
     }
 
-    private static void RunOnSta(Action action)
-    {
-        // Share the existing WPF test dispatcher: Application can only be created once per process.
-        var dispatcher = (Lazy<Dispatcher>)typeof(InterpreterObjectNavigationTests)
-            .GetField("StaDispatcher", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null);
-        dispatcher.Value.Invoke(action);
-    }
+    private static void RunOnSta(Action action) => WpfTestDispatcher.Run(action);
 
     private static void InitializeApplicationResources()
     {

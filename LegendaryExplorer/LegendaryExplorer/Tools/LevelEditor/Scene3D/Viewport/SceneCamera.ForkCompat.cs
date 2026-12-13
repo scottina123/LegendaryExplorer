@@ -60,4 +60,31 @@ public partial class SceneCamera
         projection.M12 *= scale.Y; projection.M22 *= scale.Y; projection.M32 *= scale.Y; projection.M42 *= scale.Y;
         return projection;
     }
+
+    /// <summary>
+    /// Fork: the ray through a point of the view, from the near plane into the scene. The point is in normalized device coordinates
+    /// (-1 to 1, Y up). Depth is reversed with the perspective far plane at infinity, so this unprojects depths 1 (near) and 0.5:
+    /// unprojecting depth 0, as a forward-depth ray would, lands at infinity and gives no ray at all
+    /// </summary>
+    public (Vector3 Origin, Vector3 Direction) GetViewRay(float ndcX, float ndcY)
+    {
+        if (!Matrix4x4.Invert(ProjectionMatrix, out Matrix4x4 clipToView)) return (EyePosition, CameraForward);
+        //unprojected into view space, then turned into the world: inverting the whole view-projection loses precision far from the world origin
+        Vector4 near = Vector4.Transform(new Vector4(ndcX, ndcY, 1, 1), clipToView);
+        Vector4 far = Vector4.Transform(new Vector4(ndcX, ndcY, 0.5f, 1), clipToView);
+        Vector3 nearView = new Vector3(near.X, near.Y, near.Z) / near.W;
+        Vector3 farView = new Vector3(far.X, far.Y, far.Z) / far.W;
+        //the view is a rotation and a translation, so its inverse rotation is its transpose
+        Matrix4x4 view = ViewMatrix;
+        Matrix4x4 viewToWorld = Matrix4x4.Transpose(view with { M41 = 0, M42 = 0, M43 = 0 });
+        Vector3 origin = Vector3.TransformNormal(nearView - view.Translation, viewToWorld);
+        Vector3 direction = Vector3.TransformNormal(farView - nearView, viewToWorld);
+        return (origin, direction.LengthSquared() > 0 ? Vector3.Normalize(direction) : CameraForward);
+    }
+
+    /// <summary>
+    /// Fork: <see cref="GetViewRay(float, float)"/> through a point of a viewport of the given size, such as a mouse position in WPF units
+    /// </summary>
+    public (Vector3 Origin, Vector3 Direction) GetViewRay(double x, double y, double width, double height)
+        => GetViewRay((float)(x / Math.Max(width, 1) * 2 - 1), (float)(1 - y / Math.Max(height, 1) * 2));
 }

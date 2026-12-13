@@ -269,6 +269,7 @@ public partial class LevelEditor
             SelectActor(actor, false);
             file.IsDirty = true;
             UndoHistory.Clear();
+            PruneSelectionHistory();
             _preEditSnapshot = null;
             CancelVolumeDrawing();
         }

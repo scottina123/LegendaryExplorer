@@ -6,6 +6,7 @@ using LegendaryExplorer.Tools.Soundplorer;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Gammtek.IO;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Sound.Wwise;
 using LegendaryExplorerCore.TLK;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
@@ -80,7 +81,7 @@ public class AFCTlkResolverTests
         File.WriteAllText(Path.Combine(cooked, "Broken_INT.tlk"), "Not a TLK");
         HuffmanCompression.SaveToTlkFile(Path.Combine(cooked, "Mod_INT.tlk"), [new TLKStringRef(692097, "Mod dialogue.")]);
         HuffmanCompression.SaveToTlkFile(Path.Combine(cooked, "Mod_FRA.tlk"), [new TLKStringRef(692097, "French dialogue.")]);
-        var entry = new AFCFileEntry(Path.Combine(audio, "speech.afc"), 100, 80, 0, Endian.Little);
+        var entry = new AFCFileEntry(new WwiseAfcEntry(Path.Combine(audio, "speech.afc"), 100, 80, MEGame.LE3, null));
         bool notified = false;
         entry.PropertyChanged += (_, e) => notified |= e.PropertyName == nameof(AFCFileEntry.TLKString);
 
@@ -104,7 +105,7 @@ public class AFCTlkResolverTests
         using var package = MEPackageHandler.CreateMemoryEmptyPackage(Path.Combine(other, "Dialogue.pcc"), MEGame.LE3);
         AddStream(package, "VO_692097_m", "speech", 100, 80);
         package.Save();
-        var entry = new AFCFileEntry(Path.Combine(audio, "speech.afc"), 100, 80, 0, Endian.Little);
+        var entry = new AFCFileEntry(new WwiseAfcEntry(Path.Combine(audio, "speech.afc"), 100, 80, MEGame.LE3, null));
 
         AFCTlkResolver.Resolve([entry], "INT", resolveStringRef: (_, _) => "Wrong audio.");
 
@@ -163,7 +164,7 @@ public class AFCTlkResolverTests
         Assert.IsNull(entry.TLKString);
     }
 
-    private AFCFileEntry Entry(string name, int offset) => new(Path.Combine(testDirectory, name), offset, 80, 0, Endian.Little);
+    private AFCFileEntry Entry(string name, int offset) => new(new WwiseAfcEntry(Path.Combine(testDirectory, name), offset, 80, MEGame.LE3, null));
 
     private static void AddStream(IMEPackage package, string name, string afc, int offset, int size)
     {

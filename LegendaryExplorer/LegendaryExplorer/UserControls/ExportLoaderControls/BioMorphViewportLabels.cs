@@ -6,7 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using LegendaryExplorer.Misc.AppSettings;
-using LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;
+using LegendaryExplorer.Tools.LevelEditor.Scene3D;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using SharpDX.Direct3D11;
@@ -38,7 +38,8 @@ public partial class MeshRenderer
     private bool morphRegionsDirty = true;
     private readonly Dictionary<(MorphViewportPickMode Mode, bool Hair, string Name), Color> morphRegionColors = [];
     private readonly List<MorphRegionSurface> morphRegionSurfaces = [];
-    private GenericEffect<MeshRenderContext.WorldConstants, WorldVertex> morphRegionEffect;
+    private GenericEffect<MeshRenderContext.WorldConstants> morphRegionEffect;
+    private BlendState morphRegionBlendState;
     private DepthStencilState morphRegionDepthState;
     private RasterizerState morphRegionRasterizer;
 
@@ -81,7 +82,7 @@ public partial class MeshRenderer
     }
 
     private MorphViewportRegion FindSelectedMorphRegion() => MorphViewportRegionsList.FirstOrDefault(region =>
-        region.Mode == MorphViewportPickMode && SelectedMorphViewportMatch?.Name.Equals(region.Name, StringComparison.OrdinalIgnoreCase) == true
+        region.Mode == MorphViewportPickMode && SelectedMorphViewportMatch?.Name?.Equals(region.Name, StringComparison.OrdinalIgnoreCase) == true
         && morphViewportHit?.Hair == region.Hair
         && (region.MaterialKey == null || morphViewportHit?.MaterialName == region.MaterialKey));
 
@@ -158,7 +159,8 @@ public partial class MeshRenderer
         }
         else if (MorphViewportPickMode == MorphViewportPickMode.Materials)
         {
-            foreach (var group in lod.Sections.GroupBy(section => section.MaterialName).OrderBy(group => group.Key))
+            foreach (var group in lod.Sections.Where(section => !string.IsNullOrEmpty(section.MaterialName))
+                         .GroupBy(section => section.MaterialName).OrderBy(group => group.Key))
             {
                 var weights = new float[count];
                 foreach (var section in group)
@@ -174,7 +176,7 @@ public partial class MeshRenderer
                     }
                 }
                 preview.Materials.TryGetValue(group.Key, out var material);
-                regionWeights.Add((material?.Material?.Export?.ObjectName.Instanced ?? group.Key, weights, group.Key));
+                regionWeights.Add((material?.MaterialExport?.ObjectName.Instanced ?? group.Key, weights, group.Key));
             }
         }
 
@@ -214,7 +216,7 @@ public partial class MeshRenderer
         for (int index = 0; index < sourceIndices.Length; index++)
         {
             var color = surface.OverviewColors[index];
-            surface.Vertices[index] = new WorldVertex(surface.Position(index), new Vector3(color.X, color.Y, color.Z), new Vector2(color.W, 0));
+            surface.Vertices[index] = new WorldVertex(surface.Position(index), color, Vector3.Zero);
         }
         surface.Overlay = new Mesh<WorldVertex>(MeshContext.Device,
             Enumerable.Range(0, lod.Mesh.Triangles.Count).Select(index => new Triangle((uint)(index * 3), (uint)(index * 3 + 1), (uint)(index * 3 + 2))).ToList(),
@@ -232,12 +234,14 @@ public partial class MeshRenderer
                 {
                     var triangle = lod.Mesh.Triangles[index];
                     if (triangle.Vertex1 != vertex && triangle.Vertex2 != vertex && triangle.Vertex3 != vertex) continue;
-                    preview.Materials.TryGetValue(section.MaterialName, out var material);
+                    ModelPreviewMaterial<T> material = null;
+                    if (!string.IsNullOrEmpty(section.MaterialName))
+                        preview.Materials.TryGetValue(section.MaterialName, out material);
                     return new MorphViewportHit(hair, lodIndex, vertex, vertex, vertex, Vector3.UnitX, 0,
-                        section.MaterialName, material?.Material);
+                        section.MaterialName, material?.MaterialExport, material?.RenderMaterial as MaterialRenderProxy);
                 }
             }
-            return new MorphViewportHit(hair, lodIndex, vertex, vertex, vertex, Vector3.UnitX, 0, "", null);
+            return new MorphViewportHit(hair, lodIndex, vertex, vertex, vertex, Vector3.UnitX, 0, "", null, null);
         }
     }
 
@@ -249,7 +253,9 @@ public partial class MeshRenderer
                 triangles: surface.SourceTriangles, owners: surface.TriangleOwners);
         var colors = new Vector4[surface.SourceTriangles.Count * 3];
         Array.Fill(surface.TriangleOwners, -1);
-        var byMaterial = surface.Regions.ToDictionary(region => region.MaterialKey);
+        var byMaterial = surface.Regions
+            .Where(region => !string.IsNullOrEmpty(region.MaterialKey))
+            .ToDictionary(region => region.MaterialKey);
         for (int triangle = 0; triangle < surface.MaterialKeys.Length; triangle++)
         {
             if (surface.MaterialKeys[triangle] is not { } key || !byMaterial.TryGetValue(key, out var region)) continue;
@@ -280,19 +286,19 @@ public partial class MeshRenderer
         }
     }
 
-    // WorldVertex's normal/UV fields carry RGB/opacity for this unlit diagnostic effect. The
+    // WorldVertex's color field carries RGB/opacity for this unlit diagnostic effect. The
     // positions come from the live skinned mesh, so tint follows edits, camera movement and FaceFX.
     internal const string MorphRegionShader = """
         cbuffer World : register(b0) { float4x4 Projection; float4x4 View; float4x4 Model; };
-        struct Vertex { float3 Position : POSITION; float3 Color : NORMAL; float2 Alpha : TEXCOORD; };
+        struct Vertex { float3 Position : POSITION; float4 Color : COLOR1; };
         struct Pixel { float4 Position : SV_POSITION; float4 Color : COLOR; };
         Pixel VSMain(Vertex input) {
             Pixel output;
             output.Position = mul(mul(float4(input.Position, 1), View), Projection);
-            output.Color = float4(input.Color, input.Alpha.x);
+            output.Color = input.Color;
             return output;
         }
-        float4 PSMain(Pixel input) : SV_TARGET { return input.Color; }
+        float4 PSMain(Pixel input) : SV_TARGET { return float4(pow(max(input.Color.rgb, 0.0), 2.2), input.Color.a); }
         """;
 
     private void RenderMorphRegions()
@@ -301,15 +307,31 @@ public partial class MeshRenderer
         var context = MeshContext.ImmediateContext;
         if (morphRegionEffect == null)
         {
-            morphRegionEffect = new GenericEffect<MeshRenderContext.WorldConstants, WorldVertex>(MeshContext.Device, MorphRegionShader);
+            morphRegionEffect = new GenericEffect<MeshRenderContext.WorldConstants>(MeshContext.Device, MorphRegionShader);
+            var blendDesc = new BlendStateDescription { IndependentBlendEnable = true };
+            blendDesc.RenderTarget[0] = new RenderTargetBlendDescription
+            {
+                IsBlendEnabled = true,
+                SourceBlend = BlendOption.SourceAlpha,
+                DestinationBlend = BlendOption.InverseSourceAlpha,
+                BlendOperation = BlendOperation.Add,
+                SourceAlphaBlend = BlendOption.Zero,
+                DestinationAlphaBlend = BlendOption.One,
+                AlphaBlendOperation = BlendOperation.Add,
+                // Preserve SceneColor.a (GAME_SHADER_PIXEL_ALPHA) so filmic tonemapping stays active
+                RenderTargetWriteMask = ColorWriteMaskFlags.Red | ColorWriteMaskFlags.Green | ColorWriteMaskFlags.Blue
+            };
+            morphRegionBlendState = new BlendState(MeshContext.Device, blendDesc);
             morphRegionDepthState = new DepthStencilState(MeshContext.Device, new DepthStencilStateDescription
             {
-                IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.Zero, DepthComparison = Comparison.LessEqual
+                //depth is reversed (see SceneCamera.ProjectionMatrix): nearer is greater
+                IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.Zero, DepthComparison = Comparison.GreaterEqual
             });
             morphRegionRasterizer = new RasterizerState(MeshContext.Device, new RasterizerStateDescription
             {
                 FillMode = FillMode.Solid, CullMode = CullMode.None, IsDepthClipEnabled = true,
-                DepthBias = -1, SlopeScaledDepthBias = -1
+                // Pulled towards the camera (reversed depth), so the tint sits on the surface it covers
+                DepthBias = 1, SlopeScaledDepthBias = 1
             });
         }
         using var previousDepth = context.OutputMerger.GetDepthStencilState(out int stencilReference);
@@ -318,18 +340,16 @@ public partial class MeshRenderer
         {
             context.OutputMerger.SetDepthStencilState(morphRegionDepthState);
             context.Rasterizer.State = morphRegionRasterizer;
-            morphRegionEffect.PrepDraw(context, MeshContext.AlphaBlendState);
-            var constants = new MeshRenderContext.WorldConstants(Matrix4x4.Transpose(MeshContext.Camera.ProjectionMatrix),
-                Matrix4x4.Transpose(MeshContext.Camera.ViewMatrix), Matrix4x4.Identity, MeshContext.CurrentTextureViewFlags);
+            morphRegionEffect.PrepDraw(context, morphRegionBlendState, MeshContext.GetWorldConstants(Matrix4x4.Identity));
             foreach (var surface in morphRegionSurfaces)
             {
                 for (int vertex = 0; vertex < surface.Vertices.Length; vertex++)
                 {
                     var color = surface.OverviewColors[vertex];
-                    surface.Vertices[vertex] = new WorldVertex(surface.Position(vertex), new Vector3(color.X, color.Y, color.Z), new Vector2(color.W, 0));
+                    surface.Vertices[vertex] = new WorldVertex(surface.Position(vertex), color, Vector3.Zero);
                 }
                 context.UpdateSubresource(surface.Vertices, surface.Overlay.VertexBuffer);
-                morphRegionEffect.RenderObject(context, constants, surface.Overlay);
+                morphRegionEffect.RenderObject(context, surface.Overlay);
             }
         }
         finally
@@ -351,6 +371,7 @@ public partial class MeshRenderer
     {
         ClearMorphRegionSurfaces();
         morphRegionEffect?.Dispose(); morphRegionEffect = null;
+        morphRegionBlendState?.Dispose(); morphRegionBlendState = null;
         morphRegionDepthState?.Dispose(); morphRegionDepthState = null;
         morphRegionRasterizer?.Dispose(); morphRegionRasterizer = null;
         morphRegionHeadSource = morphRegionHairSource = null;

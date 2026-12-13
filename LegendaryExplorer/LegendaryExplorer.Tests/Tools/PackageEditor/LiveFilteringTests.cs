@@ -78,14 +78,14 @@ public class LiveFilteringTests
             Flush();
             Assert.IsTrue(checkbox.IsChecked == true, "The toolbar must read the saved preference.");
 
-            // Exercise the inner text box as typing/pasting would, without manually refreshing the filter.
-            ((TextBox)search.FindName("PART_TextBox")).Text = "matching";
+            // Exercise the text box as typing/pasting would, without manually refreshing the filter.
+            search.Text = "matching";
             Pump(Task.Delay(350));
             Assert.IsTrue(matchNode.IsVisibleInTree);
             Assert.IsFalse(siblingNode.IsVisibleInTree, "Typing must apply the filter automatically.");
 
             search.Clear();
-            ((TextBox)uiIndex.FindName("PART_TextBox")).Text = " 13 ";
+            uiIndex.Text = " 13 ";
             Pump(Task.Delay(350));
             Assert.IsTrue(window.LiveFilterMatches.SetEquals([matching, matchingImport]),
                 "Object index must match Metadata's value on exports and imports, independently of UIndex.");

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Tools.LevelEditor.Scene3D;
@@ -12,8 +13,6 @@ using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorerCore.Unreal.BinaryConverters.Shaders;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NativeSetters = LegendaryExplorer.Tools.LevelEditor.Scene3D.ShaderParameterSetters;
-using LegacyScene = LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;
-using LegacySetters = LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D.ShaderParameterSetters;
 
 namespace LegendaryExplorer.Tests.Tools.LevelEditor;
 
@@ -33,7 +32,7 @@ public class MaterialScalarUniformTests
     [DataRow(MEGame.LE1)]
     [DataRow(MEGame.LE2)]
     [DataRow(MEGame.LE3)]
-    public void TerrainScalarsSurviveMaterialEvaluationAndBothPreviewSetters(MEGame game)
+    public void TerrainScalarsSurviveMaterialEvaluationAndPreviewSetters(MEGame game)
     {
         using var fixture = new MaterialFixture(game);
         TUniformParameter<FShaderParameter>[] bindings = Enumerable.Range(0, TerrainValues.Length)
@@ -44,10 +43,6 @@ public class MaterialScalarUniformTests
         WriteScalars(nativePixelBuffer, bindings, fixture.NativeMaterial.GetCachedPixelParameters(fixture.NativeContext).scalar, MEGame.LE3);
         AssertBuffer(nativePixelBuffer, TerrainValues);
 
-        var legacyPixelBuffer = CreateBuffer();
-        WriteScalars(legacyPixelBuffer, bindings, fixture.LegacyMaterial.GetCachedPixelParameters(fixture.LegacyContext).scalar, game);
-        AssertBuffer(legacyPixelBuffer, TerrainValues);
-
         var parameters = new FMaterialVertexShaderParameters
         {
             UniformVertexScalarShaderParameters = bindings,
@@ -57,11 +52,6 @@ public class MaterialScalarUniformTests
         var nativeVertexBuffer = CreateBuffer();
         NativeSetters.WriteValues(ref parameters, nativeVertexBuffer, fixture.NativeContext, nativeMesh, fixture.NativeMaterial);
         AssertBuffer(nativeVertexBuffer, TerrainValues);
-
-        using var legacyMesh = new LegacyScene.Mesh<LegacyScene.LEVertex>(null, [], []);
-        var legacyVertexBuffer = CreateBuffer();
-        LegacySetters.WriteValues(ref parameters, legacyVertexBuffer, fixture.LegacyContext, legacyMesh, fixture.LegacyMaterial);
-        AssertBuffer(legacyVertexBuffer, TerrainValues);
     }
 
     [TestMethod]
@@ -77,10 +67,6 @@ public class MaterialScalarUniformTests
         var nativeBuffer = CreateBuffer();
         WriteScalars(nativeBuffer, bindings, fixture.NativeMaterial.GetCachedPixelParameters(fixture.NativeContext).scalar, MEGame.LE3);
         AssertBuffer(nativeBuffer, expected);
-
-        var legacyBuffer = CreateBuffer();
-        WriteScalars(legacyBuffer, bindings, fixture.LegacyMaterial.GetCachedPixelParameters(fixture.LegacyContext).scalar, MEGame.LE3);
-        AssertBuffer(legacyBuffer, expected);
     }
 
     [DataTestMethod]
@@ -94,6 +80,55 @@ public class MaterialScalarUniformTests
         sharedBufferParameter.Param.BufferIndex = 1;
         buffer.AsSpan().WriteScalarUniform(sharedBufferParameter, [], game);
         Assert.IsTrue(buffer.All(value => value == Sentinel));
+    }
+
+    [TestMethod]
+    public void PreviewTextureOverridesAndLiveNoneClearCookedDefaultAndReset()
+    {
+        using var fixture = new MaterialFixture(MEGame.LE3);
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        MaterialRenderProxy material = fixture.NativeMaterial;
+        var cookedDefault = (PreviewTextureCache.TextureEntry)RuntimeHelpers.GetUninitializedObject(typeof(PreviewTextureCache.TextureEntry));
+        var overrideTexture = (PreviewTextureCache.TextureEntry)RuntimeHelpers.GetUninitializedObject(typeof(PreviewTextureCache.TextureEntry));
+
+        const string cookedPath = "Package.CookedDefault";
+        const string overridePath = "Package.OverrideTexture";
+        material.TextureMap = new Dictionary<string, PreviewTextureCache.TextureEntry>(StringComparer.OrdinalIgnoreCase)
+        {
+            [cookedPath] = cookedDefault
+        };
+        var uniformTextures = (List<string>)typeof(MaterialRenderProxy)
+            .GetField("Uniform2DTextureExpressions", flags)!.GetValue(material)!;
+        uniformTextures.Add(cookedPath);
+        typeof(MaterialRenderProxy).GetField("ShaderMap", flags)!.SetValue(material, new MaterialShaderMap
+        {
+            UniformPixelScalarExpressions = [],
+            UniformVertexScalarExpressions = [],
+            UniformPixelVectorExpressions = [],
+            UniformVertexVectorExpressions = [],
+            Uniform2DTextureExpressions =
+            [
+                new MaterialUniformExpressionTextureParameter
+                {
+                    ParameterName = "CookedDiffuse",
+                    TextureIndex = 0
+                }
+            ],
+            UniformCubeTextureExpressions = []
+        });
+        typeof(MaterialRenderProxy).GetField("CachedPixelFrameNumber", flags)!.SetValue(material, uint.MaxValue);
+
+        Assert.AreSame(cookedDefault, material.GetCachedPixelParameters(fixture.NativeContext).tex2d[0]);
+
+        material.SetPreviewTextureParameter("CookedDiffuse", overridePath, overrideTexture);
+        Assert.AreSame(overrideTexture, material.GetCachedPixelParameters(fixture.NativeContext).tex2d[0]);
+
+        material.SetPreviewTextureParameter("CookedDiffuse", null, null);
+        Assert.IsNull(material.GetCachedPixelParameters(fixture.NativeContext).tex2d[0],
+            "An explicit live None override must clear the cooked default texture.");
+
+        material.ResetPreviewParameterOverrides();
+        Assert.AreSame(cookedDefault, material.GetCachedPixelParameters(fixture.NativeContext).tex2d[0]);
     }
 
     private static TUniformParameter<FShaderParameter> Binding(int index, int offset, int size) => new()
@@ -127,9 +162,7 @@ public class MaterialScalarUniformTests
         // Upstream's vertex parameter setter reads the frame's view origin, so the native context needs its LEEffect
         private readonly WarpMaterialFixture warp = new();
         public MeshRenderContext NativeContext => warp.Context;
-        public LegacyScene.MeshRenderContext LegacyContext { get; } = new();
         public MaterialRenderProxy NativeMaterial { get; }
-        public LegacyScene.MaterialRenderProxy LegacyMaterial { get; }
 
         public MaterialFixture(MEGame game)
         {
@@ -141,14 +174,11 @@ public class MaterialScalarUniformTests
             export.WriteProperties([]);
             NativeContext.LEEffect.BeginFrame(NativeContext);
             NativeMaterial = new MaterialRenderProxy(NativeContext, export);
-            LegacyMaterial = new LegacyScene.MaterialRenderProxy(export);
             InjectExpressions(NativeMaterial);
-            InjectExpressions(LegacyMaterial);
             NativeMaterial.SetScalarParameter("Texture Scale", TerrainValues[1]);
-            LegacyMaterial.SetScalarParameter("Texture Scale", TerrainValues[1]);
         }
 
-        private static void InjectExpressions(object material)
+        private static void InjectExpressions(MaterialRenderProxy material)
         {
             MaterialUniformExpression[] expressions = ScalarNames.Select((name, index) => (MaterialUniformExpression)new MaterialUniformExpressionScalarParameter
             {
@@ -156,19 +186,13 @@ public class MaterialScalarUniformTests
                 DefaultValue = index == 1 ? 1000f : TerrainValues[index]
             }).ToArray();
             const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
-            if (material is MaterialRenderProxy)
+            // Upstream evaluates the shader map's uniform expressions
+            material.GetType().GetField("ShaderMap", flags)!.SetValue(material, new MaterialShaderMap
             {
-                // Upstream evaluates the shader map's uniform expressions
-                material.GetType().GetField("ShaderMap", flags)!.SetValue(material, new MaterialShaderMap
-                {
-                    UniformPixelScalarExpressions = expressions, UniformVertexScalarExpressions = expressions,
-                    UniformPixelVectorExpressions = [], UniformVertexVectorExpressions = [],
-                    Uniform2DTextureExpressions = [], UniformCubeTextureExpressions = []
-                });
-                return;
-            }
-            material.GetType().GetField("PixelScalarExpressions", flags)!.SetValue(material, expressions);
-            material.GetType().GetField("VertexScalarExpressions", flags)!.SetValue(material, expressions);
+                UniformPixelScalarExpressions = expressions, UniformVertexScalarExpressions = expressions,
+                UniformPixelVectorExpressions = [], UniformVertexVectorExpressions = [],
+                Uniform2DTextureExpressions = [], UniformCubeTextureExpressions = []
+            });
         }
 
         public void Dispose()

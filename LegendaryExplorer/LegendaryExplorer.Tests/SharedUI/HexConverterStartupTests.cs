@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using LegendaryExplorer.SharedUI;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace LegendaryExplorer.Tests.SharedUI;
@@ -18,6 +19,10 @@ public class HexConverterStartupTests
     {
         _ = Application.Current ?? new Application();
         Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        bool previousSuppress = CustomWindowChrome.SuppressAutomaticWindowChrome;
+        CustomWindowChrome.SuppressAutomaticWindowChrome = true;
+        try
+        {
         foreach (Color color in new[] { Color.FromRgb(37, 37, 38), Color.FromRgb(10, 16, 24), Colors.White })
         {
             var window = new Window
@@ -65,6 +70,11 @@ public class HexConverterStartupTests
             {
                 window.Close();
             }
+        }
+        }
+        finally
+        {
+            CustomWindowChrome.SuppressAutomaticWindowChrome = previousSuppress;
         }
     }
 

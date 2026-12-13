@@ -3,34 +3,70 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Numerics;
 using System.Text;
+using System.Threading;
+using LegendaryExplorerCore.Sound.Wwise;
 using LegendaryExplorerCore.Packages;
 using NAudio.Wave;
 
 namespace LegendaryExplorer.Audio;
 
-/// <summary>Produces the game's Wwise Vorbis media using only the codecs bundled with LEX.</summary>
+/// <summary>
+/// Produces the game's Wwise Vorbis media using only the codecs bundled with LEX.
+/// </summary>
+/// <remarks>
+/// Core's <see cref="WwiseConversion"/> encodes LE2/LE3 mono, stereo and 5.1 audio at the Wwise 7110 profile rates
+/// (an exact reproduction of the game's own setups and decoder allocations). This class's own encoder covers what
+/// that one does not: original ME3, 1 to 8 channels with any speaker mask, and any rate from 8 to 192 kHz. It is
+/// registered as Core's <see cref="WwiseConversion.ExtendedEncoder"/>, so every caller of Core gets both.
+/// </remarks>
 public static class WwiseAudioEncoder
 {
-    public static void ConvertAudioFile(MEGame game, string inputPath, string outputPath, int sampleRate = 24000)
+    private static readonly Func<MEGame, string, int, CancellationToken, byte[]> CoreExtendedEncoder = static (game, path, rate, token) =>
+    {
+        token.ThrowIfCancellationRequested();
+        return EncodeNative(game, path, rate);
+    };
+
+    /// <summary>Supplies this encoder to Core for the input its built-in encoder does not cover. Safe to call repeatedly.</summary>
+    public static void RegisterWithCore()
+    {
+        WwiseConversion.ExtendedEncoder ??= CoreExtendedEncoder;
+    }
+
+    /// <summary>Encodes a WAV or MP3 file. A sample rate of 0 keeps the input's rate.</summary>
+    public static byte[] Encode(MEGame game, string inputPath, int sampleRate = 24000, CancellationToken cancellationToken = default)
     {
         ValidateGame(game);
         ArgumentException.ThrowIfNullOrWhiteSpace(inputPath);
-        ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
         if (!AudioInputConverter.IsSupportedAudioFile(inputPath))
             throw new NotSupportedException("Only WAV and MP3 files can be converted to game audio.");
-        if (Path.GetFullPath(inputPath).Equals(Path.GetFullPath(outputPath), StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("The converted audio must have a different path from its source.", nameof(outputPath));
-        if (sampleRate == 0)
-        {
-            using WaveStream reader = Path.GetExtension(inputPath).Equals(".wav", StringComparison.OrdinalIgnoreCase)
-                ? new WaveFileReader(inputPath) : new AudioFileReader(inputPath);
-            sampleRate = reader.WaveFormat.SampleRate;
-        }
-        if (sampleRate < 8000 || sampleRate > 192000)
-            throw new ArgumentOutOfRangeException(nameof(sampleRate), "Game audio sample rates must be between 8000 and 192000 Hz.");
+        if (!File.Exists(inputPath))
+            throw new FileNotFoundException("The audio input file could not be found.", inputPath);
+        RegisterWithCore();
+        if (!Path.GetExtension(inputPath).Equals(".mp3", StringComparison.OrdinalIgnoreCase))
+            return WwiseConversion.Encode(game, inputPath, sampleRate, cancellationToken);
 
-        NativeVorbisEncoder.Result encoded = NativeVorbisEncoder.Encode(inputPath, sampleRate);
-        byte[] media = BuildMedia(encoded, game);
+        // Core reads WAV only. Decode the MP3 to float WAV, which keeps its full precision and channel count.
+        string wave = Path.Combine(Path.GetTempPath(), $"LEX_Audio_{Guid.NewGuid():N}.wav");
+        try
+        {
+            using (var reader = new AudioFileReader(inputPath))
+                WaveFileWriter.CreateWaveFile(wave, reader);
+            return WwiseConversion.Encode(game, wave, sampleRate, cancellationToken);
+        }
+        finally
+        {
+            if (File.Exists(wave)) File.Delete(wave);
+        }
+    }
+
+    public static void ConvertAudioFile(MEGame game, string inputPath, string outputPath, int sampleRate = 24000)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
+        if (!string.IsNullOrWhiteSpace(inputPath) &&
+            Path.GetFullPath(inputPath).Equals(Path.GetFullPath(outputPath), StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("The converted audio must have a different path from its source.", nameof(outputPath));
+        byte[] media = Encode(game, inputPath, sampleRate);
         string directory = Path.GetDirectoryName(Path.GetFullPath(outputPath))!;
         Directory.CreateDirectory(directory);
         // A failed write cannot leave a truncated media file that an importer might consume.
@@ -44,6 +80,23 @@ public static class WwiseAudioEncoder
         {
             if (File.Exists(temporary)) File.Delete(temporary);
         }
+    }
+
+    /// <summary>This class's own encoder, for any supported game, layout and rate. A sample rate of 0 keeps the input's rate.</summary>
+    internal static byte[] EncodeNative(MEGame game, string inputPath, int sampleRate)
+    {
+        ValidateGame(game);
+        if (sampleRate == 0)
+        {
+            using WaveStream reader = Path.GetExtension(inputPath).Equals(".wav", StringComparison.OrdinalIgnoreCase)
+                ? new WaveFileReader(inputPath) : new AudioFileReader(inputPath);
+            sampleRate = reader.WaveFormat.SampleRate;
+        }
+        if (sampleRate < 8000 || sampleRate > 192000)
+            throw new ArgumentOutOfRangeException(nameof(sampleRate), "Game audio sample rates must be between 8000 and 192000 Hz.");
+
+        NativeVorbisEncoder.Result encoded = NativeVorbisEncoder.Encode(inputPath, sampleRate);
+        return BuildMedia(encoded, game);
     }
 
     internal static void ValidateGame(MEGame game)

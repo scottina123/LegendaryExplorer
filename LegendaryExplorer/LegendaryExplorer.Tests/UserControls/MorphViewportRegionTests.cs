@@ -13,7 +13,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
-using LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;
+using LegendaryExplorer.Tools.LevelEditor.Scene3D;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SharpDX.Direct3D11;
@@ -167,16 +167,16 @@ public class MorphViewportRegionTests
         using var editor = new BioMorphFaceEditor();
         var mesh = new Mesh<WorldVertex>(device, [new Triangle(0, 1, 2), new Triangle(1, 3, 2)],
         [
-            new(Vector3.Zero, Vector3.UnitZ, Vector2.Zero), new(Vector3.UnitX, Vector3.UnitZ, Vector2.Zero),
-            new(Vector3.UnitY, Vector3.UnitZ, Vector2.Zero), new(Vector3.One, Vector3.UnitZ, Vector2.Zero)
+            new(Vector3.Zero, Vector4.UnitZ, Vector2.Zero), new(Vector3.UnitX, Vector4.UnitZ, Vector2.Zero),
+            new(Vector3.UnitY, Vector4.UnitZ, Vector2.Zero), new(Vector3.One, Vector4.UnitZ, Vector2.Zero)
         ]);
-        var preview = new ModelPreview<WorldVertex>(device, mesh, null, null);
+        var preview = new ModelPreview<WorldVertex>(editor.MeshContext, mesh);
         preview.LODs[0].Sections.Add(new ModelPreviewSection("Skin", 0, 1));
         preview.LODs[0].Sections.Add(new ModelPreviewSection("Lips", 3, 1));
         var rendererType = typeof(MeshRenderer);
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
         var renderContext = editor.MeshContext;
-        typeof(LegacyRenderContext).GetProperty(nameof(LegacyRenderContext.Device))!.SetValue(renderContext, device);
+        typeof(RenderContext).GetProperty(nameof(RenderContext.Device))!.SetValue(renderContext, device);
         rendererType.GetField("LEXPreview", flags)!.SetValue(editor, preview);
         rendererType.GetProperty(nameof(MeshRenderer.HasMorphEditorData))!.SetValue(editor, true);
         editor.MorphViewportPickMode = MorphViewportPickMode.Materials;
@@ -187,9 +187,9 @@ public class MorphViewportRegionTests
         object surface = surfaces[0]!;
         var overlay = (Mesh<WorldVertex>)surface.GetType().GetField("Overlay", flags)!.GetValue(surface)!;
         Assert.HasCount(6, overlay.Vertices);
-        Assert.AreEqual(overlay.Vertices[0].Normal, overlay.Vertices[2].Normal);
-        Assert.AreEqual(overlay.Vertices[3].Normal, overlay.Vertices[5].Normal);
-        Assert.AreNotEqual(overlay.Vertices[0].Normal, overlay.Vertices[3].Normal);
+        Assert.AreEqual(overlay.Vertices[0].Color, overlay.Vertices[2].Color);
+        Assert.AreEqual(overlay.Vertices[3].Color, overlay.Vertices[5].Color);
+        Assert.AreNotEqual(overlay.Vertices[0].Color, overlay.Vertices[3].Color);
         var lips = editor.MorphViewportRegionsList.Single(region => region.Name == "Lips");
         rendererType.GetMethod("MorphRegionLabel_Click", flags)!.Invoke(editor, [new Button { DataContext = lips }, new RoutedEventArgs()]);
         Assert.AreEqual("Lips", editor.SelectedMorphViewportMatch?.Name);
@@ -232,12 +232,13 @@ public class MorphViewportRegionTests
         editor.MeshContext.Camera.FocusDepth = 0;
         editor.MeshContext.Camera.Position = Vector3.Zero;
         editor.MeshContext.Camera.Pitch = editor.MeshContext.Camera.Yaw = 0;
-        Vector3[] points = [new(-0.8f, -0.8f, 3), new(0.8f, -0.8f, 3), new(-0.8f, 0.8f, 3), new(0.8f, 0.8f, 3)];
+        // The camera looks along +X (Unreal space)
+        Vector3[] points = [new(3, -0.8f, -0.8f), new(3, 0.8f, -0.8f), new(3, -0.8f, 0.8f), new(3, 0.8f, 0.8f)];
         var mesh = new Mesh<WorldVertex>(device, [new Triangle(0, 1, 2), new Triangle(1, 3, 2)],
-            points.Select(point => new WorldVertex(point, Vector3.UnitZ, Vector2.Zero)).ToList());
-        var preview = new ModelPreview<WorldVertex>(device, mesh, null, null);
+            points.Select(point => new WorldVertex(point, Vector4.UnitX, Vector2.Zero)).ToList());
+        var preview = new ModelPreview<WorldVertex>(editor.MeshContext, mesh);
         preview.LODs[0].Sections.Add(new ModelPreviewSection("Skin", 0, 2));
-        typeof(LegacyRenderContext).GetProperty(nameof(LegacyRenderContext.Device))!.SetValue(editor.MeshContext, device);
+        typeof(RenderContext).GetProperty(nameof(RenderContext.Device))!.SetValue(editor.MeshContext, device);
         type.GetField("LEXPreview", flags)!.SetValue(editor, preview);
         type.GetProperty(nameof(MeshRenderer.HasMorphEditorData))!.SetValue(editor, true);
         var targets = (IDictionary)type.GetField("MorphTargets", flags)!.GetValue(editor)!;
@@ -344,7 +345,7 @@ public class MorphViewportRegionTests
     {
         using var device = new SharpDX.Direct3D11.Device(SharpDX.Direct3D.DriverType.Warp);
         var context = device.ImmediateContext;
-        using var effect = new GenericEffect<MeshRenderContext.WorldConstants, WorldVertex>(device, MeshRenderer.MorphRegionShader);
+        using var effect = new GenericEffect<MeshRenderContext.WorldConstants>(device, MeshRenderer.MorphRegionShader);
         var desc = new Texture2DDescription
         {
             Width = 64, Height = 64, MipLevels = 1, ArraySize = 1, Format = Format.R8G8B8A8_UNorm,
@@ -367,26 +368,27 @@ public class MorphViewportRegionTests
         context.InputAssembler.PrimitiveTopology = SharpDX.Direct3D.PrimitiveTopology.TriangleList;
         using var mesh = new Mesh<WorldVertex>(device, [new Triangle(0, 1, 2)],
         [
-            new(new Vector3(-0.8f, -0.3f, 0.5f), Vector3.UnitX, Vector2.UnitX),
-            new(new Vector3(-0.2f, -0.3f, 0.5f), Vector3.UnitX, Vector2.UnitX),
-            new(new Vector3(-0.5f, 0.3f, 0.5f), Vector3.UnitX, Vector2.UnitX)
+            // Opaque red, in the vertex color the region shader reads
+            new(new Vector3(-0.8f, -0.3f, 0.5f), new Vector4(1, 0, 0, 1), Vector3.Zero),
+            new(new Vector3(-0.2f, -0.3f, 0.5f), new Vector4(1, 0, 0, 1), Vector3.Zero),
+            new(new Vector3(-0.5f, 0.3f, 0.5f), new Vector4(1, 0, 0, 1), Vector3.Zero)
         ]);
         // Nonidentity view catches matrix convention errors that leave the tint detached from the face.
         var constants = new MeshRenderContext.WorldConstants(Matrix4x4.Identity,
-            Matrix4x4.Transpose(Matrix4x4.CreateTranslation(0.5f, 0, 0)), Matrix4x4.Identity, 0);
-        effect.PrepDraw(context, null);
+            Matrix4x4.Transpose(Matrix4x4.CreateTranslation(0.5f, 0, 0)), Matrix4x4.Identity, 0, Vector3.Zero);
+        effect.PrepDraw(context, null, constants);
         context.ClearRenderTargetView(view, new RawColor4(0, 0, 0, 1));
         context.ClearDepthStencilView(depthView, DepthStencilClearFlags.Depth, 1, 0);
-        effect.RenderObject(context, constants, mesh);
+        effect.RenderObject(context, mesh);
         Assert.AreEqual((byte)255, ReadCenterRed());
         // Moving the current mesh vertices also moves the overlay.
         context.UpdateSubresource(mesh.Vertices.Select(vertex => vertex.WithPosition(vertex.Position + Vector3.UnitX)).ToArray(), mesh.VertexBuffer);
         context.ClearRenderTargetView(view, new RawColor4(0, 0, 0, 1));
-        effect.RenderObject(context, constants, mesh);
+        effect.RenderObject(context, mesh);
         Assert.AreEqual((byte)0, ReadCenterRed());
         context.UpdateSubresource(mesh.Vertices.ToArray(), mesh.VertexBuffer);
         context.ClearDepthStencilView(depthView, DepthStencilClearFlags.Depth, 0.25f, 0);
-        effect.RenderObject(context, constants, mesh);
+        effect.RenderObject(context, mesh);
         Assert.AreEqual((byte)0, ReadCenterRed());
 
         byte ReadCenterRed()
@@ -399,6 +401,68 @@ public class MorphViewportRegionTests
             byte red = System.Runtime.InteropServices.Marshal.ReadByte(data.DataPointer, 32 * data.RowPitch + 32 * 4);
             context.UnmapSubresource(readback, 0);
             return red;
+        }
+    }
+
+    [STATestMethod]
+    public void NullMaterialNameSectionsDoNotThrowInPickingOrRegionLabels()
+    {
+        typeof(Application).GetField("_resourceAssembly", BindingFlags.Static | BindingFlags.NonPublic)!
+            .SetValue(null, typeof(BioMorphFaceEditor).Assembly);
+        using var device = new SharpDX.Direct3D11.Device(SharpDX.Direct3D.DriverType.Warp);
+        using var editor = new BioMorphFaceEditor { RenderGameShader = false };
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var rendererType = typeof(MeshRenderer);
+        var viewport = new Size(800, 600);
+        editor.SceneViewer.Measure(viewport);
+        editor.SceneViewer.Arrange(new Rect(viewport));
+        editor.MeshContext.Camera.aspect = 800f / 600;
+        editor.MeshContext.Camera.FocusDepth = 0;
+        editor.MeshContext.Camera.Position = Vector3.Zero;
+        editor.MeshContext.Camera.Pitch = editor.MeshContext.Camera.Yaw = 0;
+
+        Vector3[] points = [new(3, -0.8f, -0.8f), new(3, 0.8f, -0.8f), new(3, -0.8f, 0.8f), new(3, 0.8f, 0.8f)];
+        var solidMesh = new Mesh<WorldVertex>(device, [new Triangle(0, 1, 2), new Triangle(1, 3, 2)],
+            points.Select(point => new WorldVertex(point, Vector4.UnitX, Vector2.Zero)).ToList());
+        var solidPreview = new ModelPreview<WorldVertex>(editor.MeshContext, solidMesh);
+        solidPreview.LODs[0].Sections.Add(new ModelPreviewSection(null, 0, 1));
+        solidPreview.LODs[0].Sections.Add(new ModelPreviewSection("Skin", 3, 1));
+
+        var shaderMesh = new Mesh<LEVertex>(device, [new Triangle(0, 1, 2), new Triangle(1, 3, 2)],
+            points.Select(point => (LEVertex)LEVertex.Create(point, Vector3.UnitY, Vector4.UnitX, default)).ToList());
+        var shaderPreview = new ModelPreview<LEVertex>(editor.MeshContext, shaderMesh);
+        shaderPreview.LODs[0].Sections.Add(new ModelPreviewSection(null, 0, 1));
+        shaderPreview.LODs[0].Sections.Add(new ModelPreviewSection("Skin", 3, 1));
+
+        typeof(RenderContext).GetProperty(nameof(RenderContext.Device))!.SetValue(editor.MeshContext, device);
+        rendererType.GetField("LEXPreview", flags)!.SetValue(editor, solidPreview);
+        rendererType.GetField("GameShaderPreview", flags)!.SetValue(editor, shaderPreview);
+        rendererType.GetProperty(nameof(MeshRenderer.HasMorphEditorData))!.SetValue(editor, true);
+        editor.MorphViewportPickMode = MorphViewportPickMode.Materials;
+
+        rendererType.GetMethod("UpdateMorphRegionLabels", flags)!.Invoke(editor, null);
+        Assert.HasCount(1, editor.MorphViewportRegionsList);
+        Assert.AreEqual("Skin", editor.MorphViewportRegionsList[0].Name);
+
+        Point nullMaterialPoint = Project((points[0] + points[1] + points[2]) / 3);
+        rendererType.GetMethod("PickMorphViewport", flags)!.Invoke(editor, [nullMaterialPoint]);
+        Assert.IsTrue(editor.HasMorphViewportSelection);
+        Assert.AreEqual("(No material)", editor.SelectedMorphViewportMatch?.Name);
+
+        object[] pickArgs = [nullMaterialPoint, null];
+        bool picked = (bool)rendererType.GetMethod("TryPickGameShaderMaterials", flags)!.Invoke(editor, pickArgs)!;
+        Assert.IsFalse(picked);
+        Assert.IsEmpty((List<string>)pickArgs[1]!);
+
+        Point skinMaterialPoint = Project((points[1] + points[3] + points[2]) / 3);
+        object[] skinPickArgs = [skinMaterialPoint, null];
+        Assert.IsTrue((bool)rendererType.GetMethod("TryPickGameShaderMaterials", flags)!.Invoke(editor, skinPickArgs)!);
+        CollectionAssert.AreEqual(new[] { "Skin" }, (List<string>)skinPickArgs[1]!);
+
+        Point Project(Vector3 position)
+        {
+            var clip = Vector4.Transform(new Vector4(position, 1), editor.MeshContext.Camera.ViewMatrix * editor.MeshContext.Camera.ProjectionMatrix);
+            return new Point((clip.X / clip.W + 1) * viewport.Width / 2, (1 - clip.Y / clip.W) * viewport.Height / 2);
         }
     }
 }

@@ -260,6 +260,9 @@ public struct WorldVertex : IVertexBase
         UV = uv;
     }
 
+    /// <summary>Fork (Meshplorer morph and animation previews): this vertex moved to <paramref name="position"/></summary>
+    public readonly WorldVertex WithPosition(Vector3 position) => this with { _position = new Vector4(position, 1) };
+
     public void ToFloats(Span<float> dest) => this.AsSpanOf<WorldVertex, float>().CopyTo(dest);
 
     public static InputElement[] InputElements =>
@@ -295,6 +298,21 @@ public struct LEVertex : IVertexBase
 
     /// <summary>Fork (VFX mesh emitters): this vertex with another COLOR1, which particle colors are fed through</summary>
     public readonly LEVertex WithColor(Vector4 newColor) => new(position, tangent, normal, newColor, uvs);
+
+    /// <summary>Fork (Meshplorer morph and animation previews): this vertex moved to <paramref name="newPosition"/></summary>
+    public readonly LEVertex WithPosition(Vector3 newPosition) => new(new Vector4(newPosition, position.W), tangent, normal, color, uvs);
+
+    /// <summary>Fork (morph editor): this vertex moved, with a new TangentZ in [-1,1] (W is the binormal sign)</summary>
+    public readonly LEVertex WithPositionAndNormal(Vector3 newPosition, Vector4 newNormal) =>
+        new(new Vector4(newPosition, position.W), tangent, EncodeTangent(newNormal), color, uvs);
+
+    /// <summary>Fork (animation previews): this vertex skinned: a new position, TangentX and TangentZ, the tangents in [-1,1]</summary>
+    public readonly LEVertex WithSkinnedGeometry(Vector3 newPosition, Vector3 newTangent, Vector4 newNormal) =>
+        new(new Vector4(newPosition, position.W), EncodeTangent(newTangent), EncodeTangent(newNormal), color, uvs);
+
+    //the packed UBYTE4N form Create stores tangents in
+    private static Vector3 EncodeTangent(Vector3 value) => Vector3.Clamp(value * 0.5f + new Vector3(0.5f), Vector3.Zero, Vector3.One);
+    private static Vector4 EncodeTangent(Vector4 value) => Vector4.Clamp(value * 0.5f + new Vector4(0.5f), Vector4.Zero, Vector4.One);
 
     private LEVertex(Vector4 position, Vector3 tangent, Vector4 normal, Vector4 color, Fixed4<Vector4> uvs)
     {

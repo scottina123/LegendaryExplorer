@@ -240,10 +240,10 @@
                     </Button>
                     <Button Content="Save All" Command="{Binding SaveAllCommand}" IsEnabled="{Binding HasAnyFileOpen}" ToolTip="Commit and save all open files in-place (Ctrl+S)"/>
                     <Button x:Name="UndoMenuItem" Command="{Binding UndoCommand}" ToolTip="Undo (Ctrl-Z)" IsEnabled="{Binding CanUndo, Converter={StaticResource BoolEnabledConverter}, Mode=OneWay}">
-                        <fa:ImageAwesome Icon="Solid_Undo" Width="16" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        <fa:ImageAwesome Icon="Solid_Undo" Width="16" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                     </Button>
                     <Button x:Name="RedoMenuItem" Command="{Binding RedoCommand}" ToolTip="Redo (Ctrl-Y)" IsEnabled="{Binding CanRedo, Converter={StaticResource BoolEnabledConverter}, Mode=OneWay}">
-                        <fa:ImageAwesome Icon="Solid_Redo" Width="16" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        <fa:ImageAwesome Icon="Solid_Redo" Width="16" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                     </Button>
                     <lexui:DropDownButton x:Name="HistoryDropDown" Opened="HistoryDropDown_Opened" CloseOnFocusLoss="True" MaxDropDownHeight="640"
                                          ToolTip="History and uncommitted changes: double-click a step to go back or forward to it"
@@ -289,6 +289,8 @@
                             </DockPanel>
                         </lexui:DropDownButton.DropDownContent>
                     </lexui:DropDownButton>
+                    <local:HistoryButton Command="{Binding SelectionBackCommand}" Descriptions="{Binding SelectionBackDescriptions}" IsSelectionHistory="True" UseToolBarStyle="True"/>
+                    <local:HistoryButton Command="{Binding SelectionForwardCommand}" Descriptions="{Binding SelectionForwardDescriptions}" IsSelectionHistory="True" IsRedo="True" UseToolBarStyle="True"/>
                     <Separator x:Name="SaveToggle_Separator" Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="Loc" Margin="0,0,6,0" VerticalAlignment="Center"/>

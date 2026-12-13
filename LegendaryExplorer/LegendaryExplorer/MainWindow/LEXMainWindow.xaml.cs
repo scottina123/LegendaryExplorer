@@ -11,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
@@ -35,8 +36,19 @@ namespace LegendaryExplorer.MainWindow
     /// </summary>
     public partial class LEXMainWindow : Window
     {
+        private const int WM_MOUSEHWHEEL = 0x020E;
+        internal const int WheelDeltaStep = 120;
+        private const long WheelAccumulatorResetMs = 300;
+        private static readonly Duration PageSlideDuration = TimeSpan.FromMilliseconds(180);
+
         private ToolMenuPages toolPages;
         private int pageIndex;
+        private HwndSource hwndSource;
+        private IEasingFunction pageSlideEasing;
+        private int verticalWheelRemainder;
+        private int horizontalWheelRemainder;
+        private long lastVerticalWheelTick;
+        private long lastHorizontalWheelTick;
 
         public LEXMainWindow()
         {
@@ -56,6 +68,7 @@ namespace LegendaryExplorer.MainWindow
             RefreshToolList();
             RefreshTaskbarPins();
             ToolSet.TaskbarPinsChanged += ToolSet_TaskbarPinsChanged;
+            SourceInitialized += MainWindow_SourceInitialized;
             Closed += MainWindow_Closed;
 
 #if DEBUG
@@ -81,9 +94,40 @@ namespace LegendaryExplorer.MainWindow
 
         private void RefreshTaskbarPins() => pinnedToolTaskbar.setToolList(ToolSet.PinnedTools);
 
+        private void MainWindow_SourceInitialized(object sender, EventArgs e)
+        {
+            hwndSource = PresentationSource.FromVisual(this) as HwndSource;
+            hwndSource?.AddHook(WndProc);
+        }
+
         private void MainWindow_Closed(object sender, EventArgs e)
         {
             ToolSet.TaskbarPinsChanged -= ToolSet_TaskbarPinsChanged;
+            SourceInitialized -= MainWindow_SourceInitialized;
+            hwndSource?.RemoveHook(WndProc);
+            hwndSource = null;
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WM_MOUSEHWHEEL && ToolPagesViewport.IsMouseOver && toolPages != null)
+            {
+                int delta = unchecked((short)((wParam.ToInt64() >> 16) & 0xFFFF));
+                if (delta != 0)
+                {
+                    long now = Environment.TickCount64;
+                    if (now - lastHorizontalWheelTick > WheelAccumulatorResetMs) horizontalWheelRemainder = 0;
+                    lastHorizontalWheelTick = now;
+
+                    int detents = ConsumeWheelDetents(ref horizontalWheelRemainder, delta);
+                    if (detents != 0)
+                    {
+                        ShowPage(GetTargetPageForHorizontalWheel(pageIndex, toolPages.PageCount, detents));
+                    }
+                    handled = true;
+                }
+            }
+            return IntPtr.Zero;
         }
 
         private void Settings_Click(object sender, RoutedEventArgs e)
@@ -160,30 +204,141 @@ namespace LegendaryExplorer.MainWindow
 
         private void RefreshToolList()
         {
-            if (mainToolPanel == null || ToolSet.Items == null) return;
+            if (ToolPagesTrack == null || ToolSet.Items == null) return;
+            verticalWheelRemainder = 0;
+            horizontalWheelRemainder = 0;
             toolPages = new ToolMenuPages(ToolSet.Items, SearchBox.Text);
-            ShowPage(0);
+            RebuildToolPages();
+            ShowPage(0, animate: false);
         }
 
-        private void ShowPage(int index)
+        private void RebuildToolPages()
+        {
+            ToolPagesTrack.Children.Clear();
+            for (int i = 0; i < toolPages.PageCount; i++)
+            {
+                var panel = new ToolPanel();
+                panel.SetBinding(WidthProperty, new Binding(nameof(ActualWidth)) { Source = ToolPagesViewport });
+                panel.setToolList(toolPages.GetPage(i));
+                ToolPagesTrack.Children.Add(panel);
+            }
+        }
+
+        private void ShowPage(int index, bool animate = true)
         {
             if (toolPages == null) return;
-            pageIndex = Math.Clamp(index, 0, toolPages.PageCount - 1);
-            mainToolPanel.setToolList(toolPages.GetPage(pageIndex));
+            int targetIndex = Math.Clamp(index, 0, toolPages.PageCount - 1);
+            bool pageChanged = targetIndex != pageIndex;
+            pageIndex = targetIndex;
+
+            UpdatePageInteractivity();
             PageStatus.Text = $"{pageIndex + 1} / {toolPages.PageCount}";
             PageStatus.ToolTip = $"{toolPages.Count} tools; {ToolMenuPages.PageSize} per page";
             PreviousPageButton.IsEnabled = pageIndex > 0;
             NextPageButton.IsEnabled = pageIndex < toolPages.PageCount - 1;
             NoToolsHint.Visibility = toolPages.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            double targetX = GetPageOffsetX(pageIndex, ToolPagesViewport.ActualWidth);
+            bool shouldAnimate = animate && pageChanged && ToolPagesViewport.ActualWidth > 0 && SystemParameters.ClientAreaAnimation;
+            if (shouldAnimate)
+            {
+                if (pageSlideEasing == null)
+                {
+                    var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                    ease.Freeze();
+                    pageSlideEasing = ease;
+                }
+                var slide = new DoubleAnimation
+                {
+                    To = targetX,
+                    Duration = PageSlideDuration,
+                    EasingFunction = pageSlideEasing
+                };
+                ToolPagesTransform.BeginAnimation(TranslateTransform.XProperty, slide, HandoffBehavior.SnapshotAndReplace);
+            }
+            else
+            {
+                SnapToCurrentPage();
+            }
         }
+
+        private void UpdatePageInteractivity()
+        {
+            for (int i = 0; i < ToolPagesTrack.Children.Count; i++)
+            {
+                if (ToolPagesTrack.Children[i] is not UIElement page) continue;
+                bool isCurrent = i == pageIndex;
+                page.IsHitTestVisible = isCurrent;
+                KeyboardNavigation.SetTabNavigation(page, isCurrent ? KeyboardNavigationMode.Continue : KeyboardNavigationMode.None);
+                KeyboardNavigation.SetDirectionalNavigation(page, isCurrent ? KeyboardNavigationMode.Continue : KeyboardNavigationMode.None);
+                if (!isCurrent && page.IsKeyboardFocusWithin)
+                {
+                    Keyboard.ClearFocus();
+                }
+            }
+        }
+
+        private void SnapToCurrentPage()
+        {
+            ToolPagesTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            ToolPagesTransform.X = GetPageOffsetX(pageIndex, ToolPagesViewport.ActualWidth);
+        }
+
+        private void ToolPagesViewport_SizeChanged(object sender, SizeChangedEventArgs e) => SnapToCurrentPage();
 
         private void PreviousPage_Click(object sender, RoutedEventArgs e) => ShowPage(pageIndex - 1);
         private void NextPage_Click(object sender, RoutedEventArgs e) => ShowPage(pageIndex + 1);
 
         private void ToolPanel_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
-            if (e.Delta != 0) ShowPage(pageIndex + (e.Delta < 0 ? 1 : -1));
+            if (e.Delta != 0 && toolPages != null)
+            {
+                long now = Environment.TickCount64;
+                if (now - lastVerticalWheelTick > WheelAccumulatorResetMs) verticalWheelRemainder = 0;
+                lastVerticalWheelTick = now;
+
+                int detents = ConsumeWheelDetents(ref verticalWheelRemainder, e.Delta);
+                if (detents != 0)
+                {
+                    ShowPage(GetTargetPageForVerticalWheel(pageIndex, toolPages.PageCount, detents));
+                }
+            }
             e.Handled = true;
+        }
+
+        internal static int GetTargetPageForVerticalWheel(int currentPage, int pageCount, int delta)
+        {
+            int maxPage = Math.Max(0, pageCount - 1);
+            int clampedCurrent = Math.Clamp(currentPage, 0, maxPage);
+            if (delta == 0 || maxPage == 0) return clampedCurrent;
+            return Math.Clamp(clampedCurrent + (delta < 0 ? 1 : -1), 0, maxPage);
+        }
+
+        internal static int GetTargetPageForHorizontalWheel(int currentPage, int pageCount, int delta)
+        {
+            int maxPage = Math.Max(0, pageCount - 1);
+            int clampedCurrent = Math.Clamp(currentPage, 0, maxPage);
+            if (delta == 0 || maxPage == 0) return clampedCurrent;
+            return Math.Clamp(clampedCurrent + (delta > 0 ? 1 : -1), 0, maxPage);
+        }
+
+        internal static int ConsumeWheelDetents(ref int remainder, int delta, int detentSize = WheelDeltaStep)
+        {
+            if (delta == 0 || detentSize <= 0) return 0;
+            if ((remainder > 0 && delta < 0) || (remainder < 0 && delta > 0))
+            {
+                remainder = 0;
+            }
+            remainder += delta;
+            int detents = remainder / detentSize;
+            remainder %= detentSize;
+            return detents;
+        }
+
+        internal static double GetPageOffsetX(int pageIndex, double viewportWidth)
+        {
+            if (pageIndex <= 0 || viewportWidth <= 0 || !double.IsFinite(viewportWidth)) return 0;
+            return -pageIndex * viewportWidth;
         }
 
         private void MainWindow_PreviewDragOver(object sender, DragEventArgs e)

@@ -205,6 +205,8 @@ public class UndoHistory : NotifyPropertyChangedBase
     public event Action Dropped;
 
     public bool CanUndo => _undoStack.Count > 0;
+    public IEnumerable<string> UndoDescriptions => _undoStack.Select(step => step.Description);
+    public IEnumerable<string> RedoDescriptions => _redoStack.Select(step => step.Description);
 
     /// <summary>Fork (the History drop-down): the steps done, oldest first</summary>
     public IReadOnlyList<IUndoAction> DoneSteps => _undoStack.Reverse().ToList();
@@ -219,6 +221,8 @@ public class UndoHistory : NotifyPropertyChangedBase
     {
         OnPropertyChanged(nameof(CanUndo));
         OnPropertyChanged(nameof(CanRedo));
+        OnPropertyChanged(nameof(UndoDescriptions));
+        OnPropertyChanged(nameof(RedoDescriptions));
     }
 
     //a step being undone or redone; the stacks must not change under it

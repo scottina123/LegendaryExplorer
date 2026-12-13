@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using NAudio.Wave;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Sound.Wwise;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorer.UnrealExtensions.Classes;
 
@@ -262,8 +263,7 @@ namespace LegendaryExplorer.Tools.FaceFXEditor.AutoFaceFXGenerator
                 var stream = wwiseStreamExport.GetBinaryData<WwiseStream>();
                 if (stream != null)
                 {
-                    // Use the extension method to create a wave stream
-                    var waveStream = stream.CreateWaveStream();
+                    using var waveStream = WwiseAudio.DecodeWave(stream.ReadRaw());
                     if (waveStream != null)
                     {
                         return waveStream.ToArray();

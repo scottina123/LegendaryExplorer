@@ -2,7 +2,7 @@ using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.AssetDatabase;
-using LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;
+using LegendaryExplorer.Tools.LevelEditor.Scene3D;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Misc;
@@ -395,7 +395,7 @@ public partial class MeshRenderer
         }
     }
 
-    private PreloadedModelData CreateMorphPreloadedModelData(PackageCache assetCache, ExportEntry baseHead, ExportEntry hairExport)
+    private MeshPreviewLoad CreateMorphPreviewLoad(PackageCache assetCache, ExportEntry baseHead, ExportEntry hairExport)
     {
         var skeletalMesh = ObjectBinary.From<SkeletalMesh>(baseHead);
         MorphPreviewSkeletalMesh = skeletalMesh;
@@ -417,66 +417,20 @@ public partial class MeshRenderer
             }
         }
 
-        PreloadedModelData preloaded = CreateMorphSkeletalMeshPreload(assetCache, baseHead, skeletalMesh);
+        // The renderer resolves the meshes' materials (and LODMaterialMaps) itself
+        var preloaded = new MeshPreviewLoad { MeshObject = skeletalMesh };
         if (hairExport is not null)
         {
             try
             {
-                var hairMesh = ObjectBinary.From<SkeletalMesh>(hairExport);
-                preloaded.additionalModels = [CreateMorphSkeletalMeshPreload(assetCache, hairExport, hairMesh)];
+                preloaded.AdditionalModel = new MeshPreviewLoad { MeshObject = ObjectBinary.From<SkeletalMesh>(hairExport) };
             }
             catch (Exception exception)
             {
-                preloaded.additionalModelLoadError = exception.Message;
+                preloaded.AdditionalModelLoadError = exception.Message;
             }
         }
         return preloaded;
-    }
-
-    private static PreloadedModelData CreateMorphSkeletalMeshPreload(PackageCache assetCache, ExportEntry meshExport, SkeletalMesh skeletalMesh)
-    {
-        var lodMaterialMaps = new List<int[]>();
-        if (meshExport.GetProperty<ArrayProperty<StructProperty>>("LODInfo", assetCache) is { } lodInfo)
-        {
-            foreach (StructProperty lod in lodInfo)
-            {
-                ArrayProperty<IntProperty> map = lod.GetProp<ArrayProperty<IntProperty>>("LODMaterialMap");
-                lodMaterialMaps.Add(map?.Count > 0 ? [.. map.Select(value => value.Value)] : []);
-            }
-        }
-
-        var preloaded = new PreloadedModelData
-        {
-            meshObject = skeletalMesh,
-            sections = [],
-            texturePreviewMaterials = [],
-            lodMaterialMaps = lodMaterialMaps,
-            additionalModels = []
-        };
-        IMEPackage package = skeletalMesh.Export.FileRef;
-        foreach (int materialIndex in skeletalMesh.Materials.Distinct())
-        {
-            if (package.TryGetUExport(materialIndex, out ExportEntry materialExport))
-            {
-                RegisterMorphPreviewMaterial(preloaded.texturePreviewMaterials, materialExport);
-            }
-            else if (package.TryGetImport(materialIndex, out ImportEntry materialImport)
-                     && EntryImporter.ResolveImport(materialImport, assetCache) is { } resolvedMaterial)
-            {
-                RegisterMorphPreviewMaterial(preloaded.texturePreviewMaterials, resolvedMaterial);
-            }
-        }
-        return preloaded;
-    }
-
-    private static void RegisterMorphPreviewMaterial(List<PreloadedTextureData> materials, ExportEntry material)
-    {
-        if (materials.All(item => item.MaterialExport != material))
-        {
-            // Morph heads are installed before texture discovery. ModelPreview uses this marker to
-            // preserve the SkeletalMesh material index and resolve textures for both preview modes.
-            materials.Add(new PreloadedTextureData { MaterialExport = material });
-        }
     }
 
     /// <summary>
@@ -791,10 +745,7 @@ public partial class MeshRenderer
                     }
                     if (morphFaceFxPoseActive)
                         normal = new Vector4(SkinMorphNormal(new Vector3(normal.X, normal.Y, normal.Z), lodIndex, i, skinningMatrices), normal.W);
-                    mesh.Vertices[i] = mesh.Vertices[i].WithPositionAndNormal(
-                        CurrentLoadedExport.Game,
-                        ToRendererSpace(skinnedPosition),
-                        ToRendererSpace(normal));
+                    mesh.Vertices[i] = mesh.Vertices[i].WithPositionAndNormal(skinnedPosition, normal);
                 }
                 mesh.RebuildBuffer(MeshContext.Device);
             }
@@ -804,7 +755,7 @@ public partial class MeshRenderer
                 for (int i = 0; i < positions.Length && i < mesh.Vertices.Count; i++)
                 {
                     Vector3 skinnedPosition = SkinMorphPosition(positions[i], lodIndex, i, skinningMatrices);
-                    mesh.Vertices[i] = mesh.Vertices[i].WithPosition(ToRendererSpace(skinnedPosition));
+                    mesh.Vertices[i] = mesh.Vertices[i].WithPosition(skinnedPosition);
                 }
                 mesh.RebuildBuffer(MeshContext.Device);
             }
@@ -813,7 +764,7 @@ public partial class MeshRenderer
         if (ShowSkeleton && morphFaceFxPoseActive && morphFaceFxPlayer != null)
         {
             BuildSkeletonLineBuffer(MorphPreviewSkeletalMesh, morphFaceFxPlayer.BoneComponentSpaceTransforms
-                .Select(transform => ToRendererSpace(transform.Translation)).ToArray());
+                .Select(transform => transform.Translation).ToArray());
         }
         else if (ShowSkeleton && !currentLodOnly && MorphPreviewSkeletalMesh != null)
         {
@@ -858,7 +809,7 @@ public partial class MeshRenderer
                 {
                     Vector3 skinnedPosition = SkinPosition(
                         positions[i], lodIndex, i, skinningMatrices, MorphHairSkinningInfluences);
-                    mesh.Vertices[i] = mesh.Vertices[i].WithPosition(ToRendererSpace(skinnedPosition));
+                    mesh.Vertices[i] = mesh.Vertices[i].WithPosition(skinnedPosition);
                 }
                 mesh.RebuildBuffer(MeshContext.Device);
             }
@@ -869,7 +820,7 @@ public partial class MeshRenderer
                 {
                     Vector3 skinnedPosition = SkinPosition(
                         positions[i], lodIndex, i, skinningMatrices, MorphHairSkinningInfluences);
-                    mesh.Vertices[i] = mesh.Vertices[i].WithPosition(ToRendererSpace(skinnedPosition));
+                    mesh.Vertices[i] = mesh.Vertices[i].WithPosition(skinnedPosition);
                 }
                 mesh.RebuildBuffer(MeshContext.Device);
             }
@@ -987,10 +938,6 @@ public partial class MeshRenderer
         BoneColor = bone.BoneColor
     }).ToArray() ?? [];
 
-    private static Vector3 ToRendererSpace(Vector3 position) => new(-position.X, position.Z, position.Y);
-
-    private static Vector4 ToRendererSpace(Vector4 vector) => new(-vector.X, vector.Z, vector.Y, vector.W);
-
     private void ApplyWorkingLodsToSkeletalMesh(SkeletalMesh skeletalMesh)
     {
         if (skeletalMesh?.LODModels is null)
@@ -1105,55 +1052,48 @@ public partial class MeshRenderer
             }
         }
 
-        PackageCache cache = null;
-        try
+        PackageCache cache = MeshContext.PackageCache;
+        foreach (MorphTextureOverrideItem texture in MorphTextureOverrides)
         {
-            foreach (MorphTextureOverrideItem texture in MorphTextureOverrides)
+            string cacheKey = texture.ImportedAssetPath ?? texture.EntryIndex.ToString();
+            if (!MorphTexturePreviewCache.TryGetValue(cacheKey, out MorphTexturePreviewResolution resolution))
             {
-                string cacheKey = texture.ImportedAssetPath ?? texture.EntryIndex.ToString();
-                if (!MorphTexturePreviewCache.TryGetValue(cacheKey, out MorphTexturePreviewResolution resolution))
+                IEntry textureEntry = texture.ImportedAssetPath is { } importedPath
+                    ? ResolveMorphRonAsset(importedPath, "Texture2D", cache)
+                    : CurrentLoadedExport.FileRef.GetEntry(texture.EntryIndex);
+                ExportEntry textureExport = textureEntry switch
                 {
-                    IEntry textureEntry = texture.ImportedAssetPath is { } importedPath
-                        ? ResolveMorphRonAsset(importedPath, "Texture2D", cache ??= new PackageCache())
-                        : CurrentLoadedExport.FileRef.GetEntry(texture.EntryIndex);
-                    ExportEntry textureExport = textureEntry switch
-                    {
-                        ExportEntry export when export.IsTexture() => export,
-                        ImportEntry import => EntryImporter.ResolveImport(import, cache ??= new PackageCache()),
-                        _ => null
-                    };
-                    if (textureExport is not null && !textureExport.IsTexture())
-                    {
-                        textureExport = null;
-                    }
-                    PreviewTextureCache.TextureEntry cachedTexture = textureExport is not null
-                        ? MeshContext.TextureCache.LoadTexture(textureExport)
-                        : null;
-                    string displayPath = textureExport?.InstancedFullPath
-                                         ?? texture.ImportedAssetPath
-                                         ?? (texture.EntryIndex == 0 ? "None" : "Entry is not a resolvable texture");
-                    resolution = new MorphTexturePreviewResolution(textureExport, cachedTexture, displayPath);
-                    MorphTexturePreviewCache[cacheKey] = resolution;
-                }
-
-                texture.ResolvedPath = resolution.DisplayPath;
-                if (ShouldKeepMorphMaterialTexture(texture.ImportedAssetPath, resolution.CachedTexture is not null))
+                    ExportEntry export when export.IsTexture() => export,
+                    ImportEntry import => EntryImporter.ResolveImport(import, cache),
+                    _ => null
+                };
+                if (textureExport is not null && !textureExport.IsTexture())
                 {
-                    // A missing RON asset is not an explicit None override. Keep the material's
-                    // usable texture rather than binding a null mask/diffuse and darkening the face.
-                    texture.ResolvedPath += " (unavailable; using material texture)";
-                    continue;
+                    textureExport = null;
                 }
-                foreach (MaterialRenderProxy material in materials)
-                {
-                    material.SetTextureParameter(
-                        texture.Name, resolution.TextureExport?.InstancedFullPath, resolution.CachedTexture);
-                }
+                PreviewTextureCache.TextureEntry cachedTexture = textureExport is not null
+                    ? MeshContext.TextureCache.LoadTexture(textureExport)
+                    : null;
+                string displayPath = textureExport?.InstancedFullPath
+                                     ?? texture.ImportedAssetPath
+                                     ?? (texture.EntryIndex == 0 ? "None" : "Entry is not a resolvable texture");
+                resolution = new MorphTexturePreviewResolution(textureExport, cachedTexture, displayPath);
+                MorphTexturePreviewCache[cacheKey] = resolution;
             }
-        }
-        finally
-        {
-            cache?.Dispose();
+
+            texture.ResolvedPath = resolution.DisplayPath;
+            if (ShouldKeepMorphMaterialTexture(texture.ImportedAssetPath, resolution.CachedTexture is not null))
+            {
+                // A missing RON asset is not an explicit None override. Keep the material's
+                // usable texture rather than binding a null mask/diffuse and darkening the face.
+                texture.ResolvedPath += " (unavailable; using material texture)";
+                continue;
+            }
+            foreach (MaterialRenderProxy material in materials)
+            {
+                material.SetPreviewTextureParameter(
+                    texture.Name, resolution.TextureExport?.InstancedFullPath, resolution.CachedTexture);
+            }
         }
     }
 
@@ -1171,7 +1111,7 @@ public partial class MeshRenderer
                 return;
             }
             materials.AddRange(preview.Materials.Values
-                .Select(value => value.Material)
+                .Select(value => value.RenderMaterial)
                 .OfType<MaterialRenderProxy>());
         }
     }
@@ -1705,7 +1645,7 @@ public partial class MeshRenderer
         }
     }
 
-    private string LoadMorphHairPreview(PreloadedModelData hairData, PackageCache assetCache, string loadError)
+    private string LoadMorphHairPreview(MeshPreviewLoad hairData, string loadError)
     {
         DisposeMorphHairPreview();
         if (MorphHairMeshExport is null)
@@ -1716,7 +1656,7 @@ public partial class MeshRenderer
         {
             return $"Could not load m_oHairMesh: {loadError}";
         }
-        if (hairData?.meshObject is not SkeletalMesh hairMesh)
+        if (hairData?.MeshObject is not SkeletalMesh hairMesh)
         {
             return "m_oHairMesh resolved, but no preview data was produced.";
         }
@@ -1732,11 +1672,9 @@ public partial class MeshRenderer
 
             if (CanUseGameShaders && RenderGameShader)
             {
-                MorphHairGameShaderPreview = new ModelPreview<LEVertex>(
-                    MeshContext.Device, hairMesh, MeshContext.TextureCache, assetCache, hairData);
+                MorphHairGameShaderPreview = new ModelPreview<LEVertex>(MeshContext, hairMesh);
             }
-            MorphHairLEXPreview = new ModelPreview<WorldVertex>(
-                MeshContext.Device, hairMesh, MeshContext.TextureCache, assetCache, hairData);
+            MorphHairLEXPreview = new ModelPreview<WorldVertex>(MeshContext, hairMesh);
 
             int lodCount = RenderGameShader
                 ? MorphHairGameShaderPreview?.LODs.Count ?? 0
@@ -1760,13 +1698,13 @@ public partial class MeshRenderer
         {
             MeshContext.Wireframe = false;
             int lodIndex = Math.Clamp(CurrentLOD, 0, standardPreview.LODs.Count - 1);
-            standardPreview.Render(renderPass, MeshContext, lodIndex, Matrix4x4.Identity);
+            standardPreview.Render(renderPass, MeshContext, lodIndex);
         }
         if (RenderGameShader && MorphHairGameShaderPreview is { LODs.Count: > 0 } gamePreview)
         {
             MeshContext.Wireframe = false;
             int lodIndex = Math.Clamp(CurrentLOD, 0, gamePreview.LODs.Count - 1);
-            gamePreview.Render(renderPass, MeshContext, lodIndex, Matrix4x4.Identity);
+            gamePreview.Render(renderPass, MeshContext, lodIndex);
         }
     }
 
@@ -1777,15 +1715,7 @@ public partial class MeshRenderer
             return;
         }
         int lodIndex = Math.Clamp(CurrentLOD, 0, preview.LODs.Count - 1);
-        MeshContext.Wireframe = true;
-        var viewConstants = new MeshRenderContext.WorldConstants(
-            Matrix4x4.Transpose(MeshContext.Camera.ProjectionMatrix),
-            Matrix4x4.Transpose(MeshContext.Camera.ViewMatrix),
-            Matrix4x4.Identity,
-            MeshContext.CurrentTextureViewFlags);
-        MeshContext.DefaultEffect.PrepDraw(MeshContext.ImmediateContext, MeshContext.AlphaBlendState);
-        MeshContext.DefaultEffect.RenderObject(
-            MeshContext.ImmediateContext, viewConstants, preview.LODs[lodIndex].Mesh, [null]);
+        MeshContext.RenderMeshAsWireframe(preview.LODs[lodIndex].Mesh);
     }
 
     private void DisposeMorphHairPreview()
@@ -1860,7 +1790,7 @@ public partial class MeshRenderer
             .SelectMany(material => material.ScalarParameters.Select(parameter => (
                 Name: parameter.Key,
                 Value: parameter.Value,
-                MaterialName: material.Export.ObjectName.Instanced)))
+                MaterialName: material.MaterialExport.ObjectName.Instanced)))
             .Where(parameter => !string.IsNullOrWhiteSpace(parameter.Name) && !existingNames.Contains(parameter.Name))
             .GroupBy(parameter => parameter.Name, StringComparer.OrdinalIgnoreCase)
             .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
@@ -1899,7 +1829,7 @@ public partial class MeshRenderer
             .SelectMany(material => material.VectorParameters.Select(parameter => (
                 Name: parameter.Key,
                 Value: parameter.Value,
-                MaterialName: material.Export.ObjectName.Instanced)))
+                MaterialName: material.MaterialExport.ObjectName.Instanced)))
             .Where(parameter => !string.IsNullOrWhiteSpace(parameter.Name) && !existingNames.Contains(parameter.Name))
             .GroupBy(parameter => parameter.Name, StringComparer.OrdinalIgnoreCase)
             .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)

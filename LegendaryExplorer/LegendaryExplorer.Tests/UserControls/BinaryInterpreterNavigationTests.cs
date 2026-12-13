@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation.Peers;
@@ -26,24 +25,10 @@ namespace LegendaryExplorer.Tests.UserControls;
 [TestClass]
 public class BinaryInterpreterNavigationTests
 {
-    // Run this class in its own test host: WPF permits one Application and owning STA per process.
-    private static readonly Lazy<Dispatcher> StaDispatcher = new(() =>
-    {
-        var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            ready.SetResult(Dispatcher.CurrentDispatcher);
-            Dispatcher.Run();
-        }) { IsBackground = true, Name = nameof(BinaryInterpreterNavigationTests) };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return ready.Task.GetAwaiter().GetResult();
-    });
-
     [ClassInitialize]
     public static void Initialize(TestContext _) => LegendaryExplorerCoreLib.InitLib(TaskScheduler.Default);
 
-    private static void RunOnSta(Action action) => StaDispatcher.Value.Invoke(action);
+    private static void RunOnSta(Action action) => WpfTestDispatcher.Run(action);
 
     [TestMethod]
     public void GoToButtonsNavigateEveryObjectTagWithoutUsingSelectionOrCommittingStagedEdits() => RunOnSta(() =>

@@ -179,6 +179,8 @@ namespace LegendaryExplorer.Startup
             PackageSaver.PackageSaveReferenceWarningCallback = PackageSaveService.ConfirmReferenceIssues;
             PackageSaver.PackageSaveDuplicateWarningCallback = PackageSaveService.ConfirmDuplicateIssues;
             CoreLibSettingsBridge.MapSettingsIntoBridge();
+            // Core encodes common LE audio itself; LEX's own encoder takes ME3, MP3 and other layouts and rates
+            LegendaryExplorer.Audio.WwiseAudioEncoder.RegisterWithCore();
 
 
             // HACK!

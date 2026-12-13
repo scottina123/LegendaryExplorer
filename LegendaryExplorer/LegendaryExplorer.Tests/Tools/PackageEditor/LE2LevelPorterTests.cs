@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Tools.PackageEditor.Experiments;
@@ -197,44 +196,27 @@ public class LE2LevelPorterTests
         CollectionAssert.DoesNotContain(cookList, "BioA_CitHub_100");
     }
 
-    [TestMethod]
+    [STATestMethod]
     public void OptionsDialogLoadsXamlAndValidatesLevelRename()
     {
-        Exception threadException = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                var dialog = new LE2LevelPortOptionsDialog(null, @"C:\LE2\BioP_CitHub.pcc");
-                Assert.IsFalse(dialog.RenameLevel);
-                Assert.AreEqual("CitHub", dialog.NewLevelName);
-                Assert.IsNull(dialog.EffectiveNewLevelName);
-                Assert.IsTrue(dialog.CanContinue);
+        var dialog = new LE2LevelPortOptionsDialog(null, @"C:\LE2\BioP_CitHub.pcc");
+        Assert.IsFalse(dialog.RenameLevel);
+        Assert.AreEqual("CitHub", dialog.NewLevelName);
+        Assert.IsNull(dialog.EffectiveNewLevelName);
+        Assert.IsTrue(dialog.CanContinue);
 
-                dialog.RenameLevel = true;
-                Assert.IsNull(dialog.EffectiveNewLevelName);
-                Assert.IsTrue(dialog.CanContinue);
+        dialog.RenameLevel = true;
+        Assert.IsNull(dialog.EffectiveNewLevelName);
+        Assert.IsTrue(dialog.CanContinue);
 
-                dialog.NewLevelName = "LE2CitHub";
-                Assert.AreEqual("LE2CitHub", dialog.EffectiveNewLevelName);
-                Assert.IsTrue(dialog.CanContinue);
-                StringAssert.Contains(dialog.RenamePreview, "BioP_LE2CitHub.pcc");
-                StringAssert.Contains(dialog.RenamePreview, "BioA_LE2CitHub*.pcc");
+        dialog.NewLevelName = "LE2CitHub";
+        Assert.AreEqual("LE2CitHub", dialog.EffectiveNewLevelName);
+        Assert.IsTrue(dialog.CanContinue);
+        StringAssert.Contains(dialog.RenamePreview, "BioP_LE2CitHub.pcc");
+        StringAssert.Contains(dialog.RenamePreview, "BioA_LE2CitHub*.pcc");
 
-                dialog.NewLevelName = "Bad Name!";
-                Assert.IsFalse(dialog.CanContinue);
-                Assert.IsNull(dialog.EffectiveNewLevelName);
-            }
-            catch (Exception ex)
-            {
-                threadException = ex;
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        if (threadException != null)
-            Assert.Fail($"STA dialog test failed: {threadException}");
+        dialog.NewLevelName = "Bad Name!";
+        Assert.IsFalse(dialog.CanContinue);
+        Assert.IsNull(dialog.EffectiveNewLevelName);
     }
 }

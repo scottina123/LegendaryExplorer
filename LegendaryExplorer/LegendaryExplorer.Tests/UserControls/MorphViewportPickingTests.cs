@@ -5,7 +5,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
-using LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;
+using LegendaryExplorer.Tools.LevelEditor.Scene3D;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
@@ -104,11 +104,11 @@ public class MorphViewportPickingTests
         export.WriteProperty(new ArrayProperty<StructProperty>([
             new StructProperty("TextureParameterValue", false, new NameProperty("Diffuse", "ParameterName"), new ObjectProperty(0, "ParameterValue"))
         ], "TextureParameterValues"));
-        var material = new MaterialRenderProxy(export);
+        var material = new MaterialRenderProxy(new MeshRenderContext(), export);
         material.SetScalarParameter("Roughness", 0.7f);
         material.SetScalarParameter("HairShine", 0.9f);
         material.SetVectorParameter("HairTint", new LinearColor(1, 0, 0, 1));
-        material.SetTextureParameter("HairDiffuse", "SomeTexture", null);
+        material.SetPreviewTextureParameter("HairDiffuse", "SomeTexture", null);
         Assert.IsTrue(material.DefinesScalarParameter("Roughness"));
         Assert.IsFalse(material.DefinesScalarParameter("HairShine"));
         Assert.IsFalse(material.DefinesVectorParameter("HairTint"));

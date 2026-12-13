@@ -885,13 +885,24 @@ public partial class LevelEditor
     private void RefreshActorInViewport(ActorProxy oldActor)
     {
         if (oldActor?.Export is not { } export || oldActor.OwningFile is not { } file || !OpenFiles.Contains(file)) return;
-        bool wasSelected = SelectedActor == oldActor;
+        var oldId = oldActor.Id;
+        var prevSelected = RenderContext.SelectedActors.Select(a => (Actor: a, a.Export)).ToList();
+        bool wasSelected = prevSelected.Any(s => s.Actor == oldActor);
         var camera = RenderContext.Camera;
         var savedCamera = (camera.Position, camera.Pitch, camera.Yaw, camera.Roll);
 
+        Dictionary<ExportEntry, ActorId> oldCollectionIds = null;
         List<ActorProxy> rebuilt;
         if (oldActor.CollectionOwner is { } collection)
         {
+            oldCollectionIds = new Dictionary<ExportEntry, ActorId>();
+            foreach (var actor in file.Actors)
+            {
+                if (actor.Export is not null && (actor.Export == collection || actor.CollectionOwner == collection))
+                {
+                    oldCollectionIds.TryAdd(actor.Export, actor.Id);
+                }
+            }
             rebuilt = RebuildCollections(new HashSet<ExportEntry> { collection }, file);
         }
         else
@@ -913,11 +924,33 @@ public partial class LevelEditor
         UpdateGlobalDirtyState();
         UndoHistory.RemoveOrphaned();
 
-        if (wasSelected && rebuilt.FirstOrDefault(view => view.Export == export) is { } replacement)
+        var replacement = rebuilt.FirstOrDefault(view => view.Export == export);
+        var idReplacements = new Dictionary<ActorId, ActorId>();
+        if (replacement is not null) idReplacements[oldId] = replacement.Id;
+        if (oldCollectionIds is not null)
         {
-            SelectActor(replacement, false);
+            foreach (var view in rebuilt)
+            {
+                if (view.Export is not null && oldCollectionIds.TryGetValue(view.Export, out var prevId))
+                {
+                    idReplacements.TryAdd(prevId, view.Id);
+                }
+            }
+        }
+        if (idReplacements.Count > 0)
+        {
+            selectionHistory.UpdateActors(id => idReplacements.GetValueOrDefault(id, id));
+        }
+
+        if (wasSelected && replacement is not null)
+        {
+            var rebuiltByExport = ActorProxy.BuildExportLookup(rebuilt);
+            SetSelection([.. prevSelected.Select(s => s.Actor == oldActor ? replacement
+                : (s.Export is not null && rebuiltByExport.TryGetValue(s.Export, out var rebuiltView) ? rebuiltView : s.Actor))
+                .Where(a => a is { IsDisposed: false, IsInScene: true })], focus: false, recordHistory: false);
             (camera.Position, camera.Pitch, camera.Yaw, camera.Roll) = savedCamera;
         }
+        PruneSelectionHistory();
     }
 
     #endregion

@@ -315,7 +315,7 @@ public partial class LevelEditor
         TransformSnapshot after = _actorTransformScrubActor.SnapshotTransform();
         if (!before.Equals(after) && !_actorTransformScrubActor.IsDisposed)
         {
-            UndoHistory.Push(new TransformAction(_actorTransformScrubActor, before, after, $"Drag {_actorTransformScrubActor.ActorName}"));
+            UndoHistory.Push(new TransformAction(_actorTransformScrubActor, before, after, DescribeTransformEdit(_actorTransformScrubActor, before, after)));
             if (_actorTransformScrubActor == selectedActor) _preEditSnapshot = after;
         }
 

@@ -52,47 +52,89 @@ namespace LegendaryExplorerCore.Sound.ISACT
             return null;
         }
 
-        /// <summary>
-        /// Rebuilds only the stripped ISB metadata inside an existing streaming-data export. The
-        /// embedded ICB is retained unchanged.
-        /// </summary>
+        internal static ISACTBank ReadSampleBankMetadata(string path)
+        {
+            using var stream = File.OpenRead(path);
+            var bank = new ISACTBank(stream, deferSampleData: true);
+            if (bank.BankType != ISACTBankType.ISB)
+                throw new InvalidDataException("Expected an ISACT sample bank.");
+            bank.StripSamples();
+            return bank;
+        }
+
+        internal static string SampleBankTitle(ISACTBank bank) =>
+            bank.BankChunks.OfType<TitleBankChunk>().SingleOrDefault()?.Value
+            ?? throw new InvalidDataException("The sample bank has no title.");
+
+        public static string ReadSampleBankTitle(string path) => SampleBankTitle(ReadSampleBankMetadata(path));
+
+        /// <summary>Check the sample identities before reusing a package's embedded content bank.</summary>
+        public static void ValidateStreamingDataSampleBank(ExportEntry export, string isbPath)
+        {
+            var embedded = export.GetBinaryData<BioSoundNodeWaveStreamingData>().BankPair.ISBBank;
+            ValidateSampleIdentities(embedded, ReadSampleBankMetadata(isbPath));
+        }
+
+        private static void ValidateSampleIdentities(ISACTBank embedded, ISACTBank external)
+        {
+            string title = SampleBankTitle(embedded);
+            string externalTitle = SampleBankTitle(external);
+            if (!string.Equals(title, externalTitle, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"The selected export references '{title}', but the ISB is '{externalTitle}'.");
+
+            // Append may introduce new samples. Existing event references must keep their original meaning.
+            var samples = ISACTBankBuilder.IndexObjects(external, "samp");
+            foreach (var (index, original) in ISACTBankBuilder.IndexObjects(embedded, "samp"))
+            {
+                if (!samples.TryGetValue(index, out var current) ||
+                    original.GetChunk("titl") is not TitleBankChunk originalName ||
+                    current.GetChunk("titl") is not TitleBankChunk currentName ||
+                    !string.Equals(originalName.Value, currentName.Value, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Sample {index} in '{title}' differs from the embedded bank. Select the matching ISB revision.");
+            }
+        }
+
+        /// <summary>Refreshes stripped ISB metadata while preserving the ICB.</summary>
         public static void RefreshStreamingDataSampleBank(ExportEntry wsdExport, string isbPath)
         {
             ArgumentNullException.ThrowIfNull(wsdExport);
             if (wsdExport.ClassName != "BioSoundNodeWaveStreamingData")
                 throw new ArgumentException("The export must be BioSoundNodeWaveStreamingData.", nameof(wsdExport));
-            if (!File.Exists(isbPath))
-                throw new FileNotFoundException("ISB path not available.", isbPath);
 
-            ISACTBank externalIsb;
-            using (var stream = File.OpenRead(isbPath))
-                externalIsb = new ISACTBank(stream);
-            if (externalIsb.BankType != ISACTBankType.ISB)
-                throw new InvalidDataException("The selected file is not an ISACT sample bank.");
-            externalIsb.StripSamples();
+            var data = wsdExport.GetBinaryData<BioSoundNodeWaveStreamingData>();
+            RefreshStreamingDataSampleBank(wsdExport, data, ReadSampleBankMetadata(isbPath));
+        }
 
-            var streamingData = wsdExport.GetBinaryData<BioSoundNodeWaveStreamingData>();
-            streamingData.BankPair.ISBBank = externalIsb;
-            wsdExport.WriteBinary(streamingData);
+        internal static void RefreshStreamingDataSampleBank(ExportEntry export, BioSoundNodeWaveStreamingData data,
+            ISACTBank external)
+        {
+            ValidateSampleIdentities(data.BankPair.ISBBank, external);
+            data.BankPair.ISBBank = external;
+            export.WriteBinary(data);
         }
 
         /// <summary>
-        /// Creates a native LE1 streaming-data export under DVDStreamingAudioData{suffix}.PC and fills it
-        /// with a compiled ICB plus stripped external-ISB metadata.
+        /// Creates an LE1 streaming-data export for a compiled bank pair.
         /// </summary>
+        /// <param name="package">Package that will contain the streaming-data export.</param>
+        /// <param name="bankName">Unlocalised bank name.</param>
+        /// <param name="icbPath">Compiled content-bank path.</param>
+        /// <param name="isbPath">Compiled sample-bank path.</param>
+        /// <param name="localization">Localisation used for LE1 object and sample-bank names.</param>
+        /// <returns>The newly created streaming-data export.</returns>
         public static ExportEntry CreateSoundNodeWaveStreamingData(
             IMEPackage package, string bankName, string icbPath, string isbPath,
-            string localizationSuffix = "")
+            MELocalization localization = MELocalization.None)
         {
             ArgumentNullException.ThrowIfNull(package);
             ArgumentException.ThrowIfNullOrWhiteSpace(bankName);
             if (package.Game != MEGame.LE1)
                 throw new ArgumentException("Streaming-data export creation is only supported for LE1 packages.", nameof(package));
-            localizationSuffix ??= "";
-            if (localizationSuffix.Length > 0 && !localizationSuffix.StartsWith('_'))
-                localizationSuffix = $"_{localizationSuffix}";
-            if (localizationSuffix is not ("" or "_DE" or "_FR" or "_IT" or "_PLPC" or "_RA"))
-                throw new ArgumentException($"Unsupported LE1 audio localization suffix: '{localizationSuffix}'.", nameof(localizationSuffix));
+
+            string locale = localization is MELocalization.None or MELocalization.INT
+                ? string.Empty
+                : localization.ToLocaleString(MEGame.LE1);
+            string localizationSuffix = locale.Length == 0 ? string.Empty : $"_{locale}";
 
             string localizedBankName = bankName + localizationSuffix;
             ExportEntry streamingRoot = package.CreatePackageExport("DVDStreamingAudioData" + localizationSuffix);
@@ -102,10 +144,16 @@ namespace LegendaryExplorerCore.Sound.ISACT
                     $"A streaming-data export named '{localizedBankName}' already exists. Select it for updating instead.");
             ExportEntry streamingData = package.CreateExport(
                 new NameReference(localizedBankName), "BioSoundNodeWaveStreamingData", pcPackage, indexed: false);
+            // Shipped INT and localized LE1 exports use Public and Standalone, not LocalizedResource.
+            // ExportEntry supplies the load flags and the forced package parent supplies ForcedExport.
+            streamingData.ObjectFlags |= UnrealFlags.EObjectFlags.Public | UnrealFlags.EObjectFlags.Standalone;
             GenerateSoundNodeWaveStreamingDataCS(streamingData, icbPath, isbPath);
             return streamingData;
         }
 
+        /// <summary>
+        /// Writes the embedded ICB from a streaming-data export.
+        /// </summary>
         public static void ExportStreamingDataContentBank(ExportEntry wsdExport, string outputPath)
         {
             ArgumentNullException.ThrowIfNull(wsdExport);
@@ -124,7 +172,7 @@ namespace LegendaryExplorerCore.Sound.ISACT
             using var icbFs = File.OpenRead(icbPath);
             using var isbFs = File.OpenRead(isbPath);
             ibp.ICBBank = new ISACTBank(icbFs);
-            ibp.ISBBank = new ISACTBank(isbFs);
+            ibp.ISBBank = new ISACTBank(isbFs, deferSampleData: true);
 
             ibp.ISBBank.StripSamples();
             MemoryStream ms = new MemoryStream(SerializePairedBanks(ibp));
@@ -205,7 +253,7 @@ namespace LegendaryExplorerCore.Sound.ISACT
         public List<BankChunk> BankChunks { get; set; }
 
         /// <summary>
-        /// Creates an empty bank that can be populated and serialized without an existing ISACT file.
+        /// Creates an empty bank.
         /// </summary>
         public ISACTBank(ISACTBankType bankType)
         {
@@ -213,7 +261,9 @@ namespace LegendaryExplorerCore.Sound.ISACT
             BankChunks = new List<BankChunk>();
         }
 
-        public ISACTBank(Stream inStream)
+        public ISACTBank(Stream inStream) : this(inStream, false) { }
+
+        internal ISACTBank(Stream inStream, bool deferSampleData)
         {
             // Stream should start on RIFF
             BankRIFFPosition = inStream.Position;
@@ -247,11 +297,14 @@ namespace LegendaryExplorerCore.Sound.ISACT
 #if ISACTDEBUGLOG
                 Debug.Write($"Reading chunk at 0x{inStream.Position:X8}, endpos: 0x{endPos:X8}");
 #endif
-                ReadChunk(inStream, BankChunks, null);
+                ReadChunk(inStream, BankChunks, null, deferSampleData);
             }
         }
 
-        public static void ReadChunk(Stream inStream, List<BankChunk> chunks, BankChunk parent)
+        public static void ReadChunk(Stream inStream, List<BankChunk> chunks, BankChunk parent) =>
+            ReadChunk(inStream, chunks, parent, false);
+
+        internal static void ReadChunk(Stream inStream, List<BankChunk> chunks, BankChunk parent, bool deferSampleData)
         {
             var chunkName = inStream.ReadStringASCII(4);
 #if ISACTDEBUGLOG
@@ -291,7 +344,7 @@ namespace LegendaryExplorerCore.Sound.ISACT
                     break;
                 case "LIST":
                     // These are special listing things.
-                    chunks.Add(new ISACTListBankChunk(chunkLen, inStream, parent)); // We need to know data for this to replace audio
+                    chunks.Add(new ISACTListBankChunk(chunkLen, inStream, parent, deferSampleData)); // We need to know data for this to replace audio
                     break;
                 case "titl":
                     chunks.Add(new TitleBankChunk(chunkName, chunkLen, inStream, parent)); // Easier to use for debugging
@@ -338,7 +391,9 @@ namespace LegendaryExplorerCore.Sound.ISACT
                     chunks.Add(new SoundEventInfoBankChunk(inStream, parent));
                     break;
                 case "data":
-                    chunks.Add(new DataBankChunk(chunkName, chunkLen, inStream, parent));
+                    chunks.Add(deferSampleData
+                        ? new DeferredSampleData(inStream, chunkLen, parent)
+                        : new DataBankChunk(chunkName, chunkLen, inStream, parent));
                     break;
                 case "sdtf":
                     chunks.Add(new SoundEventSoundTracksFour(chunkLen, inStream, parent));
@@ -415,7 +470,11 @@ namespace LegendaryExplorerCore.Sound.ISACT
                     chunks[i] = new SampleOffsetBankChunk() { SampleOffset = (uint)bc.ChunkDataStartOffset };  // Points directly at OggS
                 }
                 if (bc.SubChunks.Any())
+                {
                     stripSubchunks(bc.SubChunks);
+                    if (bc is ISACTListBankChunk list)
+                        list.MapChildren();
+                }
             }
         }
     }
@@ -577,6 +636,9 @@ namespace LegendaryExplorerCore.Sound.ISACT
         }
 
         public ISACTListBankChunk(int chunkLen, Stream inStream, BankChunk parent)
+            : this(chunkLen, inStream, parent, false) { }
+
+        internal ISACTListBankChunk(int chunkLen, Stream inStream, BankChunk parent, bool deferSampleData)
         {
             Parent = parent;
             ChunkDataStartOffset = inStream.Position;
@@ -592,30 +654,32 @@ namespace LegendaryExplorerCore.Sound.ISACT
 #if ISACTDEBUGLOG
                 Debug.Write($"Reading ListBank SubChunk at 0x{inStream.Position:X8}, endpos: 0x{endPos:X8}: ");
 #endif
-                ISACTBank.ReadChunk(inStream, SubChunks, this);
+                ISACTBank.ReadChunk(inStream, SubChunks, this, deferSampleData);
 
                 if (inStream.Position + 1 == endPos)
                     inStream.ReadByte(); // Even boundary
             }
 
-            // Map the items
-            foreach (var chunk in SubChunks)
-            {
-                BankSubChunkMap[chunk.ChunkName] = chunk;
-            }
+            MapChildren();
         }
 
         /// <summary>
-        /// Creates a new LIST object with the supplied type and child chunks.
+        /// Creates a LIST object with the supplied child chunks.
         /// </summary>
         public ISACTListBankChunk(string objectType, IEnumerable<BankChunk> subChunks)
         {
             ChunkName = FixedChunkTitle;
             ObjectType = objectType;
             SubChunks = subChunks?.ToList() ?? new List<BankChunk>();
+            MapChildren();
+        }
 
+        internal void MapChildren()
+        {
+            BankSubChunkMap.Clear();
             foreach (var chunk in SubChunks)
             {
+                chunk.Parent = this;
                 BankSubChunkMap[chunk.ChunkName] = chunk;
             }
         }
@@ -718,7 +782,7 @@ public class BankChunk
     /// <summary>
     /// References the containing object
     /// </summary>
-    protected BankChunk Parent;
+    protected internal BankChunk Parent;
 
     /// <summary>
     /// Some chunks have subchunks
@@ -795,6 +859,14 @@ public class TitleBankChunk : BankChunk
     /// </summary>
     public static readonly string FixedChunkTitle = "titl";
     public string Value { get; }
+
+    public TitleBankChunk(string title)
+    {
+        Value = title;
+        ChunkName = FixedChunkTitle;
+        RawData = Encoding.Unicode.GetBytes(title + '\0');
+    }
+
     public TitleBankChunk(string chunkName, int chunkLen, Stream inStream, BankChunk parent) : base(chunkName, chunkLen, inStream, parent)
     {
         Value = Encoding.Unicode.GetString(RawData, 0, chunkLen - 2); //exclude null terminator
@@ -1268,9 +1340,46 @@ public class BufferSoundDistanceBankChunk : BankChunk
     }
 }
 
-/// <summary>
-/// Data segment bank chunk. Contains the raw audio samples
-/// </summary>
+// Used only during file-to-file operations. The caller keeps the source stream open until Write completes.
+internal sealed class DeferredSampleData : BankChunk
+{
+    private readonly Stream source;
+    public int Length { get; }
+    public bool HasOggHeader { get; }
+
+    public DeferredSampleData(Stream stream, int length, BankChunk parent)
+    {
+        ChunkName = "data";
+        Parent = parent;
+        source = stream;
+        ChunkDataStartOffset = stream.Position;
+        Length = length;
+        if (length < 0 || stream.Length - stream.Position < length)
+            throw new InvalidDataException("Truncated ISACT sample payload.");
+        if (length >= 4)
+        {
+            Span<byte> header = stackalloc byte[4];
+            stream.ReadExactly(header);
+            HasOggHeader = header.SequenceEqual("OggS"u8);
+        }
+        stream.Position = ChunkDataStartOffset + length + (length & 1);
+    }
+
+    public override void Write(Stream output)
+    {
+        Stream input = source;
+        input.Position = ChunkDataStartOffset;
+        output.WriteStringASCII(ChunkName);
+        output.WriteInt32(Length);
+        input.CopyToEx(output, Length);
+        if (input.Position - ChunkDataStartOffset != Length)
+            throw new EndOfStreamException("Audio input changed during the build.");
+        if ((Length & 1) != 0)
+            output.WriteByte(0);
+    }
+}
+
+/// <summary>Contains raw audio samples.</summary>
 public class DataBankChunk : BankChunk
 {
     /// <summary>
@@ -1662,11 +1771,13 @@ public class SoundEventSoundTracks : BankChunk
         ChunkName = FixedChunkTitle;
         ChunkDataStartOffset = inStream.Position;
         SoundTracks = new List<ISACTSoundTrack>();
-        int numEntriesInArray = 4; // BioWare seems to have capped this to 4 slots instead of ISACT's max of 32
-        var numTracksToRead = dataSize / 728; // Struct size of a track is 768 in this chunk
+        // Unlike the 4-send sdtf layout, sndt stores 32 values per array.
+        // Some shipped banks use nonzero values in the remaining slots.
+        const int numEntriesInArray = 32;
+        if (dataSize % 728 != 0) throw new InvalidDataException("Invalid sndt track length.");
+        int numTracksToRead = dataSize / 728;
         for (int i = 0; i < numTracksToRead; i++)
         {
-            var startPos = inStream.Position;
             ISACTSoundTrack st = new ISACTSoundTrack();
             st.BufferIndex = inStream.ReadUInt32();
             st.PathIndex = inStream.ReadUInt32();
@@ -1691,24 +1802,13 @@ public class SoundEventSoundTracks : BankChunk
             st.MaxSendHF = new float[numEntriesInArray];
 
             for (int j = 0; j < numEntriesInArray; j++) { st.SendEnable[j] = inStream.ReadInt32(); }
-            inStream.Skip(28 * sizeof(int)); // long in cpp - Remaining bytes are garbage
             for (int j = 0; j < numEntriesInArray; j++) { st.MinSend[j] = inStream.ReadFloat(); }
-            inStream.Skip(28 * sizeof(float)); // Remaining bytes are garbage
             for (int j = 0; j < numEntriesInArray; j++) { st.MaxSend[j] = inStream.ReadFloat(); }
-            inStream.Skip(28 * sizeof(float)); // Remaining bytes are garbage
             for (int j = 0; j < numEntriesInArray; j++) { st.MinSendHF[j] = inStream.ReadFloat(); }
-            inStream.Skip(28 * sizeof(float)); // Remaining bytes are garbage
             for (int j = 0; j < numEntriesInArray; j++) { st.MaxSendHF[j] = inStream.ReadFloat(); }
-            inStream.Skip(28 * sizeof(float)); // Remaining bytes are garbage
 
             st.Flags = inStream.ReadUInt32();
 
-            var endPos = inStream.Position;
-            var diff = endPos - startPos;
-            if (diff != 728)
-            {
-
-            }
             SoundTracks.Add(st);
         }
     }
@@ -1748,15 +1848,15 @@ public class SoundEventSoundTracks : BankChunk
             outStream.WriteFloat(st.MaxDirectHF);
 
             for (int j = 0; j < st.SendEnable.Length; j++) { outStream.WriteInt32(st.SendEnable[j]); }
-            outStream.WriteZeros(28 * sizeof(float));
+            outStream.WriteZeros((32 - st.SendEnable.Length) * sizeof(float));
             for (int j = 0; j < st.MinSend.Length; j++) { outStream.WriteFloat(st.MinSend[j]); }
-            outStream.WriteZeros(28 * sizeof(float));
+            outStream.WriteZeros((32 - st.MinSend.Length) * sizeof(float));
             for (int j = 0; j < st.MaxSend.Length; j++) { outStream.WriteFloat(st.MaxSend[j]); }
-            outStream.WriteZeros(28 * sizeof(float));
+            outStream.WriteZeros((32 - st.MaxSend.Length) * sizeof(float));
             for (int j = 0; j < st.MinSendHF.Length; j++) { outStream.WriteFloat(st.MinSendHF[j]); }
-            outStream.WriteZeros(28 * sizeof(float));
+            outStream.WriteZeros((32 - st.MinSendHF.Length) * sizeof(float));
             for (int j = 0; j < st.MaxSendHF.Length; j++) { outStream.WriteFloat(st.MaxSendHF[j]); }
-            outStream.WriteZeros(28 * sizeof(float));
+            outStream.WriteZeros((32 - st.MaxSendHF.Length) * sizeof(float));
             outStream.WriteUInt32(st.Flags);
         }
 

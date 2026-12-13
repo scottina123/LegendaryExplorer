@@ -50,4 +50,56 @@ public class ToolMenuPagesTests
         Assert.AreEqual(1, empty.PageCount);
         Assert.HasCount(0, empty.GetPage(99));
     }
+
+    [TestMethod]
+    public void VerticalWheelScrollsSidewaysAndClampsAtPageBounds()
+    {
+        Assert.AreEqual(1, LEXMainWindow.GetTargetPageForVerticalWheel(0, 3, -120));
+        Assert.AreEqual(2, LEXMainWindow.GetTargetPageForVerticalWheel(1, 3, -120));
+        Assert.AreEqual(2, LEXMainWindow.GetTargetPageForVerticalWheel(2, 3, -120));
+        Assert.AreEqual(1, LEXMainWindow.GetTargetPageForVerticalWheel(2, 3, 120));
+        Assert.AreEqual(0, LEXMainWindow.GetTargetPageForVerticalWheel(1, 3, 120));
+        Assert.AreEqual(0, LEXMainWindow.GetTargetPageForVerticalWheel(0, 3, 120));
+        Assert.AreEqual(1, LEXMainWindow.GetTargetPageForVerticalWheel(1, 3, 0));
+        Assert.AreEqual(0, LEXMainWindow.GetTargetPageForVerticalWheel(0, 1, -120));
+    }
+
+    [TestMethod]
+    public void HorizontalWheelScrollsSidewaysAndClampsAtPageBounds()
+    {
+        Assert.AreEqual(1, LEXMainWindow.GetTargetPageForHorizontalWheel(0, 3, 120));
+        Assert.AreEqual(2, LEXMainWindow.GetTargetPageForHorizontalWheel(1, 3, 120));
+        Assert.AreEqual(2, LEXMainWindow.GetTargetPageForHorizontalWheel(2, 3, 120));
+        Assert.AreEqual(1, LEXMainWindow.GetTargetPageForHorizontalWheel(2, 3, -120));
+        Assert.AreEqual(0, LEXMainWindow.GetTargetPageForHorizontalWheel(1, 3, -120));
+        Assert.AreEqual(0, LEXMainWindow.GetTargetPageForHorizontalWheel(0, 3, -120));
+        Assert.AreEqual(1, LEXMainWindow.GetTargetPageForHorizontalWheel(1, 3, 0));
+        Assert.AreEqual(0, LEXMainWindow.GetTargetPageForHorizontalWheel(0, 1, 120));
+    }
+
+    [TestMethod]
+    public void WheelDetentsAccumulateSubNotchDeltasAndResetOnReversal()
+    {
+        int remainder = 0;
+        Assert.AreEqual(0, LEXMainWindow.ConsumeWheelDetents(ref remainder, 30));
+        Assert.AreEqual(0, LEXMainWindow.ConsumeWheelDetents(ref remainder, 30));
+        Assert.AreEqual(0, LEXMainWindow.ConsumeWheelDetents(ref remainder, 30));
+        Assert.AreEqual(1, LEXMainWindow.ConsumeWheelDetents(ref remainder, 30));
+        Assert.AreEqual(0, remainder);
+
+        Assert.AreEqual(0, LEXMainWindow.ConsumeWheelDetents(ref remainder, 60));
+        Assert.AreEqual(-1, LEXMainWindow.ConsumeWheelDetents(ref remainder, -120));
+        Assert.AreEqual(0, remainder);
+    }
+
+    [TestMethod]
+    public void HorizontalPageOffsetPositionsPagesSideBySide()
+    {
+        Assert.AreEqual(0, LEXMainWindow.GetPageOffsetX(0, 790));
+        Assert.AreEqual(-790, LEXMainWindow.GetPageOffsetX(1, 790));
+        Assert.AreEqual(-1580, LEXMainWindow.GetPageOffsetX(2, 790));
+        Assert.AreEqual(0, LEXMainWindow.GetPageOffsetX(2, 0));
+        Assert.AreEqual(0, LEXMainWindow.GetPageOffsetX(-1, 790));
+        Assert.AreEqual(0, LEXMainWindow.GetPageOffsetX(1, double.NaN));
+    }
 }

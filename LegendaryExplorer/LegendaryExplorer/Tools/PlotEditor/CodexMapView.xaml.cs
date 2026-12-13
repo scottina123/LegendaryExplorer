@@ -1364,7 +1364,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     return;
                 }
 
-                var replaceDialog = new SoundReplaceOptionsDialog(Window.GetWindow(this), package.Game.IsGame3(), package.Game, wwiseStreamExport.GetProperty<NameProperty>("Filename")?.Value);
+                var replaceDialog = new SoundReplaceOptionsDialog(Window.GetWindow(this), package.Game.IsGame3(), package.Game, wwiseStreamExport.GetProperty<NameProperty>("Filename")?.Value.Instanced);
                 if (replaceDialog.ShowDialog() != true)
                 {
                     return;
@@ -1392,18 +1392,8 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private static void ReplaceCodexPageAudioFromEncodedFile(ExportEntry wwiseStreamExport, string filePath, WwiseConversionSettingsPackage conversionSettings)
         {
-            var wwiseStream = wwiseStreamExport.GetBinaryData<WwiseStreamBinary>();
-            wwiseStream.ImportFromFile(filePath, wwiseStream.GetPathToAFC(conversionSettings?.DestinationAFCFile), conversionSettings?.DestinationAFCFile);
-            wwiseStreamExport.WriteBinary(wwiseStream);
-
-            if (conversionSettings?.UpdateReferencedEvents == true)
-            {
-                var audioInfo = wwiseStream.GetAudioInfo();
-                if (audioInfo != null)
-                {
-                    WwiseHelper.UpdateReferencedWwiseEventLengths(wwiseStreamExport, (float)audioInfo.GetLength().TotalMilliseconds);
-                }
-            }
+            WwiseAudio.ReplaceStream(wwiseStreamExport, File.ReadAllBytes(filePath), conversionSettings?.DestinationAFCFile,
+                conversionSettings?.UpdateReferencedEvents == true);
         }
 
         private void PlayCodexPageAudio()
@@ -1416,7 +1406,15 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
             try
             {
-                var stream = wwiseStreamExport.GetBinaryData<WwiseStreamBinary>().CreateWaveStream();
+                Stream stream;
+                try
+                {
+                    stream = WwiseAudio.DecodeWave(wwiseStreamExport.GetBinaryData<WwiseStreamBinary>().ReadRaw());
+                }
+                catch (Exception)
+                {
+                    stream = null;
+                }
                 if (stream == null)
                 {
                     MessageBox.Show(Window.GetWindow(this), "Could not decode the linked WwiseStream.", "Codex Audio", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -1478,14 +1476,14 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     return;
                 }
 
-                var wavPath = wwiseStreamExport.GetBinaryData<WwiseStreamBinary>().CreateWave();
-                if (wavPath == null || !File.Exists(wavPath))
+                try
                 {
-                    MessageBox.Show(Window.GetWindow(this), "Could not extract the linked WwiseStream.", "Codex Audio", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
+                    WwiseAudio.ExportWave(wwiseStreamExport.GetBinaryData<WwiseStreamBinary>().ReadRaw(), saveFileDialog.FileName);
                 }
-
-                File.Copy(wavPath, saveFileDialog.FileName, true);
+                catch (Exception exception)
+                {
+                    MessageBox.Show(Window.GetWindow(this), $"Could not extract the linked WwiseStream.\n{exception.Message}", "Codex Audio", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             }
             finally
             {

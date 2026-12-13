@@ -48,9 +48,24 @@ public partial class LevelEditor
         if (!historyRefreshHooked)
         {
             historyRefreshHooked = true;
-            UndoHistory.PropertyChanged += (_, _) => RefreshHistoryEntries();
+            UndoHistory.PropertyChanged += ForkHistory_UndoHistoryPropertyChanged;
+            Closing += ForkHistory_WindowClosing;
         }
         RefreshHistoryEntries();
+    }
+
+    private void ForkHistory_UndoHistoryPropertyChanged(object sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(UndoHistory.CanUndo) || !HistoryDropDown.IsOpen) return;
+        RefreshHistoryEntries();
+    }
+
+    private void ForkHistory_WindowClosing(object sender, CancelEventArgs e)
+    {
+        if (e.Cancel) return;
+        UndoHistory.PropertyChanged -= ForkHistory_UndoHistoryPropertyChanged;
+        Closing -= ForkHistory_WindowClosing;
+        historyRefreshHooked = false;
     }
 
     /// <summary>Undoes or redoes steps until the scene is in the state of the double-clicked row</summary>
@@ -69,11 +84,11 @@ public partial class LevelEditor
         CancelViewportDrag();
         if (position < done)
         {
-            ApplyHistoryStep(() => UndoHistory.UndoMultiple(done - position), "Undo");
+            ApplyHistory(() => UndoHistory.UndoMultiple(done - position), "Undo");
         }
         else
         {
-            ApplyHistoryStep(() => UndoHistory.RedoMultiple(position - done), "Redo");
+            ApplyHistory(() => UndoHistory.RedoMultiple(position - done), "Redo");
         }
         RefreshHistoryEntries();
     }

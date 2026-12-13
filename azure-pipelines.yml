@@ -12,7 +12,7 @@ pool:
   vmImage: 'windows-latest'
 
 variables:
-  solution: 'LegendaryExplorer\LegendaryExplorer.slnx'
+  solution: 'LegendaryExplorer\LegendaryExplorer.sln'
   buildPlatform: 'x64'
   buildConfiguration: 'WinAzureRelease'
   appMajorMin: '7.0'

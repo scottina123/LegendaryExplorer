@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using LegendaryExplorer.UserControls.SharedToolControls;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Unreal.ObjectInfo;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorerCore.Unreal.BinaryConverters.Shaders;
 
@@ -119,14 +120,19 @@ public partial class MaterialRenderProxy : ILiveMaterialRenderProxy
     }
 
     /// <summary>
-    /// Previews a texture parameter. <paramref name="texture"/> is the loaded texture for <paramref name="texturePath"/>; null (or no path) removes it
+    /// Previews a texture parameter. <paramref name="texture"/> is the loaded texture for <paramref name="texturePath"/>;
+    /// null (or an empty path) explicitly clears the parameter so it binds no texture instead of falling back to the cooked default.
     /// </summary>
     public void SetPreviewTextureParameter(string parameterName, string texturePath, PreviewTextureCache.TextureEntry texture)
     {
+        if (string.IsNullOrEmpty(parameterName))
+        {
+            return;
+        }
         PreviewTextureBaselines.TryAdd(parameterName, TextureParameterValues.TryGetValue(parameterName, out string baseline) ? (true, baseline) : (false, default));
         if (string.IsNullOrEmpty(texturePath) || texture is null)
         {
-            TextureParameterValues.Remove(parameterName);
+            TextureParameterValues[parameterName] = null;
         }
         else
         {
@@ -165,6 +171,54 @@ public partial class MaterialRenderProxy : ILiveMaterialRenderProxy
         }
         CommitPreviewParameterOverrides();
         InvalidateUniformParameters();
+    }
+
+    /// <summary>Fork (morph editor): whether the material defines the scalar parameter, ignoring preview overrides</summary>
+    internal bool DefinesScalarParameter(string name) => PreviewScalarBaselines.TryGetValue(name, out var baseline)
+        ? baseline.Exists : ScalarParameterValues.ContainsKey(name);
+
+    /// <summary>Fork (morph editor): whether the material defines the vector parameter, ignoring preview overrides</summary>
+    internal bool DefinesVectorParameter(string name) => PreviewVectorBaselines.TryGetValue(name, out var baseline)
+        ? baseline.Exists : VectorParameterValues.ContainsKey(name);
+
+    /// <summary>
+    /// Fork (morph editor): whether the material defines the texture parameter, ignoring preview overrides. A material instance's
+    /// TextureParameterValues entry counts even when it sets no texture
+    /// </summary>
+    internal bool DefinesTextureParameter(string name) =>
+        (PreviewTextureBaselines.TryGetValue(name, out var baseline) ? baseline.Exists : TextureParameterValues.ContainsKey(name))
+        || DeclaredTextureParameters.Contains(name);
+
+    private HashSet<string> declaredTextureParameters;
+
+    //the TextureParameterValues names of the material instance and its parents
+    private HashSet<string> DeclaredTextureParameters
+    {
+        get
+        {
+            if (declaredTextureParameters is not null) return declaredTextureParameters;
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var visited = new HashSet<ExportEntry>();
+            ExportEntry material = MaterialExport;
+            while (material is not null && visited.Add(material) && material.IsA("MaterialInstance"))
+            {
+                var props = material.GetProperties();
+                if (props.GetProp<LegendaryExplorerCore.Unreal.ArrayProperty<LegendaryExplorerCore.Unreal.StructProperty>>("TextureParameterValues") is { } textureValues)
+                {
+                    foreach (var textureValue in textureValues)
+                    {
+                        if (textureValue.GetProp<LegendaryExplorerCore.Unreal.NameProperty>("ParameterName") is { } parameterName)
+                        {
+                            names.Add(parameterName.Value.Instanced);
+                        }
+                    }
+                }
+                material = props.GetProp<LegendaryExplorerCore.Unreal.ObjectProperty>("Parent") is { } parent
+                    ? parent.ResolveToExport(material.FileRef, Context.PackageCache)
+                    : null;
+            }
+            return declaredTextureParameters = names;
+        }
     }
 
     internal void CopyEffectiveParametersFrom(MaterialRenderProxy source)

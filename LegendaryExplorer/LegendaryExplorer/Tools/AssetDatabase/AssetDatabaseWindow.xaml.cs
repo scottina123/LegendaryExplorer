@@ -6493,19 +6493,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            var selecteditem = lstbx_Textures.SelectedItem as TextureRecord;
-            bool showText = btn_TextRenderToggle.IsChecked == true && selecteditem?.Usages.Count > 0 && currentView == 4;
-            if (!showText || TextureFilter.MatchesCategory(selecteditem, TextureFilter.TextureCubesCategory))
-            {
-                EmbeddedTextureViewerTab_EmbeddedTextureViewer.UnloadExport();
-                BIKExternalExportLoaderTab_BIKExternalExportLoader.UnloadExport();
-                EmbeddedTextureViewerTab_EmbeddedTextureViewer.Visibility = Visibility.Visible;
-                BIKExternalExportLoaderTab_BIKExternalExportLoader.Visibility = Visibility.Collapsed;
-                textPcc?.Dispose();
-                return;
-            }
+            EmbeddedTextureViewerTab_EmbeddedTextureViewer.UnloadExport();
+            BIKExternalExportLoaderTab_BIKExternalExportLoader.UnloadExport();
+            EmbeddedTextureViewerTab_EmbeddedTextureViewer.Visibility = Visibility.Visible;
+            BIKExternalExportLoaderTab_BIKExternalExportLoader.Visibility = Visibility.Collapsed;
+            textPcc?.Dispose();
+            textPcc = null;
 
-            var filekey = selecteditem.Usages[0].FileKey;
+            if (btn_TextRenderToggle.IsChecked != true || currentView != 4 ||
+                lstbx_Textures.SelectedItem is not TextureRecord { Usages.Count: > 0 } selecteditem)
+                return;
+
+            var (filekey, uIndex, _, _) = selecteditem.Usages[0];
+            bool isCube = selecteditem.CFormat == "TextureCube";
             var (filename, dirKey) = CurrentDataBase.FileList[filekey];
             string rootPath = MEDirectories.GetDefaultGamePath(CurrentGame);
             var cdir = CurrentDataBase.ContentDir[dirKey];
@@ -6523,13 +6523,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            if (textPcc != null)
-            {
-                EmbeddedTextureViewerTab_EmbeddedTextureViewer.UnloadExport();
-                BIKExternalExportLoaderTab_BIKExternalExportLoader.UnloadExport();
-                textPcc.Dispose();
-            }
-
             foreach (var filePath in files) //handle cases of mods/dlc having same file.
             {
                 bool isBaseFile = cdir.ToLower() == "biogame";
@@ -6538,37 +6531,60 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 {
                     continue;
                 }
-                //textPcc = MEPackageHandler.UnsafePartialLoad(filePath, x=>x.UIndex); // maybe use unsafe load?
-                textPcc = MEPackageHandler.UnsafePartialLoad(filePath, x => x.UIndex == selecteditem.Usages[0].UIndex); // maybe use unsafe load?
-                var uexpIdx = selecteditem.Usages[0].UIndex;
-                if (uexpIdx <= textPcc.ExportCount)
+                // Keep the stream open while the viewer loads the cube and its referenced face exports.
+                using var stream = isCube ? File.OpenRead(filePath) : null;
+                IMEPackage package = isCube
+                    ? MEPackageHandler.UnsafeLazyLoadFromStream(stream, filePath)
+                    : MEPackageHandler.UnsafePartialLoad(filePath, export => export.UIndex == uIndex);
+                try
                 {
-                    var textExp = textPcc.GetUExport(uexpIdx);
-                    string cubemapParent = null;
-                    if (textExp.Parent != null)
+                    if (!package.TryGetUExport(uIndex, out var export) || !MatchesTextureRecord(selecteditem, export))
+                        continue;
+
+                    if (export.ClassName == "TextureMovie")
                     {
-                        cubemapParent = textExp.Parent.ClassName == "CubeMap" ? selecteditem.TextureName.Substring(textExp.Parent.ObjectName.ToString().Length + 1) : null;
+                        BIKExternalExportLoaderTab_BIKExternalExportLoader.LoadExport(export);
+                        BIKExternalExportLoaderTab_BIKExternalExportLoader.Visibility = Visibility.Visible;
+                        EmbeddedTextureViewerTab_EmbeddedTextureViewer.Visibility = Visibility.Collapsed;
                     }
-                    string indexedName = $"{textExp.ObjectNameString}_{textExp.indexValue - 1}";
-                    if (textExp.ClassName.StartsWith("Texture") && (textExp.ObjectNameString == selecteditem.TextureName || selecteditem.TextureName == indexedName || (cubemapParent != null && textExp.ObjectNameString == cubemapParent)))
+                    else
                     {
-                        if (TextureFilter.MatchesCategory(selecteditem, TextureFilter.TextureMoviesCategory))
-                        {
-                            BIKExternalExportLoaderTab_BIKExternalExportLoader.LoadExport(textExp);
-                            BIKExternalExportLoaderTab_BIKExternalExportLoader.Visibility = Visibility.Visible;
-                            EmbeddedTextureViewerTab_EmbeddedTextureViewer.Visibility = Visibility.Collapsed;
-                        }
-                        else
-                        {
-                            EmbeddedTextureViewerTab_EmbeddedTextureViewer.LoadExport(textExp);
-                            EmbeddedTextureViewerTab_EmbeddedTextureViewer.Visibility = Visibility.Visible;
-                            BIKExternalExportLoaderTab_BIKExternalExportLoader.Visibility = Visibility.Collapsed;
-                        }
-                        break;
+                        EmbeddedTextureViewerTab_EmbeddedTextureViewer.LoadExport(export);
                     }
+
+                    textPcc = package;
+                    return;
                 }
-                textPcc.Dispose();
+                finally
+                {
+                    if (textPcc != package)
+                        package.Dispose();
+                }
             }
+        }
+
+        private static bool MatchesTextureRecord(TextureRecord record, ExportEntry export)
+        {
+            if (record.CFormat == "TextureCube")
+            {
+                if (export.ClassName != "TextureCube") return false;
+            }
+            else if (record.CFormat == "TextureMovie")
+            {
+                if (export.ClassName != "TextureMovie") return false;
+            }
+            else if (!export.IsTexture())
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(record.InstancedFullPath))
+                return string.Equals(record.InstancedFullPath, export.InstancedFullPath, StringComparison.OrdinalIgnoreCase);
+
+            // Older databases may have only the display name, which the scanner prefixes for cube faces.
+            string name = export.ObjectName.Instanced;
+            return record.TextureName == name || record.TextureName == export.ObjectNameString ||
+                (export.Parent is { ClassName: "TextureCube" } cube && record.TextureName == $"{cube.ObjectName}_{name}");
         }
 
         private void ToggleLinePlayback(bool startPlayback = false)

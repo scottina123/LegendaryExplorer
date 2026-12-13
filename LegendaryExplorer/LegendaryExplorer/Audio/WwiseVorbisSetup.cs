@@ -149,7 +149,7 @@ namespace LegendaryExplorer.Audio
 
         private static Dictionary<string, int> LoadCodebooks(string fileName)
         {
-            byte[] packed = File.ReadAllBytes(Path.Combine(AppDirectories.ExecFolder, fileName));
+            byte[] packed = File.ReadAllBytes(Path.Combine(AppDirectories.ExecFolder, "Wwise", fileName));
             Require(packed.Length >= 8, "The bundled Wwise codebook library is truncated.");
             int tableStart = checked((int)BitConverter.ToUInt32(packed, packed.Length - 4));
             Require(tableStart > 0 && tableStart < packed.Length - 4 && (packed.Length - tableStart) % 4 == 0,

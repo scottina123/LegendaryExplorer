@@ -1190,16 +1190,20 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
         foreach (MaterialUniformExpressionTexture texExpression in textureExpressions)
         {
             PreviewTextureCache.TextureEntry texture = null;
-            //a parameter without a value samples the expression's own texture (FMaterialUniformExpressionTextureParameter::GetTextureValue)
+            //a parameter without a value samples the expression's own texture (FMaterialUniformExpressionTextureParameter::GetTextureValue),
+            //while an explicit live None override stores null in TextureParameterValues to clear the cooked default instead of falling back
             if (texExpression is MaterialUniformExpressionTextureParameter texParamExpression
-                && TextureParameterValues.TryGetValue(texParamExpression.ParameterName.Instanced, out string texIfp) && texIfp is not null)
+                && TextureParameterValues.TryGetValue(texParamExpression.ParameterName.Instanced, out string texIfp))
             {
-                TextureMap.TryGetValue(texIfp, out texture);
+                if (texIfp is not null)
+                {
+                    TextureMap?.TryGetValue(texIfp, out texture);
+                }
             }
             else if ((uint)texExpression.TextureIndex < Uniform2DTextureExpressions.Count
                 && Uniform2DTextureExpressions[texExpression.TextureIndex] is {} texifp)
             {
-                TextureMap.TryGetValue(texifp, out texture);
+                TextureMap?.TryGetValue(texifp, out texture);
             }
             textureCache.Add(texture);
         }

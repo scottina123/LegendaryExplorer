@@ -3,9 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
-using LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;
+using LegendaryExplorer.Tools.LevelEditor.Scene3D;
 using LegendaryExplorerCore.Packages;
-using LegendaryExplorerCore.Shaders;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
 using Buffer = SharpDX.Direct3D11.Buffer;
@@ -18,7 +17,9 @@ public partial class AnimationPreviewControl
     private WorldVertex[] _skeletonVertices = [];
     private Buffer _skeletonVertexBuffer;
     private int _gameShaderLoadGeneration;
-    private bool _renderingDisposed;
+    private bool _loadingShaders;
+    private bool _pendingEmptyCaches;
+    private bool _disposed;
 
     private bool _renderWireframe;
     public bool RenderWireframe
@@ -74,45 +75,97 @@ public partial class AnimationPreviewControl
         private set => SetProperty(ref _gameShaderStatus, value);
     }
 
-    public bool CanUseGameShaders => !_renderingDisposed && !IsGameShaderLoading && _skm?.Export?.Game.IsMEGame() == true;
+    public bool CanUseGameShaders => !_disposed && !IsGameShaderLoading && _skm?.Export?.Game.IsMEGame() == true;
     internal Task GameShaderLoadingTask { get; private set; } = Task.CompletedTask;
 
     private void QueueGameShaderPreview()
     {
-        if (!RenderGameShader || _renderingDisposed || _skm == null || !_meshContext.IsReady) return;
-        if (_gameShaderPreview != null && _additionalMeshComponents.Values.All(component => component.GameShaderPreview != null)) return;
+        if (!RenderGameShader || _disposed || _skm == null || !_meshContext.IsReady) return;
+        bool needsPreview = _gameShaderPreview == null
+            || _additionalMeshComponents.Values.Any(component => component.GameShaderPreview == null);
+        if (!needsPreview && !_meshContext.HasPendingGameShaderLoads) return;
+        if (_loadingShaders)
+        {
+            EnsureGameShaderPreviewsCreated();
+            return;
+        }
         GameShaderLoadingTask = LoadGameShaderPreviewAsync();
+    }
+
+    private void EnsureGameShaderPreviewsCreated()
+    {
+        if (_skm is null || !_skm.Export.Game.IsMEGame()) return;
+        _gameShaderPreview ??= new ModelPreview<LEVertex>(_meshContext, _skm);
+        foreach (PreviewMeshComponent component in _additionalMeshComponents.Values)
+            component.GameShaderPreview ??= new ModelPreview<LEVertex>(_meshContext, component.Mesh);
+        UpdateSkinningOneShot();
     }
 
     private async Task LoadGameShaderPreviewAsync()
     {
         var mesh = _skm;
-        if (!mesh.Export.Game.IsMEGame()) return;
+        if (_disposed || _loadingShaders || mesh is null || !mesh.Export.Game.IsMEGame()) return;
         int generation = ++_gameShaderLoadGeneration;
+        _loadingShaders = true;
         IsGameShaderLoading = true;
         GameShaderStatus = "Loading in-game shaders...";
         try
         {
-            // Shader-cache scanning is expensive; only GPU resource creation belongs on the UI thread.
-            if (mesh.Materials.Length > 0 || _additionalMeshComponents.Values.Any(component => component.Mesh.Materials.Length > 0))
-                await Task.Run(() => RefShaderCacheReader.PopulateOffsets(mesh.Export.Game));
-            if (_renderingDisposed || generation != _gameShaderLoadGeneration || !ReferenceEquals(mesh, _skm)) return;
-
-            _gameShaderPreview ??= new ModelPreview<LEVertex>(_meshContext.Device, mesh, _meshContext.TextureCache, _packageCache);
-            foreach (PreviewMeshComponent component in _additionalMeshComponents.Values)
-                component.GameShaderPreview ??= new ModelPreview<LEVertex>(_meshContext.Device, component.Mesh, _meshContext.TextureCache, _packageCache);
-            UpdateSkinningOneShot();
-            GameShaderStatus = null;
+            // Creating the previews queues their materials' game shaders; loading them (shader-cache scanning
+            // and shader creation) is expensive, so it runs off the UI thread.
+            EnsureGameShaderPreviewsCreated();
+            while (_meshContext.HasPendingGameShaderLoads)
+            {
+                try
+                {
+                    await Task.Run(() => _meshContext.LoadPendingGameShaders()).ConfigureAwait(true);
+                }
+                catch (AggregateException ex)
+                {
+                    // Materials whose shaders failed fall back to LEX's shader when rendered
+                    System.Diagnostics.Debug.WriteLine($"Failed to load some game shaders: {ex}");
+                }
+                if (_disposed || generation != _gameShaderLoadGeneration || !ReferenceEquals(mesh, _skm))
+                {
+                    break;
+                }
+            }
+            if (!_disposed && generation == _gameShaderLoadGeneration && ReferenceEquals(mesh, _skm))
+            {
+                GameShaderStatus = null;
+            }
         }
         catch (Exception ex)
         {
-            if (!_renderingDisposed && generation == _gameShaderLoadGeneration)
+            if (!_disposed && generation == _gameShaderLoadGeneration)
                 ReportGameShaderFailure(ex);
         }
         finally
         {
+            _loadingShaders = false;
             if (generation == _gameShaderLoadGeneration)
                 IsGameShaderLoading = false;
+        }
+        if (_disposed)
+        {
+            SceneViewer?.Dispose();
+            return;
+        }
+        if (_pendingEmptyCaches)
+        {
+            _pendingEmptyCaches = false;
+            if (_skm is null)
+            {
+                _meshContext.EmptyCaches();
+                return;
+            }
+        }
+        if (RenderGameShader && _skm is not null && _meshContext.IsReady
+            && (_gameShaderPreview == null
+                || _additionalMeshComponents.Values.Any(component => component.GameShaderPreview == null)
+                || _meshContext.HasPendingGameShaderLoads))
+        {
+            GameShaderLoadingTask = LoadGameShaderPreviewAsync();
         }
     }
 
@@ -148,7 +201,7 @@ public partial class AnimationPreviewControl
 
     private void UpdateSkeletonPreview()
     {
-        if (!ShowSkeleton || _renderingDisposed || !_meshContext.IsReady || _skm == null) return;
+        if (!ShowSkeleton || _disposed || !_meshContext.IsReady || _skm == null) return;
         var player = _animPlayer ?? new LegendaryExplorerCore.Unreal.Animation.AnimSequencePlayer(_skm);
         player.ComputeSkinningMatrices();
         Matrix4x4[] transforms = player.BoneComponentSpaceTransforms;
@@ -179,50 +232,44 @@ public partial class AnimationPreviewControl
             _skeletonVertexBuffer = Buffer.Create(_meshContext.Device, BindFlags.VertexBuffer, data);
         }
 
-        static WorldVertex BoneVertex(Matrix4x4 transform) => new(
-            new Vector3(-transform.M41, transform.M43, transform.M42), Vector3.One, Vector2.Zero);
+        // The renderer draws in Unreal space. A unit normal gives full brightness in the shader's lambert term
+        static WorldVertex BoneVertex(Matrix4x4 transform) => new(transform.Translation, new Vector4(1, 1, 1, 0), Vector2.Zero);
     }
+
+    private static readonly RenderPass[] RenderPasses = [RenderPass.Base, RenderPass.Hair, RenderPass.Lighting, RenderPass.Decals, RenderPass.Translucent];
 
     private void RenderMaterialPreviews()
     {
-        foreach (RenderPass pass in Enum.GetValues<RenderPass>())
+        _meshContext.UseGameShaders = RenderGameShader;
+        _meshContext.RenderPasses(RenderPasses, pass =>
         {
             if (RenderGameShader && _gameShaderPreview != null)
-                _gameShaderPreview.Render(pass, _meshContext, 0, Matrix4x4.Identity);
+                _gameShaderPreview.Render(pass, _meshContext, 0);
             else
-                _meshPreview.Render(pass, _meshContext, 0, Matrix4x4.Identity);
+                _meshPreview.Render(pass, _meshContext, 0);
             foreach (PreviewMeshComponent component in _additionalMeshComponents.Values)
             {
                 if (RenderGameShader && component.GameShaderPreview != null)
-                    component.GameShaderPreview.Render(pass, _meshContext, 0, Matrix4x4.Identity);
+                    component.GameShaderPreview.Render(pass, _meshContext, 0);
                 else
-                    component.Preview.Render(pass, _meshContext, 0, Matrix4x4.Identity);
+                    component.Preview.Render(pass, _meshContext, 0);
             }
-        }
+        });
     }
-
-    private MeshRenderContext.WorldConstants PreviewViewConstants() => new(
-        Matrix4x4.Transpose(_meshContext.Camera.ProjectionMatrix),
-        Matrix4x4.Transpose(_meshContext.Camera.ViewMatrix), Matrix4x4.Identity, _meshContext.CurrentTextureViewFlags);
 
     private void RenderWireframePreview(ModelPreview<WorldVertex> preview)
     {
         if (preview is not { LODs.Count: > 0 }) return;
-        _meshContext.Wireframe = true;
-        _meshContext.DefaultEffect.PrepDraw(_meshContext.ImmediateContext, _meshContext.AlphaBlendState);
-        _meshContext.DefaultEffect.RenderObject(_meshContext.ImmediateContext, PreviewViewConstants(), preview.LODs[0].Mesh, [null]);
+        _meshContext.RenderMeshAsWireframe(preview.LODs[0].Mesh);
     }
 
     private void RenderSkeletonPreview()
     {
         if (_skeletonVertexBuffer == null || _skeletonVertices.Length == 0) return;
         DeviceContext context = _meshContext.ImmediateContext;
-        if (_meshContext.DepthBufferView != null)
-            context.ClearDepthStencilView(_meshContext.DepthBufferView, DepthStencilClearFlags.Depth, 1, 0);
+        _meshContext.ClearDepthBuffer();
         _meshContext.Wireframe = false;
-        _meshContext.DefaultEffect.PrepDraw(context, _meshContext.AlphaBlendState);
-        var constants = PreviewViewConstants();
-        context.UpdateSubresource(ref constants, _meshContext.DefaultEffect.ConstantBuffer);
+        _meshContext.DefaultEffect.PrepDraw(context, _meshContext.AlphaBlendState, _meshContext.GetWorldConstants(Matrix4x4.Identity));
         context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(_skeletonVertexBuffer, WorldVertex.Stride, 0));
         context.InputAssembler.PrimitiveTopology = PrimitiveTopology.LineList;
         context.PixelShader.SetShaderResource(0, _meshContext.WhiteTexView);

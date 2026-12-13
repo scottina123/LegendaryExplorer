@@ -27,24 +27,10 @@ namespace LegendaryExplorer.Tests.UserControls;
 public class InterpreterObjectNavigationTests
 {
     public TestContext TestContext { get; set; }
-    // WPF allows one Application per process, so all tests must share its owning STA thread.
-    private static readonly Lazy<Dispatcher> StaDispatcher = new(() =>
-    {
-        var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            ready.SetResult(Dispatcher.CurrentDispatcher);
-            Dispatcher.Run();
-        }) { IsBackground = true, Name = nameof(InterpreterObjectNavigationTests) };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return ready.Task.GetAwaiter().GetResult();
-    });
-
     [ClassInitialize]
     public static void Initialize(TestContext _) => LegendaryExplorerCoreLib.InitLib(TaskScheduler.Default);
 
-    private static void RunOnSta(Action action) => StaDispatcher.Value.Invoke(action);
+    private static void RunOnSta(Action action) => WpfTestDispatcher.Run(action);
 
     [TestMethod]
     public void GoToButtonsNavigateTheirOwnNormalAndLinkedReferencesWithoutUsingSelection() => RunOnSta(() =>

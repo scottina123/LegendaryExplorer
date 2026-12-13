@@ -9,7 +9,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SharpDX;
 using Vector3 = System.Numerics.Vector3;
 using NativeSetters = LegendaryExplorer.Tools.LevelEditor.Scene3D.ShaderParameterSetters;
-using LegacySetters = LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D.ShaderParameterSetters;
 
 namespace LegendaryExplorer.Tests.Tools.LevelEditor;
 
@@ -40,22 +39,6 @@ public class PreviewShaderMatrixTests
         Vector3 localDirection = CameraDirection(cameraYaw);
         Vector3 worldDirection = Vector3.TransformNormal(localDirection, mesh.LocalToWorld);
         AssertDirection(localDirection, ReadShaderDirection(buffer, worldDirection));
-        AssertNeighboringConstantsUnchanged(buffer);
-    }
-
-    [DataTestMethod]
-    [DataRow(-60f)]
-    [DataRow(-45f)]
-    [DataRow(0f)]
-    [DataRow(45f)]
-    [DataRow(60f)]
-    public void MorphAndMeshVertexFactoryPreservesCameraDirection(float cameraYaw)
-    {
-        byte[] buffer = Enumerable.Repeat((byte)0xCD, 80).ToArray();
-        LegacySetters.WriteValues(CreateFactoryParameters(), buffer, null, null, null);
-
-        Vector3 direction = CameraDirection(cameraYaw);
-        AssertDirection(direction, ReadShaderDirection(buffer, direction));
         AssertNeighboringConstantsUnchanged(buffer);
     }
 

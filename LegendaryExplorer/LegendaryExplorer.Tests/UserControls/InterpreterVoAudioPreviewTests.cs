@@ -131,13 +131,7 @@ public class InterpreterVoAudioPreviewTests
         return stream;
     }
 
-    private static void RunOnSta(Action action)
-    {
-        // Share the existing Application's owning STA rather than creating another WPF Application.
-        var dispatcher = (Lazy<Dispatcher>)typeof(InterpreterObjectNavigationTests)
-            .GetField("StaDispatcher", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null);
-        dispatcher.Value.Invoke(action);
-    }
+    private static void RunOnSta(Action action) => WpfTestDispatcher.Run(action);
 
     private static void InitializeApplicationResources()
     {

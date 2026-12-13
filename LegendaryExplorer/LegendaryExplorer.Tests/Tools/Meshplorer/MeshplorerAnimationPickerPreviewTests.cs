@@ -11,7 +11,7 @@ using FontAwesome5;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.Meshplorer;
 using LegendaryExplorer.UserControls.SharedToolControls;
-using LegendaryExplorer.UserControls.SharedToolControls.LegacyScene3D;
+using LegendaryExplorer.Tools.LevelEditor.Scene3D;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
@@ -299,7 +299,7 @@ public class MeshplorerAnimationPickerPreviewTests
     {
         var viewport = picker.Preview.SceneViewer;
         // Exercise the real Loaded handlers and GPU buffers without native window/image interop.
-        var nativeLoaded = typeof(LegacySceneRenderControl)
+        var nativeLoaded = typeof(SceneRenderControl)
             .GetMethod("SceneRenderControl_Loaded", BindingFlags.Instance | BindingFlags.NonPublic)!
             .CreateDelegate<RoutedEventHandler>(viewport);
         viewport.Loaded -= nativeLoaded;

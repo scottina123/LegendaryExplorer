@@ -153,7 +153,7 @@ public partial class MeshRenderer
             renderer.UpdateSkinning(MeshContext.ImmediateContext, LEXPreview.LODs[lod].Mesh, _previewAnimationPlayer);
         if (GameShaderPreview != null && lod < GameShaderPreview.LODs.Count)
             renderer.UpdateSkinning(MeshContext.ImmediateContext, GameShaderPreview.LODs[lod].Mesh,
-                _previewAnimationPlayer, CurrentLoadedExport.Game);
+                _previewAnimationPlayer);
     }
 
     private void UpdateAnimationSkeleton()
@@ -161,7 +161,7 @@ public partial class MeshRenderer
         if (!ShowSkeleton || _previewAnimationPlayer == null || !MeshContext.IsReady) return;
         _previewAnimationPlayer.ComputeSkinningMatrices();
         Vector3[] positions = _previewAnimationPlayer.BoneComponentSpaceTransforms
-            .Select(transform => new Vector3(-transform.M41, transform.M43, transform.M42)).ToArray();
+            .Select(transform => transform.Translation).ToArray();
         BuildSkeletonLineBuffer(_animationMesh, positions);
     }
 

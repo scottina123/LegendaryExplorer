@@ -239,12 +239,7 @@ public class VoTrackAudioImportResolverTests
             yield return child;
     }
 
-    private static void RunOnSta(Action action)
-    {
-        var dispatcher = (Lazy<Dispatcher>)typeof(InterpreterObjectNavigationTests)
-            .GetField("StaDispatcher", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null);
-        dispatcher.Value.Invoke(action);
-    }
+    private static void RunOnSta(Action action) => WpfTestDispatcher.Run(action);
 
     private static void InitializeApplicationResources()
     {

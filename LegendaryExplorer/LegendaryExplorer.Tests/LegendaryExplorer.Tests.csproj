@@ -31,10 +31,7 @@
               Link="exec\Default.png" CopyToOutputDirectory="PreserveNewest" />
         <None Include="..\LegendaryExplorer\Resources\exec\ME3AnimViewer.pcc"
               Link="exec\ME3AnimViewer.pcc" CopyToOutputDirectory="PreserveNewest" />
-        <None Include="..\LegendaryExplorer\Resources\exec\packed_codebooks*.bin"
-              Link="exec\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-        <None Include="..\LegendaryExplorer\Resources\exec\vgmstream\**\*"
-              Link="exec\vgmstream\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="..\..\Testing\testdata\isb\le1_batarian_24.isb" Link="TestData\isb\le1_batarian_24.isb" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
     <ItemGroup>
@@ -42,9 +39,15 @@
       <ProjectReference Include="..\LegendaryExplorer\LegendaryExplorer.csproj" />
     </ItemGroup>
 
+    <!-- The native project keeps its WinDebug/WinRelease configuration names; managed projects use upstream's Debug/Release -->
+    <PropertyGroup>
+      <LightmassNativeConfiguration Condition="'$(Configuration)'=='Debug'">WinDebug</LightmassNativeConfiguration>
+      <LightmassNativeConfiguration Condition="'$(Configuration)'=='Release'">WinRelease</LightmassNativeConfiguration>
+      <LightmassNativeConfiguration Condition="'$(LightmassNativeConfiguration)'==''">$(Configuration)</LightmassNativeConfiguration>
+    </PropertyGroup>
     <Target Name="CopyLightmassNative" AfterTargets="Build"
-            Condition="Exists('..\LightmassNative\bin\x64\$(Configuration)\LightmassNative.dll')">
-      <Copy SourceFiles="..\LightmassNative\bin\x64\$(Configuration)\LightmassNative.dll"
+            Condition="Exists('..\LightmassNative\bin\x64\$(LightmassNativeConfiguration)\LightmassNative.dll')">
+      <Copy SourceFiles="..\LightmassNative\bin\x64\$(LightmassNativeConfiguration)\LightmassNative.dll"
             DestinationFiles="$(TargetDir)LightmassNative.dll" SkipUnchangedFiles="true" />
     </Target>
 
