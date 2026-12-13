@@ -113,7 +113,7 @@
                 <Button Content="Create Lightmass" Click="Bake_Click" IsDefault="True" Padding="10,4" Margin="0,0,6,0"/>
                 <Button Content="Cancel" IsCancel="True" Padding="10,4"/>
             </StackPanel>
-            <TextBlock Text="For a full UDK Lightmass bake, use Build → Bake Lighting in Lightmass Baker."
+            <TextBlock Text="For a full UDK Lightmass bake, use Tools → Bake Lighting in Lightmass Baker."
                        TextWrapping="Wrap" Margin="0,7,0,0" Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
         </StackPanel>
 </Window>

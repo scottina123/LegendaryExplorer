@@ -160,7 +160,7 @@
             <TextBlock Style="{StaticResource HelpBody}">
                 If you've built a new level, or made substantial changes to an existing one, you will probably wish to bake lighting for it,
                 as using only dynamic lighting looks worse and causes poor fps.
-                To do so, open the Build menu and select Bake Lighting in Lightmass Baker.
+                To do so, open the Tools menu and select Bake Lighting in Lightmass Baker.
                 There you can choose which files will contribute to the bake, and which subset of those you want to save lighting to.
                 You must have the final build of UDK (February 2015) installed to use the Lightmass Baker.
                 <Hyperlink NavigateUri="https://www.moddb.com/engines/unreal-development-kit/downloads/february-2015-unreal-development-kit-udk">It may be downloaded from ModDB</Hyperlink>.

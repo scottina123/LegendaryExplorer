@@ -209,12 +209,12 @@
                       Click="UpgradeToActor_Click"
                       Tag="UpgradeToActor"
                       Visibility="Collapsed"/>
-            <MenuItem Header="Strip LightMap (EXPERIMENTAL)"
+            <MenuItem Header="Strip LightMap"
                       ToolTip="Removes embedded lightmap data from this StaticMeshComponent export."
                       Click="StripLightmap_Click"
                       Tag="StripLightmap"
                       Visibility="Collapsed"/>
-            <MenuItem Header="Strip ShadowMap (EXPERIMENTAL)"
+            <MenuItem Header="Strip ShadowMap"
                       ToolTip="Removes embedded shadowmap data from this StaticMeshComponent export."
                       Click="StripShadowmap_Click"
                       Tag="StripShadowmap"

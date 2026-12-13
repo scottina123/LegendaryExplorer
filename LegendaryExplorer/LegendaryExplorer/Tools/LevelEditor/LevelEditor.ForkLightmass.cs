@@ -19,7 +19,7 @@ namespace LegendaryExplorer.Tools.LevelEditor;
 
 /// <summary>
 /// Fork: the "Create Lightmass" static lighting baker (C# and native backends; per level, and per actor from the actor menu), the Navigation generator
-/// and its pathing/cover overlay, and the busy indicator's determinate progress. Upstream's UDK Lightmass Baker stays on the Build menu
+/// and its pathing/cover overlay, and the busy indicator's determinate progress. Upstream's UDK Lightmass Baker stays on the Tools menu
 /// (<see cref="OpenInLightmassBaker_Click"/>)
 /// </summary>
 public partial class LevelEditor
@@ -27,11 +27,44 @@ public partial class LevelEditor
     public ICommand GenerateNavigationCommand { get; private set; }
     public ICommand GenerateStaticLightingCommand { get; private set; }
 
-    /// <summary>Build → Scottina's Lightmass Baker: the fork baker's settings, then its bake</summary>
+    /// <summary>Tools → Scottina's Lightmass Baker: the fork baker's settings, then its bake</summary>
     private void ScottinaLightmassBaker_Click(object sender, System.Windows.RoutedEventArgs e)
     {
         if (!HasAnyFileOpen) return;
         new ScottinaLightmassBakerWindow(this).ShowDialog();
+    }
+
+    /// <summary>Tools → Strip LightMaps and ShadowMaps: strip baked lightmaps and/or shadowmaps across selected open levels</summary>
+    private void StripLevelStaticLighting_Click(object sender, RoutedEventArgs e)
+    {
+        if (!OpenFiles.Any(f => !f.IsReadOnly)) return;
+        if (!CanMutateScene)
+        {
+            MessageBox.Show(this, "Wait for the current operation (such as a preview refresh) to finish, then try again.", "Strip LightMaps and ShadowMaps");
+            return;
+        }
+
+        var dialog = new StripStaticLightingWindow(this, OpenFiles);
+        if (dialog.ShowDialog() != true) return;
+
+        bool stripLightMaps = dialog.StripLightMaps;
+        bool stripShadowMaps = dialog.StripShadowMaps;
+        List<OpenLevelFile> targets = dialog.SelectedFiles
+            .Where(f => OpenFiles.Contains(f) && !f.IsReadOnly)
+            .ToList();
+        if (targets.Count == 0 || (!stripLightMaps && !stripShadowMaps)) return;
+
+        WriteMenuFlag(() =>
+        {
+            LevelStaticLightingStripResult total = default;
+            foreach (OpenLevelFile file in targets)
+            {
+                total += LevelStaticLightingStripper.Strip(file.Package, stripLightMaps, stripShadowMaps);
+            }
+
+            string summary = LevelStaticLightingStripper.FormatSummary(total, targets.Count, stripLightMaps, stripShadowMaps);
+            MessageBox.Show(this, summary, "Strip LightMaps and ShadowMaps", MessageBoxButton.OK, MessageBoxImage.Information);
+        });
     }
     public ICommand CommitSingleFileCommand { get; private set; }
 
@@ -437,7 +470,7 @@ public partial class LevelEditor
                     : "") +
                 (StaticLightingBakeBackends.UsesLightSolver(bake.Backend)
                     ? ""
-                    : "Texture-resolved emissive detail, multi-bounce GI and denoising: not present in this direct-light baker (choose the GPU or CPU device for bounced light, or use Build → Bake Lighting in Lightmass Baker for UDK Lightmass)\n") +
+                    : "Texture-resolved emissive detail, multi-bounce GI and denoising: not present in this direct-light baker (choose the GPU or CPU device for bounced light, or use Tools → Bake Lighting in Lightmass Baker for UDK Lightmass)\n") +
                 $"Bake wall time / total serialization: {bake.BakeMilliseconds / 1000d:F2}s / {written.SerializationMilliseconds / 1000d:F2}s\n" +
                 $"LightMap1D / LightMap2D serialization: {written.LightMap1DSerializationMilliseconds / 1000d:F2}s / {written.LightMap2DSerializationMilliseconds / 1000d:F2}s\n" +
                 $"Components replacing existing lighting: {written.ReplacedExistingComponentCount:N0}\n\n" +

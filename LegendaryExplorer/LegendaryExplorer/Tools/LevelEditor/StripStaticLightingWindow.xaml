@@ -1,0 +1,65 @@
+<Window x:Class="LegendaryExplorer.Tools.LevelEditor.StripStaticLightingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
+        Title="Strip LightMaps and ShadowMaps" SizeToContent="WidthAndHeight" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+    <Window.Resources>
+        <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
+    </Window.Resources>
+    <StackPanel Width="420" Margin="12">
+        <TextBlock Text="Strip level static lighting" FontWeight="SemiBold" Margin="0,0,0,5"/>
+        <TextBlock Text="Remove baked lightmaps and/or shadowmaps from static meshes, BSP, and terrain."
+                   TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+        <TextBlock Text="What to strip" FontWeight="SemiBold" Margin="0,0,0,4"/>
+        <StackPanel Margin="4,0,0,10">
+            <CheckBox Content="Strip LightMaps" IsChecked="{Binding StripLightMaps}" Margin="0,0,0,4"/>
+            <CheckBox Content="Strip ShadowMaps" IsChecked="{Binding StripShadowMaps}"/>
+        </StackPanel>
+
+        <TextBlock Visibility="{Binding HasMultipleLevels, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Not}"
+                   Margin="0,0,0,10" TextWrapping="Wrap">
+            <Run Text="Target level: " FontWeight="SemiBold"/>
+            <Run Text="{Binding SingleLevelName, Mode=OneWay}"/>
+        </TextBlock>
+
+        <StackPanel Visibility="{Binding HasMultipleLevels, Converter={StaticResource BoolToVisibilityConverter}}"
+                    Margin="0,0,0,10">
+            <DockPanel Margin="0,0,0,3">
+                <TextBlock Text="Target levels" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="Select All" Click="SelectAll_Click" Padding="6,1" Margin="0,0,4,0"/>
+                    <Button Content="Select None" Click="SelectNone_Click" Padding="6,1"/>
+                </StackPanel>
+            </DockPanel>
+            <Border BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"
+                    BorderThickness="1" Padding="4" MaxHeight="180">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding Levels}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <CheckBox Content="{Binding DisplayName}"
+                                          IsChecked="{Binding IsSelected}"
+                                          IsEnabled="{Binding IsWritable}"
+                                          ToolTip="{Binding ToolTip}"
+                                          ToolTipService.ShowOnDisabled="True"
+                                          Margin="0,1"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Border>
+        </StackPanel>
+
+        <TextBlock Text="Changes are written directly to the open packages in memory (not undoable in History). Save the files to keep them."
+                   TextWrapping="Wrap" Margin="0,0,0,10"
+                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Strip" Click="Strip_Click" IsDefault="True" IsEnabled="{Binding CanStrip}" Padding="14,4" Margin="0,0,6,0"/>
+            <Button Content="Cancel" IsCancel="True" Padding="10,4"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

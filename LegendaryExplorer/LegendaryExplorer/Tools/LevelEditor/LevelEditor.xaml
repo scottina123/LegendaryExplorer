@@ -170,7 +170,7 @@
                     <MenuItem Header="Terrain Editor..." Command="{Binding OpenTerrainEditorCommand}" IsEnabled="{Binding CanEditScene}"
                               ToolTip="Open the Terrain editor: manage, sculpt and paint the selected terrain"/>
                 </MenuItem>
-                <MenuItem Header="Build" Padding="4" IsEnabled="{Binding CanEditScene}" SubmenuOpened="BuildMenu_SubmenuOpened">
+                <MenuItem Header="Tools" Padding="4" IsEnabled="{Binding CanEditScene}" SubmenuOpened="ToolsMenu_SubmenuOpened">
                     <MenuItem Header="Bake Lighting in Lightmass Baker..." Click="OpenInLightmassBaker_Click"
                               ToolTip="Opens the UDK Lightmass Baker with the open files (read-only ones only cast shadows). It bakes the files as saved on disk."/>
                     <MenuItem Header="Bake Selected Actors in Lightmass Baker..." Click="BakeSelectedActorsInLightmassBaker_Click"
@@ -179,6 +179,11 @@
                               ToolTipService.ShowOnDisabled="True"/>
                     <MenuItem Header="Scottina's Lightmass Baker..." Click="ScottinaLightmassBaker_Click" IsEnabled="{Binding HasAnyFileOpen}"
                               ToolTip="Bake static lighting with the Level Editor's own baker (C# or native backend): choose the target levels and every setting, then Create Lightmass"/>
+                    <Separator/>
+                    <MenuItem Header="Strip LightMaps and ShadowMaps..." Click="StripLevelStaticLighting_Click"
+                              IsEnabled="{Binding ToolsMenuCanStripStaticLighting}"
+                              ToolTip="{Binding ToolsMenuStripStaticLightingToolTip}"
+                              ToolTipService.ShowOnDisabled="True"/>
                     <Separator/>
                     <MenuItem Header="Generate Navigation" Command="{Binding GenerateNavigationCommand}"
                               ToolTip="Generate pathing and cover with the settings in the toolbar's Navigation dropdown"/>

@@ -222,6 +222,8 @@ public partial class LevelEditor
     public bool MenuCanBakeSelected { get; private set; }
     public bool BuildMenuCanBakeSelected { get; private set; }
     public string BuildMenuBakeSelectedToolTip { get; private set; } = BakeSelectedDefaultToolTip;
+    public bool ToolsMenuCanStripStaticLighting { get; private set; }
+    public string ToolsMenuStripStaticLightingToolTip { get; private set; } = StripStaticLightingDefaultToolTip;
     public string MenuPackageEditorRefusal { get; private set; }
     //whether the menu is of a terrain the Terrain editor can choose
     public bool MenuShowTerrainEditor { get; private set; }

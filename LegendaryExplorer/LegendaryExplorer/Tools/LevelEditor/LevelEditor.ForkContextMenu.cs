@@ -772,11 +772,11 @@ public partial class LevelEditor
 
         string actors = components.Count > 1 ? $" from {components.Count} Actors" : "";
         bool canEdit = CanEditScene;
-        var stripLightMapItem = new MenuItem { Header = $"Strip LightMap{actors} (EXPERIMENTAL)", IsEnabled = canEdit };
+        var stripLightMapItem = new MenuItem { Header = $"Strip LightMap{actors}", IsEnabled = canEdit };
         stripLightMapItem.Click += (_, _) => StripStaticLighting(clicked, components, PackageEditorExperimentsM.StripLightmap);
         contextMenu.Items.Add(stripLightMapItem);
 
-        var stripShadowMapItem = new MenuItem { Header = $"Strip ShadowMap{actors} (EXPERIMENTAL)", IsEnabled = canEdit };
+        var stripShadowMapItem = new MenuItem { Header = $"Strip ShadowMap{actors}", IsEnabled = canEdit };
         stripShadowMapItem.Click += (_, _) => StripStaticLighting(clicked, components, PackageEditorExperimentsM.StripShadowmap);
         contextMenu.Items.Add(stripShadowMapItem);
     }

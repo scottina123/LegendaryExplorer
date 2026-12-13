@@ -1113,13 +1113,28 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
     private const string BakeSelectedDefaultToolTip =
         "Opens the Lightmass Baker pre-filtered to bake only the selected actors in editable files (all other actors and files only cast shadows and bounce light).";
 
-    private void BuildMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    private const string StripStaticLightingDefaultToolTip =
+        "Strip baked lightmaps and/or shadowmaps across one or more open levels.";
+
+    private void ToolsMenu_SubmenuOpened(object sender, RoutedEventArgs e)
     {
         string refusal = IsMaterialEditing ? MaterialEditingRefusal : PlanSelectedActorBake(OpenFiles, RenderContext.SelectedActors, RenderContext.PackageCache).Refusal;
         BuildMenuCanBakeSelected = CanEditScene && refusal is null;
         BuildMenuBakeSelectedToolTip = refusal ?? BakeSelectedDefaultToolTip;
         OnPropertyChanged(nameof(BuildMenuCanBakeSelected));
         OnPropertyChanged(nameof(BuildMenuBakeSelectedToolTip));
+
+        string stripRefusal = IsMaterialEditing
+            ? MaterialEditingRefusal
+            : OpenFiles.Count == 0
+                ? "Open a level first."
+                : !OpenFiles.Any(f => !f.IsReadOnly)
+                    ? "All open levels are read-only."
+                    : null;
+        ToolsMenuCanStripStaticLighting = CanEditScene && stripRefusal is null;
+        ToolsMenuStripStaticLightingToolTip = stripRefusal ?? StripStaticLightingDefaultToolTip;
+        OnPropertyChanged(nameof(ToolsMenuCanStripStaticLighting));
+        OnPropertyChanged(nameof(ToolsMenuStripStaticLightingToolTip));
     }
 
     private bool CanStartLightmassBaker()
