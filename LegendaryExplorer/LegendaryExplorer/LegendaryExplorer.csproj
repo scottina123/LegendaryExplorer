@@ -7,6 +7,9 @@
 		<UseWindowsForms>true</UseWindowsForms>
 		<Platforms>x64</Platforms>
 		<ApplicationIcon>Resources\Images\LEX_icon.ico</ApplicationIcon>
+		<ApplicationManifest>app.manifest</ApplicationManifest>
+		<!-- WPF relies on app.manifest for OS-level PerMonitorV2 DPI awareness before VS debug/Hot Reload hooks run; WinForms inherits it from the process manifest. -->
+		<NoWarn>$(NoWarn);WFO0003</NoWarn>
 		<Configurations>Debug;Release;WinAzureRelease;WinAzureTest</Configurations>
 		<DebugSymbols>true</DebugSymbols>
 		<RunPostBuildEvent>Always</RunPostBuildEvent>

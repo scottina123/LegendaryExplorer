@@ -12,6 +12,8 @@
         xmlns:global="clr-namespace:LegendaryExplorer"
         xmlns:hexbox="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:graphView="clr-namespace:LegendaryExplorer.Tools.ConditionalsEditor.GraphView"
+        xmlns:nodeView="clr-namespace:LegendaryExplorer.Tools.ConditionalsEditor.NodeView"
+        xmlns:fa="http://schemas.fontawesome.com/icons/"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
         mc:Ignorable="d"
         Loaded="ConditionalsEditorWindow_OnLoaded"
@@ -36,6 +38,45 @@
                     <Setter Property="SelectedIndex" Value="-1" />
                 </Trigger>
             </Style.Triggers>
+        </Style>
+        <Style x:Key="ViewModeSegmentStyle" TargetType="RadioButton">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+            <Setter Property="Padding" Value="9,3"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="SegmentBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="SegmentBorder" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="SegmentBorder" Property="Background" Value="#2D6B43"/>
+                                <Setter TargetName="SegmentBorder" Property="BorderBrush" Value="#48A367"/>
+                                <Setter TargetName="SegmentBorder" Property="BorderThickness" Value="1"/>
+                                <Setter Property="Foreground" Value="White"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
     <Window.InputBindings>
@@ -244,8 +285,50 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <ToggleButton Grid.Column="0" x:Name="GraphViewToggle" Content="Graph View" Padding="6,2" Margin="0,0,8,0"
-                                  Checked="GraphViewToggle_Checked" Unchecked="GraphViewToggle_Unchecked"/>
+                    <Border Grid.Column="0"
+                            BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="2"
+                            Margin="0,0,10,0"
+                            VerticalAlignment="Center"
+                            Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="TextViewRadio" GroupName="ConditionalEditorViewMode"
+                                         Style="{StaticResource ViewModeSegmentStyle}"
+                                         IsChecked="True"
+                                         Checked="ViewModeRadio_Checked"
+                                         ToolTip="Equation / Text view (with optional HexBox)">
+                                <StackPanel Orientation="Horizontal">
+                                    <fa:ImageAwesome Icon="Solid_FileAlt" Width="11" Height="11" Margin="0,0,5,0"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                                    <TextBlock Text="Text"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="GraphViewRadio" GroupName="ConditionalEditorViewMode"
+                                         Style="{StaticResource ViewModeSegmentStyle}"
+                                         Margin="2,0,0,0"
+                                         Checked="ViewModeRadio_Checked"
+                                         ToolTip="Hierarchical Graph view">
+                                <StackPanel Orientation="Horizontal">
+                                    <fa:ImageAwesome Icon="Solid_Sitemap" Width="12" Height="11" Margin="0,0,5,0"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                                    <TextBlock Text="Graph"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="NodeViewRadio" GroupName="ConditionalEditorViewMode"
+                                         Style="{StaticResource ViewModeSegmentStyle}"
+                                         Margin="2,0,0,0"
+                                         Checked="ViewModeRadio_Checked"
+                                         ToolTip="Visual Node-and-Wire Graph view">
+                                <StackPanel Orientation="Horizontal">
+                                    <fa:ImageAwesome Icon="Solid_ProjectDiagram" Width="13" Height="11" Margin="0,0,5,0"
+                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                                    <TextBlock Text="Nodes"/>
+                                </StackPanel>
+                            </RadioButton>
+                        </StackPanel>
+                    </Border>
                     <TextBlock Grid.Column="1" Text="Label:" VerticalAlignment="Center" Margin="0,0,4,0"
                                Visibility="{Binding SelectedCond, Converter={StaticResource NullVisibilityConverter}}"/>
                     <hexbox:WatermarkTextBox Grid.Column="2" x:Name="ConditionalLabelTextBox"
@@ -294,6 +377,8 @@
                 </Grid>
                 <!-- Graph View -->
                 <graphView:ConditionGraphView Grid.Row="1" x:Name="GraphViewControl" Visibility="Collapsed" />
+                <!-- Node View -->
+                <nodeView:ConditionNodeView Grid.Row="1" x:Name="NodeViewControl" Visibility="Collapsed" />
                 <StackPanel Grid.Row="2" Orientation="Horizontal">
                     <Button Content="Compile Selected" Command="{Binding CompileCommand}"/>
                     <Button Content="Compile All Modified" Command="{Binding CompileAllModifiedCommand}" Margin="4,0,0,0"/>

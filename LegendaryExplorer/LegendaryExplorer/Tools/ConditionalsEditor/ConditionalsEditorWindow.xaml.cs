@@ -29,6 +29,7 @@ using LegendaryExplorerCore.PlotDatabase;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.ConditionalsEditor.GraphView;
+using LegendaryExplorer.Tools.ConditionalsEditor.NodeView;
 using Microsoft.Win32;
 using LegendaryExplorer.SharedUI.Controls;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
@@ -108,6 +109,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         private CondListEntry _draggedConditional;
         private bool _isDisplayingCondition;
         private bool _isInitializingGraphView;
+        private bool _isSyncingViewModeRadio;
         private bool _isUpdatingLabelTextBox;
         private bool _hasDeletedEntries;
 
@@ -131,13 +133,18 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                         _isDisplayingCondition = false;
                         hexBox.ByteProvider = new ReadOptimizedByteProvider();
                         GraphViewControl.DataContext = null;
+                        NodeViewControl.DataContext = null;
                         compilationMsgBox.Clear();
                     }
                     else
                     {
-                        if (_isGraphViewActive)
+                        if (_activeViewMode == ConditionalEditorViewMode.Graph)
                         {
                             SwitchToGraphView();
+                        }
+                        else if (_activeViewMode == ConditionalEditorViewMode.Nodes)
+                        {
+                            SwitchToNodeView();
                         }
                         DisplayCondition();
                         compilationMsgBox.Text = _selectedCond.CompilationErrors ?? string.Empty;
@@ -284,8 +291,10 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             GraphViewControl.AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler(GraphView_OnEdited));
             GraphViewControl.AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler(GraphView_OnEdited));
             GraphViewControl.AddHandler(ConditionDragDropBehavior.NodeDroppedEvent, new RoutedEventHandler(GraphView_OnEdited));
+            NodeViewControl.GraphModified += NodeView_OnGraphModified;
 
-            GraphViewToggle.IsChecked = Settings.ConditionalsEditor_DefaultGraphView;
+            ConditionalEditorViewMode initialMode = ResolveInitialViewMode();
+            ApplyViewMode(initialMode, saveSetting: false);
         }
 
         private void HexBox_InsertActiveChanged(object sender, EventArgs e)
@@ -468,9 +477,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                     _selectedCond.ClearDraft();
                     _selectedCond.SetGraphViewModel(null, preserveGraphView: false);
                     DisplayCondition();
-                    if (_isGraphViewActive)
+                    if (_activeViewMode == ConditionalEditorViewMode.Graph)
                     {
                         SwitchToGraphView();
+                    }
+                    else if (_activeViewMode == ConditionalEditorViewMode.Nodes)
+                    {
+                        SwitchToNodeView();
                     }
                 }
             }
@@ -940,7 +953,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private bool CanCompile()
         {
-            return SelectedCond is not null && (_isGraphViewActive || !string.IsNullOrWhiteSpace(ConditionalTextBox.Text));
+            return SelectedCond is not null && (IsVisualGraphModeActive || !string.IsNullOrWhiteSpace(ConditionalTextBox.Text));
         }
 
         private bool HasModifiedDrafts() => Conditionals.Any(c => c.HasDraft);
@@ -1262,6 +1275,10 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             public void SetDraftText(string text)
             {
                 DraftGraphViewModel = null;
+                GraphViewModel = null;
+                PreserveGraphView = false;
+                NodeGraphViewModel?.DisposeSubscriptions();
+                NodeGraphViewModel = null;
                 DraftText = text;
                 OnPropertyChanged(nameof(HasDraft));
                 OnPropertyChanged(nameof(HasUnsavedChanges));
@@ -1347,6 +1364,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
             public ConditionGraphRootViewModel GraphViewModel { get; set; }
 
+            public ConditionNodeGraphViewModel NodeGraphViewModel { get; set; }
+
             public bool PreserveGraphView { get; set; }
 
             public string GraphViewBaselineText { get; private set; }
@@ -1382,6 +1401,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
             public void SetGraphViewModel(ConditionGraphRootViewModel graphRoot, bool preserveGraphView)
             {
+                if (!ReferenceEquals(GraphViewModel, graphRoot))
+                {
+                    NodeGraphViewModel?.DisposeSubscriptions();
+                    NodeGraphViewModel = null;
+                }
                 GraphViewModel = graphRoot;
                 PreserveGraphView = preserveGraphView;
                 GraphViewBaselineText = graphRoot?.GetStateSignature();
@@ -1460,55 +1484,180 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             }
         }
 
-        private bool _isGraphViewActive;
-
-        private void GraphViewToggle_Checked(object sender, RoutedEventArgs e)
+        private enum ConditionalEditorViewMode
         {
-            _isGraphViewActive = true;
-            SwitchToGraphView();
-            Settings.ConditionalsEditor_DefaultGraphView = true;
-            Settings.Save();
+            Text,
+            Graph,
+            Nodes
         }
 
-        private void GraphViewToggle_Unchecked(object sender, RoutedEventArgs e)
+        private ConditionalEditorViewMode _activeViewMode = ConditionalEditorViewMode.Text;
+        private bool IsVisualGraphModeActive => _activeViewMode is ConditionalEditorViewMode.Graph or ConditionalEditorViewMode.Nodes;
+
+        private static ConditionalEditorViewMode ResolveInitialViewMode()
         {
-            SwitchToTextView();
-            _isGraphViewActive = false;
-            Settings.ConditionalsEditor_DefaultGraphView = false;
-            Settings.Save();
+            string saved = Settings.ConditionalsEditor_DefaultView;
+            if (!string.IsNullOrWhiteSpace(saved) && Enum.TryParse(saved, ignoreCase: true, out ConditionalEditorViewMode parsed))
+            {
+                return parsed;
+            }
+
+            return Settings.ConditionalsEditor_DefaultGraphView
+                ? ConditionalEditorViewMode.Graph
+                : ConditionalEditorViewMode.Text;
         }
 
-        private void SwitchToGraphView()
+        private void ViewModeRadio_Checked(object sender, RoutedEventArgs e)
         {
-            if (SelectedCond == null) return;
+            if (_isSyncingViewModeRadio || !IsLoaded)
+            {
+                return;
+            }
+
+            ConditionalEditorViewMode requestedMode = sender == NodeViewRadio
+                ? ConditionalEditorViewMode.Nodes
+                : sender == GraphViewRadio
+                    ? ConditionalEditorViewMode.Graph
+                    : ConditionalEditorViewMode.Text;
+
+            ApplyViewMode(requestedMode, saveSetting: true);
+        }
+
+        private void SyncViewModeRadios(ConditionalEditorViewMode mode)
+        {
+            _isSyncingViewModeRadio = true;
+            try
+            {
+                if (TextViewRadio != null) TextViewRadio.IsChecked = mode == ConditionalEditorViewMode.Text;
+                if (GraphViewRadio != null) GraphViewRadio.IsChecked = mode == ConditionalEditorViewMode.Graph;
+                if (NodeViewRadio != null) NodeViewRadio.IsChecked = mode == ConditionalEditorViewMode.Nodes;
+            }
+            finally
+            {
+                _isSyncingViewModeRadio = false;
+            }
+        }
+
+        private void ApplyViewMode(ConditionalEditorViewMode mode, bool saveSetting)
+        {
+            CaptureActiveDraft();
+            _activeViewMode = mode;
+            SyncViewModeRadios(mode);
+
+            bool succeeded = true;
+            switch (mode)
+            {
+                case ConditionalEditorViewMode.Graph:
+                    succeeded = SwitchToGraphView();
+                    break;
+                case ConditionalEditorViewMode.Nodes:
+                    succeeded = SwitchToNodeView();
+                    break;
+                default:
+                    SwitchToTextView();
+                    break;
+            }
+
+            if (!succeeded)
+            {
+                _activeViewMode = ConditionalEditorViewMode.Text;
+                SyncViewModeRadios(ConditionalEditorViewMode.Text);
+                SwitchToTextView();
+            }
+
+            if (saveSetting)
+            {
+                Settings.ConditionalsEditor_DefaultView = _activeViewMode.ToString();
+                Settings.ConditionalsEditor_DefaultGraphView = _activeViewMode == ConditionalEditorViewMode.Graph;
+                Settings.Save();
+            }
+        }
+
+        private ConditionGraphRootViewModel GetOrCreateGraphViewModel(CondListEntry entry)
+        {
+            if (entry.DraftGraphViewModel != null)
+            {
+                entry.EnsureGraphViewBaseline(entry.DraftGraphViewModel);
+                return entry.DraftGraphViewModel;
+            }
+
+            if (entry.PreserveGraphView && entry.GraphViewModel != null)
+            {
+                entry.EnsureGraphViewBaseline(entry.GraphViewModel);
+                return entry.GraphViewModel;
+            }
+
+            string text = GetConditionText(entry);
+            var graphRoot = ConditionGraphRootViewModel.FromDecompiledText(text);
+            entry.SetGraphViewModel(graphRoot, preserveGraphView: false);
+            return graphRoot;
+        }
+
+        private bool SwitchToGraphView()
+        {
+            if (SelectedCond == null)
+            {
+                TextViewPanel.Visibility = Visibility.Collapsed;
+                NodeViewControl.Visibility = Visibility.Collapsed;
+                GraphViewControl.Visibility = Visibility.Visible;
+                return true;
+            }
 
             try
             {
                 _isInitializingGraphView = true;
-                if (SelectedCond.DraftGraphViewModel != null)
-                {
-                    SelectedCond.EnsureGraphViewBaseline(SelectedCond.DraftGraphViewModel);
-                    GraphViewControl.DataContext = SelectedCond.DraftGraphViewModel;
-                }
-                else if (SelectedCond.PreserveGraphView && SelectedCond.GraphViewModel != null)
-                {
-                    SelectedCond.EnsureGraphViewBaseline(SelectedCond.GraphViewModel);
-                    GraphViewControl.DataContext = SelectedCond.GraphViewModel;
-                }
-                else
-                {
-                    string text = GetConditionText(SelectedCond);
-                    var graphRoot = ConditionGraphRootViewModel.FromDecompiledText(text);
-                    SelectedCond.SetGraphViewModel(graphRoot, preserveGraphView: false);
-                    GraphViewControl.DataContext = graphRoot;
-                }
+                ConditionGraphRootViewModel graphRoot = GetOrCreateGraphViewModel(SelectedCond);
+                GraphViewControl.DataContext = graphRoot;
                 TextViewPanel.Visibility = Visibility.Collapsed;
+                NodeViewControl.Visibility = Visibility.Collapsed;
                 GraphViewControl.Visibility = Visibility.Visible;
+                return true;
             }
             catch (Exception ex)
             {
                 compilationMsgBox.Text = $"Failed to parse conditional for graph view: {ex.Message}";
-                GraphViewToggle.IsChecked = false;
+                return false;
+            }
+            finally
+            {
+                _isInitializingGraphView = false;
+            }
+        }
+
+        private bool SwitchToNodeView()
+        {
+            if (SelectedCond == null)
+            {
+                TextViewPanel.Visibility = Visibility.Collapsed;
+                GraphViewControl.Visibility = Visibility.Collapsed;
+                NodeViewControl.Visibility = Visibility.Visible;
+                return true;
+            }
+
+            try
+            {
+                _isInitializingGraphView = true;
+                ConditionGraphRootViewModel graphRoot = GetOrCreateGraphViewModel(SelectedCond);
+                if (SelectedCond.NodeGraphViewModel == null || !ReferenceEquals(SelectedCond.NodeGraphViewModel.GraphRoot, graphRoot))
+                {
+                    SelectedCond.NodeGraphViewModel?.DisposeSubscriptions();
+                    SelectedCond.NodeGraphViewModel = new ConditionNodeGraphViewModel(graphRoot);
+                }
+                else
+                {
+                    SelectedCond.NodeGraphViewModel.SyncFromUnderlyingModel();
+                }
+
+                NodeViewControl.DataContext = SelectedCond.NodeGraphViewModel;
+                TextViewPanel.Visibility = Visibility.Collapsed;
+                GraphViewControl.Visibility = Visibility.Collapsed;
+                NodeViewControl.Visibility = Visibility.Visible;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                compilationMsgBox.Text = $"Failed to parse conditional for node view: {ex.Message}";
+                return false;
             }
             finally
             {
@@ -1518,14 +1667,24 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private void SwitchToTextView()
         {
-            CaptureActiveDraft();
             TextViewPanel.Visibility = Visibility.Visible;
             GraphViewControl.Visibility = Visibility.Collapsed;
+            NodeViewControl.Visibility = Visibility.Collapsed;
 
             if (SelectedCond != null)
             {
                 DisplayCondition();
             }
+        }
+
+        private ConditionGraphRootViewModel GetActiveVisualGraphRoot()
+        {
+            return _activeViewMode switch
+            {
+                ConditionalEditorViewMode.Graph => GraphViewControl?.DataContext as ConditionGraphRootViewModel,
+                ConditionalEditorViewMode.Nodes => (NodeViewControl?.DataContext as ConditionNodeGraphViewModel)?.GraphRoot,
+                _ => null
+            };
         }
 
         private void CaptureActiveDraft()
@@ -1535,8 +1694,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 return;
             }
 
-            if (_isGraphViewActive && GraphViewControl.DataContext is ConditionGraphRootViewModel graphRoot &&
-                (SelectedCond.HasDraft || SelectedCond.HasGraphViewChanges(graphRoot)))
+            ConditionGraphRootViewModel graphRoot = GetActiveVisualGraphRoot();
+            if (graphRoot is not null && (SelectedCond.HasDraft || SelectedCond.HasGraphViewChanges(graphRoot)))
             {
                 SelectedCond.SetDraftGraph(graphRoot);
             }
@@ -1544,7 +1703,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private void GraphView_OnButtonClicked(object sender, RoutedEventArgs e)
         {
-            if (_isDisplayingCondition || _isInitializingGraphView || !_isGraphViewActive || SelectedCond is null)
+            if (_isDisplayingCondition || _isInitializingGraphView || _activeViewMode != ConditionalEditorViewMode.Graph || SelectedCond is null)
             {
                 return;
             }
@@ -1559,7 +1718,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             // draft detection until after the command has mutated the graph ViewModel.
             Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
             {
-                if (_isGraphViewActive && ReferenceEquals(SelectedCond, entry) &&
+                if (_activeViewMode == ConditionalEditorViewMode.Graph && ReferenceEquals(SelectedCond, entry) &&
                     ReferenceEquals(GraphViewControl.DataContext, graphRoot))
                 {
                     MarkGraphDraftIfChanged(entry, graphRoot);
@@ -1569,9 +1728,19 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private void GraphView_OnEdited(object sender, RoutedEventArgs e)
         {
-            if (!_isDisplayingCondition && !_isInitializingGraphView && _isGraphViewActive && SelectedCond is not null && GraphViewControl.DataContext is ConditionGraphRootViewModel graphRoot)
+            if (!_isDisplayingCondition && !_isInitializingGraphView && _activeViewMode == ConditionalEditorViewMode.Graph &&
+                SelectedCond is not null && GraphViewControl.DataContext is ConditionGraphRootViewModel graphRoot)
             {
                 MarkGraphDraftIfChanged(SelectedCond, graphRoot);
+            }
+        }
+
+        private void NodeView_OnGraphModified(object sender, EventArgs e)
+        {
+            if (!_isDisplayingCondition && !_isInitializingGraphView && _activeViewMode == ConditionalEditorViewMode.Nodes &&
+                SelectedCond is not null && NodeViewControl.DataContext is ConditionNodeGraphViewModel nodeVm)
+            {
+                MarkGraphDraftIfChanged(SelectedCond, nodeVm.GraphRoot);
             }
         }
 

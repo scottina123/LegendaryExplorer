@@ -1,0 +1,606 @@
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using LegendaryExplorer.Dialogs;
+using LegendaryExplorer.Tools.AssetDatabase;
+using LegendaryExplorer.Tools.ConditionalsEditor.GraphView;
+using LegendaryExplorerCore.Packages;
+using Nodify;
+using Nodify.Interactivity;
+
+namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
+{
+    /// <summary>
+    /// Interactive Kismet / Sequence Editor-style sequential True/False node canvas for editing ME3/LE3 conditionals.
+    /// </summary>
+    public partial class ConditionNodeView : UserControl
+    {
+        private ConditionNodeGraphViewModel _currentViewModel;
+        private Point? _leftClickEmptyCanvasStart;
+        private Point? _rightClickStart;
+        private bool _pendingInitialFit;
+
+        /// <summary>
+        /// Raised whenever any edit in the node view mutates the underlying <see cref="ConditionGraphRootViewModel"/>.
+        /// </summary>
+        public event EventHandler GraphModified;
+
+        public ConditionNodeView()
+        {
+            InitializeComponent();
+            ConfigureCanvasGestures();
+            DataContextChanged += ConditionNodeView_DataContextChanged;
+            Loaded += ConditionNodeView_Loaded;
+            IsVisibleChanged += ConditionNodeView_IsVisibleChanged;
+        }
+
+        private void ConfigureCanvasGestures()
+        {
+            NodifyEditor.EnableCuttingLinePreview = true;
+            var gestures = new EditorGestures();
+
+            // Sequence Editor camera controls:
+            // - Plain Left-drag (or Middle-drag) on empty canvas pans the camera
+            // - Shift+Left-drag on empty canvas draws a multi-select marquee box
+            // - Ctrl+Left-drag on empty canvas toggles selection in marquee box
+            // - Alt+Left-drag slices wires with the cutting line
+            gestures.Editor.Pan.Value = new AnyGesture(
+                new Nodify.Interactivity.MouseGesture(MouseAction.LeftClick, ModifierKeys.None),
+                new Nodify.Interactivity.MouseGesture(MouseAction.MiddleClick, ModifierKeys.None));
+
+            gestures.Editor.Selection.Replace.Unbind();
+            gestures.Editor.Selection.Remove.Unbind();
+            gestures.Editor.Selection.Append.Value = new Nodify.Interactivity.MouseGesture(
+                MouseAction.LeftClick, ModifierKeys.Shift, ignoreModifierKeysOnRelease: true);
+            gestures.Editor.Selection.Invert.Value = new Nodify.Interactivity.MouseGesture(
+                MouseAction.LeftClick, ModifierKeys.Control, ignoreModifierKeysOnRelease: true);
+
+            gestures.Editor.Cutting.Value = new AnyGesture(
+                new Nodify.Interactivity.MouseGesture(MouseAction.LeftClick, ModifierKeys.Alt, ignoreModifierKeysOnRelease: true),
+                new Nodify.Interactivity.MouseGesture(MouseAction.LeftClick, ModifierKeys.Alt | ModifierKeys.Shift, ignoreModifierKeysOnRelease: true));
+
+            NodeCanvas.InputGestures = gestures;
+        }
+
+        private void ConditionNodeView_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (_pendingInitialFit && IsVisible)
+            {
+                ScheduleAutoLayoutAndFit();
+            }
+        }
+
+        private void ConditionNodeView_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (IsVisible && _pendingInitialFit && _currentViewModel != null)
+            {
+                ScheduleAutoLayoutAndFit();
+            }
+        }
+
+        private void ConditionNodeView_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (_currentViewModel != null)
+            {
+                _currentViewModel.GraphModified -= ViewModel_GraphModified;
+                _currentViewModel.EmptyCanvasConnectionRequested -= ViewModel_EmptyCanvasConnectionRequested;
+            }
+
+            _currentViewModel = e.NewValue as ConditionNodeGraphViewModel;
+
+            if (_currentViewModel != null)
+            {
+                _currentViewModel.GraphModified += ViewModel_GraphModified;
+                _currentViewModel.EmptyCanvasConnectionRequested += ViewModel_EmptyCanvasConnectionRequested;
+                _pendingInitialFit = true;
+
+                if (IsLoaded && IsVisible)
+                {
+                    ScheduleAutoLayoutAndFit();
+                }
+            }
+        }
+
+        private void ViewModel_GraphModified(object sender, EventArgs e)
+        {
+            GraphModified?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void ScheduleAutoLayoutAndFit()
+        {
+            _pendingInitialFit = false;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                if (!IsVisible || _currentViewModel == null || !_currentViewModel.IsFullyParsed)
+                {
+                    return;
+                }
+
+                _currentViewModel.AutoLayout();
+                Dispatcher.BeginInvoke(DispatcherPriority.Render, FitGraphToView);
+            });
+        }
+
+        public void FitGraphToView()
+        {
+            if (_currentViewModel == null || _currentViewModel.Nodes.Count == 0 || NodeCanvas == null)
+            {
+                return;
+            }
+
+            Rect bounds = Rect.Empty;
+            foreach (ConditionVisualNode node in _currentViewModel.Nodes)
+            {
+                double w = node.MeasuredSize.Width > 20 ? node.MeasuredSize.Width : (node.IsCondition ? 305 : 130);
+                double h = node.MeasuredSize.Height > 20 ? node.MeasuredSize.Height : (node.IsCondition ? 134 : 54);
+                bounds.Union(new Rect(node.Location, new Size(w, h)));
+            }
+
+            if (bounds.IsEmpty)
+            {
+                return;
+            }
+
+            bounds.Inflate(64, 64);
+            NodeCanvas.FitToScreen(bounds);
+            if (NodeCanvas.ViewportZoom > 1.0)
+            {
+                NodeCanvas.ViewportZoom = 1.0;
+                double centerX = bounds.X + bounds.Width / 2.0;
+                double centerY = bounds.Y + bounds.Height / 2.0;
+                NodeCanvas.ViewportLocation = new Point(
+                    centerX - NodeCanvas.ActualWidth / 2.0,
+                    centerY - NodeCanvas.ActualHeight / 2.0);
+            }
+        }
+
+        #region Toolbar & Context Menus
+
+        private void AddNodeMenuButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null || sender is not Button button)
+            {
+                return;
+            }
+
+            ContextMenu menu = BuildAddConditionContextMenu(kind => _currentViewModel.AppendAndStep(kind));
+            menu.PlacementTarget = button;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        private void QuickAddAndStep_Click(object sender, RoutedEventArgs e)
+        {
+            _currentViewModel?.AppendAndStep(ConditionNodeKind.BoolCondition);
+        }
+
+        private void QuickAddOrBranch_Click(object sender, RoutedEventArgs e)
+        {
+            _currentViewModel?.AppendOrBranch(ConditionNodeKind.BoolCondition);
+        }
+
+        private void NodeContextMenu_AddAndStep_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null || sender is not MenuItem { Tag: string kindStr } item)
+            {
+                return;
+            }
+
+            if (!Enum.TryParse(kindStr, out ConditionNodeKind kind))
+            {
+                return;
+            }
+
+            ConditionVisualNode visual = (item.DataContext as FrameworkElement)?.DataContext as ConditionVisualNode
+                ?? item.DataContext as ConditionVisualNode;
+
+            if (visual is { IsCondition: true })
+            {
+                _currentViewModel.AppendAndStep(kind, visual);
+            }
+        }
+
+        private void NodeContextMenu_AddOrBranch_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null || sender is not MenuItem { Tag: string kindStr } item)
+            {
+                return;
+            }
+
+            if (!Enum.TryParse(kindStr, out ConditionNodeKind kind))
+            {
+                return;
+            }
+
+            ConditionVisualNode visual = (item.DataContext as FrameworkElement)?.DataContext as ConditionVisualNode
+                ?? item.DataContext as ConditionVisualNode;
+
+            if (visual is { IsCondition: true })
+            {
+                _currentViewModel.AppendOrBranch(kind, visual);
+            }
+        }
+
+        private void WireContextMenu_Insert_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null || sender is not MenuItem { Tag: string kindStr } item)
+            {
+                return;
+            }
+
+            if (!Enum.TryParse(kindStr, out ConditionNodeKind kind))
+            {
+                return;
+            }
+
+            ConditionConnection conn = (item.DataContext as FrameworkElement)?.DataContext as ConditionConnection
+                ?? item.DataContext as ConditionConnection;
+
+            if (conn != null)
+            {
+                _currentViewModel.InsertConditionOnWire(conn, kind);
+            }
+        }
+
+        private void ViewModel_EmptyCanvasConnectionRequested(object sender, ConditionPin sourcePin)
+        {
+            if (_currentViewModel == null || sourcePin == null)
+            {
+                return;
+            }
+
+            Point dropLocation = NodeCanvas.MouseLocation;
+
+            if (sourcePin.IsOutput)
+            {
+                string prefix = sourcePin.Kind switch
+                {
+                    FlowPinKind.TrueOut => "On True → Add: ",
+                    FlowPinKind.FalseOut => "On False → Add: ",
+                    _ => "Start → Add: "
+                };
+
+                ContextMenu menu = BuildAddConditionContextMenu(
+                    kind => _currentViewModel.AddConditionNode(kind, attachFromPin: sourcePin, preferredLocation: dropLocation, spliceExistingTarget: false),
+                    headerPrefix: prefix);
+
+                if (sourcePin.Kind != FlowPinKind.StartOut)
+                {
+                    menu.Items.Add(new Separator());
+                    AddMenuItem(menu, "Connect to Result: TRUE", () =>
+                    {
+                        if (_currentViewModel.ResultTrueNode?.InputPin != null)
+                        {
+                            _currentViewModel.Connect(sourcePin, _currentViewModel.ResultTrueNode.InputPin);
+                        }
+                    });
+                    AddMenuItem(menu, "Connect to Result: FALSE", () =>
+                    {
+                        if (_currentViewModel.ResultFalseNode?.InputPin != null)
+                        {
+                            _currentViewModel.Connect(sourcePin, _currentViewModel.ResultFalseNode.InputPin);
+                        }
+                    });
+                }
+
+                menu.PlacementTarget = NodeCanvas;
+                menu.Placement = PlacementMode.MousePoint;
+                menu.IsOpen = true;
+            }
+        }
+
+        private static ContextMenu BuildAddConditionContextMenu(Action<ConditionNodeKind> onAdd, string headerPrefix = "")
+        {
+            var menu = new ContextMenu();
+            AddMenuItem(menu, $"{headerPrefix}Bool Condition", () => onAdd(ConditionNodeKind.BoolCondition));
+            AddMenuItem(menu, $"{headerPrefix}Int Condition", () => onAdd(ConditionNodeKind.IntCondition));
+            AddMenuItem(menu, $"{headerPrefix}Float Condition", () => onAdd(ConditionNodeKind.FloatCondition));
+            menu.Items.Add(new Separator());
+            AddMenuItem(menu, $"{headerPrefix}Expression Compare", () => onAdd(ConditionNodeKind.Expression));
+            AddMenuItem(menu, $"{headerPrefix}Function Check", () => onAdd(ConditionNodeKind.Function));
+            AddMenuItem(menu, $"{headerPrefix}Bool Literal", () => onAdd(ConditionNodeKind.BoolLiteral));
+            AddMenuItem(menu, $"{headerPrefix}Raw Expression", () => onAdd(ConditionNodeKind.RawExpression));
+            return menu;
+        }
+
+        private static void PopulateAddSubmenu(MenuItem parent, Action<ConditionNodeKind> onAdd)
+        {
+            AddMenuItem(parent, "Bool Condition", () => onAdd(ConditionNodeKind.BoolCondition));
+            AddMenuItem(parent, "Int Condition", () => onAdd(ConditionNodeKind.IntCondition));
+            AddMenuItem(parent, "Float Condition", () => onAdd(ConditionNodeKind.FloatCondition));
+            parent.Items.Add(new Separator());
+            AddMenuItem(parent, "Expression Compare", () => onAdd(ConditionNodeKind.Expression));
+            AddMenuItem(parent, "Function Check", () => onAdd(ConditionNodeKind.Function));
+            AddMenuItem(parent, "Bool Literal", () => onAdd(ConditionNodeKind.BoolLiteral));
+            AddMenuItem(parent, "Raw Expression", () => onAdd(ConditionNodeKind.RawExpression));
+        }
+
+        private static void AddMenuItem(ItemsControl parent, string header, Action action)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += (_, _) => action();
+            parent.Items.Add(item);
+        }
+
+        #endregion
+
+        #region Canvas Mouse, Zoom, Layout, Keyboard
+
+        private void NodeCanvas_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            _leftClickEmptyCanvasStart = null;
+            if (Keyboard.Modifiers != ModifierKeys.None)
+            {
+                return;
+            }
+
+            if (e.OriginalSource is DependencyObject source &&
+                FindAncestor<ItemContainer>(source) == null &&
+                FindAncestor<BaseConnection>(source) == null &&
+                FindAncestor<Connector>(source) == null)
+            {
+                _leftClickEmptyCanvasStart = e.GetPosition(NodeCanvas);
+            }
+        }
+
+        private void NodeCanvas_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_leftClickEmptyCanvasStart is not Point start)
+            {
+                return;
+            }
+
+            Point end = e.GetPosition(NodeCanvas);
+            _leftClickEmptyCanvasStart = null;
+
+            // Plain single click on empty canvas (not a pan drag) clears selection
+            if (Math.Abs(end.X - start.X) <= 4 && Math.Abs(end.Y - start.Y) <= 4)
+            {
+                _currentViewModel?.SelectedNodes.Clear();
+            }
+        }
+
+        private void NodeCanvas_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            _rightClickStart = e.GetPosition(NodeCanvas);
+        }
+
+        private void NodeCanvas_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_currentViewModel == null || !_currentViewModel.IsFullyParsed || _rightClickStart is not Point start)
+            {
+                _rightClickStart = null;
+                return;
+            }
+
+            Point end = e.GetPosition(NodeCanvas);
+            _rightClickStart = null;
+
+            if (Math.Abs(end.X - start.X) > 4 || Math.Abs(end.Y - start.Y) > 4)
+            {
+                return;
+            }
+
+            if (e.OriginalSource is DependencyObject source &&
+                (FindAncestor<ItemContainer>(source) != null ||
+                 FindAncestor<BaseConnection>(source) != null ||
+                 FindAncestor<Connector>(source) != null))
+            {
+                return;
+            }
+
+            Point graphPos = NodeCanvas.MouseLocation;
+            var menu = new ContextMenu();
+
+            var addAndSubmenu = new MenuItem { Header = "Add Condition (Chain on True / AND)" };
+            PopulateAddSubmenu(addAndSubmenu, kind => _currentViewModel.AppendAndStep(kind));
+            menu.Items.Add(addAndSubmenu);
+
+            var addOrSubmenu = new MenuItem { Header = "Add Fallback (Branch on False / OR)" };
+            PopulateAddSubmenu(addOrSubmenu, kind => _currentViewModel.AppendOrBranch(kind));
+            menu.Items.Add(addOrSubmenu);
+
+            var addDetachedSubmenu = new MenuItem { Header = "Add Unattached Node Here" };
+            PopulateAddSubmenu(addDetachedSubmenu, kind => _currentViewModel.AddConditionNode(kind, attachFromPin: null, preferredLocation: graphPos));
+            menu.Items.Add(addDetachedSubmenu);
+
+            menu.Items.Add(new Separator());
+            AddMenuItem(menu, "Auto Layout", () =>
+            {
+                _currentViewModel.AutoLayout();
+                Dispatcher.BeginInvoke(DispatcherPriority.Render, FitGraphToView);
+            });
+            AddMenuItem(menu, "Fit Graph to View", FitGraphToView);
+
+            menu.PlacementTarget = NodeCanvas;
+            menu.Placement = PlacementMode.MousePoint;
+            menu.IsOpen = true;
+            e.Handled = true;
+        }
+
+        private void ItemContainer_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (sender is ItemContainer { DataContext: ConditionVisualNode visual })
+            {
+                visual.MeasuredSize = e.NewSize;
+            }
+        }
+
+        private void ItemContainer_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            if (sender is ItemContainer { DataContext: ConditionVisualNode visual })
+            {
+                if (!visual.IsCondition)
+                {
+                    // Start and Result terminals don't have delete/swap context menu actions
+                    e.Handled = true;
+                    return;
+                }
+
+                if (_currentViewModel != null && !_currentViewModel.SelectedNodes.Contains(visual))
+                {
+                    _currentViewModel.SelectedNodes.Clear();
+                    _currentViewModel.SelectedNodes.Add(visual);
+                }
+            }
+        }
+
+        private void AutoLayout_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentViewModel == null)
+            {
+                return;
+            }
+
+            _currentViewModel.AutoLayout();
+            Dispatcher.BeginInvoke(DispatcherPriority.Render, FitGraphToView);
+        }
+
+        private void ZoomIn_Click(object sender, RoutedEventArgs e) => NodeCanvas.ZoomIn();
+
+        private void ZoomOut_Click(object sender, RoutedEventArgs e) => NodeCanvas.ZoomOut();
+
+        private void ZoomReset_Click(object sender, RoutedEventArgs e) => NodeCanvas.ViewportZoom = 1.0;
+
+        private void FitToView_Click(object sender, RoutedEventArgs e) => FitGraphToView();
+
+        private void CopyExpression_Click(object sender, RoutedEventArgs e)
+        {
+            string expr = _currentViewModel?.GeneratedExpression;
+            if (!string.IsNullOrEmpty(expr))
+            {
+                try
+                {
+                    Clipboard.SetText(expr);
+                }
+                catch
+                {
+                    // Ignore transient clipboard lock
+                }
+            }
+        }
+
+        private void ConditionNodeView_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (_currentViewModel == null || !_currentViewModel.IsFullyParsed)
+            {
+                return;
+            }
+
+            if (Keyboard.FocusedElement is TextBoxBase or ComboBox or ComboBoxItem)
+            {
+                return;
+            }
+
+            if (e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                _currentViewModel.DeleteSelectedNodes();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                FitGraphToView();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.L && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                _currentViewModel.AutoLayout();
+                Dispatcher.BeginInvoke(DispatcherPriority.Render, FitGraphToView);
+                e.Handled = true;
+            }
+        }
+
+        #endregion
+
+        #region Plot Picker Integration
+
+        private void PickPlotForNode_Click(object sender, RoutedEventArgs e)
+        {
+            object context = (sender as FrameworkElement)?.DataContext;
+            Window owner = Window.GetWindow(this);
+            MEGame game = owner is ConditionalsEditorWindow cndWin
+                ? AssetDBPlotUpdater.ResolveTargetDatabaseGameForFile(cndWin.CurrentFilePath, MEGame.LE3)
+                : AssetDBPlotUpdater.ResolveTargetDatabaseGame(MEGame.LE3);
+
+            ConditionLeafViewModel leaf = context as ConditionLeafViewModel
+                ?? (context as ConditionVisualNode)?.LeafModel;
+
+            if (leaf != null)
+            {
+                PlotRecordType initialType = ToPlotRecordType(leaf.PlotType);
+                int? currentId = leaf.PlotIndex >= 0 ? leaf.PlotIndex : null;
+                if (!PlotPickerDialog.TryPickPlot(owner, game, initialType, out int pickedId, out PlotRecordType pickedType, currentId))
+                {
+                    return;
+                }
+
+                if (TryToPlotVarType(pickedType, out PlotVarType newVarType) && leaf.PlotType != newVarType)
+                {
+                    leaf.PlotType = newVarType;
+                }
+                leaf.PlotIndex = pickedId;
+            }
+            else if (context is PlotRefExpressionViewModel plotRef)
+            {
+                PlotRecordType initialType = ToPlotRecordType(plotRef.PlotType);
+                int? currentId = plotRef.PlotIndex >= 0 ? plotRef.PlotIndex : null;
+                if (!PlotPickerDialog.TryPickPlot(owner, game, initialType, out int pickedId, out PlotRecordType pickedType, currentId))
+                {
+                    return;
+                }
+
+                if (TryToPlotVarType(pickedType, out PlotVarType newVarType) && plotRef.PlotType != newVarType)
+                {
+                    plotRef.PlotType = newVarType;
+                }
+                plotRef.PlotIndex = pickedId;
+            }
+        }
+
+        private static PlotRecordType ToPlotRecordType(PlotVarType varType) => varType switch
+        {
+            PlotVarType.Int => PlotRecordType.Int,
+            PlotVarType.Float => PlotRecordType.Float,
+            _ => PlotRecordType.Bool
+        };
+
+        private static bool TryToPlotVarType(PlotRecordType recordType, out PlotVarType varType)
+        {
+            switch (recordType)
+            {
+                case PlotRecordType.Bool:
+                    varType = PlotVarType.Bool;
+                    return true;
+                case PlotRecordType.Int:
+                    varType = PlotVarType.Int;
+                    return true;
+                case PlotRecordType.Float:
+                    varType = PlotVarType.Float;
+                    return true;
+                default:
+                    varType = PlotVarType.Bool;
+                    return false;
+            }
+        }
+
+        private static T FindAncestor<T>(DependencyObject current) where T : DependencyObject
+        {
+            while (current != null)
+            {
+                if (current is T found)
+                {
+                    return found;
+                }
+
+                current = VisualTreeHelper.GetParent(current);
+            }
+            return null;
+        }
+
+        #endregion
+    }
+}

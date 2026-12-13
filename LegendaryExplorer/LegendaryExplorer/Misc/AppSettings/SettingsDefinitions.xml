@@ -129,6 +129,7 @@
   <!-- Conditionals Editor specific settings -->
   <setting name="ConditionalsEditor_DefaultGraphView" type="bool" defaultvalue="false"
            friendlyName="Conditionals Editor: Default to Graph View"/>
+  <setting name="ConditionalsEditor_DefaultView" type="string" defaultvalue=""/>
 
   <!-- Wwise Graph Editor specific settings -->
   <setting name="WwiseGraphEditor_AutoSaveView" type="bool" defaultvalue="false" category="Audio"
