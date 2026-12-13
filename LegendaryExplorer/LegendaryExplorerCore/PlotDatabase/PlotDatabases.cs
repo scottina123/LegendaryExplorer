@@ -983,6 +983,88 @@ namespace LegendaryExplorerCore.PlotDatabase
             }
         }
 
+        public static int SetPlotFavorites(IEnumerable<int> ids, PlotElementType type, MEGame game, bool isFavorite, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out PlotElementType canonicalType);
+            if (gameNumber == 0 || typeKey == null || ids == null)
+            {
+                return 0;
+            }
+
+            var changedIds = new List<int>();
+            lock (UserPlotFavoritesLock)
+            {
+                if (!string.IsNullOrWhiteSpace(appDataFolder))
+                {
+                    if (!_userPlotFavoritesLoaded
+                        || !string.Equals(_userPlotFavoritesAppDataFolder, appDataFolder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LoadUserPlotFavorites(appDataFolder);
+                    }
+                }
+
+                if (isFavorite)
+                {
+                    if (!UserPlotFavoritesByGameNumber.TryGetValue(gameNumber, out var byType))
+                    {
+                        byType = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+                        UserPlotFavoritesByGameNumber[gameNumber] = byType;
+                    }
+
+                    if (!byType.TryGetValue(typeKey, out var set))
+                    {
+                        set = new HashSet<int>();
+                        byType[typeKey] = set;
+                    }
+
+                    foreach (int id in ids)
+                    {
+                        if (id >= 0 && set.Add(id))
+                        {
+                            changedIds.Add(id);
+                        }
+                    }
+                }
+                else
+                {
+                    if (UserPlotFavoritesByGameNumber.TryGetValue(gameNumber, out var byType)
+                        && byType.TryGetValue(typeKey, out var set))
+                    {
+                        foreach (int id in ids)
+                        {
+                            if (id >= 0 && set.Remove(id))
+                            {
+                                changedIds.Add(id);
+                            }
+                        }
+
+                        if (set.Count == 0)
+                        {
+                            byType.Remove(typeKey);
+                        }
+                        if (byType.Count == 0)
+                        {
+                            UserPlotFavoritesByGameNumber.Remove(gameNumber);
+                        }
+                    }
+                }
+
+                if (changedIds.Count > 0)
+                {
+                    SaveUserPlotFavoritesLocked();
+                }
+            }
+
+            if (changedIds.Count > 0)
+            {
+                // Notify once using the first changed ID so listeners sync cleanly without per-item churn.
+                UserPlotFavoriteChanged?.Invoke(game, canonicalType, changedIds[0], isFavorite);
+            }
+
+            return changedIds.Count;
+        }
+
         public static bool TogglePlotFavorite(int id, PlotElementType type, MEGame game, string appDataFolder = null)
         {
             bool nextState = !IsPlotFavorite(id, type, game);
@@ -1188,6 +1270,61 @@ namespace LegendaryExplorerCore.PlotDatabase
             }
 
             return added;
+        }
+
+        public static int AddUserCustomPlotElements(IEnumerable<int> ids, PlotElementType type, MEGame game, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out PlotElementType canonicalType);
+            if (gameNumber == 0 || typeKey == null || ids == null)
+            {
+                return 0;
+            }
+
+            var addedIds = new List<int>();
+            lock (UserCustomPlotElementsLock)
+            {
+                if (!string.IsNullOrWhiteSpace(appDataFolder))
+                {
+                    if (!_userCustomPlotElementsLoaded
+                        || !string.Equals(_userCustomPlotElementsAppDataFolder, appDataFolder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LoadUserCustomPlotElements(appDataFolder);
+                    }
+                }
+
+                if (!UserCustomPlotElementsByGameNumber.TryGetValue(gameNumber, out var byType))
+                {
+                    byType = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+                    UserCustomPlotElementsByGameNumber[gameNumber] = byType;
+                }
+
+                if (!byType.TryGetValue(typeKey, out var set))
+                {
+                    set = new HashSet<int>();
+                    byType[typeKey] = set;
+                }
+
+                foreach (int id in ids)
+                {
+                    if (id >= 0 && set.Add(id))
+                    {
+                        addedIds.Add(id);
+                    }
+                }
+
+                if (addedIds.Count > 0)
+                {
+                    SaveUserCustomPlotElementsLocked();
+                }
+            }
+
+            if (addedIds.Count > 0)
+            {
+                UserCustomPlotElementChanged?.Invoke(game, canonicalType, addedIds[0], true);
+            }
+
+            return addedIds.Count;
         }
 
         public static bool RemoveUserCustomPlotElement(int id, PlotElementType type, MEGame game, string appDataFolder = null)
@@ -1678,6 +1815,90 @@ namespace LegendaryExplorerCore.PlotDatabase
             }
 
             return changed;
+        }
+
+        public static int SetPlotsInCategory(string categoryName, IEnumerable<int> ids, PlotElementType type, MEGame game, bool included, string appDataFolder = null)
+        {
+            int gameNumber = GetConditionalLabelGameNumber(game);
+            string typeKey = GetCanonicalFavoriteTypeKey(type, out _);
+            string trimmed = categoryName?.Trim();
+            if (gameNumber == 0 || typeKey == null || ids == null || IsReservedCategoryName(trimmed))
+            {
+                return 0;
+            }
+
+            int changedCount = 0;
+            lock (UserPlotCategoriesLock)
+            {
+                EnsurePlotCategoriesLoadedLocked(appDataFolder);
+                if (!UserPlotCategoriesByGameNumber.TryGetValue(gameNumber, out var list))
+                {
+                    if (!included)
+                    {
+                        return 0;
+                    }
+                    list = new List<UserPlotCategoryData>();
+                    UserPlotCategoriesByGameNumber[gameNumber] = list;
+                }
+
+                UserPlotCategoryData cat = list.FirstOrDefault(c => string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+                if (cat == null)
+                {
+                    if (!included)
+                    {
+                        return 0;
+                    }
+                    cat = new UserPlotCategoryData { Name = trimmed };
+                    list.Add(cat);
+                }
+
+                if (included)
+                {
+                    if (!cat.Plots.TryGetValue(typeKey, out var set))
+                    {
+                        set = new HashSet<int>();
+                        cat.Plots[typeKey] = set;
+                    }
+
+                    foreach (int id in ids)
+                    {
+                        if (id >= 0 && set.Add(id))
+                        {
+                            changedCount++;
+                        }
+                    }
+                }
+                else
+                {
+                    if (cat.Plots.TryGetValue(typeKey, out var set))
+                    {
+                        foreach (int id in ids)
+                        {
+                            if (id >= 0 && set.Remove(id))
+                            {
+                                changedCount++;
+                            }
+                        }
+
+                        if (set.Count == 0)
+                        {
+                            cat.Plots.Remove(typeKey);
+                        }
+                    }
+                }
+
+                if (changedCount > 0)
+                {
+                    SaveUserPlotCategoriesLocked();
+                }
+            }
+
+            if (changedCount > 0)
+            {
+                UserPlotCategoriesChanged?.Invoke(game);
+            }
+
+            return changedCount;
         }
 
         public static bool TogglePlotInCategory(string categoryName, int id, PlotElementType type, MEGame game, string appDataFolder = null)

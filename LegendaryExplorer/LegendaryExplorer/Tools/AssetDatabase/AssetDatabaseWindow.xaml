@@ -1856,7 +1856,9 @@
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="95"/>
+                                            <ColumnDefinition Width="90"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="78"/>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
@@ -1864,21 +1866,27 @@
                                         <TextBlock Grid.Column="0" Text="Add ID:" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                         <lexui:WatermarkTextBox Grid.Column="1" x:Name="AddPlotElementIdTextBox"
                                                                 VerticalAlignment="Center" Padding="4,2"
-                                                                Watermark="Plot ID"
-                                                                ToolTip="Enter a non-negative numeric plot ID to add to the current plot list"
+                                                                Watermark="ID / 350-360"
+                                                                ToolTip="Enter a single plot ID (e.g. 350) or an inclusive range (e.g. 350-360)"
                                                                 KeyDown="AddPlotElementInput_KeyDown"/>
-                                        <TextBlock Grid.Column="2" Text="Label:" VerticalAlignment="Center" Margin="8,0,5,0"/>
-                                        <lexui:WatermarkTextBox Grid.Column="3" x:Name="AddPlotElementLabelTextBox"
+                                        <TextBlock Grid.Column="2" Text="To:" VerticalAlignment="Center" Margin="6,0,4,0"/>
+                                        <lexui:WatermarkTextBox Grid.Column="3" x:Name="AddPlotElementEndIdTextBox"
+                                                                VerticalAlignment="Center" Padding="4,2"
+                                                                Watermark="End (opt)"
+                                                                ToolTip="Optional inclusive end ID to add a range (e.g. 350 to 360)"
+                                                                KeyDown="AddPlotElementInput_KeyDown"/>
+                                        <TextBlock Grid.Column="4" Text="Label:" VerticalAlignment="Center" Margin="8,0,5,0"/>
+                                        <lexui:WatermarkTextBox Grid.Column="5" x:Name="AddPlotElementLabelTextBox"
                                                                 VerticalAlignment="Center" Padding="4,2"
                                                                 Watermark="Optional semantic label..."
-                                                                ToolTip="Optional local semantic label for the new plot element"
+                                                                ToolTip="Optional local semantic label (for ranges, replaces {id} or appends the ID)"
                                                                 KeyDown="AddPlotElementInput_KeyDown"/>
-                                        <Button Grid.Column="4" x:Name="AddPlotElementButton"
+                                        <Button Grid.Column="6" x:Name="AddPlotElementButton"
                                                 Content="{Binding AddPlotElementButtonText}"
                                                 Command="{Binding AddPlotElementCommand}"
                                                 Padding="8,2" Margin="6,0,0,0"
                                                 VerticalAlignment="Center"
-                                                ToolTip="Add this plot element ID to the current plot type list (saved locally and searchable in the Plot Picker)"/>
+                                                ToolTip="Add a single plot ID or inclusive ID range to the current plot type list (saved locally and searchable in the Plot Picker)"/>
                                     </Grid>
                                 </Border>
                                 <Border Grid.Row="2" Margin="0,4,0,0" Padding="5,4"

@@ -349,6 +349,45 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return record;
         }
 
+        public int EnsurePlotRecords(PlotRecordType type, IEnumerable<int> ids, MEGame game)
+        {
+            List<PlotRecord> list = GetListForType(type);
+            var existingById = new Dictionary<int, PlotRecord>(list.Count);
+            foreach (PlotRecord rec in list)
+            {
+                existingById[rec.ElementID] = rec;
+            }
+
+            int createdCount = 0;
+            foreach (int id in ids)
+            {
+                if (id < 0)
+                {
+                    continue;
+                }
+
+                if (existingById.TryGetValue(id, out PlotRecord existing))
+                {
+                    existing.LoadPath(game);
+                }
+                else
+                {
+                    var record = new PlotRecord(type, id);
+                    record.LoadPath(game);
+                    list.Add(record);
+                    existingById[id] = record;
+                    createdCount++;
+                }
+            }
+
+            if (createdCount > 0)
+            {
+                list.Sort((a, b) => a.ElementID.CompareTo(b.ElementID));
+            }
+
+            return createdCount;
+        }
+
         public List<PlotRecord> GetListForType(PlotRecordType type) => type switch
         {
             PlotRecordType.Bool => Bools,

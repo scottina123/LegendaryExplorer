@@ -3868,6 +3868,120 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
+        private const int MaxBatchAddPlotRangeSize = 10000;
+        private const int ConfirmBatchAddPlotRangeThreshold = 1000;
+
+        internal static bool TryParsePlotIdRange(string startInput, string endInput, out int startId, out int endId, out string errorMessage)
+        {
+            startId = 0;
+            endId = 0;
+            errorMessage = null;
+
+            string rawStart = startInput?.Trim() ?? string.Empty;
+            string rawEnd = endInput?.Trim() ?? string.Empty;
+
+            if (string.IsNullOrEmpty(rawStart))
+            {
+                errorMessage = "Enter a valid non-negative numeric plot ID (or range such as 350-360).";
+                return false;
+            }
+
+            // Support inline range syntax in the first box: "350-360", "350..360", or "350 to 360"
+            string[] inlineParts = null;
+            if (rawStart.Contains("..", StringComparison.Ordinal))
+            {
+                inlineParts = rawStart.Split([".."], StringSplitOptions.None);
+            }
+            else if (rawStart.Contains('-'))
+            {
+                // Avoid misinterpreting a leading negative sign (e.g. "-5") as a range separator
+                int dashIdx = rawStart.IndexOf('-', 1);
+                if (dashIdx > 0)
+                {
+                    inlineParts = [rawStart[..dashIdx], rawStart[(dashIdx + 1)..]];
+                }
+            }
+            else
+            {
+                int toIdx = rawStart.IndexOf(" to ", StringComparison.OrdinalIgnoreCase);
+                if (toIdx > 0)
+                {
+                    inlineParts = [rawStart[..toIdx], rawStart[(toIdx + 4)..]];
+                }
+            }
+
+            if (inlineParts != null)
+            {
+                if (!string.IsNullOrEmpty(rawEnd))
+                {
+                    errorMessage = "Specify a range either in the first box (e.g. 350-360) OR using the To box, not both.";
+                    return false;
+                }
+
+                if (inlineParts.Length != 2
+                    || !int.TryParse(inlineParts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out startId)
+                    || !int.TryParse(inlineParts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out endId)
+                    || startId < 0
+                    || endId < 0)
+                {
+                    errorMessage = "Enter valid non-negative numeric start and end plot IDs (e.g. 350-360).";
+                    return false;
+                }
+            }
+            else
+            {
+                if (!int.TryParse(rawStart, NumberStyles.Integer, CultureInfo.InvariantCulture, out startId) || startId < 0)
+                {
+                    errorMessage = "Enter a valid non-negative numeric plot ID.";
+                    return false;
+                }
+
+                if (string.IsNullOrEmpty(rawEnd))
+                {
+                    endId = startId;
+                }
+                else if (!int.TryParse(rawEnd, NumberStyles.Integer, CultureInfo.InvariantCulture, out endId) || endId < 0)
+                {
+                    errorMessage = "Enter a valid non-negative numeric end plot ID.";
+                    return false;
+                }
+            }
+
+            if (endId < startId)
+            {
+                errorMessage = $"End ID ({endId}) must be greater than or equal to Start ID ({startId}).";
+                return false;
+            }
+
+            long count = (long)endId - startId + 1;
+            if (count > MaxBatchAddPlotRangeSize)
+            {
+                errorMessage = $"Range is too large ({count:N0} items). Maximum allowed at once is {MaxBatchAddPlotRangeSize:N0}.";
+                return false;
+            }
+
+            return true;
+        }
+
+        internal static string FormatLabelForPlotId(string labelInput, int plotId, bool isRange)
+        {
+            string trimmed = labelInput?.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                return null;
+            }
+
+            if (!isRange)
+            {
+                return trimmed;
+            }
+
+            string idText = plotId.ToString(CultureInfo.InvariantCulture);
+            return trimmed.Contains("{id}", StringComparison.OrdinalIgnoreCase)
+                ? trimmed.Replace("{id}", idText, StringComparison.OrdinalIgnoreCase)
+                : $"{trimmed} {idText}";
+        }
+
         private void AddPlotElementFromInputs()
         {
             if (!CanAddPlotElement() || CurrentDataBase?.PlotUsages == null || AddPlotElementIdTextBox == null)
@@ -3875,10 +3989,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            string rawId = AddPlotElementIdTextBox.Text?.Trim();
-            if (!int.TryParse(rawId, NumberStyles.Integer, CultureInfo.InvariantCulture, out int plotId) || plotId < 0)
+            if (!TryParsePlotIdRange(AddPlotElementIdTextBox.Text, AddPlotElementEndIdTextBox?.Text, out int startId, out int endId, out string parseError))
             {
-                MessageBox.Show(this, "Enter a valid non-negative numeric plot ID.", "Invalid Plot ID", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, parseError, "Invalid Plot ID", MessageBoxButton.OK, MessageBoxImage.Warning);
                 AddPlotElementIdTextBox.Focus();
                 AddPlotElementIdTextBox.SelectAll();
                 return;
@@ -3886,34 +3999,61 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             PlotRecordType targetType = GetActivePlotRecordType();
             PlotElementType elementType = targetType.ToPlotElementType();
-            string label = AddPlotElementLabelTextBox?.Text?.Trim();
-            bool addingOnFavoritesTab = tabCtrl_plotUsage?.SelectedIndex == 5;
-            bool alreadyExisted = CurrentDataBase.PlotUsages.GetListForType(targetType).Any(r => r.ElementID == plotId);
+            int count = endId - startId + 1;
+            bool isRange = count > 1;
 
-            PlotDatabases.AddUserCustomPlotElement(plotId, elementType, CurrentGame, AppDirectories.AppDataFolder);
-            if (!string.IsNullOrEmpty(label))
+            if (count > ConfirmBatchAddPlotRangeThreshold
+                && MessageBox.Show(
+                    this,
+                    $"Add {count:N0} {targetType} plot elements ({startId} through {endId})?",
+                    "Add Plot Range",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question) != MessageBoxResult.Yes)
             {
-                PlotDatabases.SetUserPlotLabel(plotId, elementType, CurrentGame, label, AppDirectories.AppDataFolder);
+                return;
+            }
+
+            string labelInput = AddPlotElementLabelTextBox?.Text?.Trim();
+            bool addingOnFavoritesTab = tabCtrl_plotUsage?.SelectedIndex == 5;
+            var ids = new List<int>(count);
+            for (int id = startId; id <= endId; id++)
+            {
+                ids.Add(id);
+            }
+
+            var existingIds = new HashSet<int>(CurrentDataBase.PlotUsages.GetListForType(targetType).Select(r => r.ElementID));
+            int existingInRange = ids.Count(id => existingIds.Contains(id));
+
+            PlotDatabases.AddUserCustomPlotElements(ids, elementType, CurrentGame, AppDirectories.AppDataFolder);
+
+            if (!string.IsNullOrEmpty(labelInput))
+            {
+                foreach (int id in ids)
+                {
+                    string formattedLabel = FormatLabelForPlotId(labelInput, id, isRange);
+                    PlotDatabases.SetUserPlotLabel(id, elementType, CurrentGame, formattedLabel, AppDirectories.AppDataFolder);
+                }
             }
 
             if (addingOnFavoritesTab)
             {
                 if (IsCustomPlotCategorySelected)
                 {
-                    PlotDatabases.SetPlotInCategory(SelectedPlotCategory, plotId, elementType, CurrentGame, true, AppDirectories.AppDataFolder);
+                    PlotDatabases.SetPlotsInCategory(SelectedPlotCategory, ids, elementType, CurrentGame, true, AppDirectories.AppDataFolder);
                 }
                 else
                 {
-                    PlotDatabases.SetPlotFavorite(plotId, elementType, CurrentGame, true, AppDirectories.AppDataFolder);
+                    PlotDatabases.SetPlotFavorites(ids, elementType, CurrentGame, true, AppDirectories.AppDataFolder);
                 }
             }
 
-            PlotRecord record = CurrentDataBase.PlotUsages.EnsurePlotRecord(targetType, plotId, CurrentGame, out _);
+            CurrentDataBase.PlotUsages.EnsurePlotRecords(targetType, ids, CurrentGame);
             List<PlotRecord> primaryList = CurrentDataBase.PlotUsages.GetListForType(targetType);
             CollectionViewSource.GetDefaultView(primaryList)?.Refresh();
-            RefreshFavoritePlotCollections(CurrentGame);
+            RefreshFavoritePlotCollections(CurrentGame, refreshCategoryNames: false);
 
-            if (!string.IsNullOrWhiteSpace(FilterText) && !AssetFilters.PlotElementFilter.Filter(record))
+            PlotRecord firstRecord = primaryList.FirstOrDefault(r => r.ElementID == startId);
+            if (!string.IsNullOrWhiteSpace(FilterText) && firstRecord != null && !AssetFilters.PlotElementFilter.Filter(firstRecord))
             {
                 FilterText = string.Empty;
             }
@@ -3922,7 +4062,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             ListBoxScroll activeListBox = GetSelectedPlotListBox();
             List<PlotRecord> activeSource = GetSelectedPlotSource();
-            PlotRecord toSelect = activeSource?.FirstOrDefault(r => r.ElementID == plotId) ?? record;
+            PlotRecord toSelect = activeSource?.FirstOrDefault(r => r.ElementID == startId) ?? firstRecord;
             if (activeListBox != null && toSelect != null)
             {
                 activeListBox.SelectedItem = toSelect;
@@ -3938,14 +4078,28 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             SyncSelectedPlotSemanticLabel();
 
             AddPlotElementIdTextBox.Text = string.Empty;
+            if (AddPlotElementEndIdTextBox != null)
+            {
+                AddPlotElementEndIdTextBox.Text = string.Empty;
+            }
             if (AddPlotElementLabelTextBox != null)
             {
                 AddPlotElementLabelTextBox.Text = string.Empty;
             }
             AddPlotElementIdTextBox.Focus();
 
-            string verb = alreadyExisted ? "Selected existing" : "Added";
-            CurrentOverallOperationText = $"{verb} {targetType} {plotId}{(string.IsNullOrEmpty(record.Path) ? string.Empty : $" - {record.Path}")}";
+            if (!isRange)
+            {
+                string verb = existingInRange > 0 ? "Selected existing" : "Added";
+                CurrentOverallOperationText = $"{verb} {targetType} {startId}{(string.IsNullOrEmpty(firstRecord?.Path) ? string.Empty : $" - {firstRecord.Path}")}";
+            }
+            else
+            {
+                int newlyAdded = count - existingInRange;
+                CurrentOverallOperationText = existingInRange > 0
+                    ? $"Added {newlyAdded:N0} new {targetType} elements ({existingInRange:N0} already existed) in range {startId}-{endId}"
+                    : $"Added {count:N0} {targetType} elements ({startId}-{endId})";
+            }
         }
 
         private void RemoveSelectedCustomPlotElement()
@@ -4324,6 +4478,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 List<PlotRecord> primaryList = CurrentDataBase.PlotUsages.GetListForType(recordType.Value);
                 if (added)
                 {
+                    CurrentDataBase.PlotUsages.MergeUserCustomPlotElements(CurrentGame);
                     CurrentDataBase.PlotUsages.EnsurePlotRecord(recordType.Value, plotId, CurrentGame, out _);
                 }
                 else

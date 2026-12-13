@@ -1027,6 +1027,82 @@ public class AssetDBPlotUpdaterTests
         }
     }
 
+    [TestMethod]
+    public void PlotIdRangeParsingAndBatchAdd_SupportsInclusiveRangesAcrossStores()
+    {
+        // Single ID
+        Assert.IsTrue(AssetDatabaseWindow.TryParsePlotIdRange("350", "", out int s, out int e, out string err));
+        Assert.AreEqual(350, s);
+        Assert.AreEqual(350, e);
+        Assert.IsNull(err);
+
+        // Two-box range: 350 to 360
+        Assert.IsTrue(AssetDatabaseWindow.TryParsePlotIdRange("350", "360", out s, out e, out _));
+        Assert.AreEqual(350, s);
+        Assert.AreEqual(360, e);
+
+        // Inline range syntaxes
+        Assert.IsTrue(AssetDatabaseWindow.TryParsePlotIdRange("350-360", "", out s, out e, out _));
+        Assert.AreEqual(350, s);
+        Assert.AreEqual(360, e);
+
+        Assert.IsTrue(AssetDatabaseWindow.TryParsePlotIdRange("350..360", "", out s, out e, out _));
+        Assert.AreEqual(350, s);
+        Assert.AreEqual(360, e);
+
+        Assert.IsTrue(AssetDatabaseWindow.TryParsePlotIdRange("350 to 360", "", out s, out e, out _));
+        Assert.AreEqual(350, s);
+        Assert.AreEqual(360, e);
+
+        // Invalid inputs
+        Assert.IsFalse(AssetDatabaseWindow.TryParsePlotIdRange("360", "350", out _, out _, out _));
+        Assert.IsFalse(AssetDatabaseWindow.TryParsePlotIdRange("-5", "", out _, out _, out _));
+        Assert.IsFalse(AssetDatabaseWindow.TryParsePlotIdRange("350-360", "370", out _, out _, out _));
+        Assert.IsFalse(AssetDatabaseWindow.TryParsePlotIdRange("0", "20000", out _, out _, out _));
+
+        // Label formatting
+        Assert.AreEqual("MyFlag", AssetDatabaseWindow.FormatLabelForPlotId("MyFlag", 350, isRange: false));
+        Assert.AreEqual("MyFlag 350", AssetDatabaseWindow.FormatLabelForPlotId("MyFlag", 350, isRange: true));
+        Assert.AreEqual("Quest_350_Done", AssetDatabaseWindow.FormatLabelForPlotId("Quest_{id}_Done", 350, isRange: true));
+
+        // Batch add 350..360 across PlotDatabases + PlotUsageDB
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_plot_range_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            PlotDatabases.LoadAllUserPlotLabels(tempDir);
+            int[] rangeIds = Enumerable.Range(350, 11).ToArray();
+
+            Assert.AreEqual(11, PlotDatabases.AddUserCustomPlotElements(rangeIds, PlotElementType.State, MEGame.LE3, tempDir));
+            Assert.AreEqual(0, PlotDatabases.AddUserCustomPlotElements(rangeIds, PlotElementType.State, MEGame.LE3, tempDir));
+            Assert.AreEqual(11, PlotDatabases.SetPlotFavorites(rangeIds, PlotElementType.State, MEGame.LE3, true, tempDir));
+            Assert.IsTrue(PlotDatabases.CreatePlotCategory("Range Batch", MEGame.LE3, tempDir));
+            Assert.AreEqual(11, PlotDatabases.SetPlotsInCategory("Range Batch", rangeIds, PlotElementType.State, MEGame.LE3, true, tempDir));
+
+            var usages = new PlotUsageDB
+            {
+                Bools = [new PlotRecord(PlotRecordType.Bool, 355)]
+            };
+            Assert.AreEqual(10, usages.EnsurePlotRecords(PlotRecordType.Bool, rangeIds, MEGame.LE3));
+            CollectionAssert.AreEqual(rangeIds, usages.Bools.Select(r => r.ElementID).ToArray());
+
+            // Verify persistence across reload
+            PlotDatabases.ResetAllUserPlotLabels();
+            PlotDatabases.LoadAllUserPlotLabels(tempDir);
+            CollectionAssert.AreEqual(rangeIds, PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.State, MEGame.LE3).ToArray());
+            CollectionAssert.AreEqual(rangeIds, PlotDatabases.GetFavoritePlotIDs(PlotElementType.State, MEGame.LE3).ToArray());
+            CollectionAssert.AreEqual(rangeIds, PlotDatabases.GetPlotCategoryIDs("Range Batch", PlotElementType.State, MEGame.LE3).ToArray());
+        }
+        finally
+        {
+            PlotDatabases.ResetAllUserPlotLabels();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
     private static void WriteCndFile(string path, IEnumerable<(int Id, string Source)> entries)
     {
         var cnd = new CNDFile
