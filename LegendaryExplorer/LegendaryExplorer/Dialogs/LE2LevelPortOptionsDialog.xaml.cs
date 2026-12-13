@@ -43,6 +43,28 @@ namespace LegendaryExplorer.Dialogs
             }
         }
 
+        private bool _portBioSnd = true;
+        public bool PortBioSnd
+        {
+            get => _portBioSnd;
+            set
+            {
+                if (SetProperty(ref _portBioSnd, value))
+                    NotifySoundStateChanged();
+            }
+        }
+
+        private string _afcName = "";
+        public string AfcName
+        {
+            get => _afcName;
+            set
+            {
+                if (SetProperty(ref _afcName, value))
+                    NotifySoundStateChanged();
+            }
+        }
+
         private bool _createAndShowWeapons;
         public bool CreateAndShowWeapons { get => _createAndShowWeapons; set => SetProperty(ref _createAndShowWeapons, value); }
 
@@ -62,14 +84,41 @@ namespace LegendaryExplorer.Dialogs
             }
         }
 
-        public bool CanContinue => !RenameLevel || LE2LevelPorter.IsValidLevelName(NewLevelName, out _);
+        /// <summary>The normalized user-entered AFC base name (without .afc), or null when left blank to use the auto-incrementing sample name.</summary>
+        public string EffectiveAfcName =>
+            !PortBioSnd || string.IsNullOrWhiteSpace(AfcName) || !LE2BioSndConverter.IsValidAfcName(AfcName, out _)
+                ? null
+                : LE2BioSndConverter.NormalizeAfcName(AfcName);
+
+        private string CurrentEffectiveLevelBase => EffectiveNewLevelName ?? _sourceLevelName;
+
+        public string AfcWatermark => $"{LE2BioSndConverter.DefaultSampleAfcBaseName(CurrentEffectiveLevelBase)} (default)";
+
+        public string AfcPreview
+        {
+            get
+            {
+                if (!PortBioSnd)
+                    return "BioS / BioSnd sound files will not be ported.";
+                if (string.IsNullOrWhiteSpace(AfcName))
+                    return $"Leave blank to use sample name {LE2BioSndConverter.DefaultSampleAfcBaseName(CurrentEffectiveLevelBase)}.afc (increments if it already exists in destination).";
+                if (!LE2BioSndConverter.IsValidAfcName(AfcName, out string error))
+                    return error;
+                return $"Ported sound streams will be packed into {LE2BioSndConverter.NormalizeAfcName(AfcName)}.afc.";
+            }
+        }
+
+        public bool CanContinue =>
+            (!RenameLevel || LE2LevelPorter.IsValidLevelName(NewLevelName, out _)) &&
+            (!PortBioSnd || string.IsNullOrWhiteSpace(AfcName) || LE2BioSndConverter.IsValidAfcName(AfcName, out _));
 
         public string RenamePreview
         {
             get
             {
+                string soundSuffix = PortBioSnd ? $", BioS/BioSnd_{_sourceLevelName}*.pcc" : "";
                 if (!RenameLevel)
-                    return $"Output keeps original names ({_sourceBioPName}.pcc, BioA_{_sourceLevelName}*.pcc).";
+                    return $"Output keeps original names ({_sourceBioPName}.pcc, BioA_{_sourceLevelName}*.pcc{soundSuffix}).";
                 if (!LE2LevelPorter.IsValidLevelName(NewLevelName, out string error))
                     return error;
                 string normalized = LE2LevelPorter.NormalizeLevelName(NewLevelName);
@@ -78,7 +127,8 @@ namespace LegendaryExplorer.Dialogs
                 string bioPOut = _sourceBioPName.StartsWith("BioP_", StringComparison.OrdinalIgnoreCase)
                     ? $"BioP_{normalized}"
                     : normalized;
-                return $"{_sourceBioPName}.pcc → {bioPOut}.pcc\nBioA_{_sourceLevelName}*.pcc → BioA_{normalized}*.pcc";
+                string soundLine = PortBioSnd ? $"\nBioS/BioSnd_{_sourceLevelName}*.pcc → BioS/BioSnd_{normalized}*.pcc" : "";
+                return $"{_sourceBioPName}.pcc → {bioPOut}.pcc\nBioA_{_sourceLevelName}*.pcc → BioA_{normalized}*.pcc{soundLine}";
             }
         }
 
@@ -133,6 +183,17 @@ namespace LegendaryExplorer.Dialogs
             OnPropertyChanged(nameof(CollisionWarning));
             OnPropertyChanged(nameof(HasCollisionWarning));
             OnPropertyChanged(nameof(EffectiveNewLevelName));
+            OnPropertyChanged(nameof(AfcWatermark));
+            OnPropertyChanged(nameof(AfcPreview));
+        }
+
+        private void NotifySoundStateChanged()
+        {
+            OnPropertyChanged(nameof(CanContinue));
+            OnPropertyChanged(nameof(RenamePreview));
+            OnPropertyChanged(nameof(AfcWatermark));
+            OnPropertyChanged(nameof(AfcPreview));
+            OnPropertyChanged(nameof(EffectiveAfcName));
         }
 
         private void Continue_Click(object sender, RoutedEventArgs e)

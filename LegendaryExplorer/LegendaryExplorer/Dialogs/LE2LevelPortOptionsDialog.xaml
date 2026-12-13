@@ -1,12 +1,13 @@
 <misc:NotifyPropertyChangedWindowBase
     x:Class="LegendaryExplorer.Dialogs.LE2LevelPortOptionsDialog"
     xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
+    xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     DataContext="{Binding RelativeSource={RelativeSource Self}}"
     WindowStartupLocation="CenterOwner"
     SizeToContent="Height"
-    Width="480"
+    Width="500"
     ResizeMode="NoResize"
     ShowInTaskbar="False"
     Title="Port LE2 level to LE3">
@@ -17,12 +18,12 @@
         <TextBlock Text="{Binding Heading}" FontWeight="Bold" TextWrapping="Wrap"/>
         <CheckBox Margin="0,12,0,0" IsChecked="{Binding UseHighestMountedFiles}">
             <TextBlock TextWrapping="Wrap"
-                       Text="Pull the BioP and BioA files from their highest mounted versions in LE2 (DLC and patch overrides), not from the picked BioP's folder"/>
+                       Text="Pull the BioP, BioA, and BioS/BioSnd files from their highest mounted versions in LE2 (DLC and patch overrides), not from the picked BioP's folder"/>
         </CheckBox>
         <GroupBox Header="Level name" Margin="0,12,0,0" Padding="6">
             <StackPanel>
                 <CheckBox IsChecked="{Binding RenameLevel}"
-                          Content="Rename level prefix for the ported BioP and BioA files"
+                          Content="Rename level prefix for the ported BioP, BioA, and BioS/BioSnd files"
                           ToolTip="Avoids colliding with LE3 levels that share the same name (such as BioP_CitHub or BioP_OmgHub). Also updates LevelStreaming, BioTriggerStream, and LightComponent references inside the ported files."/>
                 <Grid Margin="0,6,0,0">
                     <Grid.ColumnDefinitions>
@@ -34,11 +35,32 @@
                              Grid.Column="1"
                              Text="{Binding NewLevelName, UpdateSourceTrigger=PropertyChanged}"
                              IsEnabled="{Binding RenameLevel}"
-                             ToolTip="Enter the new level name without BioP_/BioA_ (for example, LE2CitHub)."/>
+                             ToolTip="Enter the new level name without BioP_/BioA_/BioS_/BioSnd_ (for example, LE2CitHub)."/>
                 </Grid>
                 <TextBlock Margin="0,6,0,0" Text="{Binding RenamePreview}" TextWrapping="Wrap" Opacity="0.85"/>
                 <TextBlock Margin="0,4,0,0" Text="{Binding CollisionWarning}" TextWrapping="Wrap" FontStyle="Italic"
                            Visibility="{Binding HasCollisionWarning, Converter={StaticResource BoolToVisibilityConverter}}"/>
+            </StackPanel>
+        </GroupBox>
+        <GroupBox Header="Sound sublevels (BioS / BioSnd)" Margin="0,12,0,0" Padding="6">
+            <StackPanel>
+                <CheckBox IsChecked="{Binding PortBioSnd}"
+                          Content="Port BioS / BioSnd sound files (keeps volumes and Kismet sequences)"
+                          ToolTip="Ports the level's BioS/BioSnd packages, converts LE2 soundbanks, events, reverb environments, and Kismet sequences for LE3, and packs all ported streams into one AFC file."/>
+                <Grid Margin="0,6,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="AFC name (optional):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBox x:Name="AfcNameBox"
+                             Grid.Column="1"
+                             Text="{Binding AfcName, UpdateSourceTrigger=PropertyChanged}"
+                             IsEnabled="{Binding PortBioSnd}"
+                             lexui:Watermark.Content="{Binding AfcWatermark}"
+                             ToolTip="Name of the single LE3 .afc file for all ported sound streams. Leave blank to use an auto-incrementing sample name."/>
+                </Grid>
+                <TextBlock Margin="0,6,0,0" Text="{Binding AfcPreview}" TextWrapping="Wrap" Opacity="0.85"/>
             </StackPanel>
         </GroupBox>
         <GroupBox Header="BioWorldInfo in the ported BioP" Margin="0,12,0,0" Padding="6">

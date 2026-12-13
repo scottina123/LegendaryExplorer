@@ -958,18 +958,20 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                 if (refs != null)
                 {
                     props.RemoveNamedProperty("References");
-                    if (refs.Count == 1)
+                    StructProperty selectedRef = refs.Count > 0
+                        ? refs.FirstOrDefault(r => r.GetProp<IntProperty>("Platform")?.Value == 1) ?? refs[0]
+                        : null;
+                    if (selectedRef?.GetProp<StructProperty>("Relationships") is { } relationShips)
                     {
                         Debug.WriteLine($@"ApplyCrossGamePropertyFixes(): WwiseEvent LE2 -> LE3 for {sourceExport.InstancedFullPath}");
-                        var relationShips = refs[0].GetProp<StructProperty>("Relationships");
-                        relationShips.Properties.RemoveNamedProperty("Streams"); // Does this need moved to the binary?
-                        props.AddOrReplaceProp(relationShips); // Move 'RelationShips' struct to the root
-
-                        // Add Id from binary to props as it seems to have moved 
-                        WwiseEvent ob = ObjectBinary.From<WwiseEvent>(sourceExport);
-                        props.Add(new IntProperty((int)ob.WwiseEventID, "Id"));
+                        relationShips.Properties.RemoveNamedProperty("Streams"); // Moved to WwiseEvent binary in ExportBinaryConverter
+                        props.AddOrReplaceProp(relationShips); // Move 'Relationships' struct to the root
                     }
                 }
+
+                // Add Id from binary to props as it moved out of binary in LE3
+                WwiseEvent ob = ObjectBinary.From<WwiseEvent>(sourceExport);
+                props.AddOrReplaceProp(new IntProperty((int)ob.WwiseEventID, "Id"));
             }
 
             if (sourceExport.Game.IsGame3() && destPackage.Game.IsGame3() && sourceExport.ClassName == "WwiseEvent")

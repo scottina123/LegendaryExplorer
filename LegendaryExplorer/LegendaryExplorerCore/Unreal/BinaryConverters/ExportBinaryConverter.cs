@@ -60,15 +60,26 @@ namespace LegendaryExplorerCore.Unreal.BinaryConverters
                     if (export.Game == MEGame.LE2)
                     {
                         var refs = export.GetProperty<ArrayProperty<StructProperty>>(@"References");
-                        if (refs != null && refs.Count == 1)
+                        StructProperty selectedRef = refs is { Count: > 0 }
+                            ? refs.FirstOrDefault(r => r.GetProp<IntProperty>("Platform")?.Value == 1) ?? refs[0]
+                            : null;
+                        var relationships = selectedRef?.GetProp<StructProperty>(@"Relationships");
+                        var streams = relationships?.GetProp<ArrayProperty<ObjectProperty>>(@"Streams");
+                        if (streams != null)
                         {
-                            var relationships = refs[0].GetProp<StructProperty>(@"Relationships");
-                            var streams = relationships.GetProp<ArrayProperty<ObjectProperty>>(@"Streams");
                             relationships.Properties.Remove(streams); // Remove the property, does not exist in LE3.
+                        }
 
-                            we.Links = new List<WwiseEvent.WwiseEventLink>();
-                            we.Links.Add(new WwiseEvent.WwiseEventLink() { WwiseStreams = streams.Properties.Select(x => x.Value).ToList() });
-                            newProps.Add(relationships);
+                        we.Links =
+                        [
+                            new WwiseEvent.WwiseEventLink
+                            {
+                                WwiseStreams = streams?.Properties.Select(x => x.Value).ToList() ?? []
+                            }
+                        ];
+                        if (relationships != null)
+                        {
+                            newProps.AddOrReplaceProp(relationships);
                         }
                     }
 

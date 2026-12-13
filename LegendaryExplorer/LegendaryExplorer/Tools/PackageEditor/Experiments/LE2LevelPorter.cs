@@ -19,8 +19,9 @@ using Texture2D = LegendaryExplorerCore.Unreal.Classes.Texture2D;
 namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 {
     /// <summary>
-    /// Ports an LE2 level (its BioP and every BioA file it streams, never BioD/BioSnd) into new LE3 level packages. Kismet
-    /// and objects of classes that exist only in LE2 are left out, from the persistent level and the World alike.
+    /// Ports an LE2 level (its BioP, every BioA file it streams, and optionally its BioS/BioSnd sound files, never BioD) into new LE3 level packages.
+    /// BioP/BioA strip Kismet; BioS/BioSnd keep their volumes and Kismet sequences, convert LE2 audio/banks/environments to LE3,
+    /// and pack all ported external WwiseStreams into a single AFC file.
     /// </summary>
     public static class LE2LevelPorter
     {
@@ -32,21 +33,33 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             GlobalUnrealObjectInfo.GetClasses(MEGame.LE2).Keys.Except(GlobalUnrealObjectInfo.GetClasses(MEGame.LE3).Keys).ToHashSet());
 
         /// <summary>What the port does besides its fixed clean-up. Everything is off by default.</summary>
-        /// <param name="UseHighestMountedFiles">Port the highest mounted LE2 version of the BioP and each BioA (DLC and patch overrides).</param>
+        /// <param name="UseHighestMountedFiles">Port the highest mounted LE2 version of the BioP, each BioA, and each BioS/BioSnd (DLC and patch overrides).</param>
         /// <param name="CreateAndShowWeapons">bCreateAndShowWeapons on the ported BioP's BioWorldInfo.</param>
         /// <param name="UseCasualAppearance">bUseCasualAppearance on the ported BioP's BioWorldInfo.</param>
-        /// <param name="NewLevelName">Optional new level name replacing the BioP_/BioA_ prefix (e.g. "LE2CitHub" turns BioP_CitHub and BioA_CitHub_100 into BioP_LE2CitHub and BioA_LE2CitHub_100).</param>
+        /// <param name="NewLevelName">Optional new level name replacing the BioP_/BioA_/BioS_/BioSnd_ prefix (e.g. "LE2CitHub" turns BioP_CitHub, BioA_CitHub_100, and BioS_CitHub into BioP_LE2CitHub, BioA_LE2CitHub_100, and BioS_LE2CitHub).</param>
+        /// <param name="PortBioSnd">Also port the level's BioS/BioSnd sound sublevels (with volumes and Kismet sequences) and convert audio for LE3.</param>
+        /// <param name="AfcName">Optional single AFC base name (without .afc) for ported WwiseStreams; when blank, an auto-incrementing sample name is used.</param>
         public sealed record PortOptions(bool UseHighestMountedFiles = false, bool CreateAndShowWeapons = false, bool UseCasualAppearance = false,
-            string NewLevelName = null);
+            string NewLevelName = null, bool PortBioSnd = false, string AfcName = null);
 
-        /// <summary>Returns the level base name with any leading BioP_/BioA_ prefix and .pcc extension removed.</summary>
+        /// <summary>Returns true if <paramref name="packageName"/> is an LE2 sound sublevel (<c>BioS_*</c> or <c>BioSnd_*</c>).</summary>
+        public static bool IsSoundLevelPackage(string packageName) =>
+            !string.IsNullOrWhiteSpace(packageName) &&
+            (packageName.StartsWith("BioS_", StringComparison.OrdinalIgnoreCase) ||
+             packageName.StartsWith("BioSnd_", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>Returns the level base name with any leading BioP_/BioA_/BioSnd_/BioS_ prefix and .pcc extension removed.</summary>
         public static string ExtractLevelName(string packageOrFileName)
         {
             if (string.IsNullOrWhiteSpace(packageOrFileName)) return "";
             string name = packageOrFileName.Trim();
             if (name.EndsWith(".pcc", StringComparison.OrdinalIgnoreCase))
                 name = name[..^4];
-            if (name.StartsWith("BioP_", StringComparison.OrdinalIgnoreCase) || name.StartsWith("BioA_", StringComparison.OrdinalIgnoreCase))
+            if (name.StartsWith("BioSnd_", StringComparison.OrdinalIgnoreCase))
+                name = name[7..];
+            else if (name.StartsWith("BioP_", StringComparison.OrdinalIgnoreCase) ||
+                     name.StartsWith("BioA_", StringComparison.OrdinalIgnoreCase) ||
+                     name.StartsWith("BioS_", StringComparison.OrdinalIgnoreCase))
                 name = name[5..];
             return name;
         }
@@ -88,12 +101,13 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
         /// <summary>
         /// Maps every source package name (without .pcc) to its output package name (without .pcc).
         /// When <paramref name="newLevelName"/> is null/empty or matches the BioP's existing level name, names are unchanged.
-        /// BioA packages starting with <c>BioA_&lt;oldLevel&gt;</c> (with or without an underscore separator, e.g. BioA_CitHub_100
-        /// and BioA_OmgHub050_Normandy) have that prefix replaced with <c>BioA_&lt;newLevel&gt;</c>; BioA packages using a different
-        /// level prefix (e.g. BioA_Nor_100 streamed by BioP_EndGm1) receive <c>BioA_&lt;newLevel&gt;_</c> before their original suffix
-        /// so they cannot collide with LE3's own BioA packages.
+        /// Sublevels starting with <c>BioA_&lt;oldLevel&gt;</c>, <c>BioS_&lt;oldLevel&gt;</c>, or <c>BioSnd_&lt;oldLevel&gt;</c>
+        /// (with or without an underscore separator, e.g. BioA_CitHub_100, BioA_OmgHub050_Normandy, BioS_OmgHub, BioSnd_EndGm1)
+        /// have that prefix replaced with the new level name; sublevels using a different level prefix (e.g. BioA_Nor_100 or BioSnd_Nor
+        /// streamed by BioP_EndGm1/BioP_EndGm3) receive <c>&lt;prefix&gt;&lt;newLevel&gt;_</c> before their original suffix
+        /// so they cannot collide with LE3's own packages.
         /// </summary>
-        public static Dictionary<string, string> BuildOutputNameMap(string sourceBioPName, IEnumerable<string> sourceBioANames, string newLevelName)
+        public static Dictionary<string, string> BuildOutputNameMap(string sourceBioPName, IEnumerable<string> sourceSubLevelNames, string newLevelName)
         {
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             string oldBase = ExtractLevelName(sourceBioPName);
@@ -108,32 +122,35 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             map[sourceBioPName] = bioPOut;
 
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { bioPOut };
-            string oldBioAPrefix = $"BioA_{oldBase}";
-            foreach (string bioA in sourceBioANames.Distinct(StringComparer.OrdinalIgnoreCase))
+            string[] subLevelPrefixes = ["BioA_", "BioSnd_", "BioS_"];
+            foreach (string subLevel in sourceSubLevelNames.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                if (map.ContainsKey(bioA)) continue;
+                if (map.ContainsKey(subLevel)) continue;
                 string mapped;
                 if (!renaming)
                 {
-                    mapped = bioA;
-                }
-                else if (oldBase.Length > 0 && bioA.StartsWith(oldBioAPrefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    mapped = $"BioA_{newBase}{bioA[oldBioAPrefix.Length..]}";
-                }
-                else if (bioA.StartsWith("BioA_", StringComparison.OrdinalIgnoreCase))
-                {
-                    mapped = $"BioA_{newBase}_{bioA[5..]}";
+                    mapped = subLevel;
                 }
                 else
                 {
-                    mapped = $"{newBase}_{bioA}";
+                    mapped = null;
+                    foreach (string prefix in subLevelPrefixes)
+                    {
+                        if (!subLevel.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        string oldFullPrefix = prefix + oldBase;
+                        mapped = oldBase.Length > 0 && subLevel.StartsWith(oldFullPrefix, StringComparison.OrdinalIgnoreCase)
+                            ? $"{prefix}{newBase}{subLevel[oldFullPrefix.Length..]}"
+                            : $"{prefix}{newBase}_{subLevel[prefix.Length..]}";
+                        break;
+                    }
+                    mapped ??= $"{newBase}_{subLevel}";
                 }
 
                 string unique = mapped;
                 for (int suffix = 2; !used.Add(unique); suffix++)
                     unique = $"{mapped}_{suffix}";
-                map[bioA] = unique;
+                map[subLevel] = unique;
             }
             return map;
         }
@@ -146,7 +163,17 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
         /// The BioA files <paramref name="bioPPath"/> streams or cooks with: by default resolved next to it first, then in the LE2 game; with
         /// <paramref name="highestMounted"/>, their highest mounted LE2 versions.
         /// </summary>
-        public static List<string> FindBioAFiles(string bioPPath, bool highestMounted, out List<string> missing)
+        public static List<string> FindBioAFiles(string bioPPath, bool highestMounted, out List<string> missing) =>
+            FindStreamedFiles(bioPPath, n => n.StartsWith("BioA_", StringComparison.OrdinalIgnoreCase), highestMounted, out missing);
+
+        /// <summary>
+        /// The BioS / BioSnd sound files <paramref name="bioPPath"/> streams or cooks with: by default resolved next to it first, then in the LE2 game;
+        /// with <paramref name="highestMounted"/>, their highest mounted LE2 versions.
+        /// </summary>
+        public static List<string> FindBioSndFiles(string bioPPath, bool highestMounted, out List<string> missing) =>
+            FindStreamedFiles(bioPPath, n => IsSoundLevelPackage(n) && !n.Contains("_LOC_", StringComparison.OrdinalIgnoreCase), highestMounted, out missing);
+
+        private static List<string> FindStreamedFiles(string bioPPath, Func<string, bool> nameFilter, bool highestMounted, out List<string> missing)
         {
             missing = [];
             using var bioP = MEPackageHandler.OpenMEPackage(bioPPath);
@@ -160,7 +187,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             string folder = Path.GetDirectoryName(bioPPath);
             var gameFiles = MELoadedFiles.GetFilesLoadedInGame(MEGame.LE2);
             var files = new List<string>();
-            foreach (string name in names.Where(n => n.StartsWith("BioA_", StringComparison.OrdinalIgnoreCase))
+            foreach (string name in names.Where(nameFilter)
                          .Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 string local = Path.Combine(folder, name + ".pcc");
@@ -172,28 +199,54 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
         }
 
         /// <summary>
-        /// Ports <paramref name="bioPPath"/> and <paramref name="bioAPaths"/> into <paramref name="outputFolder"/> as LE3 levels, overwriting
-        /// files of the same name. Ported materials are recompiled for LE3. With <paramref name="tfcPath"/>, ported textures stored in the
-        /// package move their large mips into that TFC; otherwise they stay in the packages. Returns the report, one line per item.
+        /// Ports <paramref name="bioPPath"/>, <paramref name="bioAPaths"/>, and optional <paramref name="bioSndPaths"/> into
+        /// <paramref name="outputFolder"/> as LE3 levels, overwriting files of the same name. Ported materials are recompiled for LE3.
+        /// With <paramref name="tfcPath"/>, ported textures stored in the package move their large mips into that TFC; otherwise they stay
+        /// in the packages. Ported BioS/BioSnd files keep their volumes and Kismet sequences, convert LE2 audio/banks/environments to LE3,
+        /// and pack all ported external WwiseStreams into <paramref name="afcPath"/> (or an auto-incrementing sample AFC in
+        /// <paramref name="outputFolder"/> when omitted). Returns the report, one line per item.
         /// </summary>
         public static List<string> Port(string bioPPath, IReadOnlyList<string> bioAPaths, string outputFolder, string tfcPath, PortOptions options,
-            IProgress<string> progress)
+            IProgress<string> progress, IReadOnlyList<string> bioSndPaths = null, string afcPath = null)
         {
             options ??= new PortOptions();
             if (!string.IsNullOrWhiteSpace(options.NewLevelName) && !IsValidLevelName(options.NewLevelName, out string nameError))
                 throw new ArgumentException(nameError, nameof(options));
+            if (!string.IsNullOrWhiteSpace(options.AfcName) && !LE2BioSndConverter.IsValidAfcName(options.AfcName, out string afcError))
+                throw new ArgumentException(afcError, nameof(options));
 
             var report = new List<string>();
+            bioSndPaths ??= [];
             var files = new List<string> { bioPPath };
             files.AddRange(bioAPaths);
+            files.AddRange(bioSndPaths);
+            int soundStartIndex = 1 + bioAPaths.Count;
             var portedNames = files.Select(Path.GetFileNameWithoutExtension).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var outputNames = BuildOutputNameMap(
                 Path.GetFileNameWithoutExtension(bioPPath),
-                bioAPaths.Select(Path.GetFileNameWithoutExtension),
+                bioAPaths.Concat(bioSndPaths).Select(Path.GetFileNameWithoutExtension),
                 options.NewLevelName);
             var renameMap = outputNames
                 .Where(kv => !string.Equals(kv.Key, kv.Value, StringComparison.Ordinal))
                 .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+
+            // Resolve the single destination AFC path when sound sublevels are being ported.
+            if (string.IsNullOrWhiteSpace(afcPath) && bioSndPaths.Count > 0)
+            {
+                string outputBioPName = outputNames[Path.GetFileNameWithoutExtension(bioPPath)];
+                string resolvedAfc = LE2BioSndConverter.ResolveAfcName(
+                    options.AfcName,
+                    LE2BioSndConverter.DefaultSampleAfcBaseName(outputBioPName),
+                    outputFolder,
+                    out _);
+                afcPath = Path.Combine(outputFolder, resolvedAfc + ".afc");
+            }
+            var afcPacker = !string.IsNullOrWhiteSpace(afcPath) ? new LE2BioSndConverter.SingleAfcPacker(afcPath) : null;
+
+            // Find any ported sound levels not referenced by any BioTriggerStream in BioP or BioA so BioP can mark them always loaded/visible.
+            var alwaysLoadSoundLevels = bioSndPaths.Count > 0
+                ? FindUnreferencedSoundLevels(bioPPath, bioAPaths, bioSndPaths)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             ObjectInstanceDB donors = null;
             string donorPath = AppDirectories.GetObjectDatabasePath(MEGame.LE3);
@@ -229,6 +282,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             }
             for (int i = 0; i < files.Count; i++)
             {
+                bool isSoundLevel = i >= soundStartIndex;
                 string sourceName = Path.GetFileNameWithoutExtension(files[i]);
                 string outputName = outputNames[sourceName];
                 string displayName = string.Equals(sourceName, outputName, StringComparison.Ordinal)
@@ -237,19 +291,63 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 progress?.Report($"Porting {displayName} ({i + 1} of {files.Count})");
                 try
                 {
-                    PortFile(files[i], outputName, renameMap, i == 0 ? options : null, outputFolder, tfcPath, tfcPayloads, portedNames, donors, cache, recompiler, progress, report);
+                    PortFile(files[i], outputName, renameMap, i == 0 ? options : null, isSoundLevel,
+                        i == 0 ? alwaysLoadSoundLevels : null, outputFolder, tfcPath, tfcPayloads, afcPacker,
+                        portedNames, donors, cache, recompiler, progress, report);
                 }
                 catch (Exception e)
                 {
                     report.Add($"{displayName}: FAILED: {e.Message}");
                 }
             }
+            if (afcPacker != null && afcPacker.WrittenCount > 0)
+            {
+                report.Add($"Wrote {afcPacker.WrittenCount} audio stream{(afcPacker.WrittenCount == 1 ? "" : "s")} to {Path.GetFileName(afcPacker.AfcPath)}"
+                           + (afcPacker.ExistingPayloadsReusedOnScan > 0 ? $" ({afcPacker.ExistingPayloadsReusedOnScan} existing payloads scanned for reuse)" : "") + ".");
+            }
             return report;
         }
 
-        /// <param name="bioPOptions">The options for the BioP's WorldInfo; null for a BioA.</param>
-        private static void PortFile(string sourcePath, string outputName, IReadOnlyDictionary<string, string> renameMap, PortOptions bioPOptions, string outputFolder, string tfcPath, Dictionary<string, int> tfcPayloads, HashSet<string> portedNames,
-            ObjectInstanceDB donors, PackageCache cache, LE3MaterialRecompiler recompiler, IProgress<string> progress, List<string> report)
+        private static HashSet<string> FindUnreferencedSoundLevels(string bioPPath, IReadOnlyList<string> bioAPaths, IReadOnlyList<string> bioSndPaths)
+        {
+            var soundNames = bioSndPaths.Select(Path.GetFileNameWithoutExtension).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in new[] { bioPPath }.Concat(bioAPaths))
+            {
+                try
+                {
+                    using var pkg = MEPackageHandler.OpenMEPackage(path);
+                    foreach (var bts in pkg.Exports.Where(e => !e.IsDefaultObject && e.ClassName == "BioTriggerStream"))
+                    {
+                        if (bts.GetProperty<ArrayProperty<StructProperty>>("StreamingStates") is not { } states) continue;
+                        foreach (var state in states)
+                        {
+                            foreach (string arrName in new[] { "VisibleChunkNames", "LoadChunkNames" })
+                            {
+                                if (state.GetProp<ArrayProperty<NameProperty>>(arrName) is not { } arr) continue;
+                                foreach (var np in arr)
+                                {
+                                    if (soundNames.Contains(np.Value.Instanced))
+                                        referenced.Add(np.Value.Instanced);
+                                }
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Skip unreadable files; they will fail with a clear error during porting.
+                }
+            }
+            soundNames.ExceptWith(referenced);
+            return soundNames;
+        }
+
+        /// <param name="bioPOptions">The options for the BioP's WorldInfo; null for a BioA or BioS/BioSnd.</param>
+        private static void PortFile(string sourcePath, string outputName, IReadOnlyDictionary<string, string> renameMap, PortOptions bioPOptions,
+            bool isSoundLevel, HashSet<string> alwaysLoadSoundLevels, string outputFolder, string tfcPath, Dictionary<string, int> tfcPayloads,
+            LE2BioSndConverter.SingleAfcPacker afcPacker, HashSet<string> portedNames, ObjectInstanceDB donors, PackageCache cache,
+            LE3MaterialRecompiler recompiler, IProgress<string> progress, List<string> report)
         {
             string sourceFileName = Path.GetFileName(sourcePath);
             string name = outputName + ".pcc";
@@ -260,8 +358,10 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             var sourceLevel = source.FindExport(LevelPath) ?? throw new InvalidOperationException("it has no TheWorld.PersistentLevel.");
             var sourceWorld = source.FindExport("TheWorld") is { ClassName: "World" } world ? world : null;
 
-            // Clean the source in memory first, so the port never pulls Kismet or LE2-only classes in.
-            var stripped = Strip(source, keepSequence: null, portedNames);
+            int convertedDelayNodes = isSoundLevel ? LE2BioSndConverter.ConvertLE2KismetBeforePort(source) : 0;
+
+            // Clean the source in memory first, so the port never pulls LE2-only classes (or Kismet for BioP/BioA) in.
+            var stripped = Strip(source, keepSequence: null, portedNames, keepKismet: isSoundLevel);
 
             string savePath = Path.Combine(outputFolder, name);
             MEPackageHandler.CreateEmptyLevel(savePath, MEGame.LE3);
@@ -270,21 +370,45 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             var mainSequence = dest.FindExport(MainSequencePath);
 
             // The template's own WorldInfo and Model would keep the ported ones from taking their names; the port replaces them.
-            var placeholders = destLevel.GetChildren().Where(e => e != mainSequence).ToList();
+            // For sound sublevels that bring their own Main_Sequence, trash the template's empty Main_Sequence too so the ported sequence takes its place cleanly.
+            bool keepTemplateMainSequence = !isSoundLevel || source.FindExport(MainSequencePath) == null;
+            var placeholders = destLevel.GetChildren().Where(e => !keepTemplateMainSequence || e != mainSequence).ToList();
             EntryPruner.TrashEntriesAndDescendants(placeholders);
+            if (!keepTemplateMainSequence)
+                mainSequence = null;
 
             // LE2 has no unlocalized Startup.pcc; global materials/textures (like BioG_VfxMaterials.Water_Puddle) live in Startup_INT.pcc,
             // so PortLocalizationImportsMemorySafe must be enabled for imports that do not exist in LE3 to port cleanly.
-            var rop = new RelinkerOptionsPackage(cache) { IsCrossGame = true, TargetGameDonorDB = donors, PortImportsMemorySafe = true, PortLocalizationImportsMemorySafe = true };
+            // For sound sublevels, skip TargetGameDonorDB so LE2 WwiseBanks/WwiseEvents/WwiseStreams are never replaced with mismatched LE3 donors.
+            var rop = new RelinkerOptionsPackage(cache)
+            {
+                IsCrossGame = true,
+                TargetGameDonorDB = isSoundLevel ? null : donors,
+                PortImportsMemorySafe = true,
+                PortLocalizationImportsMemorySafe = true
+            };
             EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.ReplaceSingularWithRelink, sourceLevel, dest, destLevel, true, rop, out _);
             // The World isn't ported: the template's LE3 World already holds the persistent level, and porting LE2's over it relinks the
             // level a second time, breaking its actor list. LE2's World only adds ExtraReferencedObjects, cook references to the assets
             // its Kismet and pawns use (animations, heads, appearances), which this port leaves out.
             int worldExtraReferences = sourceWorld != null ? ObjectBinary.From<World>(sourceWorld).ExtraReferencedObjects.Count(o => o != 0) : 0;
 
-            // The only sequence the ported level keeps is the template's empty Main_Sequence.
             var level = ObjectBinary.From<Level>(destLevel);
-            level.GameSequences = mainSequence != null ? [mainSequence.UIndex] : [];
+            if (isSoundLevel)
+            {
+                // Preserve the ported sound level's Kismet sequences (filtering out any invalid/trashed references).
+                var validSeqs = level.GameSequences
+                    .Where(u => u > 0 && dest.TryGetUExport(u, out var se) && !se.IsTrash())
+                    .ToList();
+                if (validSeqs.Count == 0 && dest.FindExport(MainSequencePath) is { } portedMain && !portedMain.IsTrash())
+                    validSeqs.Add(portedMain.UIndex);
+                level.GameSequences = validSeqs.ToArray();
+            }
+            else
+            {
+                // The only sequence a ported BioP/BioA keeps is the template's empty Main_Sequence.
+                level.GameSequences = mainSequence != null ? [mainSequence.UIndex] : [];
+            }
             destLevel.WriteBinary(level);
 
             string worldInfoNote = null;
@@ -294,22 +418,44 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 worldInfo.WriteProperty(new BoolProperty(bioPOptions.CreateAndShowWeapons, "bCreateAndShowWeapons"));
                 worldInfo.WriteProperty(new BoolProperty(bioPOptions.UseCasualAppearance, "bUseCasualAppearance"));
                 worldInfoNote = $"BioWorldInfo: bCreateAndShowWeapons={bioPOptions.CreateAndShowWeapons}, bUseCasualAppearance={bioPOptions.UseCasualAppearance}";
+
+                // If a ported sound sublevel isn't controlled by any BioTriggerStream, mark it loaded/visible on BioP so it activates in LE3.
+                if (alwaysLoadSoundLevels is { Count: > 0 } &&
+                    worldInfo.GetProperty<ArrayProperty<ObjectProperty>>("StreamingLevels") is { } streamingLevels)
+                {
+                    foreach (var op in streamingLevels)
+                    {
+                        if (!dest.TryGetUExport(op.Value, out var ls)) continue;
+                        string pkgName = ls.GetProperty<NameProperty>("PackageName")?.Value.Instanced;
+                        if (pkgName != null && alwaysLoadSoundLevels.Contains(pkgName))
+                        {
+                            ls.WriteProperty(new BoolProperty(true, "bShouldBeLoaded"));
+                            ls.WriteProperty(new BoolProperty(true, "bShouldBeVisible"));
+                        }
+                    }
+                }
             }
 
             // Anything the port brought in from other LE2 packages (memory-safe import porting) gets the same treatment.
-            var strippedAfterPort = Strip(dest, mainSequence, portedNames);
+            var strippedAfterPort = Strip(dest, keepTemplateMainSequence ? mainSequence : null, portedNames, keepKismet: isSoundLevel);
 
             // Rewrite streaming, trigger-stream, and cross-level lighting references to the renamed level package names.
             int renamedRefs = RewriteLevelReferences(dest, renameMap);
 
+            // Convert any ported LE2 WwiseBanks, WwiseStreams (into the single AFC), and WwiseEnvironmentSettings for LE3.
+            var audioResult = LE2BioSndConverter.ConvertPortedAudio(dest, rop, afcPacker);
+
             string coverError = null;
-            try
+            if (!isSoundLevel)
             {
-                PackageEditorExperimentsM.ConvertCover(source, dest);
-            }
-            catch (Exception e)
-            {
-                coverError = e.Message;
+                try
+                {
+                    PackageEditorExperimentsM.ConvertCover(source, dest);
+                }
+                catch (Exception e)
+                {
+                    coverError = e.Message;
+                }
             }
 
             // Upstream's cross-game rebuild first: each material's LE2 graph (its own, or LE2's archived stock graph) translated for LE3, written
@@ -437,15 +583,31 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
             // Report
             int materialsFailed = materialOutcomes.Count(o => !o.Success);
-            report.Add($"{reportLabel}: ported. Removed {stripped.Sequences} Kismet objects (sequences and their classes) and {stripped.LE2OnlyCount} LE2-only objects"
-                       + (strippedAfterPort.Total > 0 ? $", plus {strippedAfterPort.Total} more the port brought in from other LE2 packages" : "")
-                       + (renamedRefs > 0 ? $", updated {renamedRefs} level name references" : "")
-                       + $". Rebuilt {rebuiltFromGraphs.Count} of {rebuildCount} materials, instances and terrains from their graphs"
-                       + $", and recompiled {materialOutcomes.Count - materialsFailed} of the {materialOutcomes.Count} others from LE2's shaders"
-                       + (donorsWithShaders > 0 ? $" ({donorsWithShaders} more are LE3 donors that came with their shaders)" : "")
-                       + (tfcPath != null ? $", moved {texturesMoved} textures to {Path.GetFileName(tfcPath)}" : "") + ".");
+            if (isSoundLevel)
+            {
+                int totalStreams = audioResult.StreamsPacked + audioResult.StreamsReused;
+                report.Add($"{reportLabel}: ported (kept volumes and Kismet sequences). Converted {audioResult.BanksConverted} soundbanks"
+                           + (audioResult.BankBusOverridesRemapped > 0 ? $" ({audioResult.BankBusOverridesRemapped} bus IDs remapped for LE3)" : "")
+                           + (totalStreams > 0 && afcPacker != null ? $", packed {totalStreams} streams into {Path.GetFileName(afcPacker.AfcPath)}" : "")
+                           + (audioResult.EnvironmentsRemapped > 0 ? $", remapped {audioResult.EnvironmentsRemapped} reverb environments" : "")
+                           + (convertedDelayNodes > 0 ? $", converted {convertedDelayNodes} BioSeqAct_Delay nodes to SeqAct_Delay" : "")
+                           + (stripped.LE2OnlyCount + strippedAfterPort.LE2OnlyCount > 0 ? $", removed {stripped.LE2OnlyCount + strippedAfterPort.LE2OnlyCount} LE2-only objects" : "")
+                           + (renamedRefs > 0 ? $", updated {renamedRefs} level name references" : "") + ".");
+            }
+            else
+            {
+                report.Add($"{reportLabel}: ported. Removed {stripped.Sequences} Kismet objects (sequences and their classes) and {stripped.LE2OnlyCount} LE2-only objects"
+                           + (strippedAfterPort.Total > 0 ? $", plus {strippedAfterPort.Total} more the port brought in from other LE2 packages" : "")
+                           + (renamedRefs > 0 ? $", updated {renamedRefs} level name references" : "")
+                           + $". Rebuilt {rebuiltFromGraphs.Count} of {rebuildCount} materials, instances and terrains from their graphs"
+                           + $", and recompiled {materialOutcomes.Count - materialsFailed} of the {materialOutcomes.Count} others from LE2's shaders"
+                           + (donorsWithShaders > 0 ? $" ({donorsWithShaders} more are LE3 donors that came with their shaders)" : "")
+                           + (tfcPath != null ? $", moved {texturesMoved} textures to {Path.GetFileName(tfcPath)}" : "") + ".");
+            }
             if (worldInfoNote != null)
                 report.Add($"    {worldInfoNote}");
+            foreach (string warning in audioResult.Warnings)
+                report.Add($"    audio: {warning}");
             foreach (var (className, count) in stripped.LE2OnlyClasses.Concat(strippedAfterPort.LE2OnlyClasses)
                          .GroupBy(p => p.Key).Select(g => (g.Key, g.Sum(p => p.Value))).OrderByDescending(p => p.Item2))
                 report.Add($"    removed LE2-only {className} x{count}");
@@ -481,11 +643,12 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
         }
 
         /// <summary>
-        /// Removes every Kismet object except <paramref name="keepSequence"/>, every entry of an LE2-only class (and what is under them, or
-        /// based on them), and the streaming levels for packages that aren't being ported. The level's actor and sequence lists and the WorldInfo's
-        /// lists are compacted; any other reference to them is cleared.
+        /// Removes every entry of an LE2-only class (and what is under them, or based on them), the streaming levels for packages
+        /// that aren't being ported, and (unless <paramref name="keepKismet"/> is true) every Kismet object except
+        /// <paramref name="keepSequence"/>. The level's actor and sequence lists and the WorldInfo's lists are compacted;
+        /// any other reference to them is cleared.
         /// </summary>
-        private static StripResult Strip(IMEPackage package, ExportEntry keepSequence, HashSet<string> portedNames)
+        private static StripResult Strip(IMEPackage package, ExportEntry keepSequence, HashSet<string> portedNames, bool keepKismet = false)
         {
             var le2Only = LE2OnlyClasses.Value;
             bool IsLE2Only(IEntry e) => le2Only.Contains(e.ClassName) || e.ClassName == "Class" && le2Only.Contains(e.ObjectName.Name);
@@ -496,7 +659,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             var remove = new HashSet<IEntry>();
             // Kismet classes too: LE2 cooks the SFXGameContent sequence action classes, with their script, into its levels.
             var keepClass = keepSequence?.Class;
-            bool IsKismetClass(IEntry e) => e.ClassName == "Class" && e != keepClass && e.InheritsFrom("SequenceObject");
+            bool IsKismetClass(IEntry e) => !keepKismet && e.ClassName == "Class" && e != keepClass && e.InheritsFrom("SequenceObject");
             foreach (var import in package.Imports.Where(i => !i.IsTrash() && (IsLE2Only(i) || IsKismetClass(i))))
                 remove.Add(import);
             foreach (var export in package.Exports)
@@ -508,7 +671,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                     string key = export.ClassName == "Class" ? $"class {export.ObjectName.Name}" : export.ClassName;
                     classCounts[key] = classCounts.GetValueOrDefault(key) + 1;
                 }
-                else if (export.IsA("SequenceObject") || IsKismetClass(export))
+                else if (!keepKismet && (export.IsA("SequenceObject") || IsKismetClass(export)))
                 {
                     remove.Add(export);
                     sequences++;

@@ -740,8 +740,8 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
         }
 
         /// <summary>
-        /// Ports an LE2 BioP and the BioA files it streams (not BioD/BioSnd) to new LE3 levels in a chosen folder, without Kismet or
-        /// LE2-only classes, recompiling the ported materials. Asks once whether the ported textures go to a TFC or stay in the packages.
+        /// Ports an LE2 BioP, the BioA files it streams, and optionally its BioS/BioSnd sound files (never BioD) to new LE3 levels in a chosen folder.
+        /// BioP/BioA strip Kismet and LE2-only classes; BioS/BioSnd keep volumes and Kismet sequences with audio converted into a single LE3 AFC.
         /// </summary>
         public static async void PortLE2LevelToLE3(PackageEditorWindow pew)
         {
@@ -758,8 +758,13 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             var optionsDialog = new LE2LevelPortOptionsDialog(pew, bioPPath);
             if (optionsDialog.ShowDialog() != true)
                 return;
-            var options = new LE2LevelPorter.PortOptions(optionsDialog.UseHighestMountedFiles, optionsDialog.CreateAndShowWeapons,
-                optionsDialog.UseCasualAppearance, optionsDialog.EffectiveNewLevelName);
+            var options = new LE2LevelPorter.PortOptions(
+                optionsDialog.UseHighestMountedFiles,
+                optionsDialog.CreateAndShowWeapons,
+                optionsDialog.UseCasualAppearance,
+                optionsDialog.EffectiveNewLevelName,
+                optionsDialog.PortBioSnd,
+                optionsDialog.EffectiveAfcName);
 
             var folderDialog = new CommonOpenFileDialog
             {
@@ -772,15 +777,23 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             string outputFolder = folderDialog.FileName;
 
             List<string> bioAPaths;
+            List<string> bioSndPaths;
             List<string> missing;
-            pew.BusyText = "Finding the level's BioA files";
+            pew.BusyText = options.PortBioSnd ? "Finding the level's BioA and BioS/BioSnd files" : "Finding the level's BioA files";
             pew.IsBusy = true;
             try
             {
-                (bioPPath, bioAPaths, missing) = await Task.Run(() =>
+                (bioPPath, bioAPaths, bioSndPaths, missing) = await Task.Run(() =>
                 {
                     string bioP = options.UseHighestMountedFiles ? LE2LevelPorter.HighestMounted(bioPPath) : bioPPath;
-                    return (bioP, LE2LevelPorter.FindBioAFiles(bioP, options.UseHighestMountedFiles, out var notFound), notFound);
+                    var bioAs = LE2LevelPorter.FindBioAFiles(bioP, options.UseHighestMountedFiles, out var notFound);
+                    List<string> bioSnds = [];
+                    if (options.PortBioSnd)
+                    {
+                        bioSnds = LE2LevelPorter.FindBioSndFiles(bioP, options.UseHighestMountedFiles, out var notFoundSnd);
+                        notFound.AddRange(notFoundSnd);
+                    }
+                    return (bioP, bioAs, bioSnds, notFound);
                 });
             }
             catch (Exception e)
@@ -795,6 +808,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
             var sources = new List<string> { bioPPath };
             sources.AddRange(bioAPaths);
+            sources.AddRange(bioSndPaths);
             if (sources.Any(s => string.Equals(Path.GetDirectoryName(Path.GetFullPath(s)), Path.GetFullPath(outputFolder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
             {
                 MessageBox.Show(pew, "The output folder holds LE2 files being ported, which the port would overwrite. Choose another folder.",
@@ -804,11 +818,28 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
             var outputNames = LE2LevelPorter.BuildOutputNameMap(
                 Path.GetFileNameWithoutExtension(bioPPath),
-                bioAPaths.Select(Path.GetFileNameWithoutExtension),
+                bioAPaths.Concat(bioSndPaths).Select(Path.GetFileNameWithoutExtension),
                 options.NewLevelName);
             string outputBioPName = outputNames[Path.GetFileNameWithoutExtension(bioPPath)];
+            string cookedFolder = GetCookedFolder(outputFolder);
             string tfcName = GetPortTfcName(outputFolder, outputBioPName);
-            string tfcPath = Path.Combine(GetCookedFolder(outputFolder), tfcName + ".tfc");
+            string tfcPath = Path.Combine(cookedFolder, tfcName + ".tfc");
+
+            string afcPath = null;
+            string afcLine = "";
+            if (bioSndPaths.Count > 0)
+            {
+                string sampleAfcBase = LE2BioSndConverter.DefaultSampleAfcBaseName(outputBioPName);
+                string resolvedAfcName = LE2BioSndConverter.ResolveAfcName(options.AfcName, sampleAfcBase, cookedFolder, out bool afcIncremented);
+                afcPath = Path.Combine(cookedFolder, resolvedAfcName + ".afc");
+                string afcNote = afcIncremented
+                    ? $" (incremented because {sampleAfcBase}.afc already exists in destination)"
+                    : File.Exists(afcPath)
+                        ? " (already exists: matching streams reused, new streams appended)"
+                        : "";
+                afcLine = $"\nPorted audio AFC: {resolvedAfcName}.afc{afcNote}";
+            }
+
             string fileList = string.Join("\n", sources.Select(s =>
             {
                 string srcName = Path.GetFileNameWithoutExtension(s);
@@ -819,7 +850,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 return $"  {nameDisplay}  ({GetGameFolderLabel(s)})";
             }));
             string missingText = missing.Count > 0 ? $"\n\nNot found, so not ported: {string.Join(", ", missing)}" : "";
-            string details = $"Output folder: {outputFolder}\n\n{fileList}{missingText}";
+            string details = $"Output folder: {outputFolder}{afcLine}\n\n{fileList}{missingText}";
             string tfcDescription = File.Exists(tfcPath)
                 ? "This TFC already exists: textures it already holds are reused, and new ones are added."
                 : "Moves the ported textures into a TFC in the output folder instead of storing them in the packages.";
@@ -828,11 +859,13 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 new(true, $"Move ported textures into {tfcName}.tfc", tfcDescription, isDefault: true),
                 new(false, "Keep ported textures in the .pcc files", "Leave the ported textures stored directly inside each ported package.")
             ];
+            string choiceMessage = bioSndPaths.Count > 0
+                ? "Kismet sequences and LE2-only classes are left out of BioP and BioA files. BioS/BioSnd files keep their volumes and Kismet sequences with audio converted for LE3. BioD files aren't ported. Files of the same name in the output folder are overwritten."
+                : "Kismet sequences and objects of LE2-only classes are left out. BioD and BioS/BioSnd files aren't ported. Files of the same name in the output folder are overwritten.";
             if (!ChoiceDialog.TryShow(
                 pew,
                 title,
-                "Kismet sequences and objects of LE2-only classes are left out. BioD and BioSnd files aren't ported. " +
-                "Files of the same name in the output folder are overwritten.",
+                choiceMessage,
                 textureChoices,
                 out bool moveTexturesToTfc,
                 heading: $"Port {sources.Count} LE2 {(sources.Count == 1 ? "file" : "files")} to LE3",
@@ -853,7 +886,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             try
             {
                 var progress = new Progress<string>(text => pew.BusyText = text);
-                report = await Task.Run(() => LE2LevelPorter.Port(bioPPath, bioAPaths, outputFolder, tfcPath, options, progress));
+                report = await Task.Run(() => LE2LevelPorter.Port(bioPPath, bioAPaths, outputFolder, tfcPath, options, progress, bioSndPaths, afcPath));
             }
             catch (Exception e)
             {
