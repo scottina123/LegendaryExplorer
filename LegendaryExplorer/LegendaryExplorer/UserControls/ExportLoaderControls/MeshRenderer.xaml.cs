@@ -863,6 +863,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 TryRunViewportLoadAction();
             };
+            SceneViewer.ResourcesCreated += (sender, args) =>
+            {
+                TryRunViewportLoadAction();
+            };
 
             ThemeManager.ThemeChanged += OnThemeChanged;
             ScottinaPreset.Applied += OnScottinaPresetApplied;

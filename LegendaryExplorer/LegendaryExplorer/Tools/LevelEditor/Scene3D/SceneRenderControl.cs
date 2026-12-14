@@ -69,17 +69,43 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
         InitializeComponent();
     }
 
+    public event EventHandler ResourcesCreated;
+
+    private bool _inputHandlersAttached;
+
     private void InitializeComponent()
     {
         if (DesignerProperties.GetIsInDesignMode(this))
             return;
 
         Loaded += SceneRenderControl_Loaded;
+        IsVisibleChanged += SceneRenderControl_IsVisibleChanged;
     }
 
     private bool InitiallyLoaded = false;
     private void SceneRenderControl_Loaded(object sender, RoutedEventArgs e)
     {
+        if (!InitiallyLoaded && !IsVisible)
+        {
+            // Defer Direct3D device and resource creation until the control is actually visible
+            // (for example, when its hosting TabItem is selected).
+            return;
+        }
+
+        EnsureViewportInitializedAndActive();
+    }
+
+    private void SceneRenderControl_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible && IsLoaded && !InitiallyLoaded)
+        {
+            EnsureViewportInitializedAndActive();
+        }
+    }
+
+    private void EnsureViewportInitializedAndActive()
+    {
+        bool createdNow = false;
         if (!InitiallyLoaded)
         {
             // only at this point the control is ready
@@ -134,6 +160,7 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
 
             FramePacer.Add(this);
             InitiallyLoaded = true;
+            createdNow = true;
             D3DImage.SetPixelSize(RenderWidth, RenderHeight);
         }
         else
@@ -141,31 +168,45 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
             // We are now becoming visible (e.g. tab selection)
             SetShouldRender(true);
         }
-        PreviewMouseDown += SceneRenderControlWPF_PreviewMouseDown;
-        PreviewMouseMove += SceneRenderControlWPF_PreviewMouseMove;
-        PreviewMouseUp += SceneRenderControlWPF_PreviewMouseUp;
-        PreviewMouseWheel += SceneRenderControlWPF_PreviewMouseWheel;
-        KeyDown += OnKeyDown;
-        KeyUp += OnKeyUp;
-        LostKeyboardFocus += SceneRenderControl_LostKeyboardFocus;
-        LostMouseCapture += SceneRenderControl_LostMouseCapture;
-        MouseLeave += SceneRenderControl_MouseLeave;
-        SizeChanged += SceneRenderControlWPF_SizeChanged;
+
+        if (!_inputHandlersAttached)
+        {
+            _inputHandlersAttached = true;
+            PreviewMouseDown += SceneRenderControlWPF_PreviewMouseDown;
+            PreviewMouseMove += SceneRenderControlWPF_PreviewMouseMove;
+            PreviewMouseUp += SceneRenderControlWPF_PreviewMouseUp;
+            PreviewMouseWheel += SceneRenderControlWPF_PreviewMouseWheel;
+            KeyDown += OnKeyDown;
+            KeyUp += OnKeyUp;
+            LostKeyboardFocus += SceneRenderControl_LostKeyboardFocus;
+            LostMouseCapture += SceneRenderControl_LostMouseCapture;
+            MouseLeave += SceneRenderControl_MouseLeave;
+            SizeChanged += SceneRenderControlWPF_SizeChanged;
+        }
+
+        if (createdNow)
+        {
+            ResourcesCreated?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void SceneRenderControlWPF_Unloaded(object sender, RoutedEventArgs e)
     {
         SetShouldRender(false);
-        PreviewMouseDown -= SceneRenderControlWPF_PreviewMouseDown;
-        PreviewMouseMove -= SceneRenderControlWPF_PreviewMouseMove;
-        PreviewMouseUp -= SceneRenderControlWPF_PreviewMouseUp;
-        PreviewMouseWheel -= SceneRenderControlWPF_PreviewMouseWheel;
-        KeyUp -= OnKeyUp;
-        KeyDown -= OnKeyDown;
-        LostKeyboardFocus -= SceneRenderControl_LostKeyboardFocus;
-        LostMouseCapture -= SceneRenderControl_LostMouseCapture;
-        MouseLeave -= SceneRenderControl_MouseLeave;
-        SizeChanged -= SceneRenderControlWPF_SizeChanged;
+        if (_inputHandlersAttached)
+        {
+            _inputHandlersAttached = false;
+            PreviewMouseDown -= SceneRenderControlWPF_PreviewMouseDown;
+            PreviewMouseMove -= SceneRenderControlWPF_PreviewMouseMove;
+            PreviewMouseUp -= SceneRenderControlWPF_PreviewMouseUp;
+            PreviewMouseWheel -= SceneRenderControlWPF_PreviewMouseWheel;
+            KeyUp -= OnKeyUp;
+            KeyDown -= OnKeyDown;
+            LostKeyboardFocus -= SceneRenderControl_LostKeyboardFocus;
+            LostMouseCapture -= SceneRenderControl_LostMouseCapture;
+            MouseLeave -= SceneRenderControl_MouseLeave;
+            SizeChanged -= SceneRenderControlWPF_SizeChanged;
+        }
     }
 
     /// <summary>
@@ -175,7 +216,11 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
     {
         //(a round of frames already asked for draws nothing for it)
         FramePacer.Remove(this);
-        Unloaded -= SceneRenderControlWPF_Unloaded;
+        if (CheckAccess())
+        {
+            IsVisibleChanged -= SceneRenderControl_IsVisibleChanged;
+            Unloaded -= SceneRenderControlWPF_Unloaded;
+        }
 
         //(a control disposed before it was given a context has nothing to release)
         if (Context?.Backbuffer != null)
@@ -189,7 +234,10 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
             D3DImage = null;
         }
         Image = null;
-        Content = null;
+        if (CheckAccess())
+        {
+            Content = null;
+        }
         
         //Image.Source = null; // Lose reference to D3DImage
         //this.D3DImage.WindowOwner = IntPtr.Zero; // dunno if this is a good idea
@@ -212,7 +260,7 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
 
     private void SceneRenderControlWPF_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        D3DImage.SetPixelSize(RenderWidth, RenderHeight);
+        D3DImage?.SetPixelSize(RenderWidth, RenderHeight);
     }
 
     /// <summary>

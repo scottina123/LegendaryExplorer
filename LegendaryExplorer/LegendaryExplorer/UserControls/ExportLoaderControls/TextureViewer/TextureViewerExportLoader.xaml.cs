@@ -324,6 +324,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
             TextureContext.ViewChanged += RequestRender;
             this.PreviewRenderer.Loaded += RendererLoaded;
+            this.PreviewRenderer.ResourcesCreated += (_, _) =>
+            {
+                if (IsLoaded)
+                {
+                    RefreshPreviewAfterRendererReady();
+                }
+            };
             this.PreviewRenderer.Unloaded += RendererUnloaded;
             this.PreviewRenderer.SizeChanged += RendererSizeChanged;
             ThemeManager.ThemeChanged += OnThemeChanged;
@@ -350,16 +357,25 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void RendererLoaded(object sender, RoutedEventArgs e)
         {
+            if (TextureContext.IsReady)
+            {
+                RefreshPreviewAfterRendererReady();
+            }
+            if (Parent is TabItem { Parent: TabControl tc })
+            {
+                tc.SelectionChanged -= TextureViewer_HostingTabSelectionChanged;
+                tc.SelectionChanged += TextureViewer_HostingTabSelectionChanged;
+            }
+        }
+
+        private void RefreshPreviewAfterRendererReady()
+        {
             if (TextureContext.ViewMode == CubemapView.Face)
-                MipList_SelectedItemChanged(sender, null);
+                MipList_SelectedItemChanged(this, null);
             else if (TextureContext.Texture == null)
                 LoadCubemapPreview();
 
             RequestRender();
-            if (Parent is TabItem { Parent: TabControl tc })
-            {
-                tc.SelectionChanged += TextureViewer_HostingTabSelectionChanged;
-            }
         }
 
         private void RendererUnloaded(object sender, RoutedEventArgs e)

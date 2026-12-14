@@ -247,18 +247,29 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             };
             _bink2TimelineTimer.Tick += Bink2TimelineTimer_Tick;
 
-            libvlc = new LibVLC();
-            mediaPlayer = new MediaPlayer(libvlc);
-
-            //MoviePlayer.VlcMediaplayerOptions = new[] { "--video-title-show" };  //Can we find options to show frame counts/frame rates/time etc
-
+            // Defer LibVLC and MediaPlayer initialization until a movie export is actually loaded/played
+            // so hosting this control on hidden tabs does not spawn native VLC instances on window creation.
             vlcVideoView.Loaded += VideoView_Loaded;
             TextureCacheComboBox.SelectionChanged += TextureCacheComboBox_SelectionChanged;
+        }
 
+        private void EnsureVlcInitialized()
+        {
+            if (_disposed || mediaPlayer != null)
+            {
+                return;
+            }
+
+            libvlc = new LibVLC();
+            mediaPlayer = new MediaPlayer(libvlc);
             mediaPlayer.Playing += OnPlaying;
             mediaPlayer.Stopped += OnStopped;
             mediaPlayer.EncounteredError += OnEncounteredError;
             mediaPlayer.EndReached += MediaEndReached;
+            if (vlcVideoView.IsLoaded)
+            {
+                vlcVideoView.MediaPlayer = mediaPlayer;
+            }
         }
 
         private void OnEncounteredError(object sender, EventArgs e)
@@ -389,7 +400,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void VideoView_Loaded(object sender, RoutedEventArgs e)
         {
-            if (!_disposed)
+            if (!_disposed && mediaPlayer != null)
             {
                 vlcVideoView.MediaPlayer = mediaPlayer;
             }
@@ -508,10 +519,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             vlcVideoView.Loaded -= VideoView_Loaded;
             TextureCacheComboBox.SelectionChanged -= TextureCacheComboBox_SelectionChanged;
 
-            mediaPlayer.Playing -= OnPlaying;
-            mediaPlayer.Stopped -= OnStopped;
-            mediaPlayer.EncounteredError -= OnEncounteredError;
-            mediaPlayer.EndReached -= MediaEndReached;
+            if (mediaPlayer != null)
+            {
+                mediaPlayer.Playing -= OnPlaying;
+                mediaPlayer.Stopped -= OnStopped;
+                mediaPlayer.EncounteredError -= OnEncounteredError;
+                mediaPlayer.EndReached -= MediaEndReached;
+            }
             if (_embeddedBinkPlayer != null)
             {
                 _embeddedBinkPlayer.PlayerAttached -= EmbeddedBinkPlayer_PlayerAttached;
@@ -822,6 +836,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void PlayExportInVLC()
         {
+            EnsureVlcInitialized();
+            if (mediaPlayer == null)
+            {
+                return;
+            }
+
             if (mediaPlayer.IsPlaying)
             {
                 mediaPlayer.Pause();
@@ -840,7 +860,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             if (IsBink1)
             {
                 IsVLCPlaying = false;
-                mediaPlayer.Pause();
+                mediaPlayer?.Pause();
                 return;
             }
 
@@ -865,7 +885,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             OnPropertyChanged(nameof(Bink2PlaybackStatus));
             CommandManager.InvalidateRequerySuggested();
         }
-        private void RewindMoviePlayer() => mediaPlayer.Position = 0;
+        private void RewindMoviePlayer()
+        {
+            if (mediaPlayer != null)
+            {
+                mediaPlayer.Position = 0;
+            }
+        }
 
         private void StopMoviePlayer()
         {
@@ -1095,7 +1121,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             QueueVlcUpdate(() =>
             {
                 Debug.WriteLine("Reached End");
-                mediaPlayer.Position = 0;
+                if (mediaPlayer != null)
+                {
+                    mediaPlayer.Position = 0;
+                }
                 IsVLCPlaying = false;
             });
         }
@@ -1166,7 +1195,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             if (IsMoviePlaying())
             {
-                mediaPlayer.Stop();
+                mediaPlayer?.Stop();
             }
             bikcontrols_Panel.IsEnabled = false; //stop user playing 
 

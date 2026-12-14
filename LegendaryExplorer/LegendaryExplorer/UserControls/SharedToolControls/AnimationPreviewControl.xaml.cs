@@ -317,6 +317,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         _meshContext.RenderFlags |= Scene3D.RenderContext.ShaderFlags.AlphaAsBlack;
         SceneViewer.Context = _meshContext;
         SceneViewer.Loaded += SceneViewer_Loaded;
+        SceneViewer.ResourcesCreated += (_, _) => InitializePreviewIfReady();
 
         ThemeManager.ThemeChanged += OnThemeChanged;
     }
@@ -327,6 +328,11 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
     }
 
     private void SceneViewer_Loaded(object sender, RoutedEventArgs e)
+    {
+        InitializePreviewIfReady();
+    }
+
+    private void InitializePreviewIfReady()
     {
         if (_meshContext.IsReady && !_previewInitialized)
         {

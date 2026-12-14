@@ -908,6 +908,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 }
 
                 File.Move(tempDbPath, dbPath, overwrite: true);
+                AssetDBCache.StoreSavedDatabase(dbPath, game, db);
             }
             finally
             {

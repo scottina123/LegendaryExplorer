@@ -127,9 +127,32 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
         statusTimer.Tick += StatusTimer_Tick;
         Loaded += VfxPreviewControl_Loaded;
         Unloaded += VfxPreviewControl_Unloaded;
+        IsVisibleChanged += VfxPreviewControl_IsVisibleChanged;
     }
 
     private void VfxPreviewControl_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (!IsVisible)
+        {
+            return;
+        }
+
+        ActivateVfxPreview();
+    }
+
+    private void VfxPreviewControl_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible && IsLoaded)
+        {
+            ActivateVfxPreview();
+        }
+        else if (!IsVisible)
+        {
+            DeactivateVfxPreview();
+        }
+    }
+
+    private void ActivateVfxPreview()
     {
         RenderContext.ApplyTheme(Settings.Global_DarkMode_Enabled);
         ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
@@ -139,11 +162,16 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
         Viewport.MarkRenderDirty();
     }
 
-    private void VfxPreviewControl_Unloaded(object sender, RoutedEventArgs e)
+    private void DeactivateVfxPreview()
     {
         ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
         statusTimer.Stop();
         Viewport.SetShouldRender(false);
+    }
+
+    private void VfxPreviewControl_Unloaded(object sender, RoutedEventArgs e)
+    {
+        DeactivateVfxPreview();
     }
 
     private void ThemeManager_ThemeChanged(object sender, bool isDarkMode)

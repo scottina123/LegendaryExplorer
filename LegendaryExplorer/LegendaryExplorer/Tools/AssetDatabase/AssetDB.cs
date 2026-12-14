@@ -301,9 +301,34 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public void LoadPlotPaths(MEGame game)
         {
             MergeUserCustomPlotElements(game);
-            foreach (var plot in Bools.Concat(Ints).Concat(Floats).Concat(Conditionals).Concat(Transitions))
+            var conditionalContainers = new Dictionary<int, (string Label, string FallbackLabel)>();
+            var transitionContainers = new Dictionary<int, (string Label, string FallbackLabel)>();
+
+            LoadPlotPathsForList(Bools, PlotRecordType.Bool, game, conditionalContainers, transitionContainers);
+            LoadPlotPathsForList(Ints, PlotRecordType.Int, game, conditionalContainers, transitionContainers);
+            LoadPlotPathsForList(Floats, PlotRecordType.Float, game, conditionalContainers, transitionContainers);
+            LoadPlotPathsForList(Conditionals, PlotRecordType.Conditional, game, conditionalContainers, transitionContainers);
+            LoadPlotPathsForList(Transitions, PlotRecordType.Transition, game, conditionalContainers, transitionContainers);
+        }
+
+        private static void LoadPlotPathsForList(
+            List<PlotRecord> records,
+            PlotRecordType recordType,
+            MEGame game,
+            Dictionary<int, (string Label, string FallbackLabel)> conditionalContainers,
+            Dictionary<int, (string Label, string FallbackLabel)> transitionContainers)
+        {
+            if (records.Count == 0)
             {
-                plot.LoadPath(game);
+                return;
+            }
+
+            HashSet<int> favoriteIds = game == MEGame.Unknown
+                ? null
+                : new HashSet<int>(PlotDatabases.GetFavoritePlotIDs(recordType.ToPlotElementType(), game));
+            foreach (PlotRecord plot in records)
+            {
+                plot.LoadPath(game, favoriteIds, conditionalContainers, transitionContainers);
             }
         }
 
@@ -1093,6 +1118,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         public void LoadPath(MEGame game)
         {
+            LoadPath(game, favoriteIds: null, conditionalContainers: null, transitionContainers: null);
+        }
+
+        internal void LoadPath(
+            MEGame game,
+            HashSet<int> favoriteIds,
+            Dictionary<int, (string Label, string FallbackLabel)> conditionalContainers,
+            Dictionary<int, (string Label, string FallbackLabel)> transitionContainers)
+        {
             LoadedGame = game;
             PlotElementType elementType = ElementType.ToPlotElementType();
             SemanticLabel = PlotDatabases.TryGetUserPlotLabel(ElementID, elementType, game, out string userLabel)
@@ -1101,16 +1135,22 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             FallbackPath = PlotDatabases.FindPlotElementFromID(ElementID, elementType, game)?.Path;
             Path = !string.IsNullOrEmpty(SemanticLabel)
                 ? SemanticLabel
-                : PlotDatabases.FindPlotPathFromID(ElementID, elementType, game);
-            IsFavorite = PlotDatabases.IsPlotFavorite(ElementID, elementType, game);
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Path)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayText)));
+                : FallbackPath ?? "";
+            IsFavorite = favoriteIds is not null
+                ? favoriteIds.Contains(ElementID)
+                : PlotDatabases.IsPlotFavorite(ElementID, elementType, game);
+
+            if (PropertyChanged is not null)
+            {
+                PropertyChanged.Invoke(this, new PropertyChangedEventArgs(nameof(Path)));
+                PropertyChanged.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayText)));
+            }
 
             if (Usages != null)
             {
                 foreach (PlotUsage usage in Usages)
                 {
-                    usage.LoadContainerLabel(game);
+                    usage.LoadContainerLabel(game, conditionalContainers, transitionContainers);
                 }
             }
         }
@@ -1178,6 +1218,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         public void LoadContainerLabel(MEGame game)
         {
+            LoadContainerLabel(game, conditionalContainers: null, transitionContainers: null);
+        }
+
+        internal void LoadContainerLabel(
+            MEGame game,
+            Dictionary<int, (string Label, string FallbackLabel)> conditionalContainers,
+            Dictionary<int, (string Label, string FallbackLabel)> transitionContainers)
+        {
             if (!ContainerID.HasValue || game == MEGame.Unknown)
             {
                 ContainerLabel = null;
@@ -1185,16 +1233,49 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
+            int containerId = ContainerID.Value;
             switch (Context)
             {
                 case PlotUsageContext.CndFile:
                 case PlotUsageContext.Conditional:
-                    ContainerLabel = PlotDatabases.FindPlotConditionalPathByID(ContainerID.Value, game);
-                    ContainerFallbackLabel = PlotDatabases.FindPlotConditionalByID(ContainerID.Value, game)?.Path;
+                    if (conditionalContainers is not null && conditionalContainers.TryGetValue(containerId, out var cachedCnd))
+                    {
+                        ContainerLabel = cachedCnd.Label;
+                        ContainerFallbackLabel = cachedCnd.FallbackLabel;
+                    }
+                    else
+                    {
+                        string fallback = PlotDatabases.FindPlotConditionalByID(containerId, game)?.Path;
+                        string label = PlotDatabases.TryGetUserConditionalLabel(containerId, game, out string userLabel)
+                            ? userLabel
+                            : fallback;
+                        ContainerLabel = label;
+                        ContainerFallbackLabel = fallback;
+                        if (conditionalContainers is not null)
+                        {
+                            conditionalContainers[containerId] = (label, fallback);
+                        }
+                    }
                     break;
                 case PlotUsageContext.Transition:
-                    ContainerLabel = PlotDatabases.FindPlotTransitionPathByID(ContainerID.Value, game);
-                    ContainerFallbackLabel = PlotDatabases.FindPlotTransitionByID(ContainerID.Value, game)?.Path;
+                    if (transitionContainers is not null && transitionContainers.TryGetValue(containerId, out var cachedTrans))
+                    {
+                        ContainerLabel = cachedTrans.Label;
+                        ContainerFallbackLabel = cachedTrans.FallbackLabel;
+                    }
+                    else
+                    {
+                        string fallback = PlotDatabases.FindPlotTransitionByID(containerId, game)?.Path;
+                        string label = PlotDatabases.TryGetUserTransitionLabel(containerId, game, out string userLabel)
+                            ? userLabel
+                            : fallback;
+                        ContainerLabel = label;
+                        ContainerFallbackLabel = fallback;
+                        if (transitionContainers is not null)
+                        {
+                            transitionContainers[containerId] = (label, fallback);
+                        }
+                    }
                     break;
                 default:
                     ContainerLabel = null;
