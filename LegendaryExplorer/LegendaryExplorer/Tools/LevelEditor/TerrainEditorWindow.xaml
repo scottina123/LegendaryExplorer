@@ -375,7 +375,7 @@
                                                     <Button.ContextMenu>
                                                         <ContextMenu ItemsSource="{Binding LayerSetupChoices}">
                                                             <ContextMenu.ItemContainerStyle>
-                                                                <Style TargetType="MenuItem">
+                                                                <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
                                                                     <Setter Property="Header" Value="{Binding Label}"/>
                                                                     <Setter Property="Tag" Value="Add"/>
                                                                     <EventSetter Event="Click" Handler="TerrainLayerEdit_Click"/>

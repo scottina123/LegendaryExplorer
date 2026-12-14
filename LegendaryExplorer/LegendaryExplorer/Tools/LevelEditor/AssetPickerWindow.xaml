@@ -109,7 +109,7 @@
                     </DataTemplate>
                 </TreeView.Resources>
                 <TreeView.ItemContainerStyle>
-                    <Style TargetType="TreeViewItem">
+                    <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
                         <Setter Property="Foreground" Value="{StaticResource EditorText}"/>
                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                         <!-- A folder starts expanded when a search narrows the tree; a choice has no IsExpanded, and isn't expandable -->

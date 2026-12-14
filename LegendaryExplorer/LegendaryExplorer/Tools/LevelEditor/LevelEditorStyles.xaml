@@ -23,9 +23,50 @@
     <SolidColorBrush x:Key="EditorY" Color="#2E8B3E"/>
     <SolidColorBrush x:Key="EditorZ" Color="#2E6DB4"/>
 
-    <!-- upstream's shared base for every button kind; empty so it can be applied to or based on by any ButtonBase.
-         Styles built on it should prefer BasedOn their own type ({x:Type Button} / {x:Type ToggleButton}) to keep the fork theme's look -->
-    <Style x:Key="EditorButtonBase" TargetType="ButtonBase"/>
+    <!-- upstream's shared flat list-row button style (used on ActorLightingPanel, ChangesPanel, WelcomePanel, etc.).
+         Must define a themed template rather than being empty, because an explicit TargetType="ButtonBase" style
+         suppresses WPF's implicit {x:Type Button} dark-theme style and falls back to the light Aero2 default. -->
+    <Style x:Key="EditorButtonBase" TargetType="ButtonBase">
+        <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="6,4"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ButtonBase">
+                    <Border x:Name="Surface"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="2"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                          RecognizesAccessKey="True"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Surface" Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style x:Key="EditorToggleButton" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}"/>
     <Style x:Key="EditorCompactButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="Padding" Value="5,4"/>

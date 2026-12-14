@@ -92,6 +92,37 @@ public class ThemeResourceTests
         Assert.IsFalse(ThemeManager.IsDarkThemeName("Light"));
     }
 
+    [STATestMethod]
+    public void LevelEditorButtonBaseDefinesThemedTemplate()
+    {
+        typeof(Application).GetField("_resourceAssembly", BindingFlags.Static | BindingFlags.NonPublic)!
+            .SetValue(null, typeof(App).Assembly);
+
+        ResourceDictionary styles = (ResourceDictionary)Application.LoadComponent(
+            new Uri("/LegendaryExplorer;component/Tools/LevelEditor/LevelEditorStyles.xaml", UriKind.Relative));
+
+        var style = (Style)styles["EditorButtonBase"];
+        Assert.AreEqual(typeof(System.Windows.Controls.Primitives.ButtonBase), style.TargetType);
+
+        bool hasTemplate = false;
+        bool hasTransparentBackground = false;
+        foreach (SetterBase setterBase in style.Setters)
+        {
+            if (setterBase is Setter setter)
+            {
+                if (setter.Property == System.Windows.Controls.Control.TemplateProperty && setter.Value is System.Windows.Controls.ControlTemplate)
+                    hasTemplate = true;
+                if (setter.Property == System.Windows.Controls.Control.BackgroundProperty
+                    && setter.Value is SolidColorBrush brush
+                    && brush.Color == Colors.Transparent)
+                    hasTransparentBackground = true;
+            }
+        }
+
+        Assert.IsTrue(hasTemplate, "EditorButtonBase must define a themed ControlTemplate so Buttons using it do not fall back to the light Aero2 default.");
+        Assert.IsTrue(hasTransparentBackground, "EditorButtonBase should use a transparent resting background so list-row buttons follow the panel theme.");
+    }
+
     private static ResourceDictionary LoadTheme(string fileName) =>
         (ResourceDictionary)Application.LoadComponent(
             new Uri($"/LegendaryExplorer;component/{fileName}", UriKind.Relative));
