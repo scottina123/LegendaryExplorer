@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>net10.0-windows</TargetFrameworks>
     <LangVersion>latest</LangVersion>
@@ -7,7 +7,6 @@
     <AssemblyName>HexConverter</AssemblyName>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <UseWPF>true</UseWPF>
-    <ImportWindowsDesktopTargets>true</ImportWindowsDesktopTargets>
     <Platforms>x64</Platforms>
     <Configurations>Debug;Release;WinAzureRelease;WinAzureTest</Configurations>
     <PreserveCompilationContext>false</PreserveCompilationContext>
@@ -21,7 +20,6 @@
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
     <DebugSymbols>true</DebugSymbols>
     <OutputPath>bin\x64\Debug\</OutputPath>
-    <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <OutputPath>bin\x64\Release\</OutputPath>
@@ -30,18 +28,15 @@
   <PropertyGroup Condition="'$(Configuration)' == 'WinAzureRelease'">
     <OutputPath>bin\x64\WinAzureRelease\</OutputPath>
 	<Optimize>true</Optimize>
-    <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'WinAzureTest'">
     <OutputPath>bin\x64\WinAzureTest\</OutputPath>
-    <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="..\..\LegendaryExplorer\LegendaryExplorer\Resources\Fonts\LexendDeca-Regular.ttf" Link="Resources\Fonts\LexendDeca-Regular.ttf" />
     <Resource Include="hexconverter_icon.ico" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.CSharp" Version="4.7.0" />
     <PackageReference Include="Microsoft.DotNet.UpgradeAssistant.Extensions.Default.Analyzers" Version="0.4.421302">
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>

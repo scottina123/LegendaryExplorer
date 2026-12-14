@@ -80,6 +80,7 @@ namespace LegendaryExplorerCore.Unreal.Classes
         }
 
         // This is not called due to [DoNotNotify] on NameValue
+        [SuppressPropertyChangedWarnings]
         private void OnNameValueChanged()
         {
             Type = Bio2DADataType.TYPE_NAME;
