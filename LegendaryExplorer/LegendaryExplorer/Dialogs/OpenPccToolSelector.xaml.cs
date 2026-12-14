@@ -24,11 +24,13 @@ namespace LegendaryExplorer.Dialogs
             var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive)
                         ?? Application.Current.MainWindow;
 
-            if (owner?.IsLoaded == true && PresentationSource.FromVisual(owner) != null)
+            if (owner?.IsLoaded == true
+                && owner.IsVisible
+                && owner.WindowState != WindowState.Minimized
+                && PresentationSource.FromVisual(owner) != null)
             {
                 dialog.Owner = owner;
                 dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
-                owner.RestoreAndBringToFront();
             }
 
             dialog.Loaded += (_, _) =>

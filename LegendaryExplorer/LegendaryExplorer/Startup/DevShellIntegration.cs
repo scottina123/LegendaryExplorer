@@ -27,6 +27,58 @@ internal static class DevShellIntegration
     private const int SHCNF_FLUSH = 0x1000;
 
     /// <summary>
+    /// Runs shell integration refresh without blocking the UI thread on repository/registry I/O.
+    /// </summary>
+    internal static void RefreshAsync(Application app = null)
+    {
+        Application targetApp = app ?? Application.Current;
+        string executablePath = Environment.ProcessPath;
+        string configuredRepoPath = Settings.Development_RepositoryPath;
+        string baseDirectory = AppContext.BaseDirectory;
+        string iconPath = TaskbarIdentity.GetTaskbarIconPath();
+
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            string repositoryRoot = LexBuilder.ResolveRepositoryRoot(configuredRepoPath, baseDirectory);
+            bool enabled = !string.IsNullOrEmpty(repositoryRoot)
+                           && !string.IsNullOrEmpty(executablePath)
+                           && File.Exists(executablePath);
+
+            if (targetApp != null)
+            {
+                targetApp.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+                {
+                    try
+                    {
+                        JumpList jumpList = CreateJumpList(enabled, executablePath, iconPath);
+                        JumpList.SetJumpList(targetApp, jumpList);
+                    }
+                    catch (Exception ex)
+                    {
+                        Trace.WriteLine($"Could not update LEX taskbar Jump List: {ex.Message}");
+                    }
+                });
+            }
+
+            try
+            {
+                IReadOnlyList<string> candidatePaths = enabled
+                    ? LexBuilder.GetCandidateExecutablePaths(executablePath, repositoryRoot)
+                    : Array.Empty<string>();
+                bool changed = UpdateExplorerContextMenus(enabled, executablePath, iconPath, candidatePaths, Registry.CurrentUser, DefaultClassesSubKeyPath);
+                if (changed)
+                {
+                    WindowsAPI.SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_FLUSH, IntPtr.Zero, IntPtr.Zero);
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"Could not update LEX Explorer context menu: {ex.Message}");
+            }
+        });
+    }
+
+    /// <summary>
     /// Synchronizes the taskbar Jump List and Explorer context menus with whether a LEX source repository is available.
     /// </summary>
     internal static void Refresh(Application app = null)

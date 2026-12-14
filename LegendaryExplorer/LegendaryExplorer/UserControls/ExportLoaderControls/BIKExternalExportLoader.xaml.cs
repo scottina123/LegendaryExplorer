@@ -253,6 +253,28 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             TextureCacheComboBox.SelectionChanged += TextureCacheComboBox_SelectionChanged;
         }
 
+        private static bool _libVlcCoreInitialized;
+        private static readonly object _libVlcCoreInitLock = new();
+
+        private static void EnsureLibVlcCoreInitialized()
+        {
+            if (_libVlcCoreInitialized)
+            {
+                return;
+            }
+
+            lock (_libVlcCoreInitLock)
+            {
+                if (_libVlcCoreInitialized)
+                {
+                    return;
+                }
+
+                LibVLCSharp.Shared.Core.Initialize();
+                _libVlcCoreInitialized = true;
+            }
+        }
+
         private void EnsureVlcInitialized()
         {
             if (_disposed || mediaPlayer != null)
@@ -260,6 +282,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
+            EnsureLibVlcCoreInitialized();
             libvlc = new LibVLC();
             mediaPlayer = new MediaPlayer(libvlc);
             mediaPlayer.Playing += OnPlaying;

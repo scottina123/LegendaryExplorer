@@ -34,6 +34,16 @@ namespace LegendaryExplorer
             string[] commandLineArgs = Environment.GetCommandLineArgs();
             bool isRebuildAndLaunch = CommandLineArgs.IsRebuildAndLaunchRequest(commandLineArgs);
 
+            // Fast-path forwarding whenever LEX is already running so taskbar clicks, Explorer launches,
+            // double-clicked .pcc files, and --rebuild-and-launch skip WPF startup completely.
+            var preAcquiredSingleInstance = new SingleInstance.SingleInstance(Misc.AppDirectories.AppDataFolderName);
+            if (!preAcquiredSingleInstance.IsFirstInstance)
+            {
+                preAcquiredSingleInstance.PassArgumentsToFirstInstance(commandLineArgs.Skip(1).ToArray());
+                preAcquiredSingleInstance.Dispose();
+                return;
+            }
+
             try
             {
                 if (!Directory.Exists(Misc.AppDirectories.AppDataFolder))
@@ -48,19 +58,6 @@ namespace LegendaryExplorer
                 // Multicore JIT profiling is strictly a best-effort startup optimization.
             }
 
-            // Fast-path forwarding for --rebuild-and-launch when LEX is already running so we don't pay WPF startup cost.
-            SingleInstance.SingleInstance preAcquiredSingleInstance = null;
-            if (isRebuildAndLaunch)
-            {
-                preAcquiredSingleInstance = new SingleInstance.SingleInstance(Misc.AppDirectories.AppDataFolderName);
-                if (!preAcquiredSingleInstance.IsFirstInstance)
-                {
-                    preAcquiredSingleInstance.PassArgumentsToFirstInstance(commandLineArgs.Skip(1).ToArray());
-                    preAcquiredSingleInstance.Dispose();
-                    return;
-                }
-            }
-
             TaskbarIdentity.InitializeProcess();
 
             if (!IsInitialPccOpenRequest(commandLineArgs) && !isRebuildAndLaunch)
@@ -73,7 +70,7 @@ namespace LegendaryExplorer
             app.Run();
         }
 
-        private static bool IsInitialPccOpenRequest(string[] args)
+        internal static bool IsInitialPccOpenRequest(string[] args)
         {
             for (int i = 1; i < args.Length; i++)
             {

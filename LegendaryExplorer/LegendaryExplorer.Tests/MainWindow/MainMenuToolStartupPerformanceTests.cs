@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -7,6 +8,7 @@ using System.Windows.Threading;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI;
+using LegendaryExplorer.Startup;
 using LegendaryExplorer.Tools.CoalescedEditor;
 using LegendaryExplorer.Tools.LevelEditor;
 using LegendaryExplorer.Tools.LevelEditor.Scene3D;
@@ -184,6 +186,61 @@ public class MainMenuToolStartupPerformanceTests
         {
             seedWindow?.Close();
             restoredWindow?.Close();
+            try
+            {
+                if (Directory.Exists(tempRoot))
+                {
+                    Directory.Delete(tempRoot, recursive: true);
+                }
+            }
+            catch
+            {
+                // Ignore transient temp cleanup locks.
+            }
+        }
+    }
+
+    [TestMethod]
+    public void AppBoot_GetPhysicalProcessorCoreCount_ReturnsPositiveCountWithoutWmiDelay()
+    {
+        var sw = Stopwatch.StartNew();
+        int cores = AppBoot.GetPhysicalProcessorCoreCount();
+        sw.Stop();
+
+        Assert.IsTrue(cores >= 1 && cores <= Environment.ProcessorCount,
+            $"Expected physical core count in [1..{Environment.ProcessorCount}], got {cores}.");
+        Assert.IsTrue(sw.ElapsedMilliseconds < 250,
+            $"Physical core detection should be near-instant without WMI, took {sw.ElapsedMilliseconds} ms.");
+    }
+
+    [TestMethod]
+    public async Task CommandLineArgs_PreopenPackage_WarmsCacheAndDisposesCleanlyOnCancel()
+    {
+        Task<IMEPackage> missingTask = CommandLineArgs.StartPreopenPackage(Path.Combine(Path.GetTempPath(), $"missing_{Guid.NewGuid():N}.pcc"));
+        Assert.IsNull(await missingTask);
+
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"LEX_PreopenTest_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        string pccPath = Path.Combine(tempRoot, "PreopenSample.pcc");
+        try
+        {
+            using (IMEPackage created = MEPackageHandler.CreateMemoryEmptyPackage(pccPath, MEGame.LE3))
+            {
+                ExportCreator.CreateExport(created, "PreopenObj", "Object");
+                created.Save(pccPath);
+            }
+
+            Task<IMEPackage> preopenTask = CommandLineArgs.StartPreopenPackage(pccPath);
+            IMEPackage preopened = await preopenTask;
+            Assert.IsNotNull(preopened);
+            Assert.AreEqual(MEGame.LE3, preopened.Game);
+
+            CommandLineArgs.DisposePreopenedPackageAsync(preopenTask);
+            Assert.IsFalse(MEPackageHandler.IsPackageInUse(pccPath),
+                "Cancelling the tool selector must release the temporary preopen reference.");
+        }
+        finally
+        {
             try
             {
                 if (Directory.Exists(tempRoot))

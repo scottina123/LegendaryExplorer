@@ -4,10 +4,13 @@ using System.CommandLine;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Forms.Integration;
+using System.Windows.Threading;
 using FontAwesome5;
 using FontAwesome5.Extensions;
 using LegendaryExplorer.GameInterop;
@@ -23,6 +26,7 @@ using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Unreal.ObjectInfo;
 using Piccolo;
 using Serilog;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
@@ -36,6 +40,8 @@ namespace LegendaryExplorer.Startup
     {
         private static bool IsLoaded;
         private static Queue<string[]> Arguments;
+        private static readonly object ArgumentsLock = new();
+        private static RootCommand _cliHandler;
 
         /// <summary>
         /// Invoked during the splash screen sequence for the application
@@ -45,8 +51,14 @@ namespace LegendaryExplorer.Startup
             AppTypography.Initialize();
             app.Resources = (ResourceDictionary)Application.LoadComponent(new Uri("/LegendaryExplorer;component/AppResources.xaml", UriKind.Relative));
 
-            Arguments = new Queue<string[]>();
-            Arguments.Enqueue(Environment.GetCommandLineArgs());
+            string[] rawCommandLineArgs = Environment.GetCommandLineArgs();
+            string[] initialArgs = rawCommandLineArgs.Length > 1 ? rawCommandLineArgs.Skip(1).ToArray() : Array.Empty<string>();
+            bool isInitialPccOpen = App.IsInitialPccOpenRequest(rawCommandLineArgs);
+
+            lock (ArgumentsLock)
+            {
+                Arguments = new Queue<string[]>();
+            }
 
             // Prevent working directory from being locked if opened via file assoc
             // We must do this this way for single file support as it will otherwise return dll instead
@@ -55,20 +67,16 @@ namespace LegendaryExplorer.Startup
             //Peregrine's Dispatcher (for WPF Treeview selecting on virtualized lists)
             DispatcherHelper.Initialize();
 
+            //set up AppData Folder before loading settings
+            if (!Directory.Exists(AppDirectories.AppDataFolder))
+            {
+                Directory.CreateDirectory(AppDirectories.AppDataFolder);
+            }
+
             Settings.LoadSettings();
             SyntaxInfo.LoadFromSettings();
             PCanvas.InitialBackColorProvider = () => DarkThemePalette.Current?.Canvas ?? System.Drawing.Color.White;
             initCoreLib();
-
-            // AppCenter setup
-#if !DEBUG
-            //We should only track things like this in release mode so we don't pollute our dataset
-            if (Settings.Global_Analytics_Enabled && Misc.Telemetry.APIKeys.HasAppCenterKey)
-            {
-                Microsoft.AppCenter.AppCenter.Start(Misc.Telemetry.APIKeys.AppCenterKey,
-                                                    typeof(Microsoft.AppCenter.Analytics.Analytics), typeof(Microsoft.AppCenter.Crashes.Crashes));
-            }
-#endif
 
             // Winforms setup
             System.Windows.Forms.Application.EnableVisualStyles();
@@ -87,77 +95,194 @@ namespace LegendaryExplorer.Startup
             //force fontawesome's icons into memory, so that it won't need to happen when the main window is opening 
             EFontAwesomeIcon.None.GetUnicode();
 
-            // Initialize VLC
-            LibVLCSharp.Shared.Core.Initialize();
-
-            //set up AppData Folder
-            if (!Directory.Exists(AppDirectories.AppDataFolder))
-            {
-                Directory.CreateDirectory(AppDirectories.AppDataFolder);
-            }
-
-            Settings.LoadSettings();
-            
             // Apply theme based on settings
             ThemeManager.ApplyTheme();
 
-            ToolSet.Initialize();
+            // Physical core count via Win32 (~0.1ms) instead of WMI Win32_Processor (up to 1-2s).
+            App.CoreCount = GetPhysicalProcessorCoreCount();
+
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             app.Dispatcher.UnhandledException += App.OnDispatcherUnhandledException; //only start handling them after bootup
 
-            RootCommand cliHandler = CommandLineArgs.CreateCLIHandler();
-            Task.Run(() =>
+            if (isInitialPccOpen)
             {
-                //Fetch core count from WMI - this can take like 1-2 seconds
+                // When launched by double-clicking a .pcc while LEX is closed, show the tool selector
+                // immediately without waiting for ToolSet or LEXMainWindow construction first.
+                InvokeCliArgs(initialArgs);
+            }
+
+            ToolSet.Initialize();
+            var mainWindow = new LEXMainWindow();
+            app.MainWindow = mainWindow;
+            app.ShutdownMode = ShutdownMode.OnMainWindowClose;
+            IsLoaded = true;
+
+            if (!isInitialPccOpen && initialArgs.Length > 0)
+            {
+                InvokeCliArgs(initialArgs);
+            }
+
+            while (TryDequeuePendingArgs(out string[] queuedArgs))
+            {
+                if (queuedArgs.Length > 0)
+                {
+                    InvokeCliArgs(queuedArgs);
+                }
+            }
+
+            Window startupOpenedTool = Application.Current.Windows.OfType<Window>()
+                .LastOrDefault(w => w != mainWindow && w.IsVisible);
+
+            mainWindow.TransitionFromSplashToMainWindow();
+
+            GameController.InitializeMessageHook(mainWindow);
+
+            startupOpenedTool?.RestoreAndBringToFront();
+
+            StartPostBootWork(app);
+        }
+
+        private static void InvokeCliArgs(string[] args)
+        {
+            if (args == null || args.Length == 0)
+            {
+                return;
+            }
+
+            _cliHandler ??= CommandLineArgs.CreateCLIHandler();
+            _cliHandler.InvokeAsync(args).GetAwaiter().GetResult();
+        }
+
+        private static bool TryDequeuePendingArgs(out string[] args)
+        {
+            lock (ArgumentsLock)
+            {
+                if (Arguments != null && Arguments.Count > 0)
+                {
+                    args = Arguments.Dequeue();
+                    return true;
+                }
+            }
+
+            args = null;
+            return false;
+        }
+
+        private static void StartPostBootWork(App app)
+        {
+            app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => DevShellIntegration.RefreshAsync(app));
+
+            var backgroundBootThread = new Thread(() =>
+            {
                 try
                 {
-                    App.CoreCount = 2;
-                    foreach (var item in new System.Management.ManagementObjectSearcher("Select NumberOfCores from Win32_Processor").Get())
+#if !DEBUG
+                    // We should only track things like this in release mode so we don't pollute our dataset
+                    if (Settings.Global_Analytics_Enabled && Misc.Telemetry.APIKeys.HasAppCenterKey)
                     {
-                        App.CoreCount = int.Parse(item["NumberOfCores"].ToString());
+                        Microsoft.AppCenter.AppCenter.Start(Misc.Telemetry.APIKeys.AppCenterKey,
+                            typeof(Microsoft.AppCenter.Analytics.Analytics), typeof(Microsoft.AppCenter.Crashes.Crashes));
+                    }
+#endif
+                    var mpc1 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE1);
+                    if (mpc1.Mods.IsEmpty()) mpc1.LoadModsFromDisk(AppDirectories.AppDataFolder);
+                    var mpc2 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE2);
+                    if (mpc2.Mods.IsEmpty()) mpc2.LoadModsFromDisk(AppDirectories.AppDataFolder);
+                    var mpc3 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE3);
+                    if (mpc3.Mods.IsEmpty()) mpc3.LoadModsFromDisk(AppDirectories.AppDataFolder);
+                    LegendaryExplorerCore.PlotDatabase.PlotDatabases.LoadAllUserPlotLabels(AppDirectories.AppDataFolder);
+
+                    // Prewarm AssetDB only after mod plot databases and user plot labels are loaded.
+                    Tools.AssetDatabase.AssetDBCache.PrewarmDefaultDatabase();
+
+                    // 08/13/2022 - Custom Class Inventory & Startup Files
+                    CustomFilesManagerWindow.InventoryCustomAssetDirectories();
+                    CustomFilesManagerWindow.InstallCustomStartupFiles();
+
+                    // Prewarm lazy UnrealObjectInfo property databases in the background so opening
+                    // the first package in any game avoids on-demand JSON parse latency.
+                    PrewarmPropertyDatabases();
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Background post-boot work failed: {ex.Message}");
+                }
+            })
+            {
+                IsBackground = true,
+                Priority = ThreadPriority.BelowNormal,
+                Name = "LEX PostBoot Prewarm"
+            };
+            backgroundBootThread.Start();
+        }
+
+        private static void PrewarmPropertyDatabases()
+        {
+            MEGame[] games =
+            [
+                MEGame.LE3,
+                MEGame.LE2,
+                MEGame.LE1,
+                MEGame.ME3,
+                MEGame.ME2,
+                MEGame.ME1,
+                MEGame.LMP,
+                MEGame.UDK
+            ];
+
+            Parallel.ForEach(games,
+                new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2)) },
+                game => _ = GlobalUnrealObjectInfo.GetClasses(game));
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetLogicalProcessorInformationEx(int relationshipType, IntPtr buffer, ref uint returnedLength);
+
+        internal static int GetPhysicalProcessorCoreCount()
+        {
+            const int relationProcessorCore = 0;
+            try
+            {
+                uint length = 0;
+                GetLogicalProcessorInformationEx(relationProcessorCore, IntPtr.Zero, ref length);
+                if (length > 0)
+                {
+                    IntPtr buffer = Marshal.AllocHGlobal((int)length);
+                    try
+                    {
+                        if (GetLogicalProcessorInformationEx(relationProcessorCore, buffer, ref length))
+                        {
+                            int coreCount = 0;
+                            long offset = 0;
+                            while (offset < length)
+                            {
+                                // SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX begins with: int Relationship, uint Size
+                                int size = Marshal.ReadInt32(buffer, (int)offset + sizeof(int));
+                                if (size <= 0)
+                                {
+                                    break;
+                                }
+                                coreCount++;
+                                offset += size;
+                            }
+                            if (coreCount > 0)
+                            {
+                                return coreCount;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(buffer);
                     }
                 }
-                catch
-                {
-                    Debug.WriteLine("Unable to determine core count from WMI, defaulting to 2");
-                }
-
-                // 08/13/2022 - Custom Class Inventory
-                CustomFilesManagerWindow.InventoryCustomAssetDirectories();
-
-                // 08/13/2022 - Custom Startup Files
-                CustomFilesManagerWindow.InstallCustomStartupFiles();
-            }).ContinueWithOnUIThread(x =>
+            }
+            catch
             {
-                var mainWindow = new LEXMainWindow();
-                app.MainWindow = mainWindow;
-                app.ShutdownMode = ShutdownMode.OnMainWindowClose;
-                DevShellIntegration.Refresh(app);
-                IsLoaded = true;
+                // Fall back below if Win32 API fails.
+            }
 
-                while (Arguments.Any())
-                {
-                    cliHandler.InvokeAsync(Arguments.Dequeue()).GetAwaiter().GetResult();
-                }
-
-                Window startupOpenedTool = Application.Current.Windows.OfType<Window>()
-                    .LastOrDefault(w => w != mainWindow && w.IsVisible);
-
-                mainWindow.TransitionFromSplashToMainWindow();
-
-                GameController.InitializeMessageHook(mainWindow);
-
-                startupOpenedTool?.RestoreAndBringToFront();
-            });
-
-            var mpc1 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE1);
-            if (mpc1.Mods.IsEmpty()) mpc1.LoadModsFromDisk(AppDirectories.AppDataFolder);
-            var mpc2 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE2);
-            if (mpc2.Mods.IsEmpty()) mpc2.LoadModsFromDisk(AppDirectories.AppDataFolder);
-            var mpc3 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE3);
-            if (mpc3.Mods.IsEmpty()) mpc3.LoadModsFromDisk(AppDirectories.AppDataFolder);
-            LegendaryExplorerCore.PlotDatabase.PlotDatabases.LoadAllUserPlotLabels(AppDirectories.AppDataFolder);
-            Tools.AssetDatabase.AssetDBCache.PrewarmDefaultDatabase();
+            return Math.Max(2, Environment.ProcessorCount / 2);
         }
 
         private static void initCoreLib()
@@ -177,7 +302,7 @@ namespace LegendaryExplorer.Startup
             // This makes LECLog messages go to the debug console.
             Log.Logger = CreateLogger();
 #endif
-            LegendaryExplorerCoreLib.InitLib(TaskScheduler.FromCurrentSynchronizationContext(), packageSaveFailed, Log.Logger);
+            LegendaryExplorerCoreLib.InitLib(TaskScheduler.FromCurrentSynchronizationContext(), packageSaveFailed, Log.Logger, usePropertyDBLazyLoad: true);
             PackageSaver.PackageSaveReferenceWarningCallback = PackageSaveService.ConfirmReferenceIssues;
             PackageSaver.PackageSaveDuplicateWarningCallback = PackageSaveService.ConfirmDuplicateIssues;
             CoreLibSettingsBridge.MapSettingsIntoBridge();
@@ -218,21 +343,21 @@ namespace LegendaryExplorer.Startup
         {
             if (IsLoaded)
             {
-                if (args.Length is 0)
+                if (args == null || args.Length is 0)
                 {
-                    App.Instance.MainWindow.SetForegroundWindow();
+                    Application.Current?.Dispatcher.BeginInvoke(() => App.Instance?.MainWindow?.RestoreAndBringToFront());
                 }
                 else
                 {
-                    Application.Current.Dispatcher.Invoke(() =>
-                    {
-                        CommandLineArgs.CreateCLIHandler().InvokeAsync(args);
-                    });
+                    Application.Current?.Dispatcher.BeginInvoke(() => InvokeCliArgs(args));
                 }
             }
             else
             {
-                Arguments.Enqueue(args);
+                lock (ArgumentsLock)
+                {
+                    Arguments?.Enqueue(args ?? Array.Empty<string>());
+                }
             }
         }
     }
