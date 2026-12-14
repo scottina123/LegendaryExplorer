@@ -267,14 +267,64 @@
                 </DockPanel>
                 <Grid Grid.Column="2" Visibility="{Binding Pcc, Converter={StaticResource NullVisibilityConverter}, FallbackValue=Collapsed}" 
                       IsEnabled="{Binding IsRendererBusy, Converter={StaticResource BoolEnabledConverter}, ConverterParameter='Not'}">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition MinHeight="5" MaxHeight="5" Height="5"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-                    <exportLoaderControls:InterpreterExportLoader x:Name="InterpreterTab_Interpreter" HideHexBox="True"/>
-                    <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch"/>
-                    <exportLoaderControls:BinaryInterpreterWPF x:Name="BinaryInterpreterTab_BinaryInterpreter" Grid.Row="2" HideHexBox="True" AlwaysLoadRegardlessOfSize="True" HostingControl="{Binding RelativeSource={RelativeSource AncestorType=Window}}"/>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="0" x:Name="TextureSidePane_GridSplitter_ColumnDefinition"/>
+                        <ColumnDefinition Width="0" x:Name="TextureSidePane_ColumnDefinition"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid Grid.Column="0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition MinHeight="5" MaxHeight="5" Height="5"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <exportLoaderControls:InterpreterExportLoader x:Name="InterpreterTab_Interpreter" HideHexBox="True"/>
+                        <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch"/>
+                        <exportLoaderControls:BinaryInterpreterWPF x:Name="BinaryInterpreterTab_BinaryInterpreter" Grid.Row="2" HideHexBox="True" AlwaysLoadRegardlessOfSize="True" HostingControl="{Binding RelativeSource={RelativeSource AncestorType=Window}}"/>
+                    </Grid>
+                    <GridSplitter x:Name="TextureSidePane_GridSplitter"
+                                  Grid.Column="1"
+                                  HorizontalAlignment="Stretch"
+                                  Visibility="Collapsed"
+                                  ResizeDirection="Columns"
+                                  ResizeBehavior="PreviousAndNext"/>
+                    <Border x:Name="TextureSidePaneBorder"
+                            Grid.Column="2"
+                            Visibility="Collapsed"
+                            BorderThickness="1,0,0,0"
+                            BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                            Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Top"
+                                    Padding="6,4"
+                                    BorderThickness="0,0,0,1"
+                                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                    Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                                <DockPanel>
+                                    <Button x:Name="TextureSidePaneCloseButton"
+                                            DockPanel.Dock="Right"
+                                            Content="✕"
+                                            Padding="6,0"
+                                            Margin="4,0,0,0"
+                                            ToolTip="Close texture panel"
+                                            Click="CloseTextureSidePaneButton_Click"/>
+                                    <Button x:Name="TextureSidePanePopOutButton"
+                                            DockPanel.Dock="Right"
+                                            Content="Pop out"
+                                            Padding="6,0"
+                                            Margin="4,0,0,0"
+                                            ToolTip="Open this texture in a separate Texture Viewer window"
+                                            Visibility="Collapsed"
+                                            Click="PopOutTextureSidePaneButton_Click"/>
+                                    <TextBlock x:Name="TextureSidePaneTitle"
+                                               VerticalAlignment="Center"
+                                               FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                            </Border>
+                            <ContentControl x:Name="TextureSidePaneHost"/>
+                        </DockPanel>
+                    </Border>
                 </Grid>
                 <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch"  Visibility="{Binding Pcc, Converter={StaticResource NullVisibilityConverter}, FallbackValue=Collapsed}"/>
                 <DockPanel Grid.Column="4" Visibility="{Binding Pcc, Converter={StaticResource NullVisibilityConverter}}">

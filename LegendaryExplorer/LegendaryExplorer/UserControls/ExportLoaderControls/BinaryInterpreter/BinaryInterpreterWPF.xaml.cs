@@ -7,7 +7,9 @@ using System.Runtime;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
@@ -27,12 +29,20 @@ using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.UserControls.ExportLoaderControls
 {
+    public sealed class SelectedTextureReferenceEventArgs(IEntry textureEntry, bool forceReopen = false) : EventArgs
+    {
+        public IEntry TextureEntry { get; } = textureEntry;
+        public bool ForceReopen { get; } = forceReopen;
+    }
+
     /// <summary>
     /// Interaction logic for BinaryInterpreterWPF.xaml
     /// </summary>
     public partial class BinaryInterpreterWPF : ExportLoaderControl
     {
         public event EventHandler MaterialTextureChanged;
+        public event EventHandler<SelectedTextureReferenceEventArgs> SelectedTextureReferenceChanged;
+        private bool _suppressTextureSelectionChanged;
         public bool SubstituteImageForHexBox
         {
             get => (bool)GetValue(SubstituteImageForHexBoxProperty);
@@ -677,15 +687,30 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     OnDemand_Panel.Visibility = Visibility.Collapsed;
                     LoadedContent_Panel.Visibility = Visibility.Visible;
                     InitializeInlineEditors(result);
-                    TreeViewItems.Replace(result);
-                    ApplyWwiseStreamFilter();
+                    bool isReloadingSameExport = PreviousLoadedUIndex == CurrentLoadedExport?.UIndex;
+                    _suppressTextureSelectionChanged = isReloadingSameExport;
+                    try
+                    {
+                        TreeViewItems.Replace(result);
+                        ApplyWwiseStreamFilter();
+                    }
+                    finally
+                    {
+                        _suppressTextureSelectionChanged = false;
+                    }
+
                     if (pendingReferenceIssue is not null)
                     {
                         SelectPendingReferenceIssue();
                     }
-                    else if (PreviousLoadedUIndex == CurrentLoadedExport?.UIndex)
+                    else if (isReloadingSameExport)
                     {
-                        RestoreTreeState(result);
+                        BinInterpNode restoredNode = RestoreTreeState(result);
+                        NotifySelectedTextureReferenceChanged(restoredNode);
+                    }
+                    else
+                    {
+                        NotifySelectedTextureReferenceChanged(BinaryInterpreter_TreeView.SelectedItem as BinInterpNode);
                     }
                 });
         }
@@ -719,7 +744,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
-        private void RestoreTreeState(BinInterpNode root)
+        private BinInterpNode RestoreTreeState(BinInterpNode root)
         {
             var selectedNode = RestoreTreeState(root, "0");
             if (selectedNode is not null)
@@ -730,6 +755,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     selectedNode.IsSelected = true;
                 }, DispatcherPriority.ContextIdle);
             }
+            return selectedNode;
         }
 
         private BinInterpNode RestoreTreeState(BinInterpNode node, string path)
@@ -747,6 +773,75 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             return selectedNode;
+        }
+
+        internal static IEntry ResolveSelectedTextureEntry(BinInterpNode node, ExportEntry currentExport)
+        {
+            if (node is not { IsTextureReference: true } || currentExport?.FileRef is not { } package)
+            {
+                return null;
+            }
+
+            int index;
+            try
+            {
+                index = node.GetObjectRefValue(currentExport);
+            }
+            catch
+            {
+                return null;
+            }
+
+            if (index == 0)
+            {
+                return null;
+            }
+
+            IEntry entry = package.GetEntry(index);
+            return InterpreterExportLoader.IsPreviewableTextureEntry(entry) ? entry : null;
+        }
+
+        private void NotifySelectedTextureReferenceChanged(BinInterpNode node, bool forceReopen = false)
+        {
+            if (_suppressTextureSelectionChanged)
+            {
+                return;
+            }
+
+            SelectedTextureReferenceChanged?.Invoke(
+                this,
+                new SelectedTextureReferenceEventArgs(ResolveSelectedTextureEntry(node, CurrentLoadedExport), forceReopen));
+        }
+
+        private void BinaryNode_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is not FrameworkElement { DataContext: BinInterpNode node } || IsClickInsideButton(e.OriginalSource))
+            {
+                return;
+            }
+
+            if (!node.IsSelected)
+            {
+                node.IsProgramaticallySelecting = false;
+                node.IsSelected = true;
+            }
+            else if (e.ClickCount == 1 && ReferenceEquals(BinaryInterpreter_TreeView.SelectedItem, node))
+            {
+                NotifySelectedTextureReferenceChanged(node, forceReopen: true);
+            }
+        }
+
+        private static bool IsClickInsideButton(object originalSource)
+        {
+            for (DependencyObject current = originalSource as DependencyObject; current != null;)
+            {
+                if (current is ButtonBase)
+                {
+                    return true;
+                }
+                current = VisualTreeHelper.GetParent(current) ?? LogicalTreeHelper.GetParent(current);
+            }
+            return false;
         }
 
         private void BinaryNode_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -1615,6 +1710,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 timer.Start();
             }
             CurrentLoadedExport = null;
+            NotifySelectedTextureReferenceChanged(null);
         }
 
         private void BinaryInterpreter_SaveHexChanges_Click(object sender, RoutedEventArgs e)
@@ -1632,6 +1728,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void BinaryInterpreter_TreeViewSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
+            NotifySelectedTextureReferenceChanged(BinaryInterpreter_TreeView.SelectedItem as BinInterpNode);
             BinaryInterpreter_Hexbox.UnhighlightAll();
             var SupportedEditorSetElements = new List<FrameworkElement>();
             switch (BinaryInterpreter_TreeView.SelectedItem)

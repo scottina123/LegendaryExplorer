@@ -144,7 +144,7 @@
                               VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.IsVirtualizing="True" ItemsSource="{Binding TreeViewItems}">
                         <TreeView.Resources>
                             <HierarchicalDataTemplate DataType="{x:Type exportLoaderControls:BinInterpNode}" ItemsSource="{Binding Items}">
-                                <StackPanel Orientation="Horizontal">
+                                <StackPanel Orientation="Horizontal" PreviewMouseLeftButtonDown="BinaryNode_PreviewMouseLeftButtonDown">
                                     <TextBlock Text="{Binding InlineLabel}" Visibility="{Binding ShowHeader, Converter={StaticResource BoolToVisibilityConverter}}">
                                         <b:Interaction.Triggers>
                                             <b:EventTrigger EventName="PreviewMouseRightButtonDown">

@@ -44,18 +44,24 @@ namespace LegendaryExplorer.Tools.Meshplorer
             get => _currentExport;
             set
             {
+                bool isSameExport = ReferenceEquals(_currentExport, value);
                 _animationLoading?.Cancel();
                 if (value?.Game != _currentExport?.Game)
                     _selectedAnimationEntry = null;
                 SetProperty(ref _currentExport, value);
                 if (value == null)
                 {
+                    ClearTextureSidePane();
                     BinaryInterpreterTab_BinaryInterpreter.UnloadExport();
                     InterpreterTab_Interpreter.UnloadExport();
                     Mesh3DViewer.UnloadExport();
                 }
                 else
                 {
+                    if (!isSameExport)
+                    {
+                        ClearTextureSidePane();
+                    }
                     BinaryInterpreterTab_BinaryInterpreter.LoadExport(CurrentExport);
                     InterpreterTab_Interpreter.LoadExport(CurrentExport);
                     Mesh3DViewer.LoadExport(CurrentExport);
@@ -84,6 +90,7 @@ namespace LegendaryExplorer.Tools.Meshplorer
                 if (CurrentExport != null)
                     Mesh3DViewer.LoadExport(CurrentExport);
             };
+            BinaryInterpreterTab_BinaryInterpreter.SelectedTextureReferenceChanged += BinaryInterpreter_SelectedTextureReferenceChanged;
             MeshesView.Filter = FilterExportList;
             RecentsController.InitRecentControl(enableRecents ? Toolname : null, Recents_MenuItem, fileToOpen => LoadFile(fileToOpen));
         }
@@ -286,6 +293,7 @@ namespace LegendaryExplorer.Tools.Meshplorer
                 StatusBar_LeftMostText.Text =
                     $"Loading {Path.GetFileName(s)} ({FileSize.FormatSize(new FileInfo(s).Length)})";
                 Dispatcher.Invoke(new Action(() => { }), DispatcherPriority.ContextIdle, null);
+                ClearTextureSidePane();
                 LoadMEPackage(s);
 
                 MeshExports.ReplaceAll(Pcc.Exports.Where(Mesh3DViewer.CanParse));
@@ -349,6 +357,8 @@ namespace LegendaryExplorer.Tools.Meshplorer
             {
                 RefreshMeshExports();
             }
+
+            HandleTextureSidePanePackageUpdates(updates);
         }
 
         private void Window_DragOver(object sender, DragEventArgs e)
@@ -396,6 +406,8 @@ namespace LegendaryExplorer.Tools.Meshplorer
             _animationCatalog = null;
             CurrentExport = null;
             Mesh3DViewer.IsBusyChanged -= RendererIsBusyChanged;
+            BinaryInterpreterTab_BinaryInterpreter.SelectedTextureReferenceChanged -= BinaryInterpreter_SelectedTextureReferenceChanged;
+            DisposeTextureSidePane();
             BinaryInterpreterTab_BinaryInterpreter.Dispose();
             InterpreterTab_Interpreter.Dispose();
             Mesh3DViewer.Dispose();

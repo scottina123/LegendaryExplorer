@@ -45,6 +45,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
     /// </summary>
     public partial class TextureViewerExportLoader : ExportLoaderControl, ISceneRenderContextConfigurable
     {
+        public event EventHandler<ExportEntry> TextureModified;
+        internal bool IsModifyingTexture { get; private set; }
+
         // Renderer
         private TextureRenderContext TextureContext { get; } = new TextureRenderContext();
         public ObservableCollectionExtended<Texture2DMipInfo> MipList { get; } = new ObservableCollectionExtended<Texture2DMipInfo>();
@@ -411,8 +414,22 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
 
             ExportEntry export = CurrentLoadedExport;
-            if (await TextureFileActions.MoveToTfcAsync(export, this, HostingControl) && CurrentLoadedExport == export)
-                LoadExport(export);
+            bool modified;
+            IsModifyingTexture = true;
+            try
+            {
+                modified = await TextureFileActions.MoveToTfcAsync(export, this, HostingControl);
+            }
+            finally
+            {
+                IsModifyingTexture = false;
+            }
+            if (modified)
+            {
+                if (CurrentLoadedExport == export)
+                    LoadExport(export);
+                TextureModified?.Invoke(this, export);
+            }
         }
 
         private void DropTopMip()
@@ -421,20 +438,29 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
 
             ExportEntry export = CurrentLoadedExport;
-            var props = export.GetProperties();
+            IsModifyingTexture = true;
+            try
+            {
+                var props = export.GetProperties();
 
-            // Note: This will not remove TFC data if streamed mips are all removed.
-            // Hopefully a dev doesn't do this
-            // I'm sure someday I will read this comment again and regret it
-            // -Mgamerz
-            var tex = ObjectBinary.From<UTexture2D>(export);
-            tex.Mips.RemoveAt(Mips_ListBox.SelectedIndex);
-            props.GetProp<IntProperty>("SizeX").Value = tex.Mips[0].SizeX;
-            props.GetProp<IntProperty>("SizeY").Value = tex.Mips[0].SizeY;
-            props.GetProp<IntProperty>("MipTailBaseIdx").Value = tex.Mips.Count - 1; // 0 based
-            export.WritePropertiesAndBinary(props, tex);
+                // Note: This will not remove TFC data if streamed mips are all removed.
+                // Hopefully a dev doesn't do this
+                // I'm sure someday I will read this comment again and regret it
+                // -Mgamerz
+                var tex = ObjectBinary.From<UTexture2D>(export);
+                tex.Mips.RemoveAt(Mips_ListBox.SelectedIndex);
+                props.GetProp<IntProperty>("SizeX").Value = tex.Mips[0].SizeX;
+                props.GetProp<IntProperty>("SizeY").Value = tex.Mips[0].SizeY;
+                props.GetProp<IntProperty>("MipTailBaseIdx").Value = tex.Mips.Count - 1; // 0 based
+                export.WritePropertiesAndBinary(props, tex);
+            }
+            finally
+            {
+                IsModifyingTexture = false;
+            }
             if (CurrentLoadedExport == export)
                 LoadExport(export);
+            TextureModified?.Invoke(this, export);
         }
 
         private bool CanDropTopMip()
@@ -454,8 +480,22 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
 
             ExportEntry export = CurrentLoadedExport;
-            if (await TextureFileActions.ImportFromFileAsync(export, this, HostingControl) && CurrentLoadedExport == export)
-                LoadExport(export);
+            bool modified;
+            IsModifyingTexture = true;
+            try
+            {
+                modified = await TextureFileActions.ImportFromFileAsync(export, this, HostingControl);
+            }
+            finally
+            {
+                IsModifyingTexture = false;
+            }
+            if (modified)
+            {
+                if (CurrentLoadedExport == export)
+                    LoadExport(export);
+                TextureModified?.Invoke(this, export);
+            }
         }
 
         private void ExportToPNG()
