@@ -169,20 +169,28 @@ public class AssetDBStartupPerformanceTests
             window.UpdateLayout();
             Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Render);
 
-            // Hidden 3D viewports on unselected tabs must defer Direct3D resource creation until visible.
+            // Hidden heavy preview controls on unselected tabs must remain unconstructed until used.
+            Assert.IsNull(window.MeshRendererTab_MeshRenderer,
+                "Hidden MeshRenderer must be lazily instantiated on demand.");
+            Assert.IsNull(window.MaterialEditorExportLoader_Control,
+                "Hidden MaterialEditorExportLoader must be lazily instantiated on demand.");
+            Assert.IsNull(window.EmbeddedTextureViewerTab_EmbeddedTextureViewer,
+                "Hidden TextureViewerExportLoader must be lazily instantiated on demand.");
+            Assert.IsNull(window.BIKExternalExportLoaderTab_BIKExternalExportLoader,
+                "Hidden BIKExternalExportLoader must be lazily instantiated on demand.");
+            Assert.IsNull(window.SoundpanelWPF_ADB,
+                "Hidden Soundpanel must be lazily instantiated on demand.");
+            Assert.IsNull(window.GesturePreviewControl,
+                "Hidden GesturePreviewExportLoader must be lazily instantiated on demand.");
+            Assert.IsNull(window.MorphPreviewControl,
+                "Hidden MorphPreviewControl must be lazily instantiated on demand.");
+
+            // Remaining hidden 3D viewports on unselected tabs must defer Direct3D resource creation until visible.
             FieldInfo initiallyLoadedField = typeof(SceneRenderControl).GetField("InitiallyLoaded", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            Assert.IsFalse((bool)initiallyLoadedField.GetValue(window.MeshRendererTab_MeshRenderer.SceneViewer)!,
-                "Hidden MeshRenderer viewport must not initialize D3D resources when opening on the Files tab.");
             Assert.IsFalse((bool)initiallyLoadedField.GetValue(window.AnimPreviewControl.SceneViewer)!,
                 "Hidden AnimationPreviewControl viewport must not initialize D3D resources when opening on the Files tab.");
             Assert.IsFalse((bool)initiallyLoadedField.GetValue(window.VfxPreview.Viewport)!,
                 "Hidden VfxPreviewControl viewport must not initialize D3D resources when opening on the Files tab.");
-            Assert.IsFalse((bool)initiallyLoadedField.GetValue(window.MorphPreviewControl.SceneViewer)!,
-                "Hidden MorphPreviewControl viewport must not initialize D3D resources when opening on the Files tab.");
-
-            // Hidden BIKExternalExportLoader must not eagerly spawn LibVLC on window creation.
-            Assert.IsNull(window.BIKExternalExportLoaderTab_BIKExternalExportLoader.libvlc,
-                "Hidden BIKExternalExportLoader must defer LibVLC creation until movie playback.");
 
             // Verify lazy tab filter population on Materials (Tab 2) and Textures (Tab 4).
             window.CurrentGame = MEGame.LE3;

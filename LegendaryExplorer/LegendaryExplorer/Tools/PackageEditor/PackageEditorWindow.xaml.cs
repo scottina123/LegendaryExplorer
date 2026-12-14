@@ -203,6 +203,34 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         readonly Dictionary<ExportLoaderControl, TabItem> ExportLoaders = [];
 
+        private bool _exportLoadersInitialized;
+        internal InterpreterExportLoader InterpreterTab_Interpreter;
+        internal EntryMetadataExportLoader MetadataTab_MetadataEditor;
+        internal Bio2DAEditorWPF Bio2DATab_Bio2DAEditor;
+        internal TextureViewerExportLoader EmbeddedTextureViewerTab_EmbededTextureViewer;
+        internal BinaryInterpreterWPF BinaryInterpreterTab_BinaryInterpreter;
+        internal MeshRenderer MeshRendererTab_MeshRenderer;
+        internal BioStageEditor BioStageTab_BioStageEditor;
+        internal BioMorphFaceEditor MorphEditorTab_MorphEditor;
+        internal BytecodeEditor BytecodeTab_BytecodeEditor;
+        internal LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.UnrealScriptIDE ScriptTab_UnrealScriptIDE;
+        internal CurveEditor CurveTab_CurveEditor;
+        internal CurveEditor3D Curve3DTab_CurveEditor;
+        internal FaceFXAnimSetEditorControl FaceFXTab_Editor;
+        internal Soundpanel SoundTab_Soundpanel;
+        internal NativeScaleformExportLoader JPEXLauncherTab_JPEXLauncher;
+        internal TLKEditorExportLoader TlkEditorTab_TlkEditor;
+        internal MaterialGraphExportLoader MaterialGraphEditorTab_MaterialGraphLoader;
+        internal LegendaryExplorer.UserControls.ExportLoaderControls.MaterialEditor.MaterialEditorExportLoader MaterialEditorTab_MaterialEditorExportLoader;
+        internal ShaderExportLoader MaterialViewerTab_MaterialExportLoader;
+        internal BIKExternalExportLoader RADLauncherTab_BIKLauncher;
+        internal CollectionActorEditorExportLoader CollectionActorEditorTab_CollectionActorEditor;
+        internal ParticleSystemExportLoader ParticleSystemTab_ParticleSystemLoader;
+        internal ParticleModuleExportLoader ParticleModuleTab_ParticleModuleLoader;
+        internal AnimNodeExportLoader AnimNodeTab_AnimNodeLoader;
+        internal ActorPreviewControl ActorPreviewTab_ActorPreviewControl;
+        internal GesturePreviewExportLoader GesturePreviewTab_GesturePreview;
+
         private readonly bool _enableRecents;
 
         private CurrentViewMode _currentView;
@@ -6188,50 +6216,15 @@ namespace LegendaryExplorer.Tools.PackageEditor
             InitializeComponent();
             DataContext = this;
             ((FrameworkElement)Resources["EntryContextMenu"]).DataContext = this;
-            SoundTab_Soundpanel.NavigationRequested += Soundpanel_NavigationRequested;
 
-            //map export loaders to their tabs
-            ExportLoaders[InterpreterTab_Interpreter] = Interpreter_Tab;
-            ExportLoaders[MetadataTab_MetadataEditor] = Metadata_Tab;
-            ExportLoaders[SoundTab_Soundpanel] = Sound_Tab;
-            ExportLoaders[CurveTab_CurveEditor] = CurveEditor_Tab;
-            ExportLoaders[Curve3DTab_CurveEditor] = CurveEditor3D_Tab;
-            ExportLoaders[FaceFXTab_Editor] = FaceFXAnimSet_Tab;
-            ExportLoaders[Bio2DATab_Bio2DAEditor] = Bio2DAViewer_Tab;
-            ExportLoaders[BytecodeTab_BytecodeEditor] = Bytecode_Tab;
-            ExportLoaders[BinaryInterpreterTab_BinaryInterpreter] = BinaryInterpreter_Tab;
-            ExportLoaders[EmbeddedTextureViewerTab_EmbededTextureViewer] = EmbeddedTextureViewer_Tab;
-            ExportLoaders[CollectionActorEditorTab_CollectionActorEditor] = CollectionActorEditor_Tab;
-            ExportLoaders[ParticleSystemTab_ParticleSystemLoader] = ParticleSystem_Tab;
-            ExportLoaders[ParticleModuleTab_ParticleModuleLoader] = ParticleModule_Tab;
-            ExportLoaders[MeshRendererTab_MeshRenderer] = MeshRenderer_Tab;
-            ExportLoaders[BioStageTab_BioStageEditor] = BioStageEditor_Tab;
-            ExportLoaders[MorphEditorTab_MorphEditor] = MorphEditor_Tab;
-            ExportLoaders[JPEXLauncherTab_JPEXLauncher] = JPEXLauncher_Tab;
-            ExportLoaders[TlkEditorTab_TlkEditor] = TlkEditor_Tab;
-            ExportLoaders[MaterialGraphEditorTab_MaterialGraphLoader] = MaterialGraphEditor_Tab;
-            ExportLoaders[MaterialEditorTab_MaterialEditorExportLoader] = MaterialEditor_Tab;
-            ExportLoaders[MaterialViewerTab_MaterialExportLoader] = MaterialViewer_Tab;
-            ExportLoaders[ScriptTab_UnrealScriptIDE] = Script_Tab;
-            ExportLoaders[RADLauncherTab_BIKLauncher] = RADLaunch_Tab;
-            ExportLoaders[AnimNodeTab_AnimNodeLoader] = AnimNode_Tab;
-            ExportLoaders[ActorPreviewTab_ActorPreviewControl] = ActorPreview_Tab;
-            ExportLoaders[GesturePreviewTab_GesturePreview] = GesturePreview_Tab;
-
-            foreach (TabItem tab in ExportLoaders.Values)
+            foreach (TabItem tab in EditorTabs.Items.OfType<TabItem>())
             {
-                tab.Visibility = Visibility.Collapsed;
+                if (tab != Intro_Tab)
+                {
+                    tab.Visibility = Visibility.Collapsed;
+                }
             }
             Intro_Tab.IsSelected = true;
-
-            InterpreterTab_Interpreter.SetParentNameList(NamesList); //reference to this control for name editor set
-
-            BinaryInterpreterTab_BinaryInterpreter.SetParentNameList(NamesList); //reference to this control for name editor set
-            Bio2DATab_Bio2DAEditor.SetParentNameList(NamesList); //reference to this control for name editor set
-
-            InterpreterTab_Interpreter.UseAssetDatabaseOwnerFriendlyNames = true;
-            InterpreterTab_Interpreter.HideHexBox = Settings.PackageEditor_HideInterpreterHexBox;
-            InterpreterTab_Interpreter.ToggleHexbox_Button.Visibility = Visibility.Visible;
 
             if (enableRecents)
                 RecentsController.InitRecentControl(Toolname, Recents_MenuItem, fileName => LoadFile(fileName));
@@ -6247,6 +6240,135 @@ namespace LegendaryExplorer.Tools.PackageEditor
             };
         }
 
+        private void RegisterExportLoaderTab(TabItem tab, string name, ExportLoaderControl loader)
+        {
+            loader.Name = name;
+            tab.Content = loader;
+            ExportLoaders[loader] = tab;
+            if (FindName(name) is null)
+            {
+                RegisterName(name, loader);
+            }
+        }
+
+        /// <summary>
+        /// Lazily constructs and attaches all hidden export loader tabs the first time a package is loaded,
+        /// keeping empty Package Editor startup fast when opened from the main menu.
+        /// </summary>
+        private void EnsureExportLoadersInitialized()
+        {
+            if (_exportLoadersInitialized)
+            {
+                return;
+            }
+
+            _exportLoadersInitialized = true;
+
+            InterpreterTab_Interpreter = new InterpreterExportLoader
+            {
+                NavigateToEntryCommand = (RelayCommand)NavigateToEntryCommand,
+                OpenEntryInNewWindowCommand = (RelayCommand)OpenEntryInNewWindowCommand,
+                UseAssetDatabaseOwnerFriendlyNames = true,
+                HideHexBox = Settings.PackageEditor_HideInterpreterHexBox
+            };
+            InterpreterTab_Interpreter.bind(InterpreterExportLoader.SubstituteImageForHexBoxProperty, this, nameof(IsBusy));
+            InterpreterTab_Interpreter.SetParentNameList(NamesList);
+            InterpreterTab_Interpreter.ToggleHexbox_Button.Visibility = Visibility.Visible;
+            RegisterExportLoaderTab(Interpreter_Tab, nameof(InterpreterTab_Interpreter), InterpreterTab_Interpreter);
+
+            MetadataTab_MetadataEditor = new EntryMetadataExportLoader();
+            MetadataTab_MetadataEditor.bind(EntryMetadataExportLoader.SubstituteImageForHexBoxProperty, this, nameof(IsBusy));
+            RegisterExportLoaderTab(Metadata_Tab, nameof(MetadataTab_MetadataEditor), MetadataTab_MetadataEditor);
+
+            SoundTab_Soundpanel = new Soundpanel { HostingControl = this };
+            SoundTab_Soundpanel.NavigationRequested += Soundpanel_NavigationRequested;
+            RegisterExportLoaderTab(Sound_Tab, nameof(SoundTab_Soundpanel), SoundTab_Soundpanel);
+
+            CurveTab_CurveEditor = new CurveEditor();
+            RegisterExportLoaderTab(CurveEditor_Tab, nameof(CurveTab_CurveEditor), CurveTab_CurveEditor);
+
+            Curve3DTab_CurveEditor = new CurveEditor3D();
+            RegisterExportLoaderTab(CurveEditor3D_Tab, nameof(Curve3DTab_CurveEditor), Curve3DTab_CurveEditor);
+
+            FaceFXTab_Editor = new FaceFXAnimSetEditorControl();
+            RegisterExportLoaderTab(FaceFXAnimSet_Tab, nameof(FaceFXTab_Editor), FaceFXTab_Editor);
+
+            Bio2DATab_Bio2DAEditor = new Bio2DAEditorWPF();
+            Bio2DATab_Bio2DAEditor.SetParentNameList(NamesList);
+            RegisterExportLoaderTab(Bio2DAViewer_Tab, nameof(Bio2DATab_Bio2DAEditor), Bio2DATab_Bio2DAEditor);
+
+            BytecodeTab_BytecodeEditor = new BytecodeEditor();
+            BytecodeTab_BytecodeEditor.bind(BytecodeEditor.SubstituteImageForHexBoxProperty, this, nameof(IsBusy));
+            RegisterExportLoaderTab(Bytecode_Tab, nameof(BytecodeTab_BytecodeEditor), BytecodeTab_BytecodeEditor);
+
+            BinaryInterpreterTab_BinaryInterpreter = new BinaryInterpreterWPF
+            {
+                NavigateToEntryCommand = (RelayCommand)NavigateToEntryCommand,
+                OpenEntryInNewWindowCommand = (RelayCommand)OpenEntryInNewWindowCommand,
+                HostingControl = this
+            };
+            BinaryInterpreterTab_BinaryInterpreter.bind(BinaryInterpreterWPF.SubstituteImageForHexBoxProperty, this, nameof(IsBusy));
+            BinaryInterpreterTab_BinaryInterpreter.SetParentNameList(NamesList);
+            RegisterExportLoaderTab(BinaryInterpreter_Tab, nameof(BinaryInterpreterTab_BinaryInterpreter), BinaryInterpreterTab_BinaryInterpreter);
+
+            EmbeddedTextureViewerTab_EmbededTextureViewer = new TextureViewerExportLoader { HostingControl = this };
+            RegisterExportLoaderTab(EmbeddedTextureViewer_Tab, nameof(EmbeddedTextureViewerTab_EmbededTextureViewer), EmbeddedTextureViewerTab_EmbededTextureViewer);
+
+            CollectionActorEditorTab_CollectionActorEditor = new CollectionActorEditorExportLoader();
+            RegisterExportLoaderTab(CollectionActorEditor_Tab, nameof(CollectionActorEditorTab_CollectionActorEditor), CollectionActorEditorTab_CollectionActorEditor);
+
+            ParticleSystemTab_ParticleSystemLoader = new ParticleSystemExportLoader();
+            RegisterExportLoaderTab(ParticleSystem_Tab, nameof(ParticleSystemTab_ParticleSystemLoader), ParticleSystemTab_ParticleSystemLoader);
+
+            ParticleModuleTab_ParticleModuleLoader = new ParticleModuleExportLoader();
+            RegisterExportLoaderTab(ParticleModule_Tab, nameof(ParticleModuleTab_ParticleModuleLoader), ParticleModuleTab_ParticleModuleLoader);
+
+            MeshRendererTab_MeshRenderer = new MeshRenderer { ShowMeshTools = true };
+            RegisterExportLoaderTab(MeshRenderer_Tab, nameof(MeshRendererTab_MeshRenderer), MeshRendererTab_MeshRenderer);
+
+            BioStageTab_BioStageEditor = new BioStageEditor();
+            RegisterExportLoaderTab(BioStageEditor_Tab, nameof(BioStageTab_BioStageEditor), BioStageTab_BioStageEditor);
+
+            MorphEditorTab_MorphEditor = new BioMorphFaceEditor();
+            RegisterExportLoaderTab(MorphEditor_Tab, nameof(MorphEditorTab_MorphEditor), MorphEditorTab_MorphEditor);
+
+            JPEXLauncherTab_JPEXLauncher = new NativeScaleformExportLoader();
+            RegisterExportLoaderTab(JPEXLauncher_Tab, nameof(JPEXLauncherTab_JPEXLauncher), JPEXLauncherTab_JPEXLauncher);
+
+            TlkEditorTab_TlkEditor = new TLKEditorExportLoader();
+            RegisterExportLoaderTab(TlkEditor_Tab, nameof(TlkEditorTab_TlkEditor), TlkEditorTab_TlkEditor);
+
+            MaterialGraphEditorTab_MaterialGraphLoader = new MaterialGraphExportLoader();
+            RegisterExportLoaderTab(MaterialGraphEditor_Tab, nameof(MaterialGraphEditorTab_MaterialGraphLoader), MaterialGraphEditorTab_MaterialGraphLoader);
+
+            MaterialEditorTab_MaterialEditorExportLoader = new LegendaryExplorer.UserControls.ExportLoaderControls.MaterialEditor.MaterialEditorExportLoader
+            {
+                ExcludeGraphEditorMaterials = true
+            };
+            RegisterExportLoaderTab(MaterialEditor_Tab, nameof(MaterialEditorTab_MaterialEditorExportLoader), MaterialEditorTab_MaterialEditorExportLoader);
+
+            MaterialViewerTab_MaterialExportLoader = new ShaderExportLoader();
+            RegisterExportLoaderTab(MaterialViewer_Tab, nameof(MaterialViewerTab_MaterialExportLoader), MaterialViewerTab_MaterialExportLoader);
+
+            ScriptTab_UnrealScriptIDE = new LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.UnrealScriptIDE();
+            RegisterExportLoaderTab(Script_Tab, nameof(ScriptTab_UnrealScriptIDE), ScriptTab_UnrealScriptIDE);
+
+            RADLauncherTab_BIKLauncher = new BIKExternalExportLoader();
+            RegisterExportLoaderTab(RADLaunch_Tab, nameof(RADLauncherTab_BIKLauncher), RADLauncherTab_BIKLauncher);
+
+            AnimNodeTab_AnimNodeLoader = new AnimNodeExportLoader
+            {
+                NavigateToEntryCommand = (RelayCommand)NavigateToEntryCommand
+            };
+            RegisterExportLoaderTab(AnimNode_Tab, nameof(AnimNodeTab_AnimNodeLoader), AnimNodeTab_AnimNodeLoader);
+
+            ActorPreviewTab_ActorPreviewControl = new ActorPreviewControl();
+            RegisterExportLoaderTab(ActorPreview_Tab, nameof(ActorPreviewTab_ActorPreviewControl), ActorPreviewTab_ActorPreviewControl);
+
+            GesturePreviewTab_GesturePreview = new GesturePreviewExportLoader();
+            RegisterExportLoaderTab(GesturePreview_Tab, nameof(GesturePreviewTab_GesturePreview), GesturePreviewTab_GesturePreview);
+        }
+
         /// <summary>
         /// Opens an existing package object, that may have been loaded from somewhere else.
         /// </summary>
@@ -6259,7 +6381,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (JPEXLauncherTab_JPEXLauncher?.CanClose() == false) return;
             JPEXLauncherTab_JPEXLauncher?.ClearPackageDrafts();
-            if (!MaterialGraphEditorTab_MaterialGraphLoader.ConfirmLeave(null)) return;
+            if (MaterialGraphEditorTab_MaterialGraphLoader?.ConfirmLeave(null) == false) return;
             // Todo: Maybe prompt if there are pending changes to the current package?
             var packageFilePath = package.FilePath;
             try
@@ -6294,7 +6416,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (JPEXLauncherTab_JPEXLauncher?.CanClose() == false) return;
             JPEXLauncherTab_JPEXLauncher?.ClearPackageDrafts();
-            if (!MaterialGraphEditorTab_MaterialGraphLoader.ConfirmLeave(null)) return;
+            if (MaterialGraphEditorTab_MaterialGraphLoader?.ConfirmLeave(null) == false) return;
             // Todo: Maybe prompt if there are pending changes to the current package?
             try
             {
@@ -6325,6 +6447,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         /// </summary>
         private void postloadPackage(string filePath, int goToIndex = 0)
         {
+            EnsureExportLoadersInitialized();
             _comparedChangedEntryIndices.Clear();
             RefreshView();
             InitStuff();
@@ -6669,7 +6792,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             ScheduleLiveFilter();
             TabItem selectedEditorTab = EditorTabs?.SelectedItem as TabItem;
-            MaterialGraphEditorTab_MaterialGraphLoader.PackageChanged(updates);
+            MaterialGraphEditorTab_MaterialGraphLoader?.PackageChanged(updates);
 
             List<PackageChange> changes = updates.ConvertAll(x => x.Change);
             if (changes.Any(x => x.HasFlag(PackageChange.Name)))
@@ -6689,7 +6812,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             if (updates.Any(x => x.Change is PackageChange.ExportRemove or PackageChange.ImportRemove))
             {
                 InitializeTreeView();
-                MetadataTab_MetadataEditor.RefreshAllEntriesList(Pcc);
+                MetadataTab_MetadataEditor?.RefreshAllEntriesList(Pcc);
                 Preview();
                 return;
             }
@@ -6715,7 +6838,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
             if (addedChanges.Count > 0)
             {
-                MetadataTab_MetadataEditor.RefreshAllEntriesList(Pcc);
+                MetadataTab_MetadataEditor?.RefreshAllEntriesList(Pcc);
 
                 // Track newly added FaceFXAnimSet exports in the name cache
                 if (Pcc.Game is not MEGame.ME1)
@@ -7303,7 +7426,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
             EditorTabs.IsEnabled = false;
             Metadata_Tab.Visibility = Visibility.Collapsed;
-            MetadataTab_MetadataEditor.ClearMetadataPane();
+            MetadataTab_MetadataEditor?.ClearMetadataPane();
             Intro_Tab.Visibility = Visibility.Visible;
             Intro_Tab.IsSelected = true;
         }
@@ -7316,7 +7439,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         private void Preview(bool isRefresh = false)
         {
             // Leaving the material being edited drops its edits that haven't been applied: if the user doesn't agree, it's selected again
-            if (!MaterialGraphEditorTab_MaterialGraphLoader.ConfirmLeave(TryGetSelectedEntry(out IEntry next) ? next : null))
+            if (MaterialGraphEditorTab_MaterialGraphLoader?.ConfirmLeave(TryGetSelectedEntry(out IEntry next) ? next : null) == false)
             {
                 int material = MaterialGraphEditorTab_MaterialGraphLoader.EditedMaterial.UIndex;
                 Dispatcher.BeginInvoke(() => GoToNumber(material));
@@ -7328,6 +7451,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 ClearPreviewPane();
                 return;
             }
+
+            EnsureExportLoadersInitialized();
 
             EditorTabs.IsEnabled = true;
             Metadata_Tab.Visibility = Visibility.Visible;
@@ -8710,7 +8835,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         protected override void OnClosing(CancelEventArgs e)
         {
             // Draft checks precede WPFBase's Closing handlers, which remove bindings and tear the window down once it lets it close.
-            if (ExportLoaders.Keys.Any(loader => !loader.CanClose()) || !MaterialGraphEditorTab_MaterialGraphLoader.ConfirmLeave(null))
+            if (ExportLoaders.Keys.Any(loader => !loader.CanClose()) || MaterialGraphEditorTab_MaterialGraphLoader?.ConfirmLeave(null) == false)
             {
                 e.Cancel = true;
                 LegendaryExplorer.MainWindow.LEXMainWindow.IsAllowedToClose = false;
@@ -8729,7 +8854,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 CancelPendingStringRefNavigation();
                 CloseStringRefSearchResults();
                 treeLoadVersion++;
-                SoundTab_Soundpanel.FreeAudioResources();
+                SoundTab_Soundpanel?.FreeAudioResources();
                 foreach (ExportLoaderControl el in ExportLoaders.Keys)
                 {
                     el.Dispose(); //Remove hosted winforms references
@@ -9839,7 +9964,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         public void LoadFileFromStream(Stream packageStream, string associatedFilePath, int goToIndex = 0, string goToEntry = null)
         {
-            if (!MaterialGraphEditorTab_MaterialGraphLoader.ConfirmLeave(null)) return;
+            if (MaterialGraphEditorTab_MaterialGraphLoader?.ConfirmLeave(null) == false) return;
             // Todo: Maybe prompt if there are pending changes to the current package?
             try
             {

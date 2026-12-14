@@ -41,6 +41,8 @@ namespace LegendaryExplorer.MainWindow
                     }
 
                     openingTools.Add(t);
+                    Cursor previousCursor = Mouse.OverrideCursor;
+                    Mouse.OverrideCursor = Cursors.AppStarting;
                     try
                     {
                         t.open();
@@ -49,6 +51,7 @@ namespace LegendaryExplorer.MainWindow
                     }
                     finally
                     {
+                        Mouse.OverrideCursor = previousCursor;
                         openingTools.Remove(t);
                     }
                 }

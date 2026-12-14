@@ -426,6 +426,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             CurrentLoadedEntry = exportEntry;
             OriginalHeader = header;
+            EnsureHeaderByteProviderInitialized();
             headerByteProvider.ReplaceBytes(header);
             RestorePendingClassText();
             RestorePendingSuperclassText();
@@ -531,6 +532,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             InfoTab_ObjectnameIndex_TextBox.Text = importEntry.indexValue.ToString();
             CurrentLoadedEntry = importEntry;
             OriginalHeader = CurrentLoadedEntry.GenerateHeader();
+            EnsureHeaderByteProviderInitialized();
             headerByteProvider.ReplaceBytes(OriginalHeader);
             RestorePendingLinkText();
             InfoTab_ArchetypeUIndex_TextBox.Text = null;
@@ -1663,14 +1665,34 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
+        private void EnsureHeaderByteProviderInitialized()
+        {
+            if (headerByteProvider != null)
+            {
+                return;
+            }
+
+            headerByteProvider = new ReadOptimizedByteProvider();
+            if (Header_Hexbox != null)
+            {
+                Header_Hexbox.ByteProvider = headerByteProvider;
+            }
+            headerByteProvider.Changed += InfoTab_Header_ByteProvider_InternalChanged;
+        }
+
         private void MetadataEditor_Loaded(object sender, RoutedEventArgs e)
         {
             if (!ControlLoaded)
             {
-                headerByteProvider = new ReadOptimizedByteProvider();
-                Header_Hexbox.ByteProvider = headerByteProvider;
-                if (CurrentLoadedEntry != null) headerByteProvider.ReplaceBytes(CurrentLoadedEntry.GenerateHeader());
-                headerByteProvider.Changed += InfoTab_Header_ByteProvider_InternalChanged;
+                EnsureHeaderByteProviderInitialized();
+                if (Header_Hexbox.ByteProvider == null)
+                {
+                    Header_Hexbox.ByteProvider = headerByteProvider;
+                }
+                if (CurrentLoadedEntry != null && headerByteProvider.Length == 0)
+                {
+                    headerByteProvider.ReplaceBytes(CurrentLoadedEntry.GenerateHeader());
+                }
                 ControlLoaded = true;
 
                 Header_Hexbox.SelectionStartChanged -= hb1_SelectionChanged;

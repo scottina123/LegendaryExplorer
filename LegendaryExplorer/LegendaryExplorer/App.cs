@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime;
 using System.Windows;
 using System.Windows.Threading;
 using LegendaryExplorer.Dialogs;
@@ -32,6 +33,20 @@ namespace LegendaryExplorer
 
             string[] commandLineArgs = Environment.GetCommandLineArgs();
             bool isRebuildAndLaunch = CommandLineArgs.IsRebuildAndLaunchRequest(commandLineArgs);
+
+            try
+            {
+                if (!Directory.Exists(Misc.AppDirectories.AppDataFolder))
+                {
+                    Directory.CreateDirectory(Misc.AppDirectories.AppDataFolder);
+                }
+                ProfileOptimization.SetProfileRoot(Misc.AppDirectories.AppDataFolder);
+                ProfileOptimization.StartProfile("LEXStartup.profile");
+            }
+            catch
+            {
+                // Multicore JIT profiling is strictly a best-effort startup optimization.
+            }
 
             // Fast-path forwarding for --rebuild-and-launch when LEX is already running so we don't pay WPF startup cost.
             SingleInstance.SingleInstance preAcquiredSingleInstance = null;

@@ -819,158 +819,132 @@
                         <TabItem.Header>
                             <TextBlock Text="Properties" ToolTip="Edit UnrealScript properties on exports"/>
                         </TabItem.Header>
-                        <exportLoaderControls:InterpreterExportLoader x:Name="InterpreterTab_Interpreter" SubstituteImageForHexBox="{Binding Source={StaticResource bindingProxy}, Path=Data.IsBusy}" NavigateToEntryCommand="{Binding Source={StaticResource bindingProxy}, Path=Data.NavigateToEntryCommand}" OpenEntryInNewWindowCommand="{Binding Source={StaticResource bindingProxy}, Path=Data.OpenEntryInNewWindowCommand}"/>
                     </TabItem>
                     <TabItem Name="Metadata_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Metadata" ToolTip="Edit entry metadata such as class, object name, etc"/>
                         </TabItem.Header>
-                        <exportLoaderControls:EntryMetadataExportLoader x:Name="MetadataTab_MetadataEditor" SubstituteImageForHexBox="{Binding Source={StaticResource bindingProxy}, Path=Data.IsBusy}"/>
                     </TabItem>
                     <TabItem Name="Bio2DAViewer_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Bio2DA" ToolTip="View and Edit Bio2DA tables"/>
                         </TabItem.Header>
-                        <exportLoaderControls:Bio2DAEditorWPF x:Name="Bio2DATab_Bio2DAEditor"/>
                     </TabItem>
                     <TabItem Name="EmbeddedTextureViewer_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Texture" ToolTip="View texture"/>
                         </TabItem.Header>
-                        <exportLoaderControls:TextureViewerExportLoader x:Name="EmbeddedTextureViewerTab_EmbededTextureViewer" HostingControl="{Binding Source={StaticResource bindingProxy}, Path=Data}"/>
                     </TabItem>
                     <TabItem Name="BinaryInterpreter_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Binary Interpreter" ToolTip="View and edit binary data for supported classes"/>
                         </TabItem.Header>
-                        <exportLoaderControls:BinaryInterpreterWPF x:Name="BinaryInterpreterTab_BinaryInterpreter" SubstituteImageForHexBox="{Binding Source={StaticResource bindingProxy}, Path=Data.IsBusy}" NavigateToEntryCommand="{Binding Source={StaticResource bindingProxy}, Path=Data.NavigateToEntryCommand}" OpenEntryInNewWindowCommand="{Binding Source={StaticResource bindingProxy}, Path=Data.OpenEntryInNewWindowCommand}" HostingControl="{Binding Source={StaticResource bindingProxy}, Path=Data}"/>
                     </TabItem>
                     <TabItem Name="MeshRenderer_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Mesh" ToolTip="View 3D mesh"/>
                         </TabItem.Header>
-                        <exportLoaderControls:MeshRenderer x:Name="MeshRendererTab_MeshRenderer" ShowMeshTools="True"/>
                     </TabItem>
                     <TabItem Name="BioStageEditor_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="BioStage" ToolTip="Edit a BioStage directly or the linked main-PCC stage for a switch-camera track"/>
                         </TabItem.Header>
-                        <exportLoaderControls:BioStageEditor x:Name="BioStageTab_BioStageEditor"/>
                     </TabItem>
                     <TabItem Name="MorphEditor_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Morph Editor" ToolTip="Live-edit BioMorphFace geometry, skeleton, and material overrides for any Mass Effect game"/>
                         </TabItem.Header>
-                        <exportLoaderControls:BioMorphFaceEditor x:Name="MorphEditorTab_MorphEditor"/>
                     </TabItem>
                     <TabItem Name="Bytecode_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Bytecode" ToolTip="View and edit UnrealScript bytecode"/>
                         </TabItem.Header>
-                        <exportLoaderControls:BytecodeEditor x:Name="BytecodeTab_BytecodeEditor" SubstituteImageForHexBox="{Binding Source={StaticResource bindingProxy}, Path=Data.IsBusy}"/>
                     </TabItem>
                     <TabItem Name="Script_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Script Editor" ToolTip="Edit decompiled UnrealScript"/>
                         </TabItem.Header>
-                        <scriptEditor:UnrealScriptIDE x:Name="ScriptTab_UnrealScriptIDE"/>
                     </TabItem>
                     <TabItem Name="CurveEditor_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Curve Editor" ToolTip="Edit curves"/>
                         </TabItem.Header>
-                        <exportLoaderControls:CurveEditor x:Name="CurveTab_CurveEditor"/>
                     </TabItem>
                     <TabItem Name="CurveEditor3D_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="3D Curve Editor" ToolTip="Edit movement curves as a 3D trajectory"/>
                         </TabItem.Header>
-                        <exportLoaderControls:CurveEditor3D x:Name="Curve3DTab_CurveEditor"/>
                     </TabItem>
                     <TabItem Name="FaceFXAnimSet_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="FaceFX" ToolTip="Edit FaceFXAnimSets"/>
                         </TabItem.Header>
-                        <exportLoaderControls:FaceFXAnimSetEditorControl x:Name="FaceFXTab_Editor"/>
                     </TabItem>
                     <TabItem Name="Sound_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Sound" ToolTip="Edit and play audio"/>
                         </TabItem.Header>
-                        <exportLoaderControls:Soundpanel x:Name="SoundTab_Soundpanel" HostingControl="{Binding Source={StaticResource bindingProxy}, Path=Data}"/>
                     </TabItem>
                     <TabItem Name="JPEXLauncher_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Scaleform" ToolTip="Inspect, edit, and compile embedded Scaleform movies"/>
                         </TabItem.Header>
-                        <exportLoaderControls:NativeScaleformExportLoader x:Name="JPEXLauncherTab_JPEXLauncher"/>
                     </TabItem>
                     <TabItem Name="TlkEditor_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Talktable" ToolTip="Edit entries in this BioTLKFile"/>
                         </TabItem.Header>
-                        <exportLoaderControls:TLKEditorExportLoader x:Name="TlkEditorTab_TlkEditor"/>
                     </TabItem>
                     <!-- At most one of the two Material Editor tabs is shown: the graph editor's for what it edits (LE3), the other's for the rest -->
                     <TabItem Name="MaterialGraphEditor_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Material Editor" ToolTip="Edit this material's expression graph, or this instance's parameters"/>
                         </TabItem.Header>
-                        <materialGraph:MaterialGraphExportLoader x:Name="MaterialGraphEditorTab_MaterialGraphLoader"/>
                     </TabItem>
                     <TabItem Name="MaterialEditor_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Material Editor" ToolTip="View and edit material inputs"/>
                         </TabItem.Header>
-                        <materialEditor:MaterialEditorExportLoader x:Name="MaterialEditorTab_MaterialEditorExportLoader" ExcludeGraphEditorMaterials="True"/>
                     </TabItem>
                     <TabItem Name="MaterialViewer_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Shader Viewer" ToolTip="View Material's Shaders"/>
                         </TabItem.Header>
-                        <exportLoaderControls:ShaderExportLoader x:Name="MaterialViewerTab_MaterialExportLoader"/>
                     </TabItem>
                     <TabItem Name="RADLaunch_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Movie" ToolTip="Launch Movie in external tools"/>
                         </TabItem.Header>
-                        <exportLoaderControls:BIKExternalExportLoader x:Name="RADLauncherTab_BIKLauncher"/>
                     </TabItem>
                     <TabItem Name="CollectionActorEditor_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Location/Rotation/Scale" ToolTip="Edit the transformation matrix for this component"/>
                         </TabItem.Header>
-                        <exportLoaderControls:CollectionActorEditorExportLoader x:Name="CollectionActorEditorTab_CollectionActorEditor"/>
                     </TabItem>
                     <TabItem Name="ParticleSystem_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Particle System" ToolTip="Preview this particle system in 3D"/>
                         </TabItem.Header>
-                        <exportLoaderControls:ParticleSystemExportLoader x:Name="ParticleSystemTab_ParticleSystemLoader"/>
                     </TabItem>
                     <TabItem Name="ParticleModule_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Particle Module" ToolTip="Particle Module editor"/>
                         </TabItem.Header>
-                        <exportLoaderControls:ParticleModuleExportLoader x:Name="ParticleModuleTab_ParticleModuleLoader"/>
                     </TabItem>
                     <TabItem Name="AnimNode_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="AnimNode" ToolTip="AnimNode viewer"/>
                         </TabItem.Header>
-                        <exportLoaderControls:AnimNodeExportLoader x:Name="AnimNodeTab_AnimNodeLoader" NavigateToEntryCommand="{Binding Source={StaticResource bindingProxy}, Path=Data.NavigateToEntryCommand}"/>
                     </TabItem>
                     <TabItem Name="ActorPreview_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Actor Preview" ToolTip="Preview Actor in 3D"/>
                         </TabItem.Header>
-                        <exportLoaderControls:ActorPreviewControl x:Name="ActorPreviewTab_ActorPreviewControl"/>
                     </TabItem>
                     <TabItem Name="GesturePreview_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
                         <TabItem.Header>
                             <TextBlock Text="Gesture Preview" ToolTip="Preview animations referenced by BioEvtSysTrackGesture"/>
                         </TabItem.Header>
-                        <exportLoaderControls:GesturePreviewExportLoader x:Name="GesturePreviewTab_GesturePreview"/>
                     </TabItem>
                 </TabControl>
             </Grid>

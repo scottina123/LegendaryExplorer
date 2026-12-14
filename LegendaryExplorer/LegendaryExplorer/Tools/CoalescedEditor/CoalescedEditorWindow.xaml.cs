@@ -186,6 +186,8 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         private CoalescedSearchMatch? _currentSearchMatch;
         private Point _tabDragStartPoint;
         private OpenCoalescedFile _tabDragSource;
+        private bool _pendingSessionRestore;
+        private bool _isWindowClosed;
 
         public CoalescedEditorWindow() : this("CoalescedEditor",
             Path.Combine(AppDirectories.AppDataFolder, "CoalescedEditorState.json"), restoreSession: true)
@@ -212,22 +214,42 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             TextEditor.TextArea.SelectionChanged += TextArea_SelectionChanged;
             if (restoreSession)
             {
-                bool hasHistory = File.Exists(Path.Combine(AppDirectories.AppDataFolder, Toolname, "RECENTFILES"));
-                RestoreOpenFiles();
-                if (!hasHistory && OpenFiles.Count > 0)
-                {
-                    // Seed the first history from existing tabs; later restores keep saved MRU order.
-                    var restoredRecents = OpenFiles.OrderByDescending(file => file == SelectedFile).Select(file =>
-                    {
-                        MEGame game = GetFileGame(file.FilePath);
-                        return new RecentsControl.RecentItem(file.FilePath, game == MEGame.Unknown ? null : game);
-                    }).ToArray();
-                    RecentsController.PropogateRecentsChange(false, restoredRecents);
-                    RecentsController.SaveRecentList(true);
-                }
+                _pendingSessionRestore = true;
+                Loaded += CoalescedEditorWindow_Loaded;
+                Closed += (_, _) => _isWindowClosed = true;
             }
             UpdateWelcomeVisibility();
             ScottinaPreset.Applied += OnScottinaPresetApplied;
+        }
+
+        private void CoalescedEditorWindow_Loaded(object sender, RoutedEventArgs e)
+        {
+            Loaded -= CoalescedEditorWindow_Loaded;
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, RestoreSessionIfPending);
+        }
+
+        private void RestoreSessionIfPending()
+        {
+            if (!_pendingSessionRestore || _isWindowClosed)
+            {
+                return;
+            }
+
+            _pendingSessionRestore = false;
+            bool hasHistory = File.Exists(Path.Combine(AppDirectories.AppDataFolder, Toolname, "RECENTFILES"));
+            RestoreOpenFiles();
+            if (!hasHistory && OpenFiles.Count > 0)
+            {
+                // Seed the first history from existing tabs; later restores keep saved MRU order.
+                var restoredRecents = OpenFiles.OrderByDescending(file => file == SelectedFile).Select(file =>
+                {
+                    MEGame game = GetFileGame(file.FilePath);
+                    return new RecentsControl.RecentItem(file.FilePath, game == MEGame.Unknown ? null : game);
+                }).ToArray();
+                RecentsController.PropogateRecentsChange(false, restoredRecents);
+                RecentsController.SaveRecentList(true);
+            }
+            UpdateWelcomeVisibility();
         }
 
         private void LoadCommands()
@@ -445,6 +467,11 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         public void LoadCoalescedFile(string filePath)
         {
+            if (!_isRestoringState && _pendingSessionRestore)
+            {
+                RestoreSessionIfPending();
+            }
+
             try
             {
                 if (!File.Exists(filePath))
@@ -1818,6 +1845,11 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         private void SaveOpenFilesList()
         {
+            if (_pendingSessionRestore)
+            {
+                return;
+            }
+
             try
             {
                 CaptureCurrentEditorViewState();

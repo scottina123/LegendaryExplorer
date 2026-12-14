@@ -47,6 +47,8 @@ using LegendaryExplorer.Tools.LiveLevelEditor;
 using LegendaryExplorer.Tools.PlotDatabase;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorer.UnrealExtensions;
+using LegendaryExplorer.UserControls.ExportLoaderControls;
+using LegendaryExplorer.UserControls.ExportLoaderControls.MaterialEditor;
 using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.Memory;
 using LegendaryExplorerCore.PlotDatabase;
@@ -720,6 +722,97 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private bool _materialFiltersDirty;
         private bool _textureFiltersDirty;
         private bool _morphFacesDirty;
+
+        internal MaterialEditorExportLoader MaterialEditorExportLoader_Control { get; private set; }
+        internal MeshRenderer MeshRendererTab_MeshRenderer { get; private set; }
+        internal TextureViewerExportLoader EmbeddedTextureViewerTab_EmbeddedTextureViewer { get; private set; }
+        internal BIKExternalExportLoader BIKExternalExportLoaderTab_BIKExternalExportLoader { get; private set; }
+        internal Soundpanel SoundpanelWPF_ADB { get; private set; }
+        internal GesturePreviewExportLoader GesturePreviewControl { get; private set; }
+        internal BioMorphFaceEditor MorphPreviewControl { get; private set; }
+
+        private MaterialEditorExportLoader EnsureMaterialEditorControl()
+        {
+            if (MaterialEditorExportLoader_Control == null && MaterialEditorHost != null)
+            {
+                MaterialEditorExportLoader_Control = new MaterialEditorExportLoader
+                {
+                    IsReadOnly = true,
+                    ShowSaveBar = false,
+                    AlwaysLoadData = true
+                };
+                MaterialEditorHost.Content = MaterialEditorExportLoader_Control;
+            }
+            return MaterialEditorExportLoader_Control;
+        }
+
+        private MeshRenderer EnsureMeshRendererControl()
+        {
+            if (MeshRendererTab_MeshRenderer == null && MeshRendererHost != null)
+            {
+                MeshRendererTab_MeshRenderer = new MeshRenderer { Visibility = Visibility.Visible };
+                MeshRendererHost.Content = MeshRendererTab_MeshRenderer;
+            }
+            return MeshRendererTab_MeshRenderer;
+        }
+
+        private TextureViewerExportLoader EnsureTextureViewerControl()
+        {
+            if (EmbeddedTextureViewerTab_EmbeddedTextureViewer == null && EmbeddedTextureViewerHost != null)
+            {
+                EmbeddedTextureViewerTab_EmbeddedTextureViewer = new TextureViewerExportLoader
+                {
+                    ViewerModeOnly = true,
+                    Visibility = Visibility.Visible
+                };
+                EmbeddedTextureViewerHost.Content = EmbeddedTextureViewerTab_EmbeddedTextureViewer;
+            }
+            return EmbeddedTextureViewerTab_EmbeddedTextureViewer;
+        }
+
+        private BIKExternalExportLoader EnsureBikExternalControl()
+        {
+            if (BIKExternalExportLoaderTab_BIKExternalExportLoader == null && BIKExternalExportLoaderHost != null)
+            {
+                BIKExternalExportLoaderTab_BIKExternalExportLoader = new BIKExternalExportLoader
+                {
+                    ViewerModeOnly = true,
+                    Visibility = Visibility.Visible
+                };
+                BIKExternalExportLoaderHost.Content = BIKExternalExportLoaderTab_BIKExternalExportLoader;
+            }
+            return BIKExternalExportLoaderTab_BIKExternalExportLoader;
+        }
+
+        private Soundpanel EnsureSoundpanelControl()
+        {
+            if (SoundpanelWPF_ADB == null && SoundpanelHost != null)
+            {
+                SoundpanelWPF_ADB = new Soundpanel { PlayBackOnlyMode = true };
+                SoundpanelHost.Content = SoundpanelWPF_ADB;
+            }
+            return SoundpanelWPF_ADB;
+        }
+
+        private GesturePreviewExportLoader EnsureGesturePreviewControl()
+        {
+            if (GesturePreviewControl == null && GesturePreviewHost != null)
+            {
+                GesturePreviewControl = new GesturePreviewExportLoader();
+                GesturePreviewHost.Content = GesturePreviewControl;
+            }
+            return GesturePreviewControl;
+        }
+
+        private BioMorphFaceEditor EnsureMorphPreviewControl()
+        {
+            if (MorphPreviewControl == null && MorphPreviewHost != null)
+            {
+                MorphPreviewControl = new BioMorphFaceEditor { IsMorphEditorReadOnly = true };
+                MorphPreviewHost.Content = MorphPreviewControl;
+            }
+            return MorphPreviewControl;
+        }
         private int _tlkLoadVersion;
         private CancellationTokenSource _tlkLoadCts;
         private int _ambPerfLoadVersion;
@@ -3215,11 +3308,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             switchLE3_menu.IsChecked = false;
             ClearDataBase();
             currentView = _isImportMode ? (_importMeshesOnly ? 3 : 2) : 0;
-            MeshRendererTab_MeshRenderer.UnloadExport();
+            MeshRendererTab_MeshRenderer?.UnloadExport();
             meshPcc?.Dispose();
             btn_MeshRenderToggle.IsChecked = false;
             btn_MeshRenderToggle.Content = "Toggle Mesh Rendering";
-            EmbeddedTextureViewerTab_EmbeddedTextureViewer.UnloadExport();
+            EmbeddedTextureViewerTab_EmbeddedTextureViewer?.UnloadExport();
+            BIKExternalExportLoaderTab_BIKExternalExportLoader?.UnloadExport();
             textPcc?.Dispose();
             btn_TextRenderToggle.IsChecked = false;
             btn_TextRenderToggle.Content = "Toggle Texture Rendering";
@@ -3234,9 +3328,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             btn_AnimPreviewToggle.IsChecked = false;
             btn_AnimPreviewToggle.Content = "Toggle Animation Preview";
             MaterialEditorExportLoader_Control?.UnloadExport();
-            SoundpanelWPF_ADB.UnloadExport();
+            SoundpanelWPF_ADB?.UnloadExport();
             audioPcc?.Dispose();
-            SoundpanelWPF_ADB.FreeAudioResources();
+            SoundpanelWPF_ADB?.FreeAudioResources();
             btn_LinePlaybackToggle.IsChecked = false;
             btn_LinePlaybackToggle.IsEnabled = true;
             tabCtrl_plotUsage.SelectedIndex = 0;
@@ -5831,8 +5925,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     return;
                 }
 
+                BioMorphFaceEditor morphPreview = EnsureMorphPreviewControl();
                 if (!package.TryGetUExport(morph.UIndex, out ExportEntry export)
-                    || !MorphPreviewControl.CanParse(export))
+                    || morphPreview is null
+                    || !morphPreview.CanParse(export))
                 {
                     package.Dispose();
                     MorphPreviewStatus = $"Export #{morph.UIndex} is not a previewable BioMorphFace.";
@@ -5841,7 +5937,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
                 morphPreviewPcc = package;
                 MorphPreviewStatus = null;
-                MorphPreviewControl.LoadExport(export);
+                morphPreview.LoadExport(export);
                 _morphPreviewUsage = usage;
             }
             catch (Exception exception)
@@ -6307,7 +6403,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             ToggleLinePlayback();
 
-            if (SoundpanelWPF_ADB.ExportAudioCommand?.CanExecute(null) == true)
+            if (SoundpanelWPF_ADB?.ExportAudioCommand?.CanExecute(null) == true)
             {
                 SoundpanelWPF_ADB.ExportAudioCommand.Execute(null);
             }
@@ -6765,7 +6861,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             if (!showmesh)
             {
-                MeshRendererTab_MeshRenderer.UnloadExport();
+                MeshRendererTab_MeshRenderer?.UnloadExport();
                 meshPcc?.Dispose();
                 return;
             }
@@ -6791,7 +6887,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             if (meshPcc != null) //unload existing file
             {
-                MeshRendererTab_MeshRenderer.UnloadExport();
+                MeshRendererTab_MeshRenderer?.UnloadExport();
                 meshPcc.Dispose();
             }
 
@@ -6810,7 +6906,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     var meshExp = meshPcc.GetUExport(uexpIdx);
                     if (meshExp.ObjectName == selecteditem.MeshName)
                     {
-                        MeshRendererTab_MeshRenderer.LoadExport(meshExp);
+                        EnsureMeshRendererControl()?.LoadExport(meshExp);
                         break;
                     }
                 }
@@ -6942,12 +7038,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     }
 
                     var gestureTrack = package.GetUExport(usage.UIndex);
-                    if (!GesturePreviewControl.CanParse(gestureTrack))
+                    GesturePreviewExportLoader gesturePreview = EnsureGesturePreviewControl();
+                    if (gesturePreview is null || !gesturePreview.CanParse(gestureTrack))
                     {
                         continue;
                     }
 
-                    GesturePreviewControl.LoadExport(gestureTrack);
+                    gesturePreview.LoadExport(gestureTrack);
                     gesturePreviewPcc = package;
                     return;
                 }
@@ -7715,10 +7812,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            EmbeddedTextureViewerTab_EmbeddedTextureViewer.UnloadExport();
-            BIKExternalExportLoaderTab_BIKExternalExportLoader.UnloadExport();
-            EmbeddedTextureViewerTab_EmbeddedTextureViewer.Visibility = Visibility.Visible;
-            BIKExternalExportLoaderTab_BIKExternalExportLoader.Visibility = Visibility.Collapsed;
+            EmbeddedTextureViewerTab_EmbeddedTextureViewer?.UnloadExport();
+            BIKExternalExportLoaderTab_BIKExternalExportLoader?.UnloadExport();
+            if (EmbeddedTextureViewerHost != null) EmbeddedTextureViewerHost.Visibility = Visibility.Visible;
+            if (BIKExternalExportLoaderHost != null) BIKExternalExportLoaderHost.Visibility = Visibility.Collapsed;
             textPcc?.Dispose();
             textPcc = null;
 
@@ -7765,13 +7862,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
                     if (export.ClassName == "TextureMovie")
                     {
-                        BIKExternalExportLoaderTab_BIKExternalExportLoader.LoadExport(export);
-                        BIKExternalExportLoaderTab_BIKExternalExportLoader.Visibility = Visibility.Visible;
-                        EmbeddedTextureViewerTab_EmbeddedTextureViewer.Visibility = Visibility.Collapsed;
+                        EnsureBikExternalControl()?.LoadExport(export);
+                        if (BIKExternalExportLoaderHost != null) BIKExternalExportLoaderHost.Visibility = Visibility.Visible;
+                        if (EmbeddedTextureViewerHost != null) EmbeddedTextureViewerHost.Visibility = Visibility.Collapsed;
                     }
                     else
                     {
-                        EmbeddedTextureViewerTab_EmbeddedTextureViewer.LoadExport(export);
+                        EnsureTextureViewerControl()?.LoadExport(export);
+                        if (EmbeddedTextureViewerHost != null) EmbeddedTextureViewerHost.Visibility = Visibility.Visible;
+                        if (BIKExternalExportLoaderHost != null) BIKExternalExportLoaderHost.Visibility = Visibility.Collapsed;
                     }
 
                     textPcc = package;
@@ -7815,7 +7914,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             if (!showAudio)
             {
-                SoundpanelWPF_ADB.UnloadExport();
+                SoundpanelWPF_ADB?.UnloadExport();
                 audioPcc?.Dispose();
                 return;
             }
@@ -7849,15 +7948,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     var stream = audioPcc.Exports.FirstOrDefault(x => x.ClassName == "WwiseStream" && x.ObjectNameString.ToLower().Contains(searchWav));
                     if (stream != null)
                     {
-                        SoundpanelWPF_ADB.LoadExport(stream);
+                        Soundpanel soundpanel = EnsureSoundpanelControl();
+                        soundpanel?.LoadExport(stream);
                         if (startPlayback)
                         {
-                            SoundpanelWPF_ADB.StartPlayingCurrentSelection();
+                            soundpanel?.StartPlayingCurrentSelection();
                         }
                         return;
                     }
                 }
-                SoundpanelWPF_ADB.UnloadExport();
+                SoundpanelWPF_ADB?.UnloadExport();
                 audioPcc.Dispose();
             }
 
@@ -7875,10 +7975,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     var stream = audioPcc.Exports.FirstOrDefault(x => x.ClassName == "SoundNodeWave" && x.InstancedFullPath.ToLower().EndsWith(searchWav));
                     if (stream != null)
                     {
-                        SoundpanelWPF_ADB.LoadExport(stream);
+                        Soundpanel soundpanel = EnsureSoundpanelControl();
+                        soundpanel?.LoadExport(stream);
                         if (startPlayback)
                         {
-                            SoundpanelWPF_ADB.StartPlayingCurrentSelection();
+                            soundpanel?.StartPlayingCurrentSelection();
                         }
                         break;
                     }
@@ -7889,10 +7990,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     var stream = audioPcc.Exports.FirstOrDefault(x => x.ClassName == "WwiseStream" && x.ObjectNameString.ToLower().Contains(searchWav));
                     if (stream != null)
                     {
-                        SoundpanelWPF_ADB.LoadExport(stream);
+                        Soundpanel soundpanel = EnsureSoundpanelControl();
+                        soundpanel?.LoadExport(stream);
                         if (startPlayback)
                         {
-                            SoundpanelWPF_ADB.StartPlayingCurrentSelection();
+                            soundpanel?.StartPlayingCurrentSelection();
                         }
                         break;
                     }
@@ -9605,9 +9707,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     using var pcc = fetchPackage(filePath, fileListIndex, null);
                     if (pcc != null)
                     {
-                        if (pcc.IsUExport(expUIndex) && pcc.GetUExport(expUIndex) is ExportEntry exp && MaterialEditorExportLoader_Control.CanParse(exp))
+                        MaterialEditorExportLoader materialEditor = EnsureMaterialEditorControl();
+                        if (materialEditor != null && pcc.IsUExport(expUIndex) && pcc.GetUExport(expUIndex) is ExportEntry exp && materialEditor.CanParse(exp))
                         {
-                            MaterialEditorExportLoader_Control.LoadExport(exp);
+                            materialEditor.LoadExport(exp);
                         }
 
                     }

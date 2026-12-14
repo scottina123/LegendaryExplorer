@@ -191,12 +191,35 @@ namespace LegendaryExplorer.SharedUI
             }
         }
 
-        private static void InstallCaptionChrome(Window window)
+        /// <summary>
+        /// Preloads shared caption chrome resources and registers window commands during idle time
+        /// so the first tool window opened from the main menu avoids first-use XAML load latency.
+        /// </summary>
+        internal static void Prewarm()
+        {
+            if (SuppressAutomaticWindowChrome)
+                return;
+
+            EnsureThemeChangeSubscription();
+            EnsureCaptionChromeResources();
+            _ = WindowCommands.Close;
+        }
+
+        private static Style EnsureCaptionChromeResources()
         {
             _captionChromeResources ??= (ResourceDictionary)Application.LoadComponent(
                 new Uri("/LegendaryExplorer;component/LegendaryExplorer/CustomWindowChromeStyles.xaml", UriKind.Relative));
             var style = (Style)_captionChromeResources["CustomChromeWindowStyle"];
-            style.Seal();
+            if (!style.IsSealed)
+            {
+                style.Seal();
+            }
+            return style;
+        }
+
+        private static void InstallCaptionChrome(Window window)
+        {
+            var style = EnsureCaptionChromeResources();
             foreach (Setter setter in style.Setters)
             {
                 if (setter.Property == Control.TemplateProperty)

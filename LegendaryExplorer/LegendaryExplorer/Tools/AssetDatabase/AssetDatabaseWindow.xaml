@@ -1020,7 +1020,7 @@
                                 </controls:ListBoxScroll.ItemTemplate>
                             </controls:ListBoxScroll>-->
                             <GridSplitter Grid.RowSpan="3" Grid.Column="1" Width="5" HorizontalAlignment="Center" VerticalAlignment="Stretch"/>
-                            <materialEditor:MaterialEditorExportLoader x:Name="MaterialEditorExportLoader_Control" Grid.Row="2" Grid.Column="2" IsReadOnly="True" ShowSaveBar="False" AlwaysLoadData="True" MinWidth="200"/>
+                            <ContentControl x:Name="MaterialEditorHost" Grid.Row="2" Grid.Column="2" MinWidth="200"/>
                             <GridSplitter Grid.RowSpan="3" Grid.Column="3" Width="5" HorizontalAlignment="Center" VerticalAlignment="Stretch"/>
                             <assetDatabase:AssetUsagesPanel x:Name="materialsUsagesPanel" Grid.Row="0" Grid.RowSpan="3" Grid.Column="4"
                                                            FilterText="{Binding UsageFilterText, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -1089,7 +1089,7 @@
                             <Border BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="0.7" Grid.Row="2" Grid.Column="1">
                                 <DockPanel x:Name="details_Mesh" MinWidth="350" Margin="3" >
                                     <ToggleButton x:Name="btn_MeshRenderToggle" Content="Toggle Mesh Rendering" DockPanel.Dock="Bottom" MaxHeight="30" ClickMode="Release" Click="btn_MeshRenderToggle_Click" IsChecked="False"></ToggleButton>
-                                    <exportLoaderControls:MeshRenderer x:Name="MeshRendererTab_MeshRenderer" Visibility="Visible" />
+                                    <ContentControl x:Name="MeshRendererHost" Visibility="Visible" />
                                 </DockPanel>
                             </Border>
                             <assetDatabase:AssetUsagesPanel x:Name="meshesUsagesPanel" Grid.Row="0" Grid.RowSpan="3" Grid.Column="2"
@@ -1175,9 +1175,9 @@
                             <Border BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="0.65" Grid.Row="2" Grid.Column="1">
                                 <DockPanel x:Name="details_Textures" MinWidth="350" MaxWidth="550" Margin="3">
                                     <ToggleButton x:Name="btn_TextRenderToggle" Content="Toggle Texture Rendering" DockPanel.Dock="Bottom" MaxHeight="30" ClickMode="Release" Click="btn_TextRenderToggle_Click"/>
-                                    <Grid>
-                                        <exportLoaderControls:TextureViewerExportLoader x:Name="EmbeddedTextureViewerTab_EmbeddedTextureViewer" ViewerModeOnly="True" Visibility="Collapsed"/>
-                                        <exportLoaderControls:BIKExternalExportLoader x:Name="BIKExternalExportLoaderTab_BIKExternalExportLoader" ViewerModeOnly="True" Visibility="Collapsed"/>
+                                    <Grid x:Name="TextureViewerHostGrid">
+                                        <ContentControl x:Name="EmbeddedTextureViewerHost" Visibility="Collapsed"/>
+                                        <ContentControl x:Name="BIKExternalExportLoaderHost" Visibility="Collapsed"/>
                                     </Grid>
                                 </DockPanel>
                             </Border>
@@ -1576,7 +1576,7 @@
                                         <TabItem Header="Female"/>
                                     </TabControl>
                                 </StackPanel>
-                                <exportLoaderControls:Soundpanel x:Name="SoundpanelWPF_ADB" PlayBackOnlyMode="True" />
+                                <ContentControl x:Name="SoundpanelHost" />
                             </DockPanel>
                         </Grid>
                     </TabItem>
@@ -2290,7 +2290,7 @@
                                  <DockPanel Margin="3">
                                      <ToggleButton x:Name="btn_GesturePreviewToggle" Content="Toggle Gesture Preview" MaxHeight="30" ClickMode="Release"
                                                    Click="btn_GesturePreviewToggle_Click" IsChecked="False" DockPanel.Dock="Bottom"/>
-                                     <exportLoaderControls:GesturePreviewExportLoader x:Name="GesturePreviewControl"/>
+                                     <ContentControl x:Name="GesturePreviewHost"/>
                                  </DockPanel>
                              </Border>
                              <assetDatabase:AssetUsagesPanel x:Name="gestureTracksUsagesPanel" Grid.Row="0" Grid.RowSpan="3" Grid.Column="3"
@@ -2395,14 +2395,14 @@
                                     <TextBlock Text="{Binding MorphPreviewStatus}" Padding="8,3"
                                                Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
                                                TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding MorphEditorStatus, ElementName=MorphPreviewControl}" Padding="8,3"
+                                    <TextBlock Text="{Binding Content.MorphEditorStatus, ElementName=MorphPreviewHost}" Padding="8,3"
                                                Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
                                                TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
                             </DockPanel>
                             <Border Grid.Row="1" Grid.Column="2"
                                     BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="0.65">
-                                <exportLoaderControls:BioMorphFaceEditor x:Name="MorphPreviewControl" IsMorphEditorReadOnly="True"/>
+                                <ContentControl x:Name="MorphPreviewHost"/>
                             </Border>
                             <GridSplitter Grid.Row="0" Grid.RowSpan="2" Grid.Column="3" Width="5" HorizontalAlignment="Stretch"/>
                             <assetDatabase:AssetUsagesPanel x:Name="morphUsagesPanel" Grid.Row="0" Grid.RowSpan="2" Grid.Column="4"

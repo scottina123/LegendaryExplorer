@@ -988,7 +988,18 @@
                 <scene3D:SceneRenderControl Grid.Column="6" x:Name="SceneViewer" MaximumFramesPerSecond="60"
                                             PreviewMouseDown="SceneViewer_PreviewMouseDownForMaterialPicking"
                                             PreviewMouseMove="VolumeDrawing_MouseMove"
-                                            PreviewMouseUp="SceneViewer_PreviewMouseUpForMaterialPicking" />
+                                            PreviewMouseUp="SceneViewer_PreviewMouseUpForMaterialPicking">
+                    <scene3D:SceneRenderControl.Style>
+                        <Style TargetType="{x:Type scene3D:SceneRenderControl}">
+                            <Setter Property="Visibility" Value="Visible"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowLandingPage}" Value="True">
+                                    <Setter Property="Visibility" Value="Hidden"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </scene3D:SceneRenderControl.Style>
+                </scene3D:SceneRenderControl>
                 <Grid Grid.Column="6" x:Name="GamepadOverlay" IsHitTestVisible="False" Visibility="Collapsed">
                     <Grid Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <Path Stroke="#D0000000" StrokeThickness="4" Data="M 1,12 H 8 M 16,12 H 23 M 12,1 V 8 M 12,16 V 23"/>

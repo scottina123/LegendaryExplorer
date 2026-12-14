@@ -86,6 +86,7 @@ namespace LegendaryExplorer.MainWindow
                 Show();
                 DPIAwareSplashScreen.DestroySplashScreen();
                 DependencyCheck.CheckDependencies(this);
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, CustomWindowChrome.Prewarm);
                 return;
             }
         }

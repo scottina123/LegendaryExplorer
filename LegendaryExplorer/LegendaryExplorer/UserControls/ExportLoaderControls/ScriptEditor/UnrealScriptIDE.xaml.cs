@@ -61,6 +61,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor
                 _definitionLinkGenerator.Reset();
                 textEditor.SyntaxHighlighting = SyntaxInfo.None;
                 Document = new TextDocument(value);
+                if (!ReferenceEquals(textEditor.Document, Document))
+                {
+                    textEditor.Document = Document;
+                }
                 foldingManager = FoldingManager.Install(textEditor.TextArea);
                 foldingStrategy.UpdateFoldings(foldingManager, Document);
                 Document.TextChanged += TextChanged;
