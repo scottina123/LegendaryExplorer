@@ -19,18 +19,18 @@ namespace LegendaryExplorer.SharedUI.Controls
         /// <summary>Clipboard format holding the raw bytes. Shared with the WinForms HexBox so copy/paste works between them.</summary>
         private const string BinaryDataCopyFormat = "HexboxBinData";
 
-        private bool _shiftDown;
         private bool _mouseDown;
-        /// <summary>Anchor of a shift or mouse selection.</summary>
-        private HexBytePosition _bpiStart;
         private Point _lastMousePosition;
         private readonly DispatcherTimer _dragScrollTimer;
 
-        private bool _abortFind;
+        private volatile bool _abortFind;
         private long _findingPos;
 
         [GeneratedRegex("[^0-9A-Fa-f]")]
         private static partial Regex InvalidHexCharRegex();
+
+        [GeneratedRegex(@"\s+")]
+        private static partial Regex WhitespaceRegex();
 
         #region Keyboard
 
@@ -52,19 +52,14 @@ namespace LegendaryExplorer.SharedUI.Controls
                 return;
 
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (key is Key.LeftShift or Key.RightShift)
-            {
-                _shiftDown = false;
-                e.Handled = true;
-            }
-            else if (key == Key.Insert && Keyboard.Modifiers == ModifierKeys.None)
+            if (key == Key.Insert && Keyboard.Modifiers == ModifierKeys.None)
             {
                 InsertActive = !InsertActive;
                 e.Handled = true;
             }
         }
 
-        private bool ProcessKeyDown(Key key, ModifierKeys modifiers)
+        internal bool ProcessKeyDown(Key key, ModifierKeys modifiers)
         {
             bool stringMode = _mode == InputMode.String;
             switch (modifiers)
@@ -92,8 +87,10 @@ namespace LegendaryExplorer.SharedUI.Controls
                         case Key.Right: return KeyDown_ShiftRight();
                         case Key.Up: return KeyDown_ShiftUp();
                         case Key.Down: return KeyDown_ShiftDown();
-                        case Key.LeftShift:
-                        case Key.RightShift: return KeyDown_ShiftKey();
+                        case Key.Home: return KeyDown_ShiftHome();
+                        case Key.End: return KeyDown_ShiftEnd();
+                        case Key.PageUp: return KeyDown_ShiftPageUp();
+                        case Key.PageDown: return KeyDown_ShiftPageDown();
                         case Key.Tab when stringMode: return KeyDown_ShiftTab();
                     }
                     break;
@@ -115,8 +112,6 @@ namespace LegendaryExplorer.SharedUI.Controls
                     break;
             }
 
-            // Any other key brings the caret back into view but is left for the rest of the app.
-            ScrollByteIntoView();
             return false;
         }
 
@@ -125,13 +120,10 @@ namespace LegendaryExplorer.SharedUI.Controls
             long pos = _bytePos;
             int cp = _byteCharacterPos;
 
-            if (!(pos == 0 && cp == 0))
+            if (pos >= _iHexMaxHBytes)
             {
-                pos = Math.Max(-1, pos - _iHexMaxHBytes);
-                if (pos == -1)
-                    return true;
-
-                SetPosition(pos);
+                pos -= _iHexMaxHBytes;
+                SetPosition(pos, cp);
 
                 if (pos < _startByte)
                     PerformScrollLineUp();
@@ -140,8 +132,8 @@ namespace LegendaryExplorer.SharedUI.Controls
                 InvalidateVisual();
             }
 
-            ScrollByteIntoView();
             ReleaseSelection();
+            ScrollByteIntoView();
             return true;
         }
 
@@ -151,22 +143,23 @@ namespace LegendaryExplorer.SharedUI.Controls
             int cp = _byteCharacterPos;
             long length = _byteProvider.Length;
 
-            if (pos == length && cp == 0)
-                return true;
+            if (pos < length || cp != 0)
+            {
+                pos = Math.Min(length, pos + _iHexMaxHBytes);
+                if (pos == length)
+                    cp = 0;
 
-            pos = Math.Min(length, pos + _iHexMaxHBytes);
-            if (pos == length)
-                cp = 0;
+                SetPosition(pos, cp);
 
-            SetPosition(pos, cp);
+                if (pos > _endByte)
+                    PerformScrollLineDown();
 
-            if (pos > _endByte - 1)
-                PerformScrollLineDown();
+                UpdateCaret();
+                InvalidateVisual();
+            }
 
-            UpdateCaret();
-            ScrollByteIntoView();
             ReleaseSelection();
-            InvalidateVisual();
+            ScrollByteIntoView();
             return true;
         }
 
@@ -175,21 +168,24 @@ namespace LegendaryExplorer.SharedUI.Controls
             long pos = _bytePos;
             int cp = _byteCharacterPos;
 
-            if (pos == 0 && cp == 0)
-                return true;
+            if (pos > 0 || cp != 0)
+            {
+                long step = Math.Max(_iHexMaxHBytes, _iHexMaxBytes);
+                pos = Math.Max(0, pos - step);
+                if (pos == 0)
+                    cp = 0;
 
-            pos = Math.Max(0, pos - _iHexMaxBytes);
-            if (pos == 0)
-                return true;
+                SetPosition(pos, cp);
 
-            SetPosition(pos);
+                if (pos < _startByte)
+                    PerformScrollPageUp();
 
-            if (pos < _startByte)
-                PerformScrollPageUp();
+                UpdateCaret();
+                InvalidateVisual();
+            }
 
             ReleaseSelection();
-            UpdateCaret();
-            InvalidateVisual();
+            ScrollByteIntoView();
             return true;
         }
 
@@ -199,140 +195,93 @@ namespace LegendaryExplorer.SharedUI.Controls
             int cp = _byteCharacterPos;
             long length = _byteProvider.Length;
 
-            if (pos == length && cp == 0)
-                return true;
+            if (pos < length || cp != 0)
+            {
+                long step = Math.Max(_iHexMaxHBytes, _iHexMaxBytes);
+                pos = Math.Min(length, pos + step);
+                if (pos == length)
+                    cp = 0;
 
-            pos = Math.Min(length, pos + _iHexMaxBytes);
-            if (pos == length)
-                cp = 0;
+                SetPosition(pos, cp);
 
-            SetPosition(pos, cp);
+                if (pos > _endByte)
+                    PerformScrollPageDown();
 
-            if (pos > _endByte - 1)
-                PerformScrollPageDown();
+                UpdateCaret();
+                InvalidateVisual();
+            }
 
             ReleaseSelection();
-            UpdateCaret();
-            InvalidateVisual();
+            ScrollByteIntoView();
             return true;
         }
 
+        private bool ExtendSelectionTo(long newActiveEnd)
+        {
+            long length = _byteProvider.Length;
+            newActiveEnd = Math.Clamp(newActiveEnd, 0, length);
+
+            if (_selectionLength == 0)
+                _selectionAnchor = _bytePos;
+
+            _selectionActiveEnd = newActiveEnd;
+            long selStart = Math.Min(_selectionAnchor, _selectionActiveEnd);
+            long selLength = Math.Abs(_selectionActiveEnd - _selectionAnchor);
+
+            InternalSelect(selStart, selLength, syncAnchor: false);
+            ScrollByteIntoView(newActiveEnd);
+            return true;
+        }
+
+        private long CurrentSelectionActiveEnd => _selectionLength == 0 ? _bytePos : _selectionActiveEnd;
+
         private bool KeyDown_ShiftLeft()
         {
-            long pos = _bytePos;
-            long sel = _selectionLength;
-
-            if (pos + sel < 1)
+            long active = CurrentSelectionActiveEnd;
+            if (active <= 0)
                 return true;
-
-            if (pos + sel <= _bpiStart.Index)
-            {
-                if (pos == 0)
-                    return true;
-                pos--;
-                sel++;
-            }
-            else
-            {
-                sel = Math.Max(0, sel - 1);
-            }
-
-            ScrollByteIntoView();
-            InternalSelect(pos, sel);
-            return true;
+            return ExtendSelectionTo(active - 1);
         }
 
         private bool KeyDown_ShiftUp()
         {
-            long pos = _bytePos;
-            long sel = _selectionLength;
-
-            if (pos < _iHexMaxHBytes && pos <= _bpiStart.Index)
+            long active = CurrentSelectionActiveEnd;
+            if (active < _iHexMaxHBytes)
                 return true;
-
-            if (_bpiStart.Index >= pos + sel)
-            {
-                pos -= _iHexMaxHBytes;
-                sel += _iHexMaxHBytes;
-                InternalSelect(pos, sel);
-                ScrollByteIntoView();
-            }
-            else
-            {
-                sel -= _iHexMaxHBytes;
-                if (sel < 0)
-                {
-                    pos = _bpiStart.Index + sel;
-                    sel = -sel;
-                    InternalSelect(pos, sel);
-                    ScrollByteIntoView();
-                }
-                else
-                {
-                    sel -= _iHexMaxHBytes;
-                    InternalSelect(pos, sel);
-                    ScrollByteIntoView(pos + sel);
-                }
-            }
-            return true;
+            return ExtendSelectionTo(active - _iHexMaxHBytes);
         }
 
         private bool KeyDown_ShiftRight()
         {
-            long pos = _bytePos;
-            long sel = _selectionLength;
-
-            if (pos + sel >= _byteProvider.Length)
+            long active = CurrentSelectionActiveEnd;
+            if (active >= _byteProvider.Length)
                 return true;
-
-            if (_bpiStart.Index <= pos)
-            {
-                sel++;
-                InternalSelect(pos, sel);
-                ScrollByteIntoView(pos + sel);
-            }
-            else
-            {
-                pos++;
-                sel = Math.Max(0, sel - 1);
-                InternalSelect(pos, sel);
-                ScrollByteIntoView();
-            }
-            return true;
+            return ExtendSelectionTo(active + 1);
         }
 
         private bool KeyDown_ShiftDown()
         {
-            long pos = _bytePos;
-            long sel = _selectionLength;
+            long active = CurrentSelectionActiveEnd;
             long max = _byteProvider.Length;
-
-            if (pos + sel + _iHexMaxHBytes > max)
+            if (active >= max)
                 return true;
+            return ExtendSelectionTo(Math.Min(max, active + _iHexMaxHBytes));
+        }
 
-            if (_bpiStart.Index <= pos)
-            {
-                sel += _iHexMaxHBytes;
-                InternalSelect(pos, sel);
-                ScrollByteIntoView(pos + sel);
-            }
-            else
-            {
-                sel -= _iHexMaxHBytes;
-                if (sel < 0)
-                {
-                    pos = _bpiStart.Index;
-                    sel = -sel;
-                }
-                else
-                {
-                    pos += _iHexMaxHBytes;
-                }
+        private bool KeyDown_ShiftHome() => ExtendSelectionTo(0);
 
-                InternalSelect(pos, sel);
-                ScrollByteIntoView();
-            }
-            return true;
+        private bool KeyDown_ShiftEnd() => ExtendSelectionTo(_byteProvider.Length);
+
+        private bool KeyDown_ShiftPageUp()
+        {
+            long step = Math.Max(_iHexMaxHBytes, _iHexMaxBytes);
+            return ExtendSelectionTo(Math.Max(0, CurrentSelectionActiveEnd - step));
+        }
+
+        private bool KeyDown_ShiftPageDown()
+        {
+            long step = Math.Max(_iHexMaxHBytes, _iHexMaxBytes);
+            return ExtendSelectionTo(Math.Min(_byteProvider.Length, CurrentSelectionActiveEnd + step));
         }
 
         /// <summary>Tab switches from the hex view to the string view; otherwise it moves focus on.</summary>
@@ -358,8 +307,8 @@ namespace LegendaryExplorer.SharedUI.Controls
         {
             if (_mode == InputMode.String)
             {
-                _shiftDown = false;
                 _mode = InputMode.Hex;
+                _byteCharacterPos = 0;
                 ScrollByteIntoView();
                 ReleaseSelection();
                 UpdateCaret();
@@ -379,19 +328,22 @@ namespace LegendaryExplorer.SharedUI.Controls
             long pos = _bytePos;
             long sel = _selectionLength;
             int cp = _byteCharacterPos;
+            long length = _byteProvider.Length;
 
             long startDelete = cp == 0 && sel == 0 ? pos - 1 : pos;
-            if (startDelete < 0 && sel < 1)
+            if (startDelete < 0 || startDelete >= length)
                 return true;
 
-            long bytesToDelete = sel > 0 ? sel : 1;
-            _byteProvider.DeleteBytes(Math.Max(0, startDelete), bytesToDelete);
-            UpdateScrollSize();
+            long bytesToDelete = Math.Min(sel > 0 ? sel : 1, length - startDelete);
+            if (bytesToDelete <= 0)
+                return true;
 
-            if (sel == 0)
-                PerformPosMoveLeftByte();
-
+            _byteProvider.DeleteBytes(startDelete, bytesToDelete);
+            SetPosition(Math.Min(startDelete, _byteProvider.Length), 0);
             ReleaseSelection();
+            UpdateScrollSize();
+            ScrollByteIntoView();
+            UpdateCaret();
             InvalidateVisual();
             return true;
         }
@@ -403,56 +355,55 @@ namespace LegendaryExplorer.SharedUI.Controls
 
             long pos = _bytePos;
             long sel = _selectionLength;
+            long length = _byteProvider.Length;
 
-            if (pos >= _byteProvider.Length)
+            if (pos < 0 || pos >= length)
                 return true;
 
-            long bytesToDelete = sel > 0 ? sel : 1;
-            _byteProvider.DeleteBytes(pos, bytesToDelete);
+            long bytesToDelete = Math.Min(sel > 0 ? sel : 1, length - pos);
+            if (bytesToDelete <= 0)
+                return true;
 
-            UpdateScrollSize();
+            _byteProvider.DeleteBytes(pos, bytesToDelete);
+            SetPosition(Math.Min(pos, _byteProvider.Length), 0);
             ReleaseSelection();
+            UpdateScrollSize();
+            ScrollByteIntoView();
+            UpdateCaret();
             InvalidateVisual();
             return true;
         }
 
         private bool KeyDown_Home()
         {
-            if (_bytePos < 1)
+            if (_bytePos == 0 && _byteCharacterPos == 0 && _selectionLength == 0)
+            {
+                ScrollByteIntoView();
                 return true;
+            }
 
             SetPosition(0, 0);
+            ReleaseSelection();
             ScrollByteIntoView();
             UpdateCaret();
-            ReleaseSelection();
+            InvalidateVisual();
             return true;
         }
 
         private bool KeyDown_End()
         {
             long length = _byteProvider.Length;
-            if (_bytePos >= length - 1)
+            if (_bytePos == length && _byteCharacterPos == 0 && _selectionLength == 0)
+            {
+                ScrollByteIntoView();
                 return true;
+            }
 
             SetPosition(length, 0);
+            ReleaseSelection();
             ScrollByteIntoView();
             UpdateCaret();
-            ReleaseSelection();
-            return true;
-        }
-
-        /// <summary>Pressing Shift anchors a keyboard selection at the caret.</summary>
-        private bool KeyDown_ShiftKey()
-        {
-            if (_mouseDown || _shiftDown)
-                return true;
-
-            _shiftDown = true;
-
-            if (_selectionLength > 0)
-                return true;
-
-            _bpiStart = new HexBytePosition(_bytePos, _byteCharacterPos);
+            InvalidateVisual();
             return true;
         }
 
@@ -470,7 +421,10 @@ namespace LegendaryExplorer.SharedUI.Controls
             else
             {
                 if (pos == 0 && cp == 0)
+                {
+                    ScrollByteIntoView();
                     return true;
+                }
 
                 if (cp > 0)
                 {
@@ -483,6 +437,8 @@ namespace LegendaryExplorer.SharedUI.Controls
                 }
 
                 SetPosition(pos, cp);
+                _selectionAnchor = _bytePos;
+                _selectionActiveEnd = _bytePos;
 
                 if (pos < _startByte)
                     PerformScrollLineUp();
@@ -503,7 +459,7 @@ namespace LegendaryExplorer.SharedUI.Controls
 
             if (sel != 0)
             {
-                pos += sel;
+                pos = Math.Min(length, pos + sel);
                 SetPosition(pos, 0);
                 ReleaseSelection();
             }
@@ -520,8 +476,10 @@ namespace LegendaryExplorer.SharedUI.Controls
                 }
 
                 SetPosition(pos, cp);
+                _selectionAnchor = _bytePos;
+                _selectionActiveEnd = _bytePos;
 
-                if (pos > _endByte - 1)
+                if (pos > _endByte)
                     PerformScrollLineDown();
                 UpdateCaret();
                 InvalidateVisual();
@@ -534,11 +492,26 @@ namespace LegendaryExplorer.SharedUI.Controls
         private bool PerformPosMoveLeftByte()
         {
             long pos = _bytePos;
-            if (pos == 0)
+            long sel = _selectionLength;
+
+            if (sel != 0)
+            {
+                SetPosition(pos, 0);
+                ReleaseSelection();
+                ScrollByteIntoView();
                 return true;
+            }
+
+            if (pos == 0)
+            {
+                ScrollByteIntoView();
+                return true;
+            }
 
             pos = Math.Max(0, pos - 1);
             SetPosition(pos, 0);
+            _selectionAnchor = _bytePos;
+            _selectionActiveEnd = _bytePos;
 
             if (pos < _startByte)
                 PerformScrollLineUp();
@@ -551,14 +524,29 @@ namespace LegendaryExplorer.SharedUI.Controls
         private bool PerformPosMoveRightByte()
         {
             long pos = _bytePos;
+            long sel = _selectionLength;
             long length = _byteProvider.Length;
-            if (pos == length)
+
+            if (sel != 0)
+            {
+                SetPosition(Math.Min(length, pos + sel), 0);
+                ReleaseSelection();
+                ScrollByteIntoView();
                 return true;
+            }
+
+            if (pos == length)
+            {
+                ScrollByteIntoView();
+                return true;
+            }
 
             pos = Math.Min(length, pos + 1);
             SetPosition(pos, 0);
+            _selectionAnchor = _bytePos;
+            _selectionActiveEnd = _bytePos;
 
-            if (pos > _endByte - 1)
+            if (pos > _endByte)
                 PerformScrollLineDown();
             UpdateCaret();
             ScrollByteIntoView();
@@ -580,9 +568,12 @@ namespace LegendaryExplorer.SharedUI.Controls
         }
 
         /// <summary>Typing a hex digit in the hex view overwrites (or inserts) the nibble at the caret.</summary>
-        private bool ProcessHexChar(char c)
+        internal bool ProcessHexChar(char c)
         {
-            if (Keyboard.Modifiers == ModifierKeys.Control || !Uri.IsHexDigit(c))
+            if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) != 0 || !Uri.IsHexDigit(c))
+                return false;
+
+            if (_bytePos < 0)
                 return false;
 
             bool sw = _byteProvider.SupportsWriteByte();
@@ -594,22 +585,18 @@ namespace LegendaryExplorer.SharedUI.Controls
             int cp = _byteCharacterPos;
             long length = _byteProvider.Length;
 
-            if ((!sw && pos != length) || (!si && pos == length))
+            bool replacingSelection = sd && si && sel > 0;
+            bool isInsertMode = pos == length || replacingSelection || (si && InsertActive && cp == 0);
+
+            if (isInsertMode ? !si : !sw)
                 return false;
 
             if (ReadOnly)
                 return true;
 
-            bool isInsertMode = pos == length;
-
-            // Insert when insert mode is on and the caret is on a byte boundary.
-            if (!isInsertMode && si && InsertActive && cp == 0)
-                isInsertMode = true;
-
-            if (sd && si && sel > 0)
+            if (replacingSelection)
             {
-                _byteProvider.DeleteBytes(pos, sel);
-                isInsertMode = true;
+                _byteProvider.DeleteBytes(pos, Math.Min(sel, length - pos));
                 cp = 0;
                 SetPosition(pos, cp);
             }
@@ -640,9 +627,15 @@ namespace LegendaryExplorer.SharedUI.Controls
         };
 
         /// <summary>Typing in the string view overwrites (or inserts) the byte at the caret.</summary>
-        private bool ProcessStringChar(char c)
+        internal bool ProcessStringChar(char c)
         {
-            if (Keyboard.Modifiers == ModifierKeys.Control || char.IsControl(c))
+            ModifierKeys mods = Keyboard.Modifiers;
+            // Allow AltGr (Control + Alt) for international characters, but reject Ctrl shortcuts.
+            bool isCtrlShortcut = (mods & ModifierKeys.Control) != 0 && (mods & ModifierKeys.Alt) == 0;
+            if (isCtrlShortcut || char.IsControl(c))
+                return false;
+
+            if (_bytePos < 0)
                 return false;
 
             bool sw = _byteProvider.SupportsWriteByte();
@@ -653,21 +646,18 @@ namespace LegendaryExplorer.SharedUI.Controls
             long sel = _selectionLength;
             long length = _byteProvider.Length;
 
-            if ((!sw && pos != length) || (!si && pos == length))
+            bool replacingSelection = sd && si && sel > 0;
+            bool isInsertMode = pos == length || replacingSelection || (si && InsertActive);
+
+            if (isInsertMode ? !si : !sw)
                 return false;
 
             if (ReadOnly)
                 return true;
 
-            bool isInsertMode = pos == length;
-
-            if (!isInsertMode && si && InsertActive)
-                isInsertMode = true;
-
-            if (sd && si && sel > 0)
+            if (replacingSelection)
             {
-                _byteProvider.DeleteBytes(pos, sel);
-                isInsertMode = true;
+                _byteProvider.DeleteBytes(pos, Math.Min(sel, length - pos));
                 SetPosition(pos, 0);
             }
 
@@ -693,7 +683,6 @@ namespace LegendaryExplorer.SharedUI.Controls
         protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
         {
             base.OnLostKeyboardFocus(e);
-            _shiftDown = false;
             UpdateCaret();
         }
 
@@ -724,8 +713,20 @@ namespace LegendaryExplorer.SharedUI.Controls
                 return;
 
             Point p = e.GetPosition(this);
-            SetCaretPosition(p);
-            BeginMouseSelection(p);
+            bool inHex = _recHex.Contains(p);
+            bool inString = !_recStringView.IsEmpty && _recStringView.Contains(p);
+            if (!inHex && !inString)
+                return;
+
+            bool shiftHeld = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            if (!shiftHeld)
+                SetCaretPosition(p);
+            else if (inString)
+                _mode = InputMode.String;
+            else
+                _mode = InputMode.Hex;
+
+            BeginMouseSelection(p, shiftHeld);
             e.Handled = true;
         }
 
@@ -791,60 +792,66 @@ namespace LegendaryExplorer.SharedUI.Controls
             e.Handled = true;
         }
 
-        private void BeginMouseSelection(Point p)
+        internal void BeginMouseSelection(Point p, bool shiftHeld)
         {
-            if (_mode == InputMode.None)
+            if (_mode == InputMode.None || _byteProvider == null)
                 return;
 
             _mouseDown = true;
             _lastMousePosition = p;
             CaptureMouse();
 
-            if (!_shiftDown)
+            if (!shiftHeld)
             {
-                _bpiStart = new HexBytePosition(_bytePos, _byteCharacterPos);
+                _selectionAnchor = _bytePos;
+                _selectionActiveEnd = _bytePos;
                 ReleaseSelection();
             }
             else
             {
+                if (_selectionAnchor < 0)
+                    _selectionAnchor = Math.Max(0, _bytePos);
                 UpdateMouseSelection(p);
             }
         }
 
-        private void UpdateMouseSelection(Point p)
+        internal void UpdateMouseSelection(Point p)
         {
             if (!_mouseDown || _byteProvider == null)
                 return;
 
-            HexBytePosition bpi = _mode == InputMode.String ? GetStringBytePositionInfo(p) : GetHexBytePositionInfo(p);
+            HexBytePosition bpi = _mode == InputMode.String
+                ? GetStringBytePositionInfo(p, forSelection: true)
+                : GetHexBytePositionInfo(p, forSelection: true);
             long selEnd = bpi.Index;
             long realselStart;
             long realselLength;
 
-            if (selEnd < _bpiStart.Index)
+            if (selEnd < _selectionAnchor)
             {
                 realselStart = selEnd;
-                realselLength = _bpiStart.Index - selEnd;
+                realselLength = _selectionAnchor - selEnd;
             }
-            else if (selEnd > _bpiStart.Index)
+            else if (selEnd > _selectionAnchor)
             {
-                realselStart = _bpiStart.Index;
+                realselStart = _selectionAnchor;
                 realselLength = selEnd - realselStart;
             }
             else
             {
-                realselStart = _bytePos;
+                realselStart = _selectionAnchor;
                 realselLength = 0;
             }
 
+            _selectionActiveEnd = selEnd;
             if (realselStart != _bytePos || realselLength != _selectionLength)
             {
-                InternalSelect(realselStart, realselLength);
+                InternalSelect(realselStart, realselLength, syncAnchor: false);
                 ScrollByteIntoView(bpi.Index);
             }
         }
 
-        private void EndMouseSelection()
+        internal void EndMouseSelection()
         {
             _mouseDown = false;
             _dragScrollTimer.Stop();
@@ -853,50 +860,62 @@ namespace LegendaryExplorer.SharedUI.Controls
         }
 
         /// <summary>Moves the caret to the clicked nibble or character and activates that view.</summary>
-        private void SetCaretPosition(Point p)
+        internal void SetCaretPosition(Point p)
         {
             if (_byteProvider == null || _mode == InputMode.None)
                 return;
 
             if (_recHex.Contains(p))
             {
-                HexBytePosition bpi = GetHexBytePositionInfo(p);
-                SetPosition(bpi.Index, bpi.CharacterPosition);
                 _mode = InputMode.Hex;
+                HexBytePosition bpi = GetHexBytePositionInfo(p, forSelection: false);
+                SetPosition(bpi.Index, bpi.CharacterPosition);
                 UpdateCaret();
                 InvalidateVisual();
             }
             else if (!_recStringView.IsEmpty && _recStringView.Contains(p))
             {
-                HexBytePosition bpi = GetStringBytePositionInfo(p);
-                SetPosition(bpi.Index, bpi.CharacterPosition);
                 _mode = InputMode.String;
+                HexBytePosition bpi = GetStringBytePositionInfo(p, forSelection: false);
+                SetPosition(bpi.Index, bpi.CharacterPosition);
                 UpdateCaret();
                 InvalidateVisual();
             }
         }
 
-        private HexBytePosition GetHexBytePositionInfo(Point p)
+        private HexBytePosition GetHexBytePositionInfo(Point p, bool forSelection = false)
         {
             int iX = (int)Math.Floor((p.X - _recHex.X) / _cw);
             long iY = (long)Math.Floor((p.Y - _recHex.Y) / _ch);
-            iX = Math.Clamp(iX, 0, _iHexMaxHBytes * 3 - 1);
-
             long length = _byteProvider.Length;
-            long bytePos = Math.Min(length, _startByte + _iHexMaxHBytes * iY + iX / 3);
-            int byteCharacterPos = Math.Min(iX % 3, 1);
 
+            int col;
+            int byteCharacterPos;
+            if (forSelection && iX >= _iHexMaxHBytes * 3 - 1)
+            {
+                col = _iHexMaxHBytes;
+                byteCharacterPos = 0;
+            }
+            else
+            {
+                iX = Math.Clamp(iX, 0, _iHexMaxHBytes * 3 - 1);
+                col = iX / 3;
+                byteCharacterPos = Math.Min(iX % 3, 1);
+            }
+
+            long bytePos = Math.Min(length, _startByte + _iHexMaxHBytes * iY + col);
             if (bytePos == length)
                 byteCharacterPos = 0;
 
             return bytePos < 0 ? new HexBytePosition(0, 0) : new HexBytePosition(bytePos, byteCharacterPos);
         }
 
-        private HexBytePosition GetStringBytePositionInfo(Point p)
+        private HexBytePosition GetStringBytePositionInfo(Point p, bool forSelection = false)
         {
             int iX = (int)Math.Floor((p.X - _recStringView.X) / _cw);
             long iY = (long)Math.Floor((p.Y - _recStringView.Y) / _ch);
-            iX = Math.Clamp(iX, 0, _iHexMaxHBytes - 1);
+            int maxCol = forSelection ? _iHexMaxHBytes : _iHexMaxHBytes - 1;
+            iX = Math.Clamp(iX, 0, maxCol);
 
             long bytePos = Math.Min(_byteProvider.Length, _startByte + _iHexMaxHBytes * iY + iX);
             return bytePos < 0 ? new HexBytePosition(0, 0) : new HexBytePosition(bytePos, 0);
@@ -933,7 +952,7 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private void HexBox_ContextMenuOpening(object sender, ContextMenuEventArgs e)
         {
-            if (_byteProvider == null)
+            if (_byteProvider == null || IsFromScrollBar(e.OriginalSource))
             {
                 e.Handled = true;
                 return;
@@ -1015,7 +1034,9 @@ namespace LegendaryExplorer.SharedUI.Controls
                 return;
 
             byte[] buffer = GetCopyData();
-            string text = _mode == InputMode.Hex ? Convert.ToHexString(buffer) : Encoding.ASCII.GetString(buffer);
+            string text = _mode == InputMode.Hex
+                ? (_hexCasing == HexCasing.Lower ? Convert.ToHexStringLower(buffer) : Convert.ToHexString(buffer))
+                : Encoding.ASCII.GetString(buffer);
             SetClipboardData(CreateClipboardData(buffer, text));
 
             UpdateCaret();
@@ -1051,11 +1072,16 @@ namespace LegendaryExplorer.SharedUI.Controls
 
             Copy();
 
-            _byteProvider.DeleteBytes(_bytePos, _selectionLength);
-            _byteCharacterPos = 0;
-            UpdateCaret();
-            ScrollByteIntoView();
+            long pos = _bytePos;
+            long deleteLen = Math.Min(_selectionLength, _byteProvider.Length - pos);
+            if (deleteLen > 0)
+                _byteProvider.DeleteBytes(pos, deleteLen);
+
+            SetPosition(Math.Min(pos, _byteProvider.Length), 0);
             ReleaseSelection();
+            UpdateScrollSize();
+            ScrollByteIntoView();
+            UpdateCaret();
             InvalidateVisual();
         }
 
@@ -1066,13 +1092,24 @@ namespace LegendaryExplorer.SharedUI.Controls
             return _selectionLength >= 1 && _byteProvider.SupportsDeleteBytes();
         }
 
+        private bool CanModifyForPaste()
+        {
+            if (ReadOnly || !IsEnabled)
+                return false;
+            if (_byteProvider == null || !_byteProvider.SupportsInsertBytes())
+                return false;
+            if (!_byteProvider.SupportsDeleteBytes() && _selectionLength > 0)
+                return false;
+            return true;
+        }
+
         /// <summary>
         /// Replaces the selection with the clipboard. Raw bytes from a hex box are used as-is; in the hex view a hex
         /// string (with or without spaces) is parsed as bytes; anything else is inserted as ASCII.
         /// </summary>
         public void Paste()
         {
-            if (!CanPaste())
+            if (!CanModifyForPaste())
                 return;
 
             IDataObject data = GetClipboardData();
@@ -1087,39 +1124,38 @@ namespace LegendaryExplorer.SharedUI.Controls
             if (buffer == null && data.GetDataPresent(DataFormats.UnicodeText, true))
             {
                 string text = data.GetData(DataFormats.UnicodeText, true) as string ?? string.Empty;
-                bool hexString = !InvalidHexCharRegex().IsMatch(text) && text.Length % 2 == 0;
-                if (!hexString)
+                if (text.Length > 0)
                 {
-                    string spaceless = text.Replace(" ", "");
-                    if (!InvalidHexCharRegex().IsMatch(spaceless) && spaceless.Length % 2 == 0)
+                    if (_mode == InputMode.Hex)
                     {
-                        hexString = true;
-                        text = spaceless;
+                        string compact = WhitespaceRegex().Replace(text, "");
+                        if (compact.Length > 0 && compact.Length % 2 == 0 && !InvalidHexCharRegex().IsMatch(compact))
+                        {
+                            try
+                            {
+                                buffer = Convert.FromHexString(compact);
+                            }
+                            catch (FormatException)
+                            {
+                                buffer = null;
+                            }
+                        }
                     }
+                    buffer ??= Encoding.ASCII.GetBytes(text);
                 }
-                if (hexString && _mode == InputMode.Hex)
-                {
-                    try
-                    {
-                        buffer = Convert.FromHexString(text);
-                    }
-                    catch (FormatException)
-                    {
-                        buffer = null;
-                    }
-                }
-                buffer ??= Encoding.ASCII.GetBytes(text);
             }
-            if (buffer == null)
+            if (buffer == null || buffer.Length == 0)
                 return;
 
+            long pos = _bytePos;
             if (_selectionLength > 0)
-                _byteProvider.DeleteBytes(_bytePos, _selectionLength);
+                _byteProvider.DeleteBytes(pos, Math.Min(_selectionLength, _byteProvider.Length - pos));
 
-            _byteProvider.InsertBytes(_bytePos, buffer);
-            SetPosition(_bytePos + buffer.Length, 0);
+            _byteProvider.InsertBytes(pos, buffer);
+            SetPosition(pos + buffer.Length, 0);
 
             ReleaseSelection();
+            UpdateScrollSize();
             ScrollByteIntoView();
             UpdateCaret();
             InvalidateVisual();
@@ -1134,6 +1170,8 @@ namespace LegendaryExplorer.SharedUI.Controls
                     case MemoryStream ms:
                         return ms.ToArray();
                     case Stream stream:
+                        if (stream.CanSeek)
+                            stream.Position = 0;
                         using (var copy = new MemoryStream())
                         {
                             stream.CopyTo(copy);
@@ -1151,11 +1189,7 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         public bool CanPaste()
         {
-            if (ReadOnly || !IsEnabled)
-                return false;
-            if (_byteProvider == null || !_byteProvider.SupportsInsertBytes())
-                return false;
-            if (!_byteProvider.SupportsDeleteBytes() && _selectionLength > 0)
+            if (!CanModifyForPaste())
                 return false;
 
             IDataObject data = GetClipboardData();
@@ -1164,7 +1198,7 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         public bool CanPasteHex()
         {
-            if (!CanPaste())
+            if (!CanModifyForPaste())
                 return false;
 
             IDataObject data = GetClipboardData();
@@ -1175,7 +1209,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         /// <summary>Replaces the selection with the clipboard's space-separated hex text ("0A 0B").</summary>
         public void PasteHex()
         {
-            if (!CanPaste())
+            if (!CanModifyForPaste())
                 return;
 
             IDataObject data = GetClipboardData();
@@ -1183,16 +1217,18 @@ namespace LegendaryExplorer.SharedUI.Controls
                 return;
 
             byte[] buffer = ConvertHexToBytes(data.GetData(DataFormats.UnicodeText, true) as string);
-            if (buffer == null)
+            if (buffer == null || buffer.Length == 0)
                 return;
 
+            long pos = _bytePos;
             if (_selectionLength > 0)
-                _byteProvider.DeleteBytes(_bytePos, _selectionLength);
+                _byteProvider.DeleteBytes(pos, Math.Min(_selectionLength, _byteProvider.Length - pos));
 
-            _byteProvider.InsertBytes(_bytePos, buffer);
-            SetPosition(_bytePos + buffer.Length, 0);
+            _byteProvider.InsertBytes(pos, buffer);
+            SetPosition(pos + buffer.Length, 0);
 
             ReleaseSelection();
+            UpdateScrollSize();
             ScrollByteIntoView();
             UpdateCaret();
             InvalidateVisual();
@@ -1212,16 +1248,18 @@ namespace LegendaryExplorer.SharedUI.Controls
             return sb.ToString();
         }
 
-        /// <summary>Parses space-separated hex ("0A 0B"). Returns null if any part is not a byte.</summary>
-        private static byte[] ConvertHexToBytes(string hex)
+        /// <summary>Parses whitespace-separated hex ("0A 0B"). Returns null if empty or any part is not a byte.</summary>
+        internal static byte[] ConvertHexToBytes(string hex)
         {
-            if (string.IsNullOrEmpty(hex))
+            if (string.IsNullOrWhiteSpace(hex))
                 return null;
-            string[] parts = hex.Trim().Split(' ');
+            string[] parts = hex.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0)
+                return null;
             var bytes = new byte[parts.Length];
             for (int i = 0; i < parts.Length; i++)
             {
-                if (!byte.TryParse(parts[i], NumberStyles.HexNumber, CultureInfo.CurrentCulture, out bytes[i]))
+                if (!byte.TryParse(parts[i], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out bytes[i]))
                     return null;
             }
             return bytes;
@@ -1237,7 +1275,11 @@ namespace LegendaryExplorer.SharedUI.Controls
         /// <returns>The match position, -1 if there is none, or -2 if <see cref="AbortFind"/> was called.</returns>
         public long Find(HexBoxFindOptions options)
         {
-            long startIndex = SelectionStart + SelectionLength;
+            ArgumentNullException.ThrowIfNull(options);
+            if (_byteProvider == null)
+                return -1;
+
+            long startIndex = Math.Max(0, SelectionStart + SelectionLength);
             int match = 0;
 
             byte[] buffer1;
@@ -1280,7 +1322,7 @@ namespace LegendaryExplorer.SharedUI.Controls
                 {
                     pos -= match;
                     match = 0;
-                    _findingPos = pos;
+                    Volatile.Write(ref _findingPos, pos);
                     continue;
                 }
 
@@ -1290,7 +1332,7 @@ namespace LegendaryExplorer.SharedUI.Controls
                 {
                     long bytePos = pos - buffer1Length + 1;
                     Select(bytePos, buffer1Length);
-                    ScrollByteIntoView(_bytePos + _selectionLength);
+                    ScrollByteIntoView(_bytePos + Math.Max(0, _selectionLength - 1));
                     ScrollByteIntoView(_bytePos);
                     return bytePos;
                 }
@@ -1303,7 +1345,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         public void AbortFind() => _abortFind = true;
 
         /// <summary>The position <see cref="Find"/> has reached.</summary>
-        public long CurrentFindingPosition => _findingPos;
+        public long CurrentFindingPosition => Volatile.Read(ref _findingPos);
 
         #endregion
     }

@@ -46,6 +46,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         public Color ForeColor { get; set; }
         public Color BackColor { get; set; }
         public string Label { get; set; }
+        internal bool UseDefaultColors { get; set; }
 
         public bool IsWithin(long t) => t >= Start && t <= End;
 
@@ -112,8 +113,8 @@ namespace LegendaryExplorer.SharedUI.Controls
         {
             string text = Text ?? string.Empty;
             FindBuffer = Encoding.ASCII.GetBytes(text);
-            FindBufferLowerCase = Encoding.ASCII.GetBytes(text.ToLower());
-            FindBufferUpperCase = Encoding.ASCII.GetBytes(text.ToUpper());
+            FindBufferLowerCase = Encoding.ASCII.GetBytes(text.ToLowerInvariant());
+            FindBufferUpperCase = Encoding.ASCII.GetBytes(text.ToUpperInvariant());
         }
     }
 

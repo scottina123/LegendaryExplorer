@@ -78,3 +78,43 @@ This fork removed the Xceed Extended WPF Toolkit completely (commit `00aad86f0`)
 
    Then build `LegendaryExplorer.sln`, and open or load each view whose UI you converted.
 6. Name the converted files in the merge commit message or your summary.
+
+## No WinForms HexBox: convert upstream Be.Windows.Forms.HexBox to HexBoxWPF during merges
+
+This fork replaced the WinForms `Be.Windows.Forms.HexBox` control with the native WPF `HexBoxWPF` (`LegendaryExplorer/SharedUI/Controls/HexBox/`) and deleted the `SharedProjects/Be.Windows.Forms.HexBox` project and `ThemeManager.RegisterHexBox` hooks completely. Upstream (ME3Tweaks/LegendaryExplorer, remote `upstream`) and other branches still use `Be.Windows.Forms.HexBox` hosted inside `WindowsFormsHostEx`. So any merge, cherry-pick or rebase from upstream or another branch can bring it back.
+
+**When you take changes from upstream or other branches, WinForms `Be.Windows.Forms.HexBox` must not come back.** Convert every incoming WinForms HexBox usage to `HexBoxWPF` before you finish the merge. Do not re-add it, leave it disabled, or comment it out.
+
+### What to do
+
+1. **Keep the WinForms project deleted.**
+   - If a conflict involves `SharedProjects/Be.Windows.Forms.HexBox/` (or the old `LegendaryExplorer/SharedProjects/Be.Windows.Forms.HexBox/`), resolve it as deleted.
+   - Do not re-add the `Be.Windows.Forms.HexBox` `ProjectReference` to `LegendaryExplorer.csproj`, or the project to `LegendaryExplorer.sln`/`.slnx`.
+   - Do not add any `Be.Windows.Forms.HexBox` NuGet package or assembly reference, and do not re-add `ThemeManager.RegisterHexBox`, `ApplyHexBoxTheme`, `DarkScrollBar`, or `WindowsFormsHostEx` wrappers for hex views.
+2. **Convert each WinForms HexBox usage** the merge brings in:
+
+   | Upstream (WinForms `Be.Windows.Forms.HexBox`) | Fork replacement (`HexBoxWPF`) |
+   |---|---|
+   | `xmlns:hb1="clr-namespace:Be.Windows.Forms;assembly=Be.Windows.Forms.HexBox"` (or `xmlns:forms=...`) | `xmlns:hb1="clr-namespace:LegendaryExplorer.SharedUI.Controls"` |
+   | `<sharedUi:WindowsFormsHostEx ...><hb1:HexBox ... /></sharedUi:WindowsFormsHostEx>` | `<hb1:HexBoxWPF x:Name="..." ... />` directly in WPF (drop the `WindowsFormsHostEx` wrapper and any airspace `Image` substitution such as `hexboxImageSub`) |
+   | `using Be.Windows.Forms;` | `using LegendaryExplorer.SharedUI.Controls;` (and `using LegendaryExplorerCore.Misc;` for `IByteProvider` / `ReadOptimizedByteProvider`) |
+   | `HexBox` field populated via `(HexBox)host.Child` and disposed with `host.Child.Dispose()` | Use the `x:Name`d `HexBoxWPF` field directly; drop the host disposal calls |
+   | `DynamicByteProvider`, `FileByteProvider`, `DynamicFileByteProvider` | `LegendaryExplorerCore.Misc.ReadOptimizedByteProvider` (or implement `LegendaryExplorerCore.Misc.IByteProvider` if file-backed streaming is needed) |
+   | `hexBox.MinWidth` / `hexBox.MaxWidth` bindings for `ColumnDefinition` | `hexBox.MinimumContentWidth` / `hexBox.MaximumContentWidth` |
+   | `hexBox.Invalidate()` | `hexBox.Refresh()` |
+   | `FindOptions`, `FindType`, `IByteCharConverter`, `DefaultByteCharConverter`, `HighlightRegion` | `HexBoxFindOptions`, `HexBoxFindType`, `IHexBoxCharConverter`, `DefaultHexBoxCharConverter`, `HexBoxHighlightRegion` |
+   | `System.Drawing.Color` passed to `Highlight(...)` or colour properties | `System.Windows.Media.Color` |
+   | `BorderStyle="None"` | `BorderThickness="0"` |
+   | `ThemeManager.RegisterHexBox(hexBox)` | Remove — `HexBoxWPF` follows `ThemeManager.ThemeChanged` automatically |
+
+3. **WPF traps with `HexBoxWPF`**
+   - Name it with `x:Name`, not `Name`. A plain `Name=` on a same-assembly type generates no field, which gives CS0103 errors.
+   - Remove WinForms-only attributes (`BorderStyle`, WinForms `Font`) and airspace workarounds (`SubstituteImageForHexBox` bitmap snapshots, width-jiggle layout hacks).
+4. **Check before committing the merge.** This must print nothing:
+
+   ```
+   git grep -n -I -i -E "Be\.Windows\.Forms|DynamicByteProvider|DynamicFileByteProvider|FileByteProvider|RegisterHexBox" -- . ":!AGENTS.md" ":!.github/copilot-instructions.md" ":!LegendaryExplorer/LegendaryExplorer/MainWindow/About.xaml" ":!LegendaryExplorer/LegendaryExplorer/SharedUI/Controls/HexBox/HexBoxWPF.cs" ":!LegendaryExplorer/LegendaryExplorerCore/Misc/ReadOptimizedByteProvider.cs"
+   ```
+
+   Then build `LegendaryExplorer.sln`, and open or load each view whose hex editor you converted.
+5. Name the converted files in the merge commit message or your summary.

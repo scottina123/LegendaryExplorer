@@ -14,8 +14,6 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "LegendaryExplorerCore", "Le
 		{371B9FA9-4C90-4AC6-A123-ACED756D6C77} = {371B9FA9-4C90-4AC6-A123-ACED756D6C77}
 	EndProjectSection
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Be.Windows.Forms.HexBox", "..\SharedProjects\Be.Windows.Forms.HexBox\Be.Windows.Forms.HexBox.csproj", "{39A2FA47-5227-46EA-A7EE-D7666DA6021A}"
-EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "HexConverterWPF", "..\SharedProjects\HexConverterWPF\HexConverterWPF.csproj", "{DEF62ED6-781B-40F9-841B-93151806712C}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Piccolo", "..\SharedProjects\Piccolo\Piccolo.csproj", "{6879519E-198F-40D5-9CCB-F108DA1609A1}"
@@ -125,30 +123,6 @@ Global
 		{259B8658-3EA1-4C9B-BF6E-EF315768BD3E}.WinAzureTest|Any CPU.Build.0 = WinAzureTest|x64
 		{259B8658-3EA1-4C9B-BF6E-EF315768BD3E}.WinAzureTest|x86.ActiveCfg = WinAzureTest|x64
 		{259B8658-3EA1-4C9B-BF6E-EF315768BD3E}.WinAzureTest|x86.Build.0 = WinAzureTest|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Debug|x64.ActiveCfg = Debug|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Debug|x64.Build.0 = Debug|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Debug|Any CPU.ActiveCfg = Debug|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Debug|Any CPU.Build.0 = Debug|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Debug|x86.ActiveCfg = Debug|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Debug|x86.Build.0 = Debug|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Release|x64.ActiveCfg = Release|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Release|x64.Build.0 = Release|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Release|Any CPU.ActiveCfg = Release|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Release|Any CPU.Build.0 = Release|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Release|x86.ActiveCfg = Release|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.Release|x86.Build.0 = Release|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureRelease|x64.ActiveCfg = WinAzureRelease|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureRelease|x64.Build.0 = WinAzureRelease|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureRelease|Any CPU.ActiveCfg = WinAzureRelease|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureRelease|Any CPU.Build.0 = WinAzureRelease|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureRelease|x86.ActiveCfg = WinAzureRelease|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureRelease|x86.Build.0 = WinAzureRelease|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureTest|x64.ActiveCfg = WinAzureTest|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureTest|x64.Build.0 = WinAzureTest|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureTest|Any CPU.ActiveCfg = WinAzureTest|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureTest|Any CPU.Build.0 = WinAzureTest|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureTest|x86.ActiveCfg = WinAzureTest|x64
-		{39A2FA47-5227-46EA-A7EE-D7666DA6021A}.WinAzureTest|x86.Build.0 = WinAzureTest|x64
 		{DEF62ED6-781B-40F9-841B-93151806712C}.Debug|x64.ActiveCfg = Debug|x64
 		{DEF62ED6-781B-40F9-841B-93151806712C}.Debug|x64.Build.0 = Debug|x64
 		{DEF62ED6-781B-40F9-841B-93151806712C}.Debug|Any CPU.ActiveCfg = Debug|x64

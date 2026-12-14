@@ -152,7 +152,6 @@
 		<EmbeddedResource Include="Misc\AppSettings\ScottinaPreset.json" LogicalName="LegendaryExplorer.Misc.AppSettings.ScottinaPreset.json" />
 	</ItemGroup>
 	<ItemGroup>
-		<ProjectReference Include="..\..\SharedProjects\Be.Windows.Forms.HexBox\Be.Windows.Forms.HexBox.csproj" />
 		<ProjectReference Include="..\..\SharedProjects\HexConverterWPF\HexConverterWPF.csproj" />
 		<ProjectReference Include="..\LegendaryExplorerCore\LegendaryExplorerCore.csproj" />
 		<ProjectReference Include="..\LE1GalaxyMapEditor\LE1GalaxyMapEditor.csproj" />

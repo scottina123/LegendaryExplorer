@@ -8,7 +8,7 @@ namespace LegendaryExplorer.Misc
     /// <para>
     /// WPF controls read colours from the XAML token dictionaries
     /// (<c>Themes/LegendaryDark.Tokens.xaml</c> for Dark, <c>Themes/AudemusDark.Tokens.xaml</c> for Modern Dark).
-    /// Renderers that cannot consume WPF resources (Piccolo graph editors, WinForms HexBox, DWM window chrome,
+    /// Renderers that cannot consume WPF resources (Piccolo graph editors, HexBoxWPF canvas, DWM window chrome,
     /// Direct3D viewports, the script editor) read from this class instead of keeping their own copies.
     /// Keep values here in sync with the matching token where one exists.
     /// </para>
@@ -35,13 +35,6 @@ namespace LegendaryExplorer.Misc
             HexBackground = Color.FromArgb(0x1E, 0x1E, 0x1E),        // FieldBackgroundColor
             HexText = Color.FromArgb(0xE0, 0xE0, 0xE0),
             HexDisabledBackground = Color.FromArgb(0x2D, 0x2D, 0x30),
-            HexScrollBarWidth = null,                                // system width
-            ScrollTrack = Color.FromArgb(0x3E, 0x3E, 0x42),
-            ScrollThumb = Color.FromArgb(0x68, 0x68, 0x6B),
-            ScrollThumbHover = Color.FromArgb(0x9E, 0x9E, 0x9E),
-            ScrollThumbDragging = Color.FromArgb(0x9E, 0x9E, 0x9E),
-            ScrollArrow = Color.FromArgb(0x99, 0x99, 0x99),
-            ScrollBorder = Color.FromArgb(0x3F, 0x3F, 0x46),
 
             GraphNode = Color.FromArgb(45, 45, 48),
             GraphTitleBox = Color.FromArgb(37, 37, 38),
@@ -72,13 +65,6 @@ namespace LegendaryExplorer.Misc
             HexBackground = Color.FromArgb(0x08, 0x0D, 0x13),        // RecessedBackgroundColor
             HexText = Color.FromArgb(0xE8, 0xF0, 0xF5),
             HexDisabledBackground = Color.FromArgb(0x10, 0x1A, 0x25),
-            HexScrollBarWidth = 12,
-            ScrollTrack = Color.FromArgb(0x08, 0x0D, 0x13),
-            ScrollThumb = Color.FromArgb(0x2A, 0x3A, 0x49),
-            ScrollThumbHover = Color.FromArgb(0x49, 0x64, 0x77),
-            ScrollThumbDragging = Color.FromArgb(0x47, 0xB4, 0xD5),
-            ScrollArrow = Color.FromArgb(0x8F, 0xA2, 0xB2),
-            ScrollBorder = Color.FromArgb(0x2A, 0x3A, 0x49),
 
             GraphNode = Color.FromArgb(22, 36, 51),
             GraphTitleBox = Color.FromArgb(16, 26, 37),
@@ -116,18 +102,10 @@ namespace LegendaryExplorer.Misc
         public Color? CaptionTextColor { get; private init; }
         public Color? WindowBorderColor { get; private init; }
 
-        // ---- Hex box (WPF HexBoxWPF; also the deactivated WinForms HexBox) ----
+        // ---- Hex box (WPF HexBoxWPF) ----
         public Color HexBackground { get; private init; }
         public Color HexText { get; private init; }
         public Color HexDisabledBackground { get; private init; }
-        /// <summary>Custom scrollbar width, or <c>null</c> for the system width.</summary>
-        public int? HexScrollBarWidth { get; private init; }
-        public Color ScrollTrack { get; private init; }
-        public Color ScrollThumb { get; private init; }
-        public Color ScrollThumbHover { get; private init; }
-        public Color ScrollThumbDragging { get; private init; }
-        public Color ScrollArrow { get; private init; }
-        public Color ScrollBorder { get; private init; }
 
         // ---- Graph editors (Sequence, Wwise, Dialogue) ----
         public Color GraphNode { get; private init; }

@@ -46,12 +46,6 @@ public static class AppTypography
 
     public static readonly Font DataDrawingFontBold = CreateDrawingFont(DataFontSize, GraphicsUnit.Pixel);
 
-    // HexBox historically uses point-sized WinForms fonts. Keeping these metrics
-    // separate avoids treating WPF device-independent pixels as GDI points.
-    public static readonly Font HexDrawingFont = CreateDrawingFont(HexFontSize, GraphicsUnit.Point);
-
-    public static readonly Font HexDrawingFontBold = CreateDrawingFont(HexFontSize, GraphicsUnit.Point);
-
     public static Font CreateGraphDrawingFont(float size = GraphFontSize, GraphicsUnit unit = GraphicsUnit.Pixel) =>
         CreateDrawingFont(size, unit);
 

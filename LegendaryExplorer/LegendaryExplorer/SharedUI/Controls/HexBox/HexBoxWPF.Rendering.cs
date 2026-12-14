@@ -43,7 +43,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         {
             _metricsValid = true;
             _glyphCache.Clear();
-            _pixelsPerDip = (float)VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            _pixelsPerDip = Math.Max(0.25, (float)VisualTreeHelper.GetDpi(this).PixelsPerDip);
             _emSize = FontSize > 0 ? FontSize : 12;
             _glyphTypeface = ResolveGlyphTypeface(FontFamily);
 
@@ -58,15 +58,20 @@ namespace LegendaryExplorer.SharedUI.Controls
                     if (_glyphTypeface.CharacterToGlyphMap.TryGetValue(c, out ushort glyph))
                         maxAdvance = Math.Max(maxAdvance, _glyphTypeface.AdvanceWidths[glyph]);
                 }
-                glyphBoxHeight = _glyphTypeface.Height * _emSize;
-                lineHeight = Math.Max(_glyphTypeface.Height, FontFamily?.LineSpacing ?? 0) * _emSize;
-                baseline = _glyphTypeface.Baseline * _emSize;
+                if (_glyphTypeface.Height > 0)
+                {
+                    glyphBoxHeight = _glyphTypeface.Height * _emSize;
+                    lineHeight = Math.Max(_glyphTypeface.Height, FontFamily?.LineSpacing ?? 0) * _emSize;
+                    baseline = _glyphTypeface.Baseline * _emSize;
+                }
             }
             if (maxAdvance <= 0)
                 maxAdvance = 0.6;
+            if (lineHeight <= 0)
+                lineHeight = _emSize * 1.25;
 
-            _cw = SnapUp(maxAdvance * _emSize);
-            _ch = SnapUp(lineHeight);
+            _cw = Math.Max(1, SnapUp(maxAdvance * _emSize));
+            _ch = Math.Max(1, SnapUp(lineHeight));
             // Centre the font's ascent+descent box vertically in the cell.
             _baselineOffset = (_ch - glyphBoxHeight) / 2 + baseline;
             CharSize = new Size(_cw, _ch);
@@ -159,7 +164,8 @@ namespace LegendaryExplorer.SharedUI.Controls
                 Run run = null;
                 for (int i = 0; i < _used; i++)
                 {
-                    if (ReferenceEquals(_runs[i].Brush, brush))
+                    if (ReferenceEquals(_runs[i].Brush, brush)
+                        && (_runs[i].Xs.Count == 0 || x >= _runs[i].Xs[^1]))
                     {
                         run = _runs[i];
                         break;
@@ -206,6 +212,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         private readonly GlyphLineBuilder _hexLine = new();
         private readonly GlyphLineBuilder _stringLine = new();
         private readonly GlyphLineBuilder _infoLine = new();
+        private readonly GlyphLineBuilder _caretLine = new();
 
         private void AddChar(GlyphLineBuilder builder, Brush brush, char c, double cellX)
         {
@@ -237,7 +244,7 @@ namespace LegendaryExplorer.SharedUI.Controls
             if (_byteProvider == null || _glyphTypeface == null || _recContent.IsEmpty || _recContent.Width <= 0 || _recContent.Height <= 0)
                 return;
 
-            dc.PushClip(new RectangleGeometry(_recContent));
+            dc.PushClip(_contentClip ?? new RectangleGeometry(_recContent));
 
             UpdateVisibilityBytes();
 
@@ -268,14 +275,16 @@ namespace LegendaryExplorer.SharedUI.Controls
             string format = (_hexCasing == HexCasing.Lower ? "x" : "X") + numDigits.ToString(CultureInfo.InvariantCulture);
 
             long length = _byteProvider.Length;
-            long endByte = Math.Min(length - 1, _endByte);
-            long maxLine = length == 0 ? 1 : Math.Max(0, endByte - _startByte) / _iHexMaxHBytes + 1;
+            long lastVisibleByte = Math.Min(length - 1, _startByte + (long)_iHexMaxHBytes * (_iHexMaxVBytes + 1) - 1);
+            long maxLine = length == 0 || lastVisibleByte < _startByte
+                ? 1
+                : (lastVisibleByte - _startByte) / _iHexMaxHBytes + 1;
             maxLine = Math.Min(maxLine, _iHexMaxVBytes + 1);
 
             for (long i = 0; i < maxLine; i++)
             {
                 long firstLineByte = _startByte + _iHexMaxHBytes * i + _lineInfoOffset;
-                if (!firstLineByte.TryFormat(formatted, out int written, format, CultureInfo.CurrentCulture) || written != numDigits)
+                if (firstLineByte < 0 || !firstLineByte.TryFormat(formatted, out int written, format, CultureInfo.InvariantCulture) || written != numDigits)
                     formatted.Fill('~');
 
                 double y = _recLineInfo.Y + i * _ch;
@@ -291,7 +300,7 @@ namespace LegendaryExplorer.SharedUI.Controls
             Span<char> hexChars = stackalloc char[2];
             for (int col = 0; col < _iHexMaxHBytes; col++)
             {
-                FormatByte((byte)col, hexChars);
+                FormatByte((byte)(col & 0xFF), hexChars);
                 double x = _recColumnInfo.X + 3 * _cw * col;
                 AddChar(_infoLine, brush, hexChars[0], x);
                 AddChar(_infoLine, brush, hexChars[1], x + _cw);
@@ -341,6 +350,22 @@ namespace LegendaryExplorer.SharedUI.Controls
             long selEnd = _bytePos + _selectionLength - 1;
             IHexBoxCharConverter converter = ByteCharConverter;
 
+            // Regions are sorted and disjoint, so a cursor advances in O(1) amortized time per byte.
+            int hlIndex = 0;
+            if (_highlightRegions.Count > 0)
+            {
+                int lo = 0, hi = _highlightRegions.Count;
+                while (lo < hi)
+                {
+                    int mid = lo + ((hi - lo) >> 1);
+                    if (_highlightRegions[mid].End < _startByte)
+                        lo = mid + 1;
+                    else
+                        hi = mid;
+                }
+                hlIndex = lo;
+            }
+
             for (long i = _startByte; i <= lastByte; i++)
             {
                 long counter = i - _startByte;
@@ -357,19 +382,24 @@ namespace LegendaryExplorer.SharedUI.Controls
                 byte b = _byteProvider.ReadByte(i);
                 FormatByte(b, hexChars);
                 bool isSelectedByte = _selectionLength != 0 && i >= selStart && i <= selEnd;
-                HexBoxHighlightRegion hl = _highlightRegions.Count == 0 ? null : _highlightRegions.Find(item => item.IsWithin(i));
+                while (hlIndex < _highlightRegions.Count && _highlightRegions[hlIndex].End < i)
+                    hlIndex++;
+                HexBoxHighlightRegion hl = hlIndex < _highlightRegions.Count && _highlightRegions[hlIndex].IsWithin(i)
+                    ? _highlightRegions[hlIndex]
+                    : null;
 
                 // Hex view
                 double hexX = _recHex.X + 3 * _cw * col;
                 Brush hexBrush = brush;
                 if (isSelectedByte && hexActive)
                 {
-                    FillCell(dc, selBrushBack, hexX, rowTop, col);
+                    FillCell(dc, selBrushBack, hexX, rowTop, col, fillTrailingGap: i < selEnd);
                     hexBrush = selBrush;
                 }
                 else if (hl != null)
                 {
-                    FillCell(dc, GetBrush(hl.BackColor), hexX, rowTop, col);
+                    bool nextIsSelected = _selectionLength != 0 && hexActive && (i + 1) >= selStart && (i + 1) <= selEnd;
+                    FillCell(dc, GetBrush(hl.BackColor), hexX, rowTop, col, fillTrailingGap: i < hl.End && !nextIsSelected);
                     hexBrush = GetBrush(hl.ForeColor);
                 }
                 AddChar(_hexLine, hexBrush, hexChars[0], hexX);
@@ -398,10 +428,10 @@ namespace LegendaryExplorer.SharedUI.Controls
             FlushLine(dc, _stringLine, rowTop);
         }
 
-        private void FillCell(DrawingContext dc, Brush brush, double x, double y, int col)
+        private void FillCell(DrawingContext dc, Brush brush, double x, double y, int col, bool fillTrailingGap)
         {
-            // The gap after a byte is filled too, except after the last byte of the line.
-            double width = col + 1 == _iHexMaxHBytes ? _cw * 2 : _cw * 3;
+            // Fill the gap after a byte only when the next byte on the same line continues the same range.
+            double width = fillTrailingGap && col + 1 < _iHexMaxHBytes ? _cw * 3 : _cw * 2;
             FillSnapped(dc, brush, x, y, width);
         }
 
@@ -521,11 +551,23 @@ namespace LegendaryExplorer.SharedUI.Controls
             if (!_caretShown || _glyphTypeface == null)
                 return;
 
-            dc.PushClip(new RectangleGeometry(_recContent));
-            dc.DrawRectangle(GetBrush(_foreColor), null, _caretRect);
+            Rect clipRect = _mode == InputMode.String ? _recStringView : _recHex;
+            clipRect.Intersect(_recContent);
+            if (clipRect.IsEmpty || clipRect.Width <= 0 || clipRect.Height <= 0)
+                return;
+
+            var clip = new RectangleGeometry(clipRect);
+            clip.Freeze();
+            dc.PushClip(clip);
+
+            double left = Snap(_caretRect.Left);
+            double top = Snap(_caretRect.Top);
+            double width = Math.Max(1 / _pixelsPerDip, Snap(_caretRect.Right) - left);
+            double height = Math.Max(1 / _pixelsPerDip, Snap(_caretRect.Bottom) - top);
+            dc.DrawRectangle(GetBrush(_foreColor), null, new Rect(left, top, width, height));
 
             // Overwrite mode: redraw the character under the block in the background colour so it stays readable.
-            if (!_insertActive && _byteProvider != null && _bytePos < _byteProvider.Length)
+            if (!_insertActive && _byteProvider != null && _bytePos >= 0 && _bytePos < _byteProvider.Length)
             {
                 byte b = _byteProvider.ReadByte(_bytePos);
                 char c;
@@ -539,8 +581,8 @@ namespace LegendaryExplorer.SharedUI.Controls
                     FormatByte(b, hexChars);
                     c = hexChars[Math.Clamp(_byteCharacterPos, 0, 1)];
                 }
-                AddChar(_infoLine, GetBrush(_backColor), c, _caretRect.X);
-                FlushLine(dc, _infoLine, _caretRect.Y);
+                AddChar(_caretLine, GetBrush(_backColor), c, _caretRect.X);
+                FlushLine(dc, _caretLine, _caretRect.Y);
             }
             dc.Pop();
         }

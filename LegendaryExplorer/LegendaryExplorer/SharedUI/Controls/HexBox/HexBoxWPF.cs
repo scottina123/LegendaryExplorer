@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -72,6 +73,9 @@ namespace LegendaryExplorer.SharedUI.Controls
         /// <summary>0 = high nibble, 1 = low nibble of the byte at <see cref="_bytePos"/>.</summary>
         private int _byteCharacterPos;
         private long _selectionLength;
+        private long _selectionAnchor = -1;
+        private long _selectionActiveEnd = -1;
+        private long? _pendingScrollIndex;
 
         private InputMode _mode = InputMode.None;
 
@@ -81,6 +85,7 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private bool _caretShown;
         private Rect _caretRect;
+        private RectangleGeometry _contentClip;
 
         #endregion
 
@@ -185,7 +190,7 @@ namespace LegendaryExplorer.SharedUI.Controls
                 Minimum = 0,
                 SmallChange = 1,
                 Focusable = false,
-                Visibility = Visibility.Hidden
+                Visibility = Visibility.Collapsed
             };
             _vScrollBar.ValueChanged += VScrollBar_ValueChanged;
             AddLogicalChild(_vScrollBar);
@@ -252,7 +257,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         {
             ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
             _caretBlinkTimer.Stop();
-            _dragScrollTimer.Stop();
+            EndMouseSelection();
         }
 
         private void ThemeManager_ThemeChanged(object sender, bool isDark)
@@ -303,6 +308,16 @@ namespace LegendaryExplorer.SharedUI.Controls
                 _backColorDisabled = Colors.WhiteSmoke;
             }
 
+            foreach (HexBoxHighlightRegion region in _highlightRegions)
+            {
+                if (region.UseDefaultColors)
+                {
+                    region.ForeColor = _hlForeColor;
+                    region.BackColor = _hlBackColor;
+                }
+            }
+
+            InvalidateMeasure();
             InvalidateVisual();
             _caret.InvalidateVisual();
         }
@@ -341,7 +356,7 @@ namespace LegendaryExplorer.SharedUI.Controls
             double width = WidthForBytes(bytesPerLine);
 
             long length = _byteProvider?.Length ?? 0;
-            long lines = Math.Max(1, (length + bytesPerLine) / bytesPerLine);
+            long lines = Math.Max(1, length / bytesPerLine + 1);
             double headerHeight = _columnInfoVisible ? _ch + 4 : 0;
             double height = 2 * BorderThickness + headerHeight + Math.Min(lines, 16) * _ch;
 
@@ -393,13 +408,20 @@ namespace LegendaryExplorer.SharedUI.Controls
 
             double border = BorderThickness;
             double scrollBarWidth = VScrollBarVisible ? ScrollBarWidth : 0;
-            _recContent = new Rect(border, border,
+            Rect newContent = new(border, border,
                 Math.Max(0, size.Width - 2 * border - scrollBarWidth),
                 Math.Max(0, size.Height - 2 * border));
+            if (newContent != _recContent || _contentClip == null)
+            {
+                _recContent = newContent;
+                _contentClip = new RectangleGeometry(_recContent);
+                _contentClip.Freeze();
+            }
             _recScrollBar = new Rect(_recContent.Right, border, scrollBarWidth, _recContent.Height);
 
             long numBytes = _byteProvider?.Length ?? 0;
-            _lineInfoNumDigits = Math.Max(numBytes.ToString("X").Length, LineInfoMinDigits);
+            long maxAddress = Math.Max(0, numBytes + _lineInfoOffset);
+            _lineInfoNumDigits = Math.Max(maxAddress.ToString("X", CultureInfo.InvariantCulture).Length, LineInfoMinDigits);
 
             double lineInfoWidth = _lineInfoVisible ? _cw * (_lineInfoNumDigits + 2) : 0;
             double headerHeight = _columnInfoVisible ? _ch + 4 : 0;
@@ -437,6 +459,12 @@ namespace LegendaryExplorer.SharedUI.Controls
 
             UpdateScrollSize();
             UpdateVisibilityBytes();
+            if (_pendingScrollIndex.HasValue && _iHexMaxVBytes > 0)
+            {
+                long pending = _pendingScrollIndex.Value;
+                _pendingScrollIndex = null;
+                ScrollByteIntoView(pending);
+            }
             UpdateCaret();
         }
 
@@ -444,7 +472,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         {
             _startByte = _scrollVpos * _iHexMaxHBytes;
             long length = _byteProvider?.Length ?? 0;
-            _endByte = Math.Min(length - 1, _startByte + _iHexMaxBytes);
+            _endByte = Math.Min(length - 1, _startByte + (long)_iHexMaxBytes - 1);
         }
 
         /// <summary>Row and column of a byte relative to the first visible byte. Rows above the view are negative.</summary>
@@ -475,8 +503,8 @@ namespace LegendaryExplorer.SharedUI.Controls
             long length = _byteProvider?.Length ?? 0;
             if (length > 0 && _iHexMaxHBytes > 0)
             {
-                // length + 1 so the caret position after the last byte can always be scrolled to.
-                long totalLines = (length + _iHexMaxHBytes) / _iHexMaxHBytes;
+                // +1 so the caret position after the last byte can always be scrolled to.
+                long totalLines = length / _iHexMaxHBytes + 1;
                 _scrollVmax = Math.Max(0, totalLines - _iHexMaxVBytes);
             }
             else
@@ -515,6 +543,7 @@ namespace LegendaryExplorer.SharedUI.Controls
             if (pos < 0 || pos > _scrollVmax || pos == _scrollVpos)
                 return;
 
+            _pendingScrollIndex = null;
             _scrollVpos = pos;
 
             UpdateVScroll();
@@ -544,9 +573,17 @@ namespace LegendaryExplorer.SharedUI.Controls
         /// <summary>Scrolls the given byte into view.</summary>
         public void ScrollByteIntoView(long index)
         {
-            if (_byteProvider == null || _mode == InputMode.None || _iHexMaxVBytes <= 0)
+            if (_byteProvider == null || _mode == InputMode.None || index < 0)
                 return;
 
+            index = Math.Clamp(index, 0, _byteProvider.Length);
+            if (_iHexMaxVBytes <= 0)
+            {
+                _pendingScrollIndex = index;
+                return;
+            }
+
+            _pendingScrollIndex = null;
             long lastVisible = _startByte + (long)_iHexMaxHBytes * _iHexMaxVBytes - 1;
             if (index < _startByte)
             {
@@ -564,6 +601,8 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private void ReleaseSelection()
         {
+            _selectionAnchor = _bytePos;
+            _selectionActiveEnd = _bytePos;
             if (_selectionLength == 0)
                 return;
             _selectionLength = 0;
@@ -590,14 +629,30 @@ namespace LegendaryExplorer.SharedUI.Controls
             if (ByteProvider == null || !IsEnabled)
                 return;
 
+            long maxLen = _byteProvider.Length;
+            start = Math.Clamp(start, 0, maxLen);
+            length = Math.Clamp(length, 0, maxLen - start);
+
             InternalSelect(start, length);
             ScrollByteIntoView();
         }
 
-        private void InternalSelect(long start, long length)
+        private void InternalSelect(long start, long length, bool syncAnchor = true)
         {
+            if (_byteProvider != null)
+            {
+                long maxLen = _byteProvider.Length;
+                start = Math.Clamp(start, 0, maxLen);
+                length = Math.Clamp(length, 0, maxLen - start);
+            }
+
             SetPosition(start, 0);
             SetSelectionLength(length);
+            if (syncAnchor)
+            {
+                _selectionAnchor = _bytePos;
+                _selectionActiveEnd = _bytePos + _selectionLength;
+            }
 
             UpdateCaret();
             InvalidateVisual();
@@ -607,6 +662,17 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private void SetPosition(long bytePos, int byteCharacterPos)
         {
+            if (_byteProvider != null)
+            {
+                long maxLen = _byteProvider.Length;
+                bytePos = Math.Clamp(bytePos, 0, maxLen);
+                byteCharacterPos = bytePos == maxLen || _mode == InputMode.String ? 0 : Math.Clamp(byteCharacterPos, 0, 1);
+            }
+            else
+            {
+                byteCharacterPos = 0;
+            }
+
             _byteCharacterPos = byteCharacterPos;
 
             if (bytePos != _bytePos)
@@ -617,7 +683,7 @@ namespace LegendaryExplorer.SharedUI.Controls
 
                 OnSelectionStartChanged(EventArgs.Empty);
 
-                _selectedRegion = _highlightRegions.Find(item => item.IsWithin(_bytePos));
+                _selectedRegion = FindHighlightRegion(_bytePos);
                 if (_selectedRegion != null)
                     OnHighlightRegionSelected(EventArgs.Empty);
             }
@@ -625,6 +691,16 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private void SetSelectionLength(long selectionLength)
         {
+            if (_byteProvider != null)
+            {
+                long maxSelection = Math.Max(0, _byteProvider.Length - Math.Max(0, _bytePos));
+                selectionLength = Math.Clamp(selectionLength, 0, maxSelection);
+            }
+            else
+            {
+                selectionLength = 0;
+            }
+
             if (selectionLength != _selectionLength)
             {
                 _selectionLength = selectionLength;
@@ -639,6 +715,8 @@ namespace LegendaryExplorer.SharedUI.Controls
                 return;
 
             _iHexMaxHBytes = value;
+            CheckCurrentLineChanged();
+            CheckCurrentPositionInLineChanged();
             OnHorizontalByteCountChanged(EventArgs.Empty);
         }
 
@@ -653,7 +731,7 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private void CheckCurrentLineChanged()
         {
-            long currentLine = _byteProvider == null ? 0 : (long)Math.Floor((double)_bytePos / _iHexMaxHBytes) + 1;
+            long currentLine = _byteProvider == null || _bytePos < 0 ? 0 : _bytePos / _iHexMaxHBytes + 1;
             if (currentLine != _currentLine)
             {
                 _currentLine = currentLine;
@@ -676,42 +754,114 @@ namespace LegendaryExplorer.SharedUI.Controls
         #region Highlights
 
         /// <summary>Highlights a byte range with the given colours. Overlapping regions are merged.</summary>
-        public void Highlight(long start, long size, Color foreColor, Color backColor, string label = null)
+        public void Highlight(long start, long size, Color foreColor, Color backColor, string label = null) =>
+            HighlightCore(start, size, foreColor, backColor, label, useDefaultColors: false);
+
+        /// <summary>Highlights a byte range with <see cref="HighlightForeColor"/> and <see cref="HighlightBackColor"/>.</summary>
+        public void Highlight(long start, long size) =>
+            HighlightCore(start, size, HighlightForeColor, HighlightBackColor, label: null, useDefaultColors: true);
+
+        private void HighlightCore(long start, long size, Color foreColor, Color backColor, string label, bool useDefaultColors)
         {
+            if (size <= 0)
+                return;
+
+            if (start < 0)
+            {
+                size += start;
+                start = 0;
+                if (size <= 0)
+                    return;
+            }
+
+            long end = start > long.MaxValue - (size - 1) ? long.MaxValue : start + size - 1;
             var region = new HexBoxHighlightRegion
             {
                 Start = start,
-                End = start + size - 1,
+                End = end,
                 ForeColor = foreColor,
                 BackColor = backColor,
-                Label = label
+                Label = label,
+                UseDefaultColors = useDefaultColors
             };
 
-            if (_highlightRegions.Contains(region))
-                return;
-
-            HexBoxHighlightRegion found;
-            while ((found = _highlightRegions.Find(item => item.Overlaps(region))) != null)
+            int existingIndex = _highlightRegions.IndexOf(region);
+            if (existingIndex >= 0)
             {
-                region.Merge(found);
-                _highlightRegions.Remove(found);
+                HexBoxHighlightRegion existing = _highlightRegions[existingIndex];
+                if (existing.ForeColor == foreColor && existing.BackColor == backColor
+                    && existing.Label == label && existing.UseDefaultColors == useDefaultColors)
+                {
+                    return;
+                }
+                existing.ForeColor = foreColor;
+                existing.BackColor = backColor;
+                existing.Label = label;
+                existing.UseDefaultColors = useDefaultColors;
+                InvalidateVisual();
+                return;
             }
 
-            _highlightRegions.Add(region);
+            for (int i = _highlightRegions.Count - 1; i >= 0; i--)
+            {
+                HexBoxHighlightRegion candidate = _highlightRegions[i];
+                if (candidate.Overlaps(region))
+                {
+                    region.Merge(candidate);
+                    _highlightRegions.RemoveAt(i);
+                }
+            }
+
+            int insertIndex = FindHighlightInsertIndex(region.Start);
+            _highlightRegions.Insert(insertIndex, region);
+            if (_bytePos >= 0 && region.IsWithin(_bytePos))
+                _selectedRegion = region;
+
             OnHighlightRegionAdded(EventArgs.Empty);
             InvalidateVisual();
         }
 
-        /// <summary>Highlights a byte range with <see cref="HighlightForeColor"/> and <see cref="HighlightBackColor"/>.</summary>
-        public void Highlight(long start, long size) => Highlight(start, size, HighlightForeColor, HighlightBackColor);
+        private int FindHighlightInsertIndex(long start)
+        {
+            int lo = 0, hi = _highlightRegions.Count;
+            while (lo < hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                if (_highlightRegions[mid].Start < start)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
+        }
+
+        /// <summary>Binary-searches the sorted disjoint highlight regions for <paramref name="pos"/>.</summary>
+        private HexBoxHighlightRegion FindHighlightRegion(long pos)
+        {
+            int lo = 0, hi = _highlightRegions.Count - 1;
+            while (lo <= hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                HexBoxHighlightRegion r = _highlightRegions[mid];
+                if (pos < r.Start)
+                    hi = mid - 1;
+                else if (pos > r.End)
+                    lo = mid + 1;
+                else
+                    return r;
+            }
+            return null;
+        }
 
         /// <summary>Removes the highlight region containing <paramref name="pos"/>.</summary>
         public void Unhighlight(long pos)
         {
-            var found = _highlightRegions.Find(item => item.IsWithin(pos));
+            HexBoxHighlightRegion found = FindHighlightRegion(pos);
             if (found != null)
             {
                 _highlightRegions.Remove(found);
+                if (ReferenceEquals(_selectedRegion, found))
+                    _selectedRegion = null;
                 InvalidateVisual();
             }
         }
@@ -725,6 +875,7 @@ namespace LegendaryExplorer.SharedUI.Controls
             if (_highlightRegions.Count == 0)
                 return;
             _highlightRegions.Clear();
+            _selectedRegion = null;
             InvalidateVisual();
         }
 
@@ -742,6 +893,16 @@ namespace LegendaryExplorer.SharedUI.Controls
         /// <summary>Redraws the control. Call after changing the byte provider's contents from outside.</summary>
         public void Refresh()
         {
+            foreach (HexBoxHighlightRegion region in _highlightRegions)
+            {
+                if (region.UseDefaultColors)
+                {
+                    region.ForeColor = _hlForeColor;
+                    region.BackColor = _hlBackColor;
+                }
+            }
+
+            InvalidateMeasure();
             InvalidateVisual();
             _caret.InvalidateVisual();
         }
@@ -770,7 +931,10 @@ namespace LegendaryExplorer.SharedUI.Controls
                     _byteProvider.Changed += ByteProvider_Changed;
                 }
 
-                OnByteProviderChanged(EventArgs.Empty);
+                _highlightRegions.Clear();
+                _selectedRegion = null;
+                _scrollVpos = 0;
+                _pendingScrollIndex = null;
 
                 if (value == null)
                 {
@@ -778,36 +942,79 @@ namespace LegendaryExplorer.SharedUI.Controls
                     _bytePos = -1;
                     _byteCharacterPos = 0;
                     _selectionLength = 0;
+                    _selectionAnchor = -1;
+                    _selectionActiveEnd = -1;
                 }
                 else
                 {
                     SetPosition(0, 0);
                     SetSelectionLength(0);
+                    _selectionAnchor = 0;
+                    _selectionActiveEnd = 0;
                 }
-
-                _highlightRegions.Clear();
-                _selectedRegion = null;
 
                 CheckCurrentLineChanged();
                 CheckCurrentPositionInLineChanged();
 
-                _scrollVpos = 0;
-
                 UpdateRectanglePositioning();
                 InvalidateMeasure();
                 InvalidateVisual();
+
+                OnByteProviderChanged(EventArgs.Empty);
             }
         }
 
         private void ByteProvider_LengthChanged(object sender, EventArgs e)
         {
+            ClampSelectionToLength();
             UpdateRectanglePositioning();
             InvalidateMeasure();
             InvalidateVisual();
         }
 
+        private void ClampSelectionToLength()
+        {
+            if (_byteProvider == null)
+                return;
+
+            long length = _byteProvider.Length;
+            long clampedPos = Math.Clamp(_bytePos, 0, length);
+            int clampedCp = clampedPos == length || _mode == InputMode.String ? 0 : Math.Clamp(_byteCharacterPos, 0, 1);
+            SetPosition(clampedPos, clampedCp);
+
+            long clampedSel = Math.Clamp(_selectionLength, 0, Math.Max(0, length - _bytePos));
+            SetSelectionLength(clampedSel);
+
+            if (_selectionLength == 0)
+            {
+                _selectionAnchor = _bytePos;
+                _selectionActiveEnd = _bytePos;
+            }
+            else
+            {
+                _selectionAnchor = Math.Clamp(_selectionAnchor, 0, length);
+                _selectionActiveEnd = Math.Clamp(_selectionActiveEnd, 0, length);
+                if (Math.Min(_selectionAnchor, _selectionActiveEnd) != _bytePos
+                    || Math.Abs(_selectionActiveEnd - _selectionAnchor) != _selectionLength)
+                {
+                    _selectionAnchor = _bytePos;
+                    _selectionActiveEnd = _bytePos + _selectionLength;
+                }
+            }
+        }
+
         private void ByteProvider_Changed(object sender, EventArgs e)
         {
+            foreach (HexBoxHighlightRegion region in _highlightRegions)
+            {
+                if (region.UseDefaultColors)
+                {
+                    region.ForeColor = _hlForeColor;
+                    region.BackColor = _hlBackColor;
+                }
+            }
+
+            InvalidateMeasure();
             InvalidateVisual();
             _caret.InvalidateVisual();
         }
@@ -943,7 +1150,7 @@ namespace LegendaryExplorer.SharedUI.Controls
                 if (_lineInfoOffset == value)
                     return;
                 _lineInfoOffset = value;
-                InvalidateVisual();
+                OnLayoutPropertyChanged();
             }
         }
         private long _lineInfoOffset;
@@ -986,7 +1193,13 @@ namespace LegendaryExplorer.SharedUI.Controls
             get => _bytePos;
             set
             {
+                if (_byteProvider == null)
+                    return;
+
                 SetPosition(value, 0);
+                SetSelectionLength(_selectionLength);
+                _selectionAnchor = _bytePos;
+                _selectionActiveEnd = _bytePos + _selectionLength;
                 ScrollByteIntoView();
                 UpdateCaret();
                 InvalidateVisual();
@@ -999,7 +1212,12 @@ namespace LegendaryExplorer.SharedUI.Controls
             get => _selectionLength;
             set
             {
+                if (_byteProvider == null)
+                    return;
+
                 SetSelectionLength(value);
+                _selectionAnchor = _bytePos;
+                _selectionActiveEnd = _bytePos + _selectionLength;
                 ScrollByteIntoView();
                 UpdateCaret();
                 InvalidateVisual();

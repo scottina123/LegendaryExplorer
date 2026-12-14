@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
-using Be.Windows.Forms;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.DialogueEditor;
@@ -29,9 +28,6 @@ namespace LegendaryExplorer.Misc
         private const string LightThemeUri = "/LegendaryExplorer;component/LightTheme.xaml";
         private static readonly Dictionary<AppTheme, ResourceDictionary> ThemeDictionaries = new();
         private static bool _isApplyingTheme;
-        
-        // Track registered HexBox controls for theme updates
-        private static readonly List<WeakReference<HexBox>> _registeredHexBoxes = new();
 
         /// <summary>
         /// Event that fires when the theme changes. Subscribe to this to update custom themed controls.
@@ -114,11 +110,7 @@ namespace LegendaryExplorer.Misc
                     mergedDictionaries.Remove(oldTheme);
                 }
 
-                DarkThemePalette palette = DarkThemePalette.For(theme);
-                HexBox.SetColors(palette?.HexBackground ?? Color.White, palette?.HexText ?? Color.Black);
-
                 ApplyGraphEditorTheme(theme);
-                UpdateAllHexBoxThemes(theme);
                 ThemeChanged?.Invoke(null, theme != AppTheme.Light);
             }
             finally
@@ -218,188 +210,6 @@ namespace LegendaryExplorer.Misc
                 DObj.graphBackgroundColor = Color.FromArgb(115, 115, 115);
                 DObj.boxColor = Color.FromArgb(80, 80, 80);
                 DObj.boxTextColor = Color.White;
-            }
-        }
-
-        /// <summary>
-        /// Registers a HexBox control for theme management and applies current theme.
-        /// Call this when a HexBox is loaded.
-        /// <para>Legacy: only for the deactivated WinForms <c>Be.Windows.Forms.HexBox</c>, kept so it can be switched back in.
-        /// The WPF <see cref="LegendaryExplorer.SharedUI.Controls.HexBoxWPF"/> used everywhere now themes itself from
-        /// <see cref="ThemeChanged"/> and does not need registering.</para>
-        /// </summary>
-        /// <param name="hexBox">The HexBox control to register.</param>
-        public static void RegisterHexBox(HexBox hexBox)
-        {
-            if (hexBox == null) return;
-
-            // Clean up dead references and check if already registered
-            _registeredHexBoxes.RemoveAll(wr => !wr.TryGetTarget(out _));
-            foreach (var weakRef in _registeredHexBoxes)
-            {
-                if (weakRef.TryGetTarget(out var existingHexBox) && existingHexBox == hexBox)
-                    return;
-            }
-
-            _registeredHexBoxes.Add(new WeakReference<HexBox>(hexBox));
-
-            ApplyHexBoxTheme(hexBox, CurrentTheme);
-
-            // Host code sometimes assigns colours after registration or recreates the handle.
-            // Re-apply on those events; ApplyHexBoxTheme only touches properties that differ,
-            // so this is cheap when nothing changed. Handlers are static so they never stack.
-            hexBox.HandleCreated -= OnHexBoxHandleCreated;
-            hexBox.HandleCreated += OnHexBoxHandleCreated;
-            hexBox.VisibleChanged -= OnHexBoxVisibleChanged;
-            hexBox.VisibleChanged += OnHexBoxVisibleChanged;
-            hexBox.Disposed -= OnHexBoxDisposed;
-            hexBox.Disposed += OnHexBoxDisposed;
-
-            // One deferred pass on the UI thread once the current layout settles. This replaces two
-            // thread-pool continuations that mutated WinForms state off the UI thread.
-            if (hexBox.IsHandleCreated)
-                hexBox.BeginInvoke(() => ApplyHexBoxTheme(hexBox, CurrentTheme));
-        }
-
-        private static void OnHexBoxHandleCreated(object sender, EventArgs e)
-        {
-            if (sender is HexBox hexBox)
-                hexBox.BeginInvoke(() => ApplyHexBoxTheme(hexBox, CurrentTheme));
-        }
-
-        private static void OnHexBoxVisibleChanged(object sender, EventArgs e)
-        {
-            if (sender is HexBox { Visible: true } hexBox)
-                ApplyHexBoxTheme(hexBox, CurrentTheme);
-        }
-
-        private static void OnHexBoxDisposed(object sender, EventArgs e)
-        {
-            if (sender is not HexBox hexBox) return;
-            hexBox.HandleCreated -= OnHexBoxHandleCreated;
-            hexBox.VisibleChanged -= OnHexBoxVisibleChanged;
-            hexBox.Disposed -= OnHexBoxDisposed;
-            _registeredHexBoxes.RemoveAll(wr => !wr.TryGetTarget(out var target) || target == hexBox);
-        }
-
-        /// <summary>
-        /// Applies the current theme colors to a HexBox control.
-        /// </summary>
-        /// <param name="hexBox">The HexBox control to theme.</param>
-        /// <param name="isDarkMode">Whether dark mode is enabled.</param>
-        public static void ApplyHexBoxTheme(HexBox hexBox, bool isDarkMode)
-        {
-            ApplyHexBoxTheme(hexBox, isDarkMode ? AppTheme.Dark : AppTheme.Light);
-        }
-
-        public static void ApplyHexBoxTheme(HexBox hexBox, AppTheme theme)
-        {
-            if (hexBox == null || hexBox.IsDisposed) return;
-            if (hexBox.InvokeRequired)
-            {
-                try { hexBox.BeginInvoke(() => ApplyHexBoxTheme(hexBox, theme)); } catch { }
-                return;
-            }
-
-            DarkThemePalette palette = DarkThemePalette.For(theme);
-            bool isDarkMode = palette != null;
-            bool changed = false;
-
-            // HexBox is WinForms-hosted and cannot consume WPF font resources directly.
-            // Preserve its established point-sized metrics independently of WPF typography.
-            // HexBox's Font setter always re-lays out the control, so only assign real changes.
-            if (!Equals(hexBox.Font, AppTypography.HexDrawingFont))
-            {
-                hexBox.Font = AppTypography.HexDrawingFont;
-                changed = true;
-            }
-            if (!Equals(hexBox.BoldFont, AppTypography.HexDrawingFontBold))
-            {
-                hexBox.BoldFont = AppTypography.HexDrawingFontBold;
-                changed = true;
-            }
-
-            if (hexBox.ScrollBarDarkMode != isDarkMode)
-            {
-                hexBox.ScrollBarDarkMode = isDarkMode;
-                changed = true;
-            }
-            hexBox.ContextMenuDarkMode = isDarkMode;
-
-            if (palette != null)
-            {
-                changed |= ApplyHexBoxScrollBarMetrics(hexBox, palette.HexScrollBarWidth
-                    ?? System.Windows.Forms.SystemInformation.VerticalScrollBarWidth);
-                var scrollBar = hexBox.VScrollBar;
-                changed |= Set(scrollBar.TrackColor, palette.ScrollTrack, c => scrollBar.TrackColor = c);
-                changed |= Set(scrollBar.ThumbColor, palette.ScrollThumb, c => scrollBar.ThumbColor = c);
-                changed |= Set(scrollBar.ThumbHoverColor, palette.ScrollThumbHover, c => scrollBar.ThumbHoverColor = c);
-                changed |= Set(scrollBar.ThumbDraggingColor, palette.ScrollThumbDragging, c => scrollBar.ThumbDraggingColor = c);
-                changed |= Set(scrollBar.ArrowColor, palette.ScrollArrow, c => scrollBar.ArrowColor = c);
-                changed |= Set(scrollBar.BorderColor, palette.ScrollBorder, c => scrollBar.BorderColor = c);
-
-                changed |= Set(hexBox.BackColor, palette.HexBackground, c => hexBox.BackColor = c);
-                changed |= Set(hexBox.ForeColor, palette.HexText, c => hexBox.ForeColor = c);
-                changed |= Set(hexBox.InfoForeColor, palette.MutedText, c => hexBox.InfoForeColor = c);
-                changed |= Set(hexBox.SelectionBackColor, Color.FromArgb(0x00, 0x7A, 0xCC), c => hexBox.SelectionBackColor = c);
-                changed |= Set(hexBox.SelectionForeColor, Color.White, c => hexBox.SelectionForeColor = c);
-                changed |= Set(hexBox.HighlightBackColor, palette.Selection, c => hexBox.HighlightBackColor = c);
-                changed |= Set(hexBox.HighlightForeColor, Color.FromArgb(0xFF, 0xFF, 0xE0), c => hexBox.HighlightForeColor = c);
-                changed |= Set(hexBox.BackColorDisabled, palette.HexDisabledBackground, c => hexBox.BackColorDisabled = c);
-            }
-            else
-            {
-                changed |= ApplyHexBoxScrollBarMetrics(hexBox, System.Windows.Forms.SystemInformation.VerticalScrollBarWidth);
-
-                // Light theme colors (defaults)
-                changed |= Set(hexBox.BackColor, Color.White, c => hexBox.BackColor = c);
-                changed |= Set(hexBox.ForeColor, Color.Black, c => hexBox.ForeColor = c);
-                changed |= Set(hexBox.InfoForeColor, Color.Gray, c => hexBox.InfoForeColor = c);
-                changed |= Set(hexBox.SelectionBackColor, Color.Blue, c => hexBox.SelectionBackColor = c);
-                changed |= Set(hexBox.SelectionForeColor, Color.White, c => hexBox.SelectionForeColor = c);
-                changed |= Set(hexBox.HighlightBackColor, Color.Yellow, c => hexBox.HighlightBackColor = c);
-                changed |= Set(hexBox.HighlightForeColor, Color.Black, c => hexBox.HighlightForeColor = c);
-                changed |= Set(hexBox.BackColorDisabled, Color.FromName("WhiteSmoke"), c => hexBox.BackColorDisabled = c);
-            }
-
-            // Previously every call (including every visibility toggle) forced Invalidate+Update+Refresh
-            // on both the HexBox and its parent: several synchronous repaints each time.
-            if (changed)
-                hexBox.Invalidate(true);
-        }
-
-        private static bool Set(Color current, Color target, Action<Color> assign)
-        {
-            if (current.ToArgb() == target.ToArgb()) return false;
-            assign(target);
-            return true;
-        }
-
-        private static bool ApplyHexBoxScrollBarMetrics(HexBox hexBox, int width)
-        {
-            if (hexBox.VScrollBar.Width == width) return false;
-
-            bool wasVisible = hexBox.VScrollBarVisible;
-            if (wasVisible) hexBox.VScrollBarVisible = false;
-            hexBox.VScrollBar.Width = width;
-            if (wasVisible) hexBox.VScrollBarVisible = true;
-            return true;
-        }
-
-        /// <summary>
-        /// Updates all registered HexBox controls with the current theme.
-        /// </summary>
-        private static void UpdateAllHexBoxThemes(AppTheme theme)
-        {
-            // Clean up dead references as we iterate
-            _registeredHexBoxes.RemoveAll(wr => !wr.TryGetTarget(out _));
-
-            foreach (var weakRef in _registeredHexBoxes.ToList())
-            {
-                if (weakRef.TryGetTarget(out var hexBox))
-                {
-                    ApplyHexBoxTheme(hexBox, theme);
-                }
             }
         }
     }
