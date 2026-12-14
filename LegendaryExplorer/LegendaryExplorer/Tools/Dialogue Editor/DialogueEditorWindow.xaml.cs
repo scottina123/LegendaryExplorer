@@ -823,14 +823,7 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
-            ExportEntry previewTrackMove = CurveEditor3D.FindDialoguePreviewTrackMove(interpData);
-            if (previewTrackMove is null)
-            {
-                MessageBox.Show(this,
-                    "This node has no TrackMove that can initialize the 3D preview.",
-                    "Node Preview Unavailable", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
+            ExportEntry previewTrackMove = CurveEditor3D.FindDialoguePreviewTrackMove(interpData) ?? interpData;
 
             var options = new DialoguePreviewLevelPicker(Pcc.Game, SelectedConv, SelectedDialogueNode,
                 includeCache: false) { Owner = this };
@@ -5948,19 +5941,14 @@ namespace LegendaryExplorer.DialogueEditor
             ExportEntry previewTrackMove = CurveEditor3D.FindDialoguePreviewTrackMove(startNode.InterpData)
                 ?? SelectedConv.EntryList.Concat(SelectedConv.ReplyList)
                     .Select(node => CurveEditor3D.FindDialoguePreviewTrackMove(node.InterpData))
-                    .FirstOrDefault(track => track is not null);
-            if (previewTrackMove is null)
-            {
-                stageContext.Dispose();
-                MessageBox.Show(this, "No node in this BioConversation has a TrackMove that can initialize the 3D preview.",
-                    "Conversation Preview Unavailable", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
+                    .FirstOrDefault(track => track is not null)
+                ?? startNode.InterpData
+                ?? SelectedConv.Export;
 
             var preview = new CurveEditor3D();
             preview.ConfigureDialogueConversationPreview(SelectedConv, startNode, actors,
                 options.SelectedLevelPaths, stageContext, options.PlayerSelection,
-                options.HenchmanAssignments, options.SelectedCachePreset, options.NewCacheLabel,
+                options.HenchmanAssignments, cachePreset: null, newCacheLabel: null,
                 options.SelectedCameraPreset);
             var window = new ExportLoaderHostedWindow(preview, previewTrackMove)
             {

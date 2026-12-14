@@ -53,8 +53,10 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
         {
             TextureMap.TryGetValue(diffEntry.InstancedFullPath, out FallbackDiffTexture);
         }
-        Pass = mat.UseHairPass ? RenderPass.Hair
-            : DrawsInTranslucentPass ? RenderPass.Translucent
+        // Translucent/soft-masked hair does not write depth, so it must composite in RenderPass.Translucent
+        // after opaque lighting, modulated shadows, and SH passes finish; opaque/masked hair keeps RenderPass.Hair.
+        Pass = DrawsInTranslucentPass ? RenderPass.Translucent
+            : mat.UseHairPass ? RenderPass.Hair
             : RenderPass.Base;
         BlendDescription = mat.BlendMode switch
         {
@@ -219,8 +221,13 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
         //sky lights that aren't baked into the light-map are added in the base pass
         SkyLighting skyLighting = usesLevelLighting && context.IsLevelLightingActive ? lod.StaticLighting.GetSkyLighting(mesh.TransformedBounds) : default;
         //a mesh lit by a light environment gets its directional light and SH (or sky) light in the base pass
-        LightEnvironmentLighting lightEnvironment = !usesLevelLighting && lod.LightEnvironment is not null && context.IsLevelLightingActive && !material.IsUnlit
+        bool canUseLightEnvironment = !usesLevelLighting && lod.LightEnvironment is not null && !material.IsUnlit
+                                      && (context.IsLevelLightingActive
+                                          || (context.UsesLevelLighting && lod.LightEnvironment.Settings.CinematicLightRig is not null));
+        LightEnvironmentLighting lightEnvironment = canUseLightEnvironment
             ? lod.LightEnvironment.GetLighting() : null;
+        if (lightEnvironment is not null && DrawsInTranslucentPass)
+            lightEnvironment = lightEnvironment.ForTranslucentPass();
         if (lightEnvironment is not null && lod.LightEnvironmentPrimitive is { } primitive && lod.LightEnvironment.LevelPackage is { } level)
             skyLighting = LightEnvironmentDirectLighting.GetSkyLighting(lightEnvironment, primitive, mesh.TransformedBounds, level);
         //UE3 renders a shadow-casting light environment's SH light in its own pass after the modulated shadows, so that they don't darken it,
@@ -341,7 +348,8 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
     {
         var material = (MaterialRenderProxy)Material;
         //UE3 renders lit translucency differently, and unlit materials have no light shaders
-        if (!context.UseGameShaders || !context.IsLevelLightingActive || context.Wireframe || DrawsInTranslucentPass && lod.Mesh.Decal is null
+        bool hasCinematicRig = context.UsesLevelLighting && lod.LightEnvironment?.Settings.CinematicLightRig is not null;
+        if (!context.UseGameShaders || (!context.IsLevelLightingActive && !hasCinematicRig) || context.Wireframe || DrawsInTranslucentPass && lod.Mesh.Decal is null
             || material.IsUnlit || !material.CanRenderWithGameShaders)
         {
             return;

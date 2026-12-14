@@ -512,7 +512,16 @@ public partial class MeshRenderContext : RenderContext
                 RenderTarget2D.BeginDraw();
                 {
                     var size = RenderTarget2D.Size;
-                    RenderTarget2D.DrawText($"{ErrorText}", errorTextFormat, new RawRectangleF(0, 0, size.Width, size.Height), errorTextBrush);
+                    bool isDark = ThemeManager.IsDarkTheme;
+                    errorTextBrush.Color = GetErrorTextColor(isDark);
+                    const float margin = 12f;
+                    var textRect = new RawRectangleF(margin, margin, MathF.Max(margin, size.Width - margin), MathF.Max(margin, size.Height - margin));
+                    if (isDark)
+                    {
+                        var shadowRect = new RawRectangleF(margin + 1f, margin + 1f, MathF.Max(margin + 1f, size.Width - margin + 1f), MathF.Max(margin + 1f, size.Height - margin + 1f));
+                        RenderTarget2D.DrawText($"{ErrorText}", errorTextFormat, shadowRect, statsShadowBrush);
+                    }
+                    RenderTarget2D.DrawText($"{ErrorText}", errorTextFormat, textRect, errorTextBrush);
                 }
                 RenderTarget2D.EndDraw();
             }

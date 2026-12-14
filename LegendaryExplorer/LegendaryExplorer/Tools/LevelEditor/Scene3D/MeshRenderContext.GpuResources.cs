@@ -52,6 +52,9 @@ public partial class MeshRenderContext
 
     protected D2D.RenderTarget RenderTarget2D;
     private DW.TextFormat statsTextFormat;
+    internal static RawColor4 GetErrorTextColor(bool isDarkTheme) =>
+        isDarkTheme ? new RawColor4(1, 1, 1, 1) : new RawColor4(0.2f, 0, 0, 1);
+
     private DW.TextFormat errorTextFormat;
     private DW.TextFormat labelTextFormat;
     private D2D.SolidColorBrush statsTextBrush;
@@ -371,7 +374,7 @@ public partial class MeshRenderContext
         RenderTarget2D = new D2D.RenderTarget(factory, newBackBuffer.QueryInterface<Surface>(), new D2D.RenderTargetProperties(new D2D.PixelFormat(Format.Unknown, D2D.AlphaMode.Premultiplied)));
         statsTextBrush = new D2D.SolidColorBrush(RenderTarget2D, new RawColor4(1, 1, 1, 1), new D2D.BrushProperties { Opacity = 1 });
         statsShadowBrush = new D2D.SolidColorBrush(RenderTarget2D, new RawColor4(0, 0, 0, 1), new D2D.BrushProperties { Opacity = 1 });
-        errorTextBrush = new D2D.SolidColorBrush(RenderTarget2D, new RawColor4(0.2f, 0, 0, 1), new D2D.BrushProperties { Opacity = 1 });
+        errorTextBrush = new D2D.SolidColorBrush(RenderTarget2D, GetErrorTextColor(ThemeManager.IsDarkTheme), new D2D.BrushProperties { Opacity = 1 });
         using var dwFactory = new DW.Factory(DW.FactoryType.Shared);
         statsTextFormat = new DW.TextFormat(dwFactory, "Verdana", 12)
         {
@@ -381,7 +384,8 @@ public partial class MeshRenderContext
         errorTextFormat = new DW.TextFormat(dwFactory, "Verdana", 18)
         {
             TextAlignment = DW.TextAlignment.Leading,
-            ParagraphAlignment = DW.ParagraphAlignment.Center
+            ParagraphAlignment = DW.ParagraphAlignment.Center,
+            WordWrapping = DW.WordWrapping.EmergencyBreak
         };
         labelTextFormat = new DW.TextFormat(dwFactory, "Verdana", 8)
         {

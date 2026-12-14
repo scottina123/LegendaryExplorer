@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using LegendaryExplorer.Tools.AssetDatabase;
+using LegendaryExplorer.Tools.InterpEditor;
 using LegendaryExplorer.UserControls.SharedToolControls;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Misc;
@@ -131,11 +132,12 @@ public partial class GesturePreviewExportLoader : ExportLoaderControl
         }
     }
 
-    internal static List<GestureAnimationItem> BuildAnimationTimeline(ExportEntry track, PackageCache packageCache)
+    internal static List<GestureAnimationItem> BuildAnimationTimeline(ExportEntry track, PackageCache packageCache,
+        string raceCode = null)
     {
         var dynamicAnimSets = FindSharedDynamicAnimSets(track, packageCache);
         var result = new List<GestureAnimationItem>();
-        AddStartingPose(track, dynamicAnimSets, result, packageCache);
+        AddStartingPose(track, dynamicAnimSets, result, packageCache, raceCode);
 
         var gestures = track.GetProperty<ArrayProperty<StructProperty>>("m_aGestures");
         var trackKeys = track.GetProperty<ArrayProperty<StructProperty>>("m_aTrackKeys");
@@ -155,9 +157,9 @@ public partial class GesturePreviewExportLoader : ExportLoaderControl
             GesturePlaybackSettings settings = ReadPlaybackSettings(properties, startBlendDuration, endBlendDuration);
 
             int animationCount = result.Count;
-            AddAnimation(result, index, time, 0, startBlendDuration, "Pose", properties, "nmPoseSet", "nmPoseAnim", settings, dynamicAnimSets, packageCache);
-            AddAnimation(result, index, time, 1, startBlendDuration, "Gesture", properties, "nmGestureSet", "nmGestureAnim", settings, dynamicAnimSets, packageCache);
-            AddAnimation(result, index, time, 2, endBlendDuration, "Transition", properties, "nmTransitionSet", "nmTransitionAnim", settings, dynamicAnimSets, packageCache);
+            AddAnimation(track.FileRef, result, index, time, 0, startBlendDuration, "Pose", properties, "nmPoseSet", "nmPoseAnim", settings, dynamicAnimSets, packageCache, raceCode);
+            AddAnimation(track.FileRef, result, index, time, 1, startBlendDuration, "Gesture", properties, "nmGestureSet", "nmGestureAnim", settings, dynamicAnimSets, packageCache, raceCode);
+            AddAnimation(track.FileRef, result, index, time, 2, endBlendDuration, "Transition", properties, "nmTransitionSet", "nmTransitionAnim", settings, dynamicAnimSets, packageCache, raceCode);
             if (result.Count == animationCount)
             {
                 result.Add(new GestureAnimationItem
@@ -182,7 +184,7 @@ public partial class GesturePreviewExportLoader : ExportLoaderControl
     }
 
     private static void AddStartingPose(ExportEntry track, IReadOnlyList<ExportEntry> dynamicAnimSets,
-        ICollection<GestureAnimationItem> result, PackageCache packageCache)
+        ICollection<GestureAnimationItem> result, PackageCache packageCache, string raceCode)
     {
         PropertyCollection trackProperties = track.GetCondensedProperties();
         var setName = trackProperties.GetProp<NameProperty>("nmStartingPoseSet")?.Value ?? "None";
@@ -196,24 +198,24 @@ public partial class GesturePreviewExportLoader : ExportLoaderControl
         {
             StartOffset = Math.Max(0, trackProperties.GetProp<FloatProperty>("m_fStartPoseOffset")?.Value ?? 0),
         };
-        result.Add(CreateAnimationItem(null, 0, -1, 0, "Starting Pose", setName, animationName, dynamicAnimSets, packageCache, settings));
+        result.Add(CreateAnimationItem(track.FileRef, null, 0, -1, 0, "Starting Pose", setName, animationName, dynamicAnimSets, packageCache, raceCode, settings));
     }
 
-    private static void AddAnimation(ICollection<GestureAnimationItem> result, int gestureIndex, float time, int slotOrder,
+    private static void AddAnimation(IMEPackage package, ICollection<GestureAnimationItem> result, int gestureIndex, float time, int slotOrder,
         float blendDuration, string slotName, PropertyCollection properties, string setPropertyName, string animationPropertyName,
-        GesturePlaybackSettings settings, IReadOnlyList<ExportEntry> dynamicAnimSets, PackageCache packageCache)
+        GesturePlaybackSettings settings, IReadOnlyList<ExportEntry> dynamicAnimSets, PackageCache packageCache, string raceCode)
     {
         var setName = properties.GetProp<NameProperty>(setPropertyName)?.Value ?? "None";
         var animationName = properties.GetProp<NameProperty>(animationPropertyName)?.Value ?? "None";
         if (!IsNone(animationName))
         {
-            result.Add(CreateAnimationItem(gestureIndex, time, slotOrder, blendDuration, slotName, setName, animationName, dynamicAnimSets, packageCache, settings));
+            result.Add(CreateAnimationItem(package, gestureIndex, time, slotOrder, blendDuration, slotName, setName, animationName, dynamicAnimSets, packageCache, raceCode, settings));
         }
     }
 
-    private static GestureAnimationItem CreateAnimationItem(int? gestureIndex, float time, int slotOrder, float blendDuration,
+    private static GestureAnimationItem CreateAnimationItem(IMEPackage package, int? gestureIndex, float time, int slotOrder, float blendDuration,
         string slotName, NameReference setName, NameReference animationName, IReadOnlyList<ExportEntry> dynamicAnimSets,
-        PackageCache packageCache, GesturePlaybackSettings settings = null)
+        PackageCache packageCache, string raceCode, GesturePlaybackSettings settings = null)
     {
         return new GestureAnimationItem
         {
@@ -224,7 +226,7 @@ public partial class GesturePreviewExportLoader : ExportLoaderControl
             SlotName = slotName,
             SetName = setName,
             AnimationName = animationName,
-            AnimationExport = ResolveAnimation(setName, animationName, dynamicAnimSets, packageCache),
+            AnimationExport = ResolveAnimation(package, setName, animationName, dynamicAnimSets, packageCache, raceCode),
             Settings = settings,
         };
     }
@@ -270,42 +272,9 @@ public partial class GesturePreviewExportLoader : ExportLoaderControl
         return $"{title} | Actor: {actor} | Starting pose: {startingPose} | Pose filter: {poseFilter} | Starting offset: {startingPoseOffset:F2}s | Dynamic sets: {useDynamicSets}";
     }
 
-    private static ExportEntry ResolveAnimation(NameReference setName, NameReference animationName,
-        IReadOnlyList<ExportEntry> dynamicAnimSets, PackageCache packageCache)
-    {
-        IEnumerable<ExportEntry> candidates = dynamicAnimSets;
-        if (!IsNone(setName))
-        {
-            candidates = candidates.Where(animSet =>
-                string.Equals(animSet.GetProperty<NameProperty>("m_nmOrigSetName")?.Value.Name, setName.Name, StringComparison.OrdinalIgnoreCase));
-        }
-
-        foreach (ExportEntry animSet in candidates)
-        {
-            var sequences = animSet.GetProperty<ArrayProperty<ObjectProperty>>("Sequences");
-            if (sequences == null)
-            {
-                continue;
-            }
-
-            foreach (ObjectProperty sequenceReference in sequences)
-            {
-                ExportEntry sequence = sequenceReference.ResolveToExport(animSet.FileRef, packageCache);
-                if (sequence?.ClassName != "AnimSequence")
-                {
-                    continue;
-                }
-
-                NameReference sequenceName = sequence.GetProperty<NameProperty>("SequenceName")?.Value ?? sequence.ObjectName;
-                if (string.Equals(sequenceName.Name, animationName.Name, StringComparison.OrdinalIgnoreCase))
-                {
-                    return sequence;
-                }
-            }
-        }
-
-        return null;
-    }
+    private static ExportEntry ResolveAnimation(IMEPackage package, NameReference setName, NameReference animationName,
+        IReadOnlyList<ExportEntry> dynamicAnimSets, PackageCache packageCache, string raceCode) =>
+        DialoguePreviewTracks.ResolveGestureSequence(package, setName, animationName, raceCode, dynamicAnimSets, packageCache);
 
     internal static List<ExportEntry> FindSharedDynamicAnimSets(ExportEntry track, PackageCache packageCache)
     {

@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -21,13 +20,10 @@ namespace LegendaryExplorer.Dialogs;
 
 public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedWindowBase
 {
-    private bool restoringCacheOptions;
-    private readonly List<DialogueCachePreset> compatibleCachePresets = [];
-    private readonly IReadOnlySet<string> availableHenchmanTags;
     private readonly bool allowUnassignedHenchmen;
     private readonly MEGame game;
     private readonly LevelCameraPreset currentCamera;
-    private DialogueCachePreset selectedCachePreset;
+    private readonly IMEPackage conversationPackage;
 
     public sealed record HenchmanChoice(string ActorTag, string DisplayName);
 
@@ -52,15 +48,11 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
         .Where(slot => !string.IsNullOrWhiteSpace(slot.SelectedHenchmanTag))
         .ToDictionary(slot => slot.Slot.SlotTag, slot => slot.SelectedHenchmanTag,
             StringComparer.OrdinalIgnoreCase);
-    public DialogueCachePreset SelectedCachePreset => CacheGroupBox.Visibility == Visibility.Visible
-                                                      && UseSelectedCacheRadio.IsChecked == true
-        ? selectedCachePreset
-        : null;
-    public string NewCacheLabel => CacheGroupBox.Visibility == Visibility.Visible
-                                   && BuildNewCacheRadio.IsChecked == true
-                                   && SaveNewCacheCheckBox.IsChecked == true
-        ? NewCacheLabelTextBox.Text?.Trim()
-        : null;
+
+    // Retained for API compatibility; conversation previews now resolve on-demand without requiring a cache.
+    public DialogueCachePreset SelectedCachePreset => null;
+    public string NewCacheLabel => null;
+
     public CurveEditor3D.DialoguePreviewPlayerSelection PlayerSelection
     {
         get
@@ -84,6 +76,7 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
     {
         this.game = game;
         this.currentCamera = currentCamera;
+        conversationPackage = conversation?.Export?.FileRef;
         SelectedFiles.CollectionChanged += (_, _) => SelectedCameraPreset = null;
         allowUnassignedHenchmen = game is MEGame.LE1 or MEGame.LE2;
         InitializeComponent();
@@ -93,8 +86,6 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
             PlayerGenderComboBox.SelectedIndex = -1;
             LoadPreviewButton.Content = "Generate Actors";
         }
-        IReadOnlyList<string> henchmanTags = CurveEditor3D.GetDialoguePreviewHenchmanTags(game);
-        availableHenchmanTags = henchmanTags.ToHashSet(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<HenchmanChoice> henchmanChoices = GetHenchmanChoices(game);
         foreach (CurveEditor3D.DialoguePreviewHenchmanSlot slot in
                  CurveEditor3D.GetDialoguePreviewHenchmanSlots(conversation, startNode, includeCache))
@@ -107,38 +98,17 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
             });
         }
         HenchmanGroupBox.Visibility = HenchmanSlots.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (HenchmanSlots.Count == 0)
-        {
-            Height = 720;
-        }
+        Height = HenchmanSlots.Count > 0 ? 660 : 520;
+        MinHeight = 400;
+
         RecentSetsList.ItemsSource = CurveEditor3D.GetDialoguePreviewRecentLevelSets()
             .Select(set => new RecentLevelSetItem(set.DisplayName, set.FilePaths))
             .ToArray();
-        CacheGroupBox.Visibility = includeCache ? Visibility.Visible : Visibility.Collapsed;
-        CacheRow.Height = includeCache ? new GridLength(190) : new GridLength(0);
-        if (!includeCache)
-        {
-            Height = HenchmanSlots.Count > 0 ? 650 : 520;
-            MinHeight = 400;
-        }
-        if (!includeCache || conversation?.Export is null || startNode is null)
-        {
-            return;
-        }
 
-        compatibleCachePresets.AddRange(SavedDialogueCachePresetManager.LoadHeaders()
-            .Where(preset => IsCacheIdentityCompatible(preset, conversation, startNode)
-                             && HasCompatibleHenchmanAssignments(preset)));
-        RefreshCachePresetList();
-        NewCacheLabelTextBox.Text = conversation.ConvName;
-        if (compatibleCachePresets.Count > 0)
+        AutoDetectLevelsButton.IsEnabled = conversationPackage is not null;
+        if (conversationPackage is not null)
         {
-            CachePresetList.SelectedIndex = 0;
-            UseSelectedCacheRadio.IsChecked = true;
-        }
-        else
-        {
-            BuildNewCacheRadio.IsChecked = true;
+            AddPaths(DialoguePreviewTracks.DiscoverConversationLevelPaths(conversationPackage));
         }
     }
 
@@ -189,43 +159,6 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
         return CultureInfo.CurrentCulture.TextInfo.ToTitleCase(name.Replace('_', ' '));
     }
 
-    private bool HasCompatibleHenchmanAssignments(DialogueCachePreset preset) => HenchmanSlots.All(slot =>
-    {
-        string henchmanTag = preset.HenchmanAssignments?.GetValueOrDefault(slot.Slot.SlotTag);
-        bool hasAssignment = !string.IsNullOrWhiteSpace(henchmanTag);
-        return hasAssignment ? availableHenchmanTags.Contains(henchmanTag) : allowUnassignedHenchmen;
-    });
-
-    private void CacheSearchTextBox_TextChanged(object sender, TextChangedEventArgs e) =>
-        RefreshCachePresetList();
-
-    private void RefreshCachePresetList(DialogueCachePreset preferredSelection = null)
-    {
-        if (CachePresetList is null)
-        {
-            return;
-        }
-
-        DialogueCachePreset previousSelection = preferredSelection
-                                                        ?? CachePresetList.SelectedItem as DialogueCachePreset;
-        string search = CacheSearchTextBox?.Text.Trim() ?? string.Empty;
-        DialogueCachePreset[] filtered = compatibleCachePresets
-            .Where(preset => CachePresetMatchesSearch(preset, search))
-            .OrderByDescending(preset => preset.SavedUtc)
-            .ToArray();
-        CachePresetList.ItemsSource = filtered;
-        CachePresetList.SelectedItem = previousSelection is not null && filtered.Contains(previousSelection)
-            ? previousSelection
-            : filtered.FirstOrDefault();
-        DeleteCachePresetButton.IsEnabled = CachePresetList.SelectedItem is DialogueCachePreset;
-        if (filtered.Length == 0)
-        {
-            CacheDetailsText.Text = search.Length == 0
-                ? "No compatible saved cache is available for this starting node."
-                : "No compatible cache presets match the search.";
-        }
-    }
-
     internal static bool CachePresetMatchesSearch(DialogueCachePreset preset, string search)
     {
         if (preset is null)
@@ -245,38 +178,21 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
                || preset.SavedDisplay.Contains(search, StringComparison.CurrentCultureIgnoreCase);
     }
 
-    private static bool IsCacheIdentityCompatible(DialogueCachePreset preset, ConversationExtended conversation,
-        DialogueNodeExtended startNode)
+    private void AutoDetectLevels_Click(object sender, RoutedEventArgs e)
     {
-        int startIndex = startNode.IsReply
-            ? conversation.ReplyList.IndexOf(startNode)
-            : conversation.EntryList.IndexOf(startNode);
-        string sourcePath = conversation.Export.FileRef.FilePath;
-        return preset is not null && startIndex >= 0 && PathsEqual(preset.SourceFilePath, sourcePath)
-               && preset.Game == conversation.Export.Game
-               && preset.DialogueUIndex == conversation.Export.UIndex
-               && string.Equals(preset.DialogueExportPath, conversation.Export.InstancedFullPath,
-                   StringComparison.OrdinalIgnoreCase)
-               && preset.StartNodeIsReply == startNode.IsReply
-               && preset.StartNodeIndex == startIndex;
-    }
-
-    private static bool PathsEqual(string left, string right)
-    {
-        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
+        if (conversationPackage is null)
         {
-            return false;
+            return;
         }
-        try
+        IReadOnlyList<string> discovered = DialoguePreviewTracks.DiscoverConversationLevelPaths(conversationPackage);
+        if (discovered.Count == 0)
         {
-            return string.Equals(Path.GetFullPath(left), Path.GetFullPath(right),
-                StringComparison.OrdinalIgnoreCase);
+            MessageBox.Show(this,
+                "No companion BioA/BioP level packages were found next to this conversation package.",
+                "Auto-Detect Levels", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
         }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException
-                                          or PathTooLongException)
-        {
-            return false;
-        }
+        AddPaths(discovered);
     }
 
     private void AddRecentSet_Click(object sender, RoutedEventArgs e) => AddSelectedRecentSet();
@@ -342,117 +258,7 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
         }
     }
 
-    private void CachePresetList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        selectedCachePreset = null;
-        DeleteCachePresetButton.IsEnabled = CachePresetList.SelectedItem is DialogueCachePreset;
-        if (CachePresetList.SelectedItem is not DialogueCachePreset preset)
-        {
-            CacheDetailsText.Text = string.IsNullOrWhiteSpace(CacheSearchTextBox?.Text)
-                ? "No compatible saved cache is available for this starting node."
-                : "No compatible cache presets match the search.";
-            return;
-        }
-        string nodeCount = preset.CachedNodeCount >= 0 ? $"{preset.NodeCount} node(s), " : string.Empty;
-        CacheDetailsText.Text = $"{preset.SavedDisplay} — {nodeCount}"
-                                + $"{preset.LevelPaths.Count} remembered level(s)";
-        restoringCacheOptions = true;
-        try
-        {
-            PlayerGenderComboBox.SelectedIndex = preset.PlayerGender == CurveEditor3D.DialoguePreviewPlayerGender.Male
-                ? 1
-                : 0;
-            foreach (HenchmanSlotSelection slot in HenchmanSlots)
-            {
-                slot.SelectedHenchmanTag = preset.HenchmanAssignments.GetValueOrDefault(slot.Slot.SlotTag)
-                                            ?? (allowUnassignedHenchmen ? string.Empty : null);
-            }
-            HenchmanItemsControl.Items.Refresh();
-            SelectedFiles.Clear();
-            AddPaths(preset.LevelPaths);
-            UseSelectedCacheRadio.IsChecked = true;
-        }
-        finally
-        {
-            restoringCacheOptions = false;
-        }
-    }
-
-    private void DeleteCachePresetButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (CachePresetList.SelectedItem is not DialogueCachePreset preset
-            || MessageBox.Show(this, $"Delete dialogue cache preset '{preset.Label}'?",
-                "Delete Dialogue Cache", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
-        {
-            return;
-        }
-
-        try
-        {
-            SavedDialogueCachePresetManager.Delete(preset);
-            compatibleCachePresets.Remove(preset);
-            RefreshCachePresetList();
-            if (CachePresetList.SelectedItem is null)
-            {
-                BuildNewCacheRadio.IsChecked = true;
-            }
-        }
-        catch (Exception exception) when (exception is InvalidOperationException
-                                          or IOException
-                                          or UnauthorizedAccessException)
-        {
-            MessageBox.Show(this, $"Unable to delete the dialogue cache: {exception.Message}",
-                "Delete Dialogue Cache", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-    }
-
-    private void PlayerGenderComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (restoringCacheOptions || UseSelectedCacheRadio?.IsChecked != true
-                                  || CachePresetList?.SelectedItem is not DialogueCachePreset preset
-                                  || preset.PlayerGender == PlayerSelection.Gender)
-        {
-            return;
-        }
-        BuildNewCacheRadio.IsChecked = true;
-        CacheDetailsText.Text = "The player changed, so a new cache will be built using the remembered levels.";
-    }
-
-    private void HenchmanComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (restoringCacheOptions || UseSelectedCacheRadio?.IsChecked != true
-                                  || CachePresetList?.SelectedItem is not DialogueCachePreset preset)
-        {
-            return;
-        }
-        bool matchesPreset = HenchmanSlots.All(slot =>
-        {
-            string cachedTag = preset.HenchmanAssignments.GetValueOrDefault(slot.Slot.SlotTag)
-                               ?? (allowUnassignedHenchmen ? string.Empty : null);
-            return string.Equals(cachedTag, slot.SelectedHenchmanTag,
-                StringComparison.OrdinalIgnoreCase);
-        });
-        if (!matchesPreset)
-        {
-            BuildNewCacheRadio.IsChecked = true;
-            CacheDetailsText.Text =
-                "The squad assignment changed, so a new cache will be built using the remembered levels.";
-        }
-    }
-
-    private void CacheChoice_Changed(object sender, RoutedEventArgs e)
-    {
-        if (SaveNewCacheCheckBox is null || NewCacheLabelTextBox is null)
-        {
-            return;
-        }
-        bool build = BuildNewCacheRadio.IsChecked == true;
-        CachePresetList.IsEnabled = !build;
-        SaveNewCacheCheckBox.IsEnabled = build;
-        NewCacheLabelTextBox.IsEnabled = build && SaveNewCacheCheckBox.IsChecked == true;
-    }
-
-    private async void Confirm_Click(object sender, RoutedEventArgs e)
+    private void Confirm_Click(object sender, RoutedEventArgs e)
     {
         if (PlayerGenderComboBox.SelectedItem is not ComboBoxItem)
         {
@@ -466,37 +272,6 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
             MessageBox.Show(this, "Choose a squadmate for every detected henchman slot.",
                 "Squad Assignment Required", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
-        }
-        if (CacheGroupBox.Visibility == Visibility.Visible && UseSelectedCacheRadio.IsChecked == true)
-        {
-            if (CachePresetList.SelectedItem is not DialogueCachePreset header)
-            {
-                return;
-            }
-
-            LoadPreviewButton.IsEnabled = false;
-            CacheGroupBox.IsEnabled = false;
-            CacheDetailsText.Text = $"Loading '{header.Label}'...";
-            try
-            {
-                selectedCachePreset = await Task.Run(() => SavedDialogueCachePresetManager.Load(header));
-            }
-            finally
-            {
-                LoadPreviewButton.IsEnabled = true;
-                CacheGroupBox.IsEnabled = true;
-            }
-            if (!IsVisible)
-            {
-                return;
-            }
-            if (selectedCachePreset is null)
-            {
-                MessageBox.Show(this, "The selected cache could not be read. It may have been moved or damaged.",
-                    "Load Dialogue Cache", MessageBoxButton.OK, MessageBoxImage.Error);
-                CachePresetList_SelectionChanged(CachePresetList, null);
-                return;
-            }
         }
         DialogResult = true;
     }

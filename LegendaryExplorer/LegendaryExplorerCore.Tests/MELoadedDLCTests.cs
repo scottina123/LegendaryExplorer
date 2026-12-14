@@ -5,6 +5,7 @@ using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.TLK;
 using LegendaryExplorerCore.TLK.ME2ME3;
+using LegendaryExplorerCore.Unreal.Classes;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace LegendaryExplorerCore.Tests
@@ -131,6 +132,59 @@ namespace LegendaryExplorerCore.Tests
             }
             finally
             {
+                if (Directory.Exists(tempRoot))
+                {
+                    Directory.Delete(tempRoot, true);
+                }
+            }
+        }
+
+        [TestMethod]
+        public void GetAllGameFiles_IncludeTfcDoesNotReuseNonTfcCache()
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), $"LEX_MELoadedFilesTfcCache_{Guid.NewGuid():N}");
+            string baseCooked = Path.Combine(tempRoot, "BioGame", "CookedPCConsole");
+            string dlcCooked = Path.Combine(tempRoot, "BioGame", "DLC", "DLC_MOD_Test", "CookedPCConsole");
+            string basePcc = Path.Combine(baseCooked, "BIOG_HMF_ARM_CTH_R.pcc");
+            string baseTfc = Path.Combine(baseCooked, "CharTextures2.tfc");
+            string dlcPcc = Path.Combine(dlcCooked, "PV_CerJcbMaster.pcc");
+
+            try
+            {
+                Directory.CreateDirectory(baseCooked);
+                Directory.CreateDirectory(dlcCooked);
+                File.WriteAllBytes(basePcc, []);
+                File.WriteAllBytes(baseTfc, []);
+                File.WriteAllBytes(dlcPcc, []);
+                var mount = new MountFile(MEGame.LE3)
+                {
+                    MountPriority = 5000,
+                    MountFlags = new MountFlag(EME3MountFileFlag.LoadsInSingleplayer),
+                    TLKID = 123456
+                };
+                mount.WriteMountFile(Path.Combine(dlcCooked, "Mount.dlc"));
+
+                MELoadedFiles.InvalidateCaches();
+
+                // First call without TFCs (as AssetDatabaseFilePathResolver does) must not poison subsequent TFC lookups.
+                var withoutTfc = MELoadedFiles.GetAllGameFiles(tempRoot, MEGame.LE3, forceReload: false, includeTFC: false);
+                Assert.IsFalse(withoutTfc.Any(p => p.EndsWith(".tfc", StringComparison.OrdinalIgnoreCase)));
+                Assert.IsTrue(withoutTfc.Any(p => string.Equals(p, basePcc, StringComparison.OrdinalIgnoreCase)));
+
+                var withTfc = MELoadedFiles.GetAllGameFiles(tempRoot, MEGame.LE3, forceReload: false, includeTFC: true);
+                Assert.IsTrue(withTfc.Any(p => string.Equals(p, baseTfc, StringComparison.OrdinalIgnoreCase)));
+
+                // A DLC package referencing a base-game TFC must still resolve it after a non-TFC traversal.
+                string resolvedTfc = Texture2D.FindTextureArchive(MEGame.LE3, "CharTextures2", tempRoot, null, dlcPcc);
+                Assert.AreEqual(baseTfc, resolvedTfc, ignoreCase: true);
+
+                // Calling includeTFC: false again should still exclude TFCs from its cached result.
+                var withoutTfcAgain = MELoadedFiles.GetAllGameFiles(tempRoot, MEGame.LE3, forceReload: false, includeTFC: false);
+                Assert.IsFalse(withoutTfcAgain.Any(p => p.EndsWith(".tfc", StringComparison.OrdinalIgnoreCase)));
+            }
+            finally
+            {
+                MELoadedFiles.InvalidateCaches();
                 if (Directory.Exists(tempRoot))
                 {
                     Directory.Delete(tempRoot, true);

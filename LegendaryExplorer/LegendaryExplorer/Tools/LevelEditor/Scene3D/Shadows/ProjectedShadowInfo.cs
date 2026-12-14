@@ -37,7 +37,7 @@ internal readonly record struct ShadowLight(SceneLightType Type, Vector3 Positio
     int MinShadowResolution, int MaxShadowResolution, int ShadowFadeResolution, MEGame Game)
 {
     public static ShadowLight FromSceneLight(SceneLight light) => new(light.Type, light.Position, light.Direction, light.Radius, light.ShadowRadiusMultiplier,
-        light.MinShadowResolution, light.MaxShadowResolution, light.ShadowFadeResolution, light.Export.Game);
+        light.MinShadowResolution, light.MaxShadowResolution, light.ShadowFadeResolution, light.Game);
 }
 
 /// <summary>

@@ -118,6 +118,19 @@ public sealed class DynamicLightEnvironment
     }
 
     /// <summary>
+    /// Forces the environment to recompute its synthesized lighting on the next <see cref="GetLighting"/> call,
+    /// e.g. after a cinematic lighting track updates <see cref="Settings"/>.
+    /// </summary>
+    internal void InvalidateCachedLighting()
+    {
+        lock (CacheLock)
+        {
+            HasCachedLighting = false;
+            CachedLightsVersion = -1;
+        }
+    }
+
+    /// <summary>
     /// The light environment's lights. Cached until the scene's lights, the level geometry, or its primitives' bounds change
     /// </summary>
     /// <returns>Null if they couldn't be computed</returns>
@@ -442,6 +455,8 @@ public sealed class DynamicLightEnvironment
                 && CreateBioLight(keyDirection, keyColor * contrastFactor, 0, castsShadow: true, bounds) is { } key)
             {
                 lights.Add(key);
+                lighting.TranslucentKeyDirection = keyDirection;
+                lighting.TranslucentKeyColor = keyColor * contrastFactor;
             }
             if (Settings.MaxCinematicLightingPasses > 1)
             {
@@ -468,6 +483,8 @@ public sealed class DynamicLightEnvironment
                 if (hasFill && CreateBioLight(fillDirection, fillColor * contrastFactor, 0, allShadowed || Settings.AllowFillLightShadows, bounds) is { } fill)
                 {
                     lights.Add(fill);
+                    lighting.TranslucentFillDirection = fillDirection;
+                    lighting.TranslucentFillColor = fillColor * contrastFactor;
                 }
                 if (hasRim)
                 {
@@ -522,7 +539,7 @@ public sealed class DynamicLightEnvironment
         DynamicLightEnvironment shadowSubject = castsShadow ? this : null;
         if (!Settings.UseOptimizedLightingPath)
         {
-            return SceneLight.CreateEnvironmentDirectional(owner, -direction, QuantizeLightColor(color), shadowSubject);
+            return SceneLight.CreateEnvironmentDirectional(owner, -direction, QuantizeLightColor(color), shadowSubject, Settings.Game);
         }
         float boundsRadius = bounds.SphereRadius;
         Vector3 position = bounds.Origin + direction * boundsRadius * Settings.LightDistance;
@@ -535,7 +552,7 @@ public sealed class DynamicLightEnvironment
         color = QuantizeLightColor(color * MathF.Pow(falloff, -BioPointFalloffExponent));
         //Keep invalid edited distances out of shader constants
         return float.IsFinite(color.X + color.Y + color.Z) && float.IsFinite(radius) && radius > 0
-            ? SceneLight.CreateEnvironmentPoint(owner, position, radius, color, BioPointFalloffExponent, shadowSubject)
+            ? SceneLight.CreateEnvironmentPoint(owner, position, radius, color, BioPointFalloffExponent, shadowSubject, game: Settings.Game)
             : null;
     }
 
@@ -836,7 +853,8 @@ public sealed class DynamicLightEnvironment
             {
                 points.Add(SceneLight.CreateEnvironmentPoint(owner, point.Position, point.Radius, point.Color, LE1PointFalloff,
                     normalShadow ? this : null, Settings.LE1ShadowRadiusMultiplier,
-                    Settings.LE1PointMinShadowResolution, Settings.LE1PointMaxShadowResolution, Settings.LE1PointShadowFadeResolution));
+                    Settings.LE1PointMinShadowResolution, Settings.LE1PointMaxShadowResolution, Settings.LE1PointShadowFadeResolution,
+                    Settings.Game));
             }
             if (point.CastsShadow && !normalShadow && float.IsFinite(point.Radius) && point.Radius > 0)
                 pointShadows.Add(ToLE1ShadowLight(point));

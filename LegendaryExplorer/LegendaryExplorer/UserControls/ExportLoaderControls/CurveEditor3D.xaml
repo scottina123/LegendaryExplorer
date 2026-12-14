@@ -10,12 +10,20 @@
         d:DesignHeight="600" d:DesignWidth="1000"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
         Loaded="CurveEditor3D_Loaded"
-        Unloaded="CurveEditor3D_Unloaded">
+        Unloaded="CurveEditor3D_Unloaded"
+        PreviewKeyDown="CurveEditor3D_PreviewKeyDown">
     <exportLoaderControls:ExportLoaderControl.InputBindings>
         <KeyBinding Key="G" Modifiers="Control" Command="{Binding DialogueTimelineGoToCommand}"/>
     </exportLoaderControls:ExportLoaderControl.InputBindings>
-    <DockPanel>
-        <WrapPanel DockPanel.Dock="Top">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition x:Name="DialogueTimelineRow" Height="0"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <WrapPanel Grid.Row="0">
             <ToolBar ToolBarTray.IsLocked="True" OverflowMode="Never">
                 <Button Content="Open Level" Click="OpenLevel_Click" ToolTip="Replace the level backdrop"/>
                 <Button Content="Add Level" Click="AddLevel_Click" ToolTip="Add another level file to the backdrop"/>
@@ -159,6 +167,26 @@
                                        VerticalContentAlignment="Center" ToolTip="Camera rotation adjustment step in degrees"/>
                 </StackPanel>
                 <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Lighting:" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                    <ComboBox x:Name="LightingModeComboBox" Width="80"
+                              ItemsSource="{Binding AvailableLightingModes}"
+                              SelectedItem="{Binding SelectedLightingMode}"
+                              ToolTip="Viewport lighting mode (Level uses loaded level lights and character light environments; Preview uses studio lighting; Neutral uses soft key/fill; Unlit disables lighting)"/>
+                    <CheckBox x:Name="UseGameShadersCheckBox" Content="Game Shaders"
+                              IsChecked="{Binding UseGameShaders}" Margin="6,0,0,0" VerticalAlignment="Center"
+                              ToolTip="Render meshes using compiled in-game UE3 shaders"/>
+                    <CheckBox x:Name="UseCinematicLightRigsCheckBox" Content="Light Rigs"
+                              IsChecked="{Binding UseCinematicLightRigs}" Margin="6,0,0,0" VerticalAlignment="Center"
+                              ToolTip="Apply BioEvtSysTrackLighting per-actor cinematic light rigs"/>
+                    <CheckBox x:Name="FollowCutsceneCameraCheckBox" Content="Follow Cam"
+                              IsChecked="{Binding FollowCutsceneCamera}" Margin="6,0,0,0" VerticalAlignment="Center"
+                              ToolTip="Follow cutscene director/stage/boom cameras during playback (uncheck to orbit freely)"/>
+                    <CheckBox x:Name="ShowViewportHudCheckBox" Content="HUD"
+                              IsChecked="{Binding ShowViewportHud}" Margin="6,0,0,0" VerticalAlignment="Center"
+                              ToolTip="Show speaker, subtitle, camera, and lighting overlay on the 3D viewport"/>
+                </StackPanel>
+                <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                 <lexui:DropDownButton Content="View options" MaxDropDownHeight="220" CloseOnFocusLoss="False"
                                      BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}">
                     <lexui:DropDownButton.DropDownContent>
@@ -170,11 +198,16 @@
             </ToolBar>
         </WrapPanel>
 
-        <StatusBar DockPanel.Dock="Bottom">
+        <StatusBar Grid.Row="4">
             <TextBlock Text="{Binding SceneStatus}"/>
         </StatusBar>
 
-        <Border x:Name="DialogueTimelinePanel" DockPanel.Dock="Bottom" Height="300" Padding="8"
+        <GridSplitter x:Name="DialogueTimelineSplitter" Grid.Row="2" Height="5"
+                      HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                      ResizeDirection="Rows" Visibility="Collapsed"
+                      ToolTip="Drag to resize the dialogue timeline"/>
+
+        <Border x:Name="DialogueTimelinePanel" Grid.Row="3" Padding="8"
                 BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}" BorderThickness="0,1,0,0"
                 Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" Visibility="Collapsed">
             <DockPanel>
@@ -188,15 +221,27 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="Dialogue Timeline" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="Dialogue Timeline" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
                     <Button x:Name="DialogueTimelinePlayButton" Grid.Column="1" Content="Play" Width="58" Padding="6,3"
-                            Click="DialogueTimelinePlayPause_Click"/>
-                    <Button Grid.Column="2" Content="Rewind" Width="66" Margin="5,0,8,0" Padding="6,3"
-                            Click="DialogueTimelineRewind_Click" ToolTip="Restart the current dialogue node"/>
-                    <Grid Grid.Column="3" Margin="0,0,8,0">
+                            Click="DialogueTimelinePlayPause_Click" ToolTip="Play or pause dialogue playback (Space)"/>
+                    <Button Grid.Column="2" Content="Rewind" Width="62" Margin="4,0,4,0" Padding="6,3"
+                            Click="DialogueTimelineRewind_Click" ToolTip="Restart the current dialogue node (Home)"/>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="0,0,6,0">
+                        <Button Content="◀" Width="26" Padding="2,3" Click="DialogueTimelinePrevNode_Click"
+                                ToolTip="Jump to previous node along active path ([)"/>
+                        <Button Content="▶" Width="26" Margin="2,0,0,0" Padding="2,3" Click="DialogueTimelineNextNode_Click"
+                                ToolTip="Jump to next node along active path (])"/>
+                    </StackPanel>
+                    <ComboBox x:Name="PlaybackSpeedComboBox" Grid.Column="4" Width="58" Margin="0,0,8,0"
+                              ItemsSource="{Binding AvailablePlaybackSpeeds}"
+                              SelectedItem="{Binding PlaybackSpeed}"
+                              ItemStringFormat="{}{0:0.##}x"
+                              ToolTip="Playback speed multiplier"/>
+                    <Grid Grid.Column="5" Margin="0,0,8,0">
                         <Button x:Name="DialogueTimelineGoToButton" Content="Go to: (Ctrl+G)" Padding="8,3"
                                 Click="DialogueTimelineGoToButton_Click" ToolTip="Search for a dialogue node to go to"/>
                         <Popup x:Name="DialogueTimelineGoToPopup"
@@ -221,25 +266,19 @@
                             </Border>
                         </Popup>
                     </Grid>
-                    <Button x:Name="DialogueNodeCommitButton" Grid.Column="4" Content="Commit Node" Margin="0,0,8,0"
+                    <Button x:Name="DialogueNodeCommitButton" Grid.Column="6" Content="Commit Node" Margin="0,0,6,0"
                             Padding="8,3" Visibility="Collapsed" IsEnabled="False"
                             Click="DialogueNodeCommit_Click"
-                            ToolTip="Write the active node's cached TrackMove/FOV edits and staged Package Editor changes to the PCC; other node curve caches are unchanged."/>
-                    <Button x:Name="DialogueCacheCommitAllButton" Grid.Column="5" Content="Commit Entire Cache" Margin="0,0,8,0"
+                            ToolTip="Write the active node's TrackMove/FOV edits and staged Package Editor changes to the PCC."/>
+                    <Button x:Name="DialogueCacheCommitAllButton" Grid.Column="7" Content="Commit All" Margin="0,0,8,0"
                             Padding="8,3" Visibility="Collapsed" IsEnabled="False"
                             Click="DialogueCacheCommitAll_Click"
-                            ToolTip="Write every pending TrackMove/FOV edit and staged Package Editor change from this conversation cache to the PCC."/>
-                    <Button x:Name="DialogueCacheSaveButton" Grid.Column="6" Content="Save Cache..." Margin="0,0,5,0"
-                            Padding="8,3" Visibility="Collapsed" Click="DialogueCacheSave_Click"
-                            ToolTip="Save the complete conversation cache as a persistent preset."/>
-                    <Button x:Name="DialogueCachePresetsButton" Grid.Column="7" Content="Cache Presets..." Margin="0,0,8,0"
-                            Padding="8,3" Visibility="Collapsed" Click="DialogueCachePresets_Click"
-                            ToolTip="Search, load, save, or delete dialogue cache presets."/>
-                    <Slider x:Name="DialogueTimelineSlider" Grid.Column="8" Minimum="0" Value="0" Margin="0,0,10,0"
+                            ToolTip="Write every pending TrackMove/FOV edit and staged Package Editor change to the PCC."/>
+                    <Slider x:Name="DialogueTimelineSlider" Grid.Column="9" Minimum="0" Value="0" Margin="0,0,10,0"
                             VerticalAlignment="Center" PreviewMouseDown="DialogueTimelineSlider_PreviewMouseDown"
                             PreviewMouseUp="DialogueTimelineSlider_PreviewMouseUp"
                             ValueChanged="DialogueTimelineSlider_ValueChanged"/>
-                    <TextBlock x:Name="DialogueTimelineTimeText" Grid.Column="9" VerticalAlignment="Center"
+                    <TextBlock x:Name="DialogueTimelineTimeText" Grid.Column="10" VerticalAlignment="Center"
                                Text="0.00 / 0.00" MinWidth="92" TextAlignment="Right"/>
                 </Grid>
 
@@ -432,7 +471,7 @@
             </DockPanel>
         </Border>
 
-        <Grid>
+        <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
@@ -458,7 +497,7 @@
                         </DockPanel>
                     </TabItem>
                     <TabItem x:Name="DialoguePackageEditorTab" Header="Package Editor" Visibility="Collapsed"
-                             ToolTip="Edit the active node's InterpData in working memory; use Commit Node or Commit Entire Cache to apply it to the PCC.">
+                             ToolTip="Edit the active node's InterpData in working memory; use Commit Node or Commit All to apply it to the PCC.">
                         <ContentControl x:Name="DialoguePackageEditorHost"/>
                     </TabItem>
                 </TabControl>
@@ -468,13 +507,55 @@
 
             <Grid Grid.Column="2">
                 <scene3D:SceneRenderControl x:Name="SceneViewer" MaximumFramesPerSecond="60"/>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" Padding="10,5"
+                        CornerRadius="4" Background="#CC1A1D24" BorderBrush="#66FFFFFF" BorderThickness="1"
+                        IsHitTestVisible="False">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowShaderLoadingBanner}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="{Binding ShaderLoadingStatusText}" Foreground="White" FontSize="12" FontWeight="SemiBold"/>
+                </Border>
+                <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="14,0,14,12" Padding="12,8"
+                        MaxWidth="680" CornerRadius="6" Background="#CC14171E" BorderBrush="#55FFFFFF" BorderThickness="1"
+                        IsHitTestVisible="False">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowActiveViewportHud}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,3">
+                            <Border DockPanel.Dock="Left" Background="#FF5B008F" CornerRadius="3" Padding="6,1" Margin="0,0,8,0">
+                                <TextBlock Text="{Binding HudNodeBadge}" Foreground="White" FontSize="11" FontWeight="Bold"/>
+                            </Border>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding HudCameraAndLightText}" Foreground="#FFB8C4D8"
+                                       FontSize="11" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding HudSpeakerText}" Foreground="#FFFFD56A" FontSize="12" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                        <TextBlock Text="{Binding HudSubtitleText}" Foreground="White" FontSize="13"
+                                   TextWrapping="Wrap" MaxHeight="58" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Border>
                 <Border x:Name="DialogueCacheLoadingOverlay" Visibility="Collapsed"
                         Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="430">
-                        <TextBlock Text="Building conversation preview cache" FontSize="20" FontWeight="SemiBold"
+                        <TextBlock Text="Loading conversation preview" FontSize="20" FontWeight="SemiBold"
                                    HorizontalAlignment="Center"/>
                         <TextBlock x:Name="DialogueCacheLoadingText" Margin="0,8,0,0"
-                                   Text="Resolving every dialogue node before opening the viewport..."
+                                   Text="Preparing dialogue node..."
                                    TextAlignment="Center" TextWrapping="Wrap" Opacity="0.75"/>
                     </StackPanel>
                 </Border>
@@ -1056,5 +1137,5 @@
             </ScrollViewer>
             </Grid>
         </Grid>
-    </DockPanel>
+    </Grid>
 </exportLoaderControls:ExportLoaderControl>

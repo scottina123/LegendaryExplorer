@@ -301,7 +301,7 @@ public sealed class LightAttenuationRenderer : IDisposable
                 System.Diagnostics.Debug.WriteLine($"Could not find the meshes that cast dynamic shadows, so none are rendered this frame: {e.Message}");
             }
         }
-        if (light.ShadowSubject is { } subjectEnvironment && (projectionShader = GetProjectionShaders(light.Export.Game).Item1) is not null)
+        if (light.ShadowSubject is { } subjectEnvironment && (projectionShader = GetProjectionShaders(light.Game).Item1) is not null)
         {
             //a synthesized point's normal shadow, cast by its environment's primitives as one group
             List<ShadowCaster> subject = GetEnvironmentSubject(subjectEnvironment);
@@ -311,7 +311,7 @@ public sealed class LightAttenuationRenderer : IDisposable
                 shadows.Add(shadow);
             }
         }
-        else if (ShadowCasters.TryGetValue(light, out var casters) && (projectionShader = GetProjectionShaders(light.Export.Game).Item1) is not null)
+        else if (ShadowCasters.TryGetValue(light, out var casters) && (projectionShader = GetProjectionShaders(light.Game).Item1) is not null)
         {
             var shadowLight = ShadowLight.FromSceneLight(light);
             foreach ((ShadowCaster caster, BoxSphereBounds bounds) in casters)
@@ -386,7 +386,7 @@ public sealed class LightAttenuationRenderer : IDisposable
             {
                 continue;
             }
-            MEGame game = lightEnvironment.Owner?.Game ?? lightEnvironment.Export?.Game ?? MEGame.LE3;
+            MEGame game = lightEnvironment.Owner?.Game ?? lightEnvironment.Export?.Game ?? lightEnvironment.Settings.Game;
             (BoxSphereBounds bounds, _) = lightEnvironment.GetOwnerBoundsAndChannels();
             //(LE1 MultiLight's first point casts a modulated shadow besides the environment's shadow light)
             foreach (LightEnvironmentShadowLight shadowLight in lighting.ShadowLights)

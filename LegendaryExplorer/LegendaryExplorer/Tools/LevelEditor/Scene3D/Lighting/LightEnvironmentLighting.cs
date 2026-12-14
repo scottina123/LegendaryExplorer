@@ -71,6 +71,17 @@ public sealed class LightEnvironmentLighting
     public bool RendersSHLightAfterModulatedShadows;
 
     private LightEnvironmentLighting directionalOnly;
+    private LightEnvironmentLighting translucentLighting;
+
+    /// <summary>
+    /// Key and fill lights extracted by cinematic Bio light rigs (which render as point lights on opaque
+    /// surfaces, leaving <see cref="DirectionalColor"/> zero). Used by <see cref="ForTranslucentPass"/>
+    /// so translucent hair and other lit translucent surfaces still receive key and fill lighting.
+    /// </summary>
+    internal Vector3 TranslucentKeyDirection = Vector3.UnitZ;
+    internal Vector3 TranslucentKeyColor;
+    internal Vector3 TranslucentFillDirection = Vector3.UnitZ;
+    internal Vector3 TranslucentFillColor;
 
     /// <summary>
     /// These lights without the SH or sky light, for the base pass of a mesh whose SH light is rendered in its own pass after the modulated shadows.
@@ -86,6 +97,78 @@ public sealed class LightEnvironmentLighting
         RimLight = RimLight,
         DirectLights = DirectLights,
     };
+
+    /// <summary>
+    /// Lighting for translucent base passes (such as <c>BLEND_Translucent</c> / <c>BLEND_SoftMasked</c> hair),
+    /// which do not run per-light additive passes. When a cinematic Bio light rig or LE1 MultiLight moved the key
+    /// light into <see cref="PointLights"/> (leaving <see cref="DirectionalColor"/> black), promotes the key light
+    /// back into the base-pass directional light and folds the fill light into the SH/sky ambient.
+    /// </summary>
+    internal LightEnvironmentLighting ForTranslucentPass()
+    {
+        if (DirectionalColor != Vector3.Zero)
+        {
+            return this;
+        }
+        if (translucentLighting is not null)
+        {
+            return translucentLighting;
+        }
+
+        Vector3 keyDir = TranslucentKeyDirection;
+        Vector3 keyColor = TranslucentKeyColor;
+        SHVectorRGB sh = SHIncidentLighting;
+        Vector3 upperSky = UpperSkyColor;
+        Vector3 lowerSky = LowerSkyColor;
+
+        if (keyColor == Vector3.Zero && PointLights.Count > 0)
+        {
+            SceneLight brightest = null;
+            float bestLuma = 0f;
+            foreach (SceneLight light in PointLights)
+            {
+                float luma = MathF.Max(light.Color.X, MathF.Max(light.Color.Y, light.Color.Z));
+                if (luma > bestLuma)
+                {
+                    bestLuma = luma;
+                    brightest = light;
+                }
+            }
+            if (brightest is not null)
+            {
+                keyDir = brightest.Type is SceneLightType.Directional && brightest.Direction.LengthSquared() > 1e-6f
+                    ? Vector3.Normalize(-brightest.Direction)
+                    : Vector3.UnitZ;
+                keyColor = brightest.Color;
+            }
+        }
+
+        if (keyColor == Vector3.Zero)
+        {
+            return this;
+        }
+
+        if (TranslucentFillColor != Vector3.Zero && TranslucentFillDirection.LengthSquared() > 1e-6f)
+        {
+            Vector3 fillDir = Vector3.Normalize(TranslucentFillDirection);
+            SHVectorRGB fillSh = SHVectorRGB.FromColor(SHVector.BasisFunction(fillDir), TranslucentFillColor);
+            sh += fillSh;
+            SHVectorRGB fillCopy = fillSh;
+            upperSky += fillCopy.Extract(SHVector.UpperSkyFunction);
+            lowerSky += fillCopy.Extract(SHVector.LowerSkyFunction);
+        }
+
+        return translucentLighting = new LightEnvironmentLighting
+        {
+            DirectionToLight = keyDir.LengthSquared() > 1e-6f ? Vector3.Normalize(keyDir) : Vector3.UnitZ,
+            DirectionalColor = keyColor,
+            UsesSHLight = UsesSHLight,
+            SHIncidentLighting = sh,
+            UpperSkyColor = upperSky,
+            LowerSkyColor = lowerSky,
+            DirectLights = DirectLights,
+        };
+    }
 }
 
 /// <summary>

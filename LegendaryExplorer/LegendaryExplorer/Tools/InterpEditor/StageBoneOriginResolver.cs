@@ -22,7 +22,10 @@ internal sealed record StageCameraDefinition(
     CameraOrigin Origin,
     float? FovDegrees,
     float NearPlane,
-    bool DisableHeightAdjustment);
+    bool DisableHeightAdjustment,
+    bool DofEnabled = false,
+    float FocusDistance = 0f,
+    float FocusInnerRadius = 0f);
 
 internal sealed record StageCameraSettings(
     float HeightDelta,
@@ -30,7 +33,10 @@ internal sealed record StageCameraSettings(
     float YawDelta,
     float? FovDegrees,
     float NearPlane,
-    bool DisableHeightAdjustment);
+    bool DisableHeightAdjustment,
+    bool DofEnabled = false,
+    float FocusDistance = 0f,
+    float FocusInnerRadius = 0f);
 
 internal sealed class StageConversationContext : IDisposable
 {
@@ -331,25 +337,55 @@ internal static class StageBoneOriginResolver
         var cameras = new Dictionary<string, StageCameraDefinition>(StringComparer.OrdinalIgnoreCase);
         var resolvedCameraNames = new List<NameReference>();
         cameraNames = resolvedCameraNames;
-        if (!stage.Game.IsGame3())
+
+        if (stage.Game.IsGame3())
         {
+            foreach ((NameReference cameraName, List<PropertyCollection> propertyLayers) in
+                     ResolveStageCameraPropertyLayers(stage, cache).Values)
+            {
+                BoneOption bone = bones.FirstOrDefault(option =>
+                    option.Bone.Name == cameraName
+                    || option.Bone.Name.Instanced.Equals(cameraName.Instanced,
+                        StringComparison.OrdinalIgnoreCase));
+                if (bone is null)
+                {
+                    continue;
+                }
+
+                CameraOrigin boneOrigin = ResolveBoneOrigin(bone.Mesh, bone.Index, stageOrigin, cache);
+                StageCameraSettings settings = ResolveStageCameraSettings(propertyLayers);
+                CameraOrigin origin = ApplyStageCameraOffsets(boneOrigin, settings.HeightDelta,
+                    settings.PitchDelta, settings.YawDelta);
+                NameReference boneName = bone.Bone.Name;
+                cameras[boneName.Instanced] = new StageCameraDefinition(
+                    origin,
+                    settings.FovDegrees,
+                    settings.NearPlane,
+                    settings.DisableHeightAdjustment,
+                    settings.DofEnabled,
+                    settings.FocusDistance,
+                    settings.FocusInnerRadius);
+                if (!resolvedCameraNames.Contains(boneName))
+                {
+                    resolvedCameraNames.Add(boneName);
+                }
+            }
             return cameras;
         }
 
-        foreach ((NameReference cameraName, List<PropertyCollection> propertyLayers) in
-                 ResolveStageCameraPropertyLayers(stage, cache).Values)
+        // Game 1 & Game 2 (ported from ME3_Blender me3_io/stage.py):
+        // Stage cameras live on BioStage.Type (BioStageType.m_CameraList) and are customized per camera
+        // by BioStage.m_CameraCustomList (m_sCameraName and m_fCamera*Delta).
+        foreach ((string cameraTag, StageCameraSettings settings) in ResolveGame1Or2StageCameraSettings(stage, cache))
         {
             BoneOption bone = bones.FirstOrDefault(option =>
-                option.Bone.Name == cameraName
-                || option.Bone.Name.Instanced.Equals(cameraName.Instanced,
-                    StringComparison.OrdinalIgnoreCase));
+                option.Bone.Name.Instanced.Equals(cameraTag, StringComparison.OrdinalIgnoreCase));
             if (bone is null)
             {
                 continue;
             }
 
             CameraOrigin boneOrigin = ResolveBoneOrigin(bone.Mesh, bone.Index, stageOrigin, cache);
-            StageCameraSettings settings = ResolveStageCameraSettings(propertyLayers);
             CameraOrigin origin = ApplyStageCameraOffsets(boneOrigin, settings.HeightDelta,
                 settings.PitchDelta, settings.YawDelta);
             NameReference boneName = bone.Bone.Name;
@@ -357,13 +393,114 @@ internal static class StageBoneOriginResolver
                 origin,
                 settings.FovDegrees,
                 settings.NearPlane,
-                settings.DisableHeightAdjustment);
+                settings.DisableHeightAdjustment,
+                settings.DofEnabled,
+                settings.FocusDistance,
+                settings.FocusInnerRadius);
             if (!resolvedCameraNames.Contains(boneName))
             {
                 resolvedCameraNames.Add(boneName);
             }
         }
         return cameras;
+    }
+
+    internal static IReadOnlyList<(string CameraTag, StageCameraSettings Settings)> ResolveGame1Or2StageCameraSettings(
+        ExportEntry stage, PackageCache cache)
+    {
+        var result = new List<(string CameraTag, StageCameraSettings Settings)>();
+        if (stage is null)
+        {
+            return result;
+        }
+
+        ExportEntry stageType = null;
+        ArrayProperty<StructProperty> customList = null;
+        var visited = new HashSet<ExportEntry>();
+        for (ExportEntry current = stage; current is not null && visited.Add(current);
+             current = ResolveExport(current.Archetype, cache))
+        {
+            PropertyCollection props = current.GetProperties();
+            if (stageType is null && props.GetProp<ObjectProperty>("Type") is { Value: not 0 } typeProp)
+            {
+                stageType = ResolveExport(typeProp.ResolveToEntry(current.FileRef), cache);
+            }
+            customList ??= props.GetProp<ArrayProperty<StructProperty>>("m_CameraCustomList");
+            if (stageType is not null && customList is not null)
+            {
+                break;
+            }
+        }
+
+        if (stageType is null)
+        {
+            return result;
+        }
+
+        PropertyCollection typeProps = GetPropertiesIncludingArchetypes(stageType, cache);
+        var cameraList = typeProps.GetProp<ArrayProperty<StructProperty>>("m_CameraList");
+        if (cameraList is null)
+        {
+            return result;
+        }
+
+        var customByTag = new Dictionary<string, PropertyCollection>(StringComparer.OrdinalIgnoreCase);
+        if (customList is not null)
+        {
+            foreach (StructProperty customEntry in customList)
+            {
+                string customName = GetNameOrStringValue(customEntry.Properties, "m_sCameraName");
+                if (!string.IsNullOrWhiteSpace(customName))
+                {
+                    customByTag[customName] = customEntry.Properties;
+                }
+            }
+        }
+
+        foreach (StructProperty cameraStruct in cameraList)
+        {
+            PropertyCollection p = cameraStruct.Properties;
+            string tag = GetNameOrStringValue(p, "sCameraTag") ?? GetNameOrStringValue(p, "nmCameraTag");
+            if (string.IsNullOrWhiteSpace(tag) || tag.Equals("None", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            float fov = p.GetProp<FloatProperty>("fFov")?.Value ?? 70f;
+            float nearPlane = p.GetProp<FloatProperty>("fNearPlane")?.Value ?? 10f;
+            float heightDelta = p.GetProp<FloatProperty>("fHeightDelta")?.Value ?? 0f;
+            float pitchDelta = p.GetProp<FloatProperty>("fPitchDelta")?.Value ?? 0f;
+            float yawDelta = p.GetProp<FloatProperty>("fYawDelta")?.Value ?? 0f;
+            bool disableHeightAdjust = p.GetProp<BoolProperty>("bDisableHeightAdjustment")?.Value == true;
+            StructProperty dof = p.GetProp<StructProperty>("tDOFData");
+            bool dofEnabled = dof?.GetProp<BoolProperty>("bEnable")?.Value == true;
+            float focusDistance = dof?.GetProp<FloatProperty>("fFocusDistance")?.Value ?? 0f;
+            float focusRadius = dof?.GetProp<FloatProperty>("fFocusInnerRadius")?.Value ?? 0f;
+
+            if (customByTag.TryGetValue(tag, out PropertyCollection custom))
+            {
+                fov += custom.GetProp<FloatProperty>("m_fCameraFOVDelta")?.Value ?? 0f;
+                nearPlane += custom.GetProp<FloatProperty>("m_fCameraNearPlaneDelta")?.Value ?? 0f;
+                focusDistance += custom.GetProp<FloatProperty>("m_fCameraFocusDistanceDelta")?.Value ?? 0f;
+                focusRadius += custom.GetProp<FloatProperty>("m_fCameraFocusInnerRadiusDelta")?.Value ?? 0f;
+                heightDelta += custom.GetProp<FloatProperty>("m_fCameraHeightDelta")?.Value ?? 0f;
+                pitchDelta += custom.GetProp<FloatProperty>("m_fCameraPitchDelta")?.Value ?? 0f;
+                yawDelta += custom.GetProp<FloatProperty>("m_fCameraYawDelta")?.Value ?? 0f;
+                disableHeightAdjust |= custom.GetProp<BoolProperty>("m_bDisableHeightAdjust")?.Value == true;
+            }
+
+            result.Add((tag, new StageCameraSettings(
+                heightDelta,
+                pitchDelta,
+                yawDelta,
+                fov is > 0 and < 180 ? fov : null,
+                nearPlane > 0 ? nearPlane : 10f,
+                disableHeightAdjust,
+                dofEnabled,
+                focusDistance,
+                focusRadius)));
+        }
+        return result;
     }
 
     private static IReadOnlyDictionary<string, (NameReference Name, List<PropertyCollection> Layers)>
@@ -428,6 +565,9 @@ internal static class StageBoneOriginResolver
         float fov = 0;
         float nearPlane = 10f;
         bool disableHeightAdjustment = false;
+        bool dofEnabled = false;
+        float focusDistance = 0f;
+        float focusInnerRadius = 0f;
         foreach (PropertyCollection properties in propertyLayers ?? [])
         {
             if (properties.GetProp<FloatProperty>("fHeightDelta") is { } heightProperty)
@@ -454,10 +594,26 @@ internal static class StageBoneOriginResolver
             {
                 disableHeightAdjustment = heightAdjustmentProperty.Value;
             }
+            if (properties.GetProp<StructProperty>("tDOFData") is { } dofProperty)
+            {
+                if (dofProperty.GetProp<BoolProperty>("bEnable") is { } enableProp)
+                {
+                    dofEnabled = enableProp.Value;
+                }
+                if (dofProperty.GetProp<FloatProperty>("fFocusDistance") is { } distProp)
+                {
+                    focusDistance = distProp.Value;
+                }
+                if (dofProperty.GetProp<FloatProperty>("fFocusInnerRadius") is { } radiusProp)
+                {
+                    focusInnerRadius = radiusProp.Value;
+                }
+            }
         }
 
         return new StageCameraSettings(heightDelta, pitchDelta, yawDelta,
-            fov is > 0 and < 180 ? fov : null, nearPlane, disableHeightAdjustment);
+            fov is > 0 and < 180 ? fov : null, nearPlane, disableHeightAdjustment,
+            dofEnabled, focusDistance, focusInnerRadius);
     }
 
     internal static CameraOrigin ApplyStageCameraOffsets(CameraOrigin boneOrigin, float heightDelta,

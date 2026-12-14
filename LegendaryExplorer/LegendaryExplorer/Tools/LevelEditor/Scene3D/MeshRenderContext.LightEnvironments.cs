@@ -221,6 +221,77 @@ public partial class MeshRenderContext
     }
 
     /// <summary>
+    /// Creates a dedicated <see cref="DynamicLightEnvironment"/> for a synthetic preview character (such as a Dialogue 3D preview actor),
+    /// inheriting the source actor's light environment settings when available or falling back to Bio character defaults.
+    /// Join components with <see cref="AddLightEnvironmentPrimitive"/> and unregister them with <see cref="RemoveLightEnvironmentPrimitive"/>.
+    /// </summary>
+    internal DynamicLightEnvironment CreatePreviewActorLightEnvironment(MEGame game, ExportEntry ownerActor,
+        ExportEntry componentExport, object previewKey, IMEPackage levelPackage)
+    {
+        if (!SupportsLightEnvironments(game))
+        {
+            return null;
+        }
+
+        ExportEntry lightEnvironmentExport = null;
+        if (componentExport is not null)
+        {
+            try
+            {
+                PropertyCollection props = EffectiveLightingProperties.ReadPrimitive(componentExport, PackageCache);
+                EffectiveLightingProperties.UsesLightEnvironment(componentExport, props, ownerActor, PackageCache,
+                    out lightEnvironmentExport);
+            }
+            catch (Exception e)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not read preview actor light environment for {componentExport.InstancedFullPath}: {e.Message}");
+            }
+        }
+
+        IMEPackage worldPackage = levelPackage ?? ownerActor?.FileRef ?? componentExport?.FileRef;
+        WorldLightEnvironmentSettings worldSettings = new(1.5f, true, true);
+        if (worldPackage is not null)
+        {
+            bool hasWorldSettings;
+            lock (LightEnvironments)
+            {
+                hasWorldSettings = CachedWorldLightEnvironmentSettings.TryGetValue(worldPackage, out worldSettings);
+            }
+            if (!hasWorldSettings)
+            {
+                worldSettings = ReadWorldLightEnvironmentSettings(worldPackage);
+                lock (LightEnvironments)
+                {
+                    CachedWorldLightEnvironmentSettings[worldPackage] = worldSettings;
+                }
+            }
+        }
+
+        LightEnvironmentSettings settings = lightEnvironmentExport is not null
+            ? LightEnvironmentSettings.Read(lightEnvironmentExport, PackageCache)
+            : LightEnvironmentSettings.CreateDefaults(game, isBio: game is MEGame.LE2 or MEGame.LE3);
+        settings.IsCharacterLightEnvironment = true;
+        settings.CastShadows = true;
+        GetInstalledEnvironmentDefaults(game).ApplyTo(settings);
+        settings.AllowModulateBetterShadows = worldSettings.AllowModulateBetterShadows;
+        if (GameLightingProfile.GetEnvironmentSupport(settings) is not null)
+        {
+            settings = LightEnvironmentSettings.CreateDefaults(game, isBio: game is MEGame.LE2 or MEGame.LE3);
+            settings.IsCharacterLightEnvironment = true;
+            settings.CastShadows = true;
+            GetInstalledEnvironmentDefaults(game).ApplyTo(settings);
+            settings.AllowModulateBetterShadows = worldSettings.AllowModulateBetterShadows;
+        }
+
+        return new DynamicLightEnvironment(this, ownerActor, lightEnvironmentExport, settings,
+            worldSettings.CharacterLightingContrastFactor, worldSettings.AllowSphericalHarmonicLights)
+        {
+            PreviewInstance = previewKey,
+            PreviewLevel = levelPackage,
+        };
+    }
+
+    /// <summary>
     /// Adds a primitive to a light environment from <see cref="ResolveLightEnvironment"/>, keeping the light environment
     /// </summary>
     /// <returns>The light environment the primitive joined: <paramref name="lightEnvironment"/>, unless another primitive's has been kept for the same component meanwhile</returns>

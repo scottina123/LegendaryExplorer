@@ -29,6 +29,7 @@ public sealed partial class SceneLight
 {
     public SceneLightType Type { get; }
     public ExportEntry Export { get; }
+    public MEGame Game { get; }
 
     /// <summary>
     /// Identifies the light in shadow maps
@@ -201,20 +202,23 @@ public sealed partial class SceneLight
     /// <param name="shadowSubject">Non-null if the point casts a normal shadow from the environment's primitives</param>
     internal static SceneLight CreateEnvironmentPoint(ExportEntry owner, Vector3 position, float radius, Vector3 color, float falloffExponent = 2,
         DynamicLightEnvironment shadowSubject = null, float shadowRadiusMultiplier = 1.1f, int minShadowResolution = 0, int maxShadowResolution = 0,
-        int shadowFadeResolution = 0) =>
+        int shadowFadeResolution = 0, MEGame game = MEGame.Unknown) =>
         new(SceneLightType.Point, owner, position, Vector3.UnitZ, radius, color, falloffExponent, shadowSubject, shadowRadiusMultiplier,
-            minShadowResolution, maxShadowResolution, shadowFadeResolution);
+            minShadowResolution, maxShadowResolution, shadowFadeResolution, game);
 
     /// <summary>A directional light in its environment's draw list, shining along <paramref name="direction"/></summary>
     /// <param name="shadowSubject">Non-null if the light casts a normal shadow from the environment's primitives</param>
-    internal static SceneLight CreateEnvironmentDirectional(ExportEntry owner, Vector3 direction, Vector3 color, DynamicLightEnvironment shadowSubject = null) =>
-        new(SceneLightType.Directional, owner, Vector3.Zero, Vector3.Normalize(direction), 1024, color, 2, shadowSubject, 1.1f, 0, 0, 0);
+    internal static SceneLight CreateEnvironmentDirectional(ExportEntry owner, Vector3 direction, Vector3 color,
+        DynamicLightEnvironment shadowSubject = null, MEGame game = MEGame.Unknown) =>
+        new(SceneLightType.Directional, owner, Vector3.Zero, Vector3.Normalize(direction), 1024, color, 2, shadowSubject, 1.1f, 0, 0, 0, game);
 
     private SceneLight(SceneLightType type, ExportEntry owner, Vector3 position, Vector3 direction, float radius, Vector3 color, float falloffExponent,
-        DynamicLightEnvironment shadowSubject, float shadowRadiusMultiplier, int minShadowResolution, int maxShadowResolution, int shadowFadeResolution)
+        DynamicLightEnvironment shadowSubject, float shadowRadiusMultiplier, int minShadowResolution, int maxShadowResolution, int shadowFadeResolution,
+        MEGame game)
     {
         Type = type;
         Export = owner;
+        Game = owner?.Game ?? shadowSubject?.Settings.Game ?? game;
         HasLightEnvironment = true;
         Position = position;
         Radius = radius;
@@ -239,6 +243,7 @@ public sealed partial class SceneLight
     {
         Type = type;
         Export = export;
+        Game = export.Game;
         HasStaticShadowing = hasStaticShadowing;
         BakedGIOnly = export.Game == MEGame.LE1 && props.GetProp<BoolProperty>("bBakedGIOnly") is { Value: true };
         IsDominant = export.ClassName.StartsWith("Dominant", StringComparison.Ordinal);

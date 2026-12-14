@@ -240,6 +240,12 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, DialogueGesturePoseState> EndActorGestureStates { get; } =
             new(StringComparer.OrdinalIgnoreCase);
+        public IReadOnlyList<DialoguePreviewTracks.LightingTrack> LightingTracks { get; set; } = [];
+        public IReadOnlyList<DialoguePreviewTracks.VisibilityTrack> VisibilityTracks { get; set; } = [];
+        public IReadOnlyList<DialoguePreviewTracks.SwitchCameraTrackData> SwitchCameraTracks { get; set; } = [];
+        public IReadOnlyDictionary<string, DialoguePreviewTracks.AnimControlTrackData> CameraBoomTracks { get; set; } =
+            new Dictionary<string, DialoguePreviewTracks.AnimControlTrackData>(StringComparer.OrdinalIgnoreCase);
+        public IReadOnlyList<float> DirectorCutTimes { get; set; } = [];
         public bool HasPendingPreviewChanges { get; set; }
         public bool HasPendingPackageChanges { get; set; }
 
@@ -480,6 +486,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         {
             private Matrix4x4[] heldGestureComponentPose;
             private readonly int lookAtBoneIndex;
+            private readonly Matrix4x4[] bindLocalTransforms;
             private bool poseDirty = true;
 
             public AnimSequencePlayer GesturePlayer { get; }
@@ -503,6 +510,13 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                 GesturePlayer = new AnimSequencePlayer(skeletalMesh);
                 FaceFxPlayer = new FaceFxPlayer(skeletalMesh);
                 lookAtBoneIndex = FindLookAtBoneIndex(_bones);
+                bindLocalTransforms = new Matrix4x4[_bones.Length];
+                for (int i = 0; i < _bones.Length; i++)
+                {
+                    MeshBone bone = _bones[i];
+                    bindLocalTransforms[i] = Matrix4x4.CreateFromQuaternion(bone.Orientation)
+                                             * Matrix4x4.CreateTranslation(bone.Position);
+                }
             }
 
             public override void SetCurrentTime(float time)
@@ -543,19 +557,20 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                 for (int index = 0; index < _skinningMatrices.Length; index++)
                 {
                     MeshBone bone = _bones[index];
-                    Matrix4x4 bindLocal = Matrix4x4.CreateFromQuaternion(bone.Orientation)
-                                          * Matrix4x4.CreateTranslation(bone.Position);
                     Matrix4x4 bodyLocal = hasGesture
                         ? GetLocalTransform(GesturePlayer.BoneComponentSpaceTransforms, index)
                         : hasHeldGesture
                             ? GetLocalTransform(heldGestureComponentPose, index)
-                            : bindLocal;
+                            : bindLocalTransforms[index];
                     Matrix4x4 finalLocal = bodyLocal;
                     if (hasFaceFx)
                     {
+                        Matrix4x4 faceRefLocal = FaceFxPlayer.GetReferenceLocalTransform(index);
                         Matrix4x4 faceLocal = GetLocalTransform(FaceFxPlayer.BoneComponentSpaceTransforms, index);
-                        finalLocal = ComposeDialogueFaceFxLocal(finalLocal,
-                            FaceFxPlayer.GetReferenceLocalTransform(index), faceLocal);
+                        if (faceLocal != faceRefLocal)
+                        {
+                            finalLocal = ComposeDialogueFaceFxLocal(finalLocal, faceRefLocal, faceLocal);
+                        }
                     }
 
                     Matrix4x4 componentTransform = bone.ParentIndex >= 0 && bone.ParentIndex < index
@@ -691,7 +706,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             IEnumerable<AnimationPreviewControl.AnimationTimelineClip> timeline, PackageCache packageCache,
             float? playbackDuration = null, GestureTrackOption gesture = null,
             bool maskDialogueOverlayStaticBones = false, bool extractRootTranslation = false,
-            float? startingPoseTimeOverride = null)
+            float? startingPoseTimeOverride = null, Func<ExportEntry, AnimSequence> animResolver = null)
         {
             AppliedGesture = gesture;
             List<AnimationPreviewControl.AnimationTimelineClip> timelineClips = timeline.ToList();
@@ -700,11 +715,20 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             Player.GestureTimelineOffset = 0;
             Player.LoopStandaloneGesture = false;
             Player.HoldGesturePose = false;
+            AnimSequence ResolveAnim(ExportEntry export)
+            {
+                if (animResolver is not null)
+                {
+                    return animResolver(export);
+                }
+                AnimSequence seq = ObjectBinary.From<AnimSequence>(export);
+                seq.DecompressAnimationData();
+                return seq;
+            }
             AnimSequence startingPoseAnimation = null;
             if (startingPose?.AnimationExport is not null)
             {
-                startingPoseAnimation = ObjectBinary.From<AnimSequence>(startingPose.AnimationExport);
-                startingPoseAnimation.DecompressAnimationData();
+                startingPoseAnimation = ResolveAnim(startingPose.AnimationExport);
                 float startingPoseTime = Math.Clamp(startingPoseTimeOverride ?? startingPose.Settings.StartOffset,
                     0, startingPoseAnimation.SequenceLength);
                 Player.GesturePlayer.SetAnimation(startingPoseAnimation, packageCache);
@@ -760,8 +784,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                     continue;
                 }
 
-                var animation = ObjectBinary.From<AnimSequence>(clip.AnimationExport);
-                animation.DecompressAnimationData();
+                AnimSequence animation = ResolveAnim(clip.AnimationExport);
                 scheduledClips.Add(new AnimSequencePlayer.ScheduledAnimationClip
                 {
                     Animation = animation,
@@ -1016,9 +1039,6 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
     private readonly List<IMEPackage> levelPackages = [];
     private readonly List<ActorProxy> levelActors = [];
     private readonly List<(ActorProxy Actor, Vector3 HitTestId, BoxSphereBounds Bounds)> visibleBackdropActors = [];
-    private bool hasBackdropCacheCandidate;
-    private long lastBackdropCacheSceneKey;
-    private Matrix4x4 lastBackdropCacheViewProjection;
     private readonly List<string> levelPaths = [];
     private readonly ObservableCollection<PreviewActorConfiguration> previewActors = [];
     private readonly List<ActorModelSet> previewActorModels = [];
@@ -1268,7 +1288,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             ConstrainedAspectRatio = 16f / 9f,
             UseGameShaderMeshPreviews = true,
             UseGameShaders = true,
-            UseGameShaderStaticMeshPreviews = false,
+            UseGameShaderStaticMeshPreviews = true,
             UseSrgbColorManagement = true,
             ShowCameraPositionInStatsOverlay = false,
         };
@@ -1278,10 +1298,8 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         RenderContext.ShowEmitterIcons = false;
         RenderContext.ShowPointsOfInterest = false;
         RenderContext.SetShowEmitterVfx(false);
-        if (unlit)
-        {
-            RenderContext.SetUnlit(true);
-        }
+        preferredLightingMode = unlit ? ViewportLightingMode.Unlit : ViewportLightingMode.Level;
+        ApplyEffectiveLightingMode();
         InterpModes = Enum.GetValues<EInterpCurveMode>();
         LoadCommands();
         InitializeComponent();
@@ -1410,23 +1428,24 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         BuildDialoguePreviewActorTagAliases(actors, stageContext);
         dialogueNodePreview = dialogueNodePreview with { VoStartTime = GetDialogueNodeVoStartTime(startNode) };
         BuildDialogueTimeline(startNode);
-        DialoguePreviewActorPanel.Visibility = conversationPreview ? Visibility.Collapsed : Visibility.Visible;
-        DialoguePreviewActorPanelSplitter.Visibility = conversationPreview ? Visibility.Collapsed : Visibility.Visible;
+        DialoguePreviewActorPanel.Visibility = Visibility.Visible;
+        DialoguePreviewActorPanelSplitter.Visibility = Visibility.Visible;
         DialoguePackageEditorTab.Visibility = conversationPreview ? Visibility.Visible : Visibility.Collapsed;
         DialoguePreviewLeftTabs.SelectedIndex = 0;
         DialoguePreviewActorPanel.Width = 260;
-        DialogueTimelinePanel.Visibility = Visibility.Collapsed;
-        PreviewEditorPanel.Visibility = conversationPreview ? Visibility.Collapsed : Visibility.Visible;
+        DialogueTimelinePanel.Visibility = conversationPreview ? Visibility.Visible : Visibility.Collapsed;
+        DialogueTimelineSplitter.Visibility = conversationPreview ? Visibility.Visible : Visibility.Collapsed;
+        DialogueTimelineRow.MinHeight = conversationPreview ? 140 : 0;
+        DialogueTimelineRow.Height = conversationPreview ? new GridLength(260) : new GridLength(0);
+        PreviewEditorPanel.Visibility = Visibility.Visible;
         GenerateDialogueSceneActorsButton.Visibility = Visibility.Collapsed;
         DialogueNodeCommitButton.Visibility = conversationPreview ? Visibility.Visible : Visibility.Collapsed;
         DialogueCacheCommitAllButton.Visibility = conversationPreview ? Visibility.Visible : Visibility.Collapsed;
-        DialogueCacheSaveButton.Visibility = conversationPreview ? Visibility.Visible : Visibility.Collapsed;
-        DialogueCachePresetsButton.Visibility = conversationPreview ? Visibility.Visible : Visibility.Collapsed;
         DialogueWorkingMemoryHistorySeparator.Visibility = conversationPreview ? Visibility.Visible : Visibility.Collapsed;
         DialogueWorkingMemoryUndoButton.Visibility = conversationPreview ? Visibility.Visible : Visibility.Collapsed;
         DialogueWorkingMemoryRedoButton.Visibility = conversationPreview ? Visibility.Visible : Visibility.Collapsed;
-        DialogueCacheLoadingOverlay.Visibility = conversationPreview ? Visibility.Visible : Visibility.Collapsed;
-        SceneViewer.Visibility = conversationPreview ? Visibility.Hidden : Visibility.Visible;
+        DialogueCacheLoadingOverlay.Visibility = Visibility.Collapsed;
+        SceneViewer.Visibility = Visibility.Visible;
         PreviewActorModelSelectionPanel.Visibility = Visibility.Collapsed;
         // Dialogue actors are attached to authored TrackMove splines. Their vertical position is
         // part of that spline (stairs, lifts, ramps, and similar movement), so the standalone curve
@@ -2517,11 +2536,36 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             return false;
         }
         string key = GetDialogueSceneShopRuntimeKey(segment);
-        if (key is null || !dialogueSceneShopRuntimeCache.TryGetValue(segment,
-                out Dictionary<string, DialogueSegmentRuntime> variants)
-            || !variants.TryGetValue(key, out DialogueSegmentRuntime runtime))
+        if (key is null)
         {
             return false;
+        }
+        if (!dialogueSceneShopRuntimeCache.TryGetValue(segment,
+                out Dictionary<string, DialogueSegmentRuntime> variants))
+        {
+            variants = new Dictionary<string, DialogueSegmentRuntime>(StringComparer.Ordinal);
+            dialogueSceneShopRuntimeCache[segment] = variants;
+        }
+        if (!variants.TryGetValue(key, out DialogueSegmentRuntime runtime))
+        {
+            // Lazily construct only the selected SceneShop variant on demand (no upfront combinatorial cache).
+            bool previousPackageEditSuppression = suppressDialoguePackageEditTracking;
+            bool previousCacheEditSuppression = suppressDialogueCacheEditTracking;
+            bool previousTimelineLoading = loadingDialogueTimelineSegment;
+            try
+            {
+                suppressDialoguePackageEditTracking = true;
+                suppressDialogueCacheEditTracking = true;
+                loadingDialogueTimelineSegment = true;
+                runtime = BuildDialogueSegmentRuntime(segment);
+                variants[key] = runtime;
+            }
+            finally
+            {
+                loadingDialogueTimelineSegment = previousTimelineLoading;
+                suppressDialogueCacheEditTracking = previousCacheEditSuppression;
+                suppressDialoguePackageEditTracking = previousPackageEditSuppression;
+            }
         }
 
         dialogueRuntimeCache[segment] = runtime;
@@ -3744,7 +3788,17 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         {
             if (SetProperty(ref unlit, value))
             {
-                RenderContext.SetUnlit(value);
+                preferredLightingMode = value
+                    ? ViewportLightingMode.Unlit
+                    : preferredLightingMode == ViewportLightingMode.Unlit
+                        ? ViewportLightingMode.Level
+                        : preferredLightingMode;
+                OnPropertyChanged(nameof(SelectedLightingMode));
+                ApplyEffectiveLightingMode();
+                if (!value)
+                {
+                    RequestGameShaderPreparation();
+                }
                 SceneViewer?.MarkRenderDirty();
             }
         }
@@ -4026,12 +4080,17 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
     }
 
     public override bool CanParse(ExportEntry exportEntry)
-        => exportEntry?.ClassName == "InterpTrackMove"
-           && exportEntry.GetProperty<StructProperty>("PosTrack") is not null
-           && exportEntry.GetProperty<StructProperty>("EulerTrack") is not null;
+        => (exportEntry?.ClassName == "InterpTrackMove"
+            && exportEntry.GetProperty<StructProperty>("PosTrack") is not null
+            && exportEntry.GetProperty<StructProperty>("EulerTrack") is not null)
+           || (dialogueNodePreview is not null
+               && exportEntry?.ClassName is "InterpData" or "BioConversation");
 
     public override void LoadExport(ExportEntry exportEntry)
     {
+        bool isTrackMove = exportEntry?.ClassName == "InterpTrackMove"
+                           && exportEntry.GetProperty<StructProperty>("PosTrack") is not null
+                           && exportEntry.GetProperty<StructProperty>("EulerTrack") is not null;
         bool isSameExport = CurrentLoadedExport is not null
                             && CurrentLoadedExport.FileRef == exportEntry.FileRef
                             && CurrentLoadedExport.UIndex == exportEntry.UIndex;
@@ -4039,10 +4098,22 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         StopPlayback(false);
         UnregisterKeyframes();
         CurrentLoadedExport = exportEntry;
-        ResolveTrackAnchorStageContext(exportEntry);
-        model.Load(exportEntry);
-        RefreshAvailableGestureTracks(exportEntry);
-        RefreshMulticamPlaybackOptions(exportEntry);
+        if (isTrackMove)
+        {
+            ResolveTrackAnchorStageContext(exportEntry);
+            model.Load(exportEntry);
+            RefreshAvailableGestureTracks(exportEntry);
+            RefreshMulticamPlaybackOptions(exportEntry);
+        }
+        else
+        {
+            ExportEntry interpData = exportEntry?.ClassName == "InterpData"
+                ? exportEntry
+                : dialogueNodePreview?.Node?.InterpData;
+            model.Clear();
+            RefreshAvailableGestureTracksForInterpData(interpData);
+            RefreshMulticamPlaybackOptions(null, interpData);
+        }
         if (dialogueNodePreview is null && PreviewEditorCategoryTabs.SelectedIndex == 0)
         {
             PreviewEditorCategoryTabs.SelectedIndex = 1;
@@ -4131,8 +4202,11 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
 
     public override void Dispose()
     {
+        isDisposed = true;
+        SceneViewer.SetShouldRender(false);
         SavePreviewActorLayout();
         ClearPreviewActorModels();
+        ClearDecompressedAnimCache();
         UnloadExport();
         CloseLevels();
         DetachEvents();
@@ -4156,6 +4230,17 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         dialogueNodePreview?.StageContext.Dispose();
         generatedDialogueActorConfiguration?.StageContext.Dispose();
         generatedDialogueActorConfiguration = null;
+        if (activeShaderLoadTask is { IsCompleted: false } pendingShaderTask)
+        {
+            try
+            {
+                pendingShaderTask.Wait(TimeSpan.FromSeconds(2));
+            }
+            catch
+            {
+                // Best-effort wait so background shader load doesn't race SceneViewer.Dispose().
+            }
+        }
         SceneViewer.Dispose();
     }
 
@@ -4433,16 +4518,16 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             }
             UpdatePreviewActorSkinning(pair.Key);
         }
-        if (!buildingDialogueRuntimeCache)
-        {
-            previewActorGesturePackageCache.ReleasePackages();
-        }
-
         foreach (ExportEntry gestureTrack in FindGestureTracksInInterpData(interpData,
                      GetSelectedSceneShopGroup(interpData)))
         {
+            string actor = gestureTrack.GetProperty<NameProperty>("m_nmFindActor")?.Value.Instanced ?? "None";
+            PreviewActorConfiguration matchedActor = !actor.Equals("None", StringComparison.OrdinalIgnoreCase)
+                ? FindPreviewActorByTag(actor)
+                : null;
+            string raceCode = GetRaceCodeForActor(matchedActor);
             List<GesturePreviewExportLoader.GestureAnimationItem> animations = GesturePreviewExportLoader
-                .BuildAnimationTimeline(gestureTrack, previewActorGesturePackageCache);
+                .BuildAnimationTimeline(gestureTrack, previewActorGesturePackageCache, raceCode);
             List<GesturePreviewExportLoader.GestureAnimationItem> resolvedAnimations = animations
                 .Where(animation => animation.AnimationExport is not null)
                 .ToList();
@@ -4455,7 +4540,6 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                 .BuildPlaybackTimelineWithBaseLayer(animations.Where(animation => animation.GestureIndex.HasValue).ToList(),
                     startingPose is not null, playbackDuration);
             string title = gestureTrack.GetProperty<StrProperty>("TrackTitle")?.Value ?? gestureTrack.ObjectName.Instanced;
-            string actor = gestureTrack.GetProperty<NameProperty>("m_nmFindActor")?.Value.Instanced ?? "None";
             availableGestureTracks.Add(new GestureTrackOption
             {
                 DisplayName = $"{title} ({actor})",
@@ -5073,8 +5157,16 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             return [];
         }
 
-        ExportEntry switchCameraTrack = FindSwitchCameraTrack(FindOwningInterpData(directorTrack),
-            GetSelectedSceneShopGroup(FindOwningInterpData(directorTrack)));
+        ExportEntry owningInterpData = FindOwningInterpData(directorTrack);
+        ExportEntry selectedSceneGroup = GetSelectedSceneShopGroup(owningInterpData);
+        ExportEntry switchCameraTrack = FindSwitchCameraTrack(owningInterpData, selectedSceneGroup);
+        HashSet<string> switchCameraGroups = owningInterpData is not null
+            ? GetActiveInterpGroups(owningInterpData, selectedSceneGroup)
+                .Where(g => GetReferencedExports(g, "InterpTracks").Any(t => t.IsA("BioEvtSysTrackSwitchCamera")))
+                .Select(GetInterpGroupName)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         return cutTrack
             .Select(cut => new
@@ -5090,12 +5182,13 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                 PlacedCameraState placedCamera = !string.IsNullOrWhiteSpace(actorTag)
                     ? dialoguePlacedCameras.GetValueOrDefault(actorTag)
                     : null;
+                bool isConvCamera = DialoguePreviewTracks.IsConversationCameraGroup(cut.GroupName, switchCameraGroups);
                 return new DirectorCameraCut
                 {
                     Time = cut.Time,
                     GroupName = cut.GroupName,
                     Camera = cameraOptionsByGroup.GetValueOrDefault(cut.GroupName),
-                    SwitchCameraTrack = cut.GroupName.Equals("Conversation", StringComparison.OrdinalIgnoreCase)
+                    SwitchCameraTrack = isConvCamera
                                         && TryResolveSwitchCamera(switchCameraTrack, cut.Time,
                                             useForNextCamera: false, out _)
                         ? switchCameraTrack
@@ -5127,12 +5220,19 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         float viewport) =>
         placed ?? authored ?? cached ?? viewport;
 
-    private static ExportEntry FindSwitchCameraTrack(ExportEntry interpData, ExportEntry selectedSceneGroup = null) =>
-        GetActiveInterpGroups(interpData, selectedSceneGroup)
-            .Where(group => GetCanonicalInterpGroupName(group)
-                .Equals("Conversation", StringComparison.OrdinalIgnoreCase))
-            .SelectMany(group => GetReferencedExports(group, "InterpTracks"))
-            .FirstOrDefault(track => track.IsA("BioEvtSysTrackSwitchCamera"));
+    private static ExportEntry FindSwitchCameraTrack(ExportEntry interpData, ExportEntry selectedSceneGroup = null)
+    {
+        ExportEntry[] activeGroups = GetActiveInterpGroups(interpData, selectedSceneGroup).ToArray();
+        // Prefer the Conversation group, then fall back to any group carrying a BioEvtSysTrackSwitchCamera.
+        return activeGroups
+                   .Where(group => GetCanonicalInterpGroupName(group)
+                       .Equals("Conversation", StringComparison.OrdinalIgnoreCase))
+                   .SelectMany(group => GetReferencedExports(group, "InterpTracks"))
+                   .FirstOrDefault(track => track.IsA("BioEvtSysTrackSwitchCamera"))
+               ?? activeGroups
+                   .SelectMany(group => GetReferencedExports(group, "InterpTracks"))
+                   .FirstOrDefault(track => track.IsA("BioEvtSysTrackSwitchCamera"));
+    }
 
     private void RefreshDialogueStageCameraEditor(DialogueNodeExtended node)
     {
@@ -5456,115 +5556,147 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
 
         MEGame game = CurrentLoadedExport.Game;
         string databasePath = AssetDatabaseWindow.GetDBPath(game);
-        if (!File.Exists(databasePath))
-        {
-            SetPreviewActorStatus($"No {game} Asset Database found. Generate one in the Asset Database tool.");
-            return;
-        }
-
+        List<MeshRecord> meshes = [];
         try
         {
-            SetPreviewActorStatus($"Loading {game} actor models...");
-            var database = new AssetDB();
-            await AssetDatabaseWindow.LoadDatabase(databasePath, game, database, CancellationToken.None);
-            if (database.DatabaseVersion != AssetDatabaseWindow.dbCurrentBuild)
+            if (File.Exists(databasePath))
             {
-                SetPreviewActorStatus($"The {game} Asset Database is out of date. Regenerate it to select actor models.");
+                SetPreviewActorStatus($"Loading {game} actor models...");
+                var database = new AssetDB();
+                await AssetDatabaseWindow.LoadDatabase(databasePath, game, database, CancellationToken.None);
+                if (database.DatabaseVersion == AssetDatabaseWindow.dbCurrentBuild)
+                {
+                    meshes = database.Meshes
+                        .Where(mesh => mesh.IsSkeleton && mesh.Usages.Count > 0)
+                        .OrderBy(mesh => mesh.MeshName, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    previewAssetDatabase = database;
+                    previewAssetFiles = database.FileList
+                        .Select(file => (file.FileName, database.ContentDir[file.DirectoryKey]))
+                        .ToList();
+                    previewAssetFilePaths = await AssetDatabaseFilePathResolver.BuildIndexAsync(database, game,
+                        CancellationToken.None).ConfigureAwait(true);
+                    previewActorMeshes = meshes;
+                }
+                else
+                {
+                    SetPreviewActorStatus($"The {game} Asset Database is out of date; using level/package actor lookup.");
+                }
+            }
+            else if (ActiveDialogueActorConfiguration is null)
+            {
+                SetPreviewActorStatus($"No {game} Asset Database found. Generate one in the Asset Database tool.");
                 return;
             }
-
-            List<MeshRecord> meshes = database.Meshes
-                .Where(mesh => mesh.IsSkeleton && mesh.Usages.Count > 0)
-                .OrderBy(mesh => mesh.MeshName, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            previewAssetDatabase = database;
-            previewAssetFiles = database.FileList
-                .Select(file => (file.FileName, database.ContentDir[file.DirectoryKey]))
-                .ToList();
-            previewAssetFilePaths = await AssetDatabaseFilePathResolver.BuildIndexAsync(database, game,
-                CancellationToken.None).ConfigureAwait(true);
-            previewActorMeshes = meshes;
+            else
+            {
+                SetPreviewActorStatus($"No {game} Asset Database found; loading actors directly from level and squadmate packages...");
+            }
 
             DialogueNodePreviewConfiguration actorConfiguration = ActiveDialogueActorConfiguration;
             if (actorConfiguration is not null)
             {
-                // Loading the first backdrop resets the Level Editor render caches. Do it before
-                // constructing actor materials so their compiled shaders and textures remain live.
+                // Load level backdrops and level lights first so actors join live level lighting and shader caches.
                 await LoadDialoguePreviewLevelsAsync(actorConfiguration).ConfigureAwait(true);
                 ResolveDialoguePreviewActorConstructions();
             }
 
-            for (int actorIndex = 0; actorIndex < previewActors.Count; actorIndex++)
+            using (RenderContext.BeginLoad())
             {
-                PreviewActorConfiguration actor = previewActors[actorIndex];
-                HashSet<PreviewActorModelComponent> loadedConstruction = actorConfiguration is not null
-                    ? LoadCachedActorConstruction(actorIndex, actor)
-                    : [];
-                foreach (PreviewActorModelComponent component in Enum.GetValues<PreviewActorModelComponent>())
+                for (int actorIndex = 0; actorIndex < previewActors.Count; actorIndex++)
                 {
-                    if (loadedConstruction.Contains(component))
+                    PreviewActorConfiguration actor = previewActors[actorIndex];
+                    HashSet<PreviewActorModelComponent> loadedConstruction = actorConfiguration is not null
+                        ? LoadCachedActorConstruction(actorIndex, actor)
+                        : [];
+                    foreach (PreviewActorModelComponent component in Enum.GetValues<PreviewActorModelComponent>())
                     {
-                        continue;
+                        if (loadedConstruction.Contains(component))
+                        {
+                            continue;
+                        }
+                        if (component is not PreviewActorModelComponent.Body
+                            && string.IsNullOrEmpty(GetPreviewActorModelName(actor, component)))
+                        {
+                            previewActorModels.ElementAtOrDefault(actorIndex)?.Remove(component);
+                            continue;
+                        }
+                        string configuredName = GetPreviewActorModelName(actor, component);
+                        bool loadedComponent = false;
+                        MeshRecord resolvedRecord = null;
+                        if (previewAssetDatabase is not null && meshes.Count > 0)
+                        {
+                            MeshRecord configuredMesh = FindConfiguredPreviewActorMesh(meshes, actor, component);
+                            resolvedRecord = actorConfiguration is not null
+                                ? configuredMesh
+                                : actor.BaseGameModelsOnly
+                                    ? configuredMesh
+                                    : configuredMesh ?? PreviewActorModelDefaults.FindDefaultMesh(meshes, previewAssetDatabase, component, game);
+                            if (resolvedRecord is not null)
+                            {
+                                SetPreviewActorModelName(actor, component, resolvedRecord.MeshName);
+                                // When BaseGameModelsOnly is set (e.g., Shepard), try strictly base-game AssetDB
+                                // usages first so installed base-game BIOG_* packages take priority over mod copies.
+                                loadedComponent = TryLoadPreviewActorModel(actorIndex, component, resolvedRecord,
+                                    actor.BaseGameModelsOnly, out _, allowModFallback: !actor.BaseGameModelsOnly);
+                            }
+                        }
+                        if (!loadedComponent && !string.IsNullOrWhiteSpace(configuredName))
+                        {
+                            loadedComponent = TryLoadPreviewActorModelFromInstalledPackages(actorIndex, component,
+                                configuredName, game, actor.BaseGameModelsOnly);
+                        }
+                        if (!loadedComponent && actor.BaseGameModelsOnly && resolvedRecord is not null)
+                        {
+                            loadedComponent = TryLoadPreviewActorModel(actorIndex, component, resolvedRecord,
+                                baseGameOnly: false, out _);
+                        }
+                        // If a Player actor's configured body outfit (e.g. CTHb in LE1 or a modded install) could not
+                        // be loaded, fall back to alternate player casual/armor bodies so skeletal animation works.
+                        if (!loadedComponent && component is PreviewActorModelComponent.Body && actor.BaseGameModelsOnly)
+                        {
+                            bool isFemale = actorConfiguration?.PlayerSelection.UseFemaleLines ?? true;
+                            foreach (string fallbackBody in DialoguePreviewTracks.GetFallbackPlayerBodyMeshNames(isFemale))
+                            {
+                                if (string.Equals(fallbackBody, configuredName, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    continue;
+                                }
+                                MeshRecord fallbackRecord = meshes.FirstOrDefault(m =>
+                                    string.Equals(m.MeshName, fallbackBody, StringComparison.OrdinalIgnoreCase));
+                                if ((fallbackRecord is not null && TryLoadPreviewActorModel(actorIndex, component, fallbackRecord, baseGameOnly: true, out _, allowModFallback: false))
+                                    || TryLoadPreviewActorModelFromInstalledPackages(actorIndex, component, fallbackBody, game, preferBaseGame: true)
+                                    || (fallbackRecord is not null && TryLoadPreviewActorModel(actorIndex, component, fallbackRecord, baseGameOnly: false, out _)))
+                                {
+                                    SetPreviewActorModelName(actor, component, fallbackBody);
+                                    loadedComponent = true;
+                                    break;
+                                }
+                            }
+                        }
                     }
-                    if (component is not PreviewActorModelComponent.Body
-                        && string.IsNullOrEmpty(GetPreviewActorModelName(actor, component)))
-                    {
-                        previewActorModels.ElementAtOrDefault(actorIndex)?.Remove(component);
-                        continue;
-                    }
-                    MeshRecord configuredMesh = FindConfiguredPreviewActorMesh(meshes, actor, component);
-                    MeshRecord mesh = actorConfiguration is not null
-                        ? configuredMesh
-                        : actor.BaseGameModelsOnly
-                            ? configuredMesh
-                            : configuredMesh ?? PreviewActorModelDefaults.FindDefaultMesh(meshes, database, component, game);
-                    if (mesh is null)
-                    {
-                        continue;
-                    }
-                    SetPreviewActorModelName(actor, component, mesh.MeshName);
-                    TryLoadPreviewActorModel(actorIndex, component, mesh, actor.BaseGameModelsOnly, out _);
                 }
             }
+            ApplyEffectiveLightingMode();
+            RequestGameShaderPreparation();
             SynchronizePreviewActorControls();
             if (dialogueNodePreview is not null)
             {
                 if (isDialogueConversationPreview)
                 {
-                    bool cacheReady = false;
-                    if (dialogueNodePreview.CachePreset is { } savedPreset)
+                    // Cache-free instant startup: resolve only the start node on demand instead of
+                    // pre-building every node and SceneShop permutation in the conversation upfront.
+                    ShowDialogueConversationPreviewUi();
+                    if (dialogueTimelineStartSegment is not null)
                     {
-                        cacheReady = TryRestoreDialogueCachePreset(savedPreset, out string restoreError);
-                        if (!cacheReady)
-                        {
-                            MessageBox.Show(Window.GetWindow(this),
-                                $"The saved cache could not be restored and will be rebuilt.\n\n{restoreError}",
-                                "Dialogue Cache", MessageBoxButton.OK, MessageBoxImage.Warning);
-                        }
-                    }
-                    if (!cacheReady && !await BuildDialogueRuntimeCacheAsync().ConfigureAwait(true))
-                    {
-                        return;
+                        EnsureDialogueRuntimeCached(dialogueTimelineStartSegment);
                     }
                     bool hasUnresolvedSceneShopChoices = dialogueSceneShopChoicesByInterpData.Values
                         .Any(choice => choice.SelectedOption is null);
-                    if (!cacheReady && !string.IsNullOrWhiteSpace(dialogueNodePreview.NewCacheLabel))
-                    {
-                        try
-                        {
-                            SaveDialogueCachePreset(dialogueNodePreview.NewCacheLabel);
-                        }
-                        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-                                                          or InvalidOperationException or InvalidDataException)
-                        {
-                            SceneStatus = $"The conversation cache is ready but could not be saved: {exception.Message}";
-                        }
-                    }
-                    else if (hasUnresolvedSceneShopChoices)
+                    if (hasUnresolvedSceneShopChoices)
                     {
                         SceneStatus = "Choose each SceneShop path when playback reaches its dialogue node.";
                     }
-                    ShowDialogueConversationPreviewUi();
                     ResetDialogueWorkingMemoryHistory();
                 }
                 else
@@ -5579,7 +5711,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                 }
             }
             SetPreviewActorStatus(meshes.Count == 0
-                ? $"The {game} Asset Database contains no skeletal meshes."
+                ? $"Loaded {previewActors.Count} dialogue actor(s) directly from packages."
                 : generatedDialogueActorConfiguration is not null && dialogueNodePreview is null
                     ? $"Generated {previewActors.Count} scene actor(s); {meshes.Count:N0} skeletal models available."
                     : $"{meshes.Count:N0} skeletal actor models available.");
@@ -5766,6 +5898,12 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         DialoguePreviewActorPanel.Visibility = Visibility.Visible;
         DialoguePreviewActorPanelSplitter.Visibility = Visibility.Visible;
         DialogueTimelinePanel.Visibility = Visibility.Visible;
+        DialogueTimelineSplitter.Visibility = Visibility.Visible;
+        DialogueTimelineRow.MinHeight = 140;
+        if (DialogueTimelineRow.Height.Value <= 0)
+        {
+            DialogueTimelineRow.Height = new GridLength(260);
+        }
         PreviewEditorPanel.Visibility = Visibility.Visible;
     }
 
@@ -7069,7 +7207,8 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                         extractRootTranslation: ShouldExtractDialogueGestureRootTranslation(
                             isDialogueConversationPreview, movementKeyCount,
                             oneKeyTrackOwnsLocomotion: movementKeyCount == 1 && alignedPlayerLocomotion),
-                        startingPoseTimeOverride: startingPoseTimeOverride);
+                        startingPoseTimeOverride: startingPoseTimeOverride,
+                        animResolver: GetCachedDecompressedAnimSequence);
                     Vector3 rootMotion = movementTrackEndTime is float trackEndTime
                         ? animationState.EvaluateExtractedRootMotionDelta(trackEndTime, segment.Duration)
                         : animationState.EvaluateExtractedRootMotion(segment.Duration);
@@ -7386,7 +7525,8 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                         extractRootTranslation: ShouldExtractDialogueGestureRootTranslation(
                             isDialogueConversationPreview, movementKeyCount,
                             oneKeyTrackOwnsLocomotion: movementKeyCount == 1 && alignedPlayerLocomotion),
-                        startingPoseTimeOverride: startingPoseTimeOverride);
+                        startingPoseTimeOverride: startingPoseTimeOverride,
+                        animResolver: GetCachedDecompressedAnimSequence);
                     Vector3 rootMotion = movementTrackEndTime is float trackEndTime
                         ? animationState.EvaluateExtractedRootMotionDelta(trackEndTime, segment.Duration)
                         : animationState.EvaluateExtractedRootMotion(segment.Duration);
@@ -8217,7 +8357,8 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                                                                       ?? FindTaggedDialoguePreviewActors(actor.ActorTag);
             ExportEntry sourceActor = shouldReplaceCachedHenchmanActor
                 ? preferredHenchmanActor
-                : cachedSourceActor ?? taggedActors.FirstOrDefault()?.Actor;
+                : cachedSourceActor ?? taggedActors.FirstOrDefault()?.Actor
+                  ?? FindDirectLevelOrSquadmateActor(actor.ActorTag, previewActorGame);
             if (sourceActor is null)
             {
                 actor.Construction = null;
@@ -8273,6 +8414,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             }
             DialogueSegmentRuntime runtime = MergeDialogueSegmentRuntimes(segment, interpRuntimes);
             RepairMissingActorAssignments(runtime);
+            PopulateEnhancedSegmentTracks(runtime, interpDatas);
             return runtime;
         }
         finally
@@ -8770,6 +8912,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         Matrix4x4? bodyLocalTransform = actor.Construction?.Meshes
             .FirstOrDefault(mesh => mesh.Component == PreviewActorModelComponent.Body)
             ?.LocalTransform?.ToMatrix();
+        ExportEntry sourceActorExport = ResolveExportReference(actor.Construction?.SourceActor, required: false);
         foreach (DialogueActorMeshCache mesh in (actor.Construction?.Meshes ?? []).OrderBy(mesh => mesh.Component))
         {
             ExportEntry meshExport = ResolveExportReference(mesh.MeshExport, required: false);
@@ -8781,10 +8924,12 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                 .Select(reference => ResolveExportReference(reference, required: false))
                 .Cast<IEntry>().ToArray();
             ExportEntry morphHead = ResolveExportReference(mesh.MorphHead, required: false);
+            ExportEntry componentExport = ResolveExportReference(mesh.ComponentExport, required: false);
             try
             {
                 LoadPreviewActorModel(actorIndex, mesh.Component, meshExport, materialOverrides, morphHead,
-                    appearanceMorph, mesh.UseStoredMorphLods, mesh.SlotName, bodyLocalTransform);
+                    appearanceMorph, mesh.UseStoredMorphLods, mesh.SlotName, bodyLocalTransform,
+                    sourceActorExport, componentExport);
                 SetPreviewActorModelName(actor, mesh.Component, meshExport.ObjectNameString);
                 loaded.Add(mesh.Component);
             }
@@ -8798,7 +8943,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
     }
 
     private bool TryLoadPreviewActorModel(int actorIndex, PreviewActorModelComponent component,
-        MeshRecord meshRecord, bool baseGameOnly, out string error)
+        MeshRecord meshRecord, bool baseGameOnly, out string error, bool allowModFallback = true)
     {
         error = null;
         if (CurrentLoadedExport is null || previewAssetDatabase is null)
@@ -8813,55 +8958,62 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             return false;
         }
 
-        foreach (MeshUsage usage in PreviewActorModelDefaults.GetUsages(meshRecord, previewAssetDatabase, baseGameOnly))
+        string lastError = null;
+        bool[] passes = baseGameOnly
+            ? (allowModFallback ? [true, false] : [true])
+            : [false];
+        foreach (bool requireBaseGame in passes)
         {
-            if (usage.FileKey < 0 || usage.FileKey >= previewAssetFiles.Count)
+            foreach (MeshUsage usage in PreviewActorModelDefaults.GetUsages(meshRecord, previewAssetDatabase, requireBaseGame))
             {
-                continue;
-            }
-
-            if (!previewAssetFilePaths.TryGetValue(usage.FileKey, out string filePath))
-            {
-                continue;
-            }
-
-            IMEPackage meshPackage = previewActorGesturePackageCache.GetCachedPackage(filePath);
-            if (!meshPackage.IsUExport(usage.UIndex))
-            {
-                continue;
-            }
-
-            ExportEntry meshExport = meshPackage.GetUExport(usage.UIndex);
-            if (!string.Equals(meshExport.ClassName, "SkeletalMesh", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            try
-            {
-                LoadPreviewActorModel(actorIndex, component, meshExport);
-                if (ActiveDialogueActorConfiguration is not null && actorIndex < previewActors.Count)
+                if (usage.FileKey < 0 || usage.FileKey >= previewAssetFiles.Count)
                 {
-                    PreviewActorConfiguration actor = previewActors[actorIndex];
-                    actor.Construction ??= new DialogueActorConstructionCache { ActorTag = actor.ActorTag };
-                    actor.Construction.Meshes.RemoveAll(cached => cached.Component == component);
-                    actor.Construction.Meshes.Add(new DialogueActorMeshCache
-                    {
-                        Component = component,
-                        SlotName = component.ToString(),
-                        MeshExport = CreateExportReference(meshExport),
-                    });
+                    continue;
                 }
-                return true;
-            }
-            catch (Exception exception)
-            {
-                error = $"Unable to render {meshRecord.MeshName}: {exception.Message}";
-                return false;
+
+                if (!previewAssetFilePaths.TryGetValue(usage.FileKey, out string filePath))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    IMEPackage meshPackage = previewActorGesturePackageCache.GetCachedPackage(filePath);
+                    if (!meshPackage.IsUExport(usage.UIndex))
+                    {
+                        continue;
+                    }
+
+                    ExportEntry meshExport = meshPackage.GetUExport(usage.UIndex);
+                    if (!string.Equals(meshExport.ClassName, "SkeletalMesh", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    LoadPreviewActorModel(actorIndex, component, meshExport);
+                    if (ActiveDialogueActorConfiguration is not null && actorIndex < previewActors.Count)
+                    {
+                        PreviewActorConfiguration actor = previewActors[actorIndex];
+                        actor.Construction ??= new DialogueActorConstructionCache { ActorTag = actor.ActorTag };
+                        actor.Construction.Meshes.RemoveAll(cached => cached.Component == component);
+                        actor.Construction.Meshes.Add(new DialogueActorMeshCache
+                        {
+                            Component = component,
+                            SlotName = component.ToString(),
+                            MeshExport = CreateExportReference(meshExport),
+                        });
+                    }
+                    return true;
+                }
+                catch (Exception exception)
+                {
+                    lastError = $"Unable to render {meshRecord.MeshName}: {exception.Message}";
+                    System.Diagnostics.Debug.WriteLine($"CurveEditor3D: {lastError} ({filePath})");
+                }
             }
         }
 
-        error = $"No installed package containing {meshRecord.MeshName} could be resolved.";
+        error = lastError ?? $"No installed package containing {meshRecord.MeshName} could be resolved.";
         return false;
     }
 
@@ -10655,10 +10807,11 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
 
     private void UpdatePlayback(object sender, float deltaTime)
     {
+        float scaledDelta = deltaTime * playbackSpeed;
         if (isPlayingDialogueTimeline)
         {
             float endTime = GetDialogueTimelineEndTime();
-            float nextTime = MathF.Min(dialogueTimelineCurrentTime + deltaTime, endTime);
+            float nextTime = MathF.Min(dialogueTimelineCurrentTime + scaledDelta, endTime);
             ApplyDialogueTimelineAtTime(nextTime, reconstruct: false);
             if (nextTime >= endTime)
             {
@@ -10672,7 +10825,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             return;
         }
 
-        playbackElapsed += deltaTime;
+        playbackElapsed += scaledDelta;
         float time = playbackStartTime + playbackElapsed;
         if (time >= playbackEndTime)
         {
@@ -11061,45 +11214,46 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             suppressDialogueCacheEditTracking = true;
             loadingDialogueTimelineSegment = true;
 
-            IReadOnlyList<Dictionary<int, int>> selectionVariants =
-                GetDialogueSceneShopSelectionVariants(segment);
-            var runtimeVariants = new Dictionary<string, DialogueSegmentRuntime>(StringComparer.Ordinal);
-            foreach (Dictionary<int, int> selectionVariant in selectionVariants)
-            {
-                if (dialogueSceneShopChoicesBySegment.TryGetValue(segment,
-                        out IReadOnlyList<DialogueSceneShopChoice> choices))
-                {
-                    foreach (DialogueSceneShopChoice choice in choices)
-                    {
-                        dialogueSceneShopSelections.Remove(
-                            GetDialogueSceneShopSelectionKey(segment, choice.InterpData));
-                    }
-                }
-                foreach ((int interpDataUIndex, int sceneGroupUIndex) in selectionVariant)
-                {
-                    dialogueSceneShopSelections[new DialogueSceneShopSelectionKey(segment.Reference,
-                        interpDataUIndex)] = sceneGroupUIndex;
-                }
+            // Lazily construct ONLY the active SceneShop selection for this segment on demand
+            // (other SceneShop variants are built lazily if/when the user selects them).
+            string selectedKey = GetDialogueSceneShopRuntimeKey(segment, originalSceneShopSelections);
+            Dictionary<int, int> activeVariant = selectedKey is not null
+                ? ParseDialogueSceneShopRuntimeKey(selectedKey)
+                : GetDialogueSceneShopSelectionVariants(segment).FirstOrDefault() ?? new Dictionary<int, int>();
 
-                string runtimeKey = GetDialogueSceneShopRuntimeKey(selectionVariant);
-                DialogueSegmentRuntime runtime = BuildDialogueSegmentRuntime(segment);
-                if (deferredDialogueWorkingMemoryRuntimeSnapshots is not null
-                    && deferredDialogueWorkingMemoryRuntimeSnapshots.TryGetValue(
-                        new DialogueWorkingMemoryRuntimeKey(segment.Reference, runtimeKey),
-                        out DialogueWorkingMemoryRuntimeSnapshot state))
+            if (dialogueSceneShopChoicesBySegment.TryGetValue(segment,
+                    out IReadOnlyList<DialogueSceneShopChoice> choices))
+            {
+                foreach (DialogueSceneShopChoice choice in choices)
                 {
-                    ApplyDialogueWorkingMemoryRuntimeSnapshot(runtime, state);
+                    dialogueSceneShopSelections.Remove(
+                        GetDialogueSceneShopSelectionKey(segment, choice.InterpData));
                 }
-                runtimeVariants[runtimeKey] = runtime;
+            }
+            foreach ((int interpDataUIndex, int sceneGroupUIndex) in activeVariant)
+            {
+                dialogueSceneShopSelections[new DialogueSceneShopSelectionKey(segment.Reference,
+                    interpDataUIndex)] = sceneGroupUIndex;
             }
 
-            dialogueSceneShopRuntimeCache[segment] = runtimeVariants;
-            string selectedKey = GetDialogueSceneShopRuntimeKey(segment, originalSceneShopSelections);
-            dialogueRuntimeCache[segment] = selectedKey is not null
-                                             && runtimeVariants.TryGetValue(selectedKey,
-                                                 out DialogueSegmentRuntime selectedRuntime)
-                ? selectedRuntime
-                : runtimeVariants.Values.First();
+            string runtimeKey = GetDialogueSceneShopRuntimeKey(activeVariant);
+            DialogueSegmentRuntime runtime = BuildDialogueSegmentRuntime(segment);
+            if (deferredDialogueWorkingMemoryRuntimeSnapshots is not null
+                && deferredDialogueWorkingMemoryRuntimeSnapshots.TryGetValue(
+                    new DialogueWorkingMemoryRuntimeKey(segment.Reference, runtimeKey),
+                    out DialogueWorkingMemoryRuntimeSnapshot state))
+            {
+                ApplyDialogueWorkingMemoryRuntimeSnapshot(runtime, state);
+            }
+
+            if (!dialogueSceneShopRuntimeCache.TryGetValue(segment,
+                    out Dictionary<string, DialogueSegmentRuntime> runtimeVariants))
+            {
+                runtimeVariants = new Dictionary<string, DialogueSegmentRuntime>(StringComparer.Ordinal);
+                dialogueSceneShopRuntimeCache[segment] = runtimeVariants;
+            }
+            runtimeVariants[runtimeKey] = runtime;
+            dialogueRuntimeCache[segment] = runtime;
             pendingDialogueWorkingPackageNodeRefreshes.Remove(segment);
             return true;
         }
@@ -11461,8 +11615,8 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                 : Visibility.Collapsed;
             DialogueCacheCommitAllButton.IsEnabled = hasPendingCacheChanges;
             DialogueCacheCommitAllButton.Content = hasPendingCacheChanges
-                ? "Commit Entire Cache *"
-                : "Commit Entire Cache";
+                ? "Commit All *"
+                : "Commit All";
         }
     }
 
@@ -12212,6 +12366,8 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
     private void ApplyPlaybackAtTime(float time, bool playAudio = true)
     {
         playbackCurrentTime = time;
+        ApplyDialogueLightingAtTime(time);
+        ApplyDialogueVisibilityAtTime(time);
         if (isPlayingActor)
         {
             ApplyActorsAtTime(time);
@@ -12229,6 +12385,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         {
             ApplyCameraAtTime(time);
         }
+        UpdateViewportHud();
     }
 
     private void SetPlaybackRangeForCurrentMode(bool includeActorTracks = false)
@@ -12482,6 +12639,11 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
 
     private void ApplyPlaybackViewportCameraAtTime(float time)
     {
+        if (!followCutsceneCamera)
+        {
+            return;
+        }
+
         if (TryResolveQueuedSwitchCameraAtSegmentEnd(time, out ResolvedSwitchCamera queuedCamera))
         {
             ApplySwitchCamera(queuedCamera);
@@ -12490,31 +12652,80 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
 
         DirectorCameraCut directorCut = GetPlaybackDirectorCut(time);
         if (directorCut?.SwitchCameraTrack is not null
-            && TryResolveSwitchCamera(directorCut.SwitchCameraTrack, time, useForNextCamera: false,
-                out ResolvedSwitchCamera stageCamera))
+            && TryResolveCachedSwitchCamera(directorCut.SwitchCameraTrack, time, useForNextCamera: false,
+                out ResolvedSwitchCamera stageCamera, out string stageCamTag))
         {
+            activeCameraHudName = stageCamTag ?? directorCut.GroupName;
             ApplySwitchCamera(stageCamera);
             return;
         }
+
+        // ME3_Blender view_cuts rule: when a node has no director cut yet (or no director track)
+        // and carries a BioEvtSysTrackSwitchCamera, the stage camera is live from t = 0.
+        if (directorCut is null
+            && activeDialogueSegmentRuntime?.SwitchCameraTracks is { Count: > 0 } switchTracks
+            && DialoguePreviewTracks.IsStageCameraLiveBeforeFirstCut(activeDialogueSegmentRuntime.DirectorCutTimes, time))
+        {
+            foreach (DialoguePreviewTracks.SwitchCameraTrackData switchTrack in switchTracks)
+            {
+                if (switchTrack.GetActiveKey(time, queued: false) is { } key
+                    && TryResolveStageCameraByTag(key.StageCameraTag, out ResolvedSwitchCamera fallbackStageCam))
+                {
+                    activeCameraHudName = key.StageCameraTag;
+                    ApplySwitchCamera(fallbackStageCam);
+                    return;
+                }
+            }
+        }
+
+        // Camera_World AnimControl boom camera support (ME3_Blender cutscene_builder).
+        if (directorCut?.Camera is null && !string.IsNullOrWhiteSpace(directorCut?.GroupName)
+            && TryEvaluateCameraBoomAtTime(directorCut.GroupName, time, out CameraOrigin boomOrigin))
+        {
+            const float degreesToRadians = 0.017453292519943295f;
+            activeCameraHudName = directorCut.GroupName;
+            ApplyViewportCameraOrigin(boomOrigin);
+            RenderContext.Camera.FOV = (directorCut.FallbackFovDegrees ?? dialoguePreviewInitialCameraFovDegrees)
+                                       * degreesToRadians;
+            return;
+        }
+
         if (directorCut?.Camera is null && directorCut?.FallbackOrigin is { } fallbackOrigin)
         {
             const float degreesToRadians = 0.017453292519943295f;
+            activeCameraHudName = directorCut.GroupName ?? directorCut.CameraActorTag ?? string.Empty;
             ApplyViewportCameraOrigin(fallbackOrigin);
             RenderContext.Camera.FOV = (directorCut.FallbackFovDegrees ?? dialoguePreviewInitialCameraFovDegrees)
                                        * degreesToRadians;
             return;
         }
 
-        ApplyViewportCameraAtTime(directorCut?.Camera ?? GetPlaybackCameraOption(time), time);
+        TrackMovePlaybackOption activeCam = directorCut?.Camera ?? GetPlaybackCameraOption(time);
+        activeCameraHudName = directorCut?.GroupName ?? activeCam?.TabDisplayName ?? activeCam?.DisplayName ?? string.Empty;
+        ApplyViewportCameraAtTime(activeCam, time);
     }
 
     private bool TryResolveQueuedSwitchCameraAtSegmentEnd(float time, out ResolvedSwitchCamera camera)
     {
         camera = null;
         if (activeDialogueSegmentRuntime?.Segment is not { } segment
-            || time < segment.Duration - 0.0001f)
+            || time < segment.Duration - DialoguePreviewTracks.TimeEpsilon)
         {
             return false;
+        }
+
+        if (activeDialogueSegmentRuntime.SwitchCameraTracks is { Count: > 0 } cachedTracks)
+        {
+            foreach (DialoguePreviewTracks.SwitchCameraTrackData track in cachedTracks)
+            {
+                if (track.GetActiveKey(time, queued: true) is { } key
+                    && TryResolveStageCameraByTag(key.StageCameraTag, out ResolvedSwitchCamera queuedCamera))
+                {
+                    activeCameraHudName = key.StageCameraTag;
+                    camera = queuedCamera;
+                }
+            }
+            return camera is not null;
         }
 
         foreach (ExportEntry interpData in GetDialogueNodeInterpDatas(segment.Node))
@@ -13240,86 +13451,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         SceneViewer?.MarkRenderDirty();
     }
 
-    private void RenderScene(object sender, EventArgs e)
-    {
-        visibleBackdropActors.Clear();
-        MeshRenderContext.BoundsVisibilityTester visibility = RenderContext.CreateBoundsVisibilityTester();
-        foreach (ActorProxy actor in RenderContext.DrawList_3D)
-        {
-            if (actor is EmitterActorProxy or SFXPointOfInterestProxy) continue;
-            if (actor.IsVolume && !ShowVolumes) continue;
-            if (actor.IsVolumetricMesh && !ShowVolumetrics) continue;
-            BoxSphereBounds bounds = RenderContext.GetActorBounds(actor);
-            if (!visibility.IsVisible(bounds)) continue;
-
-            int hitId = actor.HitID;
-            visibleBackdropActors.Add((actor, new Vector3(
-                (hitId & 0xFF) / 255f,
-                ((hitId >> 8) & 0xFF) / 255f,
-                ((hitId >> 16) & 0xFF) / 255f), bounds));
-        }
-
-        bool trackPlaybackActive = isPlayingMove || isPlayingActor || isPlayingDialogueTimeline;
-        bool canCacheBackdrop = trackPlaybackActive && visibleBackdropActors.Count > 0;
-        long backdropSceneKey = canCacheBackdrop ? ComputeBackdropSceneKey() : 0;
-        bool restoredBackdrop = canCacheBackdrop
-                                && RenderContext.TryRestoreStaticSceneCache(backdropSceneKey);
-        if (!restoredBackdrop)
-        {
-            if (canCacheBackdrop)
-            {
-                RenderContext.BeginStaticSceneCacheCandidate();
-            }
-
-            foreach (RenderPass pass in RenderPasses)
-            {
-                foreach ((ActorProxy actor, Vector3 hitTestId, _) in visibleBackdropActors)
-                {
-                    RenderContext.CurrentHitTestId = hitTestId;
-                    actor.Render(RenderContext, pass);
-                }
-                if (pass == RenderPass.Lighting) RenderContext.EndLightingPass();
-            }
-
-            if (canCacheBackdrop)
-            {
-                Matrix4x4 viewProjection = RenderContext.Camera.ViewProjectionMatrix;
-                bool cameraAndSceneStable = hasBackdropCacheCandidate
-                                            && lastBackdropCacheSceneKey == backdropSceneKey
-                                            && lastBackdropCacheViewProjection == viewProjection;
-                if (cameraAndSceneStable)
-                {
-                    RenderContext.CaptureStaticSceneCache(backdropSceneKey);
-                }
-                else
-                {
-                    // Do not pay for full-surface copies while a camera track is moving. Capture only after
-                    // the camera and visible backdrop have remained identical for consecutive frames.
-                    RenderContext.InvalidateStaticSceneCache();
-                }
-                hasBackdropCacheCandidate = true;
-                lastBackdropCacheSceneKey = backdropSceneKey;
-                lastBackdropCacheViewProjection = viewProjection;
-            }
-            else
-            {
-                RenderContext.InvalidateStaticSceneCache();
-                hasBackdropCacheCandidate = false;
-            }
-        }
-
-        if (ShouldDrawTrackVisualization(trackPlaybackActive, CameraFramingMode,
-                suppressTrackVisualizationForCameraPreview, AreActiveTrackKeysVisible))
-        {
-            DrawTrajectory(ActiveModel, AreActiveTrackKeysVisible);
-            if (!trackPlaybackActive && ShowFovIcons)
-            {
-                DrawFovKeyframes(ActiveTrackMoveOption);
-            }
-        }
-        RenderPreviewActors();
-        RenderContext.DrawUI();
-    }
+    private void RenderScene(object sender, EventArgs e) => RenderSceneUnified(sender, e);
 
     private long ComputeBackdropSceneKey()
     {
@@ -13741,17 +13873,24 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             }
 
             Level level = levelExport.GetBinaryData<Level>();
-            List<ActorProxy> actors = LoadActors(level);
-            levelPackages.Add(package);
-            levelPaths.Add(path);
-            levelActors.AddRange(actors);
-            RenderContext.LoadActors(actors);
+            List<ActorProxy> actors;
+            using (RenderContext.BeginLoad())
+            {
+                LoadLevelLighting(package, level);
+                actors = LoadActors(level);
+                levelPackages.Add(package);
+                levelPaths.Add(path);
+                levelActors.AddRange(actors);
+                RenderContext.LoadActors(actors);
+            }
+            ApplyEffectiveLightingMode();
+            RequestGameShaderPreparation();
             if (updateSession)
             {
                 UpdateSessionLevelPaths();
             }
             RecordRecentSet();
-            SceneStatus = $"{ActiveModel.Keyframes.Count} trajectory keyframe(s); {levelPaths.Count} level backdrop file(s).";
+            SceneStatus = $"{ActiveModel.Keyframes.Count} trajectory keyframe(s); {levelPaths.Count} level backdrop file(s); {RenderContext.GetLights(out _).Length} light(s).";
             SceneViewer.SetShouldRender(true);
             SceneViewer.MarkRenderDirty();
         }
@@ -13813,6 +13952,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
 
     private void CloseLevels()
     {
+        UnloadAllLevelLighting();
         RenderContext.UnloadLevel();
         RenderContext.EnableTransformWidget();
         levelActors.Clear();
@@ -13951,11 +14091,12 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
     }
 
     private void LoadPreviewActorModel(int actorIndex, PreviewActorModelComponent component, ExportEntry skeletalMeshExport)
-        => LoadPreviewActorModel(actorIndex, component, skeletalMeshExport, null, null, null, false, null, null);
+        => LoadPreviewActorModel(actorIndex, component, skeletalMeshExport, null, null, null, false, null, null, null, null);
 
     private void LoadPreviewActorModel(int actorIndex, PreviewActorModelComponent component,
         ExportEntry skeletalMeshExport, IReadOnlyList<IEntry> materialOverrides, ExportEntry geometryMorph,
-        ExportEntry appearanceMorph, bool useStoredMorphLods, string slotName, Matrix4x4? localTransform)
+        ExportEntry appearanceMorph, bool useStoredMorphLods, string slotName, Matrix4x4? localTransform,
+        ExportEntry sourceActorExport = null, ExportEntry componentExport = null)
     {
         if (actorIndex < 0 || skeletalMeshExport is null)
         {
@@ -13963,6 +14104,9 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         }
 
         SkeletalMesh skeletalMesh = skeletalMeshExport.GetBinaryData<SkeletalMesh>();
+        IMEPackage lightingLevel = levelPackages.FirstOrDefault()
+                                   ?? dialogueNodePreview?.StageContext?.MainPackage
+                                   ?? skeletalMeshExport.FileRef;
         ModelPreview<LEVertex> modelPreview = new(RenderContext, skeletalMesh, materialOverrides,
             loadOnlyFirstLod: true);
         modelPreview.PrepareGraphicsResources(RenderContext);
@@ -13987,6 +14131,11 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             // material; shaders that do not expose a named skin/hair/eye parameter simply ignore it.
             BioMorphPreviewPipeline.ApplyMaterialOverrides(modelPreview, appearanceMorph, RenderContext);
         }
+        if (actorIndex < previewActors.Count)
+        {
+            AttachPreviewActorComponentToLightEnvironment(previewActors[actorIndex], modelPreview, skeletalMesh,
+                sourceActorExport, componentExport);
+        }
         previewActorModels[actorIndex].Set(component, modelPreview, componentRenderer, slotName, localTransform);
         if (component is PreviewActorModelComponent.Body && actorIndex < previewActors.Count && skeletalMesh.LODModels.Length > 0)
         {
@@ -13999,6 +14148,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             previewActorAnimationStates[previewActors[actorIndex]] = animationState;
             ApplyAssignedGestureToActor(previewActors[actorIndex]);
         }
+        RequestGameShaderPreparation();
         SceneViewer.MarkRenderDirty();
     }
 
@@ -14008,6 +14158,10 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
         {
             return;
         }
+        if (actorIndex < previewActors.Count)
+        {
+            DetachPreviewActorLightEnvironment(previewActors[actorIndex]);
+        }
         previewActorModels[actorIndex]?.Dispose();
         previewActorModels.RemoveAt(actorIndex);
         SceneViewer.MarkRenderDirty();
@@ -14015,6 +14169,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
 
     private void ClearPreviewActorModels()
     {
+        DetachAllPreviewActorLightEnvironments();
         foreach (ActorModelSet actorModel in previewActorModels)
         {
             actorModel?.Dispose();
@@ -14312,7 +14467,8 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
                 oneKeyTrackOwnsLocomotion: movementKeyCount == 1
                                             && (IsStageAttachedOneKeyPlayerLocomotion(actor, movementTrack)
                                                 || cachedAlignedPlayerLocomotion)),
-            startingPoseTimeOverride: startingPoseTimeOverride);
+            startingPoseTimeOverride: startingPoseTimeOverride,
+            animResolver: GetCachedDecompressedAnimSequence);
         UpdatePreviewActorSkinning(actor);
     }
 

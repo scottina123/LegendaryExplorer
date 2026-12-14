@@ -19,6 +19,7 @@ using LegendaryExplorerCore.Packages;
 using Texture2D = SharpDX.Direct3D11.Texture2D;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Libraries;
+using LegendaryExplorer.Misc;
 using LegendaryExplorerCore.Helpers;
 
 namespace LegendaryExplorer.Tools.LevelEditor.Scene3D;
@@ -152,7 +153,7 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
                 Content = Image = new ImageAwesome
                 {
                     Icon = EFontAwesomeIcon.Solid_Ban,
-                    Foreground = Brushes.DarkRed
+                    Foreground = ThemeManager.IsDarkTheme ? Brushes.White : Brushes.DarkRed
                 };
                 new ExceptionHandlerDialog(exception).Show();
                 return;
@@ -375,7 +376,7 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
                 Content = Image = new ImageAwesome
                 {
                     Icon = EFontAwesomeIcon.Solid_Ban,
-                    Foreground = Brushes.DarkRed
+                    Foreground = ThemeManager.IsDarkTheme ? Brushes.White : Brushes.DarkRed
                 };
                 new ExceptionHandlerDialog(exception).Show();
             }

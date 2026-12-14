@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -27,7 +28,7 @@ namespace LegendaryExplorerCore.GameFilesystem
         public static void InvalidateCaches()
         {
             cachedME1LoadedFiles = cachedME2LoadedFiles = cachedME3LoadedFiles = cachedLE1LoadedFiles = cachedLE2LoadedFiles = cachedLE3LoadedFiles = cachedLMPLoadedFiles = cachedUDKLoadedFiles = null;
-            cachedME1TargetFiles = cachedME2TargetFiles = cachedME3TargetFiles = cachedLE1TargetFiles = cachedLE2TargetFiles = cachedLE3TargetFiles = cachedLMPTargetFiles = cachedUDKTargetFiles = null;
+            cachedTargetFiles.Clear();
         }
 
         #region LoadedFiles
@@ -325,14 +326,8 @@ namespace LegendaryExplorerCore.GameFilesystem
 
         #endregion
 
-        private static List<string> cachedME1TargetFiles;
-        private static List<string> cachedME2TargetFiles;
-        private static List<string> cachedME3TargetFiles;
-        private static List<string> cachedLE1TargetFiles;
-        private static List<string> cachedLE2TargetFiles;
-        private static List<string> cachedLE3TargetFiles;
-        private static List<string> cachedLMPTargetFiles;
-        private static List<string> cachedUDKTargetFiles;
+        private readonly record struct TargetFilesCacheKey(MEGame Game, string GamePath, bool IncludeTFC);
+        private static readonly ConcurrentDictionary<TargetFilesCacheKey, List<string>> cachedTargetFiles = new();
 
         /// <summary>
         /// Gets a list of all loaded files in the given game.
@@ -348,21 +343,18 @@ namespace LegendaryExplorerCore.GameFilesystem
         /// <returns></returns>
         public static List<string> GetAllGameFiles(string gamePath, MEGame game, bool forceReload = false, bool includeTFC = false)
         {
-            if (!forceReload)
-            {
-                if (game == MEGame.ME1 && cachedME1TargetFiles != null) return cachedME1TargetFiles;
-                if (game == MEGame.ME2 && cachedME2TargetFiles != null) return cachedME2TargetFiles;
-                if (game == MEGame.ME3 && cachedME3TargetFiles != null) return cachedME3TargetFiles;
-                if (game == MEGame.LE1 && cachedLE1TargetFiles != null) return cachedLE1TargetFiles;
-                if (game == MEGame.LE2 && cachedLE2TargetFiles != null) return cachedLE2TargetFiles;
-                if (game == MEGame.LE3 && cachedLE3TargetFiles != null) return cachedLE3TargetFiles;
-                if (game == MEGame.LMP && cachedLMPTargetFiles != null) return cachedLMPTargetFiles;
-                if (game == MEGame.UDK && cachedUDKTargetFiles != null) return cachedUDKTargetFiles;
-            }
-
-            //make dictionary from basegame files
-            if (MEDirectories.GetDefaultGamePath(game) == null)
+            string resolvedGamePath = string.IsNullOrWhiteSpace(gamePath)
+                ? MEDirectories.GetDefaultGamePath(game)
+                : gamePath;
+            if (string.IsNullOrWhiteSpace(resolvedGamePath))
                 return new List<string>(); // Game path not set!
+
+            string normalizedPath = resolvedGamePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToUpperInvariant();
+            var cacheKey = new TargetFilesCacheKey(game, normalizedPath, includeTFC);
+            if (!forceReload && cachedTargetFiles.TryGetValue(cacheKey, out List<string> cached))
+            {
+                return cached;
+            }
 
             var loadedFiles = new List<string>(2000); IEnumerable<string> directories;
             string bgPath = MEDirectories.GetBioGamePath(game, gamePath);
@@ -385,15 +377,7 @@ namespace LegendaryExplorerCore.GameFilesystem
                 }
             }
 
-            if (game == MEGame.ME1) cachedME1TargetFiles = loadedFiles;
-            if (game == MEGame.ME2) cachedME2TargetFiles = loadedFiles;
-            if (game == MEGame.ME3) cachedME3TargetFiles = loadedFiles;
-            if (game == MEGame.LE1) cachedLE1TargetFiles = loadedFiles;
-            if (game == MEGame.LE2) cachedLE2TargetFiles = loadedFiles;
-            if (game == MEGame.LE3) cachedLE3TargetFiles = loadedFiles;
-            if (game == MEGame.LMP) cachedLMPTargetFiles = loadedFiles;
-            if (game == MEGame.UDK) cachedUDKTargetFiles = loadedFiles;
-
+            cachedTargetFiles[cacheKey] = loadedFiles;
             return loadedFiles;
         }
 

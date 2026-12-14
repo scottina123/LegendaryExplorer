@@ -281,7 +281,9 @@ public partial class MeshRenderContext
         catch (Exception e)
         {
             //(the renderer won't retry it)
-            System.Diagnostics.Debug.WriteLine($"Could not render the attenuation of {light.Export.InstancedFullPath}: {e.Message}");
+            string lightLabel = light.Export?.InstancedFullPath
+                                ?? (string.IsNullOrEmpty(light.LevelName) ? "<synthesized light>" : light.LevelName);
+            System.Diagnostics.Debug.WriteLine($"Could not render the attenuation of {lightLabel}: {e.Message}");
             return null;
         }
         finally
