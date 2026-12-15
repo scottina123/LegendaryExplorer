@@ -1,0 +1,236 @@
+using LegendaryExplorer.Tools.LevelEditor.Scene3D;
+using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.SharpDX;
+using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.Animation;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+
+namespace LegendaryExplorer.UserControls.ExportLoaderControls;
+
+public partial class MeshRenderer
+{
+    // Hair and each entry in m_oOtherMeshes have their own bind pose, bone indices and LOD counts.
+    private sealed class MorphAttachment(ExportEntry export, SkeletalMesh mesh, bool hair) : IDisposable
+    {
+        public readonly ExportEntry Export = export;
+        public readonly bool Hair = hair;
+        public readonly MeshBone[] Bind = CloneSkeleton(mesh.RefSkeleton);
+        public readonly MeshBone[] Edited = CloneSkeleton(mesh.RefSkeleton);
+        public readonly MorphSkinInfluences[][] Influences = BuildMorphSkinningInfluences(mesh);
+        public readonly Vector3[][] Positions = mesh.LODModels
+            .Select(lod => lod.VertexBufferGPUSkin.VertexData.Select(v => v.Position).ToArray()).ToArray();
+        public ModelPreview<WorldVertex> StandardPreview;
+        public ModelPreview<LEVertex> GamePreview;
+        public MorphFaceFxPlayer Player;
+
+        public void Dispose()
+        {
+            StandardPreview?.Dispose();
+            GamePreview?.Dispose();
+        }
+    }
+
+    private readonly List<MorphAttachment> morphAttachments = [];
+    private MorphAttachment MorphHair => morphAttachments.FirstOrDefault(item => item.Hair);
+    private MeshBone[] MorphHairBindSkeleton => MorphHair?.Bind ?? [];
+    private MorphSkinInfluences[][] MorphHairSkinningInfluences => MorphHair?.Influences ?? [];
+    private ModelPreview<WorldVertex> MorphHairLEXPreview => MorphHair?.StandardPreview;
+    private ModelPreview<LEVertex> MorphHairGameShaderPreview => MorphHair?.GamePreview;
+
+    private MorphAttachment BuildAttachment(ExportEntry export, SkeletalMesh mesh, bool hair)
+    {
+        var item = new MorphAttachment(export, mesh, hair);
+        try
+        {
+            if (item.Positions.Length == 0 || item.Positions[0].Length == 0)
+                throw new InvalidDataException("The mesh has no vertices.");
+            if (GameShaderPreview != null)
+                item.GamePreview = new ModelPreview<LEVertex>(MeshContext, mesh);
+            item.StandardPreview = new ModelPreview<WorldVertex>(MeshContext, mesh);
+            return item;
+        }
+        catch
+        {
+            item.Dispose();
+            throw;
+        }
+    }
+
+    private string LoadMorphAttachments(MeshPreviewLoad load)
+    {
+        foreach (var (export, mesh, hair) in load.Attachments)
+        {
+            try
+            {
+                morphAttachments.Add(BuildAttachment(export, mesh, hair));
+                if (hair) MorphHairMeshPath = $"m_oHairMesh: {export.InstancedFullPath} ({Path.GetFileName(export.FileRef.FilePath)})";
+            }
+            catch (Exception exception)
+            {
+                load.AttachmentErrors.Add($"Could not render {export.ObjectName.Instanced}: {exception.Message}");
+            }
+        }
+        return string.Join(" ", load.AttachmentErrors);
+    }
+
+    private void UpdateMorphAttachmentGeometry(bool currentLodOnly = false)
+    {
+        if (morphAttachments.Count == 0) return;
+        var positions = MorphSkeletonItems.GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.Last().Position, StringComparer.OrdinalIgnoreCase);
+        foreach (var item in morphAttachments)
+        {
+            if (item.Bind.Length == 0) continue;
+            for (int i = 0; i < item.Edited.Length; i++)
+                item.Edited[i].Position = positions.GetValueOrDefault(item.Bind[i].Name.Instanced, item.Bind[i].Position);
+
+            Matrix4x4[] matrices;
+            if (morphFaceFxPoseActive && item.Player != null)
+            {
+                item.Player.SetCurrentTime((float)morphFaceFxPosition);
+                matrices = item.Player.ComputeSkinningMatrices();
+            }
+            else matrices = ComputeSkinningMatrices(item.Bind, item.Edited);
+
+            for (int lod = 0; lod < item.Positions.Length; lod++)
+            {
+                if (currentLodOnly && lod != Math.Min(CurrentLOD, item.Positions.Length - 1)) continue;
+                var game = item.GamePreview?.LODs.ElementAtOrDefault(lod)?.Mesh;
+                var standard = item.StandardPreview?.LODs.ElementAtOrDefault(lod)?.Mesh;
+                for (int i = 0; i < item.Positions[lod].Length; i++)
+                {
+                    var position = SkinPosition(item.Positions[lod][i], lod, i, matrices, item.Influences);
+                    if (i < game?.Vertices.Count) game.Vertices[i] = game.Vertices[i].WithPosition(position);
+                    if (i < standard?.Vertices.Count) standard.Vertices[i] = standard.Vertices[i].WithPosition(position);
+                }
+                game?.RebuildBuffer(MeshContext.Device);
+                standard?.RebuildBuffer(MeshContext.Device);
+            }
+        }
+    }
+
+    internal bool IsMorphAttachmentHidden(bool hair) => hair ? HideMorphHair : HideMorphGear;
+
+    private void RenderMorphAttachments(RenderPass pass)
+    {
+        foreach (var item in morphAttachments)
+        {
+            if (IsMorphAttachmentHidden(item.Hair)) continue;
+            MeshContext.Wireframe = false;
+            if (RenderSolid && item.StandardPreview is { LODs.Count: > 0 } standard)
+                standard.Render(pass, MeshContext, Math.Clamp(CurrentLOD, 0, standard.LODs.Count - 1));
+            if (RenderGameShader && item.GamePreview is { LODs.Count: > 0 } game)
+                game.Render(pass, MeshContext, Math.Clamp(CurrentLOD, 0, game.LODs.Count - 1));
+        }
+    }
+
+    private void RenderMorphAttachmentWireframes()
+    {
+        if (!RenderWireframe) return;
+        foreach (var item in morphAttachments)
+        {
+            if (IsMorphAttachmentHidden(item.Hair) || item.StandardPreview is not { LODs.Count: > 0 } preview) continue;
+            MeshContext.RenderMeshAsWireframe(preview.LODs[Math.Clamp(CurrentLOD, 0, preview.LODs.Count - 1)].Mesh);
+        }
+    }
+
+    private void DisposeMorphAttachments()
+    {
+        foreach (var item in morphAttachments) item.Dispose();
+        morphAttachments.Clear();
+    }
+
+    private bool isMorphDraft;
+    internal bool IsMorphDraft
+    {
+        get => isMorphDraft;
+        set
+        {
+            isMorphDraft = value;
+            // Showing every available feature at once would cover the new face in callouts.
+            if (value) ShowMorphRegionLabels = false;
+            OnPropertyChanged(nameof(ShowMorphSaveButtons));
+        }
+    }
+
+    public bool ShowMorphSaveButtons => !IsMorphDraft;
+    private bool morphPreviewReady;
+    public bool MorphPreviewReady
+    {
+        get => morphPreviewReady;
+        private set => SetProperty(ref morphPreviewReady, value);
+    }
+
+    internal ExportEntry DraftHair => MorphHair?.Export;
+    internal IEnumerable<ExportEntry> DraftGear => morphAttachments.Where(a => !a.Hair).Select(a => a.Export);
+    internal event Action DraftAttachmentsChanged;
+
+    // Replacing an accessory must not reload the face or lose the user's live sculpt.
+    internal void SetDraftAttachment(ExportEntry mesh, bool hair)
+    {
+        if (!IsMorphDraft || !MorphPreviewReady || mesh.ClassName != "SkeletalMesh" || mesh.FileRef != CurrentLoadedExport.FileRef
+            || mesh == MorphBaseHeadExport)
+            throw new InvalidOperationException("Choose a mesh in the current morph preview.");
+        if (morphAttachments.Any(item => item.Export == mesh))
+            throw new InvalidOperationException("This mesh is already attached.");
+        var added = BuildAttachment(mesh, ObjectBinary.From<SkeletalMesh>(mesh), hair);
+        if (hair)
+        {
+            if (MorphHair is { } previous)
+            {
+                morphAttachments.Remove(previous);
+                previous.Dispose();
+            }
+            RemoveMorphHairMesh = false;
+            HideMorphHair = false;
+        }
+        else
+        {
+            HideMorphGear = false;
+        }
+        morphAttachments.Add(added);
+        SyncDraftAttachments();
+        if (SelectedMorphFaceFxLine != null) PrepareMorphFaceFxLine();
+        UpdateMorphAttachmentGeometry();
+        ApplyMorphMaterialOverridePreview();
+        LoadGameShaders();
+    }
+
+    internal void RemoveDraftAttachment(ExportEntry mesh)
+    {
+        if (IsMorphDraft) RemoveMorphAttachment(morphAttachments.FirstOrDefault(item => item.Export == mesh));
+    }
+
+    private void RemoveMorphAttachment(MorphAttachment item)
+    {
+        if (item == null) return;
+        morphAttachments.Remove(item);
+        item.Dispose();
+        if (IsMorphDraft) SyncDraftAttachments();
+    }
+
+    private void SyncDraftAttachments()
+    {
+        ClearMorphViewportSelection();
+        InvalidateMorphRegions();
+        MorphHairMeshPath = DraftHair is { } hair ? $"m_oHairMesh: {hair.InstancedFullPath}" : "m_oHairMesh is not set.";
+        var props = CurrentLoadedExport.GetProperties();
+        props.AddOrReplaceProp(new ObjectProperty(DraftHair?.UIndex ?? 0, "m_oHairMesh"));
+        props.AddOrReplaceProp(new ArrayProperty<ObjectProperty>(DraftGear.Select(e => new ObjectProperty(e.UIndex)), "m_oOtherMeshes"));
+        CurrentLoadedExport.WriteProperties(props);
+        MarkMorphChanged();
+        DraftAttachmentsChanged?.Invoke();
+    }
+
+    internal void ApplyMorphDraft()
+    {
+        if (!IsMorphDraft || !MorphPreviewReady || !CanEditMorph)
+            throw new InvalidOperationException("Wait for the morph preview to finish loading.");
+        WriteMorphEditorValues(CurrentLoadedExport);
+    }
+}

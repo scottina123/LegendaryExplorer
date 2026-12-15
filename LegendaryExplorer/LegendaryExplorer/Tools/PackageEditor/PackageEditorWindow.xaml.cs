@@ -570,6 +570,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public ICommand CreateObjectRedirectorCommand { get; set; }
         public ICommand CreateObjectReferencerCommand { get; set; }
         public ICommand CreateTextureCommand { get; set; }
+        public ICommand CreateMorphCommand { get; set; }
         public ICommand DeleteEntryCommand { get; set; }
         public ICommand ExportAllPropsCommand { get; set; }
         public ICommand ApplyBulkPropEditsCommand { get; set; }
@@ -694,6 +695,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             CreateObjectRedirectorCommand = new GenericCommand(CreateObjectRedirector, ExportIsSelected);
             CreateObjectReferencerCommand = new GenericCommand(CreateObjectReferencer, IsLoadedPackageME);
             CreateTextureCommand = new GenericCommand(CreateTexture, IsLoadedPackageME);
+            CreateMorphCommand = new GenericCommand(CreateMorph, () => Pcc?.Game is MEGame.LE1 or MEGame.LE2 or MEGame.LE3);
             DeleteEntryCommand = new GenericCommand(DeleteEntry, EntryIsSelected);
 
             ExportAllPropsCommand = new GenericCommand(ExportAllProps, PackageIsLoaded);
@@ -918,6 +920,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             return false;
+        }
+
+        private void CreateMorph()
+        {
+            var dialog = new MorphCreatorDialog(InteractionOwner, Pcc, SelectedItem?.Entry as ExportEntry);
+            if (dialog.ShowDialog() == true && dialog.CreatedMorph is { } morph)
+                GoToEntry(morph.InstancedFullPath);
         }
 
         private void CreateTexture()

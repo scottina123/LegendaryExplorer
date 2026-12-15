@@ -64,8 +64,11 @@ internal static class BioMorphRandomizationCatalog
                 $"The {game} Asset Database contains no morph profiles. Rebuild it, then try again.");
         }
 
+        // The female head uses the same material and feature names as the stock turian profiles.
+        var referenceSpecies = species == BioMorphSpecies.TurianFemale ? BioMorphSpecies.Turian : species;
         List<BioMorphReferenceFace> faces = database.MorphFaces
-            .Where(face => face.Species == species
+            .Where(face => face.Species == referenceSpecies
+                           && (referenceSpecies != BioMorphSpecies.Turian || face.BaseHeadName.GetBioMorphSpecies() == referenceSpecies)
                            && !face.IsMod
                            && (face.Features is { Length: > 0 }
                                || face.ScalarOverrides is { Length: > 0 }

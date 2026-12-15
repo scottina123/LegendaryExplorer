@@ -5,7 +5,9 @@ using System.Numerics;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
+using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
@@ -21,6 +23,91 @@ public class MorphRonTests
 {
     [ClassInitialize]
     public static void Initialize(TestContext _) => LegendaryExplorerCoreLib.InitLib(TaskScheduler.Default);
+
+    [STATestMethod]
+    public void TurianTattoosSwitchBothLayersAndKeepCleanSkinOnSaveAndReload()
+    {
+        using var library = MEPackageHandler.OpenMEPackage(TurianFemaleMorph.LibraryPath, forceLoadFromDisk: true);
+        var face = library.FindExport("TurianFemale");
+        using var editor = CreateEditor(face);
+        Assert.IsTrue(editor.CanToggleTurianTattoos);
+        var first = editor.MorphScalarOverrides.Single(x => x.Name == "TUR_HED_Tatt_01_Scalar");
+        var second = editor.MorphScalarOverrides.Single(x => x.Name == "TUR_HED_Tatt_02_Scalar");
+        var diffuse = editor.MorphTextureOverrides.Single(x => x.Name == "TUR_HED_Diff");
+        var mask = editor.MorphTextureOverrides.Single(x => x.Name == "TUR_HED_Tatt");
+        int clean = library.FindExport(TurianFemaleMorph.CleanDiffuse).UIndex;
+        Assert.AreEqual(clean, diffuse.EntryIndex);
+        second.Value = 0.4f;
+        first.Value = 0;
+        Assert.IsTrue(editor.TurianTattoosEnabled);
+        Assert.AreEqual(clean, diffuse.EntryIndex);
+        editor.TurianTattoosCheckbox.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+        Assert.AreEqual(0f, second.Value);
+        Assert.AreEqual(clean, diffuse.EntryIndex);
+        Assert.AreEqual(library.FindExport(TurianFemaleMorph.NoTattoo).UIndex, mask.EntryIndex);
+        editor.TurianTattoosEnabled = true;
+        Assert.AreEqual(0.4f, second.Value);
+        Assert.AreEqual(clean, diffuse.EntryIndex);
+        Assert.AreEqual(library.FindExport(TurianFemaleMorph.TattooMask).UIndex, mask.EntryIndex);
+        second.Value = 0;
+        Assert.IsFalse(editor.TurianTattoosEnabled);
+        Assert.AreEqual(clean, diffuse.EntryIndex);
+        Invoke(editor, "WriteMorphEditorValues", face);
+        using var reopened = CreateEditor(face);
+        Assert.IsFalse(reopened.TurianTattoosEnabled);
+        var reloaded = reopened.MorphTextureOverrides.Single(x => x.Name == "TUR_HED_Diff");
+        Assert.AreEqual(clean, reloaded.EntryIndex);
+        reopened.TurianTattoosEnabled = true;
+        Assert.AreEqual(clean, reloaded.EntryIndex);
+        var custom = library.CreateExport("Custom", "Texture2D");
+        reloaded.EntryIndex = custom.UIndex;
+        reopened.TurianTattoosEnabled = false;
+        Assert.AreEqual(custom.UIndex, reloaded.EntryIndex);
+    }
+
+    [STATestMethod]
+    public void OlderTurianFaceUsesItsCleanDiffuseEvenWithTattoosEnabled()
+    {
+        using var library = MEPackageHandler.OpenMEPackage(TurianFemaleMorph.LibraryPath, forceLoadFromDisk: true);
+        var material = library.FindExport("TurianFemale.BioMaterialOverride");
+        var textures = material.GetProperty<ArrayProperty<StructProperty>>("m_aTextureOverrides");
+        textures.Single(t => t.GetProp<NameProperty>("nName").Value == "TUR_HED_Diff")
+            .GetProp<ObjectProperty>("m_pTexture").Value = library.FindExport(TurianFemaleMorph.LegacyDiffuse).UIndex;
+        material.WriteProperty(textures);
+        var face = library.FindExport("TurianFemale");
+        using var editor = CreateEditor(face);
+        Assert.IsTrue(editor.TurianTattoosEnabled);
+        Invoke(editor, "WriteMorphEditorValues", face);
+        var saved = material.GetProperty<ArrayProperty<StructProperty>>("m_aTextureOverrides");
+        Assert.AreEqual(library.FindExport(TurianFemaleMorph.CleanDiffuse).UIndex,
+            saved.Single(t => t.GetProp<NameProperty>("nName").Value == "TUR_HED_Diff").GetProp<ObjectProperty>("m_pTexture").Value);
+    }
+
+    [STATestMethod]
+    public void HideGearOnlyChangesThePreviewAndKeepsSavedAccessories()
+    {
+        using var package = MEPackageHandler.CreateMemoryEmptyPackage("Gear.pcc", MEGame.LE3);
+        var morph = CreateMorph(package);
+        var hat = package.CreateExport("Hat", "SkeletalMesh");
+        morph.WriteProperty(new ArrayProperty<ObjectProperty>(new[] { new ObjectProperty(hat) }, "m_oOtherMeshes"));
+        using var editor = CreateEditor(morph);
+        var toggle = editor.HideMorphGearCheckbox;
+        Assert.IsFalse(editor.IsMorphAttachmentHidden(hair: false));
+        toggle.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        Assert.IsTrue(editor.IsMorphAttachmentHidden(hair: false));
+        Assert.IsFalse(editor.IsMorphAttachmentHidden(hair: true));
+        Assert.IsFalse(editor.HasUnsavedMorphChanges);
+
+        var ron = (HeadMorph)Invoke(editor, "CreateMorphRon");
+        Assert.AreEqual(hat.MemoryFullPath, ron.AccessoryMeshes.Single());
+        Invoke(editor, "WriteMorphEditorValues", morph);
+        Assert.AreEqual(hat.UIndex, morph.GetProperty<ArrayProperty<ObjectProperty>>("m_oOtherMeshes").Single().Value);
+
+        editor.HideMorphHair = true;
+        toggle.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+        Assert.IsFalse(editor.IsMorphAttachmentHidden(hair: false));
+        Assert.IsTrue(editor.IsMorphAttachmentHidden(hair: true));
+    }
 
     [STATestMethod]
     public void ImportStagesEveryFieldAndExportsLiveEditsWithoutChangingThePackage()

@@ -22,8 +22,6 @@ public partial class MeshRenderer
 {
     private IMEPackage morphFaceFxPackage;
     private MorphFaceFxPlayer morphFaceFxPlayer;
-    private MorphFaceFxPlayer morphHairFaceFxPlayer;
-    private MeshBone[] morphFaceFxHairSkeleton;
     private WaveOutEvent morphVoiceOutput;
     private WaveStream morphVoiceReader;
     private Stream morphVoiceStream;
@@ -247,11 +245,8 @@ public partial class MeshRenderer
             // Asset lines can be previewed using another rig; their curve names belong to their source asset.
             FaceFXAnimSet animSet = line.AnimSet ?? new FaceFXAnimSet { Names = line.Asset.Names, Lines = line.Asset.Lines };
             morphFaceFxPlayer = new MorphFaceFxPlayer(MorphBindSkeleton, MorphPreviewSkeletalMesh.RefSkeleton, rig, animSet, line.Line);
-            if (MorphHairBindSkeleton.Length > 0)
-            {
-                morphFaceFxHairSkeleton = CloneSkeleton(MorphHairBindSkeleton);
-                morphHairFaceFxPlayer = new MorphFaceFxPlayer(MorphHairBindSkeleton, morphFaceFxHairSkeleton, rig, animSet, line.Line);
-            }
+            foreach (var attachment in morphAttachments)
+                attachment.Player = new MorphFaceFxPlayer(attachment.Bind, attachment.Edited, rig, animSet, line.Line);
             morphFaceFxPosition = MorphFaceFxStart;
             MorphFaceFxStatus = "Ready. Play the line or scrub the timeline.";
             try
@@ -381,8 +376,7 @@ public partial class MeshRenderer
         PauseMorphFaceFx();
         DisposeMorphVoice();
         morphFaceFxPlayer = null;
-        morphHairFaceFxPlayer = null;
-        morphFaceFxHairSkeleton = null;
+        foreach (var attachment in morphAttachments) attachment.Player = null;
         bool restore = morphFaceFxPoseActive;
         morphFaceFxPoseActive = false;
         morphFaceFxPosition = 0;

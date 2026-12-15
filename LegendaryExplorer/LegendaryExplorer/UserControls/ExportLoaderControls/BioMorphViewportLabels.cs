@@ -52,7 +52,7 @@ public partial class MeshRenderer
         set
         {
             if (!SetProperty(ref showMorphRegionLabels, value)) return;
-            Settings.MorphEditor_ShowRegionLabels = value;
+            if (!IsMorphDraft) Settings.MorphEditor_ShowRegionLabels = value;
             OnPropertyChanged(nameof(ShowMorphSelectedRegionLabel));
             UpdateMorphRegionCallouts();
         }

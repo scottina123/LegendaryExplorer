@@ -58,6 +58,13 @@ namespace LegendaryExplorerCore.Textures
         /// <see cref="PayloadKey"/>, to their offsets. An identical payload points at the existing copy instead of being written
         /// again; new payloads are added. Use one dictionary per cache, filled only by this method.</param>
         public static int MoveToCache(ExportEntry export, string targetPath, IDictionary<string, int> writtenPayloads = null)
+            => MoveToCache(export, targetPath, writtenPayloads, null);
+
+        /// <summary>Append to a caller-owned cache with a GUID header, keeping the write lock across a batch.</summary>
+        public static int MoveToOpenCache(ExportEntry export, FileStream cache, IDictionary<string, int> writtenPayloads = null)
+            => MoveToCache(export, cache.Name, writtenPayloads, cache);
+
+        private static int MoveToCache(ExportEntry export, string targetPath, IDictionary<string, int> writtenPayloads, FileStream cache)
         {
             if (!export.IsTexture() || export.Game <= MEGame.ME1)
                 throw new ArgumentException("A ME2/ME3/LE texture is required.", nameof(export));
@@ -100,8 +107,11 @@ namespace LegendaryExplorerCore.Textures
                 }
             }
 
-            bool existingCache = File.Exists(targetPath);
-            using var stream = new FileStream(targetPath, existingCache ? FileMode.Open : FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
+            bool existingCache = cache != null || File.Exists(targetPath);
+            using var ownedStream = cache == null
+                ? new FileStream(targetPath, existingCache ? FileMode.Open : FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read)
+                : null;
+            var stream = cache ?? ownedStream;
             if (!existingCache) stream.WriteGuid(Guid.NewGuid());
             if (stream.Length < 16) throw new InvalidDataException("The destination TFC has no valid GUID header.");
             stream.Position = 0;

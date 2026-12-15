@@ -134,6 +134,9 @@
                                 <CheckBox IsChecked="{Binding HideMorphHair}" Content="Hide hair"
                                           Visibility="{Binding IsMorphEditorMode, Converter={StaticResource BoolToVisibilityConverter}}" VerticalAlignment="Center" Margin="2,0"
                                           ToolTip="Hide the m_oHairMesh preview"/>
+                                <CheckBox x:Name="HideMorphGearCheckbox" IsChecked="{Binding HideMorphGear}" Content="Hide gear"
+                                          Visibility="{Binding IsMorphEditorMode, Converter={StaticResource BoolToVisibilityConverter}}" VerticalAlignment="Center" Margin="2,0"
+                                          ToolTip="Hide hats and other gear in the preview. Gear stays attached when you save or import the morph."/>
                                 <CheckBox Name="Shader_Checkbox" IsChecked="{Binding RenderGameShader}" Content="In-Game Shader (Experimental)"
                                           VerticalAlignment="Center" Margin="2,0"/>
                                 <CheckBox x:Name="MorphRegionLabelsCheckbox" Content="Show region labels" IsChecked="{Binding ShowMorphRegionLabels}"
@@ -217,7 +220,7 @@
                             </UniformGrid>
                             <TextBlock Text="{Binding MorphSaveHelpText}"
                                        TextWrapping="Wrap" Opacity="0.72" Margin="0,0,0,5"/>
-                            <UniformGrid Rows="1" Columns="2">
+                            <UniformGrid Rows="1" Columns="2" Visibility="{Binding ShowMorphSaveButtons, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <Button Content="{Binding MorphOverrideLabel}" Padding="6,4" Margin="0,0,3,0"
                                         IsEnabled="{Binding CanOverrideMorph}" Click="OverrideMorph_Click"/>
                                 <Button Content="{Binding MorphSaveAsNewLabel}" Padding="6,4" Margin="3,0,0,0"
@@ -361,6 +364,10 @@
                             <TabItem Header="Materials" x:Name="MorphMaterialsTab">
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="4">
                                     <StackPanel>
+                                        <CheckBox x:Name="TurianTattoosCheckbox" Content="Enable tattoos" Margin="4,2,0,8"
+                                                  Visibility="{Binding CanToggleTurianTattoos, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                  IsChecked="{Binding TurianTattoosEnabled}"
+                                                  ToolTip="Show or hide both tattoo layers. This choice is saved with the morph."/>
                                         <GroupBox Header="Scalar parameters" Margin="0,0,0,6">
                                             <DockPanel Margin="4">
                                                 <Button DockPanel.Dock="Top" Content="Add scalar…" HorizontalAlignment="Left" Padding="6,2" Margin="0,0,0,3" Click="AddMorphScalar_Click"/>

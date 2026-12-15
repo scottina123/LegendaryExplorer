@@ -508,7 +508,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     GameShaderPreview.Render(renderPass, MeshContext, CurrentLOD);
                 }
-                RenderMorphHairPreview(renderPass);
+                RenderMorphAttachments(renderPass);
             });
             RenderMorphRegions();
             if (RenderWireframe && LEXPreview is not null && CurrentLOD < LEXPreview.LODs.Count)
@@ -527,7 +527,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     MeshContext.RenderMeshAsWireframe(LEXPreview.LODs[CurrentLOD].Mesh);
                 }
             }
-            RenderMorphHairWireframe();
+            RenderMorphAttachmentWireframes();
             if (IsStaticMesh && ShowCollisionMesh && STMCollisionMesh != null)
             {
                 MeshContext.RenderMeshAsWireframe(STMCollisionMesh);
@@ -602,8 +602,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 if (CurrentPreviewBounds() is { } bounds)
                 {
                     MeshContext.Camera.Position = bounds.Origin;
-                    // Meshes face +X: look back along -X at the front, slightly from above
-                    MeshContext.Camera.Pitch = -MathF.PI / 7.0f;
+                    // Start a new face at eye level so a hat brim doesn't hide the eyes.
+                    MeshContext.Camera.Pitch = IsMorphDraft ? 0 : -MathF.PI / 7.0f;
                     MeshContext.Camera.Yaw = MathF.PI;
                     if (MeshContext.Camera.FirstPerson)
                     {
@@ -978,9 +978,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     return;
                 }
+                BusyText = "Preparing morph preview…";
+                IsBusy = true;
                 ExportEntry morphBaseHead = MorphBaseHeadExport;
-                ExportEntry morphHairMesh = MorphHairMeshExport;
-                loadMesh = () => CreateMorphPreviewLoad(assetCache, morphBaseHead, morphHairMesh);
+                loadMesh = () => CreateMorphPreviewLoad(assetCache, morphBaseHead, exportEntry);
             }
 
             ExportEntry targetExport = CurrentLoadedExport;
@@ -1090,7 +1091,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             return;
                         }
                         string morphPreviewWarning = null;
-                        string morphHairStatus = null;
+                        string attachmentWarning = null;
                         bool morphTargetLoadStarted = false;
                         try
                         {
@@ -1098,7 +1099,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             GameShaderPreview?.Dispose();
                             LEXPreview = null;
                             GameShaderPreview = null;
-                            DisposeMorphHairPreview();
+                            DisposeMorphAttachments();
                             STMCollisionMesh?.Dispose();
                             STMCollisionMesh = null;
                             SkeletonVertexBuffer?.Dispose();
@@ -1170,7 +1171,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             if (IsMorphEditorMode)
                             {
                                 ClearLiveMaterialEditor();
-                                morphHairStatus = LoadMorphHairPreview(load.AdditionalModel, load.AdditionalModelLoadError);
+                                attachmentWarning = LoadMorphAttachments(load);
                                 try
                                 {
                                     UpdateMorphGeometryPreview();
@@ -1192,7 +1193,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                     : LEXPreview?.LODs.Count ?? 0;
                                 string previewMode = RenderGameShader ? "in-game shader" : "standard textured";
                                 MorphEditorStatus = $"Rendered m_oBaseHead with {previewLodCount} {previewMode} LOD(s)."
-                                                    + (string.IsNullOrWhiteSpace(morphHairStatus) ? string.Empty : $" {morphHairStatus}")
+                                                    + (string.IsNullOrWhiteSpace(attachmentWarning) ? string.Empty : $" {attachmentWarning}")
                                                     + (morphPreviewWarning is null ? string.Empty : $" {morphPreviewWarning}");
                                 BeginMorphTargetCatalogLoad(requestedExport, MorphBaseHeadExport);
                                 morphTargetLoadStarted = true;
@@ -1214,7 +1215,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         {
                             LEXPreview?.Dispose();
                             LEXPreview = null;
-                            DisposeMorphHairPreview();
+                            DisposeMorphAttachments();
                             if (IsMorphEditorMode && GameShaderPreview is not null)
                             {
                                 MorphEditorStatus = $"Rendered m_oBaseHead, but editor setup was incomplete: {exception.Message}";
@@ -1270,9 +1271,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             public IReadOnlyList<IEntry> MaterialOverrides;
             /// <summary>Materials of a Model or ModelComponent preview, which are drawn by name</summary>
             public List<IEntry> Materials = [];
-            /// <summary>Morph Editor: the hair mesh drawn with the head</summary>
-            public MeshPreviewLoad AdditionalModel;
-            public string AdditionalModelLoadError;
+            public List<(ExportEntry Export, SkeletalMesh Mesh, bool Hair)> Attachments = [];
+            public List<string> AttachmentErrors = [];
         }
 
         /// <summary>

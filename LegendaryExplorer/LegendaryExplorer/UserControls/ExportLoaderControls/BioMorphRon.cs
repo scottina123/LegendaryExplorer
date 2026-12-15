@@ -128,7 +128,9 @@ public partial class MeshRenderer
                 MorphTextureOverrides.Add(new MorphTextureOverrideItem(name, local?.UIndex ?? 0, OnMorphMaterialChanged)
                     { ImportedAssetPath = path, ResolvedPath = path });
             }
-            ImportedMorphAccessoryPaths = morph.AccessoryMeshes.ToList();
+            // In Create morph, the visible Asset Database selection owns both hair and gear.
+            ImportedMorphAccessoryPaths = IsMorphDraft ? null : morph.AccessoryMeshes.ToList();
+            RefreshTurianTattoos(reset: true);
             MorphTexturePreviewCache.Clear();
             ClearMorphViewportSelection();
             InvalidateMorphRegions();
@@ -139,7 +141,9 @@ public partial class MeshRenderer
             SuppressMorphEditorChanges = false;
         }
         HasUnsavedMorphChanges = true;
-        MorphEditorStatus = "Imported head morph; kept the existing hair mesh. Use Override morph or Make new morph to save to the package.";
+        MorphEditorStatus = IsMorphDraft
+            ? "Imported the head morph and kept your selected hair and gear."
+            : "Imported head morph; kept the existing hair mesh. Use Override morph or Make new morph to save to the package.";
         try
         {
             RecalculateMorphFromFeatures();

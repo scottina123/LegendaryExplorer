@@ -16,6 +16,7 @@ namespace LegendaryExplorer.Tools.LevelEditor.Scene3D;
 public class TexturedPreviewMaterial : ModelPreviewMaterial<WorldVertex>
 {
     private readonly PreviewTextureCache.TextureEntry DiffTexture;
+    internal PreviewTextureCache.TextureEntry DiffuseOverride { get; set; }
 
     public TexturedPreviewMaterial(MeshRenderContext renderContext, ExportEntry export) : base(renderContext, export)
     {
@@ -87,7 +88,7 @@ public class TexturedPreviewMaterial : ModelPreviewMaterial<WorldVertex>
     {
         context.DefaultEffect.PrepDraw(context.ImmediateContext, context.AlphaBlendState, context.GetWorldConstants(lod.Mesh.LocalToWorld));
 
-        ShaderResourceView diffTextureView = DiffTexture?.GetView(context.TexturePixels(lod.Mesh.TransformedBounds)) ?? context.DefaultTextureView;
+        ShaderResourceView diffTextureView = (DiffuseOverride ?? DiffTexture)?.GetView(context.TexturePixels(lod.Mesh.TransformedBounds)) ?? context.DefaultTextureView;
 
         context.DefaultEffect.RenderObject(
             context.ImmediateContext,

@@ -359,6 +359,8 @@
                     <MenuItem Header="Create ObjectRedirector" ToolTip="Adds an object redirector at the package root for the given export" Command="{Binding CreateObjectRedirectorCommand}"
                               Visibility="{x:Static global:App.IsDebugVisibility}"/>
                     <MenuItem Header="Create blank texture" ToolTip="Creates a blank texture based on input parameters such as pixel format" Command="{Binding CreateTextureCommand}"/>
+                    <MenuItem Header="Create new morph…" Command="{Binding CreateMorphCommand}"
+                              ToolTip="Build and preview a BioMorphFace with hair and gear from the LE1, LE2 or LE3 Asset Database"/>
                 </MenuItem>
 
                 <MenuItem Header="Options" Padding="4">

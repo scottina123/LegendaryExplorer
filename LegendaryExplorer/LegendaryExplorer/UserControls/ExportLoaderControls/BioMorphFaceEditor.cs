@@ -3,6 +3,7 @@ using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.LevelEditor.Scene3D;
+using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Misc;
@@ -69,17 +70,11 @@ public partial class MeshRenderer
         float Weight0, float Weight1, float Weight2, float Weight3);
 
     private ExportEntry MorphBaseHeadExport;
-    private ExportEntry MorphHairMeshExport;
     private SkeletalMesh MorphPreviewSkeletalMesh;
-    private SkeletalMesh MorphPreviewHairMesh;
     private MeshBone[] MorphBindSkeleton = [];
-    private MeshBone[] MorphHairBindSkeleton = [];
     private MorphSkinInfluences[][] MorphSkinningInfluences = [];
-    private MorphSkinInfluences[][] MorphHairSkinningInfluences = [];
-    private Vector3[][] MorphHairBindLods = [];
-    private ModelPreview<WorldVertex> MorphHairLEXPreview;
-    private ModelPreview<LEVertex> MorphHairGameShaderPreview;
     private bool _hideMorphHair;
+    private bool _hideMorphGear;
     private bool RemoveMorphHairMesh;
     private Vector3[][] StoredMorphLods = [];
     private Vector3[][] WorkingMorphLods = [];
@@ -168,6 +163,12 @@ public partial class MeshRenderer
             if (SetProperty(ref _hideMorphHair, value) && value && morphViewportHit?.Hair == true)
                 ClearMorphViewportSelection();
         }
+    }
+
+    public bool HideMorphGear
+    {
+        get => _hideMorphGear;
+        set => SetProperty(ref _hideMorphGear, value);
     }
 
     private string _morphEditorSearchText;
@@ -288,28 +289,9 @@ public partial class MeshRenderer
             }
 
             MorphBaseHeadExport = baseHead;
-            MorphBaseHeadPath = $"m_oBaseHead: {baseHead.InstancedFullPath} ({Path.GetFileName(baseHead.FileRef.FilePath)})";
-            MorphHairMeshExport = null;
+            MorphBaseHeadPath = IsMorphDraft ? $"Default head · {baseHead.ObjectName.Instanced}"
+                : $"m_oBaseHead: {baseHead.InstancedFullPath} ({Path.GetFileName(baseHead.FileRef.FilePath)})";
             MorphHairMeshPath = "m_oHairMesh is not set.";
-            if (properties.GetProp<ObjectProperty>("m_oHairMesh") is { Value: not 0 } hairProperty)
-            {
-                if (hairProperty.ResolveToExport(morphExport.FileRef, assetCache) is { } hairMesh)
-                {
-                    MorphHairMeshPath = $"m_oHairMesh: {hairMesh.InstancedFullPath} ({Path.GetFileName(hairMesh.FileRef.FilePath)})";
-                    if (hairMesh.IsA("SkeletalMesh"))
-                    {
-                        MorphHairMeshExport = hairMesh;
-                    }
-                    else
-                    {
-                        MorphHairMeshPath += $" — {hairMesh.ClassName} cannot be rendered as hair";
-                    }
-                }
-                else
-                {
-                    MorphHairMeshPath = "m_oHairMesh could not be resolved.";
-                }
-            }
 
             BinaryMorphFace binary = ObjectBinary.From<BinaryMorphFace>(morphExport);
             StoredMorphLods = CloneLods(binary?.LODs);
@@ -342,6 +324,7 @@ public partial class MeshRenderer
             {
                 LoadMaterialOverrideItems(materialOverride);
             }
+            RefreshTurianTattoos(reset: true);
             RefreshMorphEditorFilters();
 
             MorphEditorStatus = StoredMorphLods.Length == 0
@@ -395,7 +378,7 @@ public partial class MeshRenderer
         }
     }
 
-    private MeshPreviewLoad CreateMorphPreviewLoad(PackageCache assetCache, ExportEntry baseHead, ExportEntry hairExport)
+    private MeshPreviewLoad CreateMorphPreviewLoad(PackageCache assetCache, ExportEntry baseHead, ExportEntry morph)
     {
         var skeletalMesh = ObjectBinary.From<SkeletalMesh>(baseHead);
         MorphPreviewSkeletalMesh = skeletalMesh;
@@ -419,18 +402,25 @@ public partial class MeshRenderer
 
         // The renderer resolves the meshes' materials (and LODMaterialMaps) itself
         var preloaded = new MeshPreviewLoad { MeshObject = skeletalMesh };
-        if (hairExport is not null)
+        var props = morph.GetProperties();
+        if (props.GetProp<ObjectProperty>("m_oHairMesh") is { Value: not 0 } hair) Add(hair, true);
+        if (props.GetProp<ArrayProperty<ObjectProperty>>("m_oOtherMeshes") is { } gear)
+            foreach (var item in gear.Where(item => item.Value != 0)) Add(item, false);
+        return preloaded;
+
+        void Add(ObjectProperty property, bool isHair)
         {
             try
             {
-                preloaded.AdditionalModel = new MeshPreviewLoad { MeshObject = ObjectBinary.From<SkeletalMesh>(hairExport) };
+                if (property.ResolveToExport(morph.FileRef, assetCache) is not { ClassName: "SkeletalMesh" } export)
+                    throw new InvalidDataException("Cannot resolve skeletal mesh.");
+                preloaded.Attachments.Add((export, ObjectBinary.From<SkeletalMesh>(export), isHair));
             }
             catch (Exception exception)
             {
-                preloaded.AdditionalModelLoadError = exception.Message;
+                preloaded.AttachmentErrors.Add($"{(isHair ? "Hair" : "Gear")} #{property.Value}: {exception.Message}");
             }
         }
-        return preloaded;
     }
 
     /// <summary>
@@ -449,6 +439,7 @@ public partial class MeshRenderer
             {
                 Exception exception = task.Exception?.GetBaseException();
                 MorphTargetStatus = $"Morph target search failed: {exception?.Message ?? "search was canceled"}";
+                MorphPreviewReady = true;
                 return;
             }
             (MorphTargets, PendingMorphTargetStatus) = task.Result;
@@ -479,26 +470,37 @@ public partial class MeshRenderer
         ReadPackage(morphSource.FileRef, false);
         ReadPackage(baseHead.FileRef, false);
 
+        if (TurianFemaleMorph.IsHead(baseHead))
+        {
+            // Only this mesh has the vertex order of the fitted targets. Never fall back to a male set.
+            using var library = MEPackageHandler.UnsafePartialLoad(TurianFemaleMorph.LibraryPath,
+                e => e.ClassName is "MorphTargetSet" or "MorphTarget");
+            AddMorphTargetsFromPackage(library, TurianFemaleMorph.LibraryHead, targets, false);
+            return (targets, $"Loaded {targets.Count} female turian morph targets.");
+        }
+
         string prefix = baseHead.ObjectName.Name.Split('_').FirstOrDefault();
         if (!string.IsNullOrWhiteSpace(prefix))
         {
             try
             {
                 string packagePrefix = $"BIOG_{prefix}_";
-                IEnumerable<string> candidatePaths = MELoadedFiles
-                    .GetFilesLoadedInGame(morphSource.Game, forceUseCached: true)
-                    .Where(file => Path.GetFileNameWithoutExtension(file.Key).StartsWith(packagePrefix, StringComparison.OrdinalIgnoreCase)
-                                   && Path.GetFileNameWithoutExtension(file.Key).Contains("PROMorph", StringComparison.OrdinalIgnoreCase))
-                    .Select(file => file.Value)
-                    .Distinct(StringComparer.OrdinalIgnoreCase);
-                foreach (string path in candidatePaths)
+                // LE2 also cooks non-human target sets into persistent levels.
+                string level = morphSource.Game == MEGame.LE2 ? prefix.ToUpperInvariant() switch
                 {
-                    if (visitedPaths.Contains(path))
-                    {
+                    "ASA" or "SAL" => "BioP_TwrHub.pcc",
+                    "KRO" => "BioP_KroHub.pcc",
+                    _ => null
+                } : null;
+                var files = MELoadedFiles.GetFilesLoadedInGame(morphSource.Game, forceUseCached: true);
+                foreach (var (name, path) in files)
+                {
+                    bool morphPackage = name.StartsWith(packagePrefix, StringComparison.OrdinalIgnoreCase)
+                                        && name.Contains("PROMorph", StringComparison.OrdinalIgnoreCase);
+                    if (visitedPaths.Contains(path) || (!morphPackage && !name.Equals(level, StringComparison.OrdinalIgnoreCase)))
                         continue;
-                    }
                     using IMEPackage package = MEPackageHandler.OpenMEPackage(path);
-                    ReadPackage(package, true);
+                    ReadPackage(package, morphPackage);
                 }
             }
             catch (Exception exception)
@@ -553,12 +555,23 @@ public partial class MeshRenderer
     private void CompleteMorphEditorPreviewLoad()
     {
         InvalidateMorphRegions();
+        if (IsMorphDraft && MorphFeatureItems.Count == 0 && !HasUnsavedMorphChanges)
+        {
+            foreach (string name in MorphTargets.Keys.Order(StringComparer.OrdinalIgnoreCase))
+                MorphFeatureItems.Add(new MorphFeatureEditorItem(name, 0, OnMorphFeatureChanged));
+        }
         foreach (MorphFeatureEditorItem feature in MorphFeatureItems)
         {
             feature.HasMorphTarget = MorphTargets.ContainsKey(feature.Name);
         }
         RefreshMorphFeatureGroups();
         MorphTargetStatus = PendingMorphTargetStatus;
+        if (IsMorphDraft)
+        {
+            MorphEditorTabs.SelectedItem = MorphTargets.Count == 0 ? MorphSkeletonTab : MorphFeaturesTab;
+            if (MorphTargets.Count == 0 && PendingMorphTargetStatus?.StartsWith("No matching", StringComparison.Ordinal) == true)
+                MorphTargetStatus = "This head has no installed morph targets. Use Skeleton and Materials to edit it.";
+        }
         if (morphViewportHit != null && MorphViewportPickMode == MorphViewportPickMode.Features) BuildMorphViewportMatches();
         SuppressMorphEditorChanges = true;
         try
@@ -570,6 +583,7 @@ public partial class MeshRenderer
             SuppressMorphEditorChanges = false;
         }
         ApplyMorphMaterialOverridePreview();
+        MorphPreviewReady = true;
     }
 
     private void OnMorphFeatureChanged()
@@ -760,7 +774,7 @@ public partial class MeshRenderer
                 mesh.RebuildBuffer(MeshContext.Device);
             }
         }
-        UpdateMorphHairGeometryPreview(currentLodOnly);
+        UpdateMorphAttachmentGeometry(currentLodOnly);
         if (ShowSkeleton && morphFaceFxPoseActive && morphFaceFxPlayer != null)
         {
             BuildSkeletonLineBuffer(MorphPreviewSkeletalMesh, morphFaceFxPlayer.BoneComponentSpaceTransforms
@@ -769,61 +783,6 @@ public partial class MeshRenderer
         else if (ShowSkeleton && !currentLodOnly && MorphPreviewSkeletalMesh != null)
         {
             BuildSkeletonLineBuffer(MorphPreviewSkeletalMesh);
-        }
-    }
-
-    private void UpdateMorphHairGeometryPreview(bool currentLodOnly = false)
-    {
-        if (MorphPreviewHairMesh is null || MorphHairBindSkeleton.Length == 0)
-        {
-            return;
-        }
-
-        MeshBone[] editedSkeleton = morphFaceFxPoseActive && morphFaceFxHairSkeleton != null
-            ? morphFaceFxHairSkeleton : CloneSkeleton(MorphHairBindSkeleton);
-        Dictionary<string, Vector3> editedPositions = MorphSkeletonItems
-            .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Last().Position, StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < editedSkeleton.Length; i++)
-        {
-            MeshBone bone = editedSkeleton[i];
-            bone.Position = editedPositions.TryGetValue(bone.Name.Instanced, out Vector3 position)
-                ? position : MorphHairBindSkeleton[i].Position;
-        }
-
-        Matrix4x4[] skinningMatrices;
-        if (morphFaceFxPoseActive && morphHairFaceFxPlayer != null)
-        {
-            morphHairFaceFxPlayer.SetCurrentTime((float)morphFaceFxPosition);
-            skinningMatrices = morphHairFaceFxPlayer.ComputeSkinningMatrices();
-        }
-        else skinningMatrices = ComputeSkinningMatrices(MorphHairBindSkeleton, editedSkeleton);
-        for (int lodIndex = 0; lodIndex < MorphHairBindLods.Length; lodIndex++)
-        {
-            if (currentLodOnly && lodIndex != Math.Min(CurrentLOD, MorphHairBindLods.Length - 1)) continue;
-            Vector3[] positions = MorphHairBindLods[lodIndex];
-            if (MorphHairGameShaderPreview?.LODs.Count > lodIndex)
-            {
-                Mesh<LEVertex> mesh = MorphHairGameShaderPreview.LODs[lodIndex].Mesh;
-                for (int i = 0; i < positions.Length && i < mesh.Vertices.Count; i++)
-                {
-                    Vector3 skinnedPosition = SkinPosition(
-                        positions[i], lodIndex, i, skinningMatrices, MorphHairSkinningInfluences);
-                    mesh.Vertices[i] = mesh.Vertices[i].WithPosition(skinnedPosition);
-                }
-                mesh.RebuildBuffer(MeshContext.Device);
-            }
-            if (MorphHairLEXPreview?.LODs.Count > lodIndex)
-            {
-                Mesh<WorldVertex> mesh = MorphHairLEXPreview.LODs[lodIndex].Mesh;
-                for (int i = 0; i < positions.Length && i < mesh.Vertices.Count; i++)
-                {
-                    Vector3 skinnedPosition = SkinPosition(
-                        positions[i], lodIndex, i, skinningMatrices, MorphHairSkinningInfluences);
-                    mesh.Vertices[i] = mesh.Vertices[i].WithPosition(skinnedPosition);
-                }
-                mesh.RebuildBuffer(MeshContext.Device);
-            }
         }
     }
 
@@ -996,12 +955,78 @@ public partial class MeshRenderer
         }
     }
 
+    private (float First, float Second) previousTattooStrengths = (1, 0);
+    private MorphScalarOverrideItem TattooStrength(int layer) => MorphScalarOverrides.FirstOrDefault(
+        s => s.Name.Equals(layer == 1 ? "TUR_HED_Tatt_01_Scalar" : "TUR_HED_Tatt_02_Scalar", StringComparison.OrdinalIgnoreCase));
+
+    public bool CanToggleTurianTattoos => TurianFemaleMorph.IsHead(MorphBaseHeadExport)
+        && TattooStrength(1) != null && TattooStrength(2) != null;
+
+    public bool TurianTattoosEnabled
+    {
+        get => CanToggleTurianTattoos && (TattooStrength(1).Value > 0 || TattooStrength(2).Value > 0);
+        set
+        {
+            if (SuppressMorphEditorChanges || !CanToggleTurianTattoos || value == TurianTattoosEnabled) return;
+            var first = TattooStrength(1);
+            var second = TattooStrength(2);
+            if (!value) previousTattooStrengths = (first.Value, second.Value);
+            SuppressMorphEditorChanges = true;
+            try
+            {
+                first.Value = value ? previousTattooStrengths.First : 0;
+                second.Value = value ? previousTattooStrengths.Second : 0;
+            }
+            finally
+            {
+                SuppressMorphEditorChanges = false;
+            }
+            OnMorphMaterialChanged();
+        }
+    }
+
+    private void RefreshTurianTattoos(bool reset = false)
+    {
+        if (reset) previousTattooStrengths = (1, 0);
+        OnPropertyChanged(nameof(CanToggleTurianTattoos));
+        OnPropertyChanged(nameof(TurianTattoosEnabled));
+        if (!CanToggleTurianTattoos) return;
+
+        bool enabled = TurianTattoosEnabled;
+        bool suppressed = SuppressMorphEditorChanges;
+        SuppressMorphEditorChanges = true;
+        try
+        {
+            // Older imports baked black markings into the diffuse. Use their clean copy in both states.
+            Replace("TUR_HED_Diff", TurianFemaleMorph.LegacyDiffuse, TurianFemaleMorph.CleanDiffuse);
+            // Zero strength alone still leaves colored paint in the turian shader.
+            Replace("TUR_HED_Tatt", enabled ? TurianFemaleMorph.NoTattoo : TurianFemaleMorph.TattooMask,
+                enabled ? TurianFemaleMorph.TattooMask : TurianFemaleMorph.NoTattoo);
+        }
+        finally
+        {
+            SuppressMorphEditorChanges = suppressed;
+        }
+
+        void Replace(string parameter, string from, string to)
+        {
+            var item = MorphTextureOverrides.FirstOrDefault(t => t.Name.Equals(parameter, StringComparison.OrdinalIgnoreCase));
+            var package = CurrentLoadedExport.FileRef;
+            // Only switch the supplied pair. Leave a user's custom texture override alone.
+            if (item == null || package.GetEntry(item.EntryIndex)?.InstancedFullPath.Equals(from, StringComparison.OrdinalIgnoreCase) != true
+                || package.FindExport(to, "Texture2D") is not { } texture) return;
+            item.EntryIndex = texture.UIndex;
+            item.ResolvedPath = texture.InstancedFullPath;
+        }
+    }
+
     private void OnMorphMaterialChanged()
     {
         if (SuppressMorphEditorChanges)
         {
             return;
         }
+        if (TurianFemaleMorph.IsHead(MorphBaseHeadExport)) RefreshTurianTattoos();
         QueueMorphMaterialOverridePreview();
         UpdateMorphEditorRegionAccents();
         MarkMorphChanged();
@@ -1035,7 +1060,12 @@ public partial class MeshRenderer
             return;
         }
         List<MaterialRenderProxy> materials = GetMorphMaterialPreviewTargets();
-        if (materials.Count == 0)
+        var facePreview = TurianFemaleMorph.IsHead(MorphBaseHeadExport)
+            ? LEXPreview?.Materials.Values.OfType<TexturedPreviewMaterial>().FirstOrDefault(m =>
+                m.InstancedFullPath.Equals(TurianFemaleMorph.FaceMaterialPath, StringComparison.OrdinalIgnoreCase))
+            : null;
+        if (facePreview != null) facePreview.DiffuseOverride = null;
+        if (materials.Count == 0 && facePreview == null)
         {
             return;
         }
@@ -1089,6 +1119,8 @@ public partial class MeshRenderer
                 texture.ResolvedPath += " (unavailable; using material texture)";
                 continue;
             }
+            if (facePreview != null && texture.Name.Equals("TUR_HED_Diff", StringComparison.OrdinalIgnoreCase))
+                facePreview.DiffuseOverride = resolution.CachedTexture;
             foreach (MaterialRenderProxy material in materials)
             {
                 material.SetPreviewTextureParameter(
@@ -1101,7 +1133,7 @@ public partial class MeshRenderer
     {
         var materials = new List<MaterialRenderProxy>();
         AddPreviewMaterials(GameShaderPreview);
-        AddPreviewMaterials(MorphHairGameShaderPreview);
+        foreach (var attachment in morphAttachments) AddPreviewMaterials(attachment.GamePreview);
         return materials.Distinct().ToList();
 
         void AddPreviewMaterials(ModelPreview<LEVertex> preview)
@@ -1318,8 +1350,7 @@ public partial class MeshRenderer
                 MorphSkeletonItems.AddRange(bones);
             }
             RemoveMorphHairMesh = true;
-            MorphHairMeshExport = null;
-            DisposeMorphHairPreview();
+            RemoveMorphAttachment(MorphHair);
             MorphHairMeshPath = "m_oHairMesh: none (Baldinator).";
             ClearMorphViewportSelection();
             InvalidateMorphRegions();
@@ -1333,8 +1364,9 @@ public partial class MeshRenderer
         }
         MarkMorphChanged();
         MorphEditorStatus = result.RemovedHairMorphs
-            ? "Hair mesh and hairstyle morphs removed. Save with Override morph or Make new morph."
-            : "Hair mesh removed; the face and scalp are unchanged. Save with Override morph or Make new morph.";
+            ? "Hair mesh and hairstyle morphs removed."
+            : "Hair mesh removed. The face and scalp are unchanged.";
+        if (!IsMorphDraft) MorphEditorStatus += " Save with Override morph or Make new morph.";
     }
 
     private void AddMorphFeature_Click(object sender, RoutedEventArgs e)
@@ -1454,6 +1486,13 @@ public partial class MeshRenderer
             firstMaterialFace, secondMaterialFace, firstWeight, secondWeight);
         Dictionary<string, LinearColor> randomizedColors = BlendMorphColorOverrides(
             firstMaterialFace, secondMaterialFace, firstWeight, secondWeight);
+        float materialStrength = strength;
+        if (TurianFemaleMorph.IsHead(MorphBaseHeadExport))
+        {
+            TurianFemaleMorph.AdaptRandomizedMaterials(randomizedScalars, randomizedColors);
+            // Extrapolate the sculpt at >100%, but never drive lighting or tints past the profile.
+            materialStrength = Math.Min(strength, 1f);
+        }
 
         Dictionary<string, float> randomizedValues = null;
         HashSet<string> availableTargets = MorphTargets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -1537,13 +1576,13 @@ public partial class MeshRenderer
             {
                 if (existingScalars.TryGetValue(name, out MorphScalarOverrideItem existing))
                 {
-                    existing.Value = ApplyMorphRandomizationStrength(existing.Value, value, strength);
+                    existing.Value = ApplyMorphRandomizationStrength(existing.Value, value, materialStrength);
                 }
                 else
                 {
                     float currentValue = effectiveScalars.GetValueOrDefault(name, value);
                     MorphScalarOverrides.Add(new MorphScalarOverrideItem(
-                        name, ApplyMorphRandomizationStrength(currentValue, value, strength), OnMorphMaterialChanged));
+                        name, ApplyMorphRandomizationStrength(currentValue, value, materialStrength), OnMorphMaterialChanged));
                 }
             }
             Dictionary<string, LinearColor> effectiveColors = previewMaterials
@@ -1558,7 +1597,7 @@ public partial class MeshRenderer
             {
                 if (existingColors.TryGetValue(name, out MorphColorOverrideItem existing))
                 {
-                    LinearColor randomizedValue = ApplyMorphRandomizationStrength(existing.Value, value, strength);
+                    LinearColor randomizedValue = ApplyMorphRandomizationStrength(existing.Value, value, materialStrength);
                     existing.R = randomizedValue.R;
                     existing.G = randomizedValue.G;
                     existing.B = randomizedValue.B;
@@ -1568,7 +1607,7 @@ public partial class MeshRenderer
                 {
                     LinearColor currentValue = effectiveColors.GetValueOrDefault(name, value);
                     MorphColorOverrides.Add(new MorphColorOverrideItem(
-                        name, ApplyMorphRandomizationStrength(currentValue, value, strength), OnMorphMaterialChanged));
+                        name, ApplyMorphRandomizationStrength(currentValue, value, materialStrength), OnMorphMaterialChanged));
                 }
             }
         }
@@ -1643,91 +1682,6 @@ public partial class MeshRenderer
             RefreshMorphFeatureGroups();
             OnMorphFeatureChanged();
         }
-    }
-
-    private string LoadMorphHairPreview(MeshPreviewLoad hairData, string loadError)
-    {
-        DisposeMorphHairPreview();
-        if (MorphHairMeshExport is null)
-        {
-            return MorphHairMeshPath;
-        }
-        if (!string.IsNullOrWhiteSpace(loadError))
-        {
-            return $"Could not load m_oHairMesh: {loadError}";
-        }
-        if (hairData?.MeshObject is not SkeletalMesh hairMesh)
-        {
-            return "m_oHairMesh resolved, but no preview data was produced.";
-        }
-
-        try
-        {
-            MorphPreviewHairMesh = hairMesh;
-            MorphHairBindSkeleton = CloneSkeleton(hairMesh.RefSkeleton);
-            MorphHairSkinningInfluences = BuildMorphSkinningInfluences(hairMesh);
-            MorphHairBindLods = hairMesh.LODModels
-                .Select(lod => lod.VertexBufferGPUSkin.VertexData.Select(vertex => vertex.Position).ToArray())
-                .ToArray();
-
-            if (CanUseGameShaders && RenderGameShader)
-            {
-                MorphHairGameShaderPreview = new ModelPreview<LEVertex>(MeshContext, hairMesh);
-            }
-            MorphHairLEXPreview = new ModelPreview<WorldVertex>(MeshContext, hairMesh);
-
-            int lodCount = RenderGameShader
-                ? MorphHairGameShaderPreview?.LODs.Count ?? 0
-                : MorphHairLEXPreview?.LODs.Count ?? 0;
-            return $"Rendered m_oHairMesh with {lodCount} LOD(s).";
-        }
-        catch (Exception exception)
-        {
-            DisposeMorphHairPreview();
-            return $"Could not render m_oHairMesh: {exception.Message}";
-        }
-    }
-
-    private void RenderMorphHairPreview(RenderPass renderPass)
-    {
-        if (HideMorphHair)
-        {
-            return;
-        }
-        if (RenderSolid && MorphHairLEXPreview is { LODs.Count: > 0 } standardPreview)
-        {
-            MeshContext.Wireframe = false;
-            int lodIndex = Math.Clamp(CurrentLOD, 0, standardPreview.LODs.Count - 1);
-            standardPreview.Render(renderPass, MeshContext, lodIndex);
-        }
-        if (RenderGameShader && MorphHairGameShaderPreview is { LODs.Count: > 0 } gamePreview)
-        {
-            MeshContext.Wireframe = false;
-            int lodIndex = Math.Clamp(CurrentLOD, 0, gamePreview.LODs.Count - 1);
-            gamePreview.Render(renderPass, MeshContext, lodIndex);
-        }
-    }
-
-    private void RenderMorphHairWireframe()
-    {
-        if (HideMorphHair || !RenderWireframe || MorphHairLEXPreview is not { LODs.Count: > 0 } preview)
-        {
-            return;
-        }
-        int lodIndex = Math.Clamp(CurrentLOD, 0, preview.LODs.Count - 1);
-        MeshContext.RenderMeshAsWireframe(preview.LODs[lodIndex].Mesh);
-    }
-
-    private void DisposeMorphHairPreview()
-    {
-        MorphHairLEXPreview?.Dispose();
-        MorphHairLEXPreview = null;
-        MorphHairGameShaderPreview?.Dispose();
-        MorphHairGameShaderPreview = null;
-        MorphPreviewHairMesh = null;
-        MorphHairBindSkeleton = [];
-        MorphHairSkinningInfluences = [];
-        MorphHairBindLods = [];
     }
 
     private void RefreshMorphFeatureGroups()
@@ -1901,7 +1855,8 @@ public partial class MeshRenderer
         UnloadMorphRegionLabels();
         ClearMorphViewportSelection();
         UnloadMorphFaceFx();
-        DisposeMorphHairPreview();
+        DisposeMorphAttachments();
+        MorphPreviewReady = false;
         MorphMaterialPreviewTimer?.Stop();
         MorphTexturePreviewCache.Clear();
         SuppressMorphEditorChanges = true;
@@ -1924,7 +1879,7 @@ public partial class MeshRenderer
             MorphBindSkeleton = [];
             MorphSkinningInfluences = [];
             MorphBaseHeadExport = null;
-            MorphHairMeshExport = null;
+            RefreshTurianTattoos(reset: true);
             MorphPreviewSkeletalMesh = null;
             RemoveMorphHairMesh = false;
             ImportedMorphAccessoryPaths = null;
