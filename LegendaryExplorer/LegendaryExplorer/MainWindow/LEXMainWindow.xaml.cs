@@ -136,6 +136,20 @@ namespace LegendaryExplorer.MainWindow
             new SettingsWindow().Show();
         }
 
+        private void NewEmptyPackage_Click(object sender, RoutedEventArgs e) =>
+            OpenCreatedPackage(PackageEditorWindow.CreateNewPackage(this));
+
+        private void NewLevelFile_Click(object sender, RoutedEventArgs e) =>
+            OpenCreatedPackage(PackageEditorWindow.CreateNewLevelFile(this));
+
+        private static void OpenCreatedPackage(string fileName)
+        {
+            if (fileName == null) return;
+            var editor = new PackageEditorWindow();
+            editor.Show();
+            editor.LoadFile(fileName);
+        }
+
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
             RefreshToolList();
@@ -233,8 +247,6 @@ namespace LegendaryExplorer.MainWindow
             pageIndex = targetIndex;
 
             UpdatePageInteractivity();
-            PageStatus.Text = $"{pageIndex + 1} / {toolPages.PageCount}";
-            PageStatus.ToolTip = $"{toolPages.Count} tools; {ToolMenuPages.PageSize} per page";
             PreviousPageButton.IsEnabled = pageIndex > 0;
             NextPageButton.IsEnabled = pageIndex < toolPages.PageCount - 1;
             NoToolsHint.Visibility = toolPages.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

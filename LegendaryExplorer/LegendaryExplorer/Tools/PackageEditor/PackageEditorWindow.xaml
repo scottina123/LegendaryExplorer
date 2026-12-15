@@ -129,6 +129,10 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <fa5:ImageAwesome x:Key="NewEmptyPackageIcon" x:Shared="False" Icon="Regular_File" Width="16" Height="16"
+                          Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=MenuItem}}"/>
+        <fa5:ImageAwesome x:Key="NewLevelFileIcon" x:Shared="False" Icon="Solid_Map" Width="16" Height="16"
+                          Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=MenuItem}}"/>
         <Style x:Key="EmbeddedMenuContentStyle" TargetType="{x:Type MenuItem}">
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="Template">
@@ -284,8 +288,8 @@
                 <MenuItem Header="File" Padding="4" >
                     <MenuItem Header="Open" Command="{Binding OpenFileCommand}" InputGestureText="Ctrl+O" ToolTip="Open a package file"/>
                     <MenuItem Header="Create new">
-                        <MenuItem Header="New empty package" Command="{Binding NewFileCommand}" InputGestureText="Ctrl+N" ToolTip="Create a new package file"/>
-                        <MenuItem Header="New level file" Command="{Binding NewLevelFileCommand}" ToolTip="Create a new package with the minimum setup to load as a level"/>
+                        <MenuItem Header="New empty package" Icon="{StaticResource NewEmptyPackageIcon}" Command="{Binding NewFileCommand}" InputGestureText="Ctrl+N" ToolTip="Create a new package file"/>
+                        <MenuItem Header="New level file" Icon="{StaticResource NewLevelFileIcon}" Command="{Binding NewLevelFileCommand}" ToolTip="Create a new package with the minimum setup to load as a level"/>
                     </MenuItem>
                     <MenuItem Header="Save"  Command="{Binding SaveFileCommand}" InputGestureText="Ctrl+S" ToolTip="Save package file in-place" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}"/>
                     <MenuItem Header="Save as" Command="{Binding SaveAsCommand}" InputGestureText="Ctrl+Shift+S" ToolTip="Save a copy to another location" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}"/>
@@ -304,6 +308,10 @@
                     <MenuItem Name="Recents_MenuItem" Header="Recent" IsEnabled="false"/>
                 </MenuItem>
 
+                <MenuItem Header="{StaticResource NewEmptyPackageIcon}" Command="{Binding NewFileCommand}" Padding="4"
+                          AutomationProperties.Name="New empty package" ToolTip="Create a new empty package (Ctrl+N)"/>
+                <MenuItem Header="{StaticResource NewLevelFileIcon}" Command="{Binding NewLevelFileCommand}" Padding="4"
+                          AutomationProperties.Name="New level file" ToolTip="Create a new level file"/>
                 <MenuItem Header="Tools" Padding="4">
                     <MenuItem Header="Package file header info" ToolTip="View information stored in package header" Command="{Binding PackageHeaderViewerCommand}"/>
                     <MenuItem Header="LECL Data Editor" ToolTip="Edits metadata stored in this package that is used in mod development tools" Command="{Binding LECLEditorCommand}"/>

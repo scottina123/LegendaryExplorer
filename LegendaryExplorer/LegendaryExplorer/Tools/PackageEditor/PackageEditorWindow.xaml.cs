@@ -2664,7 +2664,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void NewFile()
         {
-            var gameDialog = new GameSelectionDialog(InteractionOwner, "Create new package file");
+            if (CreateNewPackage(InteractionOwner) is { } fileName)
+                LoadFile(fileName);
+        }
+
+        internal static string CreateNewPackage(Window owner)
+        {
+            var gameDialog = new GameSelectionDialog(owner, "Create new package file");
             if (gameDialog.ShowDialog() == true)
             {
                 MEGame game = gameDialog.SelectedGame;
@@ -2679,17 +2685,25 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     },
                     CustomPlaces = AppDirectories.GameCustomPlaces,
                 };
-                if (DirectoryMemory.ShowDialog(dlg, InteractionOwner) == true)
+                if (DirectoryMemory.ShowDialog(dlg, owner) == true)
                 {
                     MEPackageHandler.CreateAndSavePackage(dlg.FileName, game);
-                    LoadFile(dlg.FileName);
+                    return dlg.FileName;
                 }
             }
+
+            return null;
         }
 
         private void NewLevelFile()
         {
-            var gameDialog = new GameSelectionDialog(InteractionOwner, "Create new level file", allowLocFile: true);
+            if (CreateNewLevelFile(InteractionOwner) is { } fileName)
+                LoadFile(fileName);
+        }
+
+        internal static string CreateNewLevelFile(Window owner)
+        {
+            var gameDialog = new GameSelectionDialog(owner, "Create new level file", allowLocFile: true);
             if (gameDialog.ShowDialog() == true)
             {
                 MEGame game = gameDialog.SelectedGame;
@@ -2703,7 +2717,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 if (game == MEGame.ME1)
                     dlg.Filter = GameFileFilters.ME1SaveFileFilter;
 
-                if (DirectoryMemory.ShowDialog(dlg, InteractionOwner) == true)
+                if (DirectoryMemory.ShowDialog(dlg, owner) == true)
                 {
                     (string TopPackageName, string ConversationName)? blankConversationNames = null;
                     if (gameDialog.CreateBlankConversation)
@@ -2720,7 +2734,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         && MessageBox.Show($"{Path.GetFileName(locFilePath)} already exists. Overwrite it?",
                             "Create localization file", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
                     {
-                        return;
+                        return null;
                     }
 
                     if (File.Exists(dlg.FileName))
@@ -2758,9 +2772,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         locPackage.Save();
                     }
 
-                    LoadFile(dlg.FileName);
+                    return dlg.FileName;
                 }
             }
+
+            return null;
         }
 
         // This is a coupling hack for splitting the experiments class out. Probably can make this an interface though for more wide-usability

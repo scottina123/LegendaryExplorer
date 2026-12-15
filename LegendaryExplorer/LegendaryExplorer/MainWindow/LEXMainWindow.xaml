@@ -52,7 +52,7 @@
         <Style TargetType="{x:Type RadioButton}">
             <Setter Property="FocusVisualStyle" Value="{StaticResource MainWindowFocusVisualStyle}"/>
         </Style>
-        <Style x:Key="BottomBarButton" TargetType="{x:Type Button}"
+        <Style x:Key="MainMenuIconButton" TargetType="{x:Type Button}"
                BasedOn="{StaticResource BorderlessButton}">
             <Setter Property="Width" Value="36"/>
             <Setter Property="Height" Value="40"/>
@@ -80,8 +80,20 @@
         <Rectangle MouseDown="BackgroundMouseDown" Fill="#00000000"/>
         <DockPanel Background="Transparent">
             
-            <!-- Window controls and drag area -->
+            <!-- Tool page navigation, window controls and drag area -->
             <Grid DockPanel.Dock="Top" Height="30" Background="Transparent" MouseDown="BackgroundMouseDown">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                    <Button x:Name="PreviousPageButton" Style="{StaticResource MainMenuIconButton}" Height="30"
+                            Click="PreviousPage_Click" ToolTip="Previous page (Page Up)" AutomationProperties.Name="Previous tool page">
+                        <fa5:ImageAwesome Icon="Solid_ChevronLeft" Width="12" Height="16"
+                                          Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                    </Button>
+                    <Button x:Name="NextPageButton" Style="{StaticResource MainMenuIconButton}" Height="30"
+                            Click="NextPage_Click" ToolTip="Next page (Page Down)" AutomationProperties.Name="Next tool page">
+                        <fa5:ImageAwesome Icon="Solid_ChevronRight" Width="12" Height="16"
+                                          Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                    </Button>
+                </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button Command="{x:Static SystemCommands.MinimizeWindowCommand}" Width="30" Height="30" TabIndex="0"
                             Style="{DynamicResource WindowManagementButton}" VerticalContentAlignment="Center">
@@ -94,7 +106,7 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Search, favorites and page navigation -->
+            <!-- Search, favorites and package creation -->
             <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="#282828"
                     Background="#111111" Padding="8,7" Height="56">
                 <Grid>
@@ -110,7 +122,7 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="SearchButton" Style="{StaticResource BottomBarButton}"
+                        <Button x:Name="SearchButton" Style="{StaticResource MainMenuIconButton}"
                                 Click="SearchButton_Click" TabIndex="2" ToolTip="Search tools (Ctrl+F)"
                                 AutomationProperties.Name="Search tools">
                             <fa5:ImageAwesome Icon="Solid_Search" Width="24" Height="24"
@@ -126,7 +138,7 @@
                                      TextChanged="SearchBox_TextChanged"/>
                         </Border>
                         <Button x:Name="CloseSearchButton" Grid.Column="1" Width="28" Margin="2,0,0,0"
-                                Style="{StaticResource BottomBarButton}" Click="CloseSearch_Click"
+                                Style="{StaticResource MainMenuIconButton}" Click="CloseSearch_Click"
                                 Visibility="{Binding Visibility, ElementName=SearchBorder}"
                                 ToolTip="Close search (Esc)" AutomationProperties.Name="Close search">
                             <fa5:ImageAwesome Icon="Solid_Times" Width="14" Height="14"
@@ -135,20 +147,18 @@
                     </Grid>
                     <mainWindow:ToolTaskbar x:Name="pinnedToolTaskbar" Grid.Column="1" Margin="0,0,8,0"/>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
-                        <Button x:Name="PreviousPageButton" Style="{StaticResource BottomBarButton}" Width="30"
-                                Click="PreviousPage_Click" ToolTip="Previous page (Page Up)" AutomationProperties.Name="Previous tool page">
-                            <fa5:ImageAwesome Icon="Solid_ChevronLeft" Width="12" Height="16"
+                        <Button x:Name="NewEmptyPackageButton" Style="{StaticResource MainMenuIconButton}"
+                                Click="NewEmptyPackage_Click" ToolTip="Create a new empty package" AutomationProperties.Name="New empty package">
+                            <fa5:ImageAwesome Icon="Regular_File" Width="22" Height="22"
                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                         </Button>
-                        <TextBlock x:Name="PageStatus" Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}" FontSize="12" MinWidth="42"
-                                   TextAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="Tool page"/>
-                        <Button x:Name="NextPageButton" Style="{StaticResource BottomBarButton}" Width="30"
-                                Click="NextPage_Click" ToolTip="Next page (Page Down)" AutomationProperties.Name="Next tool page">
-                            <fa5:ImageAwesome Icon="Solid_ChevronRight" Width="12" Height="16"
+                        <Button x:Name="NewLevelFileButton" Style="{StaticResource MainMenuIconButton}"
+                                Click="NewLevelFile_Click" ToolTip="Create a new level file" AutomationProperties.Name="New level file">
+                            <fa5:ImageAwesome Icon="Solid_Map" Width="22" Height="22"
                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                         </Button>
                     </StackPanel>
-                    <Button Grid.Column="3" Style="{StaticResource BottomBarButton}" Click="Settings_Click"
+                    <Button Grid.Column="3" Style="{StaticResource MainMenuIconButton}" Click="Settings_Click"
                             ToolTip="Settings" AutomationProperties.Name="Settings">
                         <Rectangle Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="28" Height="28">
                             <Rectangle.OpacityMask><ImageBrush ImageSource="/Resources/Images/LEX_Toolbar_Settings.ico"/></Rectangle.OpacityMask>
