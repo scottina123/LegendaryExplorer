@@ -1,4 +1,5 @@
 using LegendaryExplorer.Tools.AssetDatabase;
+using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorerCore.Packages;
 using System;
 using System.Collections.Concurrent;
@@ -38,6 +39,8 @@ internal static class BioMorphRandomizationCatalog
         {
             return new BioMorphReferenceCatalog(species, [], "Morph randomization is only available for Mass Effect games.");
         }
+
+        if (species == BioMorphSpecies.Vorcha && game.IsLEGame()) return VorchaMorph.GetCatalog(game);
 
         string databasePath = AssetDatabaseWindow.GetDBPath(game);
         if (species == BioMorphSpecies.Unknown)

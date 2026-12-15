@@ -123,7 +123,8 @@ public partial class MorphCreatorDialog : NotifyPropertyChangedWindowBase
 
     private void ShowTextureStorage(BioMorphSpecies species)
     {
-        bool bundled = species is BioMorphSpecies.TurianFemale or BioMorphSpecies.Drell;
+        bool bundled = species is BioMorphSpecies.TurianFemale or BioMorphSpecies.Drell
+            || species == BioMorphSpecies.Vorcha && destination.Game == MEGame.LE1;
         TextureStorage.Visibility = bundled ? Visibility.Visible : Visibility.Collapsed;
         if (!bundled) return;
         try

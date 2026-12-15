@@ -62,6 +62,7 @@ internal sealed record MorphMesh(string Name, string Path, MorphMeshSource[] Sou
 
 internal sealed class MorphCatalog
 {
+    private readonly bool useBundledVorcha;
     public IReadOnlyList<MorphMesh> Meshes { get; }
     public IReadOnlyDictionary<BioMorphSpecies, MorphMesh> Heads { get; }
     public IEnumerable<BioMorphSpecies> Species
@@ -74,6 +75,7 @@ internal sealed class MorphCatalog
                 if (species == BioMorphSpecies.Turian) yield return BioMorphSpecies.TurianFemale;
             }
             yield return BioMorphSpecies.Drell;
+            if (useBundledVorcha && !Heads.ContainsKey(BioMorphSpecies.Vorcha)) yield return BioMorphSpecies.Vorcha;
         }
     }
 
@@ -82,6 +84,7 @@ internal sealed class MorphCatalog
         var source = species switch
         {
             BioMorphSpecies.Drell => null, // The complete head is bundled, including for LE1.
+            BioMorphSpecies.Vorcha when useBundledVorcha => null,
             BioMorphSpecies.TurianFemale => Heads[BioMorphSpecies.Turian],
             _ => Heads[species]
         };
@@ -101,6 +104,7 @@ internal sealed class MorphCatalog
 
     internal MorphCatalog(AssetDB database, IReadOnlyDictionary<int, string> paths)
     {
+        useBundledVorcha = database.Game == MEGame.LE1;
         var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         long Size(string path)
         {
@@ -140,6 +144,7 @@ internal sealed class MorphCatalog
         BioMorphSpecies.Turian => "TUR_HED_PROBase_MDL",
         BioMorphSpecies.Krogan => "KRO_HED_PROBase_MDL",
         BioMorphSpecies.Batarian => "BAT_HED_PROBase_MDL",
+        BioMorphSpecies.Vorcha => VorchaMorph.LibraryHead,
         _ => null
     };
 }
@@ -156,9 +161,13 @@ internal sealed class MorphDraft : IDisposable
         if (game is not (MEGame.LE1 or MEGame.LE2 or MEGame.LE3)) throw new ArgumentOutOfRangeException(nameof(game));
         token.ThrowIfCancellationRequested();
         string path = $"MorphPreview_{Guid.NewGuid():N}.pcc";
-        Package = species == BioMorphSpecies.Drell
-            ? DrellMorph.OpenTemplate(game, path)
-            : MEPackageHandler.CreateMemoryEmptyPackage(path, game);
+        bool bundledVorcha = species == BioMorphSpecies.Vorcha && game == MEGame.LE1;
+        Package = species switch
+        {
+            BioMorphSpecies.Drell => DrellMorph.OpenTemplate(game, path),
+            BioMorphSpecies.Vorcha when bundledVorcha => VorchaMorph.OpenTemplate(path),
+            _ => MEPackageHandler.CreateMemoryEmptyPackage(path, game)
+        };
         try
         {
             if (species == BioMorphSpecies.Drell)
@@ -166,9 +175,10 @@ internal sealed class MorphDraft : IDisposable
                 Face = DrellMorph.Create(Package, token, out bundledTextures);
                 return;
             }
-            var head = source.PortInto(Package, token);
+            var head = bundledVorcha ? VorchaMorph.GetBundledHead(Package, out bundledTextures) : source.PortInto(Package, token);
             token.ThrowIfCancellationRequested();
             Face = species == BioMorphSpecies.TurianFemale ? TurianFemaleMorph.Create(head, out bundledTextures) : CreateFace(head);
+            if (species == BioMorphSpecies.Vorcha) VorchaMorph.ApplyDefaults(Face);
         }
         catch
         {
@@ -266,13 +276,15 @@ internal sealed class MorphDraft : IDisposable
         Face.ObjectName = new NameReference(dependencyConflict || destination.FindEntry(name) != null
             ? $"MorphDraft_{Guid.NewGuid():N}" : name);
         var head = props.GetProp<ObjectProperty>("m_oBaseHead").ResolveToEntry(Package) as ExportEntry;
-        if (bundledTextures.Length == 0) return ImportFace(destination, parent, name);
+        bool vorcha = VorchaMorph.IsHead(head);
+        if (bundledTextures.Length == 0 && !vorcha) return ImportFace(destination, parent, name);
 
         // Name the draft mesh before relinking so the importer cannot bind to a previous face's mesh.
         var originalName = head.ObjectName;
         try
         {
-            string prefix = DrellMorph.IsHead(head) ? DrellMorph.HeadPrefix : TurianFemaleMorph.HeadPrefix;
+            string prefix = vorcha ? VorchaMorph.HeadPrefix
+                : DrellMorph.IsHead(head) ? DrellMorph.HeadPrefix : TurianFemaleMorph.HeadPrefix;
             string uniqueName;
             do
             {

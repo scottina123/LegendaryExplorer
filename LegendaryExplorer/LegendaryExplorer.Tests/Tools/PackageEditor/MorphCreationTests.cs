@@ -38,6 +38,7 @@ public class MorphCreationTests
         string[] heads = ["HMM_HED_PROAverage_MDL", female, "ASA_HED_PROBASE_MDL", "SAL_HED_PROBASE_MDL",
             "TUR_HED_PROBase_MDL", "KRO_HED_PROBase_MDL", "BAT_HED_PROBase_MDL"];
         foreach (string name in heads) Add(name, $"BIOG_{name[..3]}_HED_PROMorph_R");
+        if (game != MEGame.LE1) Add("ALN_HED_PROBase_MDL", "BIOG_ALN_HED_PROMorph_R");
         Add("ASA_HED_PROBASE_MDL", "BIOG_ASA_HED_PROLiara_R");
         Add("HMM_HAT_Cap_MDL", "BIOG_HMM_HIR_PRO_R.Hat_Cap");
         Add("HMM_HAT_Cap_MDL", "Hat_Cap");
@@ -46,8 +47,10 @@ public class MorphCreationTests
         Add("HMF_HIR_Static", "Prop", false);
         var catalog = new MorphCatalog(db, new Dictionary<int, string> { [1] = "Source.pcc", [2] = "BIOG_HMM_HIR_PRO_R.pcc" });
 
-        Assert.HasCount(7, catalog.Heads);
-        Assert.HasCount(9, catalog.Species.ToArray());
+        Assert.HasCount(game == MEGame.LE1 ? 7 : 8, catalog.Heads);
+        Assert.HasCount(10, catalog.Species.ToArray());
+        Assert.IsTrue(catalog.Species.Contains(BioMorphSpecies.Vorcha));
+        Assert.AreEqual(BioMorphSpecies.Vorcha, "aln_hed_LEX_Import_MDL".GetBioMorphSpecies());
         Assert.IsTrue(catalog.Species.Contains(BioMorphSpecies.Drell));
         Assert.AreEqual(BioMorphSpecies.Drell, "DRL_HED_LEX_Base_MDL".GetBioMorphSpecies());
         CollectionAssert.AreEqual(new[] { BioMorphSpecies.Turian, BioMorphSpecies.TurianFemale },

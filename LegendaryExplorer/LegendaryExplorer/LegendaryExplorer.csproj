@@ -220,6 +220,7 @@
 			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
 		</None>
 		<None Update="Resources\Morphs\*.pcc" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+		<EmbeddedResource Include="Resources\Morphs\VorchaProfiles.json" LogicalName="LegendaryExplorer.VorchaProfiles.json" />
 		<None Update="WwiseTestData\LE3Morphs.pcc">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>

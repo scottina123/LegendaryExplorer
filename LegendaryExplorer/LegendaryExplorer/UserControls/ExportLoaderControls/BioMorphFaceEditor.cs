@@ -298,6 +298,8 @@ public partial class MeshRenderer
 
             BinaryMorphFace binary = ObjectBinary.From<BinaryMorphFace>(morphExport);
             StoredMorphLods = CloneLods(binary?.LODs);
+            if (baseHead.Game == MEGame.LE2 && VorchaMorph.IsHead(baseHead))
+                StoredMorphLods = VorchaMorph.MatchLods(baseHead, StoredMorphLods);
             WorkingMorphLods = CloneLods(StoredMorphLods);
 
             ArrayProperty<StructProperty> featureProperties = properties.GetProp<ArrayProperty<StructProperty>>("m_aMorphFeatures");
@@ -475,14 +477,20 @@ public partial class MeshRenderer
         ReadPackage(morphSource.FileRef, false);
         ReadPackage(baseHead.FileRef, false);
 
-        bool drell = DrellMorph.IsHead(baseHead);
-        if (drell || TurianFemaleMorph.IsHead(baseHead))
+        var (libraryPath, head, species) = baseHead switch
+        {
+            _ when DrellMorph.IsHead(baseHead) => (DrellMorph.LibraryPath, DrellMorph.LibraryHead, "Drell"),
+            _ when TurianFemaleMorph.IsHead(baseHead) => (TurianFemaleMorph.LibraryPath, TurianFemaleMorph.LibraryHead, "female turian"),
+            _ when VorchaMorph.IsHead(baseHead) => (VorchaMorph.LibraryPath, VorchaMorph.LibraryHead, "Vorcha"),
+            _ => (null, null, null)
+        };
+        if (libraryPath != null)
         {
             // The bundled targets match the library's vertex order, even on a uniquely named import.
-            using var library = MEPackageHandler.UnsafePartialLoad(drell ? DrellMorph.LibraryPath : TurianFemaleMorph.LibraryPath,
+            using var library = MEPackageHandler.UnsafePartialLoad(libraryPath,
                 e => e.ClassName is "MorphTargetSet" or "MorphTarget");
-            AddMorphTargetsFromPackage(library, drell ? DrellMorph.LibraryHead : TurianFemaleMorph.LibraryHead, targets, false);
-            return (targets, $"Loaded {targets.Count} {(drell ? "Drell" : "female turian")} morph targets.");
+            AddMorphTargetsFromPackage(library, head, targets, false);
+            return (targets, $"Loaded {targets.Count} {species} morph targets.");
         }
 
         string prefix = baseHead.ObjectName.Name.Split('_').FirstOrDefault();
@@ -561,9 +569,11 @@ public partial class MeshRenderer
     private void CompleteMorphEditorPreviewLoad()
     {
         InvalidateMorphRegions();
-        if (IsMorphDraft && MorphFeatureItems.Count == 0 && !HasUnsavedMorphChanges)
+        if (!HasUnsavedMorphChanges && (IsMorphDraft && MorphFeatureItems.Count == 0 || VorchaMorph.IsHead(MorphBaseHeadExport)))
         {
-            foreach (string name in MorphTargets.Keys.Order(StringComparer.OrdinalIgnoreCase))
+            // Stock LE3 Vorcha faces often carry only the non-editable VorchaBase marker.
+            foreach (string name in MorphTargets.Keys.Except(MorphFeatureItems.Select(f => f.Name), StringComparer.OrdinalIgnoreCase)
+                         .Order(StringComparer.OrdinalIgnoreCase))
                 MorphFeatureItems.Add(new MorphFeatureEditorItem(name, 0, OnMorphFeatureChanged));
         }
         foreach (MorphFeatureEditorItem feature in MorphFeatureItems)
@@ -1480,7 +1490,8 @@ public partial class MeshRenderer
         ExportEntry sourceMorph = CurrentLoadedExport;
         IsBusy = true;
         MEGame game = sourceMorph.Game;
-        BusyText = $"Loading BioWare {species.ToDisplayName()} faces from the {game} Asset Database…";
+        bool vorcha = species == BioMorphSpecies.Vorcha && game.IsLEGame();
+        BusyText = vorcha ? "Loading bundled Vorcha faces…" : $"Loading BioWare {species.ToDisplayName()} faces from the {game} Asset Database…";
         BioMorphReferenceCatalog catalog;
         try
         {
@@ -1539,6 +1550,15 @@ public partial class MeshRenderer
         Dictionary<string, LinearColor> randomizedColors = BlendMorphColorOverrides(
             firstMaterialFace, secondMaterialFace, firstWeight, secondWeight);
         float materialStrength = strength;
+        string tattooSelector = null;
+        if (vorcha)
+        {
+            // The selector chooses one stripe mask. Blending it would paint multiple patterns.
+            tattooSelector = VorchaMorph.TattooSelector(game);
+            var selector = firstMaterialFace.ColorOverrides[tattooSelector];
+            randomizedColors[tattooSelector] = new LinearColor(selector.R, selector.G, selector.B, selector.A);
+            materialStrength = Math.Min(strength, 1f);
+        }
         if (TurianFemaleMorph.IsHead(MorphBaseHeadExport))
         {
             TurianFemaleMorph.AdaptRandomizedMaterials(randomizedScalars, randomizedColors);
@@ -1580,6 +1600,13 @@ public partial class MeshRenderer
             }
         }
 
+        float RandomizedFeature(float current, float target)
+        {
+            float value = ApplyMorphRandomizationStrength(current, target, strength);
+            // Repeated 200% rolls can otherwise drift well beyond the fitted slider range.
+            return vorcha && strength > 1 ? Math.Clamp(value, -1f, 1f) : value;
+        }
+
         SuppressMorphEditorChanges = true;
         try
         {
@@ -1594,7 +1621,7 @@ public partial class MeshRenderer
                     if (existingFeatures.TryGetValue(targetName, out List<MorphFeatureEditorItem> features))
                     {
                         float currentValue = features.Sum(feature => feature.Value);
-                        features[0].Value = ApplyMorphRandomizationStrength(currentValue, value, strength);
+                        features[0].Value = RandomizedFeature(currentValue, value);
                         foreach (MorphFeatureEditorItem duplicate in features.Skip(1))
                         {
                             duplicate.Value = 0;
@@ -1602,7 +1629,7 @@ public partial class MeshRenderer
                     }
                     else if (value != 0)
                     {
-                        float randomizedValue = ApplyMorphRandomizationStrength(0f, value, strength);
+                        float randomizedValue = RandomizedFeature(0f, value);
                         if (Math.Abs(randomizedValue) < 0.0001f)
                         {
                             continue;
@@ -1647,9 +1674,11 @@ public partial class MeshRenderer
                 .ToDictionary(group => group.Key, group => group.Last(), StringComparer.OrdinalIgnoreCase);
             foreach ((string name, LinearColor value) in randomizedColors.OrderBy(item => item.Key, StringComparer.OrdinalIgnoreCase))
             {
-                if (existingColors.TryGetValue(name, out MorphColorOverrideItem existing))
+                existingColors.TryGetValue(name, out MorphColorOverrideItem existing);
+                LinearColor randomizedValue = name == tattooSelector ? value : ApplyMorphRandomizationStrength(
+                    existing?.Value ?? effectiveColors.GetValueOrDefault(name, value), value, materialStrength);
+                if (existing != null)
                 {
-                    LinearColor randomizedValue = ApplyMorphRandomizationStrength(existing.Value, value, materialStrength);
                     existing.R = randomizedValue.R;
                     existing.G = randomizedValue.G;
                     existing.B = randomizedValue.B;
@@ -1657,9 +1686,7 @@ public partial class MeshRenderer
                 }
                 else
                 {
-                    LinearColor currentValue = effectiveColors.GetValueOrDefault(name, value);
-                    MorphColorOverrides.Add(new MorphColorOverrideItem(
-                        name, ApplyMorphRandomizationStrength(currentValue, value, materialStrength), OnMorphMaterialChanged));
+                    MorphColorOverrides.Add(new MorphColorOverrideItem(name, randomizedValue, OnMorphMaterialChanged));
                 }
             }
         }
@@ -1677,7 +1704,8 @@ public partial class MeshRenderer
         string geometryStatus = randomizedValues is null
             ? "Morph features were left unchanged because no compatible targets were found."
             : $"Randomized {randomizedValues.Count(value => value.Value != 0)} morph features.";
-        MorphEditorStatus = $"Randomized at {strength:P0} strength: {randomizedScalars.Count} {species.ToDisplayName()} scalar overrides and {randomizedColors.Count} color overrides from {materialFaces.Count} Asset Database material profiles. {geometryStatus} Texture overrides were left unchanged.";
+        string profileSource = vorcha ? "bundled" : "Asset Database";
+        MorphEditorStatus = $"Randomized at {strength:P0} strength: {randomizedScalars.Count} {species.ToDisplayName()} scalar overrides and {randomizedColors.Count} color overrides from {materialFaces.Count} {profileSource} material profiles. {geometryStatus} Texture overrides were left unchanged.";
     }
 
     private static float ApplyMorphRandomizationStrength(float currentValue, float randomizedValue, float strength) =>

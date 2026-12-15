@@ -123,6 +123,49 @@ public class MorphRonTests
     }
 
     [STATestMethod]
+    public void VorchaDraftAndImportedFaceRandomizeAllLodsAsOneUndoableEdit()
+    {
+        using var draft = new MorphDraft(MEGame.LE1, null, default, BioMorphSpecies.Vorcha);
+        using var destination = MEPackageHandler.CreateMemoryEmptyPackage("Test.pcc", MEGame.LE1);
+        void Edit(ExportEntry face, bool isDraft)
+        {
+            using var editor = CreateEditor(face);
+            editor.IsMorphDraft = isDraft;
+            var head = face.FileRef.GetUExport(face.GetProperty<ObjectProperty>("m_oBaseHead").Value);
+            var catalog = (System.Runtime.CompilerServices.ITuple)Invoke(editor, "LoadMorphTargetCatalog", face, head);
+            typeof(MeshRenderer).GetField("MorphTargets", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(editor, catalog[0]);
+            Invoke(editor, "CompleteMorphEditorPreviewLoad");
+            Assert.HasCount(17, editor.MatchedMorphFeatureItems.ToArray());
+            Assert.IsFalse(editor.HasUnsavedMorphChanges);
+            string Live() => ((HeadMorph)Invoke(editor, "CreateMorphRon")).ToRon();
+            string start = Live();
+            editor.MorphRandomizationStrength = 0;
+            Invoke(editor, "RandomizeMorphFeatures_Click", null, new RoutedEventArgs());
+            Assert.AreEqual(start, Live());
+            editor.MorphRandomizationStrength = 2;
+            Invoke(editor, "RandomizeMorphFeatures_Click", null, new RoutedEventArgs());
+            string shuffled = Live();
+            Assert.AreNotEqual(start, shuffled);
+            Assert.IsTrue(editor.MatchedMorphFeatureItems.Any(item => item.Value != 0));
+            Assert.IsTrue(editor.MatchedMorphFeatureItems.All(item => Math.Abs(item.Value) <= 1));
+            var stripes = editor.MorphColorOverrides.Single(c => c.Name == "TUR_HED_Tatt_01");
+            Assert.AreEqual(1, new[] { stripes.R, stripes.G, stripes.B }.Count(v => v != 0));
+            Assert.HasCount(1, editor.MorphUndoDescriptions.ToArray());
+            editor.MorphUndoCommand.Execute(null);
+            Assert.AreEqual(start, Live());
+            editor.MorphRedoCommand.Execute(null);
+            Assert.AreEqual(shuffled, Live());
+            if (!isDraft) return;
+            var neutral = ObjectBinary.From<BioMorphFace>(face).LODs;
+            editor.ApplyMorphDraft();
+            var changed = ObjectBinary.From<BioMorphFace>(face).LODs;
+            Assert.IsTrue(neutral.Zip(changed).All(pair => !pair.First.SequenceEqual(pair.Second)));
+        }
+        Edit(draft.Face, true);
+        Edit(draft.Import(destination, null, "TestVorcha"), false);
+    }
+
+    [STATestMethod]
     public void DraftHistoryRestoresRandomizationManualBonesAndCustomTintTogether()
     {
         using var draft = new MorphDraft(MEGame.LE3, null, default, BioMorphSpecies.Drell);

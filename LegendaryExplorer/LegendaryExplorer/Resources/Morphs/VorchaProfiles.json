@@ -1,0 +1,1338 @@
+[
+  {
+    "SourceName": "LE2/bioface_omggra.VOR.BioFace_BarricadeVorcha1",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {
+      "ALN_HED_Brows_Up_MDL_LOD0": 0.013046663,
+      "ALN_HED_Cheeks_Wide_MDL_LOD0": 0.41270944,
+      "ALN_HED_Eyes_Wide_MDL_LOD0": 0.74400306,
+      "ALN_HED_Eyes_Sunken_MDL_LOD0": 0.32737967,
+      "ALN_HED_Jaw_Wide_MDL_LOD0": 0.14115572,
+      "ALN_HED_Mouth_Up_MDL_LOD0": 0.37009037,
+      "ALN_HED_Mouth_Thin_MDL_LOD0": 0.25138855,
+      "ALN_HED_Nose_Fat_Tip_MDL_LOD0": 0.3895001,
+      "ALN_HED_Nose_High_MDL_LOD0": 0.25431836,
+      "ALN_HED_Nose_Thin_MDL_LOD0": 0.14797664,
+      "ALN_HED_Spike_Close_MDL_LOD0": 0.18491924,
+      "ALN_HED_Jaw_Thin_MDL_LOD0": 0.38876772,
+      "ALN_HED_Mouth_Down_MDL_LOD0": 0.019890428,
+      "ALN_HED_Spike_Wide_MDL_LOD0": 0.32293916,
+      "ALN_HED_Mouth_Wide_MDL_LOD0": 0.33621478,
+      "ALN_HED_Nose_Wide_MDL_LOD0": 0.33342242,
+      "ALN_HED_Eyes_Close_MDL_LOD0": 0.11034727
+    },
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "Tattoo_Color": {
+        "R": 0.1636407,
+        "G": 0.0016869153,
+        "B": 0.0016869153,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 0,
+        "B": 1.0000001,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE2/bioface_omggra.VOR.BioFace_CotVorcha3",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {
+      "ALN_HED_Brows_Up_MDL_LOD0": 0.119960636,
+      "ALN_HED_Cheeks_Wide_MDL_LOD0": 0.6651509,
+      "ALN_HED_Eyes_Wide_MDL_LOD0": 0.6901685,
+      "ALN_HED_Eyes_Sunken_MDL_LOD0": 0.5075381,
+      "ALN_HED_Jaw_Wide_MDL_LOD0": 0.15438557,
+      "ALN_HED_Mouth_Up_MDL_LOD0": 0.14637446,
+      "ALN_HED_Mouth_Thin_MDL_LOD0": 0.540292,
+      "ALN_HED_Nose_Fat_Tip_MDL_LOD0": 0.3209479,
+      "ALN_HED_Nose_High_MDL_LOD0": 0.35294658,
+      "ALN_HED_Nose_Thin_MDL_LOD0": 0.41531873,
+      "ALN_HED_Spike_Close_MDL_LOD0": 0.07331312,
+      "ALN_HED_Jaw_Thin_MDL_LOD0": 0.28054905,
+      "ALN_HED_Mouth_Down_MDL_LOD0": 0.40245533,
+      "ALN_HED_Spike_Wide_MDL_LOD0": 0.47103024,
+      "ALN_HED_Mouth_Wide_MDL_LOD0": 0.65368354,
+      "ALN_HED_Nose_Wide_MDL_LOD0": 0.34367657,
+      "ALN_HED_Eyes_Close_MDL_LOD0": 0.30572677
+    },
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "Tattoo_Color": {
+        "R": 0.030256521,
+        "G": 0.031551395,
+        "B": 0.06381488,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 1.0000001,
+        "G": 0,
+        "B": 0,
+        "A": 1
+      },
+      "SkinTone": {
+        "R": 0.6592241,
+        "G": 0.5234432,
+        "B": 0.22713655,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.45345652,
+        "G": 0.41514814,
+        "B": 0.3889103,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.05284163,
+        "G": 0.032875918,
+        "B": 0.039947174,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.25084025,
+        "G": 0.11926402,
+        "B": 0.23099814,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.075926125,
+        "G": 0.13609856,
+        "B": 0.047775757,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1.0000001,
+        "G": 0.68002045,
+        "B": 0.39929333,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE2/BioFace_Vorcha.face_vorcha_04",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.54799354,
+        "G": 0.4647412,
+        "B": 0.3440257,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.41514814,
+        "G": 0.3786763,
+        "B": 0.3440257,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.06190748,
+        "G": 0.07382777,
+        "B": 0.049433462,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.2549159,
+        "G": 0.20109574,
+        "B": 0.12474096,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.7082979,
+        "G": 0.13609856,
+        "B": 0.0009923743,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1.0000001,
+        "G": 0.29765266,
+        "B": 0.0065849577,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 0,
+        "B": 1.0000001,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.0006381828,
+        "G": 0.0016869153,
+        "B": 0.0029323183,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE2/bioface_omggra.VOR.BioFace_CotVorcha1",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {
+      "ALN_HED_Brows_Up_MDL_LOD0": 0.26979125,
+      "ALN_HED_Cheeks_Wide_MDL_LOD0": 0.5883359,
+      "ALN_HED_Eyes_Wide_MDL_LOD0": 0.55961025,
+      "ALN_HED_Eyes_Sunken_MDL_LOD0": 0.49817652,
+      "ALN_HED_Jaw_Wide_MDL_LOD0": 0.13479257,
+      "ALN_HED_Mouth_Up_MDL_LOD0": 0.08645129,
+      "ALN_HED_Mouth_Thin_MDL_LOD0": 0.46594906,
+      "ALN_HED_Nose_Fat_Tip_MDL_LOD0": 0.7397687,
+      "ALN_HED_Nose_High_MDL_LOD0": 0.06884976,
+      "ALN_HED_Nose_Thin_MDL_LOD0": 0.68284416,
+      "ALN_HED_Spike_Close_MDL_LOD0": 0.13886678,
+      "ALN_HED_Jaw_Thin_MDL_LOD0": 0.034218907,
+      "ALN_HED_Mouth_Down_MDL_LOD0": 0.74423194,
+      "ALN_HED_Spike_Wide_MDL_LOD0": 0.6109271,
+      "ALN_HED_Mouth_Wide_MDL_LOD0": 0.35754728,
+      "ALN_HED_Nose_Wide_MDL_LOD0": 0.39732814,
+      "ALN_HED_Eyes_Close_MDL_LOD0": 0.37402725
+    },
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "Tattoo_Color": {
+        "R": 0.1636407,
+        "G": 0.0016869153,
+        "B": 0.0016869153,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 1.0000001,
+        "B": 0,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.80455923,
+        "G": 0.10114517,
+        "B": 2.3328002E-05,
+        "A": 1
+      },
+      "SkinTone": {
+        "R": 0.2801244,
+        "G": 0.2801244,
+        "B": 0.111299425,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE2/bioface_omggra.VOR.BioFace_CotVorcha2",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {
+      "ALN_HED_Brows_Up_MDL_LOD0": 0.38306835,
+      "ALN_HED_Cheeks_Wide_MDL_LOD0": 0.32728812,
+      "ALN_HED_Eyes_Wide_MDL_LOD0": 0.13378549,
+      "ALN_HED_Eyes_Sunken_MDL_LOD0": 0.68922997,
+      "ALN_HED_Jaw_Wide_MDL_LOD0": 0.26631212,
+      "ALN_HED_Mouth_Up_MDL_LOD0": 0.5082476,
+      "ALN_HED_Mouth_Thin_MDL_LOD0": 0.4965744,
+      "ALN_HED_Nose_Fat_Tip_MDL_LOD0": 0.5721534,
+      "ALN_HED_Nose_High_MDL_LOD0": 0.10831019,
+      "ALN_HED_Nose_Thin_MDL_LOD0": 0.6963942,
+      "ALN_HED_Spike_Close_MDL_LOD0": 0.18679619,
+      "ALN_HED_Jaw_Thin_MDL_LOD0": 0.08997619,
+      "ALN_HED_Mouth_Down_MDL_LOD0": 0.19645524,
+      "ALN_HED_Spike_Wide_MDL_LOD0": 0.058252215,
+      "ALN_HED_Mouth_Wide_MDL_LOD0": 0.36583304,
+      "ALN_HED_Nose_Wide_MDL_LOD0": 0.16216779,
+      "ALN_HED_Eyes_Close_MDL_LOD0": 0.38469338
+    },
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "Tattoo_Color": {
+        "R": 0.1636407,
+        "G": 0.0016869153,
+        "B": 0.0016869153,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 0,
+        "B": 1.0000001,
+        "A": 1
+      },
+      "SkinTone": {
+        "R": 0.6120657,
+        "G": 0.49361625,
+        "B": 0.2549159,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.3837747,
+        "G": 0.14799803,
+        "B": 0.04298701,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.11392094,
+        "G": 0.09151836,
+        "B": 0.07176145,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.6186858,
+        "G": 0.15728074,
+        "B": 0.15105806,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.3837747,
+        "G": 0.13609856,
+        "B": 0.009696329,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1.0000001,
+        "G": 0.60548437,
+        "B": 0.28445208,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE2/BioFace_Vorcha.face_vorcha_07",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.6661171,
+        "G": 0.5295233,
+        "B": 0.22331043,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.25084025,
+        "G": 0.23099814,
+        "B": 0.18354902,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.92399347,
+        "G": 0.8993846,
+        "B": 0.8993846,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.288816,
+        "G": 0.11392094,
+        "B": 0.20109574,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.8122416,
+        "G": 0.103634104,
+        "B": 2.3328002E-05,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1.0000001,
+        "G": 0.7011696,
+        "B": 0.4368128,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 1.0000001,
+        "B": 0,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.001963416,
+        "G": 0.0077510276,
+        "B": 0.015175239,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE2/bioface_omggra.VOR.BioFace_CrouchingVorcha1",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {
+      "ALN_HED_Brows_Up_MDL_LOD0": 0.4483703,
+      "ALN_HED_Cheeks_Wide_MDL_LOD0": 0.1175573,
+      "ALN_HED_Eyes_Wide_MDL_LOD0": 0.4730903,
+      "ALN_HED_Eyes_Sunken_MDL_LOD0": 0.35818812,
+      "ALN_HED_Jaw_Wide_MDL_LOD0": 0.27290416,
+      "ALN_HED_Mouth_Up_MDL_LOD0": 0.1672033,
+      "ALN_HED_Mouth_Thin_MDL_LOD0": 0.33452106,
+      "ALN_HED_Nose_Fat_Tip_MDL_LOD0": 0.11025575,
+      "ALN_HED_Nose_High_MDL_LOD0": 0.31907102,
+      "ALN_HED_Nose_Thin_MDL_LOD0": 0.41545606,
+      "ALN_HED_Spike_Close_MDL_LOD0": 0.56510353,
+      "ALN_HED_Jaw_Thin_MDL_LOD0": 0.63436556,
+      "ALN_HED_Mouth_Down_MDL_LOD0": 0.37929153,
+      "ALN_HED_Spike_Wide_MDL_LOD0": 0.22341847,
+      "ALN_HED_Mouth_Wide_MDL_LOD0": 0.4319818,
+      "ALN_HED_Nose_Wide_MDL_LOD0": 0.072214365,
+      "ALN_HED_Eyes_Close_MDL_LOD0": 0.65816975
+    },
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "Tattoo_Color": {
+        "R": 0.1419803,
+        "G": 0.0029323183,
+        "B": 0.0036972396,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 1.0000001,
+        "G": 0,
+        "B": 0,
+        "A": 1
+      },
+      "SkinTone": {
+        "R": 0.32038158,
+        "G": 0.32038158,
+        "B": 0.21204442,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.3837747,
+        "G": 0.1419803,
+        "B": 0.04455263,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.05284163,
+        "G": 0.028991189,
+        "B": 0.026548684,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.35374093,
+        "G": 0.10615607,
+        "B": 0.1636407,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.1668723,
+        "G": 0.13609856,
+        "B": 0.028991189,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 0.65237015,
+        "G": 0.023103558,
+        "B": 0.018912984,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE2/bioface_omggra.VOR.BioFace_LyingVorcha1",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {
+      "ALN_HED_Brows_Up_MDL_LOD0": 0.032433547,
+      "ALN_HED_Cheeks_Wide_MDL_LOD0": 0.6678976,
+      "ALN_HED_Eyes_Wide_MDL_LOD0": 0.5554445,
+      "ALN_HED_Eyes_Sunken_MDL_LOD0": 0.2960219,
+      "ALN_HED_Jaw_Wide_MDL_LOD0": 0.5663396,
+      "ALN_HED_Mouth_Up_MDL_LOD0": 0.06058693,
+      "ALN_HED_Mouth_Thin_MDL_LOD0": 0.30128622,
+      "ALN_HED_Nose_Fat_Tip_MDL_LOD0": 0.20767084,
+      "ALN_HED_Nose_High_MDL_LOD0": 0.7313684,
+      "ALN_HED_Nose_Thin_MDL_LOD0": 0.6667304,
+      "ALN_HED_Spike_Close_MDL_LOD0": 0.56510353,
+      "ALN_HED_Jaw_Thin_MDL_LOD0": 0.7498169,
+      "ALN_HED_Mouth_Down_MDL_LOD0": 0.43601036,
+      "ALN_HED_Spike_Wide_MDL_LOD0": 0.028679848,
+      "ALN_HED_Mouth_Wide_MDL_LOD0": 0.5038072,
+      "ALN_HED_Nose_Wide_MDL_LOD0": 0.5636387,
+      "ALN_HED_Eyes_Close_MDL_LOD0": 0.03229618
+    },
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "Tattoo_Color": {
+        "R": 0.1419803,
+        "G": 0.0029323183,
+        "B": 0.0036972396,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 1.0000001,
+        "B": 0,
+        "A": 1
+      },
+      "SkinTone": {
+        "R": 0.5795467,
+        "G": 0.4704403,
+        "B": 0.2801244,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.3837747,
+        "G": 0.13609856,
+        "B": 0.047775757,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.34886488,
+        "G": 0.22331043,
+        "B": 0.21576442,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.73720485,
+        "G": 0.35865393,
+        "B": 0.35374093,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.585973,
+        "G": 0.13609856,
+        "B": 0.0029323183,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1.0000001,
+        "G": 0.48195228,
+        "B": 0.13320853,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE2/BioFace_Vorcha.face_vorcha_03",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.5731589,
+        "G": 0.4704403,
+        "B": 0.28445208,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.5295233,
+        "G": 0.4761773,
+        "B": 0.45907995,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.06003161,
+        "G": 0.06772459,
+        "B": 0.046148844,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.7011696,
+        "G": 0.28445208,
+        "B": 0.2801244,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.43134025,
+        "G": 0.13609856,
+        "B": 0.0077510276,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1.0000001,
+        "G": 0.41514814,
+        "B": 0.07176145,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 0,
+        "B": 1.0000001,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.022012996,
+        "G": 0.037028518,
+        "B": 0.08021926,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE2/BioFace_Vorcha.face_vorcha_05",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.442323,
+        "G": 0.40454087,
+        "B": 0.49950534,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.37361506,
+        "G": 0.09626613,
+        "B": 0.065753885,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.19751646,
+        "G": 0.08241421,
+        "B": 0.075926125,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.2549159,
+        "G": 0.22331043,
+        "B": 0.10615607,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.42590535,
+        "G": 0.0006381828,
+        "B": 0,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 0.6120657,
+        "G": 0.0050282036,
+        "B": 0.0050282036,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 1.0000001,
+        "G": 0,
+        "B": 0,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.016067702,
+        "G": 0.04455263,
+        "B": 0.09387588,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE2/BioFace_Vorcha.face_vorcha_06",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.72991896,
+        "G": 0.6120657,
+        "B": 0.5604992,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.25902736,
+        "G": 0.17677434,
+        "B": 0.086901255,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.26317474,
+        "G": 0.13902247,
+        "B": 0.13035229,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.7082979,
+        "G": 0.29765266,
+        "B": 0.288816,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.72991896,
+        "G": 0.06772459,
+        "B": 2.3328002E-05,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 0.6940806,
+        "G": 0.06381488,
+        "B": 0.051122054,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 1.0000001,
+        "G": 0,
+        "B": 0,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.025371278,
+        "G": 0.03561437,
+        "B": 0.07382777,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE2/BioFace_Vorcha.face_vorcha_09",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.49950534,
+        "G": 0.42050797,
+        "B": 0.34886488,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.31118053,
+        "G": 0.17013839,
+        "B": 0.06381488,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.046148844,
+        "G": 0.027755281,
+        "B": 0.022012996,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.9075473,
+        "G": 0.74453026,
+        "B": 0.74453026,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.50543255,
+        "G": 0.0077510276,
+        "B": 0,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 0.8751377,
+        "G": 0.39929333,
+        "B": 0.3021255,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 1.0000001,
+        "B": 0,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.0012017395,
+        "G": 0.0036972396,
+        "B": 0.007155037,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE3/BioChar_CitHub.Faces.citwrd_gryll",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.32503697,
+        "G": 0.3111805,
+        "B": 0.12752979,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.29321614,
+        "G": 0.17343904,
+        "B": 0.07176145,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.10871115,
+        "G": 0.06575388,
+        "B": 0.05112205,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.69408053,
+        "G": 0.26735806,
+        "B": 0.2631747,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.8671355,
+        "G": 0.13609855,
+        "B": 5.6921766E-05,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1,
+        "G": 0.7742273,
+        "B": 0.56049913,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 1,
+        "B": 0,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.12474094,
+        "G": 0.004559755,
+        "B": 0.0065849572,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE3/BioChar_CitHub.Faces.citwrd_gryllhench",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.32503697,
+        "G": 0.32503697,
+        "B": 0.21951972,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.34402567,
+        "G": 0.16687228,
+        "B": 0.05112205,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.061907474,
+        "G": 0.07176145,
+        "B": 0.04943346,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.6870308,
+        "G": 0.25902733,
+        "B": 0.25491586,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.6186857,
+        "G": 0.03155139,
+        "B": 5.077052E-06,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1,
+        "G": 0.5295232,
+        "B": 0.183549,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 1,
+        "B": 0,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.004116177,
+        "G": 0.018912984,
+        "B": 0.038472746,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE3/BioChar_CitHub.Faces.citwrd_kreete",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.7592996,
+        "G": 0.64555526,
+        "B": 0.5989418,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.38377464,
+        "G": 0.13609855,
+        "B": 0.047775753,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.08919351,
+        "G": 0.011126082,
+        "B": 0.008373118,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.8671355,
+        "G": 0.6523701,
+        "B": 0.64555526,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.42050794,
+        "G": 0.00036713626,
+        "B": 0,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1,
+        "G": 0.47617728,
+        "B": 0.12474094,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 0,
+        "B": 1,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.0563741,
+        "G": 0.018912984,
+        "B": 0.037028514,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE3/BioChar_CitCas.Faces.Hub.Vor.citcas_simplesoldier",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.3344578,
+        "G": 0.32972902,
+        "B": 0.24279635,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.45345646,
+        "G": 0.41514808,
+        "B": 0.38377464,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.11657578,
+        "G": 0.1036341,
+        "B": 0.0824142,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.25084025,
+        "G": 0.19046287,
+        "B": 0.13609855,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.7592996,
+        "G": 0.07805659,
+        "B": 2.3328004E-05,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1,
+        "G": 0.7817507,
+        "B": 0.57315886,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 0,
+        "B": 1,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.00036713626,
+        "G": 0.0004925038,
+        "B": 0.00063818286,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE3/biochar_omg001.Faces.omg001_VOR01",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.5731589,
+        "G": 0.4704403,
+        "B": 0.28445208,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.5295233,
+        "G": 0.4761773,
+        "B": 0.45907995,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.06003161,
+        "G": 0.06772459,
+        "B": 0.046148844,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.7011696,
+        "G": 0.28445208,
+        "B": 0.2801244,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.43134025,
+        "G": 0.13609856,
+        "B": 0.0077510276,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1.0000001,
+        "G": 0.41514814,
+        "B": 0.07176145,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 0,
+        "B": 1.0000001,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.022012996,
+        "G": 0.037028518,
+        "B": 0.08021926,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE3/BioChar_CitCas.Faces.Moments.Vor.Javik_VOR1",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.36859092,
+        "G": 0.36859092,
+        "B": 0.3537409,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.57954663,
+        "G": 0.52344316,
+        "B": 0.51139784,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.12198571,
+        "G": 0.12474094,
+        "B": 0.0986892,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.24279635,
+        "G": 0.14198029,
+        "B": 0.19751643,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.3940831,
+        "G": 5.077052E-06,
+        "B": 0,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 0.7445302,
+        "G": 0.12198571,
+        "B": 0.09626612,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 1,
+        "G": 0,
+        "B": 0,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.0029323183,
+        "G": 0.011881335,
+        "B": 0.024222942,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE3/BioChar_OmgHub_Deco.Vor.Faces.face_vorcha_01",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.7011695,
+        "G": 0.5479935,
+        "B": 0.20471013,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.37361503,
+        "G": 0.10114516,
+        "B": 0.06381487,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.0986892,
+        "G": 0.037028514,
+        "B": 0.028991187,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.94896495,
+        "G": 0.8591736,
+        "B": 0.8591736,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.13609855,
+        "G": 0.13609855,
+        "B": 0.034230206,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1,
+        "G": 0.72267246,
+        "B": 0.47617728,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 0,
+        "B": 0,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.0025858255,
+        "G": 0.010397802,
+        "B": 0.020951131,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE3/BioChar_OmgHub_Deco.Vor.Faces.face_vorcha_02",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.57315886,
+        "G": 0.47044024,
+        "B": 0.28445205,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.5295232,
+        "G": 0.47617728,
+        "B": 0.4590799,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.060031608,
+        "G": 0.06772459,
+        "B": 0.046148844,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.7011695,
+        "G": 0.28445205,
+        "B": 0.28012437,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.43134022,
+        "G": 0.13609855,
+        "B": 0.0077510276,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1,
+        "G": 0.41514808,
+        "B": 0.07176145,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 0,
+        "B": 1,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.022012996,
+        "G": 0.037028514,
+        "B": 0.08021926,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE3/BioChar_OmgHub_Deco.Vor.Faces.face_vorcha_03",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.32503697,
+        "G": 0.32503697,
+        "B": 0.22331041,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.25084025,
+        "G": 0.23489526,
+        "B": 0.1869885,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.047775753,
+        "G": 0.02775528,
+        "B": 0.023103556,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.3586539,
+        "G": 0.106156066,
+        "B": 0.16044351,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.073827766,
+        "G": 0.13609855,
+        "B": 0.04943346,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1,
+        "G": 0.7592996,
+        "B": 0.5356416,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 1,
+        "B": 0,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.061907474,
+        "G": 0.016988052,
+        "B": 0.03155139,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE3/BioChar_CitCas.Faces.Hub.Vor.citcas_vorcha1",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.6054843,
+        "G": 0.49950528,
+        "B": 0.40454084,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.38377464,
+        "G": 0.16687228,
+        "B": 0.038472746,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.037028514,
+        "G": 0.025371278,
+        "B": 0.016988052,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.93227684,
+        "G": 0.82772577,
+        "B": 0.82772577,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.8591736,
+        "G": 0.13609855,
+        "B": 5.6921766E-05,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1,
+        "G": 0.6120656,
+        "B": 0.29765263,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 0,
+        "G": 1,
+        "B": 0,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.009021492,
+        "G": 0.046148844,
+        "B": 0.0986892,
+        "A": 1
+      }
+    }
+  },
+  {
+    "SourceName": "LE3/BioChar_CitCas.Faces.Hub.Vor.citcas_vorcha2",
+    "BaseHeadName": "ALN_HED_PROBase_MDL",
+    "Features": {},
+    "ScalarOverrides": {},
+    "ColorOverrides": {
+      "SkinTone": {
+        "R": 0.58597296,
+        "G": 0.47617728,
+        "B": 0.27583283,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Teeth": {
+        "R": 0.37361503,
+        "G": 0.16687228,
+        "B": 0.04145189,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle": {
+        "R": 0.96581465,
+        "G": 0.95736957,
+        "B": 0.95736957,
+        "A": 1
+      },
+      "ALN_HED_Diff_Tint_Muzzle2": {
+        "R": 0.24680042,
+        "G": 0.14799802,
+        "B": 0.19397217,
+        "A": 1
+      },
+      "EYE_Tint_Iris": {
+        "R": 0.3940831,
+        "G": 5.077052E-06,
+        "B": 0,
+        "A": 1
+      },
+      "EYE_Glow": {
+        "R": 1,
+        "G": 0.6186857,
+        "B": 0.30663475,
+        "A": 1
+      },
+      "Tattoo_Chooser": {
+        "R": 1,
+        "G": 0,
+        "B": 0,
+        "A": 1
+      },
+      "Tattoo_Color": {
+        "R": 0.0065849572,
+        "G": 0.03155139,
+        "B": 0.06772459,
+        "A": 1
+      }
+    }
+  }
+]
