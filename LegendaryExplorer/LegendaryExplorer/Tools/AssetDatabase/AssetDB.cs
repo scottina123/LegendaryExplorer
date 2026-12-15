@@ -159,7 +159,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         Turian,
         Krogan,
         Batarian,
-        TurianFemale
+        TurianFemale,
+        Drell
     }
 
     public static class BioMorphSpeciesExtensions
@@ -180,6 +181,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 string value when value.StartsWith("SAL_") || value.StartsWith("SLM_") => BioMorphSpecies.Salarian,
                 string value when value.StartsWith("TUR_") => BioMorphSpecies.Turian,
                 string value when value.StartsWith("TUF_") => BioMorphSpecies.TurianFemale,
+                string value when value.StartsWith("DRL_") => BioMorphSpecies.Drell,
                 string value when value.StartsWith("KRO_") => BioMorphSpecies.Krogan,
                 string value when value.StartsWith("BAT_") => BioMorphSpecies.Batarian,
                 _ => BioMorphSpecies.Unknown
@@ -194,6 +196,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             BioMorphSpecies.Salarian => "salarian",
             BioMorphSpecies.Turian => "turian male",
             BioMorphSpecies.TurianFemale => "turian female",
+            BioMorphSpecies.Drell => "drell",
             BioMorphSpecies.Krogan => "krogan",
             BioMorphSpecies.Batarian => "batarian",
             _ => "unknown"

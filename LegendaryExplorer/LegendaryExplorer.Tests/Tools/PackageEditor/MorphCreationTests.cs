@@ -47,7 +47,9 @@ public class MorphCreationTests
         var catalog = new MorphCatalog(db, new Dictionary<int, string> { [1] = "Source.pcc", [2] = "BIOG_HMM_HIR_PRO_R.pcc" });
 
         Assert.HasCount(7, catalog.Heads);
-        Assert.HasCount(8, catalog.Species.ToArray());
+        Assert.HasCount(9, catalog.Species.ToArray());
+        Assert.IsTrue(catalog.Species.Contains(BioMorphSpecies.Drell));
+        Assert.AreEqual(BioMorphSpecies.Drell, "DRL_HED_LEX_Base_MDL".GetBioMorphSpecies());
         CollectionAssert.AreEqual(new[] { BioMorphSpecies.Turian, BioMorphSpecies.TurianFemale },
             catalog.Species.SkipWhile(s => s != BioMorphSpecies.Turian).Take(2).ToArray());
         Assert.AreEqual(BioMorphSpecies.TurianFemale, "TUF_HED_PROBase_MDL".GetBioMorphSpecies());

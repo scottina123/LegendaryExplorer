@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
@@ -111,7 +112,7 @@ public class TurianFemaleMorphTests
 
         using var target = MEPackageHandler.CreateMemoryEmptyPackage(folder.Target, game);
         var donor = new MorphMesh(head.ObjectName.Name, head.InstancedFullPath, [new(folder.Source, head.UIndex, false)]);
-        using var draft = new MorphDraft(game, donor, default, femaleTurian: true);
+        using var draft = new MorphDraft(game, donor, default, BioMorphSpecies.TurianFemale);
         Assert.IsEmpty(Directory.GetFiles(folder.Cooked, "*.tfc"));
         byte[] prefix = [.. Guid.NewGuid().ToByteArray(), 31, 56, 123];
         string cache = Path.Combine(folder.Cooked, existingCache ? "Textures_DLC_MOD_Custom.tfc" : "Textures_DLC_MOD_Test.tfc");

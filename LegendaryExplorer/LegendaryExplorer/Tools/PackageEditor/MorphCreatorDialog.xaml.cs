@@ -118,8 +118,9 @@ public partial class MorphCreatorDialog : NotifyPropertyChangedWindowBase
 
     private void ShowTextureStorage(BioMorphSpecies species)
     {
-        TextureStorage.Visibility = species == BioMorphSpecies.TurianFemale ? Visibility.Visible : Visibility.Collapsed;
-        if (species != BioMorphSpecies.TurianFemale) return;
+        bool bundled = species is BioMorphSpecies.TurianFemale or BioMorphSpecies.Drell;
+        TextureStorage.Visibility = bundled ? Visibility.Visible : Visibility.Collapsed;
+        if (!bundled) return;
         try
         {
             string cache = MorphTextureCache.ResolvePath(destination);
@@ -219,7 +220,7 @@ public partial class MorphCreatorDialog : NotifyPropertyChangedWindowBase
         Meshes.IsEnabled = ready;
     }
 
-    private void Import_Click(object sender, RoutedEventArgs e)
+    private async void Import_Click(object sender, RoutedEventArgs e)
     {
         string name = MorphName.Text.Trim();
         var parent = ((ParentOption)Destination.SelectedItem).Export;
@@ -232,9 +233,13 @@ public partial class MorphCreatorDialog : NotifyPropertyChangedWindowBase
         }
         try
         {
-            Editor.ApplyMorphDraft();
-            CreatedMorph = draft.Import(destination, parent, name);
-            DialogResult = true;
+            await Editor.SaveWithDrellTintAsync(() =>
+            {
+                if (closed) return;
+                Editor.ApplyMorphDraft();
+                CreatedMorph = draft.Import(destination, parent, name);
+                DialogResult = true;
+            });
         }
         catch (Exception ex)
         {

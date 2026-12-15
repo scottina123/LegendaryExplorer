@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
@@ -23,6 +24,124 @@ public class MorphRonTests
 {
     [ClassInitialize]
     public static void Initialize(TestContext _) => LegendaryExplorerCoreLib.InitLib(TaskScheduler.Default);
+
+    [STATestMethod]
+    public void DrellSelectorAndRandomizerPersistTheSelectedSkinAndSculpt()
+    {
+        using var draft = new MorphDraft(MEGame.LE3, null, default, BioMorphSpecies.Drell);
+        using var editor = CreateEditor(draft.Face);
+        editor.IsMorphDraft = true;
+        var head = draft.Package.GetUExport(draft.Face.GetProperty<ObjectProperty>("m_oBaseHead").Value);
+        var catalog = (System.Runtime.CompilerServices.ITuple)Invoke(editor, "LoadMorphTargetCatalog", draft.Face, head);
+        typeof(MeshRenderer).GetField("MorphTargets", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(editor, catalog[0]);
+        Invoke(editor, "CompleteMorphEditorPreviewLoad");
+        Assert.AreEqual(32, editor.MatchedMorphFeatureItems.Count());
+        Assert.IsTrue(editor.IsDrellMorph);
+        Assert.IsFalse(editor.CanToggleTurianTattoos);
+        Assert.AreEqual("Green", editor.SelectedDrellTone);
+        Assert.AreEqual(DrellSkinTint.Presets["Green"], editor.DrellSkinTintPicker.SelectedColor);
+        Assert.IsTrue(editor.LockDrellSkinTonesCheckbox.IsChecked == true);
+        editor.RandomizeDrell(0, new Random(5));
+        Assert.IsFalse(editor.HasUnsavedMorphChanges);
+        var random = new Random(721);
+        var tones = Enumerable.Range(0, 40).Select(i =>
+        {
+            editor.RandomizeDrell(i % 2 == 0 ? 1 : 2, random);
+            return editor.SelectedDrellTone;
+        }).Distinct().ToArray();
+        CollectionAssert.AreEquivalent(new[] { "Green", "Blue", "Yellow", "Tan", "Brown" }, tones);
+        editor.LockDrellSkinTonesCheckbox.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+        Assert.IsFalse(editor.LockDrellSkinTones);
+        var colors = Enumerable.Range(0, 12).Select(_ =>
+        {
+            editor.RandomizeDrell(1, random);
+            Assert.IsNull(editor.SelectedDrellTone);
+            return editor.DrellTint.Value;
+        }).Distinct().ToArray();
+        Assert.HasCount(12, colors);
+        editor.LockDrellSkinTones = true;
+        Assert.AreEqual(colors.Last(), editor.DrellTint);
+        editor.RandomizeDrell(0, random);
+        Assert.AreEqual(colors.Last(), editor.DrellTint);
+        editor.RandomizeDrell(1, random);
+        Assert.IsTrue(editor.DrellTones.Contains(editor.SelectedDrellTone));
+        Assert.IsTrue(editor.MorphFeatureItems.All(f => Math.Abs(f.Value) <= 1));
+        Assert.IsTrue(editor.MorphFeatureItems.Any(f => f.Value != 0));
+        var features = editor.MorphFeatureItems.Select(f => f.Value).ToArray();
+        editor.DrellSkinTone.SetCurrentValue(ComboBox.SelectedItemProperty, "Blue");
+        Assert.AreEqual("Blue", editor.SelectedDrellTone);
+        CollectionAssert.AreEqual(features, editor.MorphFeatureItems.Select(f => f.Value).ToArray());
+        editor.ApplyMorphDraft();
+        using var reloaded = CreateEditor(draft.Face);
+        Assert.AreEqual("Blue", reloaded.SelectedDrellTone);
+        CollectionAssert.AreEqual(features, reloaded.MorphFeatureItems.Select(f => f.Value).ToArray());
+        var mesh = ObjectBinary.From<SkeletalMesh>(head);
+        var geometry = ObjectBinary.From<BioMorphFace>(draft.Face);
+        for (int i = 0; i < geometry.LODs.Length; i++)
+        {
+            Assert.IsTrue(geometry.LODs[i].Zip(mesh.LODModels[i].VertexBufferGPUSkin.VertexData,
+                (position, vertex) => position != vertex.Position).Any(changed => changed));
+        }
+    }
+
+    [STATestMethod]
+    public void DrellCustomTintSurvivesRonAndSaveAsWithoutChangingTheOriginal()
+    {
+        using var draft = new MorphDraft(MEGame.LE2, null, default, BioMorphSpecies.Drell);
+        using var editor = CreateEditor(draft.Face);
+        int exports = draft.Package.ExportCount;
+        var tint = System.Windows.Media.Color.FromRgb(167, 74, 183);
+        editor.DrellSkinTintPicker.SetCurrentValue(LegendaryExplorer.SharedUI.Controls.ColorPicker.SelectedColorProperty, tint);
+        Assert.IsTrue(editor.LockDrellSkinTones);
+        Assert.AreEqual(tint, editor.DrellTint);
+        Assert.IsNull(editor.SelectedDrellTone);
+        Assert.IsTrue(editor.HasUnsavedMorphChanges);
+        var ron = (HeadMorph)Invoke(editor, "CreateMorphRon");
+        Assert.AreEqual("LEX_Drell.DRL_Head_Diff_RGBA74AB7", ron.TextureParameters["Diff"]);
+        editor.SelectedDrellTone = "Brown";
+        Assert.AreEqual(DrellSkinTint.Presets["Brown"], editor.DrellSkinTintPicker.SelectedColor);
+        Invoke(editor, "ImportMorphRon", ron);
+        Assert.AreEqual(tint, editor.DrellTint);
+        Assert.AreEqual(exports, draft.Package.ExportCount);
+
+        var clone = EntryCloner.CloneTree(draft.Face);
+        Invoke(editor, "WriteMorphEditorValues", clone);
+        var texture = draft.Package.FindExport(DrellSkinTint.PathFor(tint), "Texture2D");
+        Assert.IsNotNull(texture);
+        Assert.AreEqual(texture.UIndex, editor.MorphTextureOverrides.Single().EntryIndex);
+        Assert.AreEqual(4096, texture.GetProperty<IntProperty>("SizeX").Value);
+        Assert.HasCount(13, ObjectBinary.From<UTexture2D>(texture).Mips);
+        int saved = draft.Package.ExportCount;
+        Invoke(editor, "WriteMorphEditorValues", clone);
+        Assert.AreEqual(saved, draft.Package.ExportCount);
+        using var restored = CreateEditor(clone);
+        Assert.AreEqual(tint, restored.DrellTint);
+        Assert.AreEqual(ron.TextureParameters["Diff"], ((HeadMorph)Invoke(restored, "CreateMorphRon")).TextureParameters["Diff"]);
+        using var original = CreateEditor(draft.Face);
+        Assert.AreEqual("Green", original.SelectedDrellTone);
+
+        // Apply the same tint to the draft and check the custom diffuse follows the
+        // regular Drell textures into the DLC cache only once.
+        Invoke(editor, "WriteMorphEditorValues", draft.Face);
+        var root = Directory.CreateTempSubdirectory("DrellTint");
+        try
+        {
+            var cooked = root.CreateSubdirectory("DLC_MOD_Tint/CookedPCConsole");
+            using var package = MEPackageHandler.CreateMemoryEmptyPackage(Path.Combine(cooked.FullName, "Tint.pcc"), MEGame.LE2);
+            draft.Import(package, null, "First");
+            var cache = cooked.GetFiles("*.tfc").Single();
+            var diffuse = package.FindExport(texture.InstancedFullPath, "Texture2D");
+            Assert.AreEqual("Textures_DLC_MOD_Tint", diffuse.GetProperty<NameProperty>("TextureFileCacheName").Value.Name);
+            Assert.AreEqual(6, ObjectBinary.From<UTexture2D>(diffuse).Mips.Count(m => m.IsLocallyStored));
+            long size = cache.Length;
+            draft.Import(package, null, "Second");
+            Assert.AreEqual(size, cooked.GetFiles("*.tfc").Single().Length);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
 
     [STATestMethod]
     public void TurianTattoosSwitchBothLayersAndKeepCleanSkinOnSaveAndReload()

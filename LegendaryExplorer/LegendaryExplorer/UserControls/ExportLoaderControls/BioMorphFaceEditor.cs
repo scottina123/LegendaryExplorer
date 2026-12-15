@@ -325,6 +325,7 @@ public partial class MeshRenderer
                 LoadMaterialOverrideItems(materialOverride);
             }
             RefreshTurianTattoos(reset: true);
+            RefreshDrellSkin();
             RefreshMorphEditorFilters();
 
             MorphEditorStatus = StoredMorphLods.Length == 0
@@ -470,13 +471,14 @@ public partial class MeshRenderer
         ReadPackage(morphSource.FileRef, false);
         ReadPackage(baseHead.FileRef, false);
 
-        if (TurianFemaleMorph.IsHead(baseHead))
+        bool drell = DrellMorph.IsHead(baseHead);
+        if (drell || TurianFemaleMorph.IsHead(baseHead))
         {
-            // Only this mesh has the vertex order of the fitted targets. Never fall back to a male set.
-            using var library = MEPackageHandler.UnsafePartialLoad(TurianFemaleMorph.LibraryPath,
+            // The bundled targets match the library's vertex order, even on a uniquely named import.
+            using var library = MEPackageHandler.UnsafePartialLoad(drell ? DrellMorph.LibraryPath : TurianFemaleMorph.LibraryPath,
                 e => e.ClassName is "MorphTargetSet" or "MorphTarget");
-            AddMorphTargetsFromPackage(library, TurianFemaleMorph.LibraryHead, targets, false);
-            return (targets, $"Loaded {targets.Count} female turian morph targets.");
+            AddMorphTargetsFromPackage(library, drell ? DrellMorph.LibraryHead : TurianFemaleMorph.LibraryHead, targets, false);
+            return (targets, $"Loaded {targets.Count} {(drell ? "Drell" : "female turian")} morph targets.");
         }
 
         string prefix = baseHead.ObjectName.Name.Split('_').FirstOrDefault();
@@ -1027,6 +1029,7 @@ public partial class MeshRenderer
             return;
         }
         if (TurianFemaleMorph.IsHead(MorphBaseHeadExport)) RefreshTurianTattoos();
+        if (IsDrellMorph) RefreshDrellSkin();
         QueueMorphMaterialOverridePreview();
         UpdateMorphEditorRegionAccents();
         MarkMorphChanged();
@@ -1060,9 +1063,12 @@ public partial class MeshRenderer
             return;
         }
         List<MaterialRenderProxy> materials = GetMorphMaterialPreviewTargets();
-        var facePreview = TurianFemaleMorph.IsHead(MorphBaseHeadExport)
+        string faceMaterial = IsDrellMorph ? DrellMorph.FaceMaterialPath
+            : TurianFemaleMorph.IsHead(MorphBaseHeadExport) ? TurianFemaleMorph.FaceMaterialPath : null;
+        string diffuse = IsDrellMorph ? DrellMorph.DiffuseParameter(CurrentLoadedExport.Game) : "TUR_HED_Diff";
+        var facePreview = faceMaterial != null
             ? LEXPreview?.Materials.Values.OfType<TexturedPreviewMaterial>().FirstOrDefault(m =>
-                m.InstancedFullPath.Equals(TurianFemaleMorph.FaceMaterialPath, StringComparison.OrdinalIgnoreCase))
+                m.InstancedFullPath.Equals(faceMaterial, StringComparison.OrdinalIgnoreCase))
             : null;
         if (facePreview != null) facePreview.DiffuseOverride = null;
         if (materials.Count == 0 && facePreview == null)
@@ -1083,10 +1089,26 @@ public partial class MeshRenderer
         }
 
         PackageCache cache = MeshContext.PackageCache;
+        var drellSkin = IsDrellMorph ? DrellSkinOverride : null;
         foreach (MorphTextureOverrideItem texture in MorphTextureOverrides)
         {
             string cacheKey = texture.ImportedAssetPath ?? texture.EntryIndex.ToString();
-            if (!MorphTexturePreviewCache.TryGetValue(cacheKey, out MorphTexturePreviewResolution resolution))
+            MorphTexturePreviewResolution resolution;
+            if (texture == drellSkin && texture.EntryIndex == 0 && DrellSkinTint.Parse(texture.ImportedAssetPath) is { } tint)
+            {
+                // Never add one GPU texture per picker change to the shared cache.
+                try
+                {
+                    resolution = PreviewDrellTint(tint);
+                }
+                catch (Exception ex)
+                {
+                    DisposeDrellPreview();
+                    MorphEditorStatus = $"Could not preview Drell skin tint. {ex.Message}";
+                    continue;
+                }
+            }
+            else if (!MorphTexturePreviewCache.TryGetValue(cacheKey, out resolution))
             {
                 IEntry textureEntry = texture.ImportedAssetPath is { } importedPath
                     ? ResolveMorphRonAsset(importedPath, "Texture2D", cache)
@@ -1119,7 +1141,7 @@ public partial class MeshRenderer
                 texture.ResolvedPath += " (unavailable; using material texture)";
                 continue;
             }
-            if (facePreview != null && texture.Name.Equals("TUR_HED_Diff", StringComparison.OrdinalIgnoreCase))
+            if (facePreview != null && texture.Name.Equals(diffuse, StringComparison.OrdinalIgnoreCase))
                 facePreview.DiffuseOverride = resolution.CachedTexture;
             foreach (MaterialRenderProxy material in materials)
             {
@@ -1156,7 +1178,7 @@ public partial class MeshRenderer
         }
     }
 
-    private void OverrideMorph_Click(object sender, RoutedEventArgs e)
+    private async void OverrideMorph_Click(object sender, RoutedEventArgs e)
     {
         if (CurrentLoadedExport is null || !CanOverrideMorph)
         {
@@ -1164,10 +1186,13 @@ public partial class MeshRenderer
         }
         try
         {
-            WriteMorphEditorValues(CurrentLoadedExport);
-            HasUnsavedMorphChanges = false;
-            MorphEditorStatus = MorphOverrideCompletedOverride?.Invoke(CurrentLoadedExport)
-                                ?? $"Overwrote {CurrentLoadedExport.InstancedFullPath}.";
+            await SaveWithDrellTintAsync(() =>
+            {
+                WriteMorphEditorValues(CurrentLoadedExport);
+                HasUnsavedMorphChanges = false;
+                MorphEditorStatus = MorphOverrideCompletedOverride?.Invoke(CurrentLoadedExport)
+                                    ?? $"Overwrote {CurrentLoadedExport.InstancedFullPath}.";
+            });
         }
         catch (Exception exception)
         {
@@ -1175,7 +1200,7 @@ public partial class MeshRenderer
         }
     }
 
-    private void SaveMorphAsNew_Click(object sender, RoutedEventArgs e)
+    private async void SaveMorphAsNew_Click(object sender, RoutedEventArgs e)
     {
         if (CurrentLoadedExport is null || !CanEditMorph)
         {
@@ -1190,15 +1215,18 @@ public partial class MeshRenderer
         }
         try
         {
-            string trimmedName = name.Trim();
-            ExportEntry clone = MorphSaveTargetCreatorOverride?.Invoke(CurrentLoadedExport, trimmedName)
-                                ?? EntryCloner.CloneTree(CurrentLoadedExport);
-            clone.ObjectName = new NameReference(trimmedName);
-            EnsureNewMorphHasIndependentMaterialOverride(clone);
-            WriteMorphEditorValues(clone);
-            HasUnsavedMorphChanges = false;
-            MorphEditorStatus = MorphSaveAsNewCompletedOverride?.Invoke(clone)
-                                ?? $"Created export {clone.UIndex}: {clone.InstancedFullPath}.";
+            await SaveWithDrellTintAsync(() =>
+            {
+                string trimmedName = name.Trim();
+                ExportEntry clone = MorphSaveTargetCreatorOverride?.Invoke(CurrentLoadedExport, trimmedName)
+                                    ?? EntryCloner.CloneTree(CurrentLoadedExport);
+                clone.ObjectName = new NameReference(trimmedName);
+                EnsureNewMorphHasIndependentMaterialOverride(clone);
+                WriteMorphEditorValues(clone);
+                HasUnsavedMorphChanges = false;
+                MorphEditorStatus = MorphSaveAsNewCompletedOverride?.Invoke(clone)
+                                    ?? $"Created export {clone.UIndex}: {clone.InstancedFullPath}.";
+            });
         }
         catch (Exception exception)
         {
@@ -1288,6 +1316,19 @@ public partial class MeshRenderer
 
     private void WriteMaterialOverrideValues(ExportEntry materialOverride)
     {
+        int TextureIndex(MorphTextureOverrideItem item)
+        {
+            if (item.ImportedAssetPath is not { } path) return item.EntryIndex;
+            if (IsDrellMorph && item == DrellSkinOverride && DrellSkinTint.Parse(path) is { } tint)
+            {
+                var diffuse = DrellSkinTint.GetOrCreate(materialOverride.FileRef, tint, preparedDrellTint);
+                if (diffuse.FileRef == CurrentLoadedExport.FileRef)
+                    item.SetTextureReference(diffuse, diffuse.InstancedFullPath);
+                return diffuse.UIndex;
+            }
+            return GetMorphRonAssetIndex(materialOverride.FileRef, path, "Texture2D");
+        }
+
         PropertyCollection properties = materialOverride.GetProperties();
         properties.RemoveNamedProperty("m_aScalarOverrides");
         properties.RemoveNamedProperty("m_aColorOverrides");
@@ -1304,9 +1345,7 @@ public partial class MeshRenderer
         properties.Add(new ArrayProperty<StructProperty>(MorphTextureOverrides.Select(texture =>
             new StructProperty("TextureParameter", false,
                 new NameProperty(texture.Name, "nName"),
-                new ObjectProperty(texture.ImportedAssetPath is { } path
-                    ? GetMorphRonAssetIndex(materialOverride.FileRef, path, "Texture2D")
-                    : texture.EntryIndex, "m_pTexture"))), "m_aTextureOverrides"));
+                new ObjectProperty(TextureIndex(texture), "m_pTexture"))), "m_aTextureOverrides"));
         materialOverride.WriteProperties(properties);
     }
 
@@ -1415,6 +1454,12 @@ public partial class MeshRenderer
         if (strength <= 0f)
         {
             MorphEditorStatus = "Randomization strength is 0%; the current morph and material values were left unchanged.";
+            return;
+        }
+
+        if (IsDrellMorph)
+        {
+            RandomizeDrell(strength, Random.Shared);
             return;
         }
 
@@ -1856,6 +1901,7 @@ public partial class MeshRenderer
         ClearMorphViewportSelection();
         UnloadMorphFaceFx();
         DisposeMorphAttachments();
+        DisposeDrellPreview();
         MorphPreviewReady = false;
         MorphMaterialPreviewTimer?.Stop();
         MorphTexturePreviewCache.Clear();
@@ -1880,6 +1926,7 @@ public partial class MeshRenderer
             MorphSkinningInfluences = [];
             MorphBaseHeadExport = null;
             RefreshTurianTattoos(reset: true);
+            RefreshDrellSkin();
             MorphPreviewSkeletalMesh = null;
             RemoveMorphHairMesh = false;
             ImportedMorphAccessoryPaths = null;
@@ -2075,6 +2122,14 @@ public sealed class MorphTextureOverrideItem : MorphRegionEditorItem
     }
     internal string ImportedAssetPath { get; set; }
     public string ResolvedPath { get => _resolvedPath; internal set => SetProperty(ref _resolvedPath, value); }
+
+    // Update the entry and path together without firing a second manual edit.
+    internal void SetTextureReference(ExportEntry texture, string path)
+    {
+        ImportedAssetPath = texture == null ? path : null;
+        ResolvedPath = path;
+        SetProperty(ref _entryIndex, texture?.UIndex ?? 0, nameof(EntryIndex));
+    }
 
     public MorphTextureOverrideItem(string name, int entryIndex, Action changed)
     {

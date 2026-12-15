@@ -18,7 +18,7 @@ internal sealed record MorphMesh(string Name, string Path, MorphMeshSource[] Sou
 {
     // Hat meshes often live in BIOG_*_HIR packages. Classify the object, not its outer packages.
     public bool IsHair { get; } = HasToken(Name, "HIR", "HAIR") || Name.StartsWith("Hair", StringComparison.OrdinalIgnoreCase);
-    public bool IsGear { get; } = HasToken(Name, "HAT", "HLM", "HLMT", "HELM", "HELMET", "VISOR", "GLASSES", "MASK", "ACC", "CAP", "GOGGLES");
+    public bool IsGear { get; } = HasToken(Name, "HAT", "HGR", "HLM", "HLMT", "HELM", "HELMET", "VISOR", "GLASSES", "MASK", "ACC", "CAP", "GOGGLES");
     private static bool HasToken(string name, params string[] tokens) =>
         name.Split('_').Any(part => tokens.Contains(part, StringComparer.OrdinalIgnoreCase));
 
@@ -73,13 +73,19 @@ internal sealed class MorphCatalog
                 yield return species;
                 if (species == BioMorphSpecies.Turian) yield return BioMorphSpecies.TurianFemale;
             }
+            yield return BioMorphSpecies.Drell;
         }
     }
 
     public MorphDraft CreateDraft(MEGame game, BioMorphSpecies species, CancellationToken token)
     {
-        bool female = species == BioMorphSpecies.TurianFemale;
-        return new MorphDraft(game, Heads[female ? BioMorphSpecies.Turian : species], token, female);
+        var source = species switch
+        {
+            BioMorphSpecies.Drell => null, // The complete head is bundled, including for LE1.
+            BioMorphSpecies.TurianFemale => Heads[BioMorphSpecies.Turian],
+            _ => Heads[species]
+        };
+        return new MorphDraft(game, source, token, species);
     }
 
     public static async Task<MorphCatalog> LoadAsync(MEGame game, CancellationToken token)
@@ -145,21 +151,41 @@ internal sealed class MorphDraft : IDisposable
     public ExportEntry Face { get; }
     private readonly ExportEntry[] bundledTextures = [];
 
-    public MorphDraft(MEGame game, MorphMesh source, CancellationToken token, bool femaleTurian = false)
+    public MorphDraft(MEGame game, MorphMesh source, CancellationToken token, BioMorphSpecies species = BioMorphSpecies.Unknown)
     {
         if (game is not (MEGame.LE1 or MEGame.LE2 or MEGame.LE3)) throw new ArgumentOutOfRangeException(nameof(game));
-        Package = MEPackageHandler.CreateMemoryEmptyPackage($"MorphPreview_{Guid.NewGuid():N}.pcc", game);
+        token.ThrowIfCancellationRequested();
+        string path = $"MorphPreview_{Guid.NewGuid():N}.pcc";
+        Package = species == BioMorphSpecies.Drell
+            ? DrellMorph.OpenTemplate(game, path)
+            : MEPackageHandler.CreateMemoryEmptyPackage(path, game);
         try
         {
+            if (species == BioMorphSpecies.Drell)
+            {
+                Face = DrellMorph.Create(Package, token, out bundledTextures);
+                return;
+            }
             var head = source.PortInto(Package, token);
             token.ThrowIfCancellationRequested();
-            Face = femaleTurian ? TurianFemaleMorph.Create(head, out bundledTextures) : CreateFace(head);
+            Face = species == BioMorphSpecies.TurianFemale ? TurianFemaleMorph.Create(head, out bundledTextures) : CreateFace(head);
         }
         catch
         {
             Dispose();
             throw;
         }
+    }
+
+    internal static ExportEntry CopyTexture(ExportEntry original, ExportEntry group)
+    {
+        var texture = group.FileRef.CreateExport(original.ObjectName, "Texture2D", group, indexed: false);
+        texture.ObjectFlags = original.ObjectFlags;
+        // Include the LE1/LE2 source-art header without decoding the cooked mip chain.
+        var binary = ObjectBinary.From<UTexture2D>(original);
+        binary.SourceArt = [];
+        texture.WritePropertiesAndBinary(original.GetProperties(), binary);
+        return texture;
     }
 
     internal static ExportEntry CreateFace(ExportEntry head)
@@ -220,11 +246,16 @@ internal sealed class MorphDraft : IDisposable
         if (ValidateName(destination, parent, name) is { } error) throw new InvalidDataException(error);
         var props = Face.GetProperties();
         var material = props.GetProp<ObjectProperty>("m_oMaterialOverrides").ResolveToEntry(Package) as ExportEntry;
+        var textures = new List<ExportEntry>(bundledTextures);
         foreach (var texture in material.GetProperty<ArrayProperty<StructProperty>>("m_aTextureOverrides")?.AsEnumerable() ?? [])
         {
             var value = texture.GetProp<ObjectProperty>("m_pTexture");
-            if (value is { Value: not 0 } && (value.ResolveToEntry(Package) is not ExportEntry asset || !asset.IsTexture()))
+            if (value is not { Value: not 0 }) continue;
+            if (value.ResolveToEntry(Package) is not ExportEntry asset || !asset.IsTexture())
                 throw new InvalidDataException($"Texture {texture.GetProp<NameProperty>("nName")?.Value} must reference a texture in the preview package.");
+            // Custom Drell tints are baked after the draft is created. Include only the chosen one.
+            if (DrellSkinTint.Parse(asset.InstancedFullPath) != null && !textures.Contains(asset))
+                textures.Add(asset);
         }
 
         // ImportAndRelinkEntries also checks the source's root path when given a destination
@@ -235,14 +266,20 @@ internal sealed class MorphDraft : IDisposable
         Face.ObjectName = new NameReference(dependencyConflict || destination.FindEntry(name) != null
             ? $"MorphDraft_{Guid.NewGuid():N}" : name);
         var head = props.GetProp<ObjectProperty>("m_oBaseHead").ResolveToEntry(Package) as ExportEntry;
-        if (!TurianFemaleMorph.IsHead(head)) return ImportFace(destination, parent, name);
+        if (bundledTextures.Length == 0) return ImportFace(destination, parent, name);
 
         // Name the draft mesh before relinking so the importer cannot bind to a previous face's mesh.
         var originalName = head.ObjectName;
         try
         {
-            head.ObjectName = TurianFemaleMorph.UniqueHeadName(destination, name);
-            return MorphTextureCache.Import(destination, bundledTextures, () => ImportFace(destination, parent, name));
+            string prefix = DrellMorph.IsHead(head) ? DrellMorph.HeadPrefix : TurianFemaleMorph.HeadPrefix;
+            string uniqueName;
+            do
+            {
+                uniqueName = $"{prefix}{name}_{Guid.NewGuid().ToString("N")[..12]}_MDL";
+            } while (destination.FindEntry($"{head.ParentInstancedFullPath}.{uniqueName}") != null);
+            head.ObjectName = uniqueName;
+            return MorphTextureCache.Import(destination, textures, () => ImportFace(destination, parent, name));
         }
         finally
         {

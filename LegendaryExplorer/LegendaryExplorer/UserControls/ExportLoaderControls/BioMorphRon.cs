@@ -59,6 +59,8 @@ public partial class MeshRenderer
     {
         if (WorkingMorphLods.Length > 4) throw new InvalidDataException("Trilogy Save Editor supports at most four head morph LODs.");
         PropertyCollection properties = CurrentLoadedExport.GetProperties();
+        // The Drell library uses the same paths in each draft, even when the outer PCC name changes.
+        var drellSkin = IsDrellMorph && DrellTint != null ? DrellSkinOverride : null;
         return new HeadMorph
         {
             HairMesh = RemoveMorphHairMesh ? "None"
@@ -71,7 +73,7 @@ public partial class MeshRenderer
             ScalarParameters = MorphScalarOverrides.ToDictionary(scalar => scalar.Name, scalar => scalar.Value),
             VectorParameters = MorphColorOverrides.ToDictionary(color => color.Name, color => color.Value),
             TextureParameters = MorphTextureOverrides.ToDictionary(texture => texture.Name,
-                texture => texture.ImportedAssetPath ?? MorphRonAssetPath(texture.EntryIndex))
+                texture => texture == drellSkin ? DrellSkinPath : texture.ImportedAssetPath ?? MorphRonAssetPath(texture.EntryIndex))
         };
 
         List<Vector3> Lod(int index) => index < WorkingMorphLods.Length ? [.. WorkingMorphLods[index] ?? []] : [];
@@ -131,6 +133,7 @@ public partial class MeshRenderer
             // In Create morph, the visible Asset Database selection owns both hair and gear.
             ImportedMorphAccessoryPaths = IsMorphDraft ? null : morph.AccessoryMeshes.ToList();
             RefreshTurianTattoos(reset: true);
+            RefreshDrellSkin();
             MorphTexturePreviewCache.Clear();
             ClearMorphViewportSelection();
             InvalidateMorphRegions();

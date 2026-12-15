@@ -20,7 +20,7 @@ internal static class TurianFemaleMorph
     private const string Group = "LEX_TurianFemale";
     internal const string LibraryHead = "TUF_HED_PROBase_MDL";
     internal const string HeadPath = Group + "." + LibraryHead;
-    private const string HeadPrefix = "TUF_HED_LEX_";
+    internal const string HeadPrefix = "TUF_HED_LEX_";
     internal const string FaceMaterialPath = Group + ".TUF_HED_PROBase_MAT_1a";
     internal const string LegacyDiffuse = Group + ".TUF_HED_PROa_Diff";
     internal const string CleanDiffuse = Group + ".TUF_HED_PROa_Diff_Clean";
@@ -34,17 +34,6 @@ internal static class TurianFemaleMorph
             || head.ObjectName.Name.StartsWith(HeadPrefix, StringComparison.OrdinalIgnoreCase)
             && head.ObjectName.Name.EndsWith("_MDL", StringComparison.OrdinalIgnoreCase)
             && head.ParentInstancedFullPath.Equals(Group, StringComparison.OrdinalIgnoreCase));
-
-    internal static string UniqueHeadName(IMEPackage destination, string morphName)
-    {
-        // Separate even identically named morphs in different PCCs while sharing textures and materials.
-        string name;
-        do
-        {
-            name = $"{HeadPrefix}{morphName}_{Guid.NewGuid().ToString("N")[..12]}_MDL";
-        } while (destination.FindEntry($"{Group}.{name}") != null);
-        return name;
-    }
 
     internal static void AdaptRandomizedMaterials(Dictionary<string, float> scalars, Dictionary<string, LinearColor> colors)
     {
@@ -89,17 +78,6 @@ internal static class TurianFemaleMorph
         var group = draft.CreatePackageExport(Group);
         var textures = new Dictionary<string, ExportEntry>(StringComparer.OrdinalIgnoreCase);
 
-        ExportEntry CopyTexture(ExportEntry original)
-        {
-            var texture = draft.CreateExport(original.ObjectName, "Texture2D", group, indexed: false);
-            texture.ObjectFlags = original.ObjectFlags;
-            // Re-serialize to include the LE1/LE2 source-art header without decoding the mip chain.
-            var binary = ObjectBinary.From<UTexture2D>(original);
-            binary.SourceArt = [];
-            texture.WritePropertiesAndBinary(original.GetProperties(), binary);
-            return texture;
-        }
-
         foreach (var item in defaults.GetProp<ArrayProperty<StructProperty>>("m_aTextureOverrides"))
         {
             var name = item.GetProp<NameProperty>("nName");
@@ -111,7 +89,7 @@ internal static class TurianFemaleMorph
                 if (name.Value == "TUR_HED_Norm") original = library.FindExport(Group + ".TUF_HED_PROa_Norm_BC5");
             }
 
-            var texture = CopyTexture(original);
+            var texture = MorphDraft.CopyTexture(original, group);
             textures.Add(name.Value.Name, texture);
             reference.Value = texture.UIndex;
         }
@@ -124,7 +102,7 @@ internal static class TurianFemaleMorph
         // The male region mask cuts through the female markings. The face override enables the
         // tattoo over the same UVs. A single resident black block disables it in all three shaders.
         textures.Add("TUR_HED_Mask", textures["TUR_HED_Tatt"]);
-        textures["TUR_HED_Tatt"] = CopyTexture(library.FindExport(NoTattoo));
+        textures["TUR_HED_Tatt"] = MorphDraft.CopyTexture(library.FindExport(NoTattoo), group);
         using var cache = new PackageCache();
         using var options = new RelinkerOptionsPackage { Cache = cache, ImportExportDependencies = true };
         for (int slot = 0; slot < templateMaterials.Length; slot++)
