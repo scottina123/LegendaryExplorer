@@ -26,6 +26,159 @@ public class MorphRonTests
     public static void Initialize(TestContext _) => LegendaryExplorerCoreLib.InitLib(TaskScheduler.Default);
 
     [STATestMethod]
+    public void HistoryJumpsBetweenRonAndManualEditsAndBranchesFromASavedState()
+    {
+        using var package = MEPackageHandler.CreateMemoryEmptyPackage("History.pcc", MEGame.LE3);
+        var morph = CreateMorph(package);
+        using var editor = CreateEditor(morph);
+        string Live() => ((HeadMorph)Invoke(editor, "CreateMorphRon")).ToRon();
+        string initial = Live();
+        int count = package.ExportCount;
+        Assert.IsFalse(editor.MorphUndoCommand.CanExecute(null));
+        Invoke(editor, "ImportMorphRon", CreateRon());
+        string imported = Live();
+        Assert.HasCount(1, editor.MorphUndoDescriptions.ToArray());
+        editor.MorphFeatureItems.Single().Value = 0.8f;
+        editor.MorphSkeletonItems.Single().X = -4;
+        editor.MorphScalarOverrides.Single().Value = .85f;
+        editor.MorphColorOverrides.Single().B = .96f;
+        editor.MorphTextureOverrides.Single().Name = "Face";
+        string edited = Live();
+        Assert.HasCount(6, editor.MorphUndoDescriptions.ToArray());
+        Assert.IsTrue(editor.MorphUndoButton.IsEnabled);
+        editor.MorphUndoCommand.Execute(5);
+        Assert.AreEqual(imported, Live());
+        Assert.IsTrue(editor.MorphRedoButton.IsEnabled);
+        editor.MorphUndoCommand.Execute(null);
+        Assert.AreEqual(initial, Live());
+        Assert.IsFalse(editor.HasUnsavedMorphChanges);
+        Invoke(editor, "MorphHistory_Opened", null, new RoutedEventArgs());
+        Assert.AreEqual(7, editor.MorphHistorySteps.Items.Count);
+        Assert.AreEqual(0, editor.MorphHistorySteps.SelectedIndex);
+        Invoke(editor, "GoToMorphHistoryPosition", 6);
+        Assert.AreEqual(edited, Live());
+        Assert.AreEqual(count, package.ExportCount);
+        Assert.IsFalse(editor.MorphRedoCommand.CanExecute(null));
+
+        Invoke(editor, "MarkMorphSaved");
+        editor.MorphUndoCommand.Execute(2);
+        Assert.IsTrue(editor.HasUnsavedMorphChanges);
+        editor.MorphRedoCommand.Execute(2);
+        Assert.IsFalse(editor.HasUnsavedMorphChanges);
+        editor.MorphUndoCommand.Execute(null);
+        editor.MorphFeatureItems.Single().Value = -.4f;
+        Assert.IsFalse(editor.MorphRedoCommand.CanExecute(null));
+        Assert.IsTrue(editor.HasUnsavedMorphChanges);
+        Invoke(editor, "UnloadMorphEditor");
+        Assert.IsFalse(editor.MorphUndoCommand.CanExecute(null));
+        Assert.IsFalse(editor.MorphRedoCommand.CanExecute(null));
+    }
+
+    [STATestMethod]
+    public void HistoryMergesOneContinuousEditAndKeepsSeparateGestures()
+    {
+        using var package = MEPackageHandler.CreateMemoryEmptyPackage("SliderHistory.pcc", MEGame.LE3);
+        using var editor = CreateEditor(CreateMorph(package));
+        Invoke(editor, "ImportMorphRon", CreateRon());
+        var history = (LegendaryExplorer.Tools.LevelEditor.UndoHistory)typeof(MeshRenderer)
+            .GetField("morphHistory", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor);
+        object gesture = new();
+        history.ContinuousEdit = () => gesture;
+        foreach (float value in new[] { .4f, .5f, .6f, .7f }) editor.MorphFeatureItems.Single().Value = value;
+        gesture = new object();
+        editor.MorphFeatureItems.Single().Value = .8f;
+        editor.MorphFeatureItems.Single().Value = .9f;
+        Assert.HasCount(3, editor.MorphUndoDescriptions.ToArray());
+        editor.MorphUndoCommand.Execute(null);
+        Assert.AreEqual(.7f, editor.MorphFeatureItems.Single().Value);
+        editor.MorphUndoCommand.Execute(null);
+        Assert.AreEqual(.3f, editor.MorphFeatureItems.Single().Value);
+        editor.MorphRedoCommand.Execute(2);
+        Assert.AreEqual(.9f, editor.MorphFeatureItems.Single().Value);
+        editor.IsMorphEditorReadOnly = true;
+        Assert.IsFalse(editor.MorphUndoCommand.CanExecute(null));
+        editor.MorphUndoCommand.Execute(null);
+        Assert.AreEqual(.9f, editor.MorphFeatureItems.Single().Value);
+    }
+
+    [STATestMethod]
+    public void UndoAndRedoTattoosRestoreBothStrengthsAndTheTextureMask()
+    {
+        using var library = MEPackageHandler.OpenMEPackage(TurianFemaleMorph.LibraryPath, forceLoadFromDisk: true);
+        using var editor = CreateEditor(library.FindExport("TurianFemale"));
+        var first = editor.MorphScalarOverrides.Single(x => x.Name == "TUR_HED_Tatt_01_Scalar");
+        var second = editor.MorphScalarOverrides.Single(x => x.Name == "TUR_HED_Tatt_02_Scalar");
+        first.Value = .7f;
+        second.Value = .3f;
+        var before = ((HeadMorph)Invoke(editor, "CreateMorphRon")).ToRon();
+        editor.TurianTattoosEnabled = false;
+        var disabled = ((HeadMorph)Invoke(editor, "CreateMorphRon")).ToRon();
+        Assert.AreNotEqual(before, disabled);
+        editor.MorphUndoCommand.Execute(null);
+        Assert.AreEqual(before, ((HeadMorph)Invoke(editor, "CreateMorphRon")).ToRon());
+        editor.MorphRedoCommand.Execute(null);
+        Assert.AreEqual(disabled, ((HeadMorph)Invoke(editor, "CreateMorphRon")).ToRon());
+        editor.TurianTattoosEnabled = true;
+        Assert.AreEqual(before, ((HeadMorph)Invoke(editor, "CreateMorphRon")).ToRon());
+    }
+
+    [STATestMethod]
+    public void DraftHistoryRestoresRandomizationManualBonesAndCustomTintTogether()
+    {
+        using var draft = new MorphDraft(MEGame.LE3, null, default, BioMorphSpecies.Drell);
+        using var editor = CreateEditor(draft.Face);
+        editor.IsMorphDraft = true;
+        var head = draft.Package.GetUExport(draft.Face.GetProperty<ObjectProperty>("m_oBaseHead").Value);
+        var catalog = (System.Runtime.CompilerServices.ITuple)Invoke(editor, "LoadMorphTargetCatalog", draft.Face, head);
+        typeof(MeshRenderer).GetField("MorphTargets", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(editor, catalog[0]);
+        Invoke(editor, "CompleteMorphEditorPreviewLoad");
+        string Live() => ((HeadMorph)Invoke(editor, "CreateMorphRon")).ToRon();
+        var initial = Live();
+        editor.HideMorphGear = true;
+        editor.HideMorphHair = true;
+        editor.LockDrellSkinTones = false;
+        Assert.IsFalse(editor.MorphUndoCommand.CanExecute(null));
+        editor.MorphSkeletonItems.First().Y += 2;
+        editor.DrellTint = System.Windows.Media.Colors.DarkOrchid;
+        var manual = Live();
+        int exports = draft.Package.ExportCount;
+        editor.RandomizeDrell(1, new Random(87));
+        var randomized = Live();
+        Assert.AreNotEqual(manual, randomized);
+        Assert.HasCount(3, editor.MorphUndoDescriptions.ToArray());
+        editor.MorphUndoCommand.Execute(null);
+        Assert.AreEqual(manual, Live());
+        Assert.AreEqual(System.Windows.Media.Colors.DarkOrchid, editor.DrellTint);
+        editor.MorphUndoCommand.Execute(2);
+        Assert.AreEqual(initial, Live());
+        Assert.IsFalse(editor.HasUnsavedMorphChanges);
+        editor.MorphRedoCommand.Execute(3);
+        Assert.AreEqual(randomized, Live());
+        Assert.IsTrue(editor.HideMorphGear && editor.HideMorphHair);
+        Assert.AreEqual(exports, draft.Package.ExportCount);
+    }
+
+    [STATestMethod]
+    public void UndoRestoresOriginalHairAndGearAfterAnOverride()
+    {
+        using var package = MEPackageHandler.CreateMemoryEmptyPackage("HairHistory.pcc", MEGame.LE3);
+        var morph = CreateMorph(package);
+        var gear = package.CreateExport("Hat", "SkeletalMesh");
+        morph.WriteProperty(new ArrayProperty<ObjectProperty>(new[] { new ObjectProperty(gear) }, "m_oOtherMeshes"));
+        using var editor = CreateEditor(morph);
+        var initial = (HeadMorph)Invoke(editor, "CreateMorphRon");
+        Invoke(editor, "ImportMorphRon", CreateRon());
+        Invoke(editor, "BaldinatorMorph_Click", null, new RoutedEventArgs());
+        Invoke(editor, "WriteMorphEditorValues", morph);
+        Assert.AreEqual(0, morph.GetProperty<ObjectProperty>("m_oHairMesh").Value);
+        editor.MorphUndoCommand.Execute(2);
+        Assert.AreEqual(initial.ToRon(), ((HeadMorph)Invoke(editor, "CreateMorphRon")).ToRon());
+        Invoke(editor, "WriteMorphEditorValues", morph);
+        Assert.AreEqual(initial.HairMesh, morph.GetProperty<ObjectProperty>("m_oHairMesh").ResolveToEntry(package).MemoryFullPath);
+        Assert.AreEqual(gear.UIndex, morph.GetProperty<ArrayProperty<ObjectProperty>>("m_oOtherMeshes").Single().Value);
+    }
+
+    [STATestMethod]
     public void DrellSelectorAndRandomizerPersistTheSelectedSkinAndSculpt()
     {
         using var draft = new MorphDraft(MEGame.LE3, null, default, BioMorphSpecies.Drell);

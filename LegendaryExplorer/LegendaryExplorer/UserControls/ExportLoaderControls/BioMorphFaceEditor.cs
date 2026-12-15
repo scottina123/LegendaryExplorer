@@ -254,6 +254,7 @@ public partial class MeshRenderer
 
     private bool InitializeMorphEditor(ExportEntry morphExport, PackageCache assetCache)
     {
+        ResetMorphHistory();
         SuppressMorphEditorChanges = true;
         try
         {
@@ -272,6 +273,8 @@ public partial class MeshRenderer
             BaseSkeletonPositions = new Dictionary<string, Vector3>(StringComparer.OrdinalIgnoreCase);
 
             PropertyCollection properties = morphExport.GetProperties();
+            loadedMorphHair = properties.GetProp<ObjectProperty>("m_oHairMesh")?.Value ?? 0;
+            loadedMorphGear = properties.GetProp<ArrayProperty<ObjectProperty>>("m_oOtherMeshes")?.Select(p => p.Value).ToArray();
             if (properties.GetProp<ObjectProperty>("m_oBaseHead")?.ResolveToExport(morphExport.FileRef, assetCache) is not { } baseHead)
             {
                 MorphEditorStatus = "m_oBaseHead does not resolve to a SkeletalMesh export.";
@@ -334,6 +337,7 @@ public partial class MeshRenderer
             MorphTargetStatus = "Locating the MorphTargetSet for m_oBaseHead…";
             HasMorphEditorData = true;
             HasUnsavedMorphChanges = false;
+            SetInitialMorphState();
             return true;
         }
         finally
@@ -586,14 +590,18 @@ public partial class MeshRenderer
         }
         ApplyMorphMaterialOverridePreview();
         MorphPreviewReady = true;
+        if (!HasUnsavedMorphChanges) SetInitialMorphState();
     }
 
     private void OnMorphFeatureChanged()
     {
-        if (SuppressMorphEditorChanges)
-        {
-            return;
-        }
+        if (SuppressMorphEditorChanges) return;
+        UpdateMorphFeatures();
+        MarkMorphChanged();
+    }
+
+    private void UpdateMorphFeatures()
+    {
         bool groupsChanged = false;
         foreach (MorphFeatureEditorItem feature in MorphFeatureItems)
         {
@@ -609,7 +617,6 @@ public partial class MeshRenderer
             RefreshMorphFeatureGroups();
         }
         RecalculateMorphFromFeatures();
-        MarkMorphChanged();
     }
 
     private void RecalculateMorphFromFeatures()
@@ -636,6 +643,7 @@ public partial class MeshRenderer
             AccumulateBoneDeltas(current.Name, current.Value, boneDeltas);
         }
 
+        bool suppressed = SuppressMorphEditorChanges;
         SuppressMorphEditorChanges = true;
         try
         {
@@ -657,7 +665,7 @@ public partial class MeshRenderer
         }
         finally
         {
-            SuppressMorphEditorChanges = false;
+            SuppressMorphEditorChanges = suppressed;
         }
         UpdateMorphSkeletonPreview();
     }
@@ -983,7 +991,7 @@ public partial class MeshRenderer
             {
                 SuppressMorphEditorChanges = false;
             }
-            OnMorphMaterialChanged();
+            UpdateMorphMaterial(value ? "Enable tattoos" : "Disable tattoos");
         }
     }
 
@@ -1022,7 +1030,9 @@ public partial class MeshRenderer
         }
     }
 
-    private void OnMorphMaterialChanged()
+    private void OnMorphMaterialChanged() => UpdateMorphMaterial(null);
+
+    private void UpdateMorphMaterial(string description)
     {
         if (SuppressMorphEditorChanges)
         {
@@ -1032,7 +1042,7 @@ public partial class MeshRenderer
         if (IsDrellMorph) RefreshDrellSkin();
         QueueMorphMaterialOverridePreview();
         UpdateMorphEditorRegionAccents();
-        MarkMorphChanged();
+        MarkMorphChanged(description);
     }
 
     private void QueueMorphMaterialOverridePreview()
@@ -1170,14 +1180,6 @@ public partial class MeshRenderer
         }
     }
 
-    private void MarkMorphChanged()
-    {
-        if (!SuppressMorphEditorChanges)
-        {
-            HasUnsavedMorphChanges = true;
-        }
-    }
-
     private async void OverrideMorph_Click(object sender, RoutedEventArgs e)
     {
         if (CurrentLoadedExport is null || !CanOverrideMorph)
@@ -1189,7 +1191,7 @@ public partial class MeshRenderer
             await SaveWithDrellTintAsync(() =>
             {
                 WriteMorphEditorValues(CurrentLoadedExport);
-                HasUnsavedMorphChanges = false;
+                MarkMorphSaved();
                 MorphEditorStatus = MorphOverrideCompletedOverride?.Invoke(CurrentLoadedExport)
                                     ?? $"Overwrote {CurrentLoadedExport.InstancedFullPath}.";
             });
@@ -1223,7 +1225,7 @@ public partial class MeshRenderer
                 clone.ObjectName = new NameReference(trimmedName);
                 EnsureNewMorphHasIndependentMaterialOverride(clone);
                 WriteMorphEditorValues(clone);
-                HasUnsavedMorphChanges = false;
+                MarkMorphSaved();
                 MorphEditorStatus = MorphSaveAsNewCompletedOverride?.Invoke(clone)
                                     ?? $"Created export {clone.UIndex}: {clone.InstancedFullPath}.";
             });
@@ -1258,6 +1260,11 @@ public partial class MeshRenderer
         if (RemoveMorphHairMesh)
         {
             properties.AddOrReplaceProp(new ObjectProperty(0, "m_oHairMesh"));
+        }
+        else if (!IsMorphDraft && loadedMorphHair != 0 && target.FileRef == CurrentLoadedExport.FileRef)
+        {
+            // Undoing Baldinator can restore hair even after an earlier Override cleared it.
+            properties.AddOrReplaceProp(new ObjectProperty(loadedMorphHair, "m_oHairMesh"));
         }
         properties.RemoveNamedProperty("m_aMorphFeatures");
         properties.RemoveNamedProperty("m_aFinalSkeleton");
@@ -1401,7 +1408,7 @@ public partial class MeshRenderer
         {
             SuppressMorphEditorChanges = false;
         }
-        MarkMorphChanged();
+        MarkMorphChanged("Remove hair with Baldinator");
         MorphEditorStatus = result.RemovedHairMorphs
             ? "Hair mesh and hairstyle morphs removed."
             : "Hair mesh removed. The face and scalp are unchanged.";
@@ -1664,9 +1671,9 @@ public partial class MeshRenderer
         RefreshMorphEditorFilters();
         if (randomizedValues is not null)
         {
-            OnMorphFeatureChanged();
+            UpdateMorphFeatures();
         }
-        OnMorphMaterialChanged();
+        UpdateMorphMaterial("Randomize morph");
         string geometryStatus = randomizedValues is null
             ? "Morph features were left unchanged because no compatible targets were found."
             : $"Randomized {randomizedValues.Count(value => value.Value != 0)} morph features.";
@@ -1898,6 +1905,7 @@ public partial class MeshRenderer
             return;
         }
         UnloadMorphRegionLabels();
+        ResetMorphHistory();
         ClearMorphViewportSelection();
         UnloadMorphFaceFx();
         DisposeMorphAttachments();
@@ -1976,7 +1984,7 @@ public sealed class MorphBoneEditorItem : MorphRegionEditorItem
     private readonly Action Changed;
     private string _name;
     private Vector3 ComputedPosition;
-    private Vector3 ManualOffset;
+    internal Vector3 ManualOffset { get; set; }
     private float _x;
     private float _y;
     private float _z;

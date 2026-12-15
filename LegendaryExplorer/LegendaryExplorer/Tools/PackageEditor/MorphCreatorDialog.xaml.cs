@@ -45,6 +45,11 @@ public partial class MorphCreatorDialog : NotifyPropertyChangedWindowBase
         Destination.ItemsSource = parents;
         Destination.SelectedItem = parents.FirstOrDefault(item => item.Export == selected) ?? parents[0];
         Editor.IsMorphDraft = true;
+        // The asset list and attachment buttons live outside the editor's keyboard scope.
+        KeyDown += (_, e) =>
+        {
+            if (!working && !Editor.IsKeyboardFocusWithin) Editor.HandleMorphHistoryShortcut(e);
+        };
         Editor.MorphSaveHelpText = "Import morph adds this face and its dependencies to the open package. Save the package in Package Editor.";
         Editor.DraftAttachmentsChanged += RefreshAttachments;
         Editor.PropertyChanged += Editor_PropertyChanged;

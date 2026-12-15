@@ -6,6 +6,7 @@
              xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
              xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
              xmlns:scene3D="clr-namespace:LegendaryExplorer.Tools.LevelEditor.Scene3D"
+             xmlns:level="clr-namespace:LegendaryExplorer.Tools.LevelEditor"
              xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
              xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
              xmlns:legendaryExplorer="clr-namespace:LegendaryExplorer"
@@ -200,7 +201,58 @@
                         Visibility="{Binding ShowMorphEditorPanel, Converter={StaticResource BoolToVisibilityConverter}}">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Top">
-                            <TextBlock Text="Morph Editor" FontWeight="Bold" FontSize="15"/>
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <StackPanel.Resources>
+                                        <ResourceDictionary Source="/LegendaryExplorer;component/Tools/LevelEditor/LevelEditorStyles.xaml"/>
+                                    </StackPanel.Resources>
+                                    <level:HistoryButton x:Name="MorphUndoButton" Command="{Binding MorphUndoCommand}"
+                                                         Descriptions="{Binding MorphUndoDescriptions}"/>
+                                    <level:HistoryButton x:Name="MorphRedoButton" Command="{Binding MorphRedoCommand}"
+                                                         Descriptions="{Binding MorphRedoDescriptions}" IsRedo="True"/>
+                                    <lexui:DropDownButton x:Name="MorphHistoryDropDown" Margin="6,0,0,0" Padding="6,2"
+                                                          Opened="MorphHistory_Opened" CloseOnFocusLoss="True" IsEnabled="{Binding CanEditMorph}"
+                                                          DropDownContentBackground="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                                                          ToolTip="View the full history and jump to an earlier or later edit.">
+                                        <TextBlock Text="History"/>
+                                        <lexui:DropDownButton.DropDownContent>
+                                            <DockPanel Width="360" Margin="6">
+                                                <TextBlock DockPanel.Dock="Top" Margin="2,0,2,5" Text="Double-click an edit or press Enter to jump to it."/>
+                                                <ListBox x:Name="MorphHistorySteps" MaxHeight="300" HorizontalContentAlignment="Stretch"
+                                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                         PreviewKeyDown="MorphHistorySteps_PreviewKeyDown">
+                                                    <ListBox.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <DockPanel Background="Transparent" Margin="2,3"
+                                                                       MouseLeftButtonDown="MorphHistoryStep_MouseLeftButtonDown">
+                                                                <TextBlock Width="32" Text="{Binding Position}" Opacity="0.75"/>
+                                                                <TextBlock DockPanel.Dock="Right" Text="Current" Margin="6,0,0,0"
+                                                                           Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                                                <TextBlock Text="{Binding Description}" TextWrapping="Wrap">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                                                    <Setter Property="FontWeight" Value="Bold"/>
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding IsUndone}" Value="True">
+                                                                                    <Setter Property="FontStyle" Value="Italic"/>
+                                                                                    <Setter Property="Opacity" Value="0.7"/>
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                            </DockPanel>
+                                                        </DataTemplate>
+                                                    </ListBox.ItemTemplate>
+                                                </ListBox>
+                                            </DockPanel>
+                                        </lexui:DropDownButton.DropDownContent>
+                                    </lexui:DropDownButton>
+                                </StackPanel>
+                                <TextBlock Text="Morph Editor" FontWeight="Bold" FontSize="15" VerticalAlignment="Center"/>
+                            </DockPanel>
                             <TextBlock Text="{Binding MorphBaseHeadPath}" TextWrapping="Wrap" Opacity="0.75" Margin="0,2,0,3"/>
                             <TextBlock Text="{Binding MorphHairMeshPath}" TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,3"/>
                             <TextBlock Text="{Binding MorphTargetStatus}" TextWrapping="Wrap" Margin="0,0,0,4"/>

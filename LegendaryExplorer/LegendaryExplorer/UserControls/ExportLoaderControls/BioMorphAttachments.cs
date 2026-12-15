@@ -75,6 +75,7 @@ public partial class MeshRenderer
                 load.AttachmentErrors.Add($"Could not render {export.ObjectName.Instanced}: {exception.Message}");
             }
         }
+        if (!HasUnsavedMorphChanges) SetInitialMorphState();
         return string.Join(" ", load.AttachmentErrors);
     }
 
@@ -145,6 +146,33 @@ public partial class MeshRenderer
         morphAttachments.Clear();
     }
 
+    // Keep only mesh references in history. Reuse live previews and build missing ones
+    // before releasing any of the current attachments in case an asset fails to load.
+    private bool RestoreMorphAttachments((ExportEntry Export, bool Hair)[] requested)
+    {
+        if (requested.SequenceEqual(morphAttachments.Select(a => (a.Export, a.Hair)))) return false;
+        var remaining = morphAttachments.ToList();
+        var restored = new List<MorphAttachment>();
+        try
+        {
+            foreach (var (export, hair) in requested)
+            {
+                var existing = remaining.FirstOrDefault(a => a.Export == export && a.Hair == hair);
+                if (existing != null) remaining.Remove(existing);
+                restored.Add(existing ?? BuildAttachment(export, ObjectBinary.From<SkeletalMesh>(export), hair));
+            }
+        }
+        catch
+        {
+            foreach (var added in restored.Except(morphAttachments)) added.Dispose();
+            throw;
+        }
+        foreach (var removed in remaining) removed.Dispose();
+        morphAttachments.Clear();
+        morphAttachments.AddRange(restored);
+        return true;
+    }
+
     private bool isMorphDraft;
     internal bool IsMorphDraft
     {
@@ -195,6 +223,7 @@ public partial class MeshRenderer
         }
         morphAttachments.Add(added);
         SyncDraftAttachments();
+        MarkMorphChanged(hair ? $"Set hair to {mesh.ObjectName.Instanced}" : $"Add gear {mesh.ObjectName.Instanced}");
         if (SelectedMorphFaceFxLine != null) PrepareMorphFaceFxLine();
         UpdateMorphAttachmentGeometry();
         ApplyMorphMaterialOverridePreview();
@@ -211,7 +240,11 @@ public partial class MeshRenderer
         if (item == null) return;
         morphAttachments.Remove(item);
         item.Dispose();
-        if (IsMorphDraft) SyncDraftAttachments();
+        if (IsMorphDraft)
+        {
+            SyncDraftAttachments();
+            MarkMorphChanged($"Remove {(item.Hair ? "hair" : "gear")} {item.Export.ObjectName.Instanced}");
+        }
     }
 
     private void SyncDraftAttachments()
@@ -223,7 +256,6 @@ public partial class MeshRenderer
         props.AddOrReplaceProp(new ObjectProperty(DraftHair?.UIndex ?? 0, "m_oHairMesh"));
         props.AddOrReplaceProp(new ArrayProperty<ObjectProperty>(DraftGear.Select(e => new ObjectProperty(e.UIndex)), "m_oOtherMeshes"));
         CurrentLoadedExport.WriteProperties(props);
-        MarkMorphChanged();
         DraftAttachmentsChanged?.Invoke();
     }
 

@@ -86,7 +86,7 @@ public partial class MeshRenderer
         if (!SuppressMorphEditorChanges)
         {
             OnPropertyChanged(nameof(FilteredMorphTextureOverrides));
-            OnMorphMaterialChanged();
+            UpdateMorphMaterial($"Set Drell skin tint to {DescribeDrellSkin(tint)}");
             MorphEditorStatus = $"Drell skin tint set to {DescribeDrellSkin(tint)}.";
         }
         return true;
@@ -200,9 +200,9 @@ public partial class MeshRenderer
             SuppressMorphEditorChanges = false;
         }
         RefreshMorphEditorFilters();
-        OnMorphFeatureChanged();
-        OnMorphMaterialChanged();
+        UpdateMorphFeatures();
         string skin = DescribeDrellSkin(tint);
+        UpdateMorphMaterial($"Randomize Drell morph ({skin})");
         MorphEditorStatus = $"Randomized {MorphTargets.Count} Drell features at {strength:P0} strength. Skin tone is {skin}.";
     }
 }

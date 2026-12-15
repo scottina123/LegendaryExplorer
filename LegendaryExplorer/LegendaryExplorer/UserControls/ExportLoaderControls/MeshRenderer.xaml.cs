@@ -833,6 +833,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             _renderSolid = !isMorphEditorMode;
             DataContext = this;
             LoadCommands();
+            if (isMorphEditorMode) InitializeMorphHistory();
             InitializeComponent();
             MeshContext = new MeshRenderContext
             {

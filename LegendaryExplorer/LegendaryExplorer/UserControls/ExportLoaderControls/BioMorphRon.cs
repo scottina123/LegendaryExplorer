@@ -18,6 +18,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls;
 public partial class MeshRenderer
 {
     private List<string> ImportedMorphAccessoryPaths;
+    // An override can replace the original attachment references while they are still
+    // reachable from undo. Only the creator maintains live references in a private PCC.
+    private int loadedMorphHair;
+    private int[] loadedMorphGear;
     private const string MorphRonFilter = "Trilogy Save Editor head morph (*.ron)|*.ron";
 
     private void ImportMorphRon_Click(object sender, RoutedEventArgs e)
@@ -58,15 +62,16 @@ public partial class MeshRenderer
     private HeadMorph CreateMorphRon()
     {
         if (WorkingMorphLods.Length > 4) throw new InvalidDataException("Trilogy Save Editor supports at most four head morph LODs.");
-        PropertyCollection properties = CurrentLoadedExport.GetProperties();
+        PropertyCollection draft = IsMorphDraft ? CurrentLoadedExport.GetProperties() : null;
         // The Drell library uses the same paths in each draft, even when the outer PCC name changes.
         var drellSkin = IsDrellMorph && DrellTint != null ? DrellSkinOverride : null;
         return new HeadMorph
         {
-            HairMesh = RemoveMorphHairMesh ? "None"
-                : MorphRonAssetPath(properties.GetProp<ObjectProperty>("m_oHairMesh")?.Value ?? 0),
-            AccessoryMeshes = ImportedMorphAccessoryPaths?.ToList()
-                ?? properties.GetProp<ArrayProperty<ObjectProperty>>("m_oOtherMeshes")?.Select(mesh => MorphRonAssetPath(mesh.Value)).ToList() ?? [],
+            HairMesh = RemoveMorphHairMesh ? "None" : MorphRonAssetPath(IsMorphDraft
+                ? draft.GetProp<ObjectProperty>("m_oHairMesh")?.Value ?? 0 : loadedMorphHair),
+            AccessoryMeshes = ImportedMorphAccessoryPaths?.ToList() ?? (IsMorphDraft
+                ? draft.GetProp<ArrayProperty<ObjectProperty>>("m_oOtherMeshes")?.Select(mesh => MorphRonAssetPath(mesh.Value)).ToList()
+                : loadedMorphGear?.Select(MorphRonAssetPath).ToList()) ?? [],
             MorphFeatures = MorphFeatureItems.ToDictionary(feature => feature.Name, feature => feature.Value),
             OffsetBones = MorphSkeletonItems.ToDictionary(bone => bone.Name, bone => bone.Position),
             Lod0Vertices = Lod(0), Lod1Vertices = Lod(1), Lod2Vertices = Lod(2), Lod3Vertices = Lod(3),
@@ -143,7 +148,6 @@ public partial class MeshRenderer
         {
             SuppressMorphEditorChanges = false;
         }
-        HasUnsavedMorphChanges = true;
         MorphEditorStatus = IsMorphDraft
             ? "Imported the head morph and kept your selected hair and gear."
             : "Imported head morph; kept the existing hair mesh. Use Override morph or Make new morph to save to the package.";
@@ -156,6 +160,7 @@ public partial class MeshRenderer
         {
             MorphEditorStatus += $" Preview could not be fully refreshed: {exception.Message}";
         }
+        MarkMorphChanged("Import head morph (.ron)");
     }
 
     private static Vector3[][] GetCompatibleRonLods(HeadMorph morph, int[] expectedCounts)
@@ -230,5 +235,11 @@ public partial class MeshRenderer
         if (ImportedMorphAccessoryPaths is not null)
             properties.AddOrReplaceProp(new ArrayProperty<ObjectProperty>(ImportedMorphAccessoryPaths
                 .Select(path => new ObjectProperty(GetMorphRonAssetIndex(target.FileRef, path, "SkeletalMesh"))), "m_oOtherMeshes"));
+        else if (!IsMorphDraft && target.FileRef == CurrentLoadedExport.FileRef)
+        {
+            if (loadedMorphGear == null) properties.RemoveNamedProperty("m_oOtherMeshes");
+            else properties.AddOrReplaceProp(new ArrayProperty<ObjectProperty>(
+                loadedMorphGear.Select(index => new ObjectProperty(index)), "m_oOtherMeshes"));
+        }
     }
 }
