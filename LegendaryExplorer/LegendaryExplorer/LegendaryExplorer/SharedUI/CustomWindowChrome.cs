@@ -46,6 +46,9 @@ namespace LegendaryExplorer.SharedUI
         [DllImport("user32.dll")]
         private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
+        [DllImport("user32.dll")]
+        private static extern int IsWindowVisible(IntPtr hWnd);
+
         [StructLayout(LayoutKind.Sequential)]
         private struct RECT { public int Left, Top, Right, Bottom; }
 
@@ -90,6 +93,7 @@ namespace LegendaryExplorer.SharedUI
         private static readonly nint _setPreferredAppMode = GetUxThemeProcAddress(135);
         private static readonly nint _allowDarkModeForWindow = GetUxThemeProcAddress(133);
         private static readonly nint _flushMenuThemes = GetUxThemeProcAddress(136);
+        private static bool? _lastPreferredAppMode;
 
         private static nint LoadUxThemeModule()
         {
@@ -108,10 +112,17 @@ namespace LegendaryExplorer.SharedUI
 
         private static unsafe void ApplyPreferredAppMode(bool isDarkMode)
         {
+            if (_lastPreferredAppMode == isDarkMode)
+            {
+                return;
+            }
+
+            _lastPreferredAppMode = isDarkMode;
+
             if (_setPreferredAppMode != nint.Zero)
             {
                 var setPreferredAppMode = (delegate* unmanaged[Stdcall]<PreferredAppMode, PreferredAppMode>)_setPreferredAppMode;
-                _ = setPreferredAppMode(isDarkMode ? PreferredAppMode.AllowDark : PreferredAppMode.Default);
+                _ = setPreferredAppMode(isDarkMode ? PreferredAppMode.ForceDark : PreferredAppMode.ForceLight);
             }
 
             if (_flushMenuThemes != nint.Zero)
@@ -131,6 +142,7 @@ namespace LegendaryExplorer.SharedUI
         private static readonly HashSet<Window> _installingCaptionWindows = new();
         private static readonly Dictionary<Window, object> _hiddenContentWindows = new();
         private static readonly HashSet<Window> _eraseBkgndHookedWindows = new();
+        private static readonly HashSet<Window> _maximizeHookedWindows = new();
         private static bool _themeChangedSubscribed;
         internal static bool SuppressAutomaticWindowChrome;
         private static ResourceDictionary _captionChromeResources;
@@ -207,8 +219,12 @@ namespace LegendaryExplorer.SharedUI
 
         private static Style EnsureCaptionChromeResources()
         {
-            _captionChromeResources ??= (ResourceDictionary)Application.LoadComponent(
-                new Uri("/LegendaryExplorer;component/LegendaryExplorer/CustomWindowChromeStyles.xaml", UriKind.Relative));
+            if (_captionChromeResources == null)
+            {
+                _captionChromeResources = (ResourceDictionary)Application.LoadComponent(
+                    new Uri("/LegendaryExplorer;component/LegendaryExplorer/CustomWindowChromeStyles.xaml", UriKind.Relative));
+                ThemeManager.FreezeResources(_captionChromeResources);
+            }
             var style = (Style)_captionChromeResources["CustomChromeWindowStyle"];
             if (!style.IsSealed)
             {
@@ -234,7 +250,7 @@ namespace LegendaryExplorer.SharedUI
             window.SetCurrentValue(Control.BorderThicknessProperty, new Thickness(1));
             window.ApplyTemplate();
 
-            if (window.Template.FindName("WindowIcon", window) is Image icon)
+            if (window.Template?.FindName("WindowIcon", window) is Image icon)
             {
                 icon.MouseLeftButtonDown -= OnWindowIconMouseDown;
                 icon.MouseLeftButtonDown += OnWindowIconMouseDown;
@@ -270,23 +286,79 @@ namespace LegendaryExplorer.SharedUI
                 return;
             }
 
+            if (!_maximizeHookedWindows.Add(window))
+            {
+                return;
+            }
+
             // Windows 11 recognizes custom maximize buttons through HTMAXBUTTON.
             // Install after WindowChrome so this hook runs before its HTCLIENT result.
             // https://learn.microsoft.com/windows/apps/desktop/modernize/ui/apply-snap-layout-menu
             const int hitMaxButton = 9;
             bool pressed = false;
+            bool trackingLeave = false;
+            int currentState = 0;
+            ControlTemplate cachedTemplate = null;
+            Button cachedButton = null;
+
+            void UpdateState(Button target, int state)
+            {
+                if (currentState != state)
+                {
+                    currentState = state;
+                    SetNativeCaptionButtonState(target, state);
+                }
+            }
+
+            Button GetMaximizeButton()
+            {
+                ControlTemplate template = window.Template;
+                if (template == null)
+                {
+                    cachedTemplate = null;
+                    cachedButton = null;
+                    return null;
+                }
+
+                if (!ReferenceEquals(template, cachedTemplate))
+                {
+                    cachedTemplate = template;
+                    cachedButton = template.FindName("MaximizeRestoreButton", window) as Button;
+                }
+
+                return cachedButton;
+            }
+
             HwndSourceHook hook = (IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled) =>
             {
                 if (message is not (0x0084 or 0x00A0 or 0x00A1 or 0x00A2 or 0x00A3 or 0x02A2 or 0x0200))
                     return IntPtr.Zero;
-                if (window.Template.FindName("MaximizeRestoreButton", window) is not Button button)
-                    return IntPtr.Zero;
 
                 // Client movement and nonclient leave cancel the native hover/press.
-                if (message is 0x02A2 or 0x0200 || !button.IsVisible || !button.IsEnabled)
+                // Fast-path return when idle so high-frequency WM_MOUSEMOVE avoids FindName and boxing SetValue.
+                if (message is 0x02A2 or 0x0200)
+                {
+                    if (message == 0x02A2)
+                        trackingLeave = false;
+                    if (!pressed && currentState == 0)
+                        return IntPtr.Zero;
+
+                    pressed = false;
+                    trackingLeave = false;
+                    if (GetMaximizeButton() is Button resetButton)
+                        UpdateState(resetButton, 0);
+                    return IntPtr.Zero;
+                }
+
+                Button button = GetMaximizeButton();
+                if (button == null)
+                    return IntPtr.Zero;
+
+                if (!button.IsVisible || !button.IsEnabled || PresentationSource.FromVisual(button) == null)
                 {
                     pressed = false;
-                    SetNativeCaptionButtonState(button, 0);
+                    trackingLeave = false;
+                    UpdateState(button, 0);
                     return IntPtr.Zero;
                 }
 
@@ -295,40 +367,48 @@ namespace LegendaryExplorer.SharedUI
                 Point localPoint = button.PointFromScreen(screenPoint);
                 bool inside = localPoint.X >= 0 && localPoint.X < button.ActualWidth
                     && localPoint.Y >= 0 && localPoint.Y < button.ActualHeight;
-                if (message == 0x0084 && inside) // WM_NCHITTEST
+                if (message == 0x0084) // WM_NCHITTEST
                 {
-                    handled = true;
-                    return (IntPtr)hitMaxButton;
+                    if (inside)
+                    {
+                        handled = true;
+                        return (IntPtr)hitMaxButton;
+                    }
+                    return IntPtr.Zero;
                 }
                 if (wParam.ToInt64() != hitMaxButton)
                 {
                     pressed = false;
-                    SetNativeCaptionButtonState(button, 0);
+                    trackingLeave = false;
+                    UpdateState(button, 0);
                     return IntPtr.Zero;
                 }
 
                 if (message == 0x00A0 && inside) // WM_NCMOUSEMOVE
                 {
-                    SetNativeCaptionButtonState(button, pressed ? 2 : 1);
-                    var tracking = new TRACKMOUSEEVENT
+                    UpdateState(button, pressed ? 2 : 1);
+                    if (!trackingLeave)
                     {
-                        Size = sizeof(TRACKMOUSEEVENT),
-                        Flags = 0x00000012, // TME_LEAVE | TME_NONCLIENT
-                        Window = hwnd
-                    };
-                    TrackMouseEvent(&tracking);
+                        var tracking = new TRACKMOUSEEVENT
+                        {
+                            Size = sizeof(TRACKMOUSEEVENT),
+                            Flags = 0x00000012, // TME_LEAVE | TME_NONCLIENT
+                            Window = hwnd
+                        };
+                        trackingLeave = TrackMouseEvent(&tracking) != 0;
+                    }
                 }
                 else if (message is 0x00A1 or 0x00A3) // WM_NCLBUTTONDOWN / DBLCLK
                 {
                     pressed = inside;
-                    SetNativeCaptionButtonState(button, inside ? 2 : 0);
+                    UpdateState(button, inside ? 2 : 0);
                     handled = true;
                 }
                 else if (message == 0x00A2) // WM_NCLBUTTONUP
                 {
                     bool execute = pressed && inside;
                     pressed = false;
-                    SetNativeCaptionButtonState(button, inside ? 1 : 0);
+                    UpdateState(button, inside ? 1 : 0);
                     handled = true;
                     if (execute && WindowCommands.MaximizeRestore.CanExecute(null, window))
                         WindowCommands.MaximizeRestore.Execute(null, window);
@@ -341,6 +421,7 @@ namespace LegendaryExplorer.SharedUI
             {
                 window.Closed -= closed;
                 source.RemoveHook(hook);
+                _maximizeHookedWindows.Remove(window);
             };
             window.Closed += closed;
         }
@@ -362,9 +443,19 @@ namespace LegendaryExplorer.SharedUI
             if (sender is Image icon && Window.GetWindow(icon) is Window window)
             {
                 if (e.ClickCount == 2)
+                {
                     SystemCommands.CloseWindow(window);
+                }
                 else
-                    SystemCommands.ShowSystemMenu(window, window.PointToScreen(new Point(0, 30)));
+                {
+                    // SystemCommands.ShowSystemMenu expects logical DIPs and applies DPI scaling itself,
+                    // whereas PointToScreen returns physical device pixels.
+                    Point physicalPoint = window.PointToScreen(new Point(0, 30));
+                    Point logicalPoint = PresentationSource.FromVisual(window)?.CompositionTarget is { } target
+                        ? target.TransformFromDevice.Transform(physicalPoint)
+                        : physicalPoint;
+                    SystemCommands.ShowSystemMenu(window, logicalPoint);
+                }
                 e.Handled = true;
             }
         }
@@ -408,11 +499,18 @@ namespace LegendaryExplorer.SharedUI
             _registeredWindows.Add(new WeakReference<Window>(window));
 
             // Remove from tracking when window closes
-            window.Closed += (s, e) =>
-            {
-                _registeredWindows.RemoveAll(wr => 
-                    !wr.TryGetTarget(out var w) || w == window);
-            };
+            window.Closed -= OnRegisteredWindowClosed;
+            window.Closed += OnRegisteredWindowClosed;
+        }
+
+        private static void OnRegisteredWindowClosed(object sender, EventArgs e)
+        {
+            if (sender is not Window window) return;
+            window.Closed -= OnRegisteredWindowClosed;
+            window.SourceInitialized -= OnChromeSourceInitialized;
+            window.SourceInitialized -= OnCaptionSourceInitialized;
+            window.Loaded -= OnWindowLoaded;
+            _registeredWindows.RemoveAll(wr => !wr.TryGetTarget(out var w) || w == window);
         }
 
         #endregion
@@ -492,28 +590,63 @@ namespace LegendaryExplorer.SharedUI
             // Register this window for theme updates
             RegisterWindow(window);
 
+            // Defer native HWND theming until SourceInitialized so we never force premature
+            // handle creation in Window constructors (which would fire SourceInitialized before
+            // derived constructors subscribe and break AllowsTransparency / XAML initialization).
             var helper = new WindowInteropHelper(window);
             if (helper.Handle == IntPtr.Zero)
             {
-                helper.EnsureHandle();
+                window.SourceInitialized -= OnChromeSourceInitialized;
+                window.SourceInitialized += OnChromeSourceInitialized;
+                return;
+            }
+
+            ApplyNativeChrome(window, helper.Handle, isDarkMode, beforeFirstFrame);
+        }
+
+        private static void OnChromeSourceInitialized(object sender, EventArgs e)
+        {
+            if (sender is not Window window) return;
+            window.SourceInitialized -= OnChromeSourceInitialized;
+
+            IntPtr hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            ApplyNativeChrome(window, hwnd, Settings.Global_DarkMode_Enabled, beforeFirstFrame: !window.IsLoaded);
+        }
+
+        private static void ApplyNativeChrome(Window window, IntPtr hwnd, bool isDarkMode, bool beforeFirstFrame)
+        {
+            // Layered transparent windows (such as LEXMainWindow) manage their own alpha compositing;
+            // setting opaque composition/GDI backgrounds or DWM frame colors corrupts them.
+            if (window.AllowsTransparency)
+            {
+                return;
             }
 
             // Apply theme attributes (dark title bar, composition background, etc.)
             ApplyWindowTheme(window, isDarkMode);
 
-            if (window.IsVisible)
+            // Check native Win32 visibility rather than WPF's IsVisible: during Window.Show(),
+            // WPF marks Visibility=Visible before SourceInitialized, while the HWND is still hidden.
+            if (IsWindowVisible(hwnd) != 0)
             {
                 // Already on screen (themed from its Loaded event): what is visible can only be
                 // made dark, and its content held back if the first frame has not rendered yet.
                 if (isDarkMode && beforeFirstFrame)
                 {
-                    PaintThemeBackground(helper.Handle);
+                    InstallEraseBkgndHook(window);
+                    PaintThemeBackground(hwnd);
                     HideContentUntilRendered(window);
                 }
             }
             else
             {
-                PrepareFirstShow(window, helper.Handle, isDarkMode);
+                if (isDarkMode)
+                {
+                    InstallEraseBkgndHook(window);
+                }
+                PrepareFirstShow(window, hwnd, isDarkMode);
             }
         }
 
@@ -664,11 +797,14 @@ namespace LegendaryExplorer.SharedUI
 
         private static unsafe void FillThemeBackground(IntPtr dc, RECT* rc)
         {
-            int backgroundColor = DarkThemePalette.ToColorRef(
-                (DarkThemePalette.Current ?? DarkThemePalette.Dark).AppBackground);
+            System.Drawing.Color color = DarkThemePalette.Current?.AppBackground ?? System.Drawing.Color.White;
+            int backgroundColor = DarkThemePalette.ToColorRef(color);
             IntPtr brush = CreateSolidBrush(backgroundColor);
-            _ = FillRect(dc, rc, brush);
-            _ = DeleteObject(brush);
+            if (brush != IntPtr.Zero)
+            {
+                _ = FillRect(dc, rc, brush);
+                _ = DeleteObject(brush);
+            }
         }
 
         private static unsafe void CloakWindow(IntPtr hwnd)
@@ -685,13 +821,13 @@ namespace LegendaryExplorer.SharedUI
 
         private static void ApplyWindowTheme(Window window, bool isDarkMode)
         {
+            if (window.AllowsTransparency)
+            {
+                return;
+            }
+
             ApplyThemeToWindowHandle(window, isDarkMode);
             SetCompositionBackgroundColor(window, isDarkMode);
-
-            if (isDarkMode)
-            {
-                InstallEraseBkgndHook(window);
-            }
         }
 
         /// <summary>

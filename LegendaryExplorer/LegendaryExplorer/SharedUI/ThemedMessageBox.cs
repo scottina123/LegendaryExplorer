@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -15,6 +16,7 @@ namespace LegendaryExplorer.SharedUI
     /// </summary>
     public static class ThemedMessageBox
     {
+        private static readonly Dictionary<MessageBoxImage, ImageSource> IconCache = new();
         public static MessageBoxResult Show(string messageBoxText) =>
             Show(null, messageBoxText, string.Empty, MessageBoxButton.OK, MessageBoxImage.None, MessageBoxResult.None);
         public static MessageBoxResult Show(string messageBoxText, string caption) =>
@@ -56,20 +58,22 @@ namespace LegendaryExplorer.SharedUI
                 : button is MessageBoxButton.YesNo ? MessageBoxResult.No : MessageBoxResult.OK;
             MessageBoxResult result = dismissResult;
 
+            bool hasValidOwner = owner is { IsLoaded: true } && PresentationSource.FromVisual(owner) != null;
             var window = new Window
             {
                 Title = caption ?? string.Empty,
                 SizeToContent = SizeToContent.WidthAndHeight,
                 ResizeMode = ResizeMode.NoResize,
-                ShowInTaskbar = owner is null,
-                WindowStartupLocation = owner is not null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+                ShowInTaskbar = !hasValidOwner,
+                WindowStartupLocation = hasValidOwner ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
                 MinWidth = 340,
                 MaxWidth = 700,
                 UseLayoutRounding = true,
             };
-            if (owner is { IsLoaded: true } && !ReferenceEquals(owner, window)) window.Owner = owner;
+            if (hasValidOwner) window.Owner = owner;
             window.SetResourceReference(Control.BackgroundProperty, SystemColors.ControlBrushKey);
             window.SetResourceReference(Control.ForegroundProperty, SystemColors.ControlTextBrushKey);
+            CustomWindowChrome.ApplyCustomChrome(window);
 
             var text = new TextBlock
             {
@@ -145,6 +149,9 @@ namespace LegendaryExplorer.SharedUI
 
         private static ImageSource GetIcon(MessageBoxImage icon)
         {
+            if (icon == MessageBoxImage.None) return null;
+            if (IconCache.TryGetValue(icon, out ImageSource cached)) return cached;
+
             System.Drawing.Icon systemIcon = icon switch
             {
                 MessageBoxImage.Error => System.Drawing.SystemIcons.Error,
@@ -156,7 +163,10 @@ namespace LegendaryExplorer.SharedUI
             if (systemIcon is null) return null;
             try
             {
-                return Imaging.CreateBitmapSourceFromHIcon(systemIcon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                BitmapSource bitmap = Imaging.CreateBitmapSourceFromHIcon(systemIcon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                bitmap.Freeze();
+                IconCache[icon] = bitmap;
+                return bitmap;
             }
             catch
             {

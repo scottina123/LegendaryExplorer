@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.DialogueEditor;
@@ -28,6 +29,8 @@ namespace LegendaryExplorer.Misc
         private const string LightThemeUri = "/LegendaryExplorer;component/LightTheme.xaml";
         private static readonly Dictionary<AppTheme, ResourceDictionary> ThemeDictionaries = new();
         private static bool _isApplyingTheme;
+        private static AppTheme? _lastAppliedTheme;
+        private static ResourceDictionary _lastAppliedResources;
 
         /// <summary>
         /// Event that fires when the theme changes. Subscribe to this to update custom themed controls.
@@ -81,12 +84,14 @@ namespace LegendaryExplorer.Misc
             _isApplyingTheme = true;
             try
             {
-                var mergedDictionaries = Application.Current.Resources.MergedDictionaries;
+                ResourceDictionary appResources = Application.Current.Resources;
+                var mergedDictionaries = appResources.MergedDictionaries;
                 string targetThemeUri = GetThemeUri(theme);
                 string targetThemeFile = GetThemeFileName(targetThemeUri);
                 ResourceDictionary targetDictionary = mergedDictionaries.FirstOrDefault(rd =>
                     IsThemeDictionary(rd, targetThemeFile));
 
+                bool changedDictionaries = false;
                 if (targetDictionary == null)
                 {
                     if (!ThemeDictionaries.TryGetValue(theme, out targetDictionary))
@@ -95,12 +100,18 @@ namespace LegendaryExplorer.Misc
                         {
                             Source = new Uri(targetThemeUri, UriKind.Relative)
                         };
+                        FreezeResources(targetDictionary);
                         ThemeDictionaries[theme] = targetDictionary;
                     }
 
                     // Add before removing the previous theme. An intermediate resource gap
                     // can make live WPF controls re-template against incomplete resources.
                     mergedDictionaries.Add(targetDictionary);
+                    changedDictionaries = true;
+                }
+                else
+                {
+                    FreezeResources(targetDictionary);
                 }
 
                 foreach (ResourceDictionary oldTheme in mergedDictionaries
@@ -108,7 +119,17 @@ namespace LegendaryExplorer.Misc
                              .ToList())
                 {
                     mergedDictionaries.Remove(oldTheme);
+                    changedDictionaries = true;
                 }
+
+                bool sameResources = ReferenceEquals(_lastAppliedResources, appResources);
+                if (!changedDictionaries && sameResources && _lastAppliedTheme == theme)
+                {
+                    return;
+                }
+
+                _lastAppliedTheme = theme;
+                _lastAppliedResources = appResources;
 
                 ApplyGraphEditorTheme(theme);
                 ThemeChanged?.Invoke(null, theme != AppTheme.Light);
@@ -116,6 +137,35 @@ namespace LegendaryExplorer.Misc
             finally
             {
                 _isApplyingTheme = false;
+            }
+        }
+
+        /// <summary>
+        /// Freezes immutable Freezable resources (brushes, geometries, transforms) inside a dictionary
+        /// and its merged dictionaries so live WPF controls do not attach thousands of Changed listeners.
+        /// </summary>
+        internal static void FreezeResources(ResourceDictionary dictionary)
+        {
+            if (dictionary == null) return;
+            FreezeResourcesCore(dictionary, new HashSet<ResourceDictionary>(ReferenceEqualityComparer.Instance));
+        }
+
+        private static void FreezeResourcesCore(ResourceDictionary dictionary, HashSet<ResourceDictionary> visited)
+        {
+            if (!visited.Add(dictionary)) return;
+
+            foreach (ResourceDictionary merged in dictionary.MergedDictionaries)
+            {
+                FreezeResourcesCore(merged, visited);
+            }
+
+            foreach (object key in dictionary.Keys)
+            {
+                if (dictionary[key] is Freezable { CanFreeze: true, IsFrozen: false } freezable
+                    and not BitmapSource)
+                {
+                    freezable.Freeze();
+                }
             }
         }
 

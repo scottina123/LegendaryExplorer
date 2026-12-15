@@ -87,10 +87,11 @@ public class InitialSetupThemeTests
 
                 foreach (TextBlock label in pathGrid.Children.OfType<TextBlock>())
                     AssertResourceBrush(window, label.Foreground, SystemColors.WindowTextBrushKey, $"{theme} game label");
+                object expectedTextBoxBgKey = theme == AppTheme.Light ? SystemColors.WindowBrushKey : "FieldBackgroundBrush";
                 foreach (TextBox box in pathBoxes)
                 {
                     Assert.AreEqual("", box.Text);
-                    AssertResourceBrush(window, box.Background, SystemColors.WindowBrushKey, $"{theme} path background");
+                    AssertResourceBrush(window, box.Background, expectedTextBoxBgKey, $"{theme} path background");
                     AssertResourceBrush(window, box.Foreground, SystemColors.WindowTextBrushKey, $"{theme} path text");
                     AssertResourceBrush(window, box.CaretBrush, SystemColors.WindowTextBrushKey, $"{theme} path caret");
                 }

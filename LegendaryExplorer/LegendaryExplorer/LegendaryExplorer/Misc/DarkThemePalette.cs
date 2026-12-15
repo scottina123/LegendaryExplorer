@@ -52,11 +52,11 @@ namespace LegendaryExplorer.Misc
             AppBackground = Color.FromArgb(0x0A, 0x10, 0x18),        // AppBackgroundColor
             Canvas = Color.FromArgb(0x05, 0x08, 0x0D),               // CanvasBackgroundColor
             Text = Color.FromArgb(0xE8, 0xF0, 0xF5),                 // TextColor
-            MutedText = Color.FromArgb(0xB0, 0xB0, 0xB0),
+            MutedText = Color.FromArgb(0x8F, 0xA2, 0xB2),            // MutedTextColor
             Panel = Color.FromArgb(0x10, 0x1A, 0x25),                // PanelColor
             StructuralBorder = Color.FromArgb(0x2A, 0x3A, 0x49),     // StructuralBorderColor
             Accent = Color.FromArgb(0x47, 0xB4, 0xD5),               // AccentColor
-            Selection = Color.FromArgb(0x26, 0x4F, 0x78),
+            Selection = Color.FromArgb(0x29, 0x48, 0x5B),            // SelectedBackgroundColor
 
             CaptionColor = Color.FromArgb(0x0D, 0x17, 0x21),         // ToolbarBackgroundColor
             CaptionTextColor = Color.FromArgb(0xE8, 0xF0, 0xF5),     // TextColor

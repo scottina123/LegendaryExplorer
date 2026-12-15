@@ -24,6 +24,8 @@ public static class EditorThemeManager
         UriKind.Relative);
 
     private static readonly List<WeakReference<Window>> Windows = [];
+    private static readonly Dictionary<EditorTheme, EditorThemeResourceDictionary> ThemeCache = [];
+    private static ResourceDictionary? SharedStyles;
 
     public static event EventHandler? WindowCloseCancelled;
 
@@ -34,8 +36,9 @@ public static class EditorThemeManager
     {
         ArgumentNullException.ThrowIfNull(window);
 
-        window.Resources.MergedDictionaries.Add(CreateThemeResources(CurrentTheme));
-        window.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = StylesUri });
+        window.Resources.MergedDictionaries.Add(GetThemeResources(CurrentTheme));
+        window.Resources.MergedDictionaries.Add(GetSharedStyles());
+        Windows.RemoveAll(reference => !reference.TryGetTarget(out _));
         Windows.Add(new WeakReference<Window>(window));
         window.Loaded += Window_OnLoaded;
         window.Closed += Window_OnClosed;
@@ -48,6 +51,7 @@ public static class EditorThemeManager
         CurrentTheme = theme;
         Windows.RemoveAll(reference => !reference.TryGetTarget(out _));
 
+        var newTheme = GetThemeResources(theme);
         foreach (var reference in Windows)
         {
             if (!reference.TryGetTarget(out var window))
@@ -57,14 +61,55 @@ public static class EditorThemeManager
 
             var dictionaries = window.Resources.MergedDictionaries;
             var oldTheme = dictionaries.OfType<EditorThemeResourceDictionary>().FirstOrDefault();
-            var index = oldTheme is null ? 0 : dictionaries.IndexOf(oldTheme);
-            if (oldTheme is not null)
+            if (!ReferenceEquals(oldTheme, newTheme))
             {
-                dictionaries.Remove(oldTheme);
+                // Insert before removing the previous theme so live controls never observe a resource gap.
+                var index = oldTheme is null ? 0 : dictionaries.IndexOf(oldTheme);
+                dictionaries.Insert(index, newTheme);
+                if (oldTheme is not null)
+                {
+                    dictionaries.Remove(oldTheme);
+                }
             }
 
-            dictionaries.Insert(index, CreateThemeResources(theme));
             DarkTitleBar.Apply(window, theme);
+        }
+    }
+
+    private static EditorThemeResourceDictionary GetThemeResources(EditorTheme theme)
+    {
+        if (!ThemeCache.TryGetValue(theme, out var cached))
+        {
+            cached = CreateThemeResources(theme);
+            ThemeCache[theme] = cached;
+        }
+        return cached;
+    }
+
+    private static ResourceDictionary GetSharedStyles()
+    {
+        if (SharedStyles is null)
+        {
+            var styles = new ResourceDictionary { Source = StylesUri };
+            FreezeFreezables(styles);
+            SharedStyles = styles;
+        }
+        return SharedStyles;
+    }
+
+    private static void FreezeFreezables(ResourceDictionary dictionary)
+    {
+        foreach (var merged in dictionary.MergedDictionaries)
+        {
+            FreezeFreezables(merged);
+        }
+
+        foreach (var key in dictionary.Keys)
+        {
+            if (dictionary[key] is Freezable { CanFreeze: true, IsFrozen: false } freezable)
+            {
+                freezable.Freeze();
+            }
         }
     }
 

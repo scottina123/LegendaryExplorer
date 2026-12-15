@@ -30,6 +30,9 @@ namespace LegendaryExplorer.SharedUI
         private static readonly DependencyProperty StyledOverflowGridProperty = DependencyProperty.RegisterAttached(
             "StyledOverflowGrid", typeof(Grid), typeof(ToolBarBehavior), new PropertyMetadata(null));
 
+        private static readonly DependencyProperty StyledOverflowPopupChildProperty = DependencyProperty.RegisterAttached(
+            "StyledOverflowPopupChild", typeof(UIElement), typeof(ToolBarBehavior), new PropertyMetadata(null));
+
         private static void OnPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             if (d is ToolBar toolBar)
@@ -130,7 +133,7 @@ namespace LegendaryExplorer.SharedUI
                 // If popup already has a child, style it now
                 if (overflowPopup.Child != null)
                 {
-                    StylePopupContents(overflowPopup.Child, toolBar);
+                    StylePopupChildOnce(overflowPopup, toolBar);
                 }
             }
 
@@ -145,16 +148,34 @@ namespace LegendaryExplorer.SharedUI
         {
             if (sender is Popup { Child: not null } popup && popup.TemplatedParent is ToolBar toolBar)
             {
-                StylePopupContents(popup.Child, toolBar);
+                StylePopupChildOnce(popup, toolBar);
             }
         }
 
+        private static void StylePopupChildOnce(Popup popup, ToolBar toolBar)
+        {
+            UIElement popupChild = popup.Child;
+            if (popupChild == null || ReferenceEquals(popup.GetValue(StyledOverflowPopupChildProperty), popupChild))
+            {
+                return;
+            }
+
+            StylePopupContents(popupChild, toolBar);
+            popup.SetValue(StyledOverflowPopupChildProperty, popupChild);
+        }
+
         /// <summary>
-        /// Styles the contents of the overflow popup to match the toolbar background.
+        /// Styles the overflow popup chrome (its outer decorator/border and ToolBarOverflowPanel) to match
+        /// the toolbar background without descending into the overflowed toolbar items themselves.
         /// </summary>
         private static void StylePopupContents(UIElement popupChild, ToolBar toolBar)
         {
-            // Style any Border elements in the popup
+            if (popupChild is ToolBarOverflowPanel overflowPanel)
+            {
+                overflowPanel.SetBinding(Panel.BackgroundProperty, CreateToolBarBinding(toolBar, nameof(ToolBar.Background)));
+                return;
+            }
+
             if (popupChild is Border border)
             {
                 border.SetBinding(Border.BackgroundProperty, CreateToolBarBinding(toolBar, nameof(ToolBar.Background)));
@@ -164,32 +185,22 @@ namespace LegendaryExplorer.SharedUI
                 borderBrushBinding.TargetNullValue = Brushes.Transparent;
                 border.SetBinding(Border.BorderBrushProperty, borderBrushBinding);
 
-                // Also style children of the border
                 if (border.Child != null)
                 {
                     StylePopupContents(border.Child, toolBar);
                 }
             }
+            else if (popupChild is Decorator decorator && decorator.Child != null)
+            {
+                StylePopupContents(decorator.Child, toolBar);
+            }
             else if (popupChild is Panel panel)
             {
                 panel.SetBinding(Panel.BackgroundProperty, CreateToolBarBinding(toolBar, nameof(ToolBar.Background)));
 
-                // Style children of the panel
                 foreach (UIElement child in panel.Children)
                 {
                     StylePopupContents(child, toolBar);
-                }
-            }
-            else if (popupChild is FrameworkElement element)
-            {
-                // Walk the visual tree for other elements
-                int childCount = VisualTreeHelper.GetChildrenCount(element);
-                for (int i = 0; i < childCount; i++)
-                {
-                    if (VisualTreeHelper.GetChild(element, i) is UIElement child)
-                    {
-                        StylePopupContents(child, toolBar);
-                    }
                 }
             }
         }

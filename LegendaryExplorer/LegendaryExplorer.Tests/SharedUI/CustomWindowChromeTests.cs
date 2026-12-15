@@ -264,10 +264,25 @@ public class CustomWindowChromeTests
             bool rendered = false;
             window.ContentRendered += (_, _) => rendered = true;
             CustomWindowChrome.ApplyCustomChrome(window);
-            IntPtr hwnd = new WindowInteropHelper(window).Handle;
-            Assert.AreEqual(1, GetCloakedState(hwnd) & 1, "A dark window must stay hidden until it is shown.");
+            Assert.AreEqual(IntPtr.Zero, new WindowInteropHelper(window).Handle,
+                "ApplyCustomChrome must not force premature HWND creation before the window is shown.");
+
+            IntPtr hwnd = IntPtr.Zero;
+            int cloakedAtSourceInit = 0;
+            bool sourceInitAfterApplyRan = false;
+            window.SourceInitialized += (_, _) =>
+            {
+                sourceInitAfterApplyRan = true;
+                hwnd = new WindowInteropHelper(window).Handle;
+                cloakedAtSourceInit = GetCloakedState(hwnd);
+            };
 
             window.Show();
+            Assert.IsTrue(sourceInitAfterApplyRan,
+                "SourceInitialized handlers subscribed after ApplyCustomChrome must still fire when shown.");
+            Assert.AreNotEqual(IntPtr.Zero, hwnd);
+            Assert.AreEqual(1, cloakedAtSourceInit & 1,
+                "A dark window must be cloaked at SourceInitialized before ShowWindow reveals it.");
             Assert.IsFalse(rendered, "This check must run before WPF's first content frame.");
             Assert.AreEqual(0, GetCloakedState(hwnd) & 1,
                 "The window must appear when it is shown, not wait for its first content frame.");
@@ -287,6 +302,85 @@ public class CustomWindowChromeTests
             Settings.Global_Theme = previousTheme;
             ThemeManager.ApplyTheme();
             loadedField.SetValue(null, previousLoaded);
+        }
+    }
+
+    [STATestMethod]
+    public void SwitchingThemesOnRenderedWindowDoesNotLeakEraseHookAndUpdatesCompositionBackground()
+    {
+        _ = Application.Current ?? new Application();
+        Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        Application.Current.Resources = (ResourceDictionary)Application.LoadComponent(
+            new Uri("/LegendaryExplorer;component/AppResources.xaml", UriKind.Relative));
+        var loadedField = typeof(Settings).GetField("Loaded", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object previousLoaded = loadedField.GetValue(null);
+        string previousTheme = Settings.Global_Theme;
+        loadedField.SetValue(null, false);
+        Window window = null;
+        try
+        {
+            Settings.Global_Theme = nameof(AppTheme.Light);
+            ThemeManager.ApplyTheme();
+
+            window = CreateWindow();
+            window.Content = new Border();
+            CustomWindowChrome.ApplyCustomChrome(window);
+            window.Show();
+            FlushDispatcher();
+
+            IntPtr hwnd = new WindowInteropHelper(window).Handle;
+            HwndSource source = HwndSource.FromHwnd(hwnd);
+            Assert.IsNotNull(source);
+            Assert.AreEqual(Colors.White, source.CompositionTarget.BackgroundColor);
+
+            Settings.Global_Theme = nameof(AppTheme.Dark);
+            ThemeManager.ApplyTheme();
+            FlushDispatcher();
+            Assert.AreEqual(DarkThemePalette.ToMedia(DarkThemePalette.Dark.AppBackground),
+                source.CompositionTarget.BackgroundColor);
+
+            var eraseHookedField = typeof(CustomWindowChrome).GetField("_eraseBkgndHookedWindows",
+                BindingFlags.Static | BindingFlags.NonPublic)!;
+            var eraseHooked = (System.Collections.Generic.HashSet<Window>)eraseHookedField.GetValue(null)!;
+            Assert.IsFalse(eraseHooked.Contains(window),
+                "Switching an already-rendered window to dark mode must not attach a temporary WM_ERASEBKGND hook that never unhooks.");
+
+            Settings.Global_Theme = nameof(AppTheme.Light);
+            ThemeManager.ApplyTheme();
+            FlushDispatcher();
+            Assert.AreEqual(Colors.White, source.CompositionTarget.BackgroundColor);
+        }
+        finally
+        {
+            window?.Close();
+            Settings.Global_Theme = previousTheme;
+            ThemeManager.ApplyTheme();
+            loadedField.SetValue(null, previousLoaded);
+        }
+    }
+
+    [STATestMethod]
+    public void TransparentWindowsKeepTransparentCompositionBackground()
+    {
+        var window = CreateWindow();
+        window.WindowStyle = WindowStyle.None;
+        window.AllowsTransparency = true;
+        window.Background = Brushes.Transparent;
+        try
+        {
+            CustomWindowChrome.ApplyCustomChrome(window);
+            window.Show();
+            FlushDispatcher();
+
+            IntPtr hwnd = new WindowInteropHelper(window).Handle;
+            HwndSource source = HwndSource.FromHwnd(hwnd);
+            Assert.IsNotNull(source);
+            Assert.AreEqual(0, source.CompositionTarget.BackgroundColor.A,
+                "Layered transparent windows must keep a transparent composition target background.");
+        }
+        finally
+        {
+            window.Close();
         }
     }
 

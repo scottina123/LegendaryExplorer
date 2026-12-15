@@ -50,9 +50,14 @@ public class ThemeResourceTests
             Assert.AreEqual(theme["AppBackgroundColor"], DarkThemePalette.ToMedia(palette.AppBackground), file);
             Assert.AreEqual(theme["CanvasBackgroundColor"], DarkThemePalette.ToMedia(palette.Canvas), file);
             Assert.AreEqual(theme["TextColor"], DarkThemePalette.ToMedia(palette.Text), file);
+            Assert.AreEqual(theme["MutedTextColor"], DarkThemePalette.ToMedia(palette.MutedText), file);
             Assert.AreEqual(theme["PanelColor"], DarkThemePalette.ToMedia(palette.Panel), file);
             Assert.AreEqual(theme["StructuralBorderColor"], DarkThemePalette.ToMedia(palette.StructuralBorder), file);
             Assert.AreEqual(theme["AccentColor"], DarkThemePalette.ToMedia(palette.Accent), file);
+            Assert.AreEqual(theme["SelectedBackgroundColor"], DarkThemePalette.ToMedia(palette.Selection), file);
+            Assert.AreEqual(theme["SelectedBackgroundColor"],
+                ((SolidColorBrush)theme["TlkSelectedRowBrush"]).Color,
+                $"{file} TlkSelectedRowBrush must match the theme's SelectedBackgroundColor.");
         }
     }
 
@@ -121,6 +126,148 @@ public class ThemeResourceTests
 
         Assert.IsTrue(hasTemplate, "EditorButtonBase must define a themed ControlTemplate so Buttons using it do not fall back to the light Aero2 default.");
         Assert.IsTrue(hasTransparentBackground, "EditorButtonBase should use a transparent resting background so list-row buttons follow the panel theme.");
+    }
+
+    [STATestMethod]
+    public void VerticalScrollBarArrowsUseLineCommandsInAllThemes()
+    {
+        typeof(Application).GetField("_resourceAssembly", BindingFlags.Static | BindingFlags.NonPublic)!
+            .SetValue(null, typeof(App).Assembly);
+
+        foreach (string file in new[] { "LightTheme.xaml", "DarkTheme.xaml", "ModernDarkTheme.xaml" })
+        {
+            ResourceDictionary theme = LoadTheme(file);
+            var template = (System.Windows.Controls.ControlTemplate)theme["VerticalScrollBar"];
+            var scrollBar = new System.Windows.Controls.Primitives.ScrollBar
+            {
+                Orientation = System.Windows.Controls.Orientation.Vertical,
+                Template = template,
+                Resources = theme
+            };
+            scrollBar.ApplyTemplate();
+
+            var buttons = FindVisualChildren<System.Windows.Controls.Primitives.RepeatButton>(scrollBar);
+            Assert.IsTrue(buttons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.LineUpCommand),
+                $"{file} VerticalScrollBar must use LineUpCommand instead of ScrollToTopCommand.");
+            Assert.IsTrue(buttons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.LineDownCommand),
+                $"{file} VerticalScrollBar must use LineDownCommand instead of ScrollToBottomCommand.");
+            Assert.IsFalse(buttons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.ScrollToTopCommand
+                                               || b.Command == System.Windows.Controls.Primitives.ScrollBar.ScrollToBottomCommand),
+                $"{file} VerticalScrollBar must not bind arrow buttons to ScrollToTop/ScrollToBottom.");
+        }
+    }
+
+    [STATestMethod]
+    public void DarkThemeTextBoxAndToolBarStylesAreNotShadowedByAppResources()
+    {
+        typeof(Application).GetField("_resourceAssembly", BindingFlags.Static | BindingFlags.NonPublic)!
+            .SetValue(null, typeof(App).Assembly);
+
+        ResourceDictionary appResources = LoadTheme("AppResources.xaml");
+        var directKeys = new System.Collections.Generic.HashSet<object>();
+        foreach (object key in appResources.Keys) directKeys.Add(key);
+        Assert.IsFalse(directKeys.Contains(typeof(System.Windows.Controls.TextBox)),
+            "AppResources.xaml must not directly define TextBox style or it shadows DarkTheme.xaml.");
+        Assert.IsFalse(directKeys.Contains(typeof(System.Windows.Controls.ToolBar)),
+            "AppResources.xaml must not directly define ToolBar style or it shadows DarkTheme.xaml.");
+        Assert.IsFalse(directKeys.Contains(typeof(System.Windows.Controls.ToolBarTray)),
+            "AppResources.xaml must not directly define ToolBarTray style or it shadows DarkTheme.xaml.");
+        Assert.IsFalse(directKeys.Contains(typeof(System.Windows.Controls.Primitives.ToggleButton)),
+            "AppResources.xaml must not directly define ToggleButton style or it shadows DarkTheme.xaml.");
+        Assert.IsFalse(directKeys.Contains(System.Windows.Controls.ToolBar.ToggleButtonStyleKey),
+            "AppResources.xaml must not directly define ToolBar.ToggleButtonStyleKey or it shadows DarkTheme.xaml.");
+
+        ResourceDictionary dark = LoadTheme("DarkTheme.xaml");
+        appResources.MergedDictionaries.Add(dark);
+        appResources.MergedDictionaries.RemoveAt(0);
+        Assert.AreSame(dark[typeof(System.Windows.Controls.TextBox)], appResources[typeof(System.Windows.Controls.TextBox)],
+            "Active dark theme TextBox style must resolve through AppResources without being shadowed.");
+        var textBoxStyle = (Style)dark[typeof(System.Windows.Controls.TextBox)];
+        var textBox = new System.Windows.Controls.TextBox
+        {
+            Style = textBoxStyle,
+            Resources = dark
+        };
+        System.Windows.Controls.ScrollViewer.SetVerticalScrollBarVisibility(textBox, System.Windows.Controls.ScrollBarVisibility.Auto);
+        System.Windows.Controls.ScrollViewer.SetHorizontalScrollBarVisibility(textBox, System.Windows.Controls.ScrollBarVisibility.Visible);
+        textBox.ApplyTemplate();
+
+        var host = (System.Windows.Controls.ScrollViewer)textBox.Template.FindName("PART_ContentHost", textBox);
+        Assert.IsNotNull(host);
+        Assert.AreEqual(System.Windows.Controls.ScrollBarVisibility.Auto, host.VerticalScrollBarVisibility,
+            "DarkTheme TextBox PART_ContentHost must respect ScrollViewer.VerticalScrollBarVisibility.");
+        Assert.AreEqual(System.Windows.Controls.ScrollBarVisibility.Visible, host.HorizontalScrollBarVisibility,
+            "DarkTheme TextBox PART_ContentHost must respect ScrollViewer.HorizontalScrollBarVisibility.");
+        Assert.IsTrue(LegendaryExplorer.SharedUI.TextBoxBehavior.GetTripleClickSelectAll(textBox),
+            "DarkTheme TextBox style must preserve TripleClickSelectAll.");
+    }
+
+    [STATestMethod]
+    public void FreezeResourcesFreezesThemeBrushes()
+    {
+        typeof(Application).GetField("_resourceAssembly", BindingFlags.Static | BindingFlags.NonPublic)!
+            .SetValue(null, typeof(App).Assembly);
+
+        foreach (string file in new[] { "LightTheme.xaml", "DarkTheme.xaml", "ModernDarkTheme.xaml" })
+        {
+            ResourceDictionary theme = LoadTheme(file);
+            ThemeManager.FreezeResources(theme);
+            Assert.IsTrue(((SolidColorBrush)theme["ExportIndexBrush"]).IsFrozen,
+                $"{file} ExportIndexBrush should be frozen.");
+            if (theme.Contains("AppBackgroundBrush"))
+            {
+                Assert.IsTrue(((SolidColorBrush)theme["AppBackgroundBrush"]).IsFrozen,
+                    $"{file} AppBackgroundBrush should be frozen.");
+            }
+        }
+    }
+
+    [STATestMethod]
+    public void GalaxyMapDarkTitleBarCleansUpHandleOnClose()
+    {
+        var window = new Window
+        {
+            Width = 200,
+            Height = 150,
+            Left = -10000,
+            Top = -10000,
+            Opacity = 0,
+            ShowActivated = false,
+            ShowInTaskbar = false
+        };
+        var bgField = typeof(LE1GalaxyMapEditor.Infrastructure.DarkTitleBar).GetField("BackgroundColors",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        var bgDict = (System.Collections.Generic.Dictionary<IntPtr, int>)bgField.GetValue(null)!;
+        IntPtr hwnd = IntPtr.Zero;
+        try
+        {
+            LE1GalaxyMapEditor.Infrastructure.DarkTitleBar.Apply(window, LE1GalaxyMapEditor.Theming.EditorTheme.ModernDark);
+            LE1GalaxyMapEditor.Infrastructure.DarkTitleBar.Apply(window, LE1GalaxyMapEditor.Theming.EditorTheme.Dark);
+            window.Show();
+            hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            Assert.AreNotEqual(IntPtr.Zero, hwnd);
+            Assert.IsTrue(bgDict.ContainsKey(hwnd), "DarkTitleBar must track the active window handle.");
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        Assert.IsFalse(bgDict.ContainsKey(hwnd),
+            "DarkTitleBar must remove the window handle from BackgroundColors when the window closes.");
+    }
+
+    private static System.Collections.Generic.List<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
+    {
+        var results = new System.Collections.Generic.List<T>();
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) results.Add(match);
+            results.AddRange(FindVisualChildren<T>(child));
+        }
+        return results;
     }
 
     private static ResourceDictionary LoadTheme(string fileName) =>
