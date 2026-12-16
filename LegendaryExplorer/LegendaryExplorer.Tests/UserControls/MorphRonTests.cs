@@ -123,6 +123,72 @@ public class MorphRonTests
     }
 
     [STATestMethod]
+    public void ProtheanSkinAndMarkingsSurviveHistoryRonAndReopening()
+    {
+        using var draft = new MorphDraft(MEGame.LE3, null, default, BioMorphSpecies.Prothean);
+        using var editor = CreateEditor(draft.Face);
+        editor.IsMorphDraft = true;
+        var head = draft.Package.GetUExport(draft.Face.GetProperty<ObjectProperty>("m_oBaseHead").Value);
+        var catalog = (System.Runtime.CompilerServices.ITuple)Invoke(editor, "LoadMorphTargetCatalog", draft.Face, head);
+        typeof(MeshRenderer).GetField("MorphTargets", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(editor, catalog[0]);
+        Invoke(editor, "CompleteMorphEditorPreviewLoad");
+        HeadMorph Live() => (HeadMorph)Invoke(editor, "CreateMorphRon");
+        Assert.HasCount(37, editor.MatchedMorphFeatureItems.ToArray());
+        Assert.AreEqual("Teal", editor.SelectedProtheanTone);
+        Assert.AreEqual("Natural", editor.ProtheanPattern);
+        Assert.IsFalse(editor.HasProtheanMarkings);
+        Assert.IsTrue(editor.LockProtheanSkinTonesCheckbox.IsChecked);
+        string start = Live().ToRon();
+        int exports = draft.Package.ExportCount;
+        var random = new Random(372);
+        editor.RandomizeProthean(0, random);
+        Assert.IsFalse(editor.HasUnsavedMorphChanges);
+        editor.RandomizeProthean(1, random);
+        Assert.IsTrue(editor.MatchedMorphFeatureItems.Any(f => f.Value != 0));
+        var shuffled = Live().ToRon();
+        editor.MorphUndoCommand.Execute(null);
+        Assert.AreEqual(start, Live().ToRon());
+        editor.MorphRedoCommand.Execute(null);
+        Assert.AreEqual(shuffled, Live().ToRon());
+        var rolls = Enumerable.Range(0, 80).Select(_ =>
+        {
+            editor.RandomizeProthean(2, random);
+            return (editor.SelectedProtheanTone, editor.ProtheanPattern);
+        }).ToList();
+        CollectionAssert.AreEquivalent(ProtheanMorph.Tones, rolls.Select(r => r.SelectedProtheanTone).Distinct().ToArray());
+        CollectionAssert.AreEquivalent(ProtheanMorph.Patterns, rolls.Select(r => r.ProtheanPattern).Distinct().ToArray());
+        Assert.IsTrue(editor.MatchedMorphFeatureItems.All(f => Math.Abs(f.Value) <= 1));
+        editor.LockProtheanSkinTones = false;
+        editor.RandomizeProthean(1, random);
+        Assert.IsNull(editor.SelectedProtheanTone);
+        editor.LockProtheanSkinTones = true;
+        var tint = System.Windows.Media.Color.FromRgb(172, 85, 155);
+        var ink = System.Windows.Media.Color.FromRgb(33, 19, 10);
+        editor.ProtheanPatternPicker.SetCurrentValue(ComboBox.SelectedItemProperty, "Rosettes");
+        editor.ProtheanSkinTintPicker.SetCurrentValue(LegendaryExplorer.SharedUI.Controls.ColorPicker.SelectedColorProperty, tint);
+        editor.ProtheanMarkingsPicker.SetCurrentValue(LegendaryExplorer.SharedUI.Controls.ColorPicker.SelectedColorProperty, ink);
+        var ron = Live();
+        var skin = new MorphSkin(tint, "Rosettes", ink);
+        Assert.AreEqual(skin.Path, ron.TextureParameters["Diff"]);
+        editor.SelectedProtheanTone = "Teal";
+        editor.ProtheanPattern = "Natural";
+        Invoke(editor, "ImportMorphRon", ron);
+        Assert.AreEqual(tint, editor.ProtheanTint);
+        Assert.AreEqual(ink, editor.ProtheanMarkings);
+        Assert.AreEqual("Rosettes", editor.ProtheanPattern);
+        Assert.AreEqual(exports, draft.Package.ExportCount);
+        editor.ApplyMorphDraft();
+        var baked = draft.Package.FindExport(skin.Path);
+        Assert.AreEqual(2048, baked.GetProperty<IntProperty>("SizeX").Value);
+        Assert.HasCount(12, ObjectBinary.From<UTexture2D>(baked).Mips);
+        using var destination = MEPackageHandler.CreateMemoryEmptyPackage("Test.pcc", MEGame.LE3);
+        using var restored = CreateEditor(draft.Import(destination, null, "Prothean"));
+        Assert.AreEqual(tint, restored.ProtheanTint);
+        Assert.AreEqual(ink, restored.ProtheanMarkings);
+        Assert.AreEqual("Rosettes", restored.ProtheanPattern);
+    }
+
+    [STATestMethod]
     public void VorchaDraftAndImportedFaceRandomizeAllLodsAsOneUndoableEdit()
     {
         using var draft = new MorphDraft(MEGame.LE1, null, default, BioMorphSpecies.Vorcha);

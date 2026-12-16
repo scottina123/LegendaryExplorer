@@ -265,7 +265,7 @@ public partial class MeshRenderer
             else if (morphViewportHit != null) BuildMorphViewportMatches(FindSelectedMorphRegion());
             InvalidateMorphRegions();
             RefreshTurianTattoos();
-            RefreshDrellSkin();
+            RefreshMorphSkin();
             RefreshMorphEditorFilters();
             RecalculateMorphFromFeatures();
             if (attachmentsChanged && SelectedMorphFaceFxLine != null) PrepareMorphFaceFxLine();
@@ -283,8 +283,8 @@ public partial class MeshRenderer
     {
         var package = CurrentLoadedExport.FileRef;
         // A tint pending when this step was recorded may have been baked by Override since.
-        if (index == 0 && IsDrellMorph && DrellSkinTint.Parse(path) is { } color &&
-            package.FindExport(DrellSkinTint.PathFor(color), "Texture2D") is { } baked)
+        if (index == 0 && HasTintableSkin && MorphSkin.Parse(path) is { } skin && skin.IsProthean == IsProtheanMorph
+            && package.FindExport(skin.Path, "Texture2D") is { } baked)
         {
             index = baked.UIndex;
             path = null;

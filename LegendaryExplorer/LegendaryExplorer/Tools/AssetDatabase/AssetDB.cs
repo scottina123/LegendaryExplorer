@@ -161,7 +161,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         Batarian,
         TurianFemale,
         Drell,
-        Vorcha
+        Vorcha,
+        Prothean
     }
 
     public static class BioMorphSpeciesExtensions
@@ -184,6 +185,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 string value when value.StartsWith("TUF_") => BioMorphSpecies.TurianFemale,
                 string value when value.StartsWith("DRL_") => BioMorphSpecies.Drell,
                 string value when value.StartsWith("ALN_") => BioMorphSpecies.Vorcha,
+                string value when value.StartsWith("PRN_") => BioMorphSpecies.Prothean,
                 string value when value.StartsWith("KRO_") => BioMorphSpecies.Krogan,
                 string value when value.StartsWith("BAT_") => BioMorphSpecies.Batarian,
                 _ => BioMorphSpecies.Unknown
@@ -200,6 +202,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             BioMorphSpecies.TurianFemale => "turian female",
             BioMorphSpecies.Drell => "drell",
             BioMorphSpecies.Vorcha => "vorcha",
+            BioMorphSpecies.Prothean => "prothean",
             BioMorphSpecies.Krogan => "krogan",
             BioMorphSpecies.Batarian => "batarian",
             _ => "unknown"

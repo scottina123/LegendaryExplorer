@@ -76,6 +76,7 @@ internal sealed class MorphCatalog
             }
             yield return BioMorphSpecies.Drell;
             if (useBundledVorcha && !Heads.ContainsKey(BioMorphSpecies.Vorcha)) yield return BioMorphSpecies.Vorcha;
+            yield return BioMorphSpecies.Prothean;
         }
     }
 
@@ -83,7 +84,7 @@ internal sealed class MorphCatalog
     {
         var source = species switch
         {
-            BioMorphSpecies.Drell => null, // The complete head is bundled, including for LE1.
+            BioMorphSpecies.Drell or BioMorphSpecies.Prothean => null,
             BioMorphSpecies.Vorcha when useBundledVorcha => null,
             BioMorphSpecies.TurianFemale => Heads[BioMorphSpecies.Turian],
             _ => Heads[species]
@@ -164,7 +165,7 @@ internal sealed class MorphDraft : IDisposable
         bool bundledVorcha = species == BioMorphSpecies.Vorcha && game == MEGame.LE1;
         Package = species switch
         {
-            BioMorphSpecies.Drell => DrellMorph.OpenTemplate(game, path),
+            BioMorphSpecies.Drell or BioMorphSpecies.Prothean => OpenTemplate(species, game, path),
             BioMorphSpecies.Vorcha when bundledVorcha => VorchaMorph.OpenTemplate(path),
             _ => MEPackageHandler.CreateMemoryEmptyPackage(path, game)
         };
@@ -173,6 +174,11 @@ internal sealed class MorphDraft : IDisposable
             if (species == BioMorphSpecies.Drell)
             {
                 Face = DrellMorph.Create(Package, token, out bundledTextures);
+                return;
+            }
+            if (species == BioMorphSpecies.Prothean)
+            {
+                Face = ProtheanMorph.Create(Package, token, out bundledTextures);
                 return;
             }
             var head = bundledVorcha ? VorchaMorph.GetBundledHead(Package, out bundledTextures) : source.PortInto(Package, token);
@@ -185,6 +191,30 @@ internal sealed class MorphDraft : IDisposable
             Dispose();
             throw;
         }
+    }
+
+    private static IMEPackage OpenTemplate(BioMorphSpecies species, MEGame game, string previewPath)
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "Resources", "Morphs", $"{species}_{game}.pcc");
+        using var file = File.OpenRead(path);
+        var draft = MEPackageHandler.OpenMEPackageFromStream(file, previewPath);
+        if (draft.Game == game) return draft;
+        draft.Dispose();
+        throw new InvalidDataException($"Incorrect game for {species} material template {path}.");
+    }
+
+    internal static ExportEntry ImportBundledHead(ExportEntry source, ExportEntry group, ExportEntry faceMaterial, ExportEntry eyes)
+    {
+        using var cache = new PackageCache();
+        using var options = new RelinkerOptionsPackage { Cache = cache, ImportExportDependencies = true };
+        var issues = EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.CloneAllDependencies,
+            source, group.FileRef, group, true, options, out var entry);
+        if (issues.Count != 0 || entry is not ExportEntry head)
+            throw new InvalidDataException($"Could not import {source.ObjectName}. {issues.FirstOrDefault()?.Message}");
+        var mesh = ObjectBinary.From<SkeletalMesh>(head);
+        mesh.Materials = [faceMaterial.UIndex, eyes.UIndex];
+        head.WriteBinary(mesh);
+        return head;
     }
 
     internal static ExportEntry CopyTexture(ExportEntry original, ExportEntry group)
@@ -263,8 +293,8 @@ internal sealed class MorphDraft : IDisposable
             if (value is not { Value: not 0 }) continue;
             if (value.ResolveToEntry(Package) is not ExportEntry asset || !asset.IsTexture())
                 throw new InvalidDataException($"Texture {texture.GetProp<NameProperty>("nName")?.Value} must reference a texture in the preview package.");
-            // Custom Drell tints are baked after the draft is created. Include only the chosen one.
-            if (DrellSkinTint.Parse(asset.InstancedFullPath) != null && !textures.Contains(asset))
+            // Tints are baked after the draft is created. Include only the chosen one.
+            if (MorphSkin.Parse(asset.InstancedFullPath) != null && !textures.Contains(asset))
                 textures.Add(asset);
         }
 
@@ -284,6 +314,7 @@ internal sealed class MorphDraft : IDisposable
         try
         {
             string prefix = vorcha ? VorchaMorph.HeadPrefix
+                : ProtheanMorph.IsHead(head) ? ProtheanMorph.HeadPrefix
                 : DrellMorph.IsHead(head) ? DrellMorph.HeadPrefix : TurianFemaleMorph.HeadPrefix;
             string uniqueName;
             do

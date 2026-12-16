@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Windows;
 using LegendaryExplorer.Misc;
+using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
 using LegendaryExplorerCore.Save;
@@ -63,8 +64,9 @@ public partial class MeshRenderer
     {
         if (WorkingMorphLods.Length > 4) throw new InvalidDataException("Trilogy Save Editor supports at most four head morph LODs.");
         PropertyCollection draft = IsMorphDraft ? CurrentLoadedExport.GetProperties() : null;
-        // The Drell library uses the same paths in each draft, even when the outer PCC name changes.
-        var drellSkin = IsDrellMorph && DrellTint != null ? DrellSkinOverride : null;
+        // Library skin paths stay identical across drafts, even when the outer PCC name changes.
+        var skin = IsDrellMorph && DrellTint != null || IsProtheanMorph && MorphSkin.Parse(SkinPath) != null
+            ? SkinOverride : null;
         return new HeadMorph
         {
             HairMesh = RemoveMorphHairMesh ? "None" : MorphRonAssetPath(IsMorphDraft
@@ -78,7 +80,7 @@ public partial class MeshRenderer
             ScalarParameters = MorphScalarOverrides.ToDictionary(scalar => scalar.Name, scalar => scalar.Value),
             VectorParameters = MorphColorOverrides.ToDictionary(color => color.Name, color => color.Value),
             TextureParameters = MorphTextureOverrides.ToDictionary(texture => texture.Name,
-                texture => texture == drellSkin ? DrellSkinPath : texture.ImportedAssetPath ?? MorphRonAssetPath(texture.EntryIndex))
+                texture => texture == skin ? SkinPath : texture.ImportedAssetPath ?? MorphRonAssetPath(texture.EntryIndex))
         };
 
         List<Vector3> Lod(int index) => index < WorkingMorphLods.Length ? [.. WorkingMorphLods[index] ?? []] : [];
@@ -138,7 +140,7 @@ public partial class MeshRenderer
             // In Create morph, the visible Asset Database selection owns both hair and gear.
             ImportedMorphAccessoryPaths = IsMorphDraft ? null : morph.AccessoryMeshes.ToList();
             RefreshTurianTattoos(reset: true);
-            RefreshDrellSkin();
+            RefreshMorphSkin();
             MorphTexturePreviewCache.Clear();
             ClearMorphViewportSelection();
             InvalidateMorphRegions();

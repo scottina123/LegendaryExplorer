@@ -330,7 +330,7 @@ public partial class MeshRenderer
                 LoadMaterialOverrideItems(materialOverride);
             }
             RefreshTurianTattoos(reset: true);
-            RefreshDrellSkin();
+            RefreshMorphSkin();
             RefreshMorphEditorFilters();
 
             MorphEditorStatus = StoredMorphLods.Length == 0
@@ -480,6 +480,7 @@ public partial class MeshRenderer
         var (libraryPath, head, species) = baseHead switch
         {
             _ when DrellMorph.IsHead(baseHead) => (DrellMorph.LibraryPath, DrellMorph.LibraryHead, "Drell"),
+            _ when ProtheanMorph.IsHead(baseHead) => (ProtheanMorph.LibraryPath, ProtheanMorph.LibraryHead, "Prothean"),
             _ when TurianFemaleMorph.IsHead(baseHead) => (TurianFemaleMorph.LibraryPath, TurianFemaleMorph.LibraryHead, "female turian"),
             _ when VorchaMorph.IsHead(baseHead) => (VorchaMorph.LibraryPath, VorchaMorph.LibraryHead, "Vorcha"),
             _ => (null, null, null)
@@ -569,7 +570,8 @@ public partial class MeshRenderer
     private void CompleteMorphEditorPreviewLoad()
     {
         InvalidateMorphRegions();
-        if (!HasUnsavedMorphChanges && (IsMorphDraft && MorphFeatureItems.Count == 0 || VorchaMorph.IsHead(MorphBaseHeadExport)))
+        if (!HasUnsavedMorphChanges && (IsMorphDraft && MorphFeatureItems.Count == 0
+            || VorchaMorph.IsHead(MorphBaseHeadExport) || IsProtheanMorph))
         {
             // Stock LE3 Vorcha faces often carry only the non-editable VorchaBase marker.
             foreach (string name in MorphTargets.Keys.Except(MorphFeatureItems.Select(f => f.Name), StringComparer.OrdinalIgnoreCase)
@@ -1049,7 +1051,7 @@ public partial class MeshRenderer
             return;
         }
         if (TurianFemaleMorph.IsHead(MorphBaseHeadExport)) RefreshTurianTattoos();
-        if (IsDrellMorph) RefreshDrellSkin();
+        if (HasTintableSkin) RefreshMorphSkin();
         QueueMorphMaterialOverridePreview();
         UpdateMorphEditorRegionAccents();
         MarkMorphChanged(description);
@@ -1084,8 +1086,9 @@ public partial class MeshRenderer
         }
         List<MaterialRenderProxy> materials = GetMorphMaterialPreviewTargets();
         string faceMaterial = IsDrellMorph ? DrellMorph.FaceMaterialPath
+            : IsProtheanMorph ? ProtheanMorph.FaceMaterialPath
             : TurianFemaleMorph.IsHead(MorphBaseHeadExport) ? TurianFemaleMorph.FaceMaterialPath : null;
-        string diffuse = IsDrellMorph ? DrellMorph.DiffuseParameter(CurrentLoadedExport.Game) : "TUR_HED_Diff";
+        string diffuse = HasTintableSkin ? MorphSkin.DiffuseParameter(CurrentLoadedExport.Game) : "TUR_HED_Diff";
         var facePreview = faceMaterial != null
             ? LEXPreview?.Materials.Values.OfType<TexturedPreviewMaterial>().FirstOrDefault(m =>
                 m.InstancedFullPath.Equals(faceMaterial, StringComparison.OrdinalIgnoreCase))
@@ -1109,22 +1112,22 @@ public partial class MeshRenderer
         }
 
         PackageCache cache = MeshContext.PackageCache;
-        var drellSkin = IsDrellMorph ? DrellSkinOverride : null;
+        var skin = SkinOverride;
         foreach (MorphTextureOverrideItem texture in MorphTextureOverrides)
         {
             string cacheKey = texture.ImportedAssetPath ?? texture.EntryIndex.ToString();
             MorphTexturePreviewResolution resolution;
-            if (texture == drellSkin && texture.EntryIndex == 0 && DrellSkinTint.Parse(texture.ImportedAssetPath) is { } tint)
+            if (texture == skin && texture.EntryIndex == 0 && PendingSkin is { } tint)
             {
                 // Never add one GPU texture per picker change to the shared cache.
                 try
                 {
-                    resolution = PreviewDrellTint(tint);
+                    resolution = PreviewSkinTint(tint);
                 }
                 catch (Exception ex)
                 {
-                    DisposeDrellPreview();
-                    MorphEditorStatus = $"Could not preview Drell skin tint. {ex.Message}";
+                    DisposeSkinPreview();
+                    MorphEditorStatus = $"Could not preview skin tint. {ex.Message}";
                     continue;
                 }
             }
@@ -1198,7 +1201,7 @@ public partial class MeshRenderer
         }
         try
         {
-            await SaveWithDrellTintAsync(() =>
+            await SaveWithSkinTintAsync(() =>
             {
                 WriteMorphEditorValues(CurrentLoadedExport);
                 MarkMorphSaved();
@@ -1227,7 +1230,7 @@ public partial class MeshRenderer
         }
         try
         {
-            await SaveWithDrellTintAsync(() =>
+            await SaveWithSkinTintAsync(() =>
             {
                 string trimmedName = name.Trim();
                 ExportEntry clone = MorphSaveTargetCreatorOverride?.Invoke(CurrentLoadedExport, trimmedName)
@@ -1336,9 +1339,9 @@ public partial class MeshRenderer
         int TextureIndex(MorphTextureOverrideItem item)
         {
             if (item.ImportedAssetPath is not { } path) return item.EntryIndex;
-            if (IsDrellMorph && item == DrellSkinOverride && DrellSkinTint.Parse(path) is { } tint)
+            if (item == SkinOverride && PendingSkin is { } tint)
             {
-                var diffuse = DrellSkinTint.GetOrCreate(materialOverride.FileRef, tint, preparedDrellTint);
+                var diffuse = tint.GetOrCreate(materialOverride.FileRef, preparedSkinTint);
                 if (diffuse.FileRef == CurrentLoadedExport.FileRef)
                     item.SetTextureReference(diffuse, diffuse.InstancedFullPath);
                 return diffuse.UIndex;
@@ -1477,6 +1480,11 @@ public partial class MeshRenderer
         if (IsDrellMorph)
         {
             RandomizeDrell(strength, Random.Shared);
+            return;
+        }
+        if (IsProtheanMorph)
+        {
+            RandomizeProthean(strength, Random.Shared);
             return;
         }
 
@@ -1937,7 +1945,7 @@ public partial class MeshRenderer
         ClearMorphViewportSelection();
         UnloadMorphFaceFx();
         DisposeMorphAttachments();
-        DisposeDrellPreview();
+        DisposeSkinPreview();
         MorphPreviewReady = false;
         MorphMaterialPreviewTimer?.Stop();
         MorphTexturePreviewCache.Clear();
@@ -1962,7 +1970,7 @@ public partial class MeshRenderer
             MorphSkinningInfluences = [];
             MorphBaseHeadExport = null;
             RefreshTurianTattoos(reset: true);
-            RefreshDrellSkin();
+            RefreshMorphSkin();
             MorphPreviewSkeletalMesh = null;
             RemoveMorphHairMesh = false;
             ImportedMorphAccessoryPaths = null;

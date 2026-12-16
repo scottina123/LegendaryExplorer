@@ -123,7 +123,7 @@ public partial class MorphCreatorDialog : NotifyPropertyChangedWindowBase
 
     private void ShowTextureStorage(BioMorphSpecies species)
     {
-        bool bundled = species is BioMorphSpecies.TurianFemale or BioMorphSpecies.Drell
+        bool bundled = species is BioMorphSpecies.TurianFemale or BioMorphSpecies.Drell or BioMorphSpecies.Prothean
             || species == BioMorphSpecies.Vorcha && destination.Game == MEGame.LE1;
         TextureStorage.Visibility = bundled ? Visibility.Visible : Visibility.Collapsed;
         if (!bundled) return;
@@ -239,7 +239,7 @@ public partial class MorphCreatorDialog : NotifyPropertyChangedWindowBase
         }
         try
         {
-            await Editor.SaveWithDrellTintAsync(() =>
+            await Editor.SaveWithSkinTintAsync(() =>
             {
                 if (closed) return;
                 Editor.ApplyMorphDraft();

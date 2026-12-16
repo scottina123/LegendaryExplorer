@@ -1,22 +1,12 @@
-using LegendaryExplorerCore.Packages;
-using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
-using LegendaryExplorerCore.Textures;
-using LegendaryExplorerCore.Unreal;
-using LegendaryExplorerCore.Unreal.BinaryConverters;
-using LegendaryExplorerCore.Unreal.Classes;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
-using System.Linq;
 using System.Threading.Tasks;
 using Color = System.Windows.Media.Color;
 
 namespace LegendaryExplorer.Tools.PackageEditor;
 
-// The native Drell and LE1 face shaders take a diffuse texture, with no skin color uniform.
-// Use the same tint operation for a disposable preview and for the full-size saved diffuse.
-internal sealed class DrellSkinTint
+internal static class DrellSkinTint
 {
     internal static readonly IReadOnlyDictionary<string, Color> Presets = new Dictionary<string, Color>
     {
@@ -44,58 +34,7 @@ internal sealed class DrellSkinTint
         return Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
     }
 
-    internal static ExportEntry GetOrCreate(IMEPackage destination, Color color, ExportEntry prepared)
-    {
-        string path = PathFor(color);
-        if (destination.FindEntry(path) is { } existing)
-            return existing is ExportEntry { ClassName: "Texture2D" } texture ? texture
-                : throw new InvalidDataException($"{path} is already in use by another object.");
-
-        // The interactive save has already encoded this in the background. A direct draft
-        // write can also be made synchronously, without an editor window.
-        using var scratch = prepared == null ? MEPackageHandler.CreateMemoryEmptyPackage("DrellTint.pcc", destination.Game) : null;
-        var source = prepared ?? Bake(scratch, color);
-        var group = destination.FindExport(DrellMorph.Group, "Package") ?? destination.CreatePackageExport(DrellMorph.Group);
-        return MorphTextureCache.Import(destination, [source], () => MorphDraft.CopyTexture(source, group));
-    }
-
-    private readonly ExportEntry texture;
-    private readonly PropertyCollection properties;
-    private readonly int size;
-    private readonly bool preview;
-    private readonly byte[] blue, yellow;
-
-    internal static ExportEntry Bake(IMEPackage scratch, Color tint) =>
-        new DrellSkinTint(scratch, NameFor(tint)).Render(tint);
-
-    // Reuse the same preview export and decoded source pixels for the lifetime of a picker.
-    internal DrellSkinTint(IMEPackage scratch) : this(scratch, null) { }
-
-    private DrellSkinTint(IMEPackage scratch, string savedName)
-    {
-        string bluePath = DrellMorph.SkinPath("Blue"), yellowPath = DrellMorph.SkinPath("Yellow");
-        using var library = MEPackageHandler.UnsafePartialLoad(DrellMorph.LibraryPath,
-            e => e.InstancedFullPath == bluePath || e.InstancedFullPath == yellowPath);
-        var template = library.FindExport(bluePath, "Texture2D");
-        preview = savedName == null;
-        size = preview ? 1024 : template.GetProperty<IntProperty>("SizeX").Value;
-        blue = Decode(template);
-        yellow = Decode(library.FindExport(yellowPath, "Texture2D"));
-        properties = template.GetProperties();
-        foreach (string name in new[] { "SizeX", "SizeY", "OriginalSizeX", "OriginalSizeY" })
-            properties.AddOrReplaceProp(new IntProperty(size, name));
-        texture = scratch.CreateExport(savedName ?? "DRL_TintPreview", "Texture2D", scratch.CreatePackageExport(DrellMorph.Group), indexed: false);
-        texture.ObjectFlags = template.ObjectFlags;
-    }
-
-    private byte[] Decode(ExportEntry source)
-    {
-        var mip = new Texture2D(source).Mips.Single(m => m.width == size && m.height == size);
-        int w = size, h = size;
-        return Image.convertRawToARGB(Texture2D.GetTextureData(mip, source.Game), ref w, ref h, PixelFormat.DXT1);
-    }
-
-    internal ExportEntry Render(Color color)
+    internal static byte[] Colorize(int size, byte[] blue, byte[] yellow, Color color)
     {
         // The two authored maps differ only in skin pigment. Their red/blue separation
         // measures the local amount of pigment, including shadow and scale detail.
@@ -121,25 +60,7 @@ internal sealed class DrellSkinTint
             }
         });
 
-        var binary = UTexture2D.Create();
-        binary.SourceArt = [];
-        binary.TextureGuid = Guid.NewGuid();
-        if (preview)
-        {
-            // Skip BC1 compression and mip generation while dragging the picker.
-            properties.GetProp<EnumProperty>("Format").Value = "PF_A8R8G8B8";
-            binary.Mips.Add(new UTexture2D.Texture2DMipMap(pixels, size, size));
-        }
-        else
-        {
-            var image = Image.LoadFromRaw(pixels, PixelFormat.ARGB, size, size);
-            image.correctMips(PixelFormat.DXT1);
-            foreach (var mip in image.mipMaps)
-                binary.Mips.Add(new UTexture2D.Texture2DMipMap(mip.data, mip.width, mip.height));
-        }
-        properties.AddOrReplaceProp(new IntProperty(binary.Mips.Count - 1, "MipTailBaseIdx"));
-        texture.WritePropertiesAndBinary(properties, binary);
-        return texture;
+        return pixels;
 
         byte Channel(int i, float shift, int pigment) =>
             (byte)Math.Clamp((blue[i] + yellow[i] + 1) * .5f + shift * pigment, 0, 255);

@@ -302,6 +302,11 @@
                                   Visibility="{Binding IsDrellMorph, Converter={StaticResource BoolToVisibilityConverter}}"
                                   IsChecked="{Binding LockDrellSkinTones, Mode=TwoWay}"
                                   ToolTip="Randomize with green, blue, yellow, tan or brown skin. Uncheck for any hue. You can always edit the tint in Materials."/>
+                        <CheckBox DockPanel.Dock="Top" x:Name="LockProtheanSkinTonesCheckbox" Margin="0,0,0,5"
+                                  Content="Limit random Prothean skin tones to presets"
+                                  Visibility="{Binding IsProtheanMorph, Converter={StaticResource BoolToVisibilityConverter}}"
+                                  IsChecked="{Binding LockProtheanSkinTones, Mode=TwoWay}"
+                                  ToolTip="Uncheck to randomize across all hues. Edit the skin tone and markings in Materials."/>
 
                         <Button DockPanel.Dock="Top" x:Name="BaldinatorMorphButton" Content="Baldinator" Padding="7,3" Margin="0,0,0,5"
                                 HorizontalAlignment="Left" IsEnabled="{Binding CanEditMorph}" Click="BaldinatorMorph_Click"
@@ -310,7 +315,7 @@
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,5">
                             <Button DockPanel.Dock="Right" Content="Randomize morph" Padding="7,3" Margin="6,0,0,0"
                                     IsEnabled="{Binding HasMorphEditorData}" Click="RandomizeMorphFeatures_Click"
-                                    ToolTip="Blend matching BioWare faces from the Asset Database. Vorcha use bundled BioWare profiles. Drell use custom face controls and a random skin tone. A strength of zero keeps your current edits."/>
+                                    ToolTip="Blend matching BioWare faces from the Asset Database. Vorcha use bundled BioWare profiles. Drell and Protheans use custom face controls and a random skin tone. A strength of zero keeps your current edits."/>
                             <lexui:WatermarkTextBox Padding="6,4"
                                                    Watermark="Search features, skeleton, and material overrides"
                                                    Text="{Binding MorphEditorSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
@@ -434,6 +439,34 @@
                                                                SelectedColor="{Binding DrellTint, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                                ToolTip="Choose any skin tint. The eyes, teeth and throat keep their original colors."/>
                                         </DockPanel>
+                                        <Grid Margin="4,2,4,8" Visibility="{Binding IsProtheanMorph, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="106"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+                                            <TextBlock Text="Skin tint" VerticalAlignment="Center" Margin="0,0,10,5"/>
+                                            <ComboBox x:Name="ProtheanSkinTone" Grid.Column="1" Margin="0,0,6,5"
+                                                      ItemsSource="{Binding ProtheanTones}" SelectedItem="{Binding SelectedProtheanTone, Mode=TwoWay}"
+                                                      lexui:Watermark.Content="Custom" ToolTip="Choose a preset or use the color picker for a custom tint."/>
+                                            <lexui:ColorPicker x:Name="ProtheanSkinTintPicker" Grid.Column="2" Margin="0,0,0,5"
+                                                               UsingAlphaChannel="False" ColorMode="ColorCanvas" DisplayColorAndName="True"
+                                                               SelectedColor="{Binding ProtheanTint, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                               ToolTip="Adjust the Prothean skin pigment. The eyes and teeth keep their colors."/>
+                                            <TextBlock Grid.Row="1" Text="Pattern" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                            <ComboBox x:Name="ProtheanPatternPicker" Grid.Row="1" Grid.Column="1" Margin="0,0,6,0"
+                                                      ItemsSource="{Binding ProtheanPatterns}" SelectedItem="{Binding ProtheanPattern, Mode=TwoWay}"
+                                                      ToolTip="Natural keeps Javik’s original markings."/>
+                                            <lexui:ColorPicker x:Name="ProtheanMarkingsPicker" Grid.Row="1" Grid.Column="2"
+                                                               IsEnabled="{Binding HasProtheanMarkings}" UsingAlphaChannel="False"
+                                                               ColorMode="ColorCanvas" DisplayColorAndName="True"
+                                                               SelectedColor="{Binding ProtheanMarkings, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                               ToolTip="Change the color of the added markings."/>
+                                        </Grid>
                                         <CheckBox x:Name="TurianTattoosCheckbox" Content="Enable tattoos" Margin="4,2,0,8"
                                                   Visibility="{Binding CanToggleTurianTattoos, Converter={StaticResource BoolToVisibilityConverter}}"
                                                   IsChecked="{Binding TurianTattoosEnabled}"

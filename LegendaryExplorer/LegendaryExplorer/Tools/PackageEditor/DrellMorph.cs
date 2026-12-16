@@ -1,5 +1,4 @@
 using LegendaryExplorerCore.Packages;
-using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using System;
@@ -24,23 +23,13 @@ internal static class DrellMorph
     internal const string IrisParameter = "EYE_Iris_Colour_Vector";
     internal static readonly string[] Tones = DrellSkinTint.Presets.Keys.ToArray();
     internal static string LibraryPath => Path.Combine(AppContext.BaseDirectory, "Resources", "Morphs", "Drell.pcc");
-    internal static string DiffuseParameter(MEGame game) => game == MEGame.LE1 ? "Wrex_Diff" : "Diff";
+    internal static string DiffuseParameter(MEGame game) => MorphSkin.DiffuseParameter(game);
     internal static string SkinPath(string tone) => $"{Group}.DRL_Head_Diff_{tone}";
 
     internal static bool IsHead(ExportEntry head) =>
         head is { ClassName: "SkeletalMesh" } && head.Game.IsLEGame()
         && head.ObjectName.Name.StartsWith(HeadPrefix, StringComparison.OrdinalIgnoreCase)
         && head.ParentInstancedFullPath.Equals(Group, StringComparison.OrdinalIgnoreCase);
-
-    internal static IMEPackage OpenTemplate(MEGame game, string previewPath)
-    {
-        string path = Path.Combine(AppContext.BaseDirectory, "Resources", "Morphs", $"Drell_{game}.pcc");
-        using var file = File.OpenRead(path);
-        var draft = MEPackageHandler.OpenMEPackageFromStream(file, previewPath);
-        if (draft.Game == game) return draft;
-        draft.Dispose();
-        throw new InvalidDataException($"Incorrect game for Drell material template {path}.");
-    }
 
     internal static ExportEntry Create(IMEPackage draft, CancellationToken token, out ExportEntry[] bundledTextures)
     {
@@ -116,15 +105,7 @@ internal static class DrellMorph
             material.WriteProperties(properties);
         }
 
-        using var cache = new PackageCache();
-        using var options = new RelinkerOptionsPackage { Cache = cache, ImportExportDependencies = true };
-        var issues = EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.CloneAllDependencies,
-            source, draft, group, true, options, out var entry);
-        if (issues.Count != 0 || entry is not ExportEntry head)
-            throw new InvalidDataException($"Could not import the Drell head. {issues.FirstOrDefault()?.Message}");
-        var mesh = ObjectBinary.From<SkeletalMesh>(head);
-        mesh.Materials = [faceMaterial.UIndex, eyes.UIndex];
-        head.WriteBinary(mesh);
+        var head = MorphDraft.ImportBundledHead(source, group, faceMaterial, eyes);
 
         var face = MorphDraft.CreateFace(head);
         var materialOverride = draft.GetUExport(face.GetProperty<ObjectProperty>("m_oMaterialOverrides").Value);
