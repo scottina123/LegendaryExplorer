@@ -2,6 +2,17 @@
 
 These rules apply to every coding agent working in this repository (Claude Code, Copilot, Codex, Cursor and others).
 
+## Mass Effect Legendary Edition outfit meshes
+
+Before creating, fitting, rigging or importing an LE character outfit, read
+[the outfit workflow](Documentation/LEOutfits/README.md) and look up the game,
+character and outfit in [the vanilla measurements](Documentation/LEOutfits/Reference.md).
+Use LECCLI to identify the actual target export. Use Blender for the edit and
+Houdini where its tools are available and useful. For LE3 human fitting use
+`HMF_ARM_NKDc_MDL` (female) and `HMM_ARM_NKDa_MDL` (male). Take the skeleton,
+bind pose and material assignments from the actual destination outfit.
+Verify the resulting mesh in LEX, including its LODs and deformation.
+
 ## Log every change in PENDING_CHANGELOG.md
 
 The owner pushes with LEX's **Settings > Development > Push to Beta**. That tab fills in the commit message from `PENDING_CHANGELOG.md` at the repository root using **only** entries whose listed files match the currently changed and ticked (staged/selected) files in git. Entries whose files are not in the current changes are ignored, and committed or stale entries are removed on push.
