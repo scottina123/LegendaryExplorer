@@ -516,6 +516,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public ICommand CheckForBrokenMaterialsCommand { get; set; }
         public ICommand CheckForScriptErrorsCommand { get; set; }
         public ICommand CheckForInvalidPropertiesCommand { get; set; }
+        public ICommand AuditLightmapAllocationsCommand { get; set; }
         public ICommand EditNameCommand { get; set; }
         public ICommand AddNameCommand { get; set; }
         public ICommand CopyNameCommand { get; set; }
@@ -613,6 +614,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             CheckForBrokenMaterialsCommand = new GenericCommand(CheckForBrokenMaterials, IsLoadedPackageME);
             CheckForScriptErrorsCommand = new GenericCommand(CheckForScriptErrors, IsLoadedPackageME);
             CheckForInvalidPropertiesCommand = new GenericCommand(CheckForInvalidProperties, IsLoadedPackageME);
+            AuditLightmapAllocationsCommand = new GenericCommand(AuditLightmapAllocations);
             EditNameCommand = new GenericCommand(EditName, NameIsSelected);
             AddNameCommand = new RelayCommand(AddName, CanAddName);
             CopyNameCommand = new GenericCommand(CopyName, NameIsSelected);
@@ -5158,6 +5160,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
         }
 
         private void CheckForDuplicateIndexes() => ShowDuplicateIssues();
+
+        private void AuditLightmapAllocations()
+        {
+            Tools.LightmassBaker.LightmapAllocationAuditWindow.OpenForPackage(this, Pcc);
+        }
 
         internal DuplicateIssuesDialog ShowDuplicateIssues(IEnumerable<EntryStringPair> issues = null)
         {

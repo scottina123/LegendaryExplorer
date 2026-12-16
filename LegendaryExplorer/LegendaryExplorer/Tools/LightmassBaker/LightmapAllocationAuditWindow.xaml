@@ -1,0 +1,290 @@
+<bases:TrackingNotifyPropertyChangedWindowBase x:Class="LegendaryExplorer.Tools.LightmassBaker.LightmapAllocationAuditWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+        xmlns:lightmaps="clr-namespace:LegendaryExplorer.Lightmaps.Game"
+        mc:Ignorable="d"
+        Icon="pack://application:,,,/Tools/Icons/16x16/LightmassBaker_Icon_16.ico"
+        Title="Baked Lightmap Allocation Audit" Width="1220" Height="780" MinWidth="820" MinHeight="520"
+        AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop" Closing="Window_Closing"
+        WindowStartupLocation="CenterOwner">
+    <Window.Resources>
+        <Style x:Key="GroupHeaderExpanderStyle" TargetType="{x:Type GroupItem}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type GroupItem}">
+                        <Expander IsExpanded="True"
+                                  BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"
+                                  BorderThickness="0,0,0,1"
+                                  Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                                  Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}">
+                            <Expander.Header>
+                                <StackPanel Orientation="Horizontal" Margin="2">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding ItemCount, StringFormat=' — {0} rows'}"
+                                               Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                                </StackPanel>
+                            </Expander.Header>
+                            <ItemsPresenter/>
+                        </Expander>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel Margin="8">
+        <!-- Package scope & scan controls -->
+        <Expander DockPanel.Dock="Top" IsExpanded="{Binding IsPackagePanelExpanded}" Margin="0,0,0,6"
+                  Header="{Binding PackageScopeHeader}">
+            <Grid Margin="4,6,4,4">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <ListBox x:Name="PackageFilesList" Grid.Row="0" Grid.Column="0" Height="96" SelectionMode="Extended"
+                         ItemsSource="{Binding PackageFiles}" DisplayMemberPath="DisplayText"
+                         Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                         Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
+                         ToolTip="Drop cooked .pcc package files here to include them in the read-only audit."/>
+
+                <StackPanel Grid.Row="0" Grid.Column="1" Margin="8,0,0,0" Width="156" IsEnabled="{Binding IsNotScanning}">
+                    <Button Content="Add Files..." Click="AddFiles_Click" Margin="0,0,0,4" Padding="6,2"/>
+                    <Button Content="Add Streaming Levels" Click="AddStreamingLevels_Click" Margin="0,0,0,4" Padding="6,2"
+                            ToolTip="Adds streaming sublevels referenced by the files already in the list."/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="4"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Remove" Click="RemoveFiles_Click" Padding="4,2"/>
+                        <Button Grid.Column="2" Content="Clear" Click="ClearFiles_Click" Padding="4,2"/>
+                    </Grid>
+                </StackPanel>
+
+                <DockPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,6,0,0">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Content="Cancel" Click="CancelScan_Click" IsEnabled="{Binding IsScanning}"
+                                Padding="10,3" Margin="0,0,6,0"/>
+                        <Button Content="Scan Packages" Click="Scan_Click" IsEnabled="{Binding CanScan}"
+                                FontWeight="SemiBold" Padding="14,3"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" IsEnabled="{Binding IsNotScanning}">
+                        <TextBlock Text="Coord tolerance:" VerticalAlignment="Center" Margin="0,0,4,0"
+                                   ToolTip="Maximum difference in CoordinateScale and CoordinateBias for exact duplicate matching."/>
+                        <TextBox x:Name="CoordToleranceBox" Width="74" Text="{Binding CoordinateToleranceText, UpdateSourceTrigger=PropertyChanged}"
+                                 VerticalContentAlignment="Center" Margin="0,0,14,0"
+                                 ToolTip="Default 0.0001 (roughly 0.1 texel on a 1024 atlas)."/>
+                        <TextBlock Text="Min overlap (px):" VerticalAlignment="Center" Margin="0,0,4,0"
+                                   ToolTip="Minimum texel overlap along both X and Y axes to report a potential overlap."/>
+                        <TextBox x:Name="OverlapMinPxBox" Width="58" Text="{Binding OverlapMinPixelsText, UpdateSourceTrigger=PropertyChanged}"
+                                 VerticalContentAlignment="Center" Margin="0,0,14,0"
+                                 ToolTip="Default 0.5 px (catches >= 1 texel overlaps while ignoring border contact)."/>
+                        <TextBlock Text="Read-only scan — packages are never modified."
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                </DockPanel>
+            </Grid>
+        </Expander>
+
+        <!-- Filter & actions bar -->
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="Focus in Level Editor" Click="FocusSelectedInLevelEditor_Click"
+                        IsEnabled="{Binding HasSelectedRow}"
+                        Visibility="{Binding FocusInLevelEditorVisibility}"
+                        Padding="10,3" Margin="0,0,6,0"
+                        ToolTip="Select and focus the conflicting actor in the Level Editor viewport."/>
+                <Button Content="Open in Package Editor" Click="OpenSelectedInPackageEditor_Click"
+                        IsEnabled="{Binding HasSelectedRow}" Padding="10,3" Margin="0,0,6,0"
+                        ToolTip="Navigate to the selected StaticMeshComponent export in Package Editor."/>
+                <Button Content="Export CSV..." Click="ExportCsv_Click"
+                        IsEnabled="{Binding HasAnyRows}" Padding="10,3"
+                        ToolTip="Export the audit conflict results to a CSV file."/>
+            </StackPanel>
+
+            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <lexui:WatermarkTextBox x:Name="SearchBox" Width="240" Height="24" VerticalContentAlignment="Center"
+                                        Watermark="Filter by actor, component, mesh, texture..."
+                                        Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                        Margin="0,0,8,0"/>
+                <TextBlock Text="Type:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <ComboBox x:Name="ConflictTypeFilterCombo" Width="135" Height="24" Margin="0,0,8,0"
+                          ItemsSource="{Binding ConflictTypeFilterOptions}"
+                          SelectedItem="{Binding SelectedConflictTypeFilter}"/>
+                <TextBlock Text="Package:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <ComboBox x:Name="PackageFilterCombo" Width="180" Height="24" Margin="0,0,10,0"
+                          ItemsSource="{Binding PackageFilterOptions}"
+                          SelectedItem="{Binding SelectedPackageFilter}"/>
+                <CheckBox Content="Group by conflict" IsChecked="{Binding GroupByConflict}"
+                          VerticalAlignment="Center"
+                          ToolTip="Group rows belonging to the same exact duplicate group or potential overlap."/>
+            </WrapPanel>
+        </DockPanel>
+
+        <!-- Bottom status bar -->
+        <StatusBar DockPanel.Dock="Bottom" Margin="0,6,0,0">
+            <StatusBarItem>
+                <TextBlock Text="{Binding StatusText}" TextTrimming="CharacterEllipsis"/>
+            </StatusBarItem>
+            <StatusBarItem HorizontalAlignment="Right" Visibility="{Binding ScanningProgressVisibility}">
+                <ProgressBar Width="120" Height="12" IsIndeterminate="True"/>
+            </StatusBarItem>
+        </StatusBar>
+
+        <!-- Main split workspace: Results DataGrid + Details/Diagnostics -->
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="2*" MinHeight="180"/>
+                <RowDefinition Height="5"/>
+                <RowDefinition Height="*" MinHeight="135"/>
+            </Grid.RowDefinitions>
+
+            <!-- Results table -->
+            <Grid Grid.Row="0">
+                <DataGrid x:Name="ResultsGrid"
+                          ItemsSource="{Binding FilteredRowsView}"
+                          SelectedItem="{Binding SelectedRow}"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          CanUserAddRows="False"
+                          CanUserDeleteRows="False"
+                          CanUserSortColumns="True"
+                          CanUserReorderColumns="True"
+                          SelectionMode="Single"
+                          SelectionUnit="FullRow"
+                          HeadersVisibility="Column"
+                          GridLinesVisibility="Horizontal"
+                          EnableRowVirtualization="True"
+                          EnableColumnVirtualization="True"
+                          VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                          MouseDoubleClick="ResultsGrid_MouseDoubleClick"
+                          KeyDown="ResultsGrid_KeyDown">
+                    <DataGrid.GroupStyle>
+                        <GroupStyle ContainerStyle="{StaticResource GroupHeaderExpanderStyle}"/>
+                    </DataGrid.GroupStyle>
+                    <DataGrid.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Focus in Level Editor" Click="FocusSelectedInLevelEditor_Click"
+                                      Visibility="{Binding FocusInLevelEditorVisibility}"/>
+                            <MenuItem Header="Open in Package Editor" Click="OpenSelectedInPackageEditor_Click"/>
+                            <Separator/>
+                            <MenuItem Header="Copy component full path" Click="CopyComponentPath_Click"/>
+                            <MenuItem Header="Copy row summary" Click="CopyRowSummary_Click"/>
+                        </ContextMenu>
+                    </DataGrid.ContextMenu>
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Conflict type" Binding="{Binding ConflictTypeDisplay}" Width="118">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Margin" Value="4,0"/>
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ConflictType}" Value="{x:Static lightmaps:LightmapConflictType.ExactDuplicate}">
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTextColumn Header="Group" Binding="{Binding GroupDisplay}" SortMemberPath="GroupId" Width="96"/>
+                        <DataGridTextColumn Header="Package" Binding="{Binding PackageFileName}" Width="155"/>
+                        <DataGridTextColumn Header="Actor" Binding="{Binding ActorName}" Width="170"/>
+                        <DataGridTextColumn Header="Component" Binding="{Binding ComponentName}" Width="175"/>
+                        <DataGridTextColumn Header="Export #" Binding="{Binding ExportIndex}" Width="72"/>
+                        <DataGridTextColumn Header="StaticMesh" Binding="{Binding StaticMeshName}" Width="160"/>
+                        <DataGridTextColumn Header="LOD" Binding="{Binding LodIndex}" Width="46"/>
+                        <DataGridTextColumn Header="Lightmap textures" Binding="{Binding MatchedLightmapTextures}" Width="210"/>
+                        <DataGridTextColumn Header="Atlas region" Binding="{Binding AtlasRegion}" Width="195"/>
+                        <DataGridTextColumn Header="Overlap" Binding="{Binding OverlapRegion}" Width="95"/>
+                        <DataGridTextColumn Header="Conflicting components" Binding="{Binding ConflictingComponentsSummary}" Width="240"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <TextBlock Text="{Binding EmptyResultsText}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                           IsHitTestVisible="False"
+                           Visibility="{Binding EmptyResultsVisibility}"/>
+            </Grid>
+
+            <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                          Background="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+
+            <!-- Bottom Details & Diagnostics Tabs -->
+            <TabControl x:Name="BottomTabControl" Grid.Row="2">
+                <TabItem Header="Selected Conflict Details">
+                    <Grid Margin="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.2*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <TextBlock Text="{Binding SelectedDetailHeader}" FontWeight="SemiBold" Margin="0,0,0,4" TextWrapping="Wrap"/>
+                                <TextBox Text="{Binding SelectedDetailText, Mode=OneWay}" IsReadOnly="True" BorderThickness="0"
+                                         Background="Transparent"
+                                         Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
+                                         FontFamily="Consolas" FontSize="12" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <DockPanel Grid.Column="2">
+                            <TextBlock DockPanel.Dock="Top" Text="Conflicting components (double-click to open in Package Editor)"
+                                       FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <ListBox x:Name="ConflictingComponentsList"
+                                     ItemsSource="{Binding SelectedRow.ConflictingComponents}"
+                                     MouseDoubleClick="ConflictingComponentsList_MouseDoubleClick"
+                                     Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                                     Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="2">
+                                            <TextBlock Text="{Binding DisplayLabel}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding AtlasRegion}"
+                                                       Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                                       FontSize="11"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </Grid>
+                </TabItem>
+
+                <TabItem Header="{Binding DiagnosticsTabHeader}">
+                    <DataGrid x:Name="DiagnosticsGrid"
+                              ItemsSource="{Binding Diagnostics}"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              CanUserAddRows="False"
+                              CanUserDeleteRows="False"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal"
+                              SelectionMode="Single"
+                              MouseDoubleClick="DiagnosticsGrid_MouseDoubleClick">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="190"/>
+                            <DataGridTextColumn Header="Package" Binding="{Binding PackageFileName}" Width="165"/>
+                            <DataGridTextColumn Header="Export #" Binding="{Binding ExportIndex}" Width="72"/>
+                            <DataGridTextColumn Header="Object path" Binding="{Binding ComponentPath}" Width="240"/>
+                            <DataGridTextColumn Header="Details" Binding="{Binding Message}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+            </TabControl>
+        </Grid>
+    </DockPanel>
+</bases:TrackingNotifyPropertyChangedWindowBase>

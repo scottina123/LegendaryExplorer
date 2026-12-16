@@ -595,6 +595,11 @@ public partial class LightmassBakerWindow : TrackingNotifyPropertyChangedWindowB
         if (dialog.ShowDialog(this) == true) ToJob().Save(dialog.FileName);
     }
 
+    private void AuditLightmapAllocations_Click(object sender, RoutedEventArgs e)
+    {
+        LightmapAllocationAuditWindow.OpenForFiles(this, Files.Select(f => f.Path), autoScan: Files.Count > 0);
+    }
+
     #endregion
 
     #region Bake

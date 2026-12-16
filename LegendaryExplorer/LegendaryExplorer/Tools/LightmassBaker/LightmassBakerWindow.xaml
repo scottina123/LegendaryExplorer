@@ -16,6 +16,10 @@
                 <MenuItem Header="Save Job As..." Click="SaveJob_Click"
                           ToolTip="Save the file list and settings as a job, which can also be baked without opening LEX: LegendaryExplorer.exe --bake-lighting job.json"/>
             </MenuItem>
+            <MenuItem Header="_Tools">
+                <MenuItem Header="Audit Baked Lightmap Allocations..." Click="AuditLightmapAllocations_Click"
+                          ToolTip="Read-only scan for StaticMeshComponent instances sharing identical or overlapping baked 2D lightmap atlas regions across the listed packages."/>
+            </MenuItem>
         </Menu>
         <Grid Margin="10">
             <Grid.RowDefinitions>

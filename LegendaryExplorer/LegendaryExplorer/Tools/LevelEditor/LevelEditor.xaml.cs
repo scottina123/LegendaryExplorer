@@ -1166,6 +1166,49 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         new LightmassBaker.LightmassBakerWindow(OpenFiles.Select(f => (f.FilePath, !f.IsReadOnly))) { AssignmentPolicy = AssignmentPolicy }.Show();
     }
 
+    private void AuditLightmapAllocations_Click(object sender, RoutedEventArgs e)
+    {
+        var openPackages = OpenFiles.Select(f => f.Package).Where(p => p != null).ToList();
+        LightmassBaker.LightmapAllocationAuditWindow.OpenForPackages(
+            this,
+            openPackages,
+            TryFocusLightmapAuditComponent,
+            autoScan: openPackages.Count > 0);
+    }
+
+    private bool TryFocusLightmapAuditComponent(string packageFilePath, int componentUIndex)
+    {
+        if (componentUIndex <= 0 || string.IsNullOrWhiteSpace(packageFilePath))
+            return false;
+
+        string targetPath;
+        try { targetPath = Path.GetFullPath(packageFilePath); }
+        catch (Exception) { targetPath = packageFilePath; }
+
+        var openFile = OpenFiles.FirstOrDefault(f =>
+        {
+            if (string.IsNullOrWhiteSpace(f.FilePath)) return false;
+            string openPath;
+            try { openPath = Path.GetFullPath(f.FilePath); }
+            catch (Exception) { openPath = f.FilePath; }
+            return string.Equals(openPath, targetPath, StringComparison.OrdinalIgnoreCase);
+        });
+        if (openFile == null)
+            return false;
+
+        var actor = openFile.Actors.FirstOrDefault(a =>
+            a.Export?.UIndex == componentUIndex
+            || a.Components.Any(c => c.Export?.UIndex == componentUIndex));
+        if (actor == null)
+            return false;
+
+        SelectActor(actor, false);
+        if (actor.HasSpatialRepresentation)
+            FocusOnBounds(actor.GetBounds());
+        Activate();
+        return true;
+    }
+
     private void BakeSelectedActorsInLightmassBaker_Click(object sender, RoutedEventArgs e) =>
         OpenLightmassBakerForActors(RenderContext.SelectedActors);
 

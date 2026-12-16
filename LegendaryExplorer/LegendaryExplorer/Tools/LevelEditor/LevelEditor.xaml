@@ -195,6 +195,8 @@
                     <MenuItem Header="Scottina's Lightmass Baker..." Click="ScottinaLightmassBaker_Click" IsEnabled="{Binding HasAnyFileOpen}"
                               ToolTip="Bake static lighting with the Level Editor's own baker (C# or native backend): choose the target levels and every setting, then Create Lightmass"/>
                     <Separator/>
+                    <MenuItem Header="Audit Baked Lightmap Allocations..." Click="AuditLightmapAllocations_Click"
+                              ToolTip="Read-only scan for StaticMeshComponent instances sharing identical or overlapping baked 2D lightmap atlas regions across the open level files (or additional .pcc files)."/>
                     <MenuItem Header="Strip LightMaps and ShadowMaps..." Click="StripLevelStaticLighting_Click"
                               IsEnabled="{Binding ToolsMenuCanStripStaticLighting}"
                               ToolTip="{Binding ToolsMenuStripStaticLightingToolTip}"
