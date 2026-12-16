@@ -1335,6 +1335,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             EnsureMaterialTextureCriteria();
             EnsureGestureCriteria();
             InitializeComponent();
+            InitializeCopyNameMenus();
             ScottinaPreset.Applied += OnScottinaPresetApplied;
             PlotDatabases.UserPlotLabelChanged += OnUserPlotLabelChanged;
             PlotDatabases.UserPlotFavoriteChanged += OnUserPlotFavoriteChanged;
@@ -5866,7 +5867,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
-        private string GetMorphSourceFileName(int fileKey) => fileKey >= 0 && fileKey < FileListExtended.Count
+        private string GetSourceFileName(int fileKey) => fileKey >= 0 && fileKey < FileListExtended.Count
             ? FileListExtended[fileKey].FileName
             : null;
 
@@ -5885,7 +5886,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             var usage = morphUsagesPanel?.SelectedItem as MorphFaceUsage;
             if (usage is null || !asset.Usages.Contains(usage))
             {
-                usage = asset.GetMatchingUsages(FilterText, GetMorphSourceFileName, IsMorphFileIncluded)
+                usage = asset.GetMatchingUsages(FilterText, GetSourceFileName, IsMorphFileIncluded)
                     .FirstOrDefault(candidate => UsageMatchesSearch(candidate, UsageFilterText));
             }
 
@@ -8163,6 +8164,59 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
+        private void InitializeCopyNameMenus()
+        {
+            var copyCommand = new RelayCommand(value => CopyTextToClipboard((string)value),
+                value => !string.IsNullOrWhiteSpace(value as string));
+
+            void AddCopyName<T>(ListBox list, Func<T, string> getName)
+            {
+                var copy = new MenuItem { Header = "Copy Name", Command = copyCommand };
+                list.ContextMenu ??= new ContextMenu();
+                list.ContextMenu.Items.Insert(0, copy);
+                list.ContextMenuOpening += (_, e) =>
+                {
+                    // In a multi-selection the clicked row can differ from SelectedItem.
+                    var row = list.ContainerFromElement(e.OriginalSource as DependencyObject) as ListBoxItem;
+                    var item = row?.Content ?? (e.CursorLeft == -1 ? list.SelectedItem : null);
+                    copy.CommandParameter = item is T record ? getName(record) : null;
+                };
+            }
+
+            AddCopyName<FileDirPair>(lstbx_Files, file => file.FileName);
+            AddCopyName<KeyValuePair<int, string>>(lstbx_CustomFiles, file => GetSourceFileName(file.Key));
+            AddCopyName<ClassRecord>(lstbx_Classes, record => record.Class);
+            AddCopyName<MaterialRecord>(lstbx_Materials, material => material.MaterialName);
+            AddCopyName<MeshRecord>(lstbx_Meshes, mesh => mesh.MeshName);
+            AddCopyName<TextureRecord>(lstbx_Textures, texture => texture.TextureName);
+            AddCopyName<AnimationRecord>(lstbx_Anims, animation => animation.AnimSequence);
+            AddCopyName<ParticleSysRecord>(lstbx_Particles, effect => effect.PSName);
+            AddCopyName<GUIElement>(lstbx_Scaleform, gui => gui.GUIName);
+            AddCopyName<ConvoLine>(lstbx_Lines, GetSpeakerFilterValue);
+            AddCopyName<SequenceEventRecord>(lstbx_SequenceEvents, entry => entry.SequenceEventValue);
+            AddCopyName<TlkDisplayRecord>(lstbx_TlkStrings, tlk => tlk.StringID.ToString(CultureInfo.InvariantCulture));
+            AddCopyName<IAssetRecord>(lstbx_Actors, record => record switch
+            {
+                ActorRecord actor => actor.SearchDisplayName,
+                TagRecord tag => tag.SearchDisplayName,
+                _ => null
+            });
+            AddCopyName<GestureTrackRecord>(lstbx_GestureTracks, track => track.TrackName);
+            AddCopyName<PropActionRecord>(lstbx_TrackProps, prop => prop.PropName);
+            AddCopyName<MorphFaceAsset>(lstbx_MorphFaces, morph => morph.MorphName);
+
+            foreach (var list in new[]
+            {
+                lstbx_PlotBool, lstbx_PlotInt, lstbx_PlotFloat, lstbx_PlotTrans, lstbx_PlotCond,
+                lstbx_FavPlotBool, lstbx_FavPlotInt, lstbx_FavPlotFloat, lstbx_FavPlotTrans, lstbx_FavPlotCond
+            })
+            {
+                AddCopyName<PlotRecord>(list, plot => string.IsNullOrWhiteSpace(plot.Path)
+                    ? plot.ElementID.ToString(CultureInfo.InvariantCulture)
+                    : plot.Path);
+            }
+        }
+
         private void CopyStringToClipboard(object obj)
         {
             if (!(obj is string cmd))
@@ -8686,7 +8740,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private bool MorphFaceTabFilter(object obj)
         {
             return obj is MorphFaceAsset asset
-                   && asset.GetMatchingUsages(FilterText, GetMorphSourceFileName, IsMorphFileIncluded).Any();
+                   && asset.GetMatchingUsages(FilterText, GetSourceFileName, IsMorphFileIncluded).Any();
         }
 
         private bool MatchesGestureNodeTlk(GestureTrackRecord track, string filter)
@@ -9594,16 +9648,18 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
 
             var text = string.Join("\n", usages.Select(x => FileListExtended[x.FileKey]?.FileName).Distinct());
-            if (text != null)
+            CopyTextToClipboard(text);
+        }
+
+        private static void CopyTextToClipboard(string text)
+        {
+            try
             {
-                try
-                {
-                    Clipboard.SetText(text);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(ex.Message, "Error copying to clipboard", MessageBoxButton.OK, MessageBoxImage.Error);
-                }
+                Clipboard.SetText(text);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Error copying to clipboard", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
