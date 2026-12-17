@@ -41,6 +41,7 @@ public partial class LevelEditor
     private void OpenLevelLiveMaterialEditor(ActorProxy actor)
     {
         CloseLevelMorphEditor();
+        IsDetailsPaneExpanded = true;
         _levelLiveMaterialActor = actor;
         _levelLiveMaterialActorPackage = actor.Export.FileRef;
         _levelLiveMaterialActorUIndex = actor.Export.UIndex;

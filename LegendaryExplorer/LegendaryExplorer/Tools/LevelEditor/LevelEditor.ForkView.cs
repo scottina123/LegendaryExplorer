@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
@@ -48,6 +50,9 @@ public partial class LevelEditor
             OnPropertyChanged(nameof(Unlit));
         };
         if (IsBakePreview) return;
+        _isOpenLevelsPaneExpanded = Settings.LevelEditor_ShowOpenLevelsPane;
+        _isOutlinerPaneExpanded = Settings.LevelEditor_ShowOutlinerPane;
+        _isDetailsPaneExpanded = Settings.LevelEditor_ShowDetailsPane;
         LevelPresetsView = CreateLevelPresetsView();
         Actors.CollectionChanged += ForkActors_CollectionChanged;
         OpenFiles.CollectionChanged += (_, _) => OnForkOpenFilesChanged();
@@ -617,6 +622,259 @@ public partial class LevelEditor
         encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(screenshot));
         using FileStream stream = File.Create(dialog.FileName);
         encoder.Save(stream);
+    }
+
+    #endregion
+
+    #region Collapsible left panes
+
+    private const double CollapsedLeftPaneWidth = 24;
+    private const double LeftPaneSplitterWidth = 5;
+    private const double OpenLevelsPaneMinWidth = 120;
+    private const double OutlinerPaneMinWidth = 140;
+    private const double DetailsPaneMinWidth = 80;
+
+    private double _openLevelsPaneWidth = 205;
+    private double _outlinerPaneWidth = 285;
+    private double _detailsPaneWidth = 340;
+
+    private string _activeResizePane;
+    private double _resizeDragStartX;
+    private double _resizeDragStartWidth;
+    private double _resizeDragMaxWidth;
+
+    private bool _isOpenLevelsPaneExpanded = true;
+    public bool IsOpenLevelsPaneExpanded
+    {
+        get => _isOpenLevelsPaneExpanded;
+        set
+        {
+            if (SetProperty(ref _isOpenLevelsPaneExpanded, value))
+            {
+                if (!IsBakePreview) Settings.LevelEditor_ShowOpenLevelsPane = value;
+                UpdateLeftPaneLayout();
+            }
+        }
+    }
+
+    private bool _isOutlinerPaneExpanded = true;
+    public bool IsOutlinerPaneExpanded
+    {
+        get => _isOutlinerPaneExpanded;
+        set
+        {
+            if (SetProperty(ref _isOutlinerPaneExpanded, value))
+            {
+                if (!IsBakePreview) Settings.LevelEditor_ShowOutlinerPane = value;
+                UpdateLeftPaneLayout();
+            }
+        }
+    }
+
+    private bool _isDetailsPaneExpanded = true;
+    public bool IsDetailsPaneExpanded
+    {
+        get => _isDetailsPaneExpanded;
+        set
+        {
+            if (SetProperty(ref _isDetailsPaneExpanded, value))
+            {
+                if (!IsBakePreview) Settings.LevelEditor_ShowDetailsPane = value;
+                UpdateLeftPaneLayout();
+            }
+        }
+    }
+
+    private void CollapseOpenLevelsPane_Click(object sender, RoutedEventArgs e) => IsOpenLevelsPaneExpanded = false;
+    private void ExpandOpenLevelsPane_Click(object sender, RoutedEventArgs e) => IsOpenLevelsPaneExpanded = true;
+    private void CollapseOutlinerPane_Click(object sender, RoutedEventArgs e) => IsOutlinerPaneExpanded = false;
+    private void ExpandOutlinerPane_Click(object sender, RoutedEventArgs e) => IsOutlinerPaneExpanded = true;
+    private void CollapseDetailsPane_Click(object sender, RoutedEventArgs e) => IsDetailsPaneExpanded = false;
+    private void ExpandDetailsPane_Click(object sender, RoutedEventArgs e) => IsDetailsPaneExpanded = true;
+
+    private void UpdateLeftPaneLayout()
+    {
+        ApplyLeftPaneState(
+            isAvailable: true,
+            isExpanded: IsOpenLevelsPaneExpanded,
+            paneColumn: OpenLevelsColumn,
+            splitterColumn: OpenLevelsSplitterColumn,
+            expandedPane: OpenLevelsPane,
+            collapsedRail: OpenLevelsCollapsedRail,
+            splitter: OpenLevelsSplitter,
+            minWidth: OpenLevelsPaneMinWidth,
+            savedWidth: ref _openLevelsPaneWidth);
+
+        ApplyLeftPaneState(
+            isAvailable: true,
+            isExpanded: IsOutlinerPaneExpanded,
+            paneColumn: OutlinerColumn,
+            splitterColumn: OutlinerSplitterColumn,
+            expandedPane: OutlinerPane,
+            collapsedRail: OutlinerCollapsedRail,
+            splitter: OutlinerSplitter,
+            minWidth: OutlinerPaneMinWidth,
+            savedWidth: ref _outlinerPaneWidth);
+
+        ApplyLeftPaneState(
+            isAvailable: CanEditScene,
+            isExpanded: IsDetailsPaneExpanded,
+            paneColumn: DetailsColumn,
+            splitterColumn: DetailsSplitterColumn,
+            expandedPane: DetailsPane,
+            collapsedRail: DetailsCollapsedRail,
+            splitter: DetailsSplitter,
+            minWidth: DetailsPaneMinWidth,
+            savedWidth: ref _detailsPaneWidth);
+    }
+
+    private static void ApplyLeftPaneState(
+        bool isAvailable,
+        bool isExpanded,
+        ColumnDefinition paneColumn,
+        ColumnDefinition splitterColumn,
+        FrameworkElement expandedPane,
+        FrameworkElement collapsedRail,
+        FrameworkElement splitter,
+        double minWidth,
+        ref double savedWidth)
+    {
+        if (paneColumn is null || splitterColumn is null || expandedPane is null || collapsedRail is null || splitter is null)
+        {
+            return;
+        }
+
+        if (!isAvailable)
+        {
+            expandedPane.Visibility = Visibility.Collapsed;
+            collapsedRail.Visibility = Visibility.Collapsed;
+            splitter.Visibility = Visibility.Collapsed;
+            paneColumn.MinWidth = 0;
+            paneColumn.MaxWidth = 0;
+            paneColumn.Width = new GridLength(0);
+            splitterColumn.MinWidth = 0;
+            splitterColumn.MaxWidth = 0;
+            splitterColumn.Width = new GridLength(0);
+            return;
+        }
+
+        if (isExpanded)
+        {
+            expandedPane.Visibility = Visibility.Visible;
+            collapsedRail.Visibility = Visibility.Collapsed;
+            splitter.Visibility = Visibility.Visible;
+            paneColumn.MaxWidth = double.PositiveInfinity;
+            paneColumn.MinWidth = minWidth;
+            paneColumn.Width = new GridLength(Math.Max(minWidth, savedWidth));
+            splitterColumn.MinWidth = LeftPaneSplitterWidth;
+            splitterColumn.MaxWidth = LeftPaneSplitterWidth;
+            splitterColumn.Width = new GridLength(LeftPaneSplitterWidth);
+        }
+        else
+        {
+            if (expandedPane.Visibility == Visibility.Visible)
+            {
+                double currentWidth = paneColumn.ActualWidth >= minWidth
+                    ? paneColumn.ActualWidth
+                    : (paneColumn.Width.IsAbsolute && paneColumn.Width.Value >= minWidth ? paneColumn.Width.Value : savedWidth);
+                savedWidth = Math.Max(minWidth, currentWidth);
+            }
+
+            expandedPane.Visibility = Visibility.Collapsed;
+            collapsedRail.Visibility = Visibility.Visible;
+            splitter.Visibility = Visibility.Collapsed;
+            paneColumn.MinWidth = CollapsedLeftPaneWidth;
+            paneColumn.MaxWidth = CollapsedLeftPaneWidth;
+            paneColumn.Width = new GridLength(CollapsedLeftPaneWidth);
+            splitterColumn.MinWidth = 0;
+            splitterColumn.MaxWidth = 0;
+            splitterColumn.Width = new GridLength(0);
+        }
+    }
+
+    private bool TryGetResizablePane(string paneTag, out ColumnDefinition column, out double minWidth)
+    {
+        switch (paneTag)
+        {
+            case "OpenLevels":
+                column = OpenLevelsColumn;
+                minWidth = OpenLevelsPaneMinWidth;
+                return IsOpenLevelsPaneExpanded;
+            case "Outliner":
+                column = OutlinerColumn;
+                minWidth = OutlinerPaneMinWidth;
+                return IsOutlinerPaneExpanded;
+            case "Details":
+                column = DetailsColumn;
+                minWidth = DetailsPaneMinWidth;
+                return CanEditScene && IsDetailsPaneExpanded;
+            default:
+                column = null;
+                minWidth = 0;
+                return false;
+        }
+    }
+
+    private void SetSavedLeftPaneWidth(string paneTag, double width)
+    {
+        switch (paneTag)
+        {
+            case "OpenLevels":
+                _openLevelsPaneWidth = width;
+                break;
+            case "Outliner":
+                _outlinerPaneWidth = width;
+                break;
+            case "Details":
+                _detailsPaneWidth = width;
+                break;
+        }
+    }
+
+    private void PaneResizeThumb_DragStarted(object sender, DragStartedEventArgs e)
+    {
+        if (sender is not Thumb { Tag: string paneTag } || !TryGetResizablePane(paneTag, out ColumnDefinition column, out double minWidth))
+        {
+            _activeResizePane = null;
+            return;
+        }
+
+        _activeResizePane = paneTag;
+        _resizeDragStartX = Mouse.GetPosition(MainPanelsGrid).X;
+        _resizeDragStartWidth = column.ActualWidth >= minWidth
+            ? column.ActualWidth
+            : Math.Max(minWidth, column.Width.IsAbsolute ? column.Width.Value : minWidth);
+
+        double otherLeftColumnsWidth = OpenLevelsColumn.ActualWidth + OpenLevelsSplitterColumn.ActualWidth
+                                       + OutlinerColumn.ActualWidth + OutlinerSplitterColumn.ActualWidth
+                                       + DetailsColumn.ActualWidth + DetailsSplitterColumn.ActualWidth
+                                       - _resizeDragStartWidth;
+        double availableForThisPane = MainPanelsGrid.ActualWidth - otherLeftColumnsWidth - ViewportColumn.MinWidth;
+        _resizeDragMaxWidth = Math.Max(_resizeDragStartWidth, Math.Max(minWidth, availableForThisPane));
+    }
+
+    private void PaneResizeThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (_activeResizePane is null || !TryGetResizablePane(_activeResizePane, out ColumnDefinition column, out double minWidth))
+        {
+            return;
+        }
+
+        double delta = Mouse.GetPosition(MainPanelsGrid).X - _resizeDragStartX;
+        double newWidth = Math.Clamp(_resizeDragStartWidth + delta, minWidth, _resizeDragMaxWidth);
+        column.Width = new GridLength(newWidth);
+        SetSavedLeftPaneWidth(_activeResizePane, newWidth);
+    }
+
+    private void PaneResizeThumb_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (_activeResizePane is not null && e.Canceled && TryGetResizablePane(_activeResizePane, out ColumnDefinition column, out _))
+        {
+            column.Width = new GridLength(_resizeDragStartWidth);
+            SetSavedLeftPaneWidth(_activeResizePane, _resizeDragStartWidth);
+        }
+
+        _activeResizePane = null;
     }
 
     #endregion

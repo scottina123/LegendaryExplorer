@@ -181,6 +181,11 @@
                     <MenuItem Header="Top Down" IsCheckable="True" IsChecked="{Binding IsOrthographicView}" InputGestureText="Numpad 5"/>
                     <MenuItem Header="Local Coordinates" IsCheckable="True" IsChecked="{Binding UseLocalCoordsForWidget}" InputGestureText="L"/>
                     <Separator/>
+                    <MenuItem Header="Open Levels Pane" IsCheckable="True" IsChecked="{Binding IsOpenLevelsPaneExpanded, Mode=TwoWay}"/>
+                    <MenuItem Header="Outliner Pane" IsCheckable="True" IsChecked="{Binding IsOutlinerPaneExpanded, Mode=TwoWay}"/>
+                    <MenuItem Header="Details Pane" IsCheckable="True" IsChecked="{Binding IsDetailsPaneExpanded, Mode=TwoWay}"
+                              Visibility="{Binding CanEditScene, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                    <Separator/>
                     <MenuItem Header="Open Selected Actor in Package Editor" Command="{Binding OpenInPackageEditorCommand}"/>
                     <MenuItem Header="Terrain Editor..." Command="{Binding OpenTerrainEditorCommand}" IsEnabled="{Binding CanEditScene}"
                               ToolTip="Open the Terrain editor: manage, sculpt and paint the selected terrain"/>
@@ -714,30 +719,37 @@
                     <RowDefinition Height="*" MinHeight="300"/>
                 </Grid.RowDefinitions>
             <AdornerDecorator>
-            <Grid>
+            <Grid x:Name="MainPanelsGrid">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="OpenLevelsColumn" MinWidth="120" Width="205"/>
-                    <ColumnDefinition MinWidth="5" MaxWidth="5"/>
-                    <ColumnDefinition MinWidth="140" Width="285"/>
-                    <ColumnDefinition x:Name="DetailsSplitterColumn" MinWidth="5" MaxWidth="5"/>
+                    <ColumnDefinition x:Name="OpenLevelsSplitterColumn" MinWidth="5" MaxWidth="5" Width="5"/>
+                    <ColumnDefinition x:Name="OutlinerColumn" MinWidth="140" Width="285"/>
+                    <ColumnDefinition x:Name="OutlinerSplitterColumn" MinWidth="5" MaxWidth="5" Width="5"/>
                     <ColumnDefinition x:Name="DetailsColumn" MinWidth="80" Width="340"/>
-                    <ColumnDefinition MinWidth="5" MaxWidth="5"/>
-                    <ColumnDefinition Width="*" MinWidth="300"/>
+                    <ColumnDefinition x:Name="DetailsSplitterColumn" MinWidth="5" MaxWidth="5" Width="5"/>
+                    <ColumnDefinition x:Name="ViewportColumn" Width="*" MinWidth="300"/>
                 </Grid.ColumnDefinitions>
 
 
-                <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch"/>
-                <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch" Visibility="{Binding CanEditScene, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                <GridSplitter Grid.Column="5" Width="5" HorizontalAlignment="Stretch"/>
+                <Thumb x:Name="OpenLevelsSplitter" Grid.Column="1" Tag="OpenLevels" Style="{StaticResource PaneResizeThumbStyle}"
+                       DragStarted="PaneResizeThumb_DragStarted" DragDelta="PaneResizeThumb_DragDelta" DragCompleted="PaneResizeThumb_DragCompleted"/>
+                <Thumb x:Name="OutlinerSplitter" Grid.Column="3" Tag="Outliner" Style="{StaticResource PaneResizeThumbStyle}"
+                       DragStarted="PaneResizeThumb_DragStarted" DragDelta="PaneResizeThumb_DragDelta" DragCompleted="PaneResizeThumb_DragCompleted"/>
+                <Thumb x:Name="DetailsSplitter" Grid.Column="5" Tag="Details" Style="{StaticResource PaneResizeThumbStyle}"
+                       DragStarted="PaneResizeThumb_DragStarted" DragDelta="PaneResizeThumb_DragDelta" DragCompleted="PaneResizeThumb_DragCompleted"/>
 
                 <!--Dedicated far-left column for open level vertical tabs-->
-                <DockPanel Grid.Column="0" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                <DockPanel x:Name="OpenLevelsPane" Grid.Column="0" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
                     <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="0,0,0,1" Padding="6,4">
                         <DockPanel>
+                            <Button x:Name="CollapseOpenLevelsButton" DockPanel.Dock="Right" Style="{StaticResource PaneCollapseButtonStyle}"
+                                    Click="CollapseOpenLevelsPane_Click" ToolTip="Collapse Open Levels pane" AutomationProperties.Name="Collapse Open Levels pane">
+                                <fa:ImageAwesome Icon="Solid_ChevronLeft" Width="9" Height="9" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                            </Button>
                             <Button DockPanel.Dock="Right" Content="Add File..." Command="{Binding AddFilesCommand}"
-                                    Style="{StaticResource {x:Type Button}}" Padding="6,1"
+                                    Style="{StaticResource {x:Type Button}}" Padding="6,1" Margin="0,0,4,0"
                                     ToolTip="Add another level file to the scene (Ctrl+Shift+O)"/>
-                            <TextBlock Text="Open Levels" FontWeight="SemiBold" VerticalAlignment="Center"
+                            <TextBlock Text="Open Levels" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                        Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                         </DockPanel>
                     </Border>
@@ -857,8 +869,33 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
                 </DockPanel>
+                <Button x:Name="OpenLevelsCollapsedRail" Grid.Column="0" Style="{StaticResource CollapsedPaneRailButtonStyle}"
+                        Visibility="Collapsed" Click="ExpandOpenLevelsPane_Click"
+                        ToolTip="Expand Open Levels pane" AutomationProperties.Name="Expand Open Levels pane">
+                    <StackPanel Orientation="Vertical" HorizontalAlignment="Center">
+                        <fa:ImageAwesome Icon="Solid_ChevronRight" Width="9" Height="9" Margin="0,0,0,8"
+                                         Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        <TextBlock Text="Open Levels" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}">
+                            <TextBlock.LayoutTransform>
+                                <RotateTransform Angle="90"/>
+                            </TextBlock.LayoutTransform>
+                        </TextBlock>
+                    </StackPanel>
+                </Button>
 
-                <TabControl Grid.Column="2" Padding="0">
+                <DockPanel x:Name="OutlinerPane" Grid.Column="2" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                    <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="0,0,0,1" Padding="6,4">
+                        <DockPanel>
+                            <Button x:Name="CollapseOutlinerButton" DockPanel.Dock="Right" Style="{StaticResource PaneCollapseButtonStyle}"
+                                    Click="CollapseOutlinerPane_Click" ToolTip="Collapse Outliner pane" AutomationProperties.Name="Collapse Outliner pane">
+                                <fa:ImageAwesome Icon="Solid_ChevronLeft" Width="9" Height="9" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                            </Button>
+                            <TextBlock Text="Outliner" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        </DockPanel>
+                    </Border>
+                    <TabControl Padding="0">
                     <TabItem Header="World Outliner" IsSelected="True">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="5,2,5,0" Height="24">
@@ -986,6 +1023,21 @@
                         <local:ProblemsPanel/>
                     </TabItem>
                 </TabControl>
+                </DockPanel>
+                <Button x:Name="OutlinerCollapsedRail" Grid.Column="2" Style="{StaticResource CollapsedPaneRailButtonStyle}"
+                        Visibility="Collapsed" Click="ExpandOutlinerPane_Click"
+                        ToolTip="Expand Outliner pane" AutomationProperties.Name="Expand Outliner pane">
+                    <StackPanel Orientation="Vertical" HorizontalAlignment="Center">
+                        <fa:ImageAwesome Icon="Solid_ChevronRight" Width="9" Height="9" Margin="0,0,0,8"
+                                         Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        <TextBlock Text="Outliner" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}">
+                            <TextBlock.LayoutTransform>
+                                <RotateTransform Angle="90"/>
+                            </TextBlock.LayoutTransform>
+                        </TextBlock>
+                    </StackPanel>
+                </Button>
 
                 <scene3D:SceneRenderControl Grid.Column="6" x:Name="SceneViewer" MaximumFramesPerSecond="60"
                                             PreviewMouseDown="SceneViewer_PreviewMouseDownForMaterialPicking"
@@ -1091,7 +1143,18 @@
                     </StackPanel>
                 </Border>
 
-                <Grid Grid.Column="4" Visibility="{Binding CanEditScene, Converter={StaticResource BoolToVisibilityConverter}}">
+                <DockPanel x:Name="DetailsPane" Grid.Column="4" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                    <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="0,0,0,1" Padding="6,4">
+                        <DockPanel>
+                            <Button x:Name="CollapseDetailsButton" DockPanel.Dock="Right" Style="{StaticResource PaneCollapseButtonStyle}"
+                                    Click="CollapseDetailsPane_Click" ToolTip="Collapse Details pane" AutomationProperties.Name="Collapse Details pane">
+                                <fa:ImageAwesome Icon="Solid_ChevronLeft" Width="9" Height="9" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                            </Button>
+                            <TextBlock Text="Details" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        </DockPanel>
+                    </Border>
+                    <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*" MinHeight="120"/>
@@ -1518,7 +1581,22 @@
                                                               IsMaterialEditorOnly="True"
                                                               Visibility="{Binding IsLevelMaterialEditorOpen, RelativeSource={RelativeSource AncestorType={x:Type local:LevelEditor}}, Converter={StaticResource BoolToVisibilityConverter}}"/>
 
-                </Grid>
+                    </Grid>
+                </DockPanel>
+                <Button x:Name="DetailsCollapsedRail" Grid.Column="4" Style="{StaticResource CollapsedPaneRailButtonStyle}"
+                        Visibility="Collapsed" Click="ExpandDetailsPane_Click"
+                        ToolTip="Expand Details pane" AutomationProperties.Name="Expand Details pane">
+                    <StackPanel Orientation="Vertical" HorizontalAlignment="Center">
+                        <fa:ImageAwesome Icon="Solid_ChevronRight" Width="9" Height="9" Margin="0,0,0,8"
+                                         Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        <TextBlock Text="Details" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}">
+                            <TextBlock.LayoutTransform>
+                                <RotateTransform Angle="90"/>
+                            </TextBlock.LayoutTransform>
+                        </TextBlock>
+                    </StackPanel>
+                </Button>
 
                 <Grid Grid.Column="4" Grid.ColumnSpan="3" Panel.ZIndex="11"
                       Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"

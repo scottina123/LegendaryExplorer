@@ -352,6 +352,21 @@ namespace LegendaryExplorer.Misc.AppSettings
             get => _leveleditor_showselectionoutline;
             set => SetProperty(ref _leveleditor_showselectionoutline, value);
         }
+        private static bool _leveleditor_showopenlevelspane = true;
+        public static bool LevelEditor_ShowOpenLevelsPane {
+            get => _leveleditor_showopenlevelspane;
+            set => SetProperty(ref _leveleditor_showopenlevelspane, value);
+        }
+        private static bool _leveleditor_showoutlinerpane = true;
+        public static bool LevelEditor_ShowOutlinerPane {
+            get => _leveleditor_showoutlinerpane;
+            set => SetProperty(ref _leveleditor_showoutlinerpane, value);
+        }
+        private static bool _leveleditor_showdetailspane = true;
+        public static bool LevelEditor_ShowDetailsPane {
+            get => _leveleditor_showdetailspane;
+            set => SetProperty(ref _leveleditor_showdetailspane, value);
+        }
         private static bool _lightmassbaker_openpreviewafterbake = true;
         public static bool LightmassBaker_OpenPreviewAfterBake {
             get => _lightmassbaker_openpreviewafterbake;
@@ -787,6 +802,9 @@ namespace LegendaryExplorer.Misc.AppSettings
             LevelEditor_CameraSpeed = TryGetSetting(settingsJson, "leveleditor_cameraspeed", 500);
             LevelEditor_GamepadBindings = TryGetSetting(settingsJson, "leveleditor_gamepadbindings", new Dictionary<string, string>());
             LevelEditor_ShowSelectionOutline = TryGetSetting(settingsJson, "leveleditor_showselectionoutline", false);
+            LevelEditor_ShowOpenLevelsPane = TryGetSetting(settingsJson, "leveleditor_showopenlevelspane", true);
+            LevelEditor_ShowOutlinerPane = TryGetSetting(settingsJson, "leveleditor_showoutlinerpane", true);
+            LevelEditor_ShowDetailsPane = TryGetSetting(settingsJson, "leveleditor_showdetailspane", true);
             LightmassBaker_OpenPreviewAfterBake = TryGetSetting(settingsJson, "lightmassbaker_openpreviewafterbake", true);
             AssetDB_DefaultGame = TryGetSetting(settingsJson, "assetdb_defaultgame", "");
             AssetDBGame = TryGetSetting(settingsJson, "assetdbgame", "LE3");
@@ -935,6 +953,9 @@ namespace LegendaryExplorer.Misc.AppSettings
                     settingsJson["leveleditor_cameraspeed"] = LevelEditor_CameraSpeed.ToString();
                     settingsJson["leveleditor_gamepadbindings"] = LevelEditor_GamepadBindings;
                     settingsJson["leveleditor_showselectionoutline"] = LevelEditor_ShowSelectionOutline.ToString();
+                    settingsJson["leveleditor_showopenlevelspane"] = LevelEditor_ShowOpenLevelsPane.ToString();
+                    settingsJson["leveleditor_showoutlinerpane"] = LevelEditor_ShowOutlinerPane.ToString();
+                    settingsJson["leveleditor_showdetailspane"] = LevelEditor_ShowDetailsPane.ToString();
                     settingsJson["lightmassbaker_openpreviewafterbake"] = LightmassBaker_OpenPreviewAfterBake.ToString();
                     settingsJson["assetdb_defaultgame"] = AssetDB_DefaultGame.ToString();
                     settingsJson["assetdbgame"] = AssetDBGame.ToString();

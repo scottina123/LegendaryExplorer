@@ -111,6 +111,9 @@
   <setting name="LevelEditor_CameraSpeed" type="int" defaultvalue="500"/>
   <setting name="LevelEditor_GamepadBindings" type="Dictionary&lt;string, string&gt;" defaultvalue="new Dictionary&lt;string, string&gt;()"/>
   <setting name="LevelEditor_ShowSelectionOutline" type="bool" defaultvalue="false"/>
+  <setting name="LevelEditor_ShowOpenLevelsPane" type="bool" defaultvalue="true"/>
+  <setting name="LevelEditor_ShowOutlinerPane" type="bool" defaultvalue="true"/>
+  <setting name="LevelEditor_ShowDetailsPane" type="bool" defaultvalue="true"/>
 
   <!-- Lightmass Baker specific settings -->
   <setting name="LightmassBaker_OpenPreviewAfterBake" type="bool" defaultvalue="true"/>

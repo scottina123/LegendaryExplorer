@@ -228,16 +228,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
 
         LoadCommands();
         InitializeComponent();
-        if (IsBakePreview)
-        {
-            // Reclaim the space reserved for the editor's details and changes panes.
-            DetailsColumn.MinWidth = 0;
-            DetailsColumn.MaxWidth = 0;
-            DetailsColumn.Width = new GridLength(0);
-            DetailsSplitterColumn.MinWidth = 0;
-            DetailsSplitterColumn.MaxWidth = 0;
-            DetailsSplitterColumn.Width = new GridLength(0);
-        }
+        UpdateLeftPaneLayout();
         AllowDrop = !IsBakePreview;
         if (!IsBakePreview) LoadRecentSets();
 
