@@ -567,6 +567,9 @@ public partial class MeshRenderContext : RenderContext
     //the pass RenderPasses is drawing, if any
     private RenderPass? currentPass;
 
+    /// <summary>True while <see cref="RenderPasses"/> is executing (so effects wait for <see cref="OnTranslucentPassEnded"/>).</summary>
+    internal bool IsInRenderPasses => currentPass is not null;
+
     /// <summary>
     /// Draws <paramref name="passes"/> in order with <paramref name="render"/>, finishing the queued lighting after the Lighting pass
     /// (<see cref="EndLightingPass"/>) and copying <see cref="SceneColor"/> for <c>SceneColorTexture</c> before the translucent one, as UE3 resolves

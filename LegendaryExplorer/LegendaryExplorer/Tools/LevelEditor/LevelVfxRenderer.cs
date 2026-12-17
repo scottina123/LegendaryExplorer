@@ -69,6 +69,7 @@ internal sealed class LevelVfxRenderer : IDisposable
                     ExportEntry materialExport = context.ResolveExportCached(emitter.Material);
                     if (materialExport is not null)
                     {
+                        TrackDependency(materialExport);
                         owner.PopulateNativeMaterial(context, materialExport, emitter.ParticleMaterial);
                     }
 
@@ -110,6 +111,14 @@ internal sealed class LevelVfxRenderer : IDisposable
             }
         }
 
+        private void TrackDependency(ExportEntry export)
+        {
+            if (export is not null && export.FileRef == Source.FileRef)
+            {
+                SourceUIndexes.Add(export.UIndex);
+            }
+        }
+
         private bool PrepareMeshEmitter(LevelEditorRenderContext context, LevelVfxRenderer owner,
             VfxEmitterDefinition emitter)
         {
@@ -118,6 +127,7 @@ internal sealed class LevelVfxRenderer : IDisposable
             {
                 return false;
             }
+            TrackDependency(context.ResolveExportCached(meshDefinition.Mesh));
 
             VfxMeshRenderer.MeshEmitterResources resources = VfxMeshRenderer.LoadMesh(context, meshDefinition);
             if (resources is null)
@@ -137,6 +147,7 @@ internal sealed class LevelVfxRenderer : IDisposable
                         return false;
                     }
 
+                    TrackDependency(materialExport);
                     section.GameShaderMaterial = materialExport;
                     owner.PopulateNativeMaterial(context, materialExport, section.Material);
                     section.IsOpaque = section.Material.BlendMode is VfxBlendMode.Opaque or VfxBlendMode.Masked;
@@ -250,11 +261,15 @@ internal sealed class LevelVfxRenderer : IDisposable
     }
 
     private readonly LevelEditorRenderContext context;
+    private readonly ParticleSystemSourceAdapter sourceAdapter = new();
     private readonly Dictionary<ExportEntry, PreparedSystem> preparedSystems = [];
-    private readonly HashSet<ExportEntry> unrenderableSystems = [];
+    private readonly Dictionary<ExportEntry, HashSet<int>> unrenderableSystems = [];
     private readonly Dictionary<string, (bool DisableDepthTest, bool UsesDynamicParameter,
-        VfxBlendMode BlendMode, IEntry Texture)> materialFlags
+        VfxBlendMode BlendMode, bool BlendModeResolved, IEntry Texture)> materialFlags
         = new(StringComparer.OrdinalIgnoreCase);
+    private IMEPackage lastInvalidatedPackage;
+    private HashSet<int> lastInvalidatedUIndexes;
+    private bool lastInvalidatedResult;
 
     // Preparing a system (converting it, loading its materials' shaders and textures) is spread across frames, so that a level
     // full of emitters doesn't stall the viewport the first time they come into view
@@ -275,7 +290,7 @@ internal sealed class LevelVfxRenderer : IDisposable
     {
         instance = null;
         ExportEntry particleSystem = context.ResolveExportCached(particleSystemEntry);
-        if (particleSystem is null || particleSystem.ClassName != "ParticleSystem" || unrenderableSystems.Contains(particleSystem))
+        if (particleSystem is null || particleSystem.ClassName != "ParticleSystem" || unrenderableSystems.ContainsKey(particleSystem))
         {
             return true;
         }
@@ -294,8 +309,8 @@ internal sealed class LevelVfxRenderer : IDisposable
             long start = Stopwatch.GetTimestamp();
             try
             {
-                VfxPreviewDefinition definition = new ParticleSystemSourceAdapter()
-                    .CreateDefinition(particleSystem, context.PackageCache);
+                VfxPreviewDefinition definition = sourceAdapter
+                    .CreateDefinition(particleSystem, context.PackageCache, recordCoverage: false);
                 prepared = new PreparedSystem(definition, particleSystem);
                 prepared.Prepare(context, this);
             }
@@ -311,8 +326,10 @@ internal sealed class LevelVfxRenderer : IDisposable
             }
             if (prepared is null || !prepared.HasRenderableEmitter)
             {
+                HashSet<int> sourceUIndexes = prepared?.SourceUIndexes
+                    ?? [particleSystem.UIndex, .. particleSystem.GetAllDescendants().Select(entry => entry.UIndex)];
                 prepared?.Dispose();
-                unrenderableSystems.Add(particleSystem);
+                unrenderableSystems[particleSystem] = sourceUIndexes;
                 return true;
             }
             preparedSystems.Add(particleSystem, prepared);
@@ -328,6 +345,11 @@ internal sealed class LevelVfxRenderer : IDisposable
     /// </summary>
     public bool Invalidate(IMEPackage package, HashSet<int> uIndexes)
     {
+        // Level Editor notifies every Emitter actor with the same (package, updatedExports) set; avoid rescanning per actor.
+        if (ReferenceEquals(lastInvalidatedPackage, package) && ReferenceEquals(lastInvalidatedUIndexes, uIndexes))
+        {
+            return lastInvalidatedResult;
+        }
         bool any = false;
         foreach (PreparedSystem prepared in preparedSystems.Values.ToList())
         {
@@ -338,8 +360,18 @@ internal sealed class LevelVfxRenderer : IDisposable
                 any = true;
             }
         }
-        if (unrenderableSystems.RemoveWhere(system => system.FileRef == package && uIndexes.Contains(system.UIndex)) > 0) any = true;
+        foreach ((ExportEntry system, HashSet<int> sourceUIndexes) in unrenderableSystems.ToList())
+        {
+            if (system.FileRef == package && sourceUIndexes.Overlaps(uIndexes))
+            {
+                unrenderableSystems.Remove(system);
+                any = true;
+            }
+        }
         if (any) materialFlags.Clear();
+        lastInvalidatedPackage = package;
+        lastInvalidatedUIndexes = uIndexes;
+        lastInvalidatedResult = any;
         return any;
     }
 
@@ -385,14 +417,14 @@ internal sealed class LevelVfxRenderer : IDisposable
                 }
             }
             flags = (properties?.GetProp<BoolProperty>("bDisableDepthTest")?.Value == true,
-                usesDynamicParameter, resolvedBlend, ResolveParticleTexture(renderContext, materialExport));
+                usesDynamicParameter, resolvedBlend, blendMode is not null, ResolveParticleTexture(renderContext, materialExport));
             materialFlags[cacheKey] = flags;
         }
 
         material.DisableDepthTest = flags.DisableDepthTest;
         material.UsesDynamicParameter = flags.UsesDynamicParameter;
         material.BlendMode = flags.BlendMode;
-        material.BlendModeResolved = true;
+        material.BlendModeResolved = flags.BlendModeResolved;
         material.Texture = flags.Texture;
     }
 
@@ -495,6 +527,9 @@ internal sealed class LevelVfxRenderer : IDisposable
         preparedSystems.Clear();
         unrenderableSystems.Clear();
         materialFlags.Clear();
+        lastInvalidatedPackage = null;
+        lastInvalidatedUIndexes = null;
+        lastInvalidatedResult = false;
     }
 
     public void Dispose()

@@ -71,6 +71,7 @@ public sealed class ParticleSystemComponentProxy : PrimitiveComponentProxy, ITra
         // NumFrames is still the last frame's)
         if (instance is { System.Disposed: false } && lastDrawnFrame == context.NumFrames && ShowsVfx)
         {
+            instance.Simulation.SourcePosition = LocalToWorld.Translation;
             instance.Simulation.Tick(deltaTime);
         }
     }
@@ -92,8 +93,12 @@ public sealed class ParticleSystemComponentProxy : PrimitiveComponentProxy, ITra
                 }
                 break;
             case RenderPass.Translucent:
-                //the first effect drawn in the translucent pass draws every queued one, sorted
-                renderContext.EndTranslucentPass();
+                // When the host uses RenderPasses, OnTranslucentPassEnded draws the queued effects after all
+                // translucent scene meshes finish. Only flush here for legacy callers outside RenderPasses.
+                if (!renderContext.IsInRenderPasses)
+                {
+                    renderContext.EndTranslucentPass();
+                }
                 break;
         }
     }
@@ -120,7 +125,7 @@ public sealed class ParticleSystemComponentProxy : PrimitiveComponentProxy, ITra
         {
             renderContext.VfxRenderer.Invalidate(package, updatedExports);
         }
-        if (instance is { System.Disposed: true } || !instanceResolved)
+        if (instance is { System.Disposed: true } || instance is null || !instanceResolved)
         {
             instance = null;
             instanceResolved = false;
@@ -161,7 +166,9 @@ public sealed class ParticleSystemComponentProxy : PrimitiveComponentProxy, ITra
                     Vector3 position = particle.Position + particle.OrbitOffset;
                     localMin = Vector3.Min(localMin, position);
                     localMax = Vector3.Max(localMax, position);
-                    largest = System.MathF.Max(largest, System.MathF.Max(System.MathF.Abs(particle.Size.X), System.MathF.Abs(particle.Size.Y)));
+                    largest = System.MathF.Max(largest, System.MathF.Max(
+                        System.MathF.Abs(particle.Size.X),
+                        System.MathF.Max(System.MathF.Abs(particle.Size.Y), System.MathF.Abs(particle.Size.Z))));
                 }
                 if (emitter.Definition.MeshEmitter?.LocalBounds is { IsValid: true } meshBounds)
                 {

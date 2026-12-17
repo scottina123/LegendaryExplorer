@@ -3029,6 +3029,7 @@ public partial class GalaxyMapEditor : WPFBase, ISceneRenderContextConfigurable,
                 RenderContext.RenderFlags &= ~LevelEditorRenderContext.ShaderFlags.Selected;
             }
             if (pass == RenderPass.Lighting) RenderContext.EndLightingPass();
+            else if (pass == RenderPass.Translucent) RenderContext.EndTranslucentPass();
         }
         RenderContext.DrawUI();
     }

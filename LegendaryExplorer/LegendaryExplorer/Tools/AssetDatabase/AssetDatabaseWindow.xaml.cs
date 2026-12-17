@@ -1072,6 +1072,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private readonly Dictionary<PreviewActorModelComponent, MeshRecord> _selectedAnimPreviewMeshes = [];
         private List<MeshRecord> _vfxPreviewMeshes = [];
         private readonly Dictionary<PreviewActorModelComponent, MeshRecord> _selectedVfxPreviewMeshes = [];
+        private readonly Dictionary<PreviewActorModelComponent, IMEPackage> _vfxPreviewActorPackages = [];
+        private Dictionary<string, List<MaterialRecord>> _vfxMaterialFallbackIndex;
+        private Dictionary<string, List<TextureRecord>> _vfxTextureFallbackIndex;
+        private (MEGame Game, int MaterialCount, int TextureCount, MaterialRecord FirstMaterial, TextureRecord FirstTexture) _vfxFallbackIndexKey;
         private MEGame? _vfxPreviewActorGame;
         private IMEPackage gesturePreviewPcc;
         private readonly PackageCache _animPreviewPackageCache = new();
@@ -1535,7 +1539,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             AnimPreviewControl?.Dispose();
             GesturePreviewControl?.UnloadExport();
             GesturePreviewControl?.Dispose();
-            VfxPreview?.UnloadExport();
+            VfxPreview?.Dispose();
+            DisposeVfxPreviewActorPackages();
 
             audioPcc?.Dispose();
             meshPcc?.Dispose();
@@ -1659,6 +1664,48 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 && string.Equals(export.ObjectName.Instanced, record.PSName, StringComparison.Ordinal);
         }
 
+        private void EnsureVfxFallbackIndices()
+        {
+            var key = (
+                CurrentGame,
+                CurrentDataBase.Materials.Count,
+                CurrentDataBase.Textures.Count,
+                CurrentDataBase.Materials.Count > 0 ? CurrentDataBase.Materials[0] : null,
+                CurrentDataBase.Textures.Count > 0 ? CurrentDataBase.Textures[0] : null);
+            if (_vfxMaterialFallbackIndex is not null && _vfxTextureFallbackIndex is not null && _vfxFallbackIndexKey == key)
+            {
+                return;
+            }
+
+            var materials = new Dictionary<string, List<MaterialRecord>>(CurrentDataBase.Materials.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (MaterialRecord material in CurrentDataBase.Materials)
+            {
+                string path = GetVfxMaterialPath(material);
+                if (string.IsNullOrWhiteSpace(path)) continue;
+                if (!materials.TryGetValue(path, out List<MaterialRecord> list))
+                {
+                    materials[path] = list = [];
+                }
+                list.Add(material);
+            }
+
+            var textures = new Dictionary<string, List<TextureRecord>>(CurrentDataBase.Textures.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (TextureRecord texture in CurrentDataBase.Textures)
+            {
+                string path = GetVfxTexturePath(texture);
+                if (string.IsNullOrWhiteSpace(path)) continue;
+                if (!textures.TryGetValue(path, out List<TextureRecord> list))
+                {
+                    textures[path] = list = [];
+                }
+                list.Add(texture);
+            }
+
+            _vfxMaterialFallbackIndex = materials;
+            _vfxTextureFallbackIndex = textures;
+            _vfxFallbackIndexKey = key;
+        }
+
         private IEnumerable<VfxImportFallback> ResolveVfxImportFallbacks(ImportEntry import)
         {
             string importPath = import?.InstancedFullPath;
@@ -1667,23 +1714,24 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 yield break;
             }
 
-            IEnumerable<MaterialRecord> matchingMaterials = CurrentDataBase.Materials.Where(material =>
-                string.Equals(GetVfxMaterialPath(material), importPath, StringComparison.OrdinalIgnoreCase));
-            foreach (MatUsage usage in matchingMaterials.SelectMany(material => material.Usages)
-                         .Where(usage => usage.FileKey >= 0 && usage.FileKey < FileListExtended.Count)
-                         .OrderBy(usage => usage.IsInDLC))
+            EnsureVfxFallbackIndices();
+            if (_vfxMaterialFallbackIndex.TryGetValue(importPath, out List<MaterialRecord> matchingMaterials))
             {
-                string filePath = GetFilePath(usage.FileKey);
-                if (File.Exists(filePath))
+                foreach (MatUsage usage in matchingMaterials.SelectMany(material => material.Usages)
+                             .Where(usage => usage.FileKey >= 0 && usage.FileKey < FileListExtended.Count)
+                             .OrderBy(usage => usage.IsInDLC))
                 {
-                    yield return new VfxImportFallback(filePath, usage.UIndex);
+                    string filePath = GetFilePath(usage.FileKey);
+                    if (File.Exists(filePath))
+                    {
+                        yield return new VfxImportFallback(filePath, usage.UIndex);
+                    }
                 }
             }
 
-            if (import.ClassName.StartsWith("Texture", StringComparison.Ordinal))
+            if (import.ClassName.StartsWith("Texture", StringComparison.Ordinal)
+                && _vfxTextureFallbackIndex.TryGetValue(importPath, out List<TextureRecord> matchingTextures))
             {
-                IEnumerable<TextureRecord> matchingTextures = CurrentDataBase.Textures.Where(texture =>
-                    string.Equals(GetVfxTexturePath(texture), importPath, StringComparison.OrdinalIgnoreCase));
                 foreach (TextureUsage usage in matchingTextures.SelectMany(texture => texture.Usages)
                              .Where(usage => usage.FileKey >= 0 && usage.FileKey < FileListExtended.Count)
                              .OrderBy(usage => usage.IsInDLC))
@@ -7727,12 +7775,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
             if (!_selectedVfxPreviewMeshes.TryGetValue(component, out MeshRecord meshRecord))
             {
-                VfxPreview.ClearActorMesh(component);
+                ClearVfxActorMeshAndPackage(component);
                 return;
             }
             if (PreviewActorModelDefaults.IsNone(meshRecord))
             {
-                VfxPreview.ClearActorMesh(component);
+                ClearVfxActorMeshAndPackage(component);
                 return;
             }
 
@@ -7750,19 +7798,49 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
             if (filePath is null)
             {
-                VfxPreview.ClearActorMesh(component);
+                ClearVfxActorMeshAndPackage(component);
                 return;
             }
 
-            using IMEPackage meshPackage = MEPackageHandler.OpenMEPackage(filePath);
+            IMEPackage meshPackage = MEPackageHandler.OpenMEPackage(filePath);
             if (meshPackage.TryGetUExport(uIndex, out ExportEntry meshExport))
             {
+                // Keep the actor package open while its skeletal mesh & materials remain referenced by
+                // VfxPreviewRenderContext (needed for Rvr material effect overrides and Clear actor effects).
+                if (_vfxPreviewActorPackages.Remove(component, out IMEPackage previousPackage))
+                {
+                    previousPackage.Dispose();
+                }
+                _vfxPreviewActorPackages[component] = meshPackage;
                 VfxPreview.LoadActorMesh(component, meshExport);
             }
             else
             {
-                VfxPreview.ClearActorMesh(component);
+                meshPackage.Dispose();
+                ClearVfxActorMeshAndPackage(component);
             }
+        }
+
+        private void ClearVfxActorMeshAndPackage(PreviewActorModelComponent component)
+        {
+            VfxPreview.ClearActorMesh(component);
+            if (component == PreviewActorModelComponent.Body)
+            {
+                DisposeVfxPreviewActorPackages();
+            }
+            else if (_vfxPreviewActorPackages.Remove(component, out IMEPackage previousPackage))
+            {
+                previousPackage.Dispose();
+            }
+        }
+
+        private void DisposeVfxPreviewActorPackages()
+        {
+            foreach (IMEPackage package in _vfxPreviewActorPackages.Values)
+            {
+                package?.Dispose();
+            }
+            _vfxPreviewActorPackages.Clear();
         }
 
         private TextBox GetVfxPreviewMeshTextBox(PreviewActorModelComponent component) => component switch
@@ -7801,7 +7879,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 }
                 else
                 {
-                    VfxPreview.ClearActorMesh(component);
+                    ClearVfxActorMeshAndPackage(component);
                 }
             }
         }

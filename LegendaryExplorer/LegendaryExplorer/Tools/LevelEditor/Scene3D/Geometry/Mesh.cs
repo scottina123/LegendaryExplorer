@@ -165,27 +165,41 @@ public class Mesh<TVertex> : IDisposable, IShaderPrimitive, ISharedGeometry wher
         }
     }
 
-    public unsafe void UpdateVertices(DeviceContext context)
+    public unsafe void UpdateVertices(DeviceContext context) => UpdateVertices(context, Vertices.Count, recomputeBounds: true);
+
+    public unsafe void UpdateVertices(DeviceContext context, int vertexCount, bool recomputeBounds = true)
     {
-        if (!_isDynamic || Vertices.Count == 0) return;
+        int count = Math.Min(vertexCount, Vertices.Count);
+        if (!_isDynamic || count <= 0) return;
 
         int stride = TVertex.Stride;
         int floatsPerVertex = stride / 4;
 
         var dataBox = context.MapSubresource(VertexBuffer, 0, MapMode.WriteDiscard, SharpDX.Direct3D11.MapFlags.None);
-        var dest = new Span<float>((void*)dataBox.DataPointer, Vertices.Count * floatsPerVertex);
+        var dest = new Span<float>((void*)dataBox.DataPointer, count * floatsPerVertex);
 
-        Box boundingBox = new();
-        for (int vi = 0, fi = 0; vi < Vertices.Count; vi++, fi += floatsPerVertex)
+        ReadOnlySpan<TVertex> source = CollectionsMarshal.AsSpan(Vertices).Slice(0, count);
+        if (recomputeBounds)
         {
-            TVertex v = Vertices[vi];
-            boundingBox.Add(v.Position);
-            v.ToFloats(dest[fi..]);
+            Box boundingBox = new();
+            for (int vi = 0, fi = 0; vi < count; vi++, fi += floatsPerVertex)
+            {
+                TVertex v = source[vi];
+                boundingBox.Add(v.Position);
+                v.ToFloats(dest[fi..]);
+            }
+            context.UnmapSubresource(VertexBuffer, 0);
+            BaseBounds = new BoxSphereBounds(boundingBox);
+            TransformedBounds = BaseBounds.TransformBy(localToWorld);
         }
-        context.UnmapSubresource(VertexBuffer, 0);
-
-        BaseBounds = new BoxSphereBounds(boundingBox);
-        TransformedBounds = BaseBounds.TransformBy(localToWorld);
+        else
+        {
+            for (int vi = 0, fi = 0; vi < count; vi++, fi += floatsPerVertex)
+            {
+                source[vi].ToFloats(dest[fi..]);
+            }
+            context.UnmapSubresource(VertexBuffer, 0);
+        }
     }
 
     public void Dispose()

@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace LegendaryExplorer.Tools.AssetDatabase.VFXPreview;
 
@@ -21,7 +21,18 @@ public sealed class VfxSimulation
     public float SystemDelay { get; private set; }
     /// <summary>Owning component position used by ParticleModuleSourceMovement. It is the grid origin by default.</summary>
     public Vector3 SourcePosition { get; set; }
-    public int ParticleCount => emitters.Sum(emitter => emitter.Particles.Count);
+    public int ParticleCount
+    {
+        get
+        {
+            int count = 0;
+            for (int index = 0; index < emitters.Count; index++)
+            {
+                count += emitters[index].Particles.Count;
+            }
+            return count;
+        }
+    }
 
     public void Load(VfxPreviewDefinition definition)
     {
@@ -47,10 +58,11 @@ public sealed class VfxSimulation
         emitters.Clear();
         if (Definition is not null)
         {
-            emitters.AddRange(Definition.Emitters.Select(definition => new VfxEmitterState(definition)));
-            foreach (VfxEmitterState emitter in emitters)
+            for (int index = 0; index < Definition.Emitters.Count; index++)
             {
+                var emitter = new VfxEmitterState(Definition.Emitters[index]);
                 InitializeEmitterTiming(emitter);
+                emitters.Add(emitter);
             }
             // ParticleSystem.Delay (optionally ranged with DelayLow) offsets the whole system.
             SystemDelay = Definition.UseSystemDelayRange
@@ -97,9 +109,14 @@ public sealed class VfxSimulation
         emitter.CurrentDuration = definition.UseDurationRange
             ? Lerp(definition.DurationLow, definition.Duration, random.NextFloat())
             : definition.Duration;
-        emitter.CurrentDelay = definition.UseDelayRange
+        emitter.CurrentDelay = Math.Max(0, definition.UseDelayRange
             ? Lerp(definition.DelayLow, definition.Delay, random.NextFloat())
-            : definition.Delay;
+            : definition.Delay);
+        emitter.CycleAge = 0;
+        emitter.DelayRemaining = emitter.CurrentDelay;
+        emitter.LoopCount = 0;
+        emitter.InterpolatedBurstRate = 0;
+        emitter.FiredBursts.Clear();
     }
 
     private static float Lerp(float from, float to, float alpha) => from + ((to - from) * alpha);
@@ -165,38 +182,39 @@ public sealed class VfxSimulation
 
     private void UpdateParticles(VfxEmitterState emitter, float timestep, Vector3 sourceMovement)
     {
-        for (int index = emitter.Particles.Count - 1; index >= 0; index--)
+        Span<VfxParticle> particles = CollectionsMarshal.AsSpan(emitter.Particles);
+        int writeIndex = 0;
+        VfxEmitterDefinition definition = emitter.Definition;
+        float emitterRelativeTime = definition.ColorScaleUsesEmitterTime ? GetEmitterRelativeTime(emitter) : 0;
+        for (int readIndex = 0; readIndex < particles.Length; readIndex++)
         {
-            VfxParticle particle = emitter.Particles[index];
+            VfxParticle particle = particles[readIndex];
             particle.PreviousPosition = particle.Position;
             particle.PreviousOrbitOffset = particle.OrbitOffset;
             particle.Age += timestep;
             if (!particle.IsAlive)
             {
-                emitter.Particles.RemoveAt(index);
                 continue;
             }
             float relativeTime = particle.RelativeTime;
             particle.Position += sourceMovement
-                * emitter.Definition.SourceMovementScale.Evaluate(relativeTime, particle.Random);
+                * definition.SourceMovementScale.Evaluate(relativeTime, particle.Random);
             Vector3 acceleration = particle.Acceleration
-                + emitter.Definition.AccelerationOverLife.Evaluate(relativeTime, particle.Random);
+                + definition.AccelerationOverLife.Evaluate(relativeTime, particle.Random);
             ApplyAttractors(emitter, ref particle, ref acceleration, relativeTime);
             particle.BaseVelocity += acceleration * timestep;
-            Vector3 velocityOverLife = emitter.Definition.VelocityOverLife.Evaluate(relativeTime, particle.Random);
-            particle.Velocity = emitter.Definition.VelocityOverLifeIsAbsolute
+            Vector3 velocityOverLife = definition.VelocityOverLife.Evaluate(relativeTime, particle.Random);
+            particle.Velocity = definition.VelocityOverLifeIsAbsolute
                 ? velocityOverLife
                 : particle.BaseVelocity * velocityOverLife;
             particle.Position += particle.Velocity * timestep;
-            ApplyDirectLocation(emitter.Definition, ref particle, relativeTime, timestep);
-            if (ApplyGroundCollision(emitter.Definition, ref particle, relativeTime))
+            ApplyDirectLocation(definition, ref particle, relativeTime, timestep);
+            if (ApplyGroundCollision(definition, ref particle, relativeTime))
             {
-                emitter.Particles.RemoveAt(index);
                 continue;
             }
-            if (IsKilled(emitter.Definition, particle, relativeTime))
+            if (IsKilled(definition, particle, relativeTime))
             {
-                emitter.Particles.RemoveAt(index);
                 continue;
             }
             particle.OrbitRotation += particle.OrbitRotationRate * timestep;
@@ -204,101 +222,134 @@ public sealed class VfxSimulation
             // ParticleModuleRotationRateMultiplyLife scales the rate; ParticleModuleRotationOverLifetime
             // either scales or offsets the resulting angle depending on its Scale flag.
             particle.BaseRotation += particle.RotationRate
-                * emitter.Definition.RotationRateMultiplierOverLife.Evaluate(relativeTime, particle.Random)
+                * definition.RotationRateMultiplierOverLife.Evaluate(relativeTime, particle.Random)
                 * timestep;
-            float rotationOverLife = emitter.Definition.RotationOverLife.Evaluate(relativeTime, particle.Random);
-            particle.Rotation = emitter.Definition.RotationOverLifeScales
+            float rotationOverLife = definition.RotationOverLife.Evaluate(relativeTime, particle.Random);
+            particle.Rotation = definition.RotationOverLifeScales
                 ? particle.BaseRotation * rotationOverLife
                 : particle.BaseRotation + rotationOverLife;
-            if (emitter.Definition.MeshEmitter is { } meshDefinition)
+            if (definition.MeshEmitter is { } meshDefinition)
             {
                 particle.MeshRotation += particle.MeshRotationRate
                     * meshDefinition.RotationRateMultiplierOverLife.Evaluate(relativeTime, particle.Random)
                     * timestep;
             }
-            particle.Size = particle.BaseSize * emitter.Definition.SizeOverLife.Evaluate(relativeTime, particle.Random);
-            particle.Size *= emitter.Definition.SizeScale.Evaluate(relativeTime, particle.Random);
-            particle.Size *= emitter.Definition.SizeScaleByTime.Evaluate(particle.Age, particle.Random);
+            particle.Size = particle.BaseSize * definition.SizeOverLife.Evaluate(relativeTime, particle.Random);
+            particle.Size *= definition.SizeScale.Evaluate(relativeTime, particle.Random);
+            particle.Size *= definition.SizeScaleByTime.Evaluate(particle.Age, particle.Random);
             // ParticleModuleSizeMultiplyVelocity scales each axis by the current velocity magnitude.
-            Vector3 velocityMultiplier = emitter.Definition.SizeMultiplyVelocity.Evaluate(relativeTime, particle.Random);
+            Vector3 velocityMultiplier = definition.SizeMultiplyVelocity.Evaluate(relativeTime, particle.Random);
             if (velocityMultiplier != Vector3.One)
             {
                 particle.Size *= Vector3.One + ((velocityMultiplier - Vector3.One) * particle.Velocity.Length());
             }
-            float colorScaleTime = emitter.Definition.ColorScaleUsesEmitterTime
-                ? GetEmitterRelativeTime(emitter)
+            float colorScaleTime = definition.ColorScaleUsesEmitterTime
+                ? emitterRelativeTime
                 : relativeTime;
-            particle.Color = emitter.Definition.InitialColor.Evaluate(0, particle.Random)
-                * emitter.Definition.ColorOverLife.Evaluate(relativeTime, particle.Random)
-                * emitter.Definition.ColorScaleOverLife.Evaluate(colorScaleTime, particle.Random);
+            particle.Color = particle.BaseColor
+                * definition.ColorOverLife.Evaluate(relativeTime, particle.Random)
+                * definition.ColorScaleOverLife.Evaluate(colorScaleTime, particle.Random);
             UpdateDynamicParameters(emitter, ref particle, spawn: false);
             particle.SubImageIndex = EvaluateSubImageIndex(emitter, particle);
-            AdvanceRandomImage(emitter.Definition, ref particle, timestep);
-            emitter.Particles[index] = particle;
+            AdvanceRandomImage(definition, ref particle, timestep);
+            particles[writeIndex++] = particle;
+        }
+        if (writeIndex < particles.Length)
+        {
+            emitter.Particles.RemoveRange(writeIndex, particles.Length - writeIndex);
         }
     }
 
     private bool SpawnParticles(VfxEmitterState emitter, float timestep)
     {
         VfxEmitterDefinition definition = emitter.Definition;
-        float previousAge = emitter.Age;
         emitter.Age += timestep;
-        if (emitter.Age <= emitter.CurrentDelay)
-        {
-            return false;
-        }
-
-        float previousActiveAge = Math.Max(0, previousAge - emitter.CurrentDelay);
-        float activeAge = emitter.Age - emitter.CurrentDelay;
-        float duration = emitter.CurrentDuration;
-        if (duration > 0 && definition.Loops > 0 && activeAge >= duration * definition.Loops)
+        if (definition.Loops > 0 && emitter.LoopCount >= definition.Loops)
         {
             return true;
         }
 
-        int previousCycle = duration > 0 ? (int)(previousActiveAge / duration) : 0;
-        int currentCycle = duration > 0 ? (int)(activeAge / duration) : 0;
-        if (currentCycle != previousCycle && definition.RecalculateDurationEachLoop)
+        float remaining = timestep;
+        int safetyIterations = 0;
+        while (remaining > 0 && safetyIterations++ < 64)
         {
-            // bDurationRecalcEachLoop re-rolls the ranged duration at every loop boundary.
-            emitter.CurrentDuration = definition.UseDurationRange
-                ? Lerp(definition.DurationLow, definition.Duration, random.NextFloat())
-                : definition.Duration;
-        }
-        for (int cycle = previousCycle; cycle <= currentCycle; cycle++)
-        {
-            if (definition.Loops > 0 && cycle >= definition.Loops)
+            if (emitter.DelayRemaining > 0)
             {
-                break;
+                float consumedDelay = Math.Min(remaining, emitter.DelayRemaining);
+                emitter.DelayRemaining -= consumedDelay;
+                remaining -= consumedDelay;
+                if (remaining <= 0)
+                {
+                    return false;
+                }
             }
 
-            float segmentStart = cycle == previousCycle ? previousActiveAge - (cycle * duration) : 0;
-            float segmentEnd = cycle == currentCycle ? activeAge - (cycle * duration) : duration;
+            float duration = emitter.CurrentDuration;
             if (duration <= 0)
             {
-                segmentStart = previousActiveAge;
-                segmentEnd = activeAge;
+                float segmentStart = emitter.CycleAge;
+                float segmentEnd = segmentStart + remaining;
+                emitter.CycleAge = segmentEnd;
+                SpawnSegment(emitter, segmentStart, segmentEnd);
+                return false;
             }
 
-            SpawnBursts(emitter, cycle, segmentStart, segmentEnd);
-            float rate = Math.Max(0, definition.SpawnRate.Evaluate(segmentEnd, random.NextFloat()));
-            rate += emitter.InterpolatedBurstRate;
-            emitter.SpawnRemainder += rate * Math.Max(0, segmentEnd - segmentStart);
-            int spawnCount = (int)(emitter.SpawnRemainder + 0.00001f);
-            emitter.SpawnRemainder -= spawnCount;
-            Spawn(emitter, spawnCount, segmentEnd);
+            float timeLeftInCycle = Math.Max(0, duration - emitter.CycleAge);
+            float stepInCycle = Math.Min(remaining, timeLeftInCycle);
+            float start = emitter.CycleAge;
+            float end = start + stepInCycle;
+            emitter.CycleAge = end;
+            remaining -= stepInCycle;
+
+            SpawnSegment(emitter, start, end);
+
+            if (emitter.CycleAge >= duration - 0.000001f)
+            {
+                emitter.LoopCount++;
+                emitter.CycleAge = 0;
+                emitter.InterpolatedBurstRate = 0;
+                emitter.FiredBursts.Clear();
+                if (definition.Loops > 0 && emitter.LoopCount >= definition.Loops)
+                {
+                    return true;
+                }
+                if (definition.RecalculateDurationEachLoop)
+                {
+                    // bDurationRecalcEachLoop re-rolls the ranged duration at every loop boundary.
+                    emitter.CurrentDuration = definition.UseDurationRange
+                        ? Lerp(definition.DurationLow, definition.Duration, random.NextFloat())
+                        : definition.Duration;
+                }
+                if (!definition.DelayFirstLoopOnly)
+                {
+                    emitter.CurrentDelay = Math.Max(0, definition.UseDelayRange
+                        ? Lerp(definition.DelayLow, definition.Delay, random.NextFloat())
+                        : definition.Delay);
+                    emitter.DelayRemaining = emitter.CurrentDelay;
+                }
+            }
         }
 
-        return false;
+        return definition.Loops > 0 && emitter.LoopCount >= definition.Loops;
     }
 
-    private void SpawnBursts(VfxEmitterState emitter, int cycle, float start, float end)
+    private void SpawnSegment(VfxEmitterState emitter, float segmentStart, float segmentEnd)
+    {
+        SpawnBursts(emitter, segmentStart, segmentEnd);
+        float rate = Math.Max(0, emitter.Definition.SpawnRate.Evaluate(segmentEnd, random.NextFloat()));
+        rate += emitter.InterpolatedBurstRate;
+        emitter.SpawnRemainder += rate * Math.Max(0, segmentEnd - segmentStart);
+        int spawnCount = (int)(emitter.SpawnRemainder + 0.00001f);
+        emitter.SpawnRemainder -= spawnCount;
+        Spawn(emitter, spawnCount, segmentEnd);
+    }
+
+    private void SpawnBursts(VfxEmitterState emitter, float start, float end)
     {
         for (int index = 0; index < emitter.Definition.Bursts.Count; index++)
         {
             VfxBurst burst = emitter.Definition.Bursts[index];
-            long key = ((long)cycle << 32) | (uint)index;
-            if (burst.Time >= start && burst.Time <= end && emitter.FiredBursts.Add(key))
+            if (burst.Time >= start && burst.Time <= end && emitter.FiredBursts.Add(index))
             {
                 int count = burst.CountLow >= 0
                     ? random.NextInt(Math.Min(burst.CountLow, burst.Count), Math.Max(burst.CountLow, burst.Count) + 1)
@@ -327,6 +378,17 @@ public sealed class VfxSimulation
             Vector3 baseSize = emitter.Definition.InitialSize.Evaluate(emitterTime, random.NextFloat());
             Vector3 initialVelocity = emitter.Definition.InitialVelocity.Evaluate(emitterTime, random.NextFloat());
             float initialRotation = emitter.Definition.InitialRotation.Evaluate(emitterTime, random.NextFloat());
+            Vector4 baseColor = emitter.Definition.InitialColor.Evaluate(0, random.NextFloat());
+            float colorScaleTime = emitter.Definition.ColorScaleUsesEmitterTime
+                ? GetEmitterRelativeTime(emitter)
+                : 0;
+            Vector4 initialColor = baseColor
+                * emitter.Definition.ColorOverLife.Evaluate(0, sample)
+                * emitter.Definition.ColorScaleOverLife.Evaluate(colorScaleTime, sample);
+            Vector3 initialSize = baseSize
+                * emitter.Definition.SizeOverLife.Evaluate(0, sample)
+                * emitter.Definition.SizeScale.Evaluate(0, sample)
+                * emitter.Definition.SizeScaleByTime.Evaluate(0, sample);
             var particle = new VfxParticle
             {
                 Position = emitter.Definition.EventSpawnAtSystemLocation
@@ -335,8 +397,9 @@ public sealed class VfxSimulation
                 BaseVelocity = initialVelocity,
                 Velocity = initialVelocity,
                 BaseSize = baseSize,
-                Size = baseSize * emitter.Definition.SizeOverLife.Evaluate(0, sample),
-                Color = emitter.Definition.InitialColor.Evaluate(0, random.NextFloat()),
+                Size = initialSize,
+                BaseColor = baseColor,
+                Color = initialColor,
                 Rotation = initialRotation,
                 BaseRotation = initialRotation,
                 RotationRate = emitter.Definition.RotationRate.Evaluate(emitterTime, random.NextFloat()),
@@ -625,12 +688,11 @@ public sealed class VfxSimulation
 
     private static float GetEmitterRelativeTime(VfxEmitterState emitter)
     {
-        float activeAge = Math.Max(0, emitter.Age - emitter.CurrentDelay);
         if (emitter.CurrentDuration <= 0)
         {
-            return activeAge;
+            return emitter.CycleAge;
         }
-        return (activeAge % emitter.CurrentDuration) / emitter.CurrentDuration;
+        return Math.Clamp(emitter.CycleAge / emitter.CurrentDuration, 0, 1);
     }
 
     private static float EvaluateSubImageIndex(VfxEmitterState emitter, in VfxParticle particle)
@@ -643,6 +705,10 @@ public sealed class VfxSimulation
         {
             float time = definition.SubUVUseEmitterTime ? emitter.Age : particle.Age;
             return Math.Max(0, definition.SubUVStartingFrame - 1) + (time * frameRate);
+        }
+        if (definition.SubImageSelect is { } subImageSelect)
+        {
+            return subImageSelect.Evaluate(particle.RelativeTime, particle.Random);
         }
         return definition.SubImageIndex.Evaluate(particle.RelativeTime, particle.Random);
     }
@@ -693,10 +759,25 @@ public sealed class VfxSimulation
         }
     }
 
+    private VfxEmitterState FindEmitterByName(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return null;
+        }
+        for (int index = 0; index < emitters.Count; index++)
+        {
+            if (string.Equals(emitters[index].Definition.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return emitters[index];
+            }
+        }
+        return null;
+    }
+
     private void ApplyEmitterLocationInitializer(VfxEmitterLocationSpawnInitializer initializer, ref VfxParticle particle)
     {
-        VfxEmitterState source = emitters.FirstOrDefault(candidate =>
-            string.Equals(candidate.Definition.Name, initializer.EmitterName, StringComparison.OrdinalIgnoreCase));
+        VfxEmitterState source = FindEmitterByName(initializer.EmitterName);
         if (source?.Particles.Count > 0)
         {
             VfxParticle sourceParticle = source.Particles[random.NextInt(0, source.Particles.Count)];
@@ -738,8 +819,7 @@ public sealed class VfxSimulation
 
         foreach (VfxParticleAttractorDefinition attractor in emitter.Definition.ParticleAttractors)
         {
-            VfxEmitterState source = emitters.FirstOrDefault(candidate =>
-                string.Equals(candidate.Definition.Name, attractor.EmitterName, StringComparison.OrdinalIgnoreCase));
+            VfxEmitterState source = FindEmitterByName(attractor.EmitterName);
             if (source?.Particles.Count is not > 0)
             {
                 continue;
@@ -857,8 +937,11 @@ public sealed class VfxEmitterState(VfxEmitterDefinition definition)
 {
     public VfxEmitterDefinition Definition { get; } = definition;
     public List<VfxParticle> Particles { get; } = [];
-    internal HashSet<long> FiredBursts { get; } = [];
+    internal HashSet<int> FiredBursts { get; } = [];
     internal float Age { get; set; }
+    internal float CycleAge { get; set; }
+    internal float DelayRemaining { get; set; }
+    internal int LoopCount { get; set; }
     internal float SpawnRemainder { get; set; }
     internal float CurrentDuration { get; set; }
     internal float CurrentDelay { get; set; }

@@ -1007,6 +1007,238 @@ float4 main(VSInput input) : SV_POSITION
         Assert.AreEqual(0, Vector3.Dot(second.Right, second.Up), 0.0001f);
     }
 
+    [TestMethod]
+    public void DistributionsHandleNonFiniteInputsWithoutThrowing()
+    {
+        var rawFloat = new VfxRawFloatDistribution([1f, 2f, 3f], 1, 1, 0, 2, -1);
+        var rawVector = new VfxRawVectorDistribution([Vector3.Zero, Vector3.One], 1, 1, 0, 1, Vector3.UnitX);
+        var curveFloat = new VfxCurveFloatDistribution([1f, 5f]);
+        var curveVector = new VfxCurveVectorDistribution([Vector3.Zero, Vector3.One]);
+        var curveColor = new VfxCurveColorDistribution([Vector4.Zero, Vector4.One]);
+
+        Assert.AreEqual(1f, rawFloat.Evaluate(float.NaN, float.NaN), 0.0001f);
+        Assert.AreEqual(1f, rawFloat.Evaluate(float.PositiveInfinity, 0.5f), 0.0001f);
+        AssertVector(Vector3.Zero, rawVector.Evaluate(float.NaN, float.NegativeInfinity));
+        Assert.AreEqual(1f, curveFloat.Evaluate(float.NaN, 0f), 0.0001f);
+        AssertVector(Vector3.Zero, curveVector.Evaluate(float.NaN, 0f));
+        Assert.AreEqual(Vector4.Zero, curveColor.Evaluate(float.NaN, 0f));
+
+        var emitter = new VfxEmitterDefinition { SubImagesHorizontal = 4, SubImagesVertical = 2 };
+        VfxBillboardRenderer.GetSubUVs(emitter, float.NaN, out Vector2 min, out Vector2 max);
+        Assert.AreEqual(Vector2.Zero, min);
+        Assert.AreEqual(new Vector2(0.25f, 0.5f), max);
+    }
+
+    [TestMethod]
+    public void InterpolatedBurstRateResetsEachLoopAndDoesNotCompound()
+    {
+        var definition = new VfxPreviewDefinition { Name = "InterpolatedBurst" };
+        definition.Emitters.Add(new VfxEmitterDefinition
+        {
+            Duration = 0.5f,
+            Loops = 0,
+            BurstMethod = VfxBurstMethod.Interpolated,
+            Bursts = [new VfxBurst(0, 10)],
+            Lifetime = new VfxConstantDistribution<float>(0.45f)
+        });
+        var simulation = new VfxSimulation { Loop = true };
+        simulation.Load(definition);
+
+        // Advance through 10 full loops: particle count must remain bounded (~9-10 alive), not compound to ~100.
+        for (int step = 0; step < 100; step++)
+        {
+            simulation.Tick(0.05f);
+        }
+
+        Assert.IsLessThanOrEqualTo(15, simulation.ParticleCount, $"Expected bounded particles, got {simulation.ParticleCount}");
+        Assert.IsGreaterThanOrEqualTo(5, simulation.ParticleCount, $"Expected active particles, got {simulation.ParticleCount}");
+    }
+
+    [TestMethod]
+    public void RecalculateDurationEachLoopCompletesExactLoopCount()
+    {
+        var definition = new VfxPreviewDefinition { Name = "RecalcDuration" };
+        definition.Emitters.Add(new VfxEmitterDefinition
+        {
+            Duration = 1.0f,
+            DurationLow = 0.2f,
+            UseDurationRange = true,
+            RecalculateDurationEachLoop = true,
+            Loops = 3,
+            Bursts = [new VfxBurst(0, 1)],
+            Lifetime = new VfxConstantDistribution<float>(10f)
+        });
+        var simulation = new VfxSimulation { Loop = false };
+        simulation.Load(definition);
+
+        for (int step = 0; step < 80; step++)
+        {
+            simulation.Tick(0.05f);
+        }
+
+        Assert.AreEqual(3, simulation.ParticleCount, "Each of the 3 loops must fire its burst exactly once.");
+    }
+
+    [TestMethod]
+    public void DelayFirstLoopOnlyControlsWhetherSubsequentLoopsDelay()
+    {
+        VfxSimulation Create(bool firstLoopOnly)
+        {
+            var definition = new VfxPreviewDefinition { Name = "DelayTest" };
+            definition.Emitters.Add(new VfxEmitterDefinition
+            {
+                Delay = 0.5f,
+                DelayFirstLoopOnly = firstLoopOnly,
+                Duration = 0.5f,
+                Loops = 2,
+                Bursts = [new VfxBurst(0, 1)],
+                Lifetime = new VfxConstantDistribution<float>(10f)
+            });
+            var sim = new VfxSimulation { Loop = false };
+            sim.Load(definition);
+            return sim;
+        }
+
+        VfxSimulation delayOnce = Create(firstLoopOnly: true);
+        VfxSimulation delayEveryLoop = Create(firstLoopOnly: false);
+
+        // At t = 1.1s: loop 0 delayed 0.5s and ran 0.5s (ends at 1.0s).
+        // delayOnce immediately starts loop 1 at 1.0s -> 2 particles; delayEveryLoop waits until 1.5s -> 1 particle.
+        for (int step = 0; step < 22; step++)
+        {
+            delayOnce.Tick(0.05f);
+            delayEveryLoop.Tick(0.05f);
+        }
+
+        Assert.AreEqual(2, delayOnce.ParticleCount);
+        Assert.AreEqual(1, delayEveryLoop.ParticleCount);
+    }
+
+    [TestMethod]
+    public void InitialColorIsPreservedAcrossUpdatesAndAppliesColorOverLifeAtSpawn()
+    {
+        var definition = new VfxPreviewDefinition { Name = "ColorConsistency" };
+        definition.Emitters.Add(new VfxEmitterDefinition
+        {
+            Duration = 1,
+            Loops = 1,
+            Bursts = [new VfxBurst(0, 1)],
+            Lifetime = new VfxConstantDistribution<float>(1),
+            InitialColor = new VfxCurveColorDistribution([new Vector4(0.2f, 0.4f, 0.6f, 1f)]),
+            ColorOverLife = new VfxCurveColorDistribution([new Vector4(1, 1, 1, 0), new Vector4(1, 1, 1, 1)])
+        });
+        var simulation = new VfxSimulation { Loop = false };
+        simulation.Load(definition);
+
+        simulation.Tick(0.01f);
+        VfxParticle spawned = simulation.Emitters[0].Particles[0];
+        Assert.AreEqual(0f, spawned.Color.W, 0.0001f, "Fade-in particle must not flash opaque on its spawn frame.");
+        Assert.AreEqual(spawned.BaseColor.X, spawned.Color.X, 0.0001f);
+
+        Vector4 expectedBase = spawned.BaseColor;
+        simulation.Tick(0.25f);
+        simulation.Tick(0.25f);
+        VfxParticle updated = simulation.Emitters[0].Particles[0];
+        Assert.AreEqual(expectedBase, updated.BaseColor);
+        Assert.AreEqual(expectedBase.X, updated.Color.X, 0.0001f);
+        Assert.AreEqual(0.5f, updated.Color.W, 0.001f);
+    }
+
+    [TestMethod]
+    public void SubImageSelectOverridesDefaultSubImageIndex()
+    {
+        var definition = new VfxPreviewDefinition { Name = "SubImageSelect" };
+        definition.Emitters.Add(new VfxEmitterDefinition
+        {
+            Duration = 1,
+            Loops = 1,
+            Bursts = [new VfxBurst(0, 1)],
+            Lifetime = new VfxConstantDistribution<float>(1),
+            SubImagesHorizontal = 4,
+            SubImagesVertical = 4,
+            SubImageIndex = new VfxConstantDistribution<float>(0),
+            SubImageSelect = new VfxConstantDistribution<float>(7)
+        });
+        var simulation = new VfxSimulation { Loop = false };
+        simulation.Load(definition);
+        simulation.Tick(0.05f);
+
+        Assert.AreEqual(7f, simulation.Emitters[0].Particles[0].SubImageIndex, 0.0001f);
+    }
+
+    [TestMethod]
+    public void CameraFacingMeshParticleIsNotDoubleRotatedByRotatedPreviewTransform()
+    {
+        var emitter = new VfxEmitterDefinition
+        {
+            ScreenAlignment = VfxScreenAlignment.TypeSpecific
+        };
+        var mesh = new VfxMeshEmitterDefinition
+        {
+            CameraFacing = true,
+            CameraFacingOption = VfxMeshCameraFacing.XAxisFacingZUp
+        };
+        var particle = new VfxParticle
+        {
+            Position = Vector3.Zero,
+            Size = Vector3.One
+        };
+        Vector3 cameraPosition = new(100, 0, 0);
+        Matrix4x4 rotatedPreview = Matrix4x4.CreateRotationZ(MathF.PI / 2f) * Matrix4x4.CreateScale(2f);
+
+        Matrix4x4 transform = VfxMeshMath.CreateParticleTransform(
+            particle, emitter, mesh,
+            cameraPosition, Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitX,
+            rotatedPreview);
+
+        // Local +X must face the camera (+X in world space) with scale 2, unaffected by the 90-degree Z preview rotation.
+        Vector3 transformedX = Vector3.TransformNormal(Vector3.UnitX, transform);
+        AssertVector(new Vector3(2, 0, 0), transformedX);
+    }
+
+    [TestMethod]
+    public void SizeMultiplyLifeFallbackIsOneAndMultipleLocationModulesAccumulate()
+    {
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("VfxMultiModuleTest.pcc", MEGame.LE3);
+        ExportEntry ps = package.CreateExport("PS_Test", "ParticleSystem", indexed: false);
+        ExportEntry emitter = package.CreateExport("ParticleSpriteEmitter_0", "ParticleSpriteEmitter", ps, indexed: false);
+        ExportEntry lod = package.CreateExport("ParticleLODLevel_0", "ParticleLODLevel", emitter, indexed: false);
+        ExportEntry req = package.CreateExport("ParticleModuleRequired_0", "ParticleModuleRequired", lod, indexed: false);
+        ExportEntry sizeLife = package.CreateExport("ParticleModuleSizeMultiplyLife_0", "ParticleModuleSizeMultiplyLife", lod, indexed: false);
+        ExportEntry locA = package.CreateExport("ParticleModuleLocation_0", "ParticleModuleLocation", lod, indexed: false);
+        ExportEntry locB = package.CreateExport("ParticleModuleLocation_1", "ParticleModuleLocation", lod, indexed: false);
+        ExportEntry distA = package.CreateExport("DistributionVectorConstant_0", "DistributionVectorConstant", locA, indexed: false);
+        ExportEntry distB = package.CreateExport("DistributionVectorConstant_1", "DistributionVectorConstant", locB, indexed: false);
+        distA.WriteProperty(CommonStructs.Vector3Prop(new Vector3(10, 0, 0), "Constant"));
+        distB.WriteProperty(CommonStructs.Vector3Prop(new Vector3(0, 20, 0), "Constant"));
+        locA.WriteProperty(new StructProperty("RawDistributionVector", new PropertyCollection { new ObjectProperty(distA.UIndex, "Distribution") }, "StartLocation"));
+        locB.WriteProperty(new StructProperty("RawDistributionVector", new PropertyCollection { new ObjectProperty(distB.UIndex, "Distribution") }, "StartLocation"));
+        lod.WriteProperty(new ObjectProperty(req.UIndex, "RequiredModule"));
+        lod.WriteProperty(new ArrayProperty<ObjectProperty>("Modules") { new(sizeLife.UIndex), new(locA.UIndex), new(locB.UIndex) });
+        emitter.WriteProperty(new ArrayProperty<ObjectProperty>("LODLevels") { new(lod.UIndex) });
+        ps.WriteProperty(new ArrayProperty<ObjectProperty>("Emitters") { new(emitter.UIndex) });
+
+        VfxPreviewDefinition definition = new ParticleSystemSourceAdapter().CreateDefinition(ps, null, recordCoverage: false);
+
+        Assert.AreEqual(0, definition.PropertyCoverage.Count);
+        VfxEmitterDefinition parsed = definition.Emitters.Single();
+        AssertVector(Vector3.One, parsed.SizeOverLife.Evaluate(0.5f, 0.5f));
+        AssertVector(new Vector3(10, 0, 0), parsed.InitialLocation.Evaluate(0, 0.5f));
+        Assert.AreEqual(1, parsed.SpawnInitializers.OfType<VfxLocationSpawnInitializer>().Count());
+    }
+
+    [TestMethod]
+    public void ShaderUsesInputDetectsVertexColorConsumption()
+    {
+        const string withoutColor = "float4 main(float4 pos : POSITION0) : SV_POSITION { return pos; }";
+        const string withColor = "float4 main(float4 pos : POSITION0, float4 col : COLOR1) : SV_POSITION { return pos + col; }";
+        using CompilationResult noColorResult = ShaderBytecode.Compile(withoutColor, "main", "vs_5_0");
+        using CompilationResult withColorResult = ShaderBytecode.Compile(withColor, "main", "vs_5_0");
+
+        Assert.IsFalse(MeshRenderContext.ShaderUsesInput(noColorResult.Bytecode.Data, "COLOR", 1));
+        Assert.IsTrue(MeshRenderContext.ShaderUsesInput(withColorResult.Bytecode.Data, "COLOR", 1));
+    }
+
     private static VfxPreviewDefinition CreateDefinition()
     {
         var definition = new VfxPreviewDefinition { Name = "Test" };

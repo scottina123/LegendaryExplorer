@@ -12,12 +12,13 @@ using System.Windows.Threading;
 
 namespace LegendaryExplorer.Tools.AssetDatabase.VFXPreview;
 
-public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
+public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged, IDisposable
 {
     private readonly IVfxSourceAdapter sourceAdapter = new VfxSourceAdapter();
     private readonly DispatcherTimer statusTimer;
     private string statusText = "Select a VFX to preview.";
     private string warningText;
+    private bool isDisposed;
 
     public event PropertyChangedEventHandler PropertyChanged;
     public VfxPreviewRenderContext RenderContext { get; } = new();
@@ -69,7 +70,7 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
         }
     }
 
-    public VfxPreviewBackground Background
+    public VfxPreviewBackground PreviewBackground
     {
         get => RenderContext.Background;
         set
@@ -77,7 +78,14 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
             RenderContext.Background = value;
             Viewport.MarkRenderDirty();
             OnPropertyChanged();
+            OnPropertyChanged(nameof(Background));
         }
+    }
+
+    public new VfxPreviewBackground Background
+    {
+        get => PreviewBackground;
+        set => PreviewBackground = value;
     }
 
     public bool ShowAxis
@@ -154,6 +162,10 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
 
     private void ActivateVfxPreview()
     {
+        if (isDisposed)
+        {
+            return;
+        }
         RenderContext.ApplyTheme(Settings.Global_DarkMode_Enabled);
         ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
         ThemeManager.ThemeChanged += ThemeManager_ThemeChanged;
@@ -182,6 +194,10 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
 
     public void LoadExport(ExportEntry export, Func<ImportEntry, IEnumerable<VfxImportFallback>> fallbackResolver = null)
     {
+        if (isDisposed)
+        {
+            return;
+        }
         if (export is null || !sourceAdapter.CanAdapt(export))
         {
             UnloadExport();
@@ -207,6 +223,10 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
 
     public void LoadActorMesh(PreviewActorModelComponent component, ExportEntry skeletalMeshExport)
     {
+        if (isDisposed)
+        {
+            return;
+        }
         try
         {
             RenderContext.LoadActorMesh(component, skeletalMeshExport);
@@ -224,12 +244,20 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
 
     public void ClearActorMesh(PreviewActorModelComponent component)
     {
+        if (isDisposed)
+        {
+            return;
+        }
         RenderContext.ClearActorMesh(component);
         Viewport.MarkRenderDirty();
     }
 
     public void UnloadExport()
     {
+        if (isDisposed)
+        {
+            return;
+        }
         RenderContext.Unload();
         StatusText = "Select a VFX to preview.";
         WarningText = null;
@@ -238,6 +266,10 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
 
     public void ShowUnavailable(string warning)
     {
+        if (isDisposed)
+        {
+            return;
+        }
         RenderContext.Unload();
         StatusText = "Preview unavailable.";
         WarningText = warning;
@@ -246,7 +278,7 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
 
     private void StatusTimer_Tick(object sender, EventArgs e)
     {
-        if (RenderContext.Simulation.Definition is null)
+        if (isDisposed || RenderContext.Simulation.Definition is null)
         {
             return;
         }
@@ -254,6 +286,22 @@ public partial class VfxPreviewControl : UserControl, INotifyPropertyChanged
         string playback = RenderContext.Simulation.IsPlaying ? "Playing" : "Paused";
         StatusText = $"{RenderContext.Simulation.Definition.Name} — {playback} — {RenderContext.Simulation.Time:F2}s — {RenderContext.Simulation.ParticleCount:N0} particles";
         WarningText = RenderContext.RuntimeWarning;
+    }
+
+    public void Dispose()
+    {
+        if (isDisposed)
+        {
+            return;
+        }
+        isDisposed = true;
+        DeactivateVfxPreview();
+        statusTimer.Tick -= StatusTimer_Tick;
+        Loaded -= VfxPreviewControl_Loaded;
+        Unloaded -= VfxPreviewControl_Unloaded;
+        IsVisibleChanged -= VfxPreviewControl_IsVisibleChanged;
+        RenderContext.Unload();
+        Viewport?.Dispose();
     }
 
     private void Play_Click(object sender, RoutedEventArgs e)

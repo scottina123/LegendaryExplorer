@@ -117,6 +117,8 @@ public partial class ParticleSystemPickerDialog : NotifyPropertyChangedWindowBas
     private ParticleSystemUsageItem _lastResolvedUsage;
     private string _lastResolvedPath;
     private readonly Dictionary<int, string> _resolvedDatabasePaths = [];
+    private Dictionary<string, List<AssetDatabase.MaterialRecord>> _materialPathIndex;
+    private Dictionary<string, List<AssetDatabase.TextureRecord>> _texturePathIndex;
 
     public ICommand OKCommand { get; }
 
@@ -175,6 +177,7 @@ public partial class ParticleSystemPickerDialog : NotifyPropertyChangedWindowBas
 
             await AssetDatabaseWindow.LoadDatabase(dbPath, _game, _database, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
+            BuildFallbackIndices();
 
             var particleSystems = _database.Particles
                 .Where(record => record.VFXType == AssetDatabase.ParticleSysRecord.VFXClass.ParticleSystem)
@@ -245,6 +248,7 @@ public partial class ParticleSystemPickerDialog : NotifyPropertyChangedWindowBas
     private async void RefreshPreviewAsync()
     {
         _previewCts?.Cancel();
+        _previewCts?.Dispose();
         _previewCts = new CancellationTokenSource();
         CancellationToken cancellationToken = _previewCts.Token;
 
@@ -279,7 +283,11 @@ public partial class ParticleSystemPickerDialog : NotifyPropertyChangedWindowBas
             return;
         }
 
-        if (cancellationToken.IsCancellationRequested || filePath is null)
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        if (filePath is null)
         {
             VfxPreview.ShowUnavailable($"Could not locate {usage.FileName} in the configured {_game} game directory.");
             return;
@@ -296,6 +304,8 @@ public partial class ParticleSystemPickerDialog : NotifyPropertyChangedWindowBas
                 : _previewPackage.Exports.FirstOrDefault(export => IsMatchingParticleSystem(export, record));
             if (particleSystem is null)
             {
+                _previewPackage.Dispose();
+                _previewPackage = null;
                 VfxPreview.ShowUnavailable($"{record.PSName} was not found in {usage.FileName}. The Asset Database may need to be rebuilt.");
                 return;
             }
@@ -327,6 +337,35 @@ public partial class ParticleSystemPickerDialog : NotifyPropertyChangedWindowBas
         export?.ClassName == "ParticleSystem"
         && string.Equals(export.ObjectName.Instanced, record.PSName, StringComparison.Ordinal);
 
+    private void BuildFallbackIndices()
+    {
+        var materials = new Dictionary<string, List<AssetDatabase.MaterialRecord>>(_database.Materials.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (AssetDatabase.MaterialRecord material in _database.Materials)
+        {
+            string path = AssetDatabaseWindow.GetVfxMaterialPath(material);
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            if (!materials.TryGetValue(path, out List<AssetDatabase.MaterialRecord> list))
+            {
+                materials[path] = list = [];
+            }
+            list.Add(material);
+        }
+        _materialPathIndex = materials;
+
+        var textures = new Dictionary<string, List<AssetDatabase.TextureRecord>>(_database.Textures.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (AssetDatabase.TextureRecord texture in _database.Textures)
+        {
+            string path = AssetDatabaseWindow.GetVfxTexturePath(texture);
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            if (!textures.TryGetValue(path, out List<AssetDatabase.TextureRecord> list))
+            {
+                textures[path] = list = [];
+            }
+            list.Add(texture);
+        }
+        _texturePathIndex = textures;
+    }
+
     private IEnumerable<VfxImportFallback> ResolveVfxImportFallbacks(ImportEntry import)
     {
         string importPath = import?.InstancedFullPath;
@@ -335,16 +374,17 @@ public partial class ParticleSystemPickerDialog : NotifyPropertyChangedWindowBas
             yield break;
         }
 
-        IEnumerable<AssetDatabase.MaterialRecord> matchingMaterials = _database.Materials.Where(material =>
-            string.Equals(AssetDatabaseWindow.GetVfxMaterialPath(material), importPath, StringComparison.OrdinalIgnoreCase));
-        foreach (AssetDatabase.MatUsage usage in matchingMaterials.SelectMany(material => material.Usages)
-                     .Where(usage => IsValidFileKey(usage.FileKey))
-                     .OrderBy(usage => usage.IsInDLC))
+        if (_materialPathIndex is not null && _materialPathIndex.TryGetValue(importPath, out List<AssetDatabase.MaterialRecord> matchingMaterials))
         {
-            string filePath = ResolveDatabaseFilePath(usage.FileKey);
-            if (filePath is not null)
+            foreach (AssetDatabase.MatUsage usage in matchingMaterials.SelectMany(material => material.Usages)
+                         .Where(usage => IsValidFileKey(usage.FileKey))
+                         .OrderBy(usage => usage.IsInDLC))
             {
-                yield return new VfxImportFallback(filePath, usage.UIndex);
+                string filePath = ResolveDatabaseFilePath(usage.FileKey);
+                if (filePath is not null)
+                {
+                    yield return new VfxImportFallback(filePath, usage.UIndex);
+                }
             }
         }
 
@@ -353,16 +393,17 @@ public partial class ParticleSystemPickerDialog : NotifyPropertyChangedWindowBas
             yield break;
         }
 
-        IEnumerable<AssetDatabase.TextureRecord> matchingTextures = _database.Textures.Where(texture =>
-            string.Equals(AssetDatabaseWindow.GetVfxTexturePath(texture), importPath, StringComparison.OrdinalIgnoreCase));
-        foreach (AssetDatabase.TextureUsage usage in matchingTextures.SelectMany(texture => texture.Usages)
-                     .Where(usage => IsValidFileKey(usage.FileKey))
-                     .OrderBy(usage => usage.IsInDLC))
+        if (_texturePathIndex is not null && _texturePathIndex.TryGetValue(importPath, out List<AssetDatabase.TextureRecord> matchingTextures))
         {
-            string filePath = ResolveDatabaseFilePath(usage.FileKey);
-            if (filePath is not null)
+            foreach (AssetDatabase.TextureUsage usage in matchingTextures.SelectMany(texture => texture.Usages)
+                         .Where(usage => IsValidFileKey(usage.FileKey))
+                         .OrderBy(usage => usage.IsInDLC))
             {
-                yield return new VfxImportFallback(filePath, usage.UIndex);
+                string filePath = ResolveDatabaseFilePath(usage.FileKey);
+                if (filePath is not null)
+                {
+                    yield return new VfxImportFallback(filePath, usage.UIndex);
+                }
             }
         }
     }
@@ -453,8 +494,12 @@ public partial class ParticleSystemPickerDialog : NotifyPropertyChangedWindowBas
     private void Window_Closing(object sender, CancelEventArgs e)
     {
         _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        _loadCts = null;
         _previewCts?.Cancel();
-        VfxPreview.UnloadExport();
+        _previewCts?.Dispose();
+        _previewCts = null;
+        VfxPreview?.Dispose();
         _previewPackage?.Dispose();
         _previewPackage = null;
     }

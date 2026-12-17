@@ -152,6 +152,9 @@ public partial class MeshRenderContext
         effectsNoDepthTestState = null;
     }
 
+    private Color? cachedGameShadedBackgroundKey;
+    private RawColor4 cachedGameShadedBackgroundColor;
+
     /// <summary>
     /// Clears the scene color to <paramref name="background"/> marked as game-shaded (alpha 2, see PSMainResolve), with a color the resolve's
     /// tonemap turns back into <paramref name="background"/>. Everything drawn over it is tonemapped, which a view of effects alone needs:
@@ -160,8 +163,13 @@ public partial class MeshRenderContext
     internal void ClearSceneColorAsGameShaded(Color background)
     {
         if (SceneColorView is null) return;
-        ImmediateContext.ClearRenderTargetView(SceneColorView, new RawColor4(
-            InverseResolveTonemap(background.R / 255f), InverseResolveTonemap(background.G / 255f), InverseResolveTonemap(background.B / 255f), 2f));
+        if (cachedGameShadedBackgroundKey != background)
+        {
+            cachedGameShadedBackgroundKey = background;
+            cachedGameShadedBackgroundColor = new RawColor4(
+                InverseResolveTonemap(background.R / 255f), InverseResolveTonemap(background.G / 255f), InverseResolveTonemap(background.B / 255f), 2f);
+        }
+        ImmediateContext.ClearRenderTargetView(SceneColorView, cachedGameShadedBackgroundColor);
     }
 
     private const float ResolveWhitePoint = 1 / 0.0616082214f;

@@ -554,6 +554,7 @@ public struct VfxParticle
     public Vector3 DirectLocationOffset;
     public Vector3 BaseSize;
     public Vector3 Size;
+    public Vector4 BaseColor;
     public Vector4 Color;
     public Vector4 DynamicParameter;
     public float Rotation;

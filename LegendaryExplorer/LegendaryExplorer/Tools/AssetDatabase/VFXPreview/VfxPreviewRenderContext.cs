@@ -58,13 +58,27 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
     public DepthStencilState GetVfxDepthState(bool depthTest, bool depthWrite) => GetEffectsDepthState(depthTest, depthWrite);
 
     // Reused by the blended pass every frame
-    private readonly List<float[]> blendedDepthScratch = [];
+    private readonly List<BlendedEmitterBatch> blendedEmittersScratch = [];
+    private readonly List<List<VfxParticle>> drawableParticlePool = [];
+    private readonly List<VfxParticle[]> singleParticlePool = [];
+    private readonly List<List<float>> blendedDepthScratch = [];
     private readonly List<IReadOnlyList<float>> blendedDepthViews = [];
     private readonly List<VfxParticle> blendedParticleScratch = [];
+    private readonly List<VfxParticle> trailOrderScratch = [];
+    private readonly PriorityQueue<(int BatchIndex, int ParticleIndex), (float Depth, int BatchIndex)> blendedMergeQueue = new();
+    private readonly HashSet<VfxEmitterDefinition> fallbackPreparedEmitters = [];
+    private readonly Dictionary<VfxEmitterDefinition, ExportEntry> resolvedEmitterMaterials = [];
     private readonly Dictionary<string, bool> luminanceOpacityCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<PreviewActorModelComponent, ActorMeshResources> actorModels = [];
     private readonly Dictionary<string, Matrix4x4> actorBoneTransforms = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> missingAttachmentBones = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly RenderPass[] PreviewPasses = [RenderPass.Base, RenderPass.Hair, RenderPass.Lighting, RenderPass.Translucent];
+    private static readonly VfxParticle[] BeamFallbackParticle = [new VfxParticle { Random = 0.5f }];
+    private static readonly int[] BoxEdges = [0, 1, 0, 2, 0, 4, 1, 3, 1, 5, 2, 3, 2, 6, 3, 7, 4, 5, 4, 6, 5, 7, 6, 7];
+    private static readonly int[] BoundsEdges = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
+    private static readonly Comparison<VfxParticle> TrailOldestFirst = static (left, right) => right.Age.CompareTo(left.Age);
+    private int drawablePoolIndex;
+    private int singleParticlePoolIndex;
     private Func<ImportEntry, IEnumerable<VfxImportFallback>> importFallbackResolver;
     private VfxPreviewBackground background = VfxPreviewBackground.NeutralGray;
     private VfxPreviewShadingMode shadingMode = VfxPreviewShadingMode.Unlit;
@@ -123,6 +137,7 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
             else
             {
                 DisposeGameShaderResources();
+                EnsureAllFallbackResources();
                 RuntimeWarning = standardRuntimeWarning;
             }
         }
@@ -341,6 +356,10 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
     /// </summary>
     private void TryAutoFrame()
     {
+        if (Simulation.Definition is null || (!Simulation.IsPlaying && autoFrameHasPeak && !autoFramePending))
+        {
+            return;
+        }
         if (!TryGetPreviewBounds(false, Matrix4x4.Identity, out Vector3 minimum, out Vector3 maximum))
         {
             // Give the effect a reasonable window to start emitting (delays/warmup can hold off spawning).
@@ -352,8 +371,11 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         }
 
         bool frameCamera = autoFramePending || !autoFrameHasPeak;
-        AccumulateAutoFrameBounds(ref minimum, ref maximum);
-        FitPreviewToGrid(minimum, maximum, frameCamera);
+        bool peakChanged = AccumulateAutoFrameBounds(ref minimum, ref maximum);
+        if (frameCamera || peakChanged)
+        {
+            FitPreviewToGrid(minimum, maximum, frameCamera);
+        }
         if (autoFramePending && ++autoFrameElapsed > AutoFrameSettleFrames)
         {
             autoFramePending = false;
@@ -364,21 +386,27 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
     /// Accumulates the largest extent seen so far during the settle window so the camera does not oscillate as
     /// particles spawn and die, and settles on a framing that contains the effect at its widest.
     /// </summary>
-    private void AccumulateAutoFrameBounds(ref Vector3 minimum, ref Vector3 maximum)
+    private bool AccumulateAutoFrameBounds(ref Vector3 minimum, ref Vector3 maximum)
     {
+        bool changed;
         if (autoFrameHasPeak)
         {
-            autoFramePeakMinimum = Vector3.Min(autoFramePeakMinimum, minimum);
-            autoFramePeakMaximum = Vector3.Max(autoFramePeakMaximum, maximum);
+            Vector3 nextMin = Vector3.Min(autoFramePeakMinimum, minimum);
+            Vector3 nextMax = Vector3.Max(autoFramePeakMaximum, maximum);
+            changed = nextMin != autoFramePeakMinimum || nextMax != autoFramePeakMaximum;
+            autoFramePeakMinimum = nextMin;
+            autoFramePeakMaximum = nextMax;
         }
         else
         {
             autoFramePeakMinimum = minimum;
             autoFramePeakMaximum = maximum;
             autoFrameHasPeak = true;
+            changed = true;
         }
         minimum = autoFramePeakMinimum;
         maximum = autoFramePeakMaximum;
+        return changed;
     }
 
     public override bool IsActivelyUpdating() => Simulation.IsPlaying || base.IsActivelyUpdating();
@@ -402,7 +430,10 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         ClearActorMaterialEffects();
         Simulation.Clear();
         autoFramePending = false;
+        autoFrameHasPeak = false;
         textures.Clear();
+        fallbackPreparedEmitters.Clear();
+        resolvedEmitterMaterials.Clear();
         gameShaderRenderer.Clear();
         DisposeMeshEmitters();
         RuntimeWarning = null;
@@ -588,6 +619,8 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
     private void RefreshTextures()
     {
         textures.Clear();
+        fallbackPreparedEmitters.Clear();
+        resolvedEmitterMaterials.Clear();
         luminanceOpacityCache.Clear();
         gameShaderRenderer.Clear();
         DisposeMeshEmitters();
@@ -603,7 +636,7 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
                 case VfxEmitterRenderMode.Sprite:
                     break;
                 case VfxEmitterRenderMode.Mesh:
-                    LoadMeshEmitter(emitter);
+                    LoadMeshEmitter(emitter, loadFallbackTextures: !useGameShader);
                     continue;
                 case VfxEmitterRenderMode.Beam:
                 case VfxEmitterRenderMode.Trail:
@@ -630,6 +663,7 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
                     continue;
                 }
 
+                resolvedEmitterMaterials[emitter] = materialExport;
                 VfxParticleMaterialDefinition particleMaterial = emitter.ParticleMaterial;
                 PopulateMaterialProperties(materialExport, particleMaterial);
                 IEntry textureEntry = ResolveParticleTexture(materialExport);
@@ -638,18 +672,9 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
                 // texture cache to decode it; the cache itself only accepts an exported texture definition.
                 textureEntry = ResolvePreviewExport(textureEntry) ?? textureEntry;
                 particleMaterial.Texture = textureEntry;
-                particleMaterial.OpacitySource = ResolveOpacitySource(materialExport, textureEntry, particleMaterial.BlendMode);
-                ApplyUnresolvedBlendModeFallback(particleMaterial);
-                PreviewTextureCache.TextureEntry texture = TextureCache.LoadTexture(textureEntry, PackageCache);
-                if (texture is not null)
+                if (!useGameShader)
                 {
-                    textures[emitter] = texture;
-                    particleMaterial.IsSupported = true;
-                }
-                else
-                {
-                    particleMaterial.Warning = "No supported particle texture could be resolved.";
-                    RuntimeWarning = AppendWarning(RuntimeWarning, $"{emitter.Name}: {particleMaterial.Warning}");
+                    EnsureFallbackSpriteResources(emitter, materialExport);
                 }
             }
             catch (Exception exception)
@@ -662,6 +687,84 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         if (useGameShader)
         {
             RefreshGameShaderResources();
+        }
+    }
+
+    private void EnsureFallbackSpriteResources(VfxEmitterDefinition emitter, ExportEntry materialExport)
+    {
+        if (!fallbackPreparedEmitters.Add(emitter) || materialExport is null)
+        {
+            return;
+        }
+        VfxParticleMaterialDefinition particleMaterial = emitter.ParticleMaterial;
+        IEntry textureEntry = particleMaterial.Texture;
+        particleMaterial.OpacitySource = ResolveOpacitySource(materialExport, textureEntry, particleMaterial.BlendMode);
+        ApplyUnresolvedBlendModeFallback(particleMaterial);
+        PreviewTextureCache.TextureEntry texture = TextureCache.LoadTexture(textureEntry, PackageCache);
+        if (texture is not null)
+        {
+            textures[emitter] = texture;
+            particleMaterial.IsSupported = true;
+            particleMaterial.Warning = null;
+        }
+        else
+        {
+            particleMaterial.Warning = "No supported particle texture could be resolved.";
+            standardRuntimeWarning = AppendWarning(standardRuntimeWarning, $"{emitter.Name}: {particleMaterial.Warning}");
+            RuntimeWarning = AppendWarning(RuntimeWarning, $"{emitter.Name}: {particleMaterial.Warning}");
+        }
+    }
+
+    private void EnsureFallbackMeshResources(VfxEmitterDefinition emitter, VfxMeshRenderer.MeshEmitterResources resources)
+    {
+        if (!fallbackPreparedEmitters.Add(emitter) || resources is null)
+        {
+            return;
+        }
+        for (int index = 0; index < resources.Sections.Count; index++)
+        {
+            VfxMeshRenderer.MeshSection section = resources.Sections[index];
+            ExportEntry materialExport = section.GameShaderMaterial;
+            if (materialExport is null)
+            {
+                continue;
+            }
+            IEntry textureEntry = section.Material.Texture;
+            section.Material.OpacitySource = ResolveOpacitySource(materialExport, textureEntry, section.Material.BlendMode);
+            ApplyUnresolvedBlendModeFallback(section.Material);
+            section.Texture = TextureCache.LoadTexture(textureEntry, PackageCache);
+            if (section.Texture is null)
+            {
+                section.Material.Warning = "No supported texture could be resolved.";
+                standardRuntimeWarning = AppendWarning(standardRuntimeWarning, $"{emitter.Name}: mesh section {index}: {section.Material.Warning}");
+                RuntimeWarning = AppendWarning(RuntimeWarning, $"{emitter.Name}: mesh section {index}: {section.Material.Warning}");
+                continue;
+            }
+
+            section.Material.IsSupported = true;
+            section.IsOpaque = section.Material.BlendMode is VfxBlendMode.Opaque or VfxBlendMode.Masked;
+            section.Blend = VfxMaterialBlending.CreateBlendDescription(section.Material.BlendMode);
+        }
+    }
+
+    private void EnsureAllFallbackResources()
+    {
+        if (!IsReady || Simulation.Definition is null)
+        {
+            return;
+        }
+        foreach (VfxEmitterDefinition emitter in Simulation.Definition.Emitters)
+        {
+            if (emitter.RenderMode == VfxEmitterRenderMode.Sprite
+                && resolvedEmitterMaterials.TryGetValue(emitter, out ExportEntry materialExport))
+            {
+                EnsureFallbackSpriteResources(emitter, materialExport);
+            }
+            else if (emitter.RenderMode == VfxEmitterRenderMode.Mesh
+                && meshEmitters.TryGetValue(emitter, out VfxMeshRenderer.MeshEmitterResources resources))
+            {
+                EnsureFallbackMeshResources(emitter, resources);
+            }
         }
     }
 
@@ -683,10 +786,16 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
                 switch (emitter.RenderMode)
                 {
                     case VfxEmitterRenderMode.Sprite:
-                        ExportEntry materialExport = ResolvePreviewExport(emitter.Material);
+                        ExportEntry materialExport = resolvedEmitterMaterials.TryGetValue(emitter, out ExportEntry cachedMaterial)
+                            ? cachedMaterial
+                            : ResolvePreviewExport(emitter.Material);
                         if (materialExport is not null)
                         {
                             gameShaderLoaded = gameShaderRenderer.TryLoadSprite(this, emitter, materialExport, out warning);
+                            if (!gameShaderLoaded)
+                            {
+                                EnsureFallbackSpriteResources(emitter, materialExport);
+                            }
                         }
                         else
                         {
@@ -709,6 +818,10 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
                         if (meshEmitters.TryGetValue(emitter, out VfxMeshRenderer.MeshEmitterResources resources))
                         {
                             gameShaderLoaded = VfxMeshRenderer.TryLoadGameShaderPreview(this, resources, out warning);
+                            if (!gameShaderLoaded)
+                            {
+                                EnsureFallbackMeshResources(emitter, resources);
+                            }
                         }
                         else
                         {
@@ -758,8 +871,7 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         gameShaderRenderer.Clear();
         foreach (VfxMeshRenderer.MeshEmitterResources resources in meshEmitters.Values)
         {
-            resources.GameShaderPreview?.Dispose();
-            resources.GameShaderPreview = null;
+            resources.DisposeGameShaderResources();
         }
     }
 
@@ -768,7 +880,7 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
     /// Section materials come from the mesh itself, but can be overridden per section by ParticleModuleMeshMaterial,
     /// or wholesale by the required/emitter material when bOverrideMaterial is set.
     /// </summary>
-    private void LoadMeshEmitter(VfxEmitterDefinition emitter)
+    private void LoadMeshEmitter(VfxEmitterDefinition emitter, bool loadFallbackTextures)
     {
         VfxMeshEmitterDefinition meshDefinition = emitter.MeshEmitter;
         if (meshDefinition?.Mesh is null)
@@ -802,22 +914,13 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
                 IEntry textureEntry = ResolveParticleTexture(materialExport);
                 textureEntry = ResolvePreviewExport(textureEntry) ?? textureEntry;
                 section.Material.Texture = textureEntry;
-                section.Material.OpacitySource = ResolveOpacitySource(materialExport, textureEntry, section.Material.BlendMode);
-                ApplyUnresolvedBlendModeFallback(section.Material);
-                section.Texture = TextureCache.LoadTexture(textureEntry, PackageCache);
-                if (section.Texture is null)
-                {
-                    section.Material.Warning = "No supported texture could be resolved.";
-                    RuntimeWarning = AppendWarning(RuntimeWarning, $"{emitter.Name}: mesh section {index}: {section.Material.Warning}");
-                    continue;
-                }
-
-                section.Material.IsSupported = true;
-                section.IsOpaque = section.Material.BlendMode is VfxBlendMode.Opaque or VfxBlendMode.Masked;
-                section.Blend = VfxMaterialBlending.CreateBlendDescription(section.Material.BlendMode);
             }
 
             meshEmitters[emitter] = resources;
+            if (loadFallbackTextures)
+            {
+                EnsureFallbackMeshResources(emitter, resources);
+            }
         }
         catch (Exception exception)
         {
@@ -1110,7 +1213,26 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         try
         {
             var unrealTexture = new LegendaryExplorerCore.Unreal.Classes.Texture2D(textureExport);
-            LegendaryExplorerCore.Textures.Image image = unrealTexture.ToImage(LegendaryExplorerCore.Textures.PixelFormat.ARGB);
+            LegendaryExplorerCore.Textures.PixelFormat format = LegendaryExplorerCore.Textures.Image.getPixelFormatType(unrealTexture.TextureFormat);
+            // Pick the smallest valid mip >= 32px (often embedded in the package, avoiding TFC I/O and 2K CPU decodes)
+            // while still preserving enough resolution for the 1% coverage heuristic.
+            Texture2DMipInfo sampleMip = null;
+            foreach (Texture2DMipInfo mip in unrealTexture.Mips)
+            {
+                if (mip.storageType == StorageTypes.empty || mip.width < 32 || mip.height < 32)
+                {
+                    continue;
+                }
+                if (sampleMip is null || (mip.width * mip.height) < (sampleMip.width * sampleMip.height))
+                {
+                    sampleMip = mip;
+                }
+            }
+            sampleMip ??= unrealTexture.GetTopMip();
+            byte[] mipBytes = LegendaryExplorerCore.Unreal.Classes.Texture2D.GetTextureData(sampleMip, textureExport.Game);
+            var image = new LegendaryExplorerCore.Textures.Image(
+                [new LegendaryExplorerCore.Textures.MipMap(mipBytes, sampleMip.width, sampleMip.height, format)], format);
+            image.correctMips(LegendaryExplorerCore.Textures.PixelFormat.ARGB);
             useLuminance = ShouldUseLuminanceForOpacity(image.mipMaps[0].data);
         }
         catch
@@ -1301,10 +1423,43 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
 
     private void RenderPreviewEffects()
     {
-        DrawHelpers();
-        RenderActor(RenderPass.Base);
+        blendedEmittersScratch.Clear();
+        drawablePoolIndex = 0;
+        singleParticlePoolIndex = 0;
+        RenderPasses(PreviewPasses, RenderPreviewPass);
+    }
+
+    private void RenderPreviewPass(RenderPass pass)
+    {
+        switch (pass)
+        {
+            case RenderPass.Base:
+                DrawHelpers();
+                RenderActor(RenderPass.Base);
+                SubmitOpaqueAndQueueBlendedEmitters();
+                break;
+            case RenderPass.Hair:
+                RenderActor(RenderPass.Hair);
+                break;
+            case RenderPass.Lighting:
+                RenderActor(RenderPass.Lighting);
+                break;
+            case RenderPass.Translucent:
+                // Everything that writes depth has drawn: soft particles and depth-biased materials fade against this copy of it
+                if (blendedEmittersScratch.Count > 0 && useGameShader)
+                {
+                    CopySceneDepthForEffects();
+                }
+                RenderActor(RenderPass.Translucent);
+                RenderBlendedEmitters(blendedEmittersScratch);
+                break;
+        }
+    }
+
+    private void SubmitOpaqueAndQueueBlendedEmitters()
+    {
         Matrix4x4 systemTransform = Simulation.Definition?.SystemTransform ?? Matrix4x4.Identity;
-        var blendedEmitters = new List<BlendedEmitterBatch>();
+        List<BlendedEmitterBatch> blendedEmitters = blendedEmittersScratch;
         foreach (VfxEmitterState emitter in Simulation.Emitters)
         {
             Matrix4x4 previewTransform = GetEmitterPreviewTransform(emitter.Definition, systemTransform);
@@ -1401,29 +1556,18 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
             {
                 continue;
             }
+            int texWidth = texture.Width;
+            int texHeight = texture.Height;
             if (fallbackDepthWrite)
             {
-                billboardRenderer.Render(this, emitter, textureView, blendState, depthState, previewTransform: previewTransform);
+                billboardRenderer.Render(this, emitter, textureView, blendState, depthState, previewTransform: previewTransform, textureWidth: texWidth, textureHeight: texHeight);
             }
             else
             {
                 blendedEmitters.Add(new BlendedEmitterBatch(GetDrawableParticles(emitter, previewTransform), previewTransform,
-                    batch => billboardRenderer.Render(this, emitter, textureView, blendState, depthState, batch, previewTransform)));
+                    batch => billboardRenderer.Render(this, emitter, textureView, blendState, depthState, batch, previewTransform, texWidth, texHeight)));
             }
         }
-
-        // Every opaque/masked effect has populated depth before any blended effect is submitted, regardless
-        // of its emitter type or whether a compiled material was available.
-        RenderActor(RenderPass.Hair);
-        RenderActor(RenderPass.Lighting);
-        EndLightingPass();
-        // Everything that writes depth has drawn: soft particles and depth-biased materials fade against this copy of it
-        if (blendedEmitters.Count > 0 && useGameShader)
-        {
-            CopySceneDepthForEffects();
-        }
-        RenderActor(RenderPass.Translucent);
-        RenderBlendedEmitters(blendedEmitters);
     }
 
     private void RenderMeshParticles(
@@ -1446,22 +1590,28 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
 
     private void RenderBlendedEmitters(List<BlendedEmitterBatch> emitters)
     {
+        if (emitters.Count == 0)
+        {
+            return;
+        }
         List<IReadOnlyList<float>> depths = blendedDepthViews;
         depths.Clear();
         for (int batchIndex = 0; batchIndex < emitters.Count; batchIndex++)
         {
             BlendedEmitterBatch emitter = emitters[batchIndex];
             if (blendedDepthScratch.Count <= batchIndex) blendedDepthScratch.Add([]);
-            float[] emitterDepths = blendedDepthScratch[batchIndex];
-            if (emitterDepths.Length != emitter.Particles.Count)
+            List<float> emitterDepths = blendedDepthScratch[batchIndex];
+            emitterDepths.Clear();
+            int particleCount = emitter.Particles.Count;
+            if (emitterDepths.Capacity < particleCount)
             {
-                emitterDepths = blendedDepthScratch[batchIndex] = new float[emitter.Particles.Count];
+                emitterDepths.Capacity = particleCount;
             }
-            for (int index = 0; index < emitter.Particles.Count; index++)
+            for (int index = 0; index < particleCount; index++)
             {
                 VfxParticle particle = emitter.Particles[index];
                 Vector3 position = Vector3.Transform(particle.Position + particle.OrbitOffset, emitter.Transform);
-                emitterDepths[index] = Vector3.Dot(position - Camera.EyePosition, Camera.CameraForward);
+                emitterDepths.Add(Vector3.Dot(position - Camera.EyePosition, Camera.CameraForward));
             }
             depths.Add(emitterDepths);
         }
@@ -1471,7 +1621,7 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         int activeBatch = -1;
         List<VfxParticle> particles = blendedParticleScratch;
         particles.Clear();
-        foreach ((int batchIndex, int particleIndex) in VfxRenderOrdering.MergeBackToFront(depths))
+        VfxRenderOrdering.MergeBackToFront(depths, blendedMergeQueue, (batchIndex, particleIndex) =>
         {
             if (activeBatch >= 0 && activeBatch != batchIndex)
             {
@@ -1480,14 +1630,14 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
             }
             activeBatch = batchIndex;
             particles.Add(emitters[batchIndex].Particles[particleIndex]);
-        }
+        });
         if (activeBatch >= 0)
         {
             emitters[activeBatch].Render(particles);
         }
     }
 
-    private static void QueueWholeEmitter(
+    private void QueueWholeEmitter(
         List<BlendedEmitterBatch> batches,
         VfxEmitterState emitter,
         Matrix4x4 transform,
@@ -1499,7 +1649,7 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         if (emitter.Definition.RenderMode == VfxEmitterRenderMode.Beam && emitter.Definition.Beam is { } beam)
         {
             IReadOnlyList<VfxParticle> particles = emitter.Particles.Count > 0
-                ? emitter.Particles : [new VfxParticle { Random = 0.5f }];
+                ? emitter.Particles : BeamFallbackParticle;
             foreach (VfxParticle particle in particles)
             {
                 center += (beam.Source.Evaluate(particle.RelativeTime, particle.Random)
@@ -1515,7 +1665,13 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
             }
             center /= emitter.Particles.Count;
         }
-        batches.Add(new BlendedEmitterBatch([new VfxParticle { Position = center }], transform, _ => render()));
+        if (singleParticlePoolIndex >= singleParticlePool.Count)
+        {
+            singleParticlePool.Add(new VfxParticle[1]);
+        }
+        VfxParticle[] single = singleParticlePool[singleParticlePoolIndex++];
+        single[0] = new VfxParticle { Position = center };
+        batches.Add(new BlendedEmitterBatch(single, transform, _ => render()));
     }
 
     private void RenderEffectPrimitives(bool disableDepthTest)
@@ -1566,8 +1722,11 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
         {
             return;
         }
-        VfxParticle[] ordered = emitter.Particles.OrderByDescending(particle => particle.Age).ToArray();
-        for (int index = 1; index < ordered.Length; index++)
+        List<VfxParticle> ordered = trailOrderScratch;
+        ordered.Clear();
+        ordered.AddRange(emitter.Particles);
+        VfxGameShaderRenderer.StableSort(ordered, TrailOldestFirst);
+        for (int index = 1; index < ordered.Count; index++)
         {
             Vector3 start = Vector3.Transform(ordered[index - 1].Position + ordered[index - 1].OrbitOffset, transform);
             Vector3 end = Vector3.Transform(ordered[index].Position + ordered[index].OrbitOffset, transform);
@@ -1645,11 +1804,11 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
 
     private void AddRectangle(Vector3 minimum, Vector3 maximum, Vector4 color, Matrix4x4 transform)
     {
-        Vector3[] corners =
-        [
-            new(minimum.X, minimum.Y, minimum.Z), new(maximum.X, minimum.Y, minimum.Z),
-            new(maximum.X, maximum.Y, maximum.Z), new(minimum.X, maximum.Y, maximum.Z)
-        ];
+        Span<Vector3> corners = stackalloc Vector3[4];
+        corners[0] = new Vector3(minimum.X, minimum.Y, minimum.Z);
+        corners[1] = new Vector3(maximum.X, minimum.Y, minimum.Z);
+        corners[2] = new Vector3(maximum.X, maximum.Y, maximum.Z);
+        corners[3] = new Vector3(minimum.X, maximum.Y, maximum.Z);
         for (int index = 0; index < corners.Length; index++)
         {
             primitives.AddLine(Vector3.Transform(corners[index], transform),
@@ -1659,7 +1818,7 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
 
     private void AddWireBox(Vector3 minimum, Vector3 maximum, Vector4 color, Matrix4x4 transform)
     {
-        Vector3[] corners = new Vector3[8];
+        Span<Vector3> corners = stackalloc Vector3[8];
         for (int index = 0; index < corners.Length; index++)
         {
             corners[index] = Vector3.Transform(new Vector3(
@@ -1667,10 +1826,9 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
                 (index & 2) == 0 ? minimum.Y : maximum.Y,
                 (index & 4) == 0 ? minimum.Z : maximum.Z), transform);
         }
-        int[] edges = [0, 1, 0, 2, 0, 4, 1, 3, 1, 5, 2, 3, 2, 6, 3, 7, 4, 5, 4, 6, 5, 7, 6, 7];
-        for (int index = 0; index < edges.Length; index += 2)
+        for (int index = 0; index < BoxEdges.Length; index += 2)
         {
-            primitives.AddLine(corners[edges[index]], corners[edges[index + 1]], color, 0);
+            primitives.AddLine(corners[BoxEdges[index]], corners[BoxEdges[index + 1]], color, 0);
         }
     }
 
@@ -1702,7 +1860,13 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
     /// </summary>
     private List<VfxParticle> GetDrawableParticles(VfxEmitterState emitter, Matrix4x4 previewTransform)
     {
-        var particles = new List<VfxParticle>(emitter.Particles);
+        if (drawablePoolIndex >= drawableParticlePool.Count)
+        {
+            drawableParticlePool.Add([]);
+        }
+        List<VfxParticle> particles = drawableParticlePool[drawablePoolIndex++];
+        particles.Clear();
+        particles.AddRange(emitter.Particles);
         VfxBillboardRenderer.SortParticles(particles, emitter.Definition.SortMode, Camera.EyePosition, previewTransform, Camera.CameraForward);
         if (emitter.Definition.UseMaxDrawCount && emitter.Definition.MaxDrawCount >= 0 && particles.Count > emitter.Definition.MaxDrawCount)
         {
@@ -1808,17 +1972,18 @@ public sealed class VfxPreviewRenderContext : MeshRenderContext, IVfxDepthStateP
     private void AddBounds(Vector3 minimum, Vector3 maximum)
     {
         Vector4 color = new(1, 0.75f, 0.1f, 1);
-        Vector3[] corners =
-        [
-            new(minimum.X, minimum.Y, minimum.Z), new(maximum.X, minimum.Y, minimum.Z),
-            new(maximum.X, maximum.Y, minimum.Z), new(minimum.X, maximum.Y, minimum.Z),
-            new(minimum.X, minimum.Y, maximum.Z), new(maximum.X, minimum.Y, maximum.Z),
-            new(maximum.X, maximum.Y, maximum.Z), new(minimum.X, maximum.Y, maximum.Z)
-        ];
-        int[] edges = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
-        for (int index = 0; index < edges.Length; index += 2)
+        Span<Vector3> corners = stackalloc Vector3[8];
+        corners[0] = new Vector3(minimum.X, minimum.Y, minimum.Z);
+        corners[1] = new Vector3(maximum.X, minimum.Y, minimum.Z);
+        corners[2] = new Vector3(maximum.X, maximum.Y, minimum.Z);
+        corners[3] = new Vector3(minimum.X, maximum.Y, minimum.Z);
+        corners[4] = new Vector3(minimum.X, minimum.Y, maximum.Z);
+        corners[5] = new Vector3(maximum.X, minimum.Y, maximum.Z);
+        corners[6] = new Vector3(maximum.X, maximum.Y, maximum.Z);
+        corners[7] = new Vector3(minimum.X, maximum.Y, maximum.Z);
+        for (int index = 0; index < BoundsEdges.Length; index += 2)
         {
-            primitives.AddLine(corners[edges[index]], corners[edges[index + 1]], color, 0);
+            primitives.AddLine(corners[BoundsEdges[index]], corners[BoundsEdges[index + 1]], color, 0);
         }
     }
 

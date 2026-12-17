@@ -13,12 +13,12 @@ public sealed class VfxConstantDistribution<T>(T value) : IVfxDistribution<T>
 
 public sealed class VfxUniformFloatDistribution(float minimum, float maximum) : IVfxDistribution<float>
 {
-    public float Evaluate(float time, float random) => minimum + ((maximum - minimum) * Math.Clamp(random, 0, 1));
+    public float Evaluate(float time, float random) => minimum + ((maximum - minimum) * VfxDistributionMath.ClampUnit(random));
 }
 
 public sealed class VfxUniformVectorDistribution(Vector3 minimum, Vector3 maximum) : IVfxDistribution<Vector3>
 {
-    public Vector3 Evaluate(float time, float random) => Vector3.Lerp(minimum, maximum, Math.Clamp(random, 0, 1));
+    public Vector3 Evaluate(float time, float random) => Vector3.Lerp(minimum, maximum, VfxDistributionMath.ClampUnit(random));
 }
 
 public sealed class VfxProductFloatDistribution(IVfxDistribution<float> left, IVfxDistribution<float> right) : IVfxDistribution<float>
@@ -57,14 +57,14 @@ public sealed class VfxRawFloatDistribution(
         int offset = sample * stride;
         if (operation == 2 && offset + 1 < values.Count)
         {
-            return float.Lerp(values[offset], values[offset + 1], Math.Clamp(random, 0, 1));
+            return float.Lerp(values[offset], values[offset + 1], VfxDistributionMath.ClampUnit(random));
         }
         return values[offset];
     }
 
     internal static float GetSamplePosition(float time, float startTime, float timeScale, int sampleCount)
     {
-        if (sampleCount <= 1)
+        if (sampleCount <= 1 || !float.IsFinite(time))
         {
             return 0;
         }
@@ -72,9 +72,10 @@ public sealed class VfxRawFloatDistribution(
         // UE3 serializes LookupTableTimeScale as samples per unit of input time, not as a normalized
         // curve-time multiplier. Multiplying by the sample count again makes a 21-sample, scale-20
         // curve reach its final value at 0.05 instead of 1.0 (commonly making fire alpha immediately zero).
-        return timeScale > 0
-            ? Math.Clamp((time - startTime) * timeScale, 0, sampleCount - 1)
-            : Math.Clamp(time, 0, 1) * (sampleCount - 1);
+        float raw = float.IsFinite(timeScale) && timeScale > 0 && float.IsFinite(startTime)
+            ? (time - startTime) * timeScale
+            : VfxDistributionMath.ClampUnit(time) * (sampleCount - 1);
+        return float.IsFinite(raw) ? Math.Clamp(raw, 0, sampleCount - 1) : 0;
     }
 }
 
@@ -107,7 +108,7 @@ public sealed class VfxRawVectorDistribution(
         int offset = sample * stride;
         if (operation == 2 && offset + 1 < values.Count)
         {
-            return Vector3.Lerp(values[offset], values[offset + 1], Math.Clamp(random, 0, 1));
+            return Vector3.Lerp(values[offset], values[offset + 1], VfxDistributionMath.ClampUnit(random));
         }
         return values[offset];
     }
@@ -127,7 +128,7 @@ public sealed class VfxCurveFloatDistribution(IReadOnlyList<float> values, float
             return values[0];
         }
 
-        float position = Math.Clamp(time * timeScale, 0, 1) * (values.Count - 1);
+        float position = VfxDistributionMath.ClampUnit(time * timeScale) * (values.Count - 1);
         int lower = (int)position;
         int upper = Math.Min(lower + 1, values.Count - 1);
         return float.Lerp(values[lower], values[upper], position - lower);
@@ -148,7 +149,7 @@ public sealed class VfxCurveVectorDistribution(IReadOnlyList<Vector3> values, fl
             return values[0];
         }
 
-        float position = Math.Clamp(time * timeScale, 0, 1) * (values.Count - 1);
+        float position = VfxDistributionMath.ClampUnit(time * timeScale) * (values.Count - 1);
         int lower = (int)position;
         int upper = Math.Min(lower + 1, values.Count - 1);
         return Vector3.Lerp(values[lower], values[upper], position - lower);
@@ -169,9 +170,14 @@ public sealed class VfxCurveColorDistribution(IReadOnlyList<Vector4> values, flo
             return values[0];
         }
 
-        float position = Math.Clamp(time * timeScale, 0, 1) * (values.Count - 1);
+        float position = VfxDistributionMath.ClampUnit(time * timeScale) * (values.Count - 1);
         int lower = (int)position;
         int upper = Math.Min(lower + 1, values.Count - 1);
         return Vector4.Lerp(values[lower], values[upper], position - lower);
     }
+}
+
+internal static class VfxDistributionMath
+{
+    internal static float ClampUnit(float value) => float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0;
 }

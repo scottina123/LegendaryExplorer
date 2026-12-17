@@ -183,6 +183,10 @@ public sealed class VfxGameShaderRenderer : IDisposable
                 }
 
                 const int initialParticleCapacity = 1;
+                if (spriteEmitters.Remove(emitter, out SpriteResources previousSprite))
+                {
+                    previousSprite.Dispose();
+                }
                 spriteEmitters[emitter] = new SpriteResources
                 {
                     Mesh = CreateSpriteMesh(context, initialParticleCapacity),
@@ -248,6 +252,10 @@ public sealed class VfxGameShaderRenderer : IDisposable
                 LoadMaterialTextures(context, material);
                 ConfigureFactoryConstants(material.ParticleFactoryParameters, emitter);
                 const int initialSegmentCapacity = 1;
+                if (beamTrailEmitters.Remove(emitter, out BeamTrailResources previousBeamTrail))
+                {
+                    previousBeamTrail.Dispose();
+                }
                 beamTrailEmitters[emitter] = new BeamTrailResources
                 {
                     Mesh = CreateBeamTrailMesh(context, initialSegmentCapacity),
@@ -340,41 +348,53 @@ public sealed class VfxGameShaderRenderer : IDisposable
         EnsureSpriteCapacity(context, resources, particles.Count);
         Mesh<ParticleVertex> mesh = resources.Mesh;
         Matrix4x4 transform = previewTransform == default ? Matrix4x4.Identity : previewTransform;
+        float transformScale = GetMaximumScale(transform);
+        if (!float.IsFinite(transformScale) || transformScale <= 0)
+        {
+            transformScale = 1f;
+        }
         // Vertices are relative to the emitter's origin, which the mesh's LocalToWorld adds back. The game shaders work in
         // translated (camera-relative) world space, so this keeps large level coordinates out of the vertex data's precision.
         Vector3 origin = transform.Translation;
+        bool hasPivot = emitter.Definition.PivotOffset != Vector2.Zero;
         float largestSize = 0;
         for (int particleIndex = 0; particleIndex < particles.Count; particleIndex++)
         {
             VfxParticle particle = particles[particleIndex];
             Vector3 localCenter = particle.Position + particle.OrbitOffset;
             Vector3 previousLocalCenter = particle.PreviousPosition + particle.PreviousOrbitOffset;
-            Vector3 size = GetParticleSize(particle, emitter.Definition);
+            // FParticleVertexFactory expands Size directly along CameraRight/CameraUp in world space (not through
+            // LocalToWorld), matching UE3 FDynamicSpriteEmitterData scaling particle size by component scale.
+            Vector3 size = GetParticleSize(particle, emitter.Definition) * transformScale;
 
-            // Pivot is not a separate native stream. UE3 bakes it into the particle center before submitting
-            // the vertex, using the same authored alignment and rotation that the factory will use.
-            VfxBillboardBasis pivotBasis = VfxBillboardMath.CreateBasis(
-                context.Camera.CameraRight,
-                context.Camera.CameraUp,
-                context.Camera.CameraForward,
-                particle.Velocity,
-                emitter.Definition.ScreenAlignment,
-                emitter.Definition.AxisLock,
-                particle.Rotation);
-            Vector3 pivotOffset = pivotBasis.Right * emitter.Definition.PivotOffset.X * size.X
-                + pivotBasis.Up * emitter.Definition.PivotOffset.Y * size.Y;
-            Vector3 localPosition = localCenter + pivotOffset;
-            Vector3 oldLocalPosition = previousLocalCenter + pivotOffset;
-            if (Vector3.DistanceSquared(localPosition, oldLocalPosition) < 0.000001f
+            Vector3 worldPosition = Vector3.Transform(localCenter, transform) - origin;
+            Vector3 oldWorldPosition = Vector3.Transform(previousLocalCenter, transform) - origin;
+            if (hasPivot)
+            {
+                // Pivot is not a separate native stream. UE3 bakes it into the world-space particle center before
+                // submitting the vertex, using the same authored alignment and rotation that the factory will use.
+                Vector3 worldVelocity = Vector3.TransformNormal(particle.Velocity, transform);
+                VfxBillboardBasis pivotBasis = VfxBillboardMath.CreateBasis(
+                    context.Camera.CameraRight,
+                    context.Camera.CameraUp,
+                    context.Camera.CameraForward,
+                    worldVelocity,
+                    emitter.Definition.ScreenAlignment,
+                    emitter.Definition.AxisLock,
+                    particle.Rotation);
+                Vector3 pivotOffset = pivotBasis.Right * emitter.Definition.PivotOffset.X * size.X
+                    + pivotBasis.Up * emitter.Definition.PivotOffset.Y * size.Y;
+                worldPosition += pivotOffset;
+                oldWorldPosition += pivotOffset;
+            }
+            if (Vector3.DistanceSquared(worldPosition, oldWorldPosition) < 0.000001f
                 && particle.Velocity.LengthSquared() > 0.000001f)
             {
                 // Newly spawned velocity-aligned particles have no prior simulation sample yet. Seed one step
                 // behind them so the native factory has a valid direction on their first rendered frame.
-                oldLocalPosition = localPosition - (particle.Velocity / 60f);
+                oldWorldPosition = worldPosition - (Vector3.TransformNormal(particle.Velocity, transform) / 60f);
             }
 
-            Vector3 worldPosition = Vector3.Transform(localPosition, transform) - origin;
-            Vector3 oldWorldPosition = Vector3.Transform(oldLocalPosition, transform) - origin;
             largestSize = MathF.Max(largestSize, MathF.Max(size.X, size.Y));
             GetFrameData(emitter.Definition, particle.SubImageIndex,
                 out Vector2 currentMinimum, out Vector2 currentMaximum,
@@ -395,15 +415,14 @@ public sealed class VfxGameShaderRenderer : IDisposable
         }
 
         int usedVertexCount = particles.Count * 4;
-        ParticleVertex boundsPlaceholder = mesh.Vertices[usedVertexCount - 1];
-        for (int vertexIndex = usedVertexCount; vertexIndex < mesh.Vertices.Count; vertexIndex++)
+        if (emitter.Definition.NormalsMode != VfxEmitterNormalsMode.CameraFacing)
         {
-            mesh.Vertices[vertexIndex] = boundsPlaceholder;
+            UpdateWorldNormalsParameters(resources.Material.ParticleFactoryParameters, emitter.Definition, transform);
         }
         mesh.LocalToWorld = Matrix4x4.CreateTranslation(origin);
-        mesh.UpdateVertices(context.ImmediateContext);
-        // The vertices are particle centers: grow the bounds by the sprites' size, for texture streaming's on-screen size estimate
-        InflateBounds(mesh, largestSize * GetMaximumScale(transform));
+        mesh.UpdateVertices(context.ImmediateContext, usedVertexCount);
+        // The vertices are particle centers: grow the bounds by the world-space sprite size, for texture streaming's on-screen size estimate
+        InflateBounds(mesh, largestSize);
         RenderNativeMaterial(
             context,
             resources.Material,
@@ -500,13 +519,8 @@ public sealed class VfxGameShaderRenderer : IDisposable
         }
 
         int usedVertexCount = segments.Count * 4;
-        ParticleBeamTrailVertex placeholder = vertices[usedVertexCount - 1];
-        for (int vertexIndex = usedVertexCount; vertexIndex < vertices.Count; vertexIndex++)
-        {
-            vertices[vertexIndex] = placeholder;
-        }
         resources.Mesh.LocalToWorld = Matrix4x4.CreateTranslation(origin);
-        resources.Mesh.UpdateVertices(context.ImmediateContext);
+        resources.Mesh.UpdateVertices(context.ImmediateContext, usedVertexCount);
         InflateBounds(resources.Mesh, widest * 0.5f);
         RenderNativeMaterial(
             context,
@@ -771,7 +785,8 @@ public sealed class VfxGameShaderRenderer : IDisposable
         int columns = Math.Max(1, emitter.SubImagesHorizontal);
         int rows = Math.Max(1, emitter.SubImagesVertical);
         int frameCount = columns * rows;
-        float clampedIndex = Math.Clamp(subImageIndex, 0, Math.Max(0, frameCount - 1));
+        float safeIndex = float.IsFinite(subImageIndex) ? subImageIndex : 0f;
+        float clampedIndex = Math.Clamp(safeIndex, 0, Math.Max(0, frameCount - 1));
         int currentFrame = Math.Clamp((int)MathF.Floor(clampedIndex), 0, frameCount - 1);
         int nextFrame = Math.Min(currentFrame + 1, frameCount - 1);
         interpolation = emitter.SubUVInterpolation is VfxSubUVInterpolation.LinearBlend or VfxSubUVInterpolation.RandomBlend
@@ -796,6 +811,19 @@ public sealed class VfxGameShaderRenderer : IDisposable
         Vector2 scale = new(1f / columns, 1f / rows);
         minimum = new Vector2((frame % columns) * scale.X, (frame / columns) * scale.Y);
         maximum = minimum + scale;
+    }
+
+    private static void UpdateWorldNormalsParameters(
+        ParticleVertexFactoryRenderParameters values,
+        VfxEmitterDefinition emitter,
+        Matrix4x4 transform)
+    {
+        values.NormalsSphereCenter = new Vector4(Vector3.Transform(emitter.NormalsSphereCenter, transform), 1);
+        Vector3 cylinderDirection = Vector3.TransformNormal(emitter.NormalsCylinderDirection, transform);
+        cylinderDirection = cylinderDirection.LengthSquared() > 0.000001f
+            ? Vector3.Normalize(cylinderDirection)
+            : Vector3.UnitZ;
+        values.NormalsCylinderUnitDirection = new Vector4(cylinderDirection, 0);
     }
 
     private static void ConfigureFactoryConstants(
@@ -862,10 +890,10 @@ public sealed class VfxGameShaderRenderer : IDisposable
         {
             return;
         }
-        int capacity = resources.ParticleCapacity;
+        int capacity = Math.Max(1, resources.ParticleCapacity);
         while (capacity < particleCount)
         {
-            capacity *= 2;
+            capacity = capacity <= int.MaxValue / 2 ? capacity * 2 : particleCount;
         }
         resources.Mesh.Dispose();
         resources.Mesh = CreateSpriteMesh(context, capacity);
@@ -898,10 +926,10 @@ public sealed class VfxGameShaderRenderer : IDisposable
         {
             return;
         }
-        int capacity = resources.SegmentCapacity;
+        int capacity = Math.Max(1, resources.SegmentCapacity);
         while (capacity < segmentCount)
         {
-            capacity *= 2;
+            capacity = capacity <= int.MaxValue / 2 ? capacity * 2 : segmentCount;
         }
         resources.Mesh.Dispose();
         resources.Mesh = CreateBeamTrailMesh(context, capacity);

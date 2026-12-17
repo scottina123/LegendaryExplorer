@@ -91,20 +91,31 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
         /// <summary>Whether the in-game shader preview has opaque/masked sections, and blended ones (set as it loads)</summary>
         public bool HasOpaqueGameShaderSections;
         public bool HasBlendedGameShaderSections;
+        /// <summary>True if any section's compiled vertex shader actually reads COLOR1; false skips per-particle vertex color uploads.</summary>
+        public bool GameShaderUsesVertexColor;
         // The particle color last written into GameShaderMesh's vertex colors, so the stream is only rewritten when it changes
         internal Vector4? UploadedParticleColor;
         internal readonly List<VfxParticle> ParticleScratch = [];
 
-        public void Dispose()
+        public void DisposeGameShaderResources()
         {
-            Preview?.Dispose();
             GameShaderPreview?.Dispose();
             GameShaderMesh?.Dispose();
-            StaticMesh = null;
-            Preview = null;
             GameShaderPreview = null;
             GameShaderMesh = null;
             GameShaderVertexColors = null;
+            UploadedParticleColor = null;
+            HasOpaqueGameShaderSections = false;
+            HasBlendedGameShaderSections = false;
+            GameShaderUsesVertexColor = false;
+        }
+
+        public void Dispose()
+        {
+            Preview?.Dispose();
+            DisposeGameShaderResources();
+            StaticMesh = null;
+            Preview = null;
             Mesh = null;
             Sections.Clear();
         }
@@ -175,11 +186,7 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
         out string warning)
     {
         warning = null;
-        resources.GameShaderPreview?.Dispose();
-        resources.GameShaderPreview = null;
-        resources.GameShaderMesh?.Dispose();
-        resources.GameShaderMesh = null;
-        resources.GameShaderVertexColors = null;
+        resources.DisposeGameShaderResources();
         if (resources.StaticMesh is null)
         {
             return false;
@@ -197,6 +204,7 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
             }
 
             ModelPreviewLOD<LEVertex> lod = preview.LODs[0];
+            bool anyUsesVertexColor = false;
             for (int sectionIndex = 0; sectionIndex < resources.Sections.Count; sectionIndex++)
             {
                 ExportEntry materialExport = resources.Sections[sectionIndex].GameShaderMaterial;
@@ -215,27 +223,32 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
                     preview.Dispose();
                     return false;
                 }
+                byte[] vsByteCode = shaderPreviewMaterial.RenderProxy.UnrealVertexShader.ShaderByteCode;
                 if (!MeshRenderContext.ValidateVertexFactoryInputLayout<LEVertex>(
                         "FLocalVertexFactory",
-                        shaderPreviewMaterial.RenderProxy.UnrealVertexShader.ShaderByteCode,
+                        vsByteCode,
                         out string inputError))
                 {
                     warning = $"{materialName} rejected FLocalVertexFactory: {inputError}";
                     preview.Dispose();
                     return false;
                 }
+                anyUsesVertexColor |= MeshRenderContext.ShaderUsesInput(vsByteCode, "COLOR", 1);
 
                 ModelPreviewSection section = lod.Sections[sectionIndex];
                 section.MaterialName = materialName;
                 lod.Sections[sectionIndex] = section;
             }
 
-            // Particle colors vary per instance. Keep this dynamic vertex stream private to the VFX preview,
-            // so uploading a particle's color never modifies cached StaticMesh geometry used by other tools.
-            Vector4[] vertexColors = ReadMeshVertexColors(resources.StaticMesh.LODModels[0], lod.Mesh.Vertices.Count);
+            // Particle colors vary per instance. Keep a private dynamic vertex stream only when at least one
+            // section's vertex shader actually consumes COLOR1; otherwise share a static buffer with zero per-particle uploads.
+            Vector4[] vertexColors = anyUsesVertexColor
+                ? ReadMeshVertexColors(resources.StaticMesh.LODModels[0], lod.Mesh.Vertices.Count)
+                : null;
             resources.GameShaderMesh = new Mesh<LEVertex>(context.Device,
-                [.. lod.Mesh.Triangles], [.. lod.Mesh.Vertices], isDynamic: true);
+                [.. lod.Mesh.Triangles], [.. lod.Mesh.Vertices], isDynamic: anyUsesVertexColor);
             resources.GameShaderVertexColors = vertexColors;
+            resources.GameShaderUsesVertexColor = anyUsesVertexColor;
             resources.UploadedParticleColor = null;
             resources.GameShaderPreview = preview;
             resources.HasOpaqueGameShaderSections = false;
@@ -363,16 +376,19 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
                 context.Camera.CameraForward,
                 transform);
             mesh.LocalToWorld = model;
-            if (resources.UploadedParticleColor != particle.Color)
+            if (resources.GameShaderUsesVertexColor && resources.UploadedParticleColor != particle.Color)
             {
-                for (int vertexIndex = 0; vertexIndex < mesh.Vertices.Count; vertexIndex++)
+                Span<LEVertex> destVertices = CollectionsMarshal.AsSpan(mesh.Vertices);
+                ReadOnlySpan<LEVertex> sourceVertices = CollectionsMarshal.AsSpan(lod.Mesh.Vertices);
+                Vector4[] baseColors = resources.GameShaderVertexColors;
+                for (int vertexIndex = 0; vertexIndex < destVertices.Length; vertexIndex++)
                 {
                     // The local factory consumes COLOR1. Keep authored mesh color and apply the instance color
                     // through that stream so vertex-color material expressions receive particle fades as well.
-                    mesh.Vertices[vertexIndex] = lod.Mesh.Vertices[vertexIndex]
-                        .WithColor(resources.GameShaderVertexColors[vertexIndex] * particle.Color);
+                    destVertices[vertexIndex] = sourceVertices[vertexIndex]
+                        .WithColor(baseColors[vertexIndex] * particle.Color);
                 }
-                mesh.UpdateVertices(context.ImmediateContext);
+                mesh.UpdateVertices(context.ImmediateContext, destVertices.Length, recomputeBounds: false);
                 resources.UploadedParticleColor = particle.Color;
             }
             for (int sectionIndex = 0; sectionIndex < lod.Sections.Count; sectionIndex++)
@@ -427,28 +443,55 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
 
         // Opaque and masked sections can be drawn in any order, but blended sections have to be drawn
         // back-to-front. Sorting once per emitter is enough because every section shares the same transform.
-        if (particleSource is null && resources.Sections.Any(section => !section.IsOpaque))
+        bool hasBlended = false;
+        for (int i = 0; i < resources.Sections.Count; i++)
         {
-            var sortedParticles = new List<VfxParticle>(particles);
-            VfxBillboardRenderer.SortParticles(sortedParticles, emitter.Definition.SortMode, context.Camera.EyePosition, transform,
-                context.Camera.CameraForward);
-            particles = sortedParticles;
+            if (!resources.Sections[i].IsOpaque)
+            {
+                hasBlended = true;
+                break;
+            }
         }
-        // Clamp after the authored ordering, matching the sprite renderer and shared preview queue.
-        if (particleSource is null && emitter.Definition.UseMaxDrawCount && emitter.Definition.MaxDrawCount >= 0 && particles.Count > emitter.Definition.MaxDrawCount)
+        bool clampDrawCount = particleSource is null && emitter.Definition.UseMaxDrawCount
+            && emitter.Definition.MaxDrawCount >= 0 && particles.Count > emitter.Definition.MaxDrawCount;
+        if (particleSource is null && (hasBlended || clampDrawCount))
         {
-            particles = [.. particles.Take(emitter.Definition.MaxDrawCount)];
+            List<VfxParticle> sortedParticles = resources.ParticleScratch;
+            sortedParticles.Clear();
+            sortedParticles.AddRange(particles);
+            if (hasBlended)
+            {
+                VfxBillboardRenderer.SortParticles(sortedParticles, emitter.Definition.SortMode, context.Camera.EyePosition, transform,
+                    context.Camera.CameraForward);
+            }
+            if (clampDrawCount && sortedParticles.Count > emitter.Definition.MaxDrawCount)
+            {
+                sortedParticles.RemoveRange(emitter.Definition.MaxDrawCount, sortedParticles.Count - emitter.Definition.MaxDrawCount);
+            }
+            particles = sortedParticles;
         }
 
         void RenderParticles(bool drawOpaque)
         {
-            MeshSection[] sections = resources.Sections
-                .Where(section => section.IsOpaque == drawOpaque && section.Texture is not null)
-                .ToArray();
+            bool anyDrawableSection = false;
+            for (int sectionIndex = 0; sectionIndex < resources.Sections.Count; sectionIndex++)
+            {
+                MeshSection candidate = resources.Sections[sectionIndex];
+                if (candidate.IsOpaque == drawOpaque && candidate.Texture is not null)
+                {
+                    anyDrawableSection = true;
+                    break;
+                }
+            }
+            if (!anyDrawableSection)
+            {
+                return;
+            }
             // All sections of a farther particle must be blended before any section of a nearer one.
             // A section-outer loop changes that order when particles have multiple translucent materials.
-            foreach (VfxParticle particle in particles)
+            for (int particleIndex = 0; particleIndex < particles.Count; particleIndex++)
             {
+                VfxParticle particle = particles[particleIndex];
                 Matrix4x4 model = VfxMeshMath.CreateParticleTransform(
                     particle,
                     emitter.Definition,
@@ -458,9 +501,16 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
                     context.Camera.CameraUp,
                     context.Camera.CameraForward,
                     transform);
+                resources.Mesh.LocalToWorld = model;
+                float texturePixels = context.TexturePixels(resources.Mesh.TransformedBounds);
 
-                foreach (MeshSection section in sections)
+                for (int sectionIndex = 0; sectionIndex < resources.Sections.Count; sectionIndex++)
                 {
+                    MeshSection section = resources.Sections[sectionIndex];
+                    if (section.IsOpaque != drawOpaque || section.Texture is null)
+                    {
+                        continue;
+                    }
                     var constants = new MeshConstants
                     {
                         Projection = context.Camera.ProjectionMatrix,
@@ -484,7 +534,7 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
                         resources.Mesh,
                         (int)section.Section.StartIndex,
                         (int)section.Section.TriangleCount * 3,
-                        section.Texture.GetLinearView(context.TexturePixels(resources.Mesh.TransformedBounds)));
+                        section.Texture.GetLinearView(texturePixels));
                 }
             }
         }

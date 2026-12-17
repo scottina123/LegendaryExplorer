@@ -155,6 +155,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public override void Dispose()
         {
+            VfxPreview?.Dispose();
+            CurrentLoadedExport = null;
         }
     }
 }

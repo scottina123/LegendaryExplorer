@@ -383,6 +383,9 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
     public bool CanAdapt(ExportEntry export) => export?.ClassName == "ParticleSystem";
 
     public VfxPreviewDefinition CreateDefinition(ExportEntry export, PackageCache packageCache = null)
+        => CreateDefinition(export, packageCache, recordCoverage: true);
+
+    public VfxPreviewDefinition CreateDefinition(ExportEntry export, PackageCache packageCache, bool recordCoverage)
     {
         IReadOnlyList<float> lodDistances = ReadLodDistances(export);
         IReadOnlyList<VfxLodSetting> lodSettings = ReadLodSettings(export);
@@ -409,7 +412,10 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
             OrientZAxisTowardCamera = export.GetProperty<BoolProperty>("bOrientZAxisTowardCamera")?.Value == true,
             FixedLocalBounds = fixedLocalBounds
         };
-        RecordPropertyCoverage(export, definition);
+        if (recordCoverage)
+        {
+            RecordPropertyCoverage(export, definition);
+        }
         var emitterRefs = export.GetProperty<ArrayProperty<ObjectProperty>>("Emitters");
         if (emitterRefs is null)
         {
@@ -423,7 +429,10 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
             {
                 continue;
             }
-            RecordPropertyCoverage(emitter, definition);
+            if (recordCoverage)
+            {
+                RecordPropertyCoverage(emitter, definition);
+            }
 
             ExportEntry lod = SelectEmitterLod(emitter, selectedLodIndex, packageCache);
             if (lod is null)
@@ -433,10 +442,13 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
                 continue;
             }
 
-            RecordPropertyCoverage(lod, definition);
-            foreach (ExportEntry child in EnumerateLodChildren(lod))
+            if (recordCoverage)
             {
-                RecordPropertyCoverage(child, definition);
+                RecordPropertyCoverage(lod, definition);
+                foreach (ExportEntry child in EnumerateLodChildren(lod))
+                {
+                    RecordPropertyCoverage(child, definition);
+                }
             }
 
             definition.Emitters.Add(ParseEmitter(emitter, lod, definition.Warnings, packageCache));
@@ -617,7 +629,9 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
 
         IVfxDistribution<float> lifetime = new VfxConstantDistribution<float>(1);
         IVfxDistribution<Vector3> location = new VfxConstantDistribution<Vector3>(Vector3.Zero);
+        bool hasInitialLocation = false;
         IVfxDistribution<Vector3> velocity = new VfxConstantDistribution<Vector3>(Vector3.Zero);
+        bool hasInitialVelocity = false;
         IVfxDistribution<Vector3> size = new VfxConstantDistribution<Vector3>(Vector3.One);
         IVfxDistribution<Vector3> sizeOverLife = new VfxConstantDistribution<Vector3>(Vector3.One);
         IVfxDistribution<Vector4> initialColor = new VfxConstantDistribution<Vector4>(Vector4.One);
@@ -670,8 +684,19 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
                     lifetime = ReadFloatDistribution(module, "Lifetime", 1);
                     break;
                 case "ParticleModuleLocation":
-                    location = ReadVectorDistribution(module, Vector3.Zero, "StartLocationRw", "StartLocation");
+                {
+                    IVfxDistribution<Vector3> parsedLocation = ReadVectorDistribution(module, Vector3.Zero, "StartLocationRw", "StartLocation");
+                    if (!hasInitialLocation)
+                    {
+                        location = parsedLocation;
+                        hasInitialLocation = true;
+                    }
+                    else
+                    {
+                        spawnInitializers.Add(new VfxLocationSpawnInitializer(parsedLocation));
+                    }
                     break;
+                }
                 case "ParticleModuleLocationDirect":
                     directLocation = new VfxDirectLocationDefinition(
                         ReadVectorDistribution(module, Vector3.Zero, "LocationRw", "Location"),
@@ -693,13 +718,24 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
                     break;
                 case "ParticleModuleVelocity":
                 case "BioParticleModuleVelocityWorldSpace":
-                    velocity = ReadVectorDistribution(module, Vector3.Zero, "StartVelocityRw", "StartVelocity");
+                {
+                    IVfxDistribution<Vector3> parsedVelocity = ReadVectorDistribution(module, Vector3.Zero, "StartVelocityRw", "StartVelocity");
+                    if (!hasInitialVelocity)
+                    {
+                        velocity = parsedVelocity;
+                        hasInitialVelocity = true;
+                    }
+                    else
+                    {
+                        spawnInitializers.Add(new VfxVelocitySpawnInitializer(parsedVelocity));
+                    }
                     if (module.GetProperty<StructProperty>("StartVelocityRadial") is not null)
                     {
                         spawnInitializers.Add(new VfxRadialVelocitySpawnInitializer(
                             ReadFloatDistribution(module, "StartVelocityRadial", 0)));
                     }
                     break;
+                }
                 case "ParticleModuleLocationPrimitiveCylinder":
                     spawnInitializers.Add(ReadCylinderInitializer(module));
                     break;
@@ -712,7 +748,7 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
                     break;
                 case "ParticleModuleSizeMultiplyLife":
                     sizeOverLife = MaskSizeMultiplier(
-                        ReadVectorDistribution(module, Vector3.Zero, "LifeMultiplierRw", "LifeMultiplier"),
+                        ReadVectorDistribution(module, Vector3.One, "LifeMultiplierRw", "LifeMultiplier"),
                         module.GetProperty<BoolProperty>("MultiplyX")?.Value != false,
                         module.GetProperty<BoolProperty>("MultiplyY")?.Value != false,
                         module.GetProperty<BoolProperty>("MultiplyZ")?.Value != false);
@@ -743,7 +779,8 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
                     // remove the emitter from additive effects such as flame cards.
                     initialColor = CombineColor(
                         ReadVectorDistribution(module, Vector3.One, "StartColorRw", "StartColor"),
-                        ReadFloatDistribution(module, "StartAlpha", 1));
+                        ReadFloatDistribution(module, "StartAlpha", 1),
+                        module.GetProperty<BoolProperty>("bClampAlpha")?.Value != false);
                     break;
                 case "ParticleModuleColorOverLife":
                     colorOverLife = CombineColor(
@@ -882,18 +919,29 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
                     lifetime = ReadFloatDistribution(module, "Lifetime", 1);
                     size = ReadVectorDistribution(module, Vector3.One, "StartSize");
                     velocity = ReadVectorDistribution(module, Vector3.Zero, "StartVelocity");
+                    hasInitialVelocity = true;
+                    if (module.GetProperty<StructProperty>("StartVelocityRadial") is not null)
+                    {
+                        spawnInitializers.Add(new VfxRadialVelocitySpawnInitializer(
+                            ReadFloatDistribution(module, "StartVelocityRadial", 0)));
+                    }
                     colorOverLife = CombineColor(
                         ReadVectorDistribution(module, Vector3.One, "ColorOverLife"),
                         ReadFloatDistribution(module, "AlphaOverLife", 1));
                     if (module.ClassName is "ParticleModuleUberLTISIVCLIL" or "ParticleModuleUberLTISIVCLILIRSSBLIRR")
                     {
                         location = ReadVectorDistribution(module, Vector3.Zero, "StartLocation");
+                        hasInitialLocation = true;
                     }
                     if (module.ClassName == "ParticleModuleUberLTISIVCLILIRSSBLIRR")
                     {
                         rotation = Scale(ReadFloatDistribution(module, "StartRotation", 0), MathF.Tau);
                         rotationRate = Scale(ReadFloatDistribution(module, "StartRotationRate", 0), MathF.Tau);
-                        sizeOverLife = ReadVectorDistribution(module, Vector3.One, "SizeLifeMultiplier");
+                        sizeOverLife = MaskSizeMultiplier(
+                            ReadVectorDistribution(module, Vector3.One, "SizeLifeMultiplier"),
+                            module.GetProperty<BoolProperty>("SizeMultiplyX")?.Value != false,
+                            module.GetProperty<BoolProperty>("SizeMultiplyY")?.Value != false,
+                            module.GetProperty<BoolProperty>("SizeMultiplyZ")?.Value != false);
                     }
                     break;
                 default:
@@ -1166,7 +1214,8 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
     private static bool ReadOrbitUsesEmitterTime(ExportEntry module, string propertyName) =>
         module.GetProperty<StructProperty>(propertyName)?.GetProp<BoolProperty>("bUseEmitterTime")?.Value == true;
 
-    private static VfxCylinderSpawnInitializer ReadCylinderInitializer(ExportEntry module) => new(        ReadVectorDistribution(module, Vector3.Zero, "StartLocationRw"),
+    private static VfxCylinderSpawnInitializer ReadCylinderInitializer(ExportEntry module) => new(
+        ReadVectorDistribution(module, Vector3.Zero, "StartLocationRw", "StartLocation"),
         ReadFloatDistribution(module, "StartRadius", 50),
         ReadFloatDistribution(module, "StartHeight", 50),
         ReadFloatDistribution(module, "VelocityScale", 1),
@@ -1187,7 +1236,7 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
         module.GetProperty<BoolProperty>("Negative_Z")?.Value != false);
 
     private static VfxSphereSpawnInitializer ReadSphereInitializer(ExportEntry module) => new(
-        ReadVectorDistribution(module, Vector3.Zero, "StartLocationRw"),
+        ReadVectorDistribution(module, Vector3.Zero, "StartLocationRw", "StartLocation"),
         ReadFloatDistribution(module, "StartRadius", 50),
         ReadFloatDistribution(module, "VelocityScale", 1),
         module.GetProperty<BoolProperty>("SurfaceOnly")?.Value == true,

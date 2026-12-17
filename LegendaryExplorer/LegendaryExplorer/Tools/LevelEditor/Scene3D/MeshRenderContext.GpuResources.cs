@@ -415,6 +415,7 @@ public partial class MeshRenderContext
         SceneColor?.Dispose();
         SceneColor = null;
         LightAttenuations.DisposeSizeDependentResources();
+        DisposeEffectsDepthCopy();
         DepthBufferResourceView?.Dispose();
         DepthBufferResourceView = null;
         DepthBufferView.Dispose();

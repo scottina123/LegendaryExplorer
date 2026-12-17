@@ -122,10 +122,11 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
 
     public void CreateResources(MeshRenderContext context)
     {
+        effect?.Dispose();
         effect = new GenericEffect<MeshRenderContext.WorldConstants>(context.Device, ParticleShader);
     }
 
-    public void Render(MeshRenderContext context, VfxEmitterState emitter, ShaderResourceView texture, BlendState blendState = null, DepthStencilState depthState = null, IReadOnlyList<VfxParticle> particleSource = null, Matrix4x4 previewTransform = default)
+    public void Render(MeshRenderContext context, VfxEmitterState emitter, ShaderResourceView texture, BlendState blendState = null, DepthStencilState depthState = null, IReadOnlyList<VfxParticle> particleSource = null, Matrix4x4 previewTransform = default, int textureWidth = 0, int textureHeight = 0)
     {
         IReadOnlyList<VfxParticle> source = particleSource ?? emitter.Particles;
         if (source.Count == 0 || effect is null || texture is null)
@@ -150,27 +151,38 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
             particles.RemoveRange(emitter.Definition.MaxDrawCount, particles.Count - emitter.Definition.MaxDrawCount);
         }
 
-        using Texture2D textureResource = texture.Resource.QueryInterface<Texture2D>();
-        int textureWidth = textureResource.Description.Width;
-        int textureHeight = textureResource.Description.Height;
+        if (textureWidth <= 0 || textureHeight <= 0)
+        {
+            using Resource resource = texture.Resource;
+            using Texture2D textureResource = resource.QueryInterface<Texture2D>();
+            textureWidth = textureResource.Description.Width;
+            textureHeight = textureResource.Description.Height;
+        }
+        float transformScale = MathF.Max(
+            Vector3.TransformNormal(Vector3.UnitX, previewSpaceTransform).Length(),
+            MathF.Max(
+                Vector3.TransformNormal(Vector3.UnitY, previewSpaceTransform).Length(),
+                Vector3.TransformNormal(Vector3.UnitZ, previewSpaceTransform).Length()));
+        if (!float.IsFinite(transformScale) || transformScale <= 0)
+        {
+            transformScale = 1f;
+        }
         Span<Vector3> corners = stackalloc Vector3[4];
         foreach (VfxParticle particle in particles)
         {
+            Vector3 worldVelocity = Vector3.TransformNormal(particle.Velocity, previewSpaceTransform);
             VfxBillboardBasis basis = VfxBillboardMath.CreateBasis(
                 context.Camera.CameraRight,
                 context.Camera.CameraUp,
                 context.Camera.CameraForward,
-                particle.Velocity,
+                worldVelocity,
                 emitter.Definition.ScreenAlignment,
                 emitter.Definition.AxisLock,
                 particle.Rotation);
             VfxParticle renderParticle = particle;
-            renderParticle.Position += particle.OrbitOffset;
+            renderParticle.Position = Vector3.Transform(particle.Position + particle.OrbitOffset, previewSpaceTransform);
+            renderParticle.Size *= transformScale;
             VfxBillboardMath.CreateQuad(renderParticle, emitter.Definition, basis, corners);
-            for (int cornerIndex = 0; cornerIndex < corners.Length; cornerIndex++)
-            {
-                corners[cornerIndex] = Vector3.Transform(corners[cornerIndex], previewSpaceTransform);
-            }
 
             int vertexStart = vertices.Count;
             Vector4 normal = new(basis.Normal, 0);
@@ -277,7 +289,8 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
         int columns = Math.Max(1, emitter.SubImagesHorizontal);
         int rows = Math.Max(1, emitter.SubImagesVertical);
         int frameCount = columns * rows;
-        int frame = Math.Clamp((int)MathF.Floor(subImageIndex), 0, frameCount - 1);
+        float safeIndex = float.IsFinite(subImageIndex) ? subImageIndex : 0f;
+        int frame = Math.Clamp((int)MathF.Floor(safeIndex), 0, frameCount - 1);
         int column = frame % columns;
         int row = frame / columns;
         Vector2 scale = new(1f / columns, 1f / rows);

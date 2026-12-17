@@ -159,6 +159,30 @@ public partial class MeshRenderContext
         return ValidateVertexShaderInputLayout<TVertex>(shaderBytecode, out error);
     }
 
+    /// <summary>
+    /// Returns true if the compiled vertex shader reads the specified input semantic (e.g. COLOR1).
+    /// </summary>
+    internal static bool ShaderUsesInput(byte[] shaderBytecode, string semanticName, int semanticIndex)
+    {
+        if (shaderBytecode is null || shaderBytecode.Length == 0)
+        {
+            return false;
+        }
+        using var reflection = new ShaderReflection(shaderBytecode);
+        ShaderDescription shaderDescription = reflection.Description;
+        for (int inputIndex = 0; inputIndex < shaderDescription.InputParameters; inputIndex++)
+        {
+            ShaderParameterDescription input = reflection.GetInputParameterDescription(inputIndex);
+            if (input.SystemValueType is SystemValueType.Undefined
+                && input.SemanticIndex == semanticIndex
+                && string.Equals(input.SemanticName, semanticName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static (string Semantic, int Index, int Components)[] ParticleBaseInputs() =>
     [
         ("POSITION", 0, 4), ("NORMAL", 0, 4), ("TANGENT", 0, 3),

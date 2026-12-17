@@ -89,8 +89,12 @@ public sealed class LensFlareComponentProxy : PrimitiveComponentProxy, ILevelRen
                 renderContext.QueueTranslucentEffect(this, LocalToWorld.Translation);
                 break;
             case RenderPass.Translucent:
-                //the first effect drawn in the translucent pass draws every queued one, sorted
-                renderContext.EndTranslucentPass();
+                // When the host uses RenderPasses, OnTranslucentPassEnded draws the queued effects after all
+                // translucent scene meshes finish. Only flush here for legacy callers outside RenderPasses.
+                if (!renderContext.IsInRenderPasses)
+                {
+                    renderContext.EndTranslucentPass();
+                }
                 break;
         }
     }
