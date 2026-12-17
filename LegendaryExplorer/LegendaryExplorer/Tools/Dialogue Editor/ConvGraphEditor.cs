@@ -34,6 +34,7 @@ namespace LegendaryExplorer.DialogueEditor
     /// </summary>
     public class ConvGraphEditor : PCanvas
     {
+        internal static readonly object NonDraggableNodeTag = new();
         /// <summary>
         /// Required designer variable.
         /// </summary>
@@ -214,7 +215,9 @@ namespace LegendaryExplorer.DialogueEditor
 
             public override bool DoesAcceptEvent(PInputEventArgs e)
             {
-                return e.IsMouseEvent && (e.Button != MouseButtons.None || e.IsMouseEnterOrMouseLeave);
+                return !ReferenceEquals(e.PickedNode?.Tag, NonDraggableNodeTag)
+                       && e.IsMouseEvent
+                       && (e.Button != MouseButtons.None || e.IsMouseEnterOrMouseLeave);
             }
 
             protected override void OnStartDrag(object sender, PInputEventArgs e)

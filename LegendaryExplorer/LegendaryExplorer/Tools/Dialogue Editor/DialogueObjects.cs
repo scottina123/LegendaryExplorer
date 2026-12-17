@@ -22,6 +22,18 @@ using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.DialogueEditor
 {
+    public enum DialogueConnectionKind
+    {
+        Input,
+        Output
+    }
+
+    public sealed record DialogueBreakConnectionRequest(
+        DObj Node,
+        DialogueConnectionKind Kind,
+        int PinIndex,
+        string PinDesc);
+
     public class PlotFieldEditorInfo
     {
         public string FieldTag;
@@ -105,6 +117,9 @@ namespace LegendaryExplorer.DialogueEditor
         public static int draggedInputIndex = -1;
         public static PNode dragTarget;
         public static bool OutputNumbers;
+        public const float BreakLinkButtonSize = 12;
+        public const float BreakLinkButtonSpacing = 3;
+        internal readonly List<(DialogueBreakConnectionRequest Request, PPath Button)> BreakLinkButtons = new();
 
         public RectangleF posAtDragStart;
 
@@ -127,6 +142,63 @@ namespace LegendaryExplorer.DialogueEditor
         public virtual void Layout(float x, float y) => SetOffset(x, y);
         public virtual IEnumerable<DiagEdEdge> Edges => Enumerable.Empty<DiagEdEdge>();
 
+        protected PPath CreateBreakLinkButton(
+            DialogueBreakConnectionRequest request,
+            float x,
+            float y,
+            Action<DialogueBreakConnectionRequest> onBreak)
+        {
+            var normalPen = new Pen(Color.FromArgb(150, boxTextColor));
+            var button = PPath.CreateRectangle(0, 0, BreakLinkButtonSize, BreakLinkButtonSize);
+            button.Brush = new SolidBrush(Color.FromArgb(30, boxTextColor));
+            button.Pen = normalPen;
+            button.Tag = ConvGraphEditor.NonDraggableNodeTag;
+            button.SetOffset(x, y);
+
+            var label = new DText("×", boxTextColor, false)
+            {
+                Pickable = false
+            };
+            label.SetOffset((BreakLinkButtonSize - label.Width) / 2f, (BreakLinkButtonSize - label.Height) / 2f - 1);
+            button.AddChild(label);
+
+            button.MouseEnter += (_, _) =>
+            {
+                if (!draggingOutlink && !draggingInputlink)
+                {
+                    button.Pen = selectedPen;
+                }
+            };
+            button.MouseLeave += (_, _) => button.Pen = normalPen;
+            button.MouseDown += (_, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    e.Handled = true;
+                }
+            };
+            button.Click += (_, e) =>
+            {
+                if (e.Button != MouseButtons.Left)
+                {
+                    return;
+                }
+
+                e.Handled = true;
+                onBreak?.Invoke(request);
+            };
+            button.DoubleClick += (_, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    e.Handled = true;
+                }
+            };
+
+            BreakLinkButtons.Add((request, button));
+            return button;
+        }
+
         protected Color getColor(EReplyCategory t) =>
             t switch
             {
@@ -139,7 +211,7 @@ namespace LegendaryExplorer.DialogueEditor
                 _ => connectionColor
             };
 
-        protected static string GetReplyCategoryAcronym(EReplyCategory category) =>
+        internal static string GetReplyCategoryAcronym(EReplyCategory category) =>
             category switch
             {
                 EReplyCategory.REPLY_CATEGORY_DEFAULT => "D",
@@ -193,6 +265,7 @@ namespace LegendaryExplorer.DialogueEditor
 
         public virtual void Dispose()
         {
+            BreakLinkButtons.Clear();
             g = null;
             pcc = null;
             export = null;
@@ -333,6 +406,7 @@ namespace LegendaryExplorer.DialogueEditor
                                 }
                             }
                         }
+                        destAction.SyncInputBreakButtons();
                     }
 
                     if (outLink.node?.Tag is List<DiagEdEdge> taggedEdges)
@@ -687,12 +761,20 @@ namespace LegendaryExplorer.DialogueEditor
             Outlinks.Add(l);
             outLinkBox = new PPath();
             DText t2 = new DText($"{StartNbr} :");
-            if (t2.Width + 10 > midW) midW = t2.Width + 10;
+            float rowWidth = t2.Width + BreakLinkButtonSpacing + BreakLinkButtonSize + 10;
+            if (rowWidth > midW) midW = rowWidth;
             t2.X = 0 - t2.Width;
             t2.Y = starty - 10;
             t2.Pickable = false;
             t2.AddChild(l.node);
             outLinkBox.AddChild(t2);
+            float breakX = t2.X - BreakLinkButtonSpacing - BreakLinkButtonSize;
+            float breakY = t2.Y + (t2.Height - BreakLinkButtonSize) / 2f;
+            outLinkBox.AddChild(CreateBreakLinkButton(
+                new DialogueBreakConnectionRequest(this, DialogueConnectionKind.Output, 0, l.Desc),
+                breakX,
+                breakY,
+                req => Editor?.PromptOrBreakConnectionFromGraph(req)));
             outLinkBox.AddPolygon(new[] { new PointF(0, 0), new PointF(0, starty), new PointF(-0.5f * midW, starty + 30), new PointF(0 - midW, starty), new PointF(0 - midW, 0), new PointF(midW / -2, -30) });
             outLinkBox.Pickable = false;
             outLinkBox.Pen = outlinePen;
@@ -787,6 +869,7 @@ namespace LegendaryExplorer.DialogueEditor
                             }
                         }
                     }
+                    oldEnd.SyncInputBreakButtons();
                 }
 
                 edge.inputIndex = 0;
@@ -799,6 +882,7 @@ namespace LegendaryExplorer.DialogueEditor
                 {
                     end.InLinks[0].Edges.Add(edge);
                 }
+                end.SyncInputBreakButtons();
                 ConvGraphEditor.UpdateEdge(edge);
             }
 
@@ -850,6 +934,7 @@ namespace LegendaryExplorer.DialogueEditor
         private float baseBoxHeightWithoutPlotSections;
         private float nodeBoxWidth;
         private bool isSpeakerHighlighted;
+        private readonly List<(int InputListIndex, PPath Button)> inputBreakButtons = [];
 
         public DiagNode(DialogueEditorWindow editor, DialogueNodeExtended node, float x, float y, ConvGraphEditor ConvGraphEditor)
             : base(ConvGraphEditor)
@@ -2064,6 +2149,8 @@ namespace LegendaryExplorer.DialogueEditor
         public override void Layout(float x, float y)
         {
             plotFieldEditors.Clear();
+            BreakLinkButtons.Clear();
+            inputBreakButtons.Clear();
             if (NodeUID < 1000)
             {
                 outlinePen = new Pen(entryPenColor);
@@ -2111,12 +2198,29 @@ namespace LegendaryExplorer.DialogueEditor
                     t2.Width = 180;
                 }
                 bool showTlkPicker = !Node.IsReply && i < Links.Count;
+                bool showBreakButton = Outlinks[i].Links.Count > 0;
                 const float pickerWidth = 18;
                 const float pickerMargin = 4;
-                float pickerSpace = showTlkPicker ? pickerWidth + pickerMargin * 2 : 0;
-                float rowWidth = t2.Width + pickerSpace;
+                const float buttonGap = 2;
+                float breakWidth = showBreakButton ? BreakLinkButtonSize : 0;
+                float rightControlsSpace = 0;
+                if (showTlkPicker && showBreakButton)
+                {
+                    rightControlsSpace = pickerMargin + pickerWidth + buttonGap + breakWidth + pickerMargin;
+                }
+                else if (showTlkPicker)
+                {
+                    rightControlsSpace = pickerWidth + pickerMargin * 2;
+                }
+                else if (showBreakButton)
+                {
+                    rightControlsSpace = pickerMargin + breakWidth + pickerMargin;
+                }
+                float rowWidth = t2.Width + rightControlsSpace;
                 float pickerHeight = MathF.Max(18, GetLineStringRefEditorHeight(w));
-                float rowHeight = showTlkPicker ? MathF.Max(t2.Height, pickerHeight) : t2.Height;
+                float rowHeight = showTlkPicker
+                    ? MathF.Max(t2.Height, pickerHeight)
+                    : MathF.Max(t2.Height, showBreakButton ? BreakLinkButtonSize : 0);
                 if (rowWidth + 10 > outW) outW = rowWidth + 10;
                 t2.X = -rowWidth;
                 t2.Y = starty + (rowHeight - t2.Height) / 2;
@@ -2124,6 +2228,18 @@ namespace LegendaryExplorer.DialogueEditor
                 {
                     outLinkBox.AddChild(CreateReplyStringRefPicker(i, -pickerWidth - pickerMargin,
                         starty + (rowHeight - pickerHeight) / 2, pickerWidth, pickerHeight));
+                }
+                if (showBreakButton)
+                {
+                    float breakX = showTlkPicker
+                        ? -pickerMargin - pickerWidth - buttonGap - breakWidth
+                        : -pickerMargin - breakWidth;
+                    float breakY = starty + (rowHeight - BreakLinkButtonSize) / 2f;
+                    outLinkBox.AddChild(CreateBreakLinkButton(
+                        new DialogueBreakConnectionRequest(this, DialogueConnectionKind.Output, i, Outlinks[i].Desc),
+                        breakX,
+                        breakY,
+                        req => Editor?.PromptOrBreakConnectionFromGraph(req)));
                 }
                 starty += rowHeight;
                 if (!t2.Pickable)
@@ -2155,16 +2271,29 @@ namespace LegendaryExplorer.DialogueEditor
             for (int i = 0; i < InLinks.Count; i++)
             {
                 DText t2 = new DText(InLinks[i].Desc);
-                if (t2.Width > inW) inW = t2.Width;
                 t2.X = 3;
                 t2.Y = inY;
-                inY += t2.Height;
                 t2.Pickable = false;
                 InLinks[i].node.X = -10;
                 InLinks[i].node.Y = t2.Y + t2.Height / 2 - 5;
                 t2.AddChild(InLinks[i].node);
                 inputLinkBox.AddChild(t2);
+
+                float breakX = t2.X + t2.Width + BreakLinkButtonSpacing;
+                float breakY = t2.Y + (t2.Height - BreakLinkButtonSize) / 2f;
+                PPath breakButton = CreateBreakLinkButton(
+                    new DialogueBreakConnectionRequest(this, DialogueConnectionKind.Input, i, InLinks[i].Desc),
+                    breakX,
+                    breakY,
+                    req => Editor?.PromptOrBreakConnectionFromGraph(req));
+                inputLinkBox.AddChild(breakButton);
+                inputBreakButtons.Add((i, breakButton));
+
+                float rowRight = breakX + BreakLinkButtonSize;
+                if (rowRight > inW) inW = rowRight;
+                inY += t2.Height;
             }
+            SyncInputBreakButtons();
             inputLinkBox.Pickable = false;
             if (inY > outY) starty = inY;
             if (inW + outW + 10 > w) w = inW + outW + 10;
@@ -2346,6 +2475,25 @@ namespace LegendaryExplorer.DialogueEditor
                     InLinks[inputNum].Edges.Add(edge);
                 }
             }
+
+            SyncInputBreakButtons();
+        }
+
+        internal void SyncInputBreakButtons()
+        {
+            if (InLinks == null)
+            {
+                return;
+            }
+
+            foreach ((int inputListIndex, PPath button) in inputBreakButtons)
+            {
+                bool hasConnections = inputListIndex >= 0
+                                      && inputListIndex < InLinks.Count
+                                      && InLinks[inputListIndex].Edges.Count > 0;
+                button.Visible = hasConnections;
+                button.Pickable = hasConnections;
+            }
         }
 
         protected sealed class InputDragHandler : PDragEventHandler
@@ -2451,6 +2599,7 @@ namespace LegendaryExplorer.DialogueEditor
 
         public override void Dispose()
         {
+            inputBreakButtons.Clear();
             base.Dispose();
             if (inputDragHandler != null)
             {

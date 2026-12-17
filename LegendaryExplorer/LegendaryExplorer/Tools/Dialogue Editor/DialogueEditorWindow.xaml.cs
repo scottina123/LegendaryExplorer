@@ -13049,6 +13049,276 @@ namespace LegendaryExplorer.DialogueEditor
         private static string GetDialogueGraphNodeLabel(DiagNode node) =>
             node is DiagNodeReply ? $"R{node.NodeID - 1000}" : $"E{node.NodeID}";
 
+        internal Func<string, string, string, IReadOnlyList<ChoiceOption<int>>, int?> BreakConnectionChoicePromptOverride;
+        internal Action<string> BreakConnectionNoticeOverride;
+
+        private sealed record DialogueBreakableConnection(
+            string Label,
+            string Description,
+            DiagNode SourceNode,
+            int OutlinkIndex,
+            int? StartOrder);
+
+        internal void PromptOrBreakConnectionFromGraph(DialogueBreakConnectionRequest request)
+        {
+            if (request?.Node == null || SelectedConv == null)
+            {
+                return;
+            }
+
+            List<DialogueBreakableConnection> entries = CollectDialogueBreakableConnections(request, out string heading, out string nodeLabel, out string pinLabel);
+            if (entries.Count == 0)
+            {
+                return;
+            }
+
+            if (entries.Count == 1)
+            {
+                RemoveDialogueBreakableConnections(request.Node as DiagNode, entries);
+                return;
+            }
+
+            const int breakAllValue = -1;
+            var options = new List<ChoiceOption<int>>(entries.Count + 1);
+            for (int i = 0; i < entries.Count; i++)
+            {
+                options.Add(new ChoiceOption<int>(i, entries[i].Label, entries[i].Description));
+            }
+            options.Add(new ChoiceOption<int>(
+                breakAllValue,
+                $"Break all {entries.Count} connections",
+                $"Remove every connection on \"{pinLabel}\""));
+
+            string message = $"{nodeLabel} — {pinLabel} has {entries.Count} connections. Choose which connection to break:";
+
+            int? selection = BreakConnectionChoicePromptOverride != null
+                ? BreakConnectionChoicePromptOverride("Break Connection", heading, message, options)
+                : (ChoiceDialog.TryShow(
+                    Window.GetWindow(GraphHost) ?? (Control)this,
+                    "Break Connection",
+                    message,
+                    options,
+                    out int chosen,
+                    heading: heading,
+                    cancelText: "Cancel")
+                    ? chosen
+                    : null);
+
+            if (selection == null)
+            {
+                return;
+            }
+
+            if (selection.Value == breakAllValue)
+            {
+                RemoveDialogueBreakableConnections(request.Node as DiagNode, entries);
+            }
+            else if (selection.Value >= 0 && selection.Value < entries.Count)
+            {
+                RemoveDialogueBreakableConnections(request.Node as DiagNode, [entries[selection.Value]]);
+            }
+        }
+
+        private List<DialogueBreakableConnection> CollectDialogueBreakableConnections(
+            DialogueBreakConnectionRequest request,
+            out string heading,
+            out string nodeLabel,
+            out string pinLabel)
+        {
+            var entries = new List<DialogueBreakableConnection>();
+            heading = "Break Connection";
+            nodeLabel = request.Node is DiagNode dn ? GetDialogueGraphNodeLabel(dn) : request.Node.ListName;
+            pinLabel = string.IsNullOrWhiteSpace(request.PinDesc) ? "Connection" : request.PinDesc;
+
+            switch (request.Kind)
+            {
+                case DialogueConnectionKind.Output when request.Node is DStart startNode:
+                    {
+                        heading = "Break Start Connection";
+                        nodeLabel = startNode.ListName;
+                        pinLabel = $"Out {startNode.StartNumber}";
+                        if (SelectedConv.StartingList.ContainsKey(startNode.Order))
+                        {
+                            entries.Add(new DialogueBreakableConnection(
+                                $"E{startNode.StartNumber}",
+                                startNode.ListName,
+                                null,
+                                -1,
+                                startNode.Order));
+                        }
+                        break;
+                    }
+
+                case DialogueConnectionKind.Output when request.Node is DiagNode diagNode
+                                                        && request.PinIndex >= 0
+                                                        && request.PinIndex < diagNode.Outlinks.Count:
+                    {
+                        DBox.OutputLink outLink = diagNode.Outlinks[request.PinIndex];
+                        heading = "Break Outgoing Connection";
+                        pinLabel = string.IsNullOrWhiteSpace(outLink.Desc) ? $"Output {request.PinIndex + 1}" : outLink.Desc;
+                        for (int j = 0; j < outLink.Links.Count; j++)
+                        {
+                            int targetNodeId = outLink.Links[j];
+                            string targetLabel = targetNodeId >= 1000 ? $"R{targetNodeId - 1000}" : $"E{targetNodeId}";
+                            DiagNode targetObj = CurrentObjects.OfType<DiagNode>().FirstOrDefault(n => n.NodeID == targetNodeId);
+                            string description = !string.IsNullOrWhiteSpace(outLink.Detail)
+                                ? outLink.Detail
+                                : targetObj?.Node?.Line;
+                            entries.Add(new DialogueBreakableConnection(
+                                targetLabel,
+                                string.IsNullOrWhiteSpace(description) ? null : description,
+                                diagNode,
+                                request.PinIndex,
+                                null));
+                        }
+                        break;
+                    }
+
+                case DialogueConnectionKind.Input when request.Node is DiagNode targetNode
+                                                       && targetNode.InLinks != null
+                                                       && request.PinIndex >= 0
+                                                       && request.PinIndex < targetNode.InLinks.Count:
+                    {
+                        DBox.InputLink inputLink = targetNode.InLinks[request.PinIndex];
+                        pinLabel = string.IsNullOrWhiteSpace(inputLink.Desc) ? "In" : inputLink.Desc;
+                        heading = string.Equals(pinLabel, "Start", StringComparison.OrdinalIgnoreCase)
+                            ? "Break Start Connection"
+                            : "Break Incoming Connection";
+
+                        foreach (DiagEdEdge edge in inputLink.Edges.Distinct())
+                        {
+                            if (edge?.originator is DStart startNode)
+                            {
+                                if (SelectedConv.StartingList.ContainsKey(startNode.Order))
+                                {
+                                    entries.Add(new DialogueBreakableConnection(
+                                        startNode.ListName,
+                                        $"Start order #{startNode.Order + 1}",
+                                        null,
+                                        -1,
+                                        startNode.Order));
+                                }
+                            }
+                            else if (edge?.originator is DiagNode sourceNode)
+                            {
+                                int outlinkIdx = sourceNode.FindOutlinkIndex(edge);
+                                if (outlinkIdx < 0)
+                                {
+                                    continue;
+                                }
+
+                                string sourceLabel = GetDialogueGraphNodeLabel(sourceNode);
+                                string itemLabel;
+                                string itemDesc;
+                                if (sourceNode is DiagNodeEntry entrySource && outlinkIdx < entrySource.Outlinks.Count)
+                                {
+                                    DBox.OutputLink outLink = entrySource.Outlinks[outlinkIdx];
+                                    string category = DObj.GetReplyCategoryAcronym(outLink.RCat);
+                                    itemLabel = $"{sourceLabel} — Link #{outlinkIdx + 1} ({category})";
+                                    string paraphrase = !string.IsNullOrWhiteSpace(outLink.Detail)
+                                        ? outLink.Detail
+                                        : (outlinkIdx < entrySource.Links.Count ? entrySource.Links[outlinkIdx].ReplyLine : null);
+                                    itemDesc = !string.IsNullOrWhiteSpace(paraphrase)
+                                        ? paraphrase
+                                        : entrySource.Node?.Line;
+                                }
+                                else
+                                {
+                                    itemLabel = $"{sourceLabel} — Link #{outlinkIdx + 1}";
+                                    itemDesc = sourceNode.Node?.Line;
+                                }
+
+                                entries.Add(new DialogueBreakableConnection(
+                                    itemLabel,
+                                    string.IsNullOrWhiteSpace(itemDesc) ? null : itemDesc,
+                                    sourceNode,
+                                    outlinkIdx,
+                                    null));
+                            }
+                        }
+                        break;
+                    }
+            }
+
+            return entries;
+        }
+
+        private void RemoveDialogueBreakableConnections(DiagNode targetNode, IReadOnlyList<DialogueBreakableConnection> toRemove)
+        {
+            List<int> startOrdersToRemove = toRemove
+                .Where(item => item.StartOrder.HasValue)
+                .Select(item => item.StartOrder.Value)
+                .Distinct()
+                .ToList();
+
+            if (startOrdersToRemove.Count > 0)
+            {
+                RemoveStartOrders(startOrdersToRemove);
+            }
+
+            foreach (IGrouping<DiagNode, DialogueBreakableConnection> sourceGroup in toRemove
+                         .Where(item => item.SourceNode != null && item.OutlinkIndex >= 0)
+                         .GroupBy(item => item.SourceNode))
+            {
+                sourceGroup.Key.RemoveOutlinks(sourceGroup.Select(item => item.OutlinkIndex));
+            }
+
+            if (targetNode != null && inlineLinkEditorNode?.NodeUID == targetNode.NodeUID)
+            {
+                LoadInlineLinkEditor(targetNode);
+            }
+        }
+
+        private void RemoveStartOrders(IReadOnlyCollection<int> ordersToRemove)
+        {
+            if (SelectedConv == null || ordersToRemove.Count == 0)
+            {
+                return;
+            }
+
+            var removeSet = ordersToRemove.Where(order => SelectedConv.StartingList.ContainsKey(order)).ToHashSet();
+            if (removeSet.Count == 0)
+            {
+                return;
+            }
+
+            if (SelectedConv.StartingList.Count - removeSet.Count < 1)
+            {
+                const string message = "A conversation must retain at least one start node.";
+                if (BreakConnectionNoticeOverride != null)
+                {
+                    BreakConnectionNoticeOverride(message);
+                }
+                else
+                {
+                    MessageBox.Show(message, "Dialogue Editor");
+                }
+                return;
+            }
+
+            var existingStartPositions = CurrentObjects
+                .OfType<DStart>()
+                .ToDictionary(s => s.Order, s => new PointF(s.X + s.OffsetX, s.Y + s.OffsetY));
+
+            var remainingStarts = SelectedConv.StartingList
+                .OrderBy(kvp => kvp.Key)
+                .Where(kvp => !removeSet.Contains(kvp.Key))
+                .ToList();
+
+            var preferredPositions = new Dictionary<int, PointF>();
+            SelectedConv.StartingList.Clear();
+            for (int i = 0; i < remainingStarts.Count; i++)
+            {
+                SelectedConv.StartingList.Add(i, remainingStarts[i].Value);
+                if (existingStartPositions.TryGetValue(remainingStarts[i].Key, out PointF oldPos))
+                {
+                    preferredPositions[i] = oldPos;
+                }
+            }
+
+            ApplyStartMutationInPlace(preferredPositions);
+        }
+
         private void PopulateDialogueNodeBreakLinksMenu(
             ContextMenu contextMenu,
             DiagNode node,
