@@ -164,6 +164,11 @@ sealed partial class Planner
 
         if (!isKiss && !m.FadeOut)
         {
+            if (spec.Directions.GetValueOrDefault(n.Id)?.Setup != null)
+            {
+                PlanCoverage(n, np, st, beats[np.Beat], bodiesAt, new());
+                return;
+            }
             // Mid-scene romantic moment (hold_hands or cheek_touch):
             // - cheek_touch uses a tight, intimate 3/4 portrait two-shot favoring the speaker (so R50 frames Shepard
             //   3/4 as she cups James's cheek and E61 reverses to a warm 3/4 on James's face with her hand on his cheek,
@@ -172,8 +177,26 @@ sealed partial class Planner
             bool isCheek = m.Kind.Equals("cheek_touch", StringComparison.OrdinalIgnoreCase);
             bool receiverSpeaking = isCheek && speaker == b;
             float fov = isCheek ? (receiverSpeaking ? 25f : 27f) : 35f;
-            var shot = SolveCoupleShot(a, b, speaker, side, bodies, 0, L, fov, pullAway: false, preferThreeQuarter: isCheek, favorActor: isCheek ? b : null)
-                       ?? MoveShot(bank.Setups.FirstOrDefault(s => s.Class == "two") ?? bank.Setups[0], 0, L, bodiesAt, "calm", "intimate", 0.94f, "push");
+            bool hands = m.Kind.Equals("hold_hands", StringComparison.OrdinalIgnoreCase);
+            var shot = SolveCoupleShot(a, b, speaker, side, bodies, 0, L, fov, pullAway: false, preferThreeQuarter: isCheek,
+                favorActor: isCheek ? b : null, includeHands: hands);
+            if (shot == null)
+            {
+                shot = MoveShot(bank.Setups.FirstOrDefault(s => s.Class == "two") ?? bank.Setups[0], 0, L, bodiesAt, "calm", "intimate", 0.94f, "push");
+                // An ordinary dialogue two-shot can cut the clasp off at the wrists.
+                if (hands && shot.Type == "two" && shot.Keys.Count == 2)
+                {
+                    var aim = (bodies.Eye(a) + bodies.Eye(b)) / 2 - new Vector3(0, 0, 8);
+                    Pose Frame(float t) => CameraSolver.Aim(Scene.CamAt(shot, t).Pos, aim, 0, 0.22f, shot.Fov + 3.5f);
+                    var start = Frame(0);
+                    var end = Frame(L);
+                    if (Enumerable.Range(0, 5).All(i => solver.Valid(Extrapolate(start, end, i / 4f), a, b, "two", bodies, out _)))
+                    {
+                        shot.Keys = [Key(0, start), Key(L, end)];
+                        shot.Fov = shot.FovEnd = start.Fov;
+                    }
+                }
+            }
             shot.Role = shot.Subject == speaker ? "speaker" : "listener";
             np.Shots.Add(shot);
             np.Notes.Add($"{m.Kind}: paired performance from {at:0.0}s" + (m.HoldUntil != null ? $" (held until {m.HoldUntil})" : ""));
@@ -184,7 +207,13 @@ sealed partial class Planner
             float c1 = MathF.Round(Math.Clamp(MathF.Max(at, np.SpeechEnd + 0.15f), 1.0f, MathF.Max(1.0f, L * 0.25f)), 3);
             if (m.FadeOut)
             {
-                if (defaultKiss)
+                if (m.Linger)
+                {
+                    if (L < c1 + 2.35f) throw new UsageException($"{n.Id}: linger needs at least 2.35s after the cue");
+                    // Let the transition resolve into the looping pose before fading out.
+                    np.Fade = [MathF.Round(L - 2.35f, 3), MathF.Round(L - 0.4f, 3)];
+                }
+                else if (defaultKiss)
                 {
                     float activeEnd = c1 + (activeClipEnd - startOff) / kissRate;
                     float fe = MathF.Round(MathF.Min(L - 0.4f, activeEnd), 3);
@@ -201,7 +230,7 @@ sealed partial class Planner
             }
 
             float c2 = np.Fade != null ? MathF.Round(MathF.Max(c1 + (fromHoldHands ? 2.4f : 3.4f), np.Fade[0] - 1.5f), 3) : L;
-            if (L - c2 < 2.2f) c2 = L;
+            if (m.Linger || L - c2 < 2.2f) c2 = L;
 
             // Shot 1: Intimate cue shot on the speaker delivering the line ("Come here.").
             var cueSetup = bank.Setups.FirstOrDefault(s => s.Subject == speaker && s.Class == "inside")
@@ -213,7 +242,7 @@ sealed partial class Planner
             np.Shots.Add(shot1);
 
             // Shot 2: Intimate couple two-shot with slow romantic push-in + gentle arc on their midpoint.
-            var coupleShot = SolveCoupleShot(a, b, speaker, side, bodies, c1, c2, fov: 32f, pullAway: false)
+            var coupleShot = SolveCoupleShot(a, b, speaker, side, bodies, c1, c2, fov: 32f, pullAway: false, preferThreeQuarter: m.Linger)
                              ?? MoveShot(bank.Setups.FirstOrDefault(s => s.Class == "two") ?? bank.Setups[0], c1, c2, bodiesAt, "calm", "intimate", 0.96f, "push");
             coupleShot.Role = coupleShot.Subject == speaker ? "speaker" : "listener";
             np.Shots.Add(coupleShot);
@@ -227,7 +256,7 @@ sealed partial class Planner
                 np.Shots.Add(fadeShot);
             }
 
-            np.Notes.Add($"{m.Kind}: enter clips from {at:0.0}s" + (fromHoldHands ? $" (blended from hold_hands at offset {startOff:0.2}s)" : "") + (np.Fade != null ? $", fade to black {np.Fade[0]:0.0}-{np.Fade[1]:0.0}s and the screen stays black" : ""));
+            np.Notes.Add($"{m.Kind}: enter clips from {c1:0.0}s" + (fromHoldHands ? $" (blended from hold_hands at offset {startOff:0.00}s)" : "") + (np.Fade != null ? $", fade to black {np.Fade[0]:0.0}-{np.Fade[1]:0.0}s and the screen stays black" : ""));
         }
 
         var last = np.Shots[^1];
@@ -240,7 +269,7 @@ sealed partial class Planner
         FinishDof(np, bodiesAt);
     }
 
-    ShotPlan SolveCoupleShot(string a, string b, string speaker, int side, Bodies bodies, float t0, float t1, float fov, bool pullAway, bool preferThreeQuarter = false, string favorActor = null)
+    ShotPlan SolveCoupleShot(string a, string b, string speaker, int side, Bodies bodies, float t0, float t1, float fov, bool pullAway, bool preferThreeQuarter = false, string favorActor = null, bool includeHands = false)
     {
         Vector3 eA = bodies.Eye(a), eB = bodies.Eye(b);
         float spacing = MathX.FlatDist(eA, eB);
@@ -257,7 +286,7 @@ sealed partial class Planner
         string favored = favorActor ?? subject;
         Vector3 aimPt = preferThreeQuarter
             ? Vector3.Lerp(mid, bodies.Eye(favored), 0.16f) with { Z = topZ - 6f }
-            : new Vector3(mid.X, mid.Y, topZ - 5f);
+            : new Vector3(mid.X, mid.Y, topZ - (includeHands ? 11f : 5f));
         float sy = pullAway ? 0.16f : preferThreeQuarter ? 0.22f : 0.18f;
 
         // When preferThreeQuarter is true, angle off the perpendicular toward the non-favored actor's side so the
@@ -272,7 +301,7 @@ sealed partial class Planner
                 ? [qSign * 42f, qSign * 46f, qSign * 36f, qSign * 30f, -qSign * 36f, 20f, 0f]
                 : [qSign * 28f, qSign * 24f, qSign * 34f, qSign * 18f, qSign * 40f, 15f, 0f];
 
-        foreach (int useSide in new[] { side, -side })
+        foreach (int useSide in spec.CameraSide == 0 ? new[] { side, -side } : new[] { side })
         {
             Vector3 usePerp = new Vector3(-canon.Y, canon.X, 0) * useSide;
             foreach (float angOff in angOrder)
@@ -281,9 +310,9 @@ sealed partial class Planner
                 Vector3 dir = usePerp * MathF.Cos(rad) + canon * MathF.Sin(rad);
                 // Analytically size camera distance for the foreshortened 3/4 span so both faces stay lush & intimate.
                 float projSpan = MathF.Max(36f, spacing * MathF.Cos(MathF.Abs(rad)));
-                float targetFill = pullAway ? 0.45f : preferThreeQuarter ? 0.48f : 0.56f;
+                float targetFill = pullAway ? 0.45f : preferThreeQuarter ? 0.48f : includeHands ? 0.52f : 0.56f;
                 float idealDist = (projSpan * 0.5f / targetFill) / MathF.Tan(fov * MathX.Rad / 2);
-                float[] distRange = [idealDist, idealDist * 1.15f, idealDist * 0.9f, idealDist * 1.32f];
+                float[] distRange = [idealDist, idealDist * 1.15f, idealDist * 0.9f, idealDist * 1.32f, idealDist * 1.46f, idealDist * 1.6f];
 
                 foreach (float dist in distRange)
                 {
@@ -340,6 +369,13 @@ sealed partial class Planner
 
         float fireAt = isKiss && np.Shots.Count >= 2 ? np.Shots[1].Start : m.At;
         float rate = m.Rate ?? (isKiss && m.ASet == null ? KissDefaultRate : isHoldHands ? 1.04f : isCheekTouch ? CheekTouchDefaultRate : 1f);
+        if (m.KissReachCm != 0 && (!isKiss || !holdPose || m.ASet != null || m.BSet != null || m.AAnim != null || m.BAnim != null || m.KissReachCm is < 0 or > 4))
+            throw new UsageException($"{np.Id}: kissReachCm requires the default paired kiss and a distance of 0 to 4 cm");
+        if ((m.CheekOutCm != 0 || m.CheekDropCm != 0) && (!isCheekTouch || m.ASet != null || m.AAnim != null
+            || m.CheekOutCm is < 0 or > 10 || m.CheekDropCm is < 0 or > 10))
+            throw new UsageException($"{np.Id}: cheekOutCm and cheekDropCm require the default cheek touch and distances of 0 to 10 cm");
+        if (m.BridgeDuration is float blend && (!fromHoldHands || blend < 0.25f || fireAt + blend > np.Length || rate <= 0f))
+            throw new UsageException($"{np.Id}: bridgeDuration needs a preceding handhold and at least 0.25s within the kiss node");
 
         for (int i = 0; i < 2; i++)
         {
@@ -351,17 +387,20 @@ sealed partial class Planner
 
             if (fromHoldHands && st.HeldPairPose.TryGetValue(tags[i], out var prevPair) && SplitClip(prevPair) is { } ppc)
             {
-                // Seamless hand-holding -> kiss handoff: stay in 2P_HoldHand_Idle during the cue CU (0..fireAt) with
-                // clear eye contact, then fire a Pose=true transition using a compiled AnimSequence that smoothly
-                // bridges from 2P_HoldHand_Idle frame 0 straight into 2P_Kissing_Enter at t=2.75s without letting go.
+                // Preserve the incoming handhold phase through the cue. Fade out the moving loop
+                // over just the approach, leaving the synchronized contact frames at their original rate.
                 gp.StartPoseSet = ppc.Set;
                 gp.StartPoseAnim = ppc.Anim;
-                gp.StartPoseOffset = 0f;
                 gp.Keys.Clear();
+                float bridge = m.BridgeDuration * rate ?? 0.60f;
+                if (m.BridgeDuration.HasValue && bridge > Clips.Length(set, enter) - startOff)
+                    throw new UsageException($"{np.Id}: bridgeDuration exceeds the trimmed {enter} clip");
                 gp.Keys.Add(new GestureKey
                 {
                     T = fireAt, TransSet = set, TransAnim = enter, Set = set, Anim = idle, Pose = true,
-                    BridgeFromSet = ppc.Set, BridgeFromAnim = ppc.Anim, BridgeDuration = 0.60f,
+                    BridgeFromSet = ppc.Set, BridgeFromAnim = ppc.Anim, BridgeDuration = bridge,
+                    BridgeFromTime = gp.StartPoseOffset + fireAt,
+                    KissReachCm = m.KissReachCm / 2,
                     TrimStart = startOff,
                     Rate = rate, StartOffset = 0f, BlendIn = 0f, BlendOut = 0.5f, Weight = 1f, TerminateAll = true,
                     Why = $"{m.Kind} ({(i == 0 ? "A" : "B")} role)",
@@ -379,6 +418,7 @@ sealed partial class Planner
                 {
                     T = fireAt, TransSet = set, TransAnim = enter, Set = set, Anim = idle, Pose = true,
                     TrimStart = startOff > 0.05f ? startOff : 0f,
+                    KissReachCm = m.KissReachCm / 2,
                     Rate = rate, StartOffset = 0f, BlendIn = 0f, BlendOut = 0.5f, Weight = 1f, TerminateAll = true,
                     Why = $"{m.Kind} ({(i == 0 ? "A" : "B")} role)",
                 });
@@ -412,6 +452,8 @@ sealed partial class Planner
                         TargetLengthSec = i == 1 ? 6.567f : 0f,
                         RootForwardCm = i == 0 ? solveFwd : CheekTouchPartnerLeanCm,
                         ShoulderScale = i == 0 ? solveSh : 0f,
+                        CheekOutCm = i == 0 ? m.CheekOutCm : 0f,
+                        CheekDropCm = i == 0 ? m.CheekDropCm : 0f,
                         HeadLeanDeg = i == 1 ? CheekTouchPartnerHeadLeanDeg : 0f,
                         Rate = rate, StartOffset = 0f,
                         BlendIn = 0f, BlendOut = 0.45f, Weight = 1f,
@@ -428,6 +470,8 @@ sealed partial class Planner
                         TargetLengthSec = isCheekTouch && i == 1 ? 6.567f : 0f,
                         RootForwardCm = isCheekTouch ? (i == 0 ? solveFwd : CheekTouchPartnerLeanCm) : 0f,
                         ShoulderScale = isCheekTouch && i == 0 ? solveSh : 0f,
+                        CheekOutCm = i == 0 ? m.CheekOutCm : 0f,
+                        CheekDropCm = i == 0 ? m.CheekDropCm : 0f,
                         HeadLeanDeg = isCheekTouch && i == 1 ? CheekTouchPartnerHeadLeanDeg : 0f,
                         Rate = rate, StartOffset = 0f,
                         BlendIn = 0.30f,
@@ -449,7 +493,11 @@ sealed partial class Planner
             st.HeldPairUntil = m.HoldUntil;
             for (int i = 0; i < 2; i++)
                 if (!string.IsNullOrEmpty(clips[i].Idle))
+                {
                     st.HeldPairPose[tags[i]] = $"{clips[i].Set}.{clips[i].Idle}";
+                    // Both actors start the paired loop together, independent of their standing idle phases.
+                    st.PosePhase[tags[i]] = 0;
+                }
         }
         else if (isKiss)
         {

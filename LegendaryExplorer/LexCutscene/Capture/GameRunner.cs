@@ -29,7 +29,7 @@ sealed class GameRunner : IDisposable
         Directory.Exists(Path.Combine(Env.GameRoot, "Binaries", "Win64", "ASI"))
         && Directory.GetFiles(Path.Combine(Env.GameRoot, "Binaries", "Win64", "ASI"), "LE3LEXInterop*.asi").Length > 0;
 
-    public void Launch(string map)
+    public void Launch(string map, string gender = null)
     {
         if (Process.GetProcessesByName(ProcessName).Length > 0) throw new InvalidOperationException("LE3 is already running: close it first");
         if (!InteropInstalled) throw new InvalidOperationException("the LE3 LEX interop ASI is not installed (Binaries/Win64/ASI/LE3LEXInterop-*.asi)");
@@ -47,9 +47,7 @@ sealed class GameRunner : IDisposable
         {
             proc.Refresh();
             if (proc.HasExited) throw new InvalidOperationException($"LE3 exited during start-up (code {proc.ExitCode})");
-            // The launcher stub may hand over to another MassEffect3 process: follow whichever owns a window.
-            foreach (var p in Process.GetProcessesByName(ProcessName))
-                if (p.MainWindowHandle != IntPtr.Zero) { proc = p; hwnd = p.MainWindowHandle; }
+            hwnd = proc.MainWindowHandle;
             if (hwnd != IntPtr.Zero) break;
             Thread.Sleep(500);
         }
@@ -59,7 +57,20 @@ sealed class GameRunner : IDisposable
         Thread.Sleep(20000);
         for (int i = 0; ; i++)
         {
-            try { Send($"CONSOLECOMMAND at {map}"); break; }
+            try
+            {
+                // A fresh map with no save spawns a male soldier before the plot table is available.
+                // Select the female pawn in this preview process before opening the map.
+                if (gender?.StartsWith("f", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    Send("CONSOLECOMMAND set SFXGame MSoldierArchName BioChar_Player.Archetypes.Soldier.FemaleShepard_Soldier");
+                    Thread.Sleep(200);
+                    Send("CONSOLECOMMAND set SFXGame MSoldierNCArchName BioChar_Player.Archetypes.Soldier.FemaleShepard_SoldierNonCombat");
+                    Thread.Sleep(200);
+                }
+                Send($"CONSOLECOMMAND at {map}");
+                break;
+            }
             catch (TimeoutException) when (i < 10) { Thread.Sleep(3000); }
         }
         log($"asked the game to load {map}");
@@ -141,7 +152,14 @@ sealed class GameRunner : IDisposable
 
     public void Dispose()
     {
-        try { foreach (var p in Process.GetProcessesByName(ProcessName)) p.Kill(); } catch { }
+        if (proc == null) return;
+        try
+        {
+            if (!proc.HasExited) proc.Kill();
+            proc.WaitForExit(10000);
+        }
+        catch (InvalidOperationException) { } // The capture process exited between the check and Kill.
+        finally { proc.Dispose(); }
     }
 }
 

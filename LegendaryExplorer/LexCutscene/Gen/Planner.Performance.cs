@@ -224,6 +224,8 @@ sealed partial class Planner
 
     void PlanPerformance(NodeInfo n, NodePlan np, FlowState st, BeatSpec beat, bool newBeat, Dictionary<string, WalkPlan> walks)
     {
+        if (spec.GestureEyeScale is < 0 or > 1)
+            throw new UsageException("gestureEyeScale must be between 0 and 1");
         float L = np.Length;
         string listener = n.Listener != n.Speaker ? n.Listener : null;
         string family = Mood.Family(np.Mood);
@@ -257,7 +259,8 @@ sealed partial class Planner
             {
                 gp.StartPoseSet = hpc.Set;
                 gp.StartPoseAnim = hpc.Anim;
-                gp.StartPoseOffset = MathF.Round(st.PosePhase.GetValueOrDefault(a) % 4.4f, 2);
+                float cycle = Clips.Length(hpc.Set, hpc.Anim);
+                gp.StartPoseOffset = MathF.Round(st.PosePhase.GetValueOrDefault(a) % (cycle > 0 ? cycle : 5f), 2);
                 np.LookAt[a] = "none";
             }
             else if (st.Pose.TryGetValue(a, out var pose) && SplitClip(pose) is { } pc)
@@ -269,7 +272,7 @@ sealed partial class Planner
                 if (pc.Anim.Contains("NeutralPose", StringComparison.OrdinalIgnoreCase) || pc.Anim.Equals("DL_Idle", StringComparison.OrdinalIgnoreCase))
                     gp.StartPoseRate = (np.Intimacy is "intimate" or "close" || beat.Pacing is "slow" or "measured" || np.Mood is "tender" or "warm" or "sad") ? 0.68f : 0.78f;
             }
-            st.PosePhase[a] = (st.PosePhase.GetValueOrDefault(a) + L) % 4.8f;
+            st.PosePhase[a] = inHeldPair ? gp.StartPoseOffset + L : (st.PosePhase.GetValueOrDefault(a) + L) % 4.8f;
 
             string role = a == n.Speaker ? "speaker" : a == listener ? "listener" : null;
             if (role == null) continue;
@@ -300,7 +303,22 @@ sealed partial class Planner
             bool ecuOnly = inHeldPair || (visible.Count > 0 && visible.All(v => v.Size == "ECU"));
 
             var onsets = new List<(float T, string Cue, string Why)>();
-            if (role == "speaker")
+            float? Setting(Dictionary<string, float> values) =>
+                values?.Where(kv => ResolveTag(kv.Key) == a).Select(kv => (float?)kv.Value).FirstOrDefault();
+            float? at = Setting(dir?.GestureAt);
+            float? directedWeight = Setting(dir?.GestureWeight);
+            float? directedRate = Setting(dir?.GestureRate);
+            if (directedWeight is < 0 or > 1)
+                throw new UsageException($"{n.Id}: gestureWeight for {a} must be between 0 and 1");
+            if (directedRate is <= 0)
+                throw new UsageException($"{n.Id}: gestureRate for {a} must be positive");
+            if (at is float onset)
+            {
+                if (explicitCue == null || onset < free || onset > latest)
+                    throw new UsageException($"{n.Id}: gestureAt for {a} needs a gesture and an onset between {free:0.00} and {latest:0.00}s");
+                onsets.Add((onset, explicitCue, $"directed ({explicitCue})"));
+            }
+            else if (role == "speaker")
             {
                 float speechStart = MathF.Max(free, np.SpeechStart);
                 float speechEnd = MathF.Min(latest, MathF.Max(speechStart + 0.4f, np.SpeechEnd));
@@ -403,15 +421,20 @@ sealed partial class Planner
                         ? 0.78f + rng.Float() * 0.10f
                         : 0.88f + rng.Float() * 0.10f;
 
+                // Apply adjustments after selection and the seeded rate draw so muting
+                // a reaction here doesn't reroll unrelated shots on the next line.
+                if (directedWeight == 0) continue;
                 gp.Keys.Add(new GestureKey
                 {
                     T = MathF.Round(t, 3),
                     Set = clip.Set,
                     Anim = clip.Anim,
-                    Rate = MathF.Round(playRate, 3),
+                    EyeScale = clip.Anim is "DL_Eyes_Down" or "DL_LookDown" or "DL_LookDown_HeadOnly"
+                        or "DL_HeadNod" or "DL_StrongNod" or "DL_TalkNod_Down" ? spec.GestureEyeScale : 1f,
+                    Rate = directedRate ?? MathF.Round(playRate, 3),
                     BlendIn = MathF.Round(blendIn, 3),
                     BlendOut = MathF.Round(blendOut, 3),
-                    Weight = MathF.Round(weight, 3),
+                    Weight = directedWeight ?? MathF.Round(weight, 3),
                     OneShot = false,
                     PlayUntilNext = false,
                     Why = why,

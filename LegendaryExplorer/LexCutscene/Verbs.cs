@@ -287,7 +287,7 @@ static class Verbs
             string cat = n.Category != null ? $" [{n.Category.Replace("REPLY_CATEGORY_", "")}]" : "";
             string len = n.InterpData == null ? "no matinee" : $"{n.Length:0.0}s";
             string speech = n.Phrases is { Count: > 0 } ? $" speech {string.Join(" ", n.Phrases.Select(p => $"{p.Start:0.0}-{p.End:0.0}"))}" : "";
-            string lead = n.Phrases is { Count: > 0 } && n.Phrases[0].Start >= 1.2f ? $" [lead-in {n.Phrases[0].Start:0.1}s]" : "";
+            string lead = n.Phrases is { Count: > 0 } && n.Phrases[0].Start >= 1.2f ? $" [lead-in {n.Phrases[0].Start:0.0}s]" : "";
             string dirNote = !string.IsNullOrWhiteSpace(n.StageDirection) ? $"  ({n.StageDirection.Trim()})" : "";
             sb.AppendLine($"{n.Id,-5} {n.Speaker,-14} -> {n.Listener,-14} {len,-10}{cat}{lead} \"{n.Text}\"{speech}{dirNote}");
             if (n.Paraphrase != null && n.IsReply) sb.AppendLine($"      wheel: \"{n.Paraphrase}\"");

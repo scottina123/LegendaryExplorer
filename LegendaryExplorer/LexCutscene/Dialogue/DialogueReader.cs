@@ -424,7 +424,8 @@ static class FaceFxActivity
         {
             int n = line.NumKeys[c];
             string name = set.Names[line.AnimationNames[c]].ToLowerInvariant();
-            if (!NonMouth.Any(name.Contains)) curves.Add(line.Points.GetRange(offset, n));
+            if (!name.StartsWith("e_", StringComparison.Ordinal) && !NonMouth.Any(name.Contains))
+                curves.Add(line.Points.GetRange(offset, n));
             offset += n;
         }
         float end = curves.Where(c => c.Count > 0).Select(c => c[^1].time).DefaultIfEmpty(0).Max();

@@ -32,6 +32,116 @@ static class ContactSolver
 
     static readonly Dictionary<string, ClipBones> Cache = new(StringComparer.OrdinalIgnoreCase);
 
+    // HandToCheek_A sweeps inward across the face as the palm settles. Solve in
+    // source time so the same motion continues through a cut into a trimmed clip.
+    public static void AdjustCheekHand(AnimSequence clip, float outward, float drop)
+    {
+        static float Ease(float start, float end, float t)
+        {
+            float u = Math.Clamp((t - start) / (end - start), 0f, 1f);
+            return u * u * (3 - 2 * u);
+        }
+
+        static Quaternion Align(Vector3 from, Vector3 to)
+        {
+            from = Vector3.Normalize(from);
+            to = Vector3.Normalize(to);
+            return Quaternion.Normalize(new Quaternion(Vector3.Cross(from, to), 1 + Vector3.Dot(from, to)));
+        }
+
+        var chain = LeftHandChain.Select(name =>
+        {
+            int i = clip.Bones.FindIndex(b => b.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (i < 0) throw new InvalidDataException($"Missing {name} on cheek touch");
+            return clip.RawAnimationData[i];
+        }).ToArray();
+        if (chain.TakeLast(3).Any(tr => tr.Rotations.Count != clip.NumFrames))
+            throw new InvalidDataException("Expected animated shoulder, elbow and wrist on cheek touch");
+        var points = new Vector3[chain.Length];
+        var axes = new Quaternion[chain.Length];
+        for (int f = 0; f < clip.NumFrames; f++)
+        {
+            float t = f * clip.SequenceLength / (clip.NumFrames - 1);
+            float y = -outward * Ease(2.59f, 3.8f, t) * (1 - Ease(4f, 4.84f, t));
+            float z = -drop * Ease(2f, 3.2f, t) * (1 - Ease(4.08f, 4.85f, t));
+            if (y == 0 && z == 0) continue;
+
+            Vector3 pos = Vector3.Zero;
+            Quaternion world = Quaternion.Identity;
+            for (int i = 0; i < chain.Length; ++i)
+            {
+                var tr = chain[i];
+                var q = tr.Rotations[Math.Min(f, tr.Rotations.Count - 1)];
+                pos += Vector3.Transform(tr.Positions[Math.Min(f, tr.Positions.Count - 1)], world);
+                world = Quaternion.Normalize(world * (i == 0 ? q : Quaternion.Conjugate(q)));
+                points[i] = pos;
+                axes[i] = world;
+            }
+
+            // Two-bone IK with the original elbow as pole and the palm angle fixed.
+            var arm = points[^2] - points[^3];
+            var forearm = points[^1] - points[^2];
+            var target = arm + forearm + new Vector3(0, y, z);
+            float a = arm.Length(), b = forearm.Length();
+            float distance = Math.Clamp(target.Length(), MathF.Abs(a - b) + 0.001f, a + b - 0.001f);
+            var direction = Vector3.Normalize(target);
+            var pole = arm - Vector3.Dot(arm, direction) * direction;
+            if (pole.LengthSquared() < 1e-8f) throw new InvalidDataException("Degenerate cheek touch elbow");
+            float along = (a * a - b * b + distance * distance) / (2 * distance);
+            var elbow = direction * along + Vector3.Normalize(pole) * MathF.Sqrt(MathF.Max(0, a * a - along * along));
+            var upper = Align(arm, elbow) * axes[^3];
+            var lower = Align(forearm, direction * distance - elbow) * axes[^2];
+            chain[^3].Rotations[f] = Quaternion.Normalize(Quaternion.Conjugate(upper) * axes[^4]);
+            chain[^2].Rotations[f] = Quaternion.Normalize(Quaternion.Conjugate(lower) * upper);
+            chain[^1].Rotations[f] = Quaternion.Normalize(Quaternion.Conjugate(axes[^1]) * lower);
+        }
+    }
+
+    // 2P_Kissing_Male_Female_*_Enter only. Work in the source clip's clock so trimming
+    // and retiming both partners preserve the same approach, contact and release frames.
+    public static void ApplyKissReach(AnimSequence clip, float cm)
+    {
+        var chain = HeadChain.Select(name =>
+        {
+            int i = clip.Bones.FindIndex(b => b.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (i < 0) throw new InvalidDataException($"Missing {name} on paired kiss");
+            return clip.RawAnimationData[i];
+        }).ToArray();
+        var neck = chain[^3];
+        var middle = chain[^2];
+        var head = chain[^1];
+        if (neck.Rotations.Count != clip.NumFrames || head.Rotations.Count != clip.NumFrames)
+            throw new InvalidDataException("Expected animated neck and head on paired kiss");
+
+        // The pair turns towards each other on a diagonal. Tilt at the neck, then
+        // counter-rotate at the head to keep the original face angle and nose clearance.
+        var toward = Vector3.Normalize(new Vector3(1, 0.52f, 0));
+        for (int frame = 0; frame < clip.NumFrames; frame++)
+        {
+            float seconds = frame * clip.SequenceLength / (clip.NumFrames - 1);
+            float u = Math.Clamp(Math.Min((seconds - 5.62f) / 0.83f, (8.19f - seconds) / 0.66f), 0f, 1f);
+            if (u <= 0) continue;
+            float reach = cm * u * u * (3 - 2 * u);
+            Quaternion world = Quaternion.Identity;
+            for (int i = 0; i < chain.Length - 2; ++i)
+            {
+                var rotations = chain[i].Rotations;
+                var q = rotations[Math.Min(frame, rotations.Count - 1)];
+                world = Quaternion.Normalize(world * (i == 0 ? q : Quaternion.Conjugate(q)));
+            }
+
+            // Stored UE3 child rotations are the conjugates of the FK rotations.
+            var mid = Quaternion.Conjugate(middle.Rotations[Math.Min(frame, middle.Rotations.Count - 1)]);
+            var span = middle.Positions[Math.Min(frame, middle.Positions.Count - 1)]
+                     + Vector3.Transform(head.Positions[Math.Min(frame, head.Positions.Count - 1)], mid);
+            var direction = Vector3.Transform(toward, Quaternion.Conjugate(world));
+            var axis = Vector3.Normalize(Vector3.Cross(span, direction));
+            var tilt = Quaternion.CreateFromAxisAngle(axis, MathF.Asin(reach / span.Length()));
+            neck.Rotations[frame] = Quaternion.Normalize(Quaternion.Conjugate(tilt) * neck.Rotations[frame]);
+            head.Rotations[frame] = Quaternion.Normalize(head.Rotations[frame] * Quaternion.Conjugate(mid) * tilt * mid);
+        }
+    }
+
     public sealed class CheekSolveResult
     {
         public float Spacing, RootForwardCm, ShoulderScale;

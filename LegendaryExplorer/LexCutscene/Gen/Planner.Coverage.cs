@@ -71,7 +71,11 @@ sealed partial class Planner
         else
         {
             var p = Build(1); var n = Build(-1);
-            bank = n.Setups.Count > p.Setups.Count ? n : p;
+            bank = spec.CameraSide switch
+            {
+                -1 => n, 1 => p, 0 => n.Setups.Count > p.Setups.Count ? n : p,
+                _ => throw new UsageException("cameraSide must be -1, 0 (automatic), or 1")
+            };
             sceneSide[pair] = bank.Side;
         }
         if (cache) banks[key] = bank;
@@ -221,7 +225,7 @@ sealed partial class Planner
         // warm couple composition (backed by matching BioStage static wheel cameras) instead of a single face close-up.
         bool silentHub = np.IsWheelHub && string.IsNullOrWhiteSpace(n.Text) && L <= 1.5f;
         bool wantHold = dir?.Hold ?? (!silentHub && canHold && (rng.Chance(holdRate) && (st.EndSubject == speaker || L >= 2.8f || string.IsNullOrWhiteSpace(n.Text))));
-        bool hold = canHold && wantHold && dir?.Focus == null && dir?.Size == null;
+        bool hold = canHold && wantHold && dir?.Focus == null && dir?.Size == null && dir?.Setup == null;
 
         bool longLeadIn = walks.Count == 0 && np.SpeechStart >= 1.8f && np.SpeechStart < L - 1.3f && !string.IsNullOrWhiteSpace(n.Text);
 
@@ -234,12 +238,30 @@ sealed partial class Planner
             if (settledAt + 0.25f < L - 1.4f)
                 cuts.Add((MathF.Round(settledAt + 0.25f, 3), speaker, null));
         }
+        else if (dir?.ReactionLead != null || dir?.ReactionAt != null || dir?.FocusPullLead != null)
+        {
+            hold = false;
+            if (dir.ReactionAt != null || dir.ReactionLead != null)
+            {
+                if (dir.FocusPullLead != null) throw new UsageException($"{n.Id}: choose a reaction cut or a focus pull");
+                if (dir.ReactionAt != null && dir.ReactionLead != null)
+                    throw new UsageException($"{n.Id}: choose either reactionAt or reactionLead");
+                // An explicit edit can leave a brief reaction after a pause in the dialogue.
+                float t = MathF.Round(dir.ReactionAt ?? (np.SpeechEnd - dir.ReactionLead.Value), 3);
+                if (t <= 0 || t >= L) throw new UsageException($"{n.Id}: reaction cut at {t:0.000}s must be inside the node");
+                if (dir.ReactionLead != null && (t < 0.8f || L - t < 0.8f))
+                    throw new UsageException($"{n.Id}: reaction cut at {t:0.00}s leaves less than 0.8s per shot");
+                cuts.Add((0, speaker, dir.Setup));
+                cuts.Add((t, listener, dir.ReactionSetup));
+            }
+            else cuts.Add((0, speaker, "two"));
+        }
         else if (np.IsWheelHub && dir?.Focus == null)
         {
             hold = false;
             cuts.Add((0, speaker, "wheel"));
         }
-        else if (longLeadIn && dir?.Focus == null)
+        else if (longLeadIn && dir?.Focus == null && dir?.Setup == null)
         {
             // Long visual lead-in before speech starts (e.g., an entrance or quiet pause): establish both actors first,
             // then cut cleanly onto the speaker just before they speak.
@@ -269,16 +291,17 @@ sealed partial class Planner
             {
                 "listener" => listener,
                 "speaker" => speaker,
+                _ when dir?.Setup != null => speaker,
                 _ => string.IsNullOrWhiteSpace(n.Text)
                     ? (st.EndSubject == speaker ? listener : speaker)
                     // Player wheel-choice replies always frame the speaker delivering the chosen line; other short lines
                     // still open on the speaker ~85-90% of the time so the audience sees who is talking.
                     : (!np.AfterWheel && L < 2.6f && rng.Chance(0.16f) ? listener : speaker),
             };
-            string forcedCls = dir?.Focus?.ToLowerInvariant() is "two" or "ots" ? dir.Focus.ToLowerInvariant() : null;
+            string forcedCls = dir?.Setup ?? (dir?.Focus?.ToLowerInvariant() is "two" or "ots" ? dir.Focus.ToLowerInvariant() : null);
             cuts.Add((0, openSubj, forcedCls));
 
-            if (!string.IsNullOrWhiteSpace(n.Text) && (dir?.Focus == null || L >= 5.8f))
+            if (dir?.Setup == null && !string.IsNullOrWhiteSpace(n.Text) && (dir?.Focus == null || L >= 5.8f))
             {
                 if (openSubj != speaker && L >= 2.6f)
                 {
@@ -336,6 +359,8 @@ sealed partial class Planner
                 }
                 string wantSize = i == 0 ? dir?.Size : null;
                 var setup = PickSetup(bank, cuts[i].Subject, role, prevId, prevState, intraNode: i > 0, opening: np.Beat != st.Beat && i == 0, intensity, consecSingles, allowedSizes, np.Mood, wantClass, wantSize);
+                if (wantClass != null && !wantClass.Equals(setup.Class, StringComparison.OrdinalIgnoreCase))
+                    np.Notes.Add($"No clear {wantClass} for {cuts[i].Subject}, using {setup.Id}");
                 string forcedMove = i == 0 ? dir?.Move : null;
                 shot = MoveShot(setup, t0, t1, bodiesAt, camMotion, np.Intimacy, intensity, forcedMove);
                 setupUse[setup.Id] = setupUse.GetValueOrDefault(setup.Id) + 1;
@@ -898,10 +923,48 @@ sealed partial class Planner
 
     void FinishDof(NodePlan np, Func<float, Bodies> bodiesAt)
     {
+        spec.Directions.TryGetValue(np.Id, out var dir);
         foreach (var s in np.Shots)
         {
+            // Resample the validated path, keeping the engine's linear interpolation and exact endpoints.
+            // Walk pans have their own tracking timing. A held shot already has an incoming velocity.
+            if (dir?.Ease == true && !s.Held && s.Keys.Count == 2 && s.Move != "pan"
+                && s.Keys[0].T == s.Start && s.Keys[1].T == s.End && s.End - s.Start > 1f)
+            {
+                var a = Scene.CamAt(s, s.Start);
+                var b = Scene.CamAt(s, s.End);
+                for (int i = 1; i < 12; ++i)
+                {
+                    float u = i / 12f;
+                    s.Keys.Insert(i, Key(MathX.Lerp(s.Start, s.End, u), Extrapolate(a, b, u * u * (3 - 2 * u))));
+                }
+            }
             if (!style.Dof.TryGetValue(s.Size, out var d) && !style.Dof.TryGetValue("any", out d)) continue;
             if (d.Enabled < 0.5f) continue;
+            if (dir?.FocusPullLead is float lead && np.Shots.Count == 1)
+            {
+                float pull = MathF.Round(np.SpeechEnd - lead, 3);
+                const float seconds = 0.75f;
+                if (pull < 0.5f || pull + seconds > s.End - 0.35f)
+                    throw new UsageException($"{np.Id}: focus pull needs time to settle before the cut");
+                float DistanceAt(string tag, float t) => Vector3.Distance(Scene.CamAt(s, t).Pos, bodiesAt(t).Eye(tag));
+                float separation = MathF.Abs(DistanceAt(np.Speaker, pull) - DistanceAt(np.Listener, pull));
+                if (s.Type == "two" && separation >= 38f)
+                {
+                    float innerRadius = MathF.Round(Math.Clamp(separation * 0.4f, 20f, 40f), 1);
+                    DofKey FocusOn(string tag, float time, float sample, float duration) => new()
+                    {
+                        T = time, Focus = MathF.Round(DistanceAt(tag, sample), 1), Inner = innerRadius,
+                        Blur = Nz(d.BlurKernel, 2.9f), Falloff = Nz(d.Falloff, 2f),
+                        MaxNear = Nz(d.MaxNear, 1f), MaxFar = Nz(d.MaxFar, 0.9f), InterpolateSeconds = duration,
+                    };
+                    np.Dof.Add(FocusOn(np.Speaker, s.Start, (s.Start + pull) / 2, 0));
+                    np.Dof.Add(FocusOn(np.Listener, pull, (pull + seconds + s.End) / 2, seconds));
+                    np.Notes.Add($"Focus to {np.Listener} at {pull:0.00}s over {seconds:0.00}s");
+                    continue;
+                }
+                np.Notes.Add("Focus pull skipped because the two faces lack depth separation");
+            }
             float tMid = (s.Start + s.End) / 2;
             var camMid = Scene.CamAt(s, tMid);
             var bodies = bodiesAt(tMid);

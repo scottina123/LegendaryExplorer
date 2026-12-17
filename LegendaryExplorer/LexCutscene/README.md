@@ -125,13 +125,14 @@ shell.
 
 8. **Watch it in the game.**
    ```
-   capture scene=<scene.json> [seconds=150] [fps=6]
+   capture scene=<scene.json> [seconds=150] [fps=6] [gender=female]
    ```
    This plays the compiled scene in LE3 and records the game window. It needs the LEX interop ASI
    (`Binaries/Win64/ASI/LE3LEXInterop-*.asi`), and LE3 must be closed. It builds a throwaway DLC, `DLC_MOD_LexCutTest`,
    mounted above every mod. That DLC holds a small map that streams the scene's levels, plus copies of the two
    packages. The conversation runs on one path: listed wheels take the given reply, and other wheels take the first
    reply that does not loop back. The DLC is always deleted afterwards (`capture --cleanup` deletes a leftover).
+   In a fresh LE3 session, `gender=female` selects the female soldier model before loading the test map and sets the dialogue gender. This uses the stock character appearance. Set `"nativeFrames": true` in the capture scene to inspect focus and movement at game-window resolution.
 
    ```json
    {
@@ -227,14 +228,26 @@ The cameras follow how BioWare covers a two-person conversation (530 conversatio
   - `kiss` uses `2P_Kissing_Male_Female`. `a` is the male partner (`HMM_2P_KissMale`). `b` is the other actor
     (`HMF_2P_Main`). BioWare's male-male kiss (Cortez) also gives Shepard B.
   - The moment's beat must place both actors (blocking or a walk). One of the two marks is moved so they stand
-    100 cm apart, face to face. Pinned (`bone`) marks are never moved.
-  - Each actor plays the enter clip from `t = 0` (`StartOffset = 0`) right on the cut to the couple two-shot so they smoothly step into each other's arms with zero teleport jump; when the node outlasts one active kiss cycle, a cross-blended continuation key keeps them actively kissing right through the fade to black.
+    at the paired clip's spacing, face to face. Pinned (`bone`) marks are never moved.
+  - A kiss can follow `hold_hands` set to `holdUntil` the kiss node. The two actors blend from the handhold into the kiss on the cut from the cue line.
+    Set `bridgeDuration` on the kiss to ease out of the handhold over that many seconds of screen time. This leaves the later part of the clip at the selected `rate`.
+    For the default kiss pair, `kissReachCm` closes an additional 0 to 4 cm during contact. Both partners share the adjustment equally. Check the result with the target faces in game.
+  - For the default `cheek_touch`, set `cheekOutCm` to move the hand toward the touching actor's left and `cheekDropCm` to lower it during contact. Both accept 0 to 10 cm and default to 0. Use the same values for a continuation across a cut. The shoulder and elbow follow the wrist while the palm keeps its original angle.
   - Optional `aSet`/`aAnim`/`aIdle`, `bSet`/`bAnim`/`bIdle`, `spacing`, and `startOffset` overrides allow using any paired animation discovered via `search-anims`.
-  - The coverage: the cue line, then a slow move in on the couple, then a pull-out or crane-up.
-  - `fadeOut` fades to black over the last ~3 s and turns a BlackScreen on, so the screen stays black for
-    whatever the level does next.
+  - With `fadeOut`, the screen stays black after the fade. Add `"linger": true` for a sustained three-quarter two-shot through the kiss and a fade near the end of the node.
+- **`gestureEyeScale`** controls how far the eyes rotate in human downward glances and nods. Use `1` for the original movement, `0` for neutral eyes or a fraction such as `0.2` for a softer glance. Head motion, blinks and separate look-at tracks are preserved.
+- **`cameraSide`** selects the side of the axis between the two actors in tag order. Use `0` for automatic selection or `-1` or `1` to choose a background.
 - **`lighting`**: default `true`. Propagates cinematic `BioEvtSysTrackLighting` tracks found in the conversation across generated nodes and re-orients each actor's `SFXLightRig` to match their actual facing yaw, lifting dim rigs and adding subtle rim separation when absent.
-- **`directions`**: optional map of `nodeId -> { mood, focus, size, move, hold, gesture, lookAt }` for per-line directing intent (still pure intent, zero raw keys).
+  - Each `cast` member can set `keyLight` and `fillLight` as minimum light scales.
+- **`directions`** maps each node ID to optional directions for that line.
+  - Choose a `setup` from `two`, `wide`, `ots`, `inside`, `clean` or `side`. Check the beat sheet for any fallback. Set `ease` to true to soften the start and end of a camera move.
+  - `reactionLead` cuts to the listener this many seconds before speech ends. Use `reactionSetup` for the second angle. Leave at least 0.8 s on each side of the cut.
+  - Use `reactionAt` for a precise cut measured in seconds from the start of the node, including a brief reaction after the speaker finishes. The cut must fall inside the node. Choose only one of `reactionAt`, `reactionLead` and `focusPullLead`.
+  - Alternatively, `focusPullLead` starts a 0.75 s focus shift to the listener in a two-shot. It needs at least 38 cm of depth between the faces.
+  - `gestureAt` gives an actor's directed gesture a start time in seconds from the start of the node, e.g. `"gestureAt": { "Owner": 0.6 }`.
+  - `gestureWeight` and `gestureRate` adjust an actor's dialogue gestures on that line. For instance, `"gestureWeight": { "Player": 0, "Owner": 0.3 }, "gestureRate": { "Owner": 0.7 }` omits the player's reaction and gives the owner a light gesture at 70% speed. Weights range from 0 to 1. Rates must be positive. Starting poses, walks and paired movements keep their own settings.
+  - `expression` maps the speaker's existing FaceFX `E_` channel names to weights above 0 and up to 1. `expressionAt` and `blinkAt` are in seconds from the VO event. Both voice variants receive the new curves. Existing channels are preserved.
+    Use `blinkUntil` with `blinkAt` to hold the speaker's eyes closed until a specific time.
   - `focus`: `speaker`, `listener`, `two`, or `ots`.
   - `gesture`: `{ "Player": "nod" | "headshake" | "shrug" | "vulnerable" | "look_down" | "warm" | "playful" | "emphatic" | "weight_shift" | "still" }`.
   - `lookAt`: `{ "Owner": "Player" | "none" }`.

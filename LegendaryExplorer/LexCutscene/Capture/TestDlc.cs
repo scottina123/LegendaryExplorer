@@ -32,7 +32,9 @@ sealed class CaptureScene
     public string StartNode;
     /// <summary>Optional fast-capture node count limit (0 = play entire path to end).</summary>
     public int MaxNodes;
-    /// <summary>Optional player gender override ("female" | "male") applied via plot bool 66 before starting the scene.</summary>
+    /// <summary>Use the original client resolution for inspecting fine movement or focus.</summary>
+    public bool NativeFrames;
+    /// <summary>Optional player gender override ("female" | "male") for the preview pawn and dialogue.</summary>
     public string Gender;
     /// <summary>Optional scripted keypresses/commands fired during recording (e.g. selecting wheel choices or testing line skips).</summary>
     public List<TimedInput> Inputs = new();

@@ -259,30 +259,26 @@ sealed class Compiler
             }
 
         // Remove any repurposed original Cam* tags from camArray/stageBin so stale entries aren't left orphaned.
-        int slotCursor = 0;
-        var repurposedIndices = new HashSet<int>();
         var replacedOldNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var placed = new List<(int BoneIdx, string Tag, NodePlan Hub)>();
 
-        foreach (var (tag, hub, _, _) in assignments)
+        // Reserve matching bones before assigning new tags. On an already directed stage a later
+        // match could otherwise reclaim a slot we just assigned to a different wheel.
+        var selected = assignments.Take(freeSlots.Count).ToList();
+        var reserved = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (tag, _, _, _) in selected)
         {
-            int existingIdx = Array.FindIndex(sk.RefSkeleton, b => b.Name.Instanced.Equals(tag, StringComparison.OrdinalIgnoreCase));
-            int targetIdx;
-            if (existingIdx > 0 && !skinnedIndices.Contains(existingIdx))
+            int idx = Array.FindIndex(sk.RefSkeleton, b => b.Name.Instanced.Equals(tag, StringComparison.OrdinalIgnoreCase));
+            if (idx > 0 && freeSlots.Remove(idx)) reserved[tag] = idx;
+        }
+        foreach (var (tag, hub, _, _) in selected)
+        {
+            if (!reserved.TryGetValue(tag, out int targetIdx))
             {
-                targetIdx = existingIdx;
-                freeSlots.Remove(existingIdx);
-            }
-            else if (slotCursor < freeSlots.Count)
-            {
-                targetIdx = freeSlots[slotCursor++];
+                targetIdx = freeSlots[0];
+                freeSlots.RemoveAt(0);
                 replacedOldNames.Add(sk.RefSkeleton[targetIdx].Name.Instanced);
             }
-            else
-            {
-                break; // Never append past LOD0.RequiredBones!
-            }
-            repurposedIndices.Add(targetIdx);
             placed.Add((targetIdx, tag, hub));
         }
         if (placed.Count == 0) return;
@@ -353,6 +349,7 @@ sealed class Compiler
         }
 
         // Reparent any children of repurposed bones cleanly to root (0), keeping RefSkeleton.Length & LOD0 untouched.
+        var repurposedIndices = placed.Select(p => p.BoneIdx).ToHashSet();
         for (int i = 0; i < sk.RefSkeleton.Length; i++)
         {
             if (i > 0 && repurposedIndices.Contains(sk.RefSkeleton[i].ParentIndex)) sk.RefSkeleton[i].ParentIndex = 0;
@@ -447,6 +444,8 @@ sealed class Compiler
                 var interp = created.GetValueOrDefault(np.Id) ?? Interp(np.Id);
                 if (interp == null) { Warn($"{np.Id}: no matinee to write into"); continue; }
                 WriteNode(np, interp, firstNodes.Contains(np.Id));
+                if (plan.Spec?.Directions?.TryGetValue(np.Id, out var dir) == true && (dir.Expression is { Count: > 0 } || dir.BlinkAt.HasValue))
+                    WriteExpression(np, dir, interp);
                 // On dialogue-wheel hubs, set nCameraIntimacy = 2 so ME3's BioCameraBehaviorConversation selects our
                 // static BioStage Cam{P}_{O}_2 two-shot camera rather than a tight single close-up on Shepard.
                 if (np.IsWheelHub && np.Id[0] == 'E' && entryList != null)
@@ -477,6 +476,62 @@ sealed class Compiler
 
     DialogueNodeExtended Node(string id) => id[0] == 'E' ? conv.EntryList[int.Parse(id[1..])] : conv.ReplyList[int.Parse(id[1..])];
     ExportEntry Interp(string id) => Node(id) is { } n ? n.InterpData ?? conv.ParseSingleNodeInterpData(n, starts) : null;
+
+    // FaceFX time is relative to the VO event, including when a scene has a silent lead-in.
+    // Append only expression channels. Existing phonemes, blinks and eyebrow curves stay intact.
+    void WriteExpression(NodePlan np, NodeDirection dir, ExportEntry interp)
+    {
+        var node = Node(np.Id);
+        var vo = Groups(interp).SelectMany(Tracks).FirstOrDefault(t => t.ClassName == "BioEvtSysTrackVOElements");
+        float start = vo?.GetProperty<ArrayProperty<StructProperty>>("m_aTrackKeys")?.FirstOrDefault()?.GetProp<FloatProperty>("fTime")?.Value ?? 0;
+        float onset = dir.ExpressionAt;
+        float end = MathF.Min(np.Length - start - 0.05f, np.SpeechEnd - start + 0.95f);
+        if (dir.Expression is { Count: > 0 } && (onset < 0 || end - onset < 0.45f))
+            throw new UsageException($"{np.Id}: expressionAt leaves too little time for the expression");
+        float rise = MathF.Min(0.48f, (end - onset) * 0.32f);
+        foreach (bool male in new[] { false, true })
+        {
+            string name = $"FXA_{node.LineStrRef}_{(male ? "M" : "F")}";
+            if (conv.GetFaceFX(node.IsReply ? -2 : node.SpeakerIndex, male) is not ExportEntry fx || fx.FileRef != pcc)
+            {
+                Warn($"{np.Id}: no local FaceFX set for {name}");
+                continue;
+            }
+            var set = ObjectBinary.From<FaceFXAnimSet>(fx);
+            var line = set.Lines.FirstOrDefault(l => l.NameAsString.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (line == null) { Warn($"{np.Id}: no FaceFX line {name}"); continue; }
+            if (dir.BlinkAt is float blink)
+            {
+                int idx = set.Names.FindIndex(s => s.Equals("Blink", StringComparison.OrdinalIgnoreCase));
+                float openAt = dir.BlinkUntil ?? blink + 0.11f;
+                if (idx < 0 || blink < 0 || openAt < blink + 0.11f || openAt + 0.15f > np.Length - start)
+                    throw new UsageException($"{np.Id}: missing Blink channel or invalid blink time on {name}");
+                if (!line.AnimationNames.Contains(idx))
+                {
+                    line.AnimationNames.Add(idx);
+                    line.NumKeys.Add(4);
+                    line.Points.Add(new FaceFXControlPoint { time = blink });
+                    line.Points.Add(new FaceFXControlPoint { time = blink + 0.075f, weight = 1 });
+                    line.Points.Add(new FaceFXControlPoint { time = openAt, weight = 0.96f });
+                    line.Points.Add(new FaceFXControlPoint { time = openAt + 0.15f });
+                }
+            }
+            foreach (var (channel, weight) in dir.Expression ?? [])
+            {
+                int idx = set.Names.FindIndex(s => s.Equals(channel, StringComparison.OrdinalIgnoreCase));
+                if (!channel.StartsWith("E_", StringComparison.OrdinalIgnoreCase) || idx < 0 || weight is <= 0 or > 1)
+                    throw new UsageException($"{np.Id}: use an existing E_ expression in {fx.ObjectName} with weight (0, 1], got {channel} at {weight}");
+                if (line.AnimationNames.Contains(idx)) { Warn($"{name}: keeping existing {channel}"); continue; }
+                line.AnimationNames.Add(idx);
+                line.NumKeys.Add(4);
+                line.Points.Add(new FaceFXControlPoint { time = onset });
+                line.Points.Add(new FaceFXControlPoint { time = onset + rise, weight = weight });
+                line.Points.Add(new FaceFXControlPoint { time = end - rise, weight = weight * 0.83f });
+                line.Points.Add(new FaceFXControlPoint { time = end });
+            }
+            fx.WriteBinary(set);
+        }
+    }
 
     /// <summary>Generated nodes entered from outside the plan (start nodes or after kept nodes): they reset leftover look-ats.</summary>
     IEnumerable<string> FirstGenerated()
@@ -983,7 +1038,7 @@ sealed class Compiler
             p.AddOrReplaceProp(new FloatProperty(k.Falloff, "fFalloffExponent"));
             p.AddOrReplaceProp(new FloatProperty(k.MaxNear, "fMaxNearBlurAmount"));
             p.AddOrReplaceProp(new FloatProperty(k.MaxFar, "fMaxFarBlurAmount"));
-            p.AddOrReplaceProp(new FloatProperty(0, "fInterpolateSeconds"));
+            p.AddOrReplaceProp(new FloatProperty(k.InterpolateSeconds, "fInterpolateSeconds"));
             p.AddOrReplaceProp(new BoolProperty(true, "bEnableDOF"));
             return d;
         }).ToList(), "m_aDOFData"));
@@ -1099,6 +1154,12 @@ sealed class Compiler
                 if (wrap < 1.35f) k.Properties.AddOrReplaceProp(new FloatProperty(1.35f, "WrapLightingIndirectMultiplier"));
             }
 
+            var member = plan.Spec.Cast.GetValueOrDefault(actorKey)
+                ?? (actorKey == plan.OwnerTag ? plan.Spec.Cast.GetValueOrDefault("Owner") : null);
+            if (member?.KeyLight is float keyMin)
+                BoostScale(k.Properties, "KeyLight_Scale_Red", "KeyLight_Scale_Green", "KeyLight_Scale_Blue", keyMin);
+            if (member?.FillLight is float fillMin)
+                BoostScale(k.Properties, "FillLight_Scale_Red", "FillLight_Scale_Green", "FillLight_Scale_Blue", fillMin);
             // Add subtle rim separation if the template turned rim lighting off completely.
             float rim = k.Properties.GetProp<FloatProperty>("RimLightScale")?.Value ?? 0f;
             if (rim < 0.05f)
@@ -1389,7 +1450,9 @@ sealed class Compiler
     void PrepareDerivedClips()
     {
         var keys = plan.Nodes.Where(n => !n.Keep).SelectMany(n => n.Gestures.Values).SelectMany(g => g.Keys)
-            .Where(k => k.BridgeFromAnim != null || k.TrimStart > 0.05f || MathF.Abs(k.RootForwardCm) > 0.1f || k.ShoulderScale > 0.01f || MathF.Abs(k.HeadLeanDeg) > 0.5f || k.TargetLengthSec > 0.1f || MathF.Abs(k.TurnAlignDeg) > 1f)
+            .Where(k => k.BridgeFromAnim != null || k.TrimStart > 0.05f || k.KissReachCm > 0 || k.EyeScale != 1f
+                || k.CheekOutCm > 0 || k.CheekDropCm > 0 || MathF.Abs(k.RootForwardCm) > 0.1f || k.ShoulderScale > 0.01f
+                || MathF.Abs(k.HeadLeanDeg) > 0.5f || k.TargetLengthSec > 0.1f || MathF.Abs(k.TurnAlignDeg) > 1f)
             .ToList();
         var slowPoses = plan.Nodes.Where(n => !n.Keep).SelectMany(n => n.Gestures.Values)
             .Where(g => !string.IsNullOrEmpty(g.StartPoseSet) && !string.IsNullOrEmpty(g.StartPoseAnim) && g.StartPoseRate is > 0.2f and < 0.98f)
@@ -1484,9 +1547,14 @@ sealed class Compiler
 
             var parts = new List<string>();
             if (!string.IsNullOrEmpty(k.BridgeFromAnim)) parts.Add($"Br{Math.Clamp((int)MathF.Round((k.BridgeDuration > 0 ? k.BridgeDuration : 0.60f) * 100), 10, 999)}");
+            if (k.BridgeFromTime is float phase) parts.Add($"At{MathF.Round(phase * 100)}_V{MathF.Round(k.Rate * 100)}");
+            if (k.KissReachCm > 0) parts.Add($"Kr{(int)MathF.Round(k.KissReachCm * 1000)}");
             if (k.TrimStart > 0.05f) parts.Add($"T{(int)MathF.Round(k.TrimStart * 100)}");
             if (MathF.Abs(k.RootForwardCm) > 0.1f) parts.Add($"R{(int)MathF.Round(k.RootForwardCm * 10)}");
             if (k.ShoulderScale > 0.01f) parts.Add($"S{(int)MathF.Round(k.ShoulderScale * 100)}");
+            if (k.CheekOutCm > 0) parts.Add($"Co{(int)MathF.Round(k.CheekOutCm * 100)}");
+            if (k.CheekDropCm > 0) parts.Add($"Cd{(int)MathF.Round(k.CheekDropCm * 100)}");
+            if (k.EyeScale != 1f) parts.Add($"Eye{(int)MathF.Round(k.EyeScale * 1000)}");
             if (MathF.Abs(k.HeadLeanDeg) > 0.5f) parts.Add($"HL{(int)MathF.Round(k.HeadLeanDeg)}");
             if (k.TargetLengthSec > 0.1f) parts.Add($"L{(int)MathF.Round(k.TargetLengthSec * 100)}");
             if (MathF.Abs(k.TurnAlignDeg) > 1f) parts.Add($"TA{(int)MathF.Round(k.TurnAlignDeg)}");
@@ -1634,14 +1702,41 @@ sealed class Compiler
                     }
                 }
 
-                // 3. Optional pose bridge + start trim (creates a seamless start from BridgeFrom frame 0 into TrimStart..end).
+                if (k.KissReachCm > 0) ContactSolver.ApplyKissReach(seq, k.KissReachCm);
+                if (k.CheekOutCm > 0 || k.CheekDropCm > 0)
+                    ContactSolver.AdjustCheekHand(seq, k.CheekOutCm, k.CheekDropCm);
+                if (k.EyeScale != 1f)
+                {
+                    // HMM dialogue gestures have an absolute eye pose even on frame zero.
+                    // Use the neutral human eye rotation and leave the eyelid tracks alone.
+                    var bones = Clips.ResolveBones(srcExp, seq);
+                    var rest = new Quaternion(0.5f, -0.5f, -0.5f, 0.5f);
+                    foreach (string name in new[] { "Eye_Left", "Eye_Right" })
+                    {
+                        int index = bones.FindIndex(b => b.Equals(name, StringComparison.OrdinalIgnoreCase));
+                        if (index < 0) throw new InvalidDataException($"Missing {name} on {anim}");
+                        var rotations = seq.RawAnimationData[index].Rotations;
+                        for (int f = 0; f < rotations.Count; f++)
+                            rotations[f] = Quaternion.Normalize(Quaternion.Slerp(rest, rotations[f], k.EyeScale));
+                    }
+                }
+
+                // 3. Optional pose bridge and start trim. Sample the outgoing loop at its normal
+                // speed even if the incoming clip is slowed down. Both actors use the same clock.
                 int startFrame = k.TrimStart > 0.05f ? Math.Clamp((int)MathF.Round(k.TrimStart / seqLen * (nFrames - 1)), 0, nFrames - 2) : 0;
                 if (fromSeq != null || startFrame > 0)
                 {
                     int newFrames = nFrames - startFrame;
                     float fps = (nFrames - 1) / seqLen;
                     float bridgeDur = k.BridgeDuration > 0.05f ? k.BridgeDuration : 0.60f;
-                    int bridgeFrames = fromSeq != null ? Math.Clamp((int)MathF.Round(bridgeDur * fps), 6, Math.Max(6, newFrames - 2)) : 0;
+                    int bridgeFrames = fromSeq != null ? Math.Clamp(1 + (int)MathF.Round(bridgeDur * fps), 2, newFrames) : 0;
+                    (int a, int b, float t) Outgoing(int i, int count)
+                    {
+                        if (count <= 1 || k.BridgeFromTime == null || fromSeq.SequenceLength <= 0) return (0, 0, 0f);
+                        float seconds = k.BridgeFromTime.Value + i / (fps * k.Rate);
+                        float frame = seconds % fromSeq.SequenceLength / fromSeq.SequenceLength * (count - 1);
+                        return ((int)frame, Math.Min((int)frame + 1, count - 1), frame - (int)frame);
+                    }
                     var fromBoneMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
                     if (fromSeq != null)
                         for (int i = 0; i < fromSeq.Bones.Count; i++) fromBoneMap[fromSeq.Bones[i]] = i;
@@ -1655,7 +1750,7 @@ sealed class Compiler
                         if (tr.Positions.Count > 0)
                         {
                             bool canBridgePos = ftr != null && ftr.Positions.Count > 0 && bridgeFrames > 0;
-                            if (tr.Positions.Count == 1 && (!canBridgePos || Vector3.Distance(ftr.Positions[0], tr.Positions[0]) < 0.01f))
+                            if (tr.Positions.Count == 1 && (!canBridgePos || (ftr.Positions.Count == 1 && Vector3.Distance(ftr.Positions[0], tr.Positions[0]) < 0.01f)))
                             {
                                 // Keep single constant position key untouched.
                             }
@@ -1669,7 +1764,9 @@ sealed class Compiler
                                     {
                                         float u = i / (float)(bridgeFrames - 1);
                                         float a = u * u * (3f - 2f * u);
-                                        toP = Vector3.Lerp(ftr.Positions[0], toP, a);
+                                        var (lo, hi, t) = Outgoing(i, ftr.Positions.Count);
+                                        var from = Vector3.Lerp(ftr.Positions[lo], ftr.Positions[hi], t);
+                                        toP = Vector3.Lerp(from, toP, a);
                                     }
                                     np.Add(toP);
                                 }
@@ -1680,7 +1777,7 @@ sealed class Compiler
                         if (tr.Rotations.Count > 0)
                         {
                             bool canBridgeRot = ftr != null && ftr.Rotations.Count > 0 && bridgeFrames > 0;
-                            if (tr.Rotations.Count == 1 && (!canBridgeRot || MathF.Abs(Quaternion.Dot(ftr.Rotations[0], tr.Rotations[0])) > 0.9999f))
+                            if (tr.Rotations.Count == 1 && (!canBridgeRot || (ftr.Rotations.Count == 1 && MathF.Abs(Quaternion.Dot(ftr.Rotations[0], tr.Rotations[0])) > 0.9999f)))
                             {
                                 // Keep single constant rotation key untouched.
                             }
@@ -1694,7 +1791,9 @@ sealed class Compiler
                                     {
                                         float u = i / (float)(bridgeFrames - 1);
                                         float a = u * u * (3f - 2f * u);
-                                        toR = Quaternion.Normalize(Quaternion.Slerp(ftr.Rotations[0], toR, a));
+                                        var (lo, hi, t) = Outgoing(i, ftr.Rotations.Count);
+                                        var from = Quaternion.Slerp(ftr.Rotations[lo], ftr.Rotations[hi], t);
+                                        toR = Quaternion.Normalize(Quaternion.Slerp(from, toR, a));
                                     }
                                     nr.Add(toR);
                                 }

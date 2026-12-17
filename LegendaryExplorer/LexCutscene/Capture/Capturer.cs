@@ -23,6 +23,10 @@ static class Capturer
 
     public static Result Run(CaptureScene scene, string outDir, double seconds, double fps, Action<string> log)
     {
+        if (System.Diagnostics.Process.GetProcessesByName(GameRunner.ProcessName).Length > 0)
+            throw new InvalidOperationException("LE3 is already running: close it before capturing");
+        if (Directory.Exists(TestDlc.Root))
+            throw new InvalidOperationException($"Test DLC already exists at {TestDlc.Root}. Check it before running capture --cleanup.");
         Directory.CreateDirectory(outDir);
         string framesDir = Path.Combine(outDir, "frames");
         if (Directory.Exists(framesDir)) Directory.Delete(framesDir, true);
@@ -45,7 +49,7 @@ static class Capturer
             }
             log($"test DLC written: {string.Join(", ", dlc.Files.Select(Path.GetFileName))}");
             using var game = new GameRunner(log);
-            game.Launch(TestDlc.Map);
+            game.Launch(TestDlc.Map, scene.Gender);
             game.WaitForWorld();
             if (!string.IsNullOrWhiteSpace(scene.Gender))
             {
@@ -64,7 +68,7 @@ static class Capturer
             {
                 foreach (var (i, t, f) in queue.GetConsumingEnumerable())
                 {
-                    f.ToCanvas(960).Save(Path.Combine(framesDir, $"{i:00000}.png"));
+                    f.ToCanvas(scene.NativeFrames ? f.W : 960).Save(Path.Combine(framesDir, $"{i:00000}.png"));
                     times.Add((i, t));
                 }
             })).ToArray();
@@ -92,7 +96,6 @@ static class Capturer
         }
         finally
         {
-            foreach (var p in System.Diagnostics.Process.GetProcessesByName(GameRunner.ProcessName)) try { p.Kill(); p.WaitForExit(10000); } catch { }
             Thread.Sleep(1000);
             if (TestDlc.Remove()) log("test DLC removed");
         }

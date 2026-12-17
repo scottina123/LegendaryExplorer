@@ -18,6 +18,8 @@ sealed class Spec
     public Dictionary<string, NodeDirection> Directions = new(StringComparer.OrdinalIgnoreCase); // optional per-node intent overrides
     public string Director;                         // optional Cine-AI director profile: bioware_romance | bioware_dramatic | bioware_casual | bioware_default
     public bool Lighting = true;                    // propagate cinematic BioEvtSysTrackLighting from template nodes
+    public float GestureEyeScale = 1f;              // eye rotation on human nods and downward glances
+    public int CameraSide;                          // -1 or +1 to choose a background, 0 to auto-select
     public ulong Seed = 1;
     public int Variants = 1;
 }
@@ -27,10 +29,23 @@ sealed class NodeDirection
 {
     public string Mood;                             // override beat mood for this line
     public string Focus;                            // speaker | listener | two | ots
+    public string Setup;                            // inside | clean | side | ots | two | wide
+    public float? ReactionLead;                     // seconds before speech ends to cut to the listener
+    public float? ReactionAt;                       // exact cut time in seconds from the start of the node
+    public string ReactionSetup;                    // optional setup for the listener
+    public float? FocusPullLead;                    // seconds before speech ends to pull focus across a two-shot
+    public bool Ease;                               // feather the start and stop of a camera move
     public string Size;                             // ECU | CU | MCU | MS | MWS | FS | WS
     public string Move;                             // static | push | arc | drift | crane
     public bool? Hold;                              // true = prefer holding previous shot, false = fresh cut
     public Dictionary<string, string> Gesture;      // actor tag -> semantic cue (nod, headshake, shrug, vulnerable, warm, playful, emphatic, still, look_down, weight_shift)
+    public Dictionary<string, float> GestureAt;    // actor tag -> onset in seconds for the directed gesture
+    public Dictionary<string, float> GestureWeight; // actor tag -> dialogue gesture weight, 0 omits the gesture
+    public Dictionary<string, float> GestureRate;   // actor tag -> dialogue gesture playback rate
+    public Dictionary<string, float> Expression;   // speaker's FaceFX E_ channels and peak weights
+    public float ExpressionAt;                     // seconds from the start of the speaker's VO
+    public float? BlinkAt;                         // seconds from the start of VO
+    public float? BlinkUntil;                      // optional time to start opening the eyes
     public Dictionary<string, string> LookAt;       // actor tag -> target tag or "none"
 }
 
@@ -38,6 +53,7 @@ sealed class CastMember
 {
     public float? Eye;          // eye height above pawn origin (cm)
     public string Skeleton;     // HMM / HMF / ...
+    public float? KeyLight, FillLight;  // minimum scale for each light, retaining the rig's colour
 }
 
 sealed class MarkSpec
@@ -62,12 +78,16 @@ sealed class MomentSpec
     public string B = "Player";    // the actor in the B role
     public float At = 1.0f;        // seconds into the node when the enter clip starts
     public bool FadeOut;           // fade to black over the end of the node and hold black after it
+    public bool Linger;            // stay in the moving couple shot through the fade
     public string ASet, AAnim, AIdle;  // optional custom AssetDB/game clip overrides for actor A
     public string BSet, BAnim, BIdle;  // optional custom AssetDB/game clip overrides for actor B
     public float Spacing;              // optional paired spacing override in cm (default by kind: kiss/hold_hands=100, cheek_touch=65)
     public float? StartOffset;         // optional actor A enter clip start offset override in seconds
     public float? BStartOffset;        // optional actor B enter clip start offset override in seconds
     public float? Rate;                // optional playback rate override
+    public float? BridgeDuration;      // seconds on screen to blend out of the preceding handhold
+    public float KissReachCm;          // extra distance closed by the pair during lip contact
+    public float CheekOutCm, CheekDropCm; // move the touching hand outward and down during contact
     public string HoldUntil;           // keep the paired idle pose active across following nodes until this node ID (e.g. hold_hands until R69 kiss)
     public bool? HoldPose;             // true: pose transition into Idle (kiss/hold_hands); false: one-shot gesture (cheek_touch)
     public float? RootForwardCm;       // optional smooth forward Root.X reach envelope in cm (e.g. cheek_touch without pawn encroachment)
@@ -159,8 +179,12 @@ sealed class GestureKey
     public bool Pose;
     public float Rate = 1, StartOffset, BlendIn = 0.2f, BlendOut = 0.25f, Weight = 1;
     public bool OneShot, PlayUntilNext, TerminateAll;
-    public string BridgeFromSet, BridgeFromAnim; // synthesize a derived AnimSequence smoothly bridging from this pose's frame 0 into TransAnim/Anim
-    public float BridgeDuration;                 // bridge blend duration in seconds (default 0.60s when BridgeFromAnim is set)
+    public string BridgeFromSet, BridgeFromAnim; // loop to blend into TransAnim/Anim
+    public float? BridgeFromTime;                // playback position of the loop at the cut
+    public float BridgeDuration;                 // clip seconds before playback rate is applied
+    public float KissReachCm;                    // this actor's share of the additional reach
+    public float CheekOutCm, CheekDropCm;
+    public float EyeScale = 1f;
     public float TrimStart;                      // bake exact start-time trim into a derived AnimSequence (works on Pose=true TransAnim too)
     public float RootForwardCm;                  // smooth forward Root.X reach envelope (cm) baked into a derived AnimSequence
     public float ShoulderScale;                  // optional shoulder elevation attenuation relative to frame 0 (e.g. 0.93)
@@ -170,6 +194,6 @@ sealed class GestureKey
     public string Why;
 }
 
-sealed class DofKey { public float T, Focus, Inner, Blur, Falloff, MaxNear, MaxFar; }
+sealed class DofKey { public float T, Focus, Inner, Blur, Falloff, MaxNear, MaxFar, InterpolateSeconds; }
 
 sealed class NoveltyInfo { public float Distance; public string Nearest; }
