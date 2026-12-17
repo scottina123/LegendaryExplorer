@@ -23,6 +23,23 @@ using Piccolo.Util;
 namespace LegendaryExplorer.Tools.SequenceObjects
 {
     public enum VarTypes { Int, Bool, Object, Float, StrRef, MatineeData, Extern, String, Vector, Rotator };
+
+    public enum SequenceConnectionKind
+    {
+        Input,
+        Output,
+        Variable,
+        Event,
+        VariableIncoming,
+        EventIncoming
+    }
+
+    public sealed record BreakConnectionRequest(
+        SObj Node,
+        SequenceConnectionKind Kind,
+        int PinIndex,
+        string PinDesc);
+
     public abstract class SeqEdEdge : PPath
     {
         public PNode Start;
@@ -75,6 +92,18 @@ namespace LegendaryExplorer.Tools.SequenceObjects
           protected static bool draggingEventlinkFromEvent;
           protected static PNode DragTarget;
           public static bool OutputNumbers;
+          public const float BreakLinkButtonSize = 12;
+          public const float BreakLinkButtonSpacing = 3;
+          public Action<BreakConnectionRequest> BreakConnectionRequested;
+          internal readonly List<(BreakConnectionRequest Request, PPath Button)> BreakLinkButtons = new();
+
+          protected static bool IsDraggingAnyLink =>
+              draggingOutlink
+              || draggingInputlink
+              || draggingVarlink
+              || draggingVarlinkFromVariable
+              || draggingEventlink
+              || draggingEventlinkFromEvent;
          
          public static Color NodeBrushColor
          {
@@ -146,6 +175,70 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         public virtual void Layout(float x, float y) => SetOffset(x, y);
 
         public virtual IEnumerable<SeqEdEdge> Edges => Enumerable.Empty<SeqEdEdge>();
+
+        protected PPath CreateBreakLinkButton(BreakConnectionRequest request, float x, float y)
+        {
+            Pen normalPen = OutlinePen ?? Pens.Black;
+            var button = PPath.CreateRectangle(0, 0, BreakLinkButtonSize, BreakLinkButtonSize, normalPen);
+            button.Brush = TitleBoxBrush;
+            button.Tag = SequenceGraphEditor.NonDraggableNodeTag;
+            button.SetOffset(x, y);
+
+            var label = new SText("×", BoxTextColor, shadows: false)
+            {
+                Pickable = false
+            };
+            label.SetOffset((BreakLinkButtonSize - label.Width) / 2f, (BreakLinkButtonSize - label.Height) / 2f - 1);
+            button.AddChild(label);
+            button.MouseEnter += (_, _) =>
+            {
+                if (!IsDraggingAnyLink)
+                {
+                    button.Pen = SelectedPen;
+                }
+            };
+            button.MouseLeave += (_, _) => button.Pen = normalPen;
+            button.AddInputEventListener(new BreakLinkButtonHandler(this, request));
+            BreakLinkButtons.Add((request, button));
+            return button;
+        }
+
+        private sealed class BreakLinkButtonHandler : PBasicInputEventHandler
+        {
+            private readonly SObj owner;
+            private readonly BreakConnectionRequest request;
+
+            public BreakLinkButtonHandler(SObj owner, BreakConnectionRequest request)
+            {
+                this.owner = owner;
+                this.request = request;
+            }
+
+            public override void OnMouseDown(object sender, PInputEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    e.Handled = true;
+                }
+            }
+
+            public override void OnClick(object sender, PInputEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    e.Handled = true;
+                    owner.BreakConnectionRequested?.Invoke(request);
+                }
+            }
+
+            public override void OnDoubleClick(object sender, PInputEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    e.Handled = true;
+                }
+            }
+        }
 
         private string GetComment()
         {
@@ -441,6 +534,8 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         public virtual void Dispose()
         {
+            BreakConnectionRequested = null;
+            BreakLinkButtons.Clear();
             g = null;
             Pcc = null;
             export = null;
@@ -831,6 +926,18 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             }
         }
 
+        public override void Layout(float x, float y)
+        {
+            if (Connections.Count > 0 && BreakConnectionRequested != null)
+            {
+                AddChild(CreateBreakLinkButton(
+                    new BreakConnectionRequest(this, SequenceConnectionKind.VariableIncoming, -1, "Variable"),
+                    RADIUS + 5 + BreakLinkButtonSpacing,
+                    -BreakLinkButtonSize / 2f));
+            }
+            base.Layout(x, y);
+        }
+
         public override void Dispose()
         {
             if (variableConnectionDragHandler != null)
@@ -838,9 +945,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 connectionHandle.RemoveInputEventListener(variableConnectionDragHandler);
                 connectionHandle.MouseEnter -= ConnectionHandle_MouseEnter;
             }
-            g = null;
-            Pcc = null;
-            export = null;
+            base.Dispose();
         }
     }
 
@@ -1924,7 +2029,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
     {
         public readonly List<EventEdge> Connections = new();
         public override IEnumerable<SeqEdEdge> Edges => Connections.Union(base.Edges);
-        private readonly PPath connectionHandle;
+        private PPath connectionHandle;
         private readonly EventConnectionDragHandler eventConnectionDragHandler;
 
         public SEvent(ExportEntry entry, SequenceGraphEditor grapheditor)
@@ -1932,6 +2037,15 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         {
             eventConnectionDragHandler = new EventConnectionDragHandler(grapheditor, this);
             OutlinePen = new Pen(EventColor);
+            PropertyCollection props = export.GetProperties();
+            GetVarLinks(props);
+            GetOutputLinks(props);
+            MouseEnter += OnMouseEnter;
+            MouseLeave += OnMouseLeave;
+        }
+
+        public override void Layout(float x, float y)
+        {
             string s = export.ObjectName.Instanced;
             s = s.Replace("BioSeqEvt_", "");
             s = s.Replace("SFXSeqEvt_", "");
@@ -1942,24 +2056,36 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             float midW = 0;
             VarLinkBox = new PPath(OutlinePen);
             PropertyCollection props = export.GetProperties();
-            GetVarLinks(props);
-            foreach (VarLink varLink in Varlinks)
+            for (int i = 0; i < Varlinks.Count; i++)
             {
+                VarLink varLink = Varlinks[i];
                 string d = string.Join(",", varLink.Links.Select(l => $"#{l}"));
                 var t2 = new SText(d + "\n" + varLink.Desc, x: w)
                 {
                     Pickable = false
                 };
-                w += t2.Width + 20;
                 varLink.Node.TranslateBy(t2.X + t2.Width / 2, t2.Y + t2.Height);
                 t2.AddChild(varLink.Node);
                 VarLinkBox.AddChild(t2);
+                if (varLink.Links.Count > 0 && BreakConnectionRequested != null)
+                {
+                    float breakX = t2.X + t2.Width + BreakLinkButtonSpacing;
+                    float breakY = t2.Y + (t2.Height - BreakLinkButtonSize) / 2f;
+                    VarLinkBox.AddChild(CreateBreakLinkButton(
+                        new BreakConnectionRequest(this, SequenceConnectionKind.Variable, i, varLink.Desc),
+                        breakX,
+                        breakY));
+                    w += t2.Width + BreakLinkButtonSpacing + BreakLinkButtonSize + 16;
+                }
+                else
+                {
+                    w += t2.Width + 20;
+                }
             }
             if (Varlinks.Count != 0)
                 VarLinkBox.AddRectangle(0, 0, w, VarLinkBox[0].Height);
             VarLinkBox.Pickable = false;
             VarLinkBox.Brush = NodeBrush;
-            GetOutputLinks(props);
             OutLinkBox = new PPath(OutlinePen);
             for (int i = 0; i < Outlinks.Count; i++)
             {
@@ -1972,14 +2098,25 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 {
                     Pickable = false
                 };
-                if (t2.Width + 10 > midW) midW = t2.Width + 10;
+                float rowWidth = t2.Width + 10;
                 //t2.TextAlignment = StringAlignment.Far;
                 //t2.ConstrainWidthToTextWidth = false;
                 t2.SetBounds(0 - t2.Width, starty + 3, t2.Width, t2.Height);
-                starty += t2.Height + 6;
                 Outlinks[i].Node.TranslateBy(0, t2.Y + t2.Height / 2);
                 t2.AddChild(Outlinks[i].Node);
                 OutLinkBox.AddChild(t2);
+                if (Outlinks[i].Links.Count > 0 && BreakConnectionRequested != null)
+                {
+                    float breakX = t2.X - BreakLinkButtonSpacing - BreakLinkButtonSize;
+                    float breakY = t2.Y + (t2.Height - BreakLinkButtonSize) / 2f;
+                    OutLinkBox.AddChild(CreateBreakLinkButton(
+                        new BreakConnectionRequest(this, SequenceConnectionKind.Output, i, Outlinks[i].Desc),
+                        breakX,
+                        breakY));
+                    rowWidth += BreakLinkButtonSpacing + BreakLinkButtonSize;
+                }
+                if (rowWidth > midW) midW = rowWidth;
+                starty += t2.Height + 6;
             }
             OutLinkBox.AddPolygon(new[] { new PointF(0, 0), new PointF(0, starty), new PointF(-0.5f * midW, starty + 30), new PointF(0 - midW, starty), new PointF(0 - midW, 0), new PointF(midW / -2, -30) });
             OutLinkBox.Pickable = false;
@@ -1992,7 +2129,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                     s += "\n\"" + (prop as StrProperty) + "\"";
             }
             float tW = GetTitleBox(s, w);
-            if (tW > w)
+            if (tW > w || midW > w)
             {
                 if (midW > tW)
                 {
@@ -2019,8 +2156,14 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             connectionHandle.Tag = SequenceGraphEditor.NonDraggableNodeTag;
             connectionHandle.AddInputEventListener(eventConnectionDragHandler);
             AddChild(connectionHandle);
-            MouseEnter += OnMouseEnter;
-            MouseLeave += OnMouseLeave;
+            if (Connections.Count > 0 && BreakConnectionRequested != null)
+            {
+                AddChild(CreateBreakLinkButton(
+                    new BreakConnectionRequest(this, SequenceConnectionKind.EventIncoming, -1, "Event"),
+                    TitleBox.Width / 2f + 5 + BreakLinkButtonSpacing,
+                    -BreakLinkButtonSize / 2f));
+            }
+            SetOffset(x, y);
         }
 
         private sealed class EventConnectionDragHandler : PDragEventHandler
@@ -2087,6 +2230,10 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             set
             {
                 _isSelected = value;
+                if (TitleBox == null || VarLinkBox == null || OutLinkBox == null)
+                {
+                    return;
+                }
                 if (value)
                 {
                     TitleBox.Pen = SelectedPen;
@@ -2187,6 +2334,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                  .Replace("SeqAct_", "").Replace("SeqCond_", "");
             float starty = 8;
             float w = 20;
+             float varLinkHeight = 0;
              VarLinkBox = new PPath();
              for (int i = 0; i < Varlinks.Count; i++)
              {
@@ -2195,10 +2343,24 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                  {
                      Pickable = false
                  };
-                 w += t2.Width + 20;
                  Varlinks[i].Node.TranslateBy(t2.X + t2.Width / 2, t2.Y + t2.Height);
                  t2.AddChild(Varlinks[i].Node);
                  VarLinkBox.AddChild(t2);
+                 if (t2.Height > varLinkHeight) varLinkHeight = t2.Height;
+                 if (Varlinks[i].Links.Count > 0 && BreakConnectionRequested != null)
+                 {
+                     float breakX = t2.X + t2.Width + BreakLinkButtonSpacing;
+                     float breakY = t2.Y + (t2.Height - BreakLinkButtonSize) / 2f;
+                     VarLinkBox.AddChild(CreateBreakLinkButton(
+                         new BreakConnectionRequest(this, SequenceConnectionKind.Variable, i, Varlinks[i].Desc),
+                         breakX,
+                         breakY));
+                     w += t2.Width + BreakLinkButtonSpacing + BreakLinkButtonSize + 16;
+                 }
+                 else
+                 {
+                     w += t2.Width + 20;
+                 }
              }
              if (SupportsNamedLinkEntry("VariableLinks"))
              {
@@ -2213,13 +2375,27 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                  {
                      Pickable = false
                  };
-                 w += t2.Width + 20;
                  EventLinks[i].Node.TranslateBy(t2.X + t2.Width / 2, t2.Y + t2.Height);
                  t2.AddChild(EventLinks[i].Node);
                  VarLinkBox.AddChild(t2);
+                 if (t2.Height > varLinkHeight) varLinkHeight = t2.Height;
+                 if (EventLinks[i].Links.Count > 0 && BreakConnectionRequested != null)
+                 {
+                     float breakX = t2.X + t2.Width + BreakLinkButtonSpacing;
+                     float breakY = t2.Y + (t2.Height - BreakLinkButtonSize) / 2f;
+                     VarLinkBox.AddChild(CreateBreakLinkButton(
+                         new BreakConnectionRequest(this, SequenceConnectionKind.Event, i, EventLinks[i].Desc),
+                         breakX,
+                         breakY));
+                     w += t2.Width + BreakLinkButtonSpacing + BreakLinkButtonSize + 16;
+                 }
+                 else
+                 {
+                     w += t2.Width + 20;
+                 }
              }
             if (Varlinks.Any() || EventLinks.Any())
-                VarLinkBox.Height = VarLinkBox[0].Height;
+                VarLinkBox.Height = varLinkHeight;
             VarLinkBox.Width = w;
             VarLinkBox.Pickable = false;
              OutLinkBox = new PPath();
@@ -2232,13 +2408,24 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                      linkDesc += $": {string.Join(",", Outlinks[i].Links.Select(l => $"#{l}"))}";
                  }
                  var t2 = new SText(linkDesc, BoxTextColor);
-                 if (t2.Width + 10 > outW) outW = t2.Width + 10;
+                 float rowWidth = t2.Width + 10;
                  t2.SetBounds(0 - t2.Width, starty, t2.Width, t2.Height);
-                 starty += t2.Height;
                  t2.Pickable = false;
                  Outlinks[i].Node.TranslateBy(0, t2.Y + t2.Height / 2);
                  t2.AddChild(Outlinks[i].Node);
                  OutLinkBox.AddChild(t2);
+                 if (Outlinks[i].Links.Count > 0 && BreakConnectionRequested != null)
+                 {
+                     float breakX = t2.X - BreakLinkButtonSpacing - BreakLinkButtonSize;
+                     float breakY = t2.Y + (t2.Height - BreakLinkButtonSize) / 2f;
+                     OutLinkBox.AddChild(CreateBreakLinkButton(
+                         new BreakConnectionRequest(this, SequenceConnectionKind.Output, i, Outlinks[i].Desc),
+                         breakX,
+                         breakY));
+                     rowWidth += BreakLinkButtonSpacing + BreakLinkButtonSize;
+                 }
+                 if (rowWidth > outW) outW = rowWidth;
+                 starty += t2.Height;
              }
              if (SupportsNamedLinkEntry("OutputLinks"))
              {
@@ -2258,13 +2445,24 @@ namespace LegendaryExplorer.Tools.SequenceObjects
              for (int i = 0; i < InLinks.Count; i++)
              {
                  var t2 = new SText(InLinks[i].Desc, BoxTextColor, x: 3, y: inY);
-                 if (t2.Width > inW) inW = t2.Width;
-                 inY += t2.Height;
+                 float rowRight = t2.X + t2.Width;
                  t2.Pickable = false;
                  PPath inLinkNode = InLinks[i].Node;
                  inLinkNode.SetBounds(-10, t2.Y + t2.Height / 2 - 5, inLinkNode.Width, inLinkNode.Height);
                  t2.AddChild(inLinkNode);
                  inputLinkBox.AddChild(t2);
+                 if (InLinks[i].Edges.Count > 0 && BreakConnectionRequested != null)
+                 {
+                     float breakX = t2.X + t2.Width + BreakLinkButtonSpacing;
+                     float breakY = t2.Y + (t2.Height - BreakLinkButtonSize) / 2f;
+                     inputLinkBox.AddChild(CreateBreakLinkButton(
+                         new BreakConnectionRequest(this, SequenceConnectionKind.Input, InLinks[i].Index, InLinks[i].Desc),
+                         breakX,
+                         breakY));
+                     rowRight = breakX + BreakLinkButtonSize;
+                 }
+                 if (rowRight > inW) inW = rowRight;
+                 inY += t2.Height;
              }
              if (SupportsNamedLinkEntry("InputLinks"))
              {

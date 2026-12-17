@@ -2318,6 +2318,13 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             StartPosActions = 0;
             StartPosVars = 0;
             GetObjects(SelectedSequence);
+            if (!isReadOnlyPreview)
+            {
+                foreach (SObj o in CurrentObjects)
+                {
+                    o.BreakConnectionRequested = PromptOrBreakConnectionFromGraph;
+                }
+            }
             Layout(forceAutoLayout);
             foreach (SObj o in CurrentObjects)
             {
@@ -2475,6 +2482,444 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             };
             contextMenu.Items.Add(removeMenuItem);
             contextMenu.IsOpen = true;
+        }
+
+        internal Func<string, string, string, IReadOnlyList<ChoiceOption<int>>, int?> BreakConnectionChoicePromptOverride;
+
+        private sealed record BreakableConnectionEntry(
+            string Label,
+            string Description,
+            ExportEntry OwnerExport,
+            int OwnerPinIndex,
+            int OwnerLinkIndex,
+            string OwnerPinDesc);
+
+        private void PromptOrBreakConnectionFromGraph(BreakConnectionRequest request)
+        {
+            if (request?.Node?.Export == null || Pcc == null || isReadOnlyPreview)
+            {
+                return;
+            }
+
+            List<BreakableConnectionEntry> entries = CollectBreakableConnections(request, out string heading, out string pinLabel);
+            if (entries.Count == 0)
+            {
+                return;
+            }
+
+            if (entries.Count == 1)
+            {
+                RemoveBreakableConnections(request.Kind, entries);
+                return;
+            }
+
+            const int breakAllValue = -1;
+            var options = new List<ChoiceOption<int>>(entries.Count + 1);
+            for (int i = 0; i < entries.Count; i++)
+            {
+                options.Add(new ChoiceOption<int>(i, entries[i].Label, entries[i].Description));
+            }
+            options.Add(new ChoiceOption<int>(
+                breakAllValue,
+                $"Break all {entries.Count} connections",
+                $"Remove every connection on \"{pinLabel}\""));
+
+            string nodeLabel = $"#{request.Node.UIndex} {request.Node.Export.ObjectName.Instanced}";
+            string message = $"{nodeLabel} — {pinLabel} has {entries.Count} connections. Choose which connection to break:";
+
+            int? selection = BreakConnectionChoicePromptOverride != null
+                ? BreakConnectionChoicePromptOverride("Break Connection", heading, message, options)
+                : (ChoiceDialog.TryShow(
+                    Window.GetWindow(GraphHost) ?? (Control)this,
+                    "Break Connection",
+                    message,
+                    options,
+                    out int chosen,
+                    heading: heading,
+                    cancelText: "Cancel")
+                    ? chosen
+                    : null);
+
+            if (selection == null)
+            {
+                return;
+            }
+
+            if (selection.Value == breakAllValue)
+            {
+                RemoveBreakableConnections(request.Kind, entries);
+            }
+            else if (selection.Value >= 0 && selection.Value < entries.Count)
+            {
+                RemoveBreakableConnections(request.Kind, [entries[selection.Value]]);
+            }
+        }
+
+        private List<BreakableConnectionEntry> CollectBreakableConnections(
+            BreakConnectionRequest request,
+            out string heading,
+            out string pinLabel)
+        {
+            var entries = new List<BreakableConnectionEntry>();
+            heading = "Break Connection";
+            pinLabel = string.IsNullOrWhiteSpace(request.PinDesc) ? "Connection" : request.PinDesc;
+
+            switch (request.Kind)
+            {
+                case SequenceConnectionKind.Output when request.Node is SBox sBox
+                                                        && request.PinIndex >= 0
+                                                        && request.PinIndex < sBox.Outlinks.Count:
+                    {
+                        SBox.OutputLink outLink = sBox.Outlinks[request.PinIndex];
+                        heading = "Break Output Connection";
+                        pinLabel = string.IsNullOrWhiteSpace(outLink.Desc) ? $"Output {request.PinIndex}" : outLink.Desc;
+                        for (int j = 0; j < outLink.Links.Count; j++)
+                        {
+                            int targetUIndex = outLink.Links[j];
+                            int targetInputIdx = j < outLink.InputIndices.Count ? outLink.InputIndices[j] : 0;
+                            string targetName = Pcc.TryGetEntry(targetUIndex, out IEntry target)
+                                ? target.ObjectName.Instanced
+                                : "Unknown";
+                            string targetInputDesc = GetInputPinDescription(targetUIndex, targetInputIdx);
+                            entries.Add(new BreakableConnectionEntry(
+                                $"#{targetUIndex} {targetName}",
+                                $"To input \"{targetInputDesc}\"",
+                                sBox.Export,
+                                request.PinIndex,
+                                j,
+                                outLink.Desc));
+                        }
+                        break;
+                    }
+
+                case SequenceConnectionKind.Variable when request.Node is SBox sBox
+                                                          && request.PinIndex >= 0
+                                                          && request.PinIndex < sBox.Varlinks.Count:
+                    {
+                        SBox.VarLink varLink = sBox.Varlinks[request.PinIndex];
+                        heading = "Break Variable Connection";
+                        pinLabel = string.IsNullOrWhiteSpace(varLink.Desc) ? $"Variable {request.PinIndex}" : varLink.Desc;
+                        for (int j = 0; j < varLink.Links.Count; j++)
+                        {
+                            int targetUIndex = varLink.Links[j];
+                            string targetName = Pcc.TryGetEntry(targetUIndex, out IEntry target)
+                                ? target.ObjectName.Instanced
+                                : "Unknown";
+                            string varValue = CurrentObjects.OfType<SVar>()
+                                .FirstOrDefault(v => v.UIndex == targetUIndex)?.Value;
+                            string formattedValue = string.IsNullOrWhiteSpace(varValue)
+                                ? null
+                                : varValue.Replace("\r", "").Replace("\n", " ");
+                            entries.Add(new BreakableConnectionEntry(
+                                $"#{targetUIndex} {targetName}",
+                                formattedValue,
+                                sBox.Export,
+                                request.PinIndex,
+                                j,
+                                varLink.Desc));
+                        }
+                        break;
+                    }
+
+                case SequenceConnectionKind.Event when request.Node is SBox sBox
+                                                       && request.PinIndex >= 0
+                                                       && request.PinIndex < sBox.EventLinks.Count:
+                    {
+                        SBox.EventLink eventLink = sBox.EventLinks[request.PinIndex];
+                        heading = "Break Event Connection";
+                        pinLabel = string.IsNullOrWhiteSpace(eventLink.Desc) ? $"Event {request.PinIndex}" : eventLink.Desc;
+                        for (int j = 0; j < eventLink.Links.Count; j++)
+                        {
+                            int targetUIndex = eventLink.Links[j];
+                            string targetName = Pcc.TryGetEntry(targetUIndex, out IEntry target)
+                                ? target.ObjectName.Instanced
+                                : "Unknown";
+                            entries.Add(new BreakableConnectionEntry(
+                                $"#{targetUIndex} {targetName}",
+                                null,
+                                sBox.Export,
+                                request.PinIndex,
+                                j,
+                                eventLink.Desc));
+                        }
+                        break;
+                    }
+
+                case SequenceConnectionKind.Input when request.Node is SAction action:
+                    {
+                        heading = "Break Input Connection";
+                        int inputIdx = action.InLinks.FindIndex(l => l.Index == request.PinIndex);
+                        if (inputIdx < 0)
+                        {
+                            break;
+                        }
+                        SBox.InputLink inputLink = action.InLinks[inputIdx];
+                        pinLabel = string.IsNullOrWhiteSpace(inputLink.Desc) ? $"Input {inputLink.Index}" : inputLink.Desc;
+                        foreach (ActionEdge edge in inputLink.Edges)
+                        {
+                            if (edge?.Originator?.Export == null)
+                            {
+                                continue;
+                            }
+                            int outPinIdx = FindOutputPinIndex(edge.Originator, edge);
+                            if (outPinIdx < 0)
+                            {
+                                continue;
+                            }
+                            string outPinDesc = edge.Originator.Outlinks[outPinIdx].Desc;
+                            string outPinDisplay = string.IsNullOrWhiteSpace(outPinDesc) ? $"Output {outPinIdx}" : outPinDesc;
+                            entries.Add(new BreakableConnectionEntry(
+                                $"#{edge.Originator.UIndex} {edge.Originator.Export.ObjectName.Instanced}",
+                                $"From output \"{outPinDisplay}\"",
+                                edge.Originator.Export,
+                                outPinIdx,
+                                edge.SourceConnectionIndex,
+                                outPinDesc));
+                        }
+                        break;
+                    }
+
+                case SequenceConnectionKind.VariableIncoming when request.Node is SVar variable:
+                    {
+                        heading = "Break Variable Connection";
+                        pinLabel = "Variable";
+                        foreach (VarEdge edge in variable.Connections)
+                        {
+                            if (edge?.Originator?.Export == null)
+                            {
+                                continue;
+                            }
+                            int varPinIdx = FindVarPinIndex(edge.Originator, edge);
+                            if (varPinIdx < 0)
+                            {
+                                continue;
+                            }
+                            string varPinDesc = edge.Originator.Varlinks[varPinIdx].Desc;
+                            string varPinDisplay = string.IsNullOrWhiteSpace(varPinDesc) ? $"Variable {varPinIdx}" : varPinDesc;
+                            entries.Add(new BreakableConnectionEntry(
+                                $"#{edge.Originator.UIndex} {edge.Originator.Export.ObjectName.Instanced}",
+                                $"From variable \"{varPinDisplay}\"",
+                                edge.Originator.Export,
+                                varPinIdx,
+                                edge.SourceConnectionIndex,
+                                varPinDesc));
+                        }
+                        break;
+                    }
+
+                case SequenceConnectionKind.EventIncoming when request.Node is SEvent sequenceEvent:
+                    {
+                        heading = "Break Event Connection";
+                        pinLabel = "Event";
+                        foreach (EventEdge edge in sequenceEvent.Connections)
+                        {
+                            if (edge?.Originator?.Export == null)
+                            {
+                                continue;
+                            }
+                            int eventPinIdx = FindEventPinIndex(edge.Originator, edge);
+                            if (eventPinIdx < 0)
+                            {
+                                continue;
+                            }
+                            string eventPinDesc = edge.Originator.EventLinks[eventPinIdx].Desc;
+                            string eventPinDisplay = string.IsNullOrWhiteSpace(eventPinDesc) ? $"Event {eventPinIdx}" : eventPinDesc;
+                            entries.Add(new BreakableConnectionEntry(
+                                $"#{edge.Originator.UIndex} {edge.Originator.Export.ObjectName.Instanced}",
+                                $"From event \"{eventPinDisplay}\"",
+                                edge.Originator.Export,
+                                eventPinIdx,
+                                edge.SourceConnectionIndex,
+                                eventPinDesc));
+                        }
+                        break;
+                    }
+            }
+
+            return entries;
+        }
+
+        private string GetInputPinDescription(int targetUIndex, int targetInputIdx)
+        {
+            if (CurrentObjects.OfType<SAction>().FirstOrDefault(a => a.UIndex == targetUIndex) is { InLinks: not null } targetAction)
+            {
+                int matchIdx = targetAction.InLinks.FindIndex(l => l.Index == targetInputIdx);
+                if (matchIdx >= 0 && !string.IsNullOrWhiteSpace(targetAction.InLinks[matchIdx].Desc))
+                {
+                    return targetAction.InLinks[matchIdx].Desc;
+                }
+            }
+            return $"Input {targetInputIdx}";
+        }
+
+        private static int FindOutputPinIndex(SBox originator, ActionEdge edge)
+        {
+            for (int i = 0; i < originator.Outlinks.Count; i++)
+            {
+                if (originator.Outlinks[i].Edges.Contains(edge))
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static int FindVarPinIndex(SBox originator, VarEdge edge)
+        {
+            for (int i = 0; i < originator.Varlinks.Count; i++)
+            {
+                if (originator.Varlinks[i].Edges.Contains(edge))
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static int FindEventPinIndex(SBox originator, EventEdge edge)
+        {
+            for (int i = 0; i < originator.EventLinks.Count; i++)
+            {
+                if (originator.EventLinks[i].Edges.Contains(edge))
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static void RemoveBreakableConnections(SequenceConnectionKind kind, IReadOnlyList<BreakableConnectionEntry> toRemove)
+        {
+            foreach (IGrouping<ExportEntry, BreakableConnectionEntry> ownerGroup in toRemove.GroupBy(e => e.OwnerExport))
+            {
+                ExportEntry ownerExport = ownerGroup.Key;
+                switch (kind)
+                {
+                    case SequenceConnectionKind.Output:
+                    case SequenceConnectionKind.Input:
+                        RemoveOutputLinksBatch(ownerExport, ownerGroup);
+                        break;
+                    case SequenceConnectionKind.Variable:
+                    case SequenceConnectionKind.VariableIncoming:
+                        RemoveVariableLinksBatch(ownerExport, ownerGroup);
+                        break;
+                    case SequenceConnectionKind.Event:
+                    case SequenceConnectionKind.EventIncoming:
+                        RemoveEventLinksBatch(ownerExport, ownerGroup);
+                        break;
+                }
+            }
+        }
+
+        private static void RemoveOutputLinksBatch(ExportEntry ownerExport, IEnumerable<BreakableConnectionEntry> items)
+        {
+            if (ownerExport.IsA("SFXSceneShopNode"))
+            {
+                var outputPins = ownerExport.GetProperty<ArrayProperty<StructProperty>>("m_aOutputPins");
+                if (outputPins == null) return;
+                bool changed = false;
+                foreach (IGrouping<int, BreakableConnectionEntry> pinGroup in items.GroupBy(i => i.OwnerPinIndex))
+                {
+                    if (pinGroup.Key < 0 || pinGroup.Key >= outputPins.Count) continue;
+                    var pinLinks = outputPins[pinGroup.Key].GetProp<ArrayProperty<StructProperty>>("aLinks");
+                    if (pinLinks == null) continue;
+                    foreach (int linkIndex in pinGroup.Select(i => i.OwnerLinkIndex).Distinct().OrderByDescending(idx => idx))
+                    {
+                        if (linkIndex >= 0 && linkIndex < pinLinks.Count)
+                        {
+                            pinLinks.RemoveAt(linkIndex);
+                            changed = true;
+                        }
+                    }
+                }
+                if (changed)
+                {
+                    ownerExport.WriteProperty(outputPins);
+                }
+            }
+            else
+            {
+                var outLinksProp = ownerExport.GetProperty<ArrayProperty<StructProperty>>("OutputLinks");
+                if (outLinksProp == null) return;
+                bool changed = false;
+                foreach (IGrouping<int, BreakableConnectionEntry> pinGroup in items.GroupBy(i => i.OwnerPinIndex))
+                {
+                    if (pinGroup.Key < 0 || pinGroup.Key >= outLinksProp.Count) continue;
+                    var links = outLinksProp[pinGroup.Key].GetProp<ArrayProperty<StructProperty>>("Links");
+                    if (links == null) continue;
+                    foreach (int linkIndex in pinGroup.Select(i => i.OwnerLinkIndex).Distinct().OrderByDescending(idx => idx))
+                    {
+                        if (linkIndex >= 0 && linkIndex < links.Count)
+                        {
+                            links.RemoveAt(linkIndex);
+                            changed = true;
+                        }
+                    }
+                }
+                if (changed)
+                {
+                    ownerExport.WriteProperty(outLinksProp);
+                }
+            }
+        }
+
+        private static void RemoveVariableLinksBatch(ExportEntry ownerExport, IEnumerable<BreakableConnectionEntry> items)
+        {
+            if (ownerExport.IsA("SFXSceneShopNode"))
+            {
+                if (items.Any(i => i.OwnerPinDesc == "Scene"))
+                {
+                    ownerExport.WriteProperty(new ObjectProperty(0, "m_pLinkedScene"));
+                }
+                return;
+            }
+
+            var varLinksProp = ownerExport.GetProperty<ArrayProperty<StructProperty>>("VariableLinks");
+            if (varLinksProp == null) return;
+            bool changed = false;
+            foreach (IGrouping<int, BreakableConnectionEntry> pinGroup in items.GroupBy(i => i.OwnerPinIndex))
+            {
+                if (pinGroup.Key < 0 || pinGroup.Key >= varLinksProp.Count) continue;
+                var linkedVariables = varLinksProp[pinGroup.Key].GetProp<ArrayProperty<ObjectProperty>>("LinkedVariables");
+                if (linkedVariables == null) continue;
+                foreach (int linkIndex in pinGroup.Select(i => i.OwnerLinkIndex).Distinct().OrderByDescending(idx => idx))
+                {
+                    if (linkIndex >= 0 && linkIndex < linkedVariables.Count)
+                    {
+                        linkedVariables.RemoveAt(linkIndex);
+                        changed = true;
+                    }
+                }
+            }
+            if (changed)
+            {
+                ownerExport.WriteProperty(varLinksProp);
+            }
+        }
+
+        private static void RemoveEventLinksBatch(ExportEntry ownerExport, IEnumerable<BreakableConnectionEntry> items)
+        {
+            var eventLinksProp = ownerExport.GetProperty<ArrayProperty<StructProperty>>("EventLinks");
+            if (eventLinksProp == null) return;
+            bool changed = false;
+            foreach (IGrouping<int, BreakableConnectionEntry> pinGroup in items.GroupBy(i => i.OwnerPinIndex))
+            {
+                if (pinGroup.Key < 0 || pinGroup.Key >= eventLinksProp.Count) continue;
+                var linkedEvents = eventLinksProp[pinGroup.Key].GetProp<ArrayProperty<ObjectProperty>>("LinkedEvents");
+                if (linkedEvents == null) continue;
+                foreach (int linkIndex in pinGroup.Select(i => i.OwnerLinkIndex).Distinct().OrderByDescending(idx => idx))
+                {
+                    if (linkIndex >= 0 && linkIndex < linkedEvents.Count)
+                    {
+                        linkedEvents.RemoveAt(linkIndex);
+                        changed = true;
+                    }
+                }
+            }
+            if (changed)
+            {
+                ownerExport.WriteProperty(eventLinksProp);
+            }
         }
 
         public void Layout(bool forceAutoLayout = false)
