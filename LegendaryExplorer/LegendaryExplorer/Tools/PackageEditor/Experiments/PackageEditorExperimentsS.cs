@@ -1147,13 +1147,12 @@ import java.util.*;"
                         buildSet.Add(build);
                         branchSet.Add(branch);
                         continue;
-
+                        #endregion
+#if false
                         if (game == MEGame.ME1)
                         {
                             raw.SkipInt32(); //always -1
                         }
-
-                        #endregion
 
                         //COMPRESSION AND COMPRESSION CHUNKS
                         var compressionType = (UnrealPackageFile.CompressionType)raw.ReadUInt32();
@@ -1173,6 +1172,7 @@ import java.util.*;"
                             raw.ReadInt32();
                             compressedSize += raw.ReadInt32();
                         }
+#endif
                     }
                 }
 
@@ -1199,7 +1199,7 @@ import java.util.*;"
         {
 #if !DEBUG
             throw new Exception("Experiment has been disabled");
-#endif
+#else
             var le3MSMs = RefShaderCacheReader.GetAllStaticParameterSets(MEGame.LE3);
 
             //var le1msm = RefShaderCacheReader.GetMaterialShaderMap(MEGame.LE1, (StaticParameterSet)Guid.Parse("69e67fce-5524-46d1-9218-cd8d066040e8"), out _);
@@ -1431,7 +1431,7 @@ import java.util.*;"
                         }
                     }
                     return;
-
+#if false
                     int oldDataOffset = shaderCache.DataOffset;
 
                     try
@@ -1508,6 +1508,7 @@ import java.util.*;"
                         Console.WriteLine(exception);
                         interestingExports.Add(new EntryStringPair((IEntry)null, $"{filePath}\n{exception}"));
                     }
+#endif
                 }
             }
 
@@ -2075,6 +2076,7 @@ import java.util.*;"
             }
                 
             #endregion
+#endif
         }
 
         public static void CreateDynamicLighting(IMEPackage Pcc, bool silent = false)

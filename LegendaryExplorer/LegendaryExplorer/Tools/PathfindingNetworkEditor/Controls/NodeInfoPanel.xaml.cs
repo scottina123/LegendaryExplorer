@@ -1,4 +1,5 @@
-﻿using LegendaryExplorer.SharedUI;
+﻿#nullable enable annotations
+using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorer.Tools.PathfindingNetworkEditor.Nodes;
 using LegendaryExplorer.Tools.PathfindingNetworkEditor.ReachSpecs;

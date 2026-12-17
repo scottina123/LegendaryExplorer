@@ -588,7 +588,7 @@ public partial class NativeScaleformExportLoader : ExportLoaderControl
         public ScaleformVisualDraft Visual { get; } = new();
         public ScaleformTextureResolver Textures { get; } = new(session.Export);
         private ScaleformSharedAssetResolver shared;
-        public ScaleformSharedAssetResolver Shared => shared ??= new ScaleformSharedAssetResolver(session.Export, Textures.Resolve);
+        public ScaleformSharedAssetResolver Shared => shared ??= new ScaleformSharedAssetResolver(Session.Export, Textures.Resolve);
         public void DisposePreview() => shared?.Dispose();
         private ScaleformBehaviorGraph behaviorGraph;
         private string originalBehaviors;

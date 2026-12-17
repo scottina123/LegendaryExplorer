@@ -190,7 +190,7 @@ namespace LegendaryExplorerCore.Compression
                             File.Copy(oodPath, destPath, true);
                             LoadOodleDll(destPath);
                         }
-                        catch (UnauthorizedAccessException e)
+                        catch (UnauthorizedAccessException)
                         {
                             // I guess just try to load it... might lock the folder :(
                             LECLog.Error($@"Could not copy Oodle dll to native dll directory, loading directly out of game dir instead: {oodPath}");

@@ -248,7 +248,7 @@ public partial class ShaderComparisonWindow : NotifyPropertyChangedWindowBase
         }
     }
 
-    private static string ComputeDecompiledHlslMd5(string? hlsl)
+    private static string ComputeDecompiledHlslMd5(string hlsl)
     {
         if (string.IsNullOrEmpty(hlsl))
             return string.Empty;

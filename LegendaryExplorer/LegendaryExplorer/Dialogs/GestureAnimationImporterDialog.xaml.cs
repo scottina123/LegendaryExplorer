@@ -41,7 +41,9 @@ namespace LegendaryExplorer.Dialogs
         public string DisplayName => $"Gesture {Index}";
         public StructProperty GestureStruct { get; set; }
         public StructProperty TrackKeyStruct { get; set; }
+#pragma warning disable CS0067
         public event PropertyChangedEventHandler PropertyChanged;
+#pragma warning restore CS0067
     }
 
     public sealed class AnimationSourceOption

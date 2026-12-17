@@ -94,7 +94,7 @@ namespace LegendaryExplorerCore.Helpers
         public static Guid ReadGuid(this Stream stream)
         {
             Unsafe.SkipInit(out Guid guid);
-            stream.Read(guid.AsBytes());
+            stream.ReadExactly(guid.AsBytes());
             return guid;
         }
 

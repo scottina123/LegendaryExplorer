@@ -22,7 +22,6 @@ namespace LegendaryExplorerCore.UnrealScript.Parsing
         private readonly IMEPackage Pcc;
         private readonly bool IsStructDefaults;
         private readonly bool IsInDefaultsTree;
-        private readonly ObjectType Outer;
         private readonly UnrealScriptOptionsPackage usop;
         private bool InSubOject;
         private bool IsT3D;

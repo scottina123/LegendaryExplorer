@@ -624,7 +624,7 @@ namespace LegendaryExplorer.UserControls.PackageEditorControls
                 JsonConvert.SerializeObject((immutableME1Structs, immutableME2Structs, immutableME3Structs),
                     Formatting.Indented));
             return;
-
+#if false
             var srcEnums = ME2UnrealObjectInfo.ObjectInfo.Enums;
             var compareEnums = ME3UnrealObjectInfo.ObjectInfo.Enums;
             var srcStructs = ME2UnrealObjectInfo.ObjectInfo.Structs;
@@ -662,6 +662,7 @@ namespace LegendaryExplorer.UserControls.PackageEditorControls
 
             File.WriteAllText(System.IO.Path.Combine(AppDirectories.ExecFolder, "Diff.json"),
                 JsonConvert.SerializeObject(new { enumsDiff, structsDiff, classesDiff }, Formatting.Indented));
+#endif
         }
 
         #endregion

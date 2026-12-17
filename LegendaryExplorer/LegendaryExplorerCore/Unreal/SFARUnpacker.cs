@@ -81,7 +81,7 @@ namespace LegendaryExplorerCore.Unreal
         /// </summary>
         public int CurrentFilesProcessed { get; set; }
 
-        public event NotifyCollectionChangedEventHandler CollectionChanged;
+        public event NotifyCollectionChangedEventHandler CollectionChanged { add { } remove { } }
 
         /// <summary>
         /// Current over progress percent for this DLC's extraction

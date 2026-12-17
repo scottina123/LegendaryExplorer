@@ -2016,21 +2016,6 @@ public partial class BinaryInterpreterWPF
             };
         }
 
-        BinInterpNode FForwardShadowingShaderParameters(string name)
-        {
-            return new BinInterpNode(bin.Position, $"{name}: FForwardShadowingShaderParameters")
-            {
-                Items =
-                {
-                    FShaderParameter("bReceiveDynamicShadows"),
-                    FShaderParameter("ScreenToShadowMatrix"),
-                    FShaderParameter("ShadowBufferAndTexelSize"),
-                    FShaderParameter("ShadowOverrideFactor"),
-                    FShaderResourceParameter("ShadowDepthTexture"),
-                },
-            };
-        }
-
         BinInterpNode FFogVolumeVertexShaderParameters()
         {
             return new BinInterpNode(bin.Position, $"FFogVolumeVertexShaderParameters")

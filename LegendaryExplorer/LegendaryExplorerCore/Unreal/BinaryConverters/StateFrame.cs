@@ -57,8 +57,8 @@ namespace LegendaryExplorerCore.Unreal.BinaryConverters
 
         public override void ForEachUIndex<TAction>(MEGame game, in TAction action)
         {
-            Unsafe.AsRef(action).Invoke(ref Node, nameof(Node));
-            Unsafe.AsRef(action).Invoke(ref StateNode, nameof(StateNode));
+            Unsafe.AsRef(in action).Invoke(ref Node, nameof(Node));
+            Unsafe.AsRef(in action).Invoke(ref StateNode, nameof(StateNode));
         }
 
         public static StateFrame Create(int classUIndex)

@@ -945,8 +945,11 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
     /// </summary>
     public void Dispose()
     {
-        foreach (var material in Materials.Values.OfType<LEShaderPreviewMaterial>())
-            material.RenderProxy.CancelPendingShaderLoad();
+        foreach (var material in Materials.Values)
+        {
+            if (material is LEShaderPreviewMaterial shaderMaterial)
+                shaderMaterial.RenderProxy.CancelPendingShaderLoad();
+        }
         Materials.Clear();
         foreach (var lod in LODs)
         {

@@ -238,7 +238,7 @@ namespace LegendaryExplorerCore.GameFilesystem
             {
                 DefaultGamePath = LegendaryExplorerCoreLibSettings.Instance.ME3Directory;
             }
-            else
+            else if (OperatingSystem.IsWindows())
             {
                 string hkey32 = @"HKEY_LOCAL_MACHINE\SOFTWARE\Wow6432Node\";
                 string hkey64 = @"HKEY_LOCAL_MACHINE\SOFTWARE\";

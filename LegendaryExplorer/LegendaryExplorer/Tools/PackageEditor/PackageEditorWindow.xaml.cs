@@ -72,7 +72,6 @@ using MessageBoxImage = System.Windows.MessageBoxImage;
 using LegendaryExplorer.Tools.ObjectReferenceViewer;
 using LegendaryExplorer.Tools.PackageEditor.Experiments;
 using LegendaryExplorer.Tools.Dialogue_Editor.DialogueEditorExperiments;
-using LegendaryExplorerCore.Matinee;
 using System.Windows.Media;
 using TextureImage = LegendaryExplorerCore.Textures.Image;
 using Texture2D = LegendaryExplorerCore.Unreal.Classes.Texture2D;
@@ -1172,7 +1171,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                                 errors.Add(EntryStringPair.FormatMessage(export, ""));
                             }
                         }
-                        catch (Exception e)
+                        catch (Exception)
                         {
                             errors.Add(EntryStringPair.FormatMessage(export, ""));
                         }
@@ -6791,7 +6790,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             return false;
         }
 
-        internal bool TryGetSelectedExport([NotNullWhen(true)] out ExportEntry? export)
+        internal bool TryGetSelectedExport([NotNullWhen(true)] out ExportEntry export)
         {
             if (GetSelected(out int uIndex) && Pcc.IsUExport(uIndex))
             {
@@ -6803,7 +6802,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             return false;
         }
 
-        private bool TryGetSelectedImport([NotNullWhen(true)] out ImportEntry? import)
+        private bool TryGetSelectedImport([NotNullWhen(true)] out ImportEntry import)
         {
             if (GetSelected(out int uIndex) && Pcc.IsImport(uIndex))
             {
@@ -9985,7 +9984,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 BusyText = "Replacing references...";
                 IsBusy = true;
 
+#pragma warning disable CS0618 // Kept for exact replacement count reported in the UI dialog
                 Task.Run(() => selectedEntry.ReplaceAllReferencesToThisOne(replacement)).ContinueWithOnUIThread(
+#pragma warning restore CS0618
                     prevTask =>
                     {
                         IsBusy = false;

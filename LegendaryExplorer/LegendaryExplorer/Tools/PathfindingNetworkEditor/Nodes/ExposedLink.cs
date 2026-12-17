@@ -1,4 +1,5 @@
-﻿using LegendaryExplorerCore.Packages;
+﻿#nullable enable annotations
+using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using System;

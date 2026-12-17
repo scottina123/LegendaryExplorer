@@ -79,15 +79,15 @@ public class PackagelessWithObjectsSerializingContainer(Stream stream, IMEPackag
             throw new Exception(nameof(PackagelessSerializingContainer) + " cannot be used to serialize object references when saving.");
         }
 
-        var len = stream.ReadInt32();
-        var objectIfp = stream.ReadStringUnicode(len * 2);
-        var foundEntry = pcc.FindEntry(objectIfp);
+        var len = ms.BaseStream.ReadInt32();
+        var objectIfp = ms.BaseStream.ReadStringUnicode(len * 2);
+        var foundEntry = Pcc.FindEntry(objectIfp);
         if (foundEntry == null && objectIfp.Contains(".TheWorld."))
         {
             // Strip linker off, try again.
             // The owning package may have been named differently in game
             var localifp = objectIfp.Substring(objectIfp.IndexOf('.') + 1);
-            foundEntry = pcc.FindEntry(localifp);
+            foundEntry = Pcc.FindEntry(localifp);
         }
         if (foundEntry == null)
         {

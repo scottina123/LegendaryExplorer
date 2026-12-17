@@ -1067,7 +1067,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private IMEPackage morphPreviewPcc;
         private readonly List<MorphFaceAsset> _morphFaceAssets = [];
         private MorphFaceUsage _morphPreviewUsage;
-        private bool _updatingAnimPreviewModels;
         private List<MeshRecord> _animPreviewMeshes = [];
         private readonly Dictionary<PreviewActorModelComponent, MeshRecord> _selectedAnimPreviewMeshes = [];
         private List<MeshRecord> _vfxPreviewMeshes = [];
@@ -7726,27 +7725,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private void ResetAnimPreviewModels()
         {
             List<MeshRecord> meshes = CurrentDataBase.Meshes.Where(mesh => mesh.IsSkeleton).ToList();
-            _updatingAnimPreviewModels = true;
-            try
+            foreach (PreviewActorModelComponent component in Enum.GetValues<PreviewActorModelComponent>())
             {
-                foreach (PreviewActorModelComponent component in Enum.GetValues<PreviewActorModelComponent>())
+                MeshRecord mesh = PreviewActorModelDefaults.FindDefaultMesh(meshes, CurrentDataBase, component, CurrentGame);
+                _selectedAnimPreviewMeshes[component] = mesh;
+                GetAnimPreviewMeshTextBox(component).Text = mesh?.MeshName ?? PreviewActorModelDefaults.NoneMeshName;
+                if (mesh is not null)
                 {
-                    MeshRecord mesh = PreviewActorModelDefaults.FindDefaultMesh(meshes, CurrentDataBase, component, CurrentGame);
-                    _selectedAnimPreviewMeshes[component] = mesh;
-                    GetAnimPreviewMeshTextBox(component).Text = mesh?.MeshName ?? PreviewActorModelDefaults.NoneMeshName;
-                    if (mesh is not null)
-                    {
-                        LoadSkeletalMeshForAnimPreview(component, true);
-                    }
-                    else
-                    {
-                        AnimPreviewControl.ClearSkeletalMesh(component);
-                    }
+                    LoadSkeletalMeshForAnimPreview(component, true);
                 }
-            }
-            finally
-            {
-                _updatingAnimPreviewModels = false;
+                else
+                {
+                    AnimPreviewControl.ClearSkeletalMesh(component);
+                }
             }
         }
 
@@ -9354,9 +9345,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             public ulong ullAvailExtendedVirtual;
         }
 
-        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        [System.Runtime.InteropServices.LibraryImport("kernel32.dll", SetLastError = true)]
         [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
-        private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
+        private static partial bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
 
         private async Task dumpPackages(List<string> files, MEGame game, bool updateUiAfterScan = true, bool showCompletionMessage = true, bool preserveBusyState = false, bool manageWindowState = true)
         {

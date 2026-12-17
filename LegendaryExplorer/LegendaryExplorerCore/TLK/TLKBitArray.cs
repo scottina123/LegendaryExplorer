@@ -35,7 +35,7 @@ namespace LegendaryExplorerCore.TLK
         public TLKBitArray(Stream stream, int bytesLength) : this(bytesLength)
         {
             //reinterpret the intArray as a byte array, then slice it to the bytesLength (since it might not be a multiple of four)
-            stream.Read(MemoryMarshal.AsBytes(intArray.AsSpan())[..bytesLength]);
+            stream.ReadExactly(MemoryMarshal.AsBytes(intArray.AsSpan())[..bytesLength]);
         }
 
         /// <summary>

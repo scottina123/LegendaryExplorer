@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Gammtek.IO;
 using LegendaryExplorerCore.Helpers;
@@ -155,7 +156,7 @@ namespace LegendaryExplorerCore.Unreal.Classes
             {
                 imageBytes = GetTextureData(info, game, gamePathToUse, true, additionalTFCs);
             }
-            catch (FileNotFoundException e)
+            catch (FileNotFoundException)
             {
                 if (useLowerMipsIfTFCMissing)
                 {
@@ -519,15 +520,25 @@ namespace LegendaryExplorerCore.Unreal.Classes
         /// <param name="sizeY"></param>
         /// <param name="format"></param>
         /// <returns></returns>
+        private static Image CreateBlankImage(int sizeX, int sizeY, PixelFormat format)
+        {
+            if (!BitOperations.IsPow2(sizeX) || !BitOperations.IsPow2(sizeY))
+                throw new TextureSizeNotPowerOf2Exception();
+
+            byte[] buffer = new byte[sizeX * sizeY * 4];
+            for (int i = 3; i < buffer.Length; i += 4)
+            {
+                buffer[i] = 255;
+            }
+            var blank = Image.LoadFromRaw(buffer, PixelFormat.ARGB, sizeX, sizeY);
+            blank.correctMips(format); // Generate the mip data
+            return blank;
+        }
+
         public static byte[] CreateBlankTextureMip(int sizeX, int sizeY, PixelFormat format)
         {
             // Generates blank texture data in the given format
-            Bitmap bmp = new Bitmap(sizeX, sizeY);
-            var ms = new MemoryStream();
-            bmp.Save(ms, ImageFormat.Bmp);
-            var blank = new Image(ms.ToArray(), Image.ImageFormat.BMP);
-            blank.correctMips(format); // Generate the mip data
-            return blank.mipMaps[0].data;
+            return CreateBlankImage(sizeX, sizeY, format).mipMaps[0].data;
         }
 
         /// <summary>
@@ -540,12 +551,7 @@ namespace LegendaryExplorerCore.Unreal.Classes
         public static List<MipMap> CreateBlankTextureMips(int sizeX, int sizeY, PixelFormat format)
         {
             // Generates blank texture data in the given format
-            Bitmap bmp = new Bitmap(sizeX, sizeY);
-            var ms = new MemoryStream();
-            bmp.Save(ms, ImageFormat.Bmp);
-            var blank = new Image(ms.ToArray(), Image.ImageFormat.BMP);
-            blank.correctMips(format); // Generate the mip data
-            return blank.mipMaps;
+            return CreateBlankImage(sizeX, sizeY, format).mipMaps;
         }
 
         /// <summary>

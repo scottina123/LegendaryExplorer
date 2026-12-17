@@ -32,6 +32,8 @@ namespace LegendaryExplorerCore.Misc.ME3Tweaks
         /// <returns>Path to last run session executable if found; null otherwise</returns>
         public static string GetModManagerExecutableLocation()
         {
+            if (!OperatingSystem.IsWindows()) return null;
+
             var m3ExecutableLocation = Registry.GetValue(@"HKEY_CURRENT_USER\SOFTWARE\ME3Tweaks", "ExecutableLocation", null);
             if (m3ExecutableLocation is string str && File.Exists(str))
             {
@@ -47,6 +49,8 @@ namespace LegendaryExplorerCore.Misc.ME3Tweaks
         /// <returns>Path to last run session executable if found; null otherwise</returns>
         public static string GetDonorOutputPath()
         {
+            if (!OperatingSystem.IsWindows()) return null;
+
             var donorOutputPath = Registry.GetValue(@"HKEY_CURRENT_USER\SOFTWARE\ME3Tweaks", "DonorOutputPath", null);
             if (donorOutputPath is string str && Directory.Exists(str))
             {

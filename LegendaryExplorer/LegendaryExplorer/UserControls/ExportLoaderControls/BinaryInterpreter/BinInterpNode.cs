@@ -285,15 +285,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     str.Write("├─");
                     indent += "| ";
                 }
-                //if (Parent != null && Parent == )
-                if (Offset != null)
-                {
-                    str.Write(Offset + ": " + Header);// + " "  " (" + PropertyType + ")");
-                }
-                else
-                {
-                    str.Write(Header);// + " "  " (" + PropertyType + ")");
-                }
+                str.Write(Offset + ": " + Header);// + " "  " (" + PropertyType + ")");
             }
             else
             {

@@ -225,7 +225,7 @@ namespace LegendaryExplorerCore.Packages
                         objBin.ForEachUIndex(pccGame, new UIndexRefAdder(entry, references));
                     }
                 }
-                catch (Exception e) //when (!App.IsDebug)
+                catch (Exception) //when (!App.IsDebug)
                 {
                     // Not much we can do it about it here
                 }

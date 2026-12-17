@@ -18,6 +18,8 @@ namespace LegendaryExplorerCore.GameFilesystem
         /// <returns>True if a path was found in the registry, false otherwise</returns>
         public static bool LookupDefaultPath()
         {
+            if (!OperatingSystem.IsWindows()) return false;
+
             RegistryKey biowareKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\BioWare", false);
             RegistryKey leKey;
             if (biowareKey != null)

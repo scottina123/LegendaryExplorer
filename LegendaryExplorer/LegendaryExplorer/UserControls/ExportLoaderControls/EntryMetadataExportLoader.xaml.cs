@@ -419,7 +419,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     InfoTab_PackageFlags_ComboBox.SelectedValue = selectedPackageFlags;
                 }
             }
-            catch (Exception e)
+            catch (Exception)
             {
                 //MessageBox.Show("An error occurRed while attempting to read the header for this export. This indicates there is likely something wrong with the header or its parent header.\n\n" + e.Message);
             }

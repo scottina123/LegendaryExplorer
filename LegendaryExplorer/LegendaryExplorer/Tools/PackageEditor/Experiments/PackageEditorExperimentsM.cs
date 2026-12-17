@@ -36,28 +36,14 @@ using LegendaryExplorerCore.UnrealScript;
 using LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.IDE;
 using LegendaryExplorerCore.UnrealScript.Analysis.Visitors;
 using LegendaryExplorerCore.UnrealScript.Language.Tree;
-using System.IO;
-using System.Windows;
-using System.Text;
-using System.Linq;
-using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
-using System.Diagnostics;
-using System.Numerics;
-using System.Threading;
-using System.Collections.Concurrent;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorerCore.UDK;
 using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorerCore.Shaders;
 using LegendaryExplorerCore.Gammtek.Extensions;
 using LegendaryExplorerCore.Pathing;
-using LegendaryExplorerCore.Shaders;
-using LegendaryExplorerCore.UDK;
 using LegendaryExplorerCore.UnrealScript.Documentation;
 using LegendaryExplorer.SharedUI;
-using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.Tools.AssetViewer;
 using LegendaryExplorerCore.Diagnostics;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
@@ -166,8 +152,8 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
         public static void DumpUScriptFromPackage(PackageEditorWindow pe)
         {
 #if !DEBUG
-return;
-#endif
+            return;
+#else
             if (!pe.TryGetSelectedExport(out var matExp) || matExp.ClassName != "Material")
             {
                 MessageBox.Show("Must select material first.");
@@ -205,6 +191,7 @@ return;
 
             Clipboard.Clear();
             Clipboard.SetDataObject(sb.ToString());
+#endif
         }
 
         private static string PEEM_DecompileUScript(ExportEntry exp, FileLib currentFileLib,
@@ -651,7 +638,6 @@ return;
             //package.AdditionalPackagesToCook = subFiles.ToList();
             //package.Save();
             //return;
-            int currentNetIndex = 1;
 
             var netIndexedObjects = package.Exports.Where(x => x.NetIndex >= 0).OrderBy(x => x.NetIndex).ToList();
 
@@ -1147,7 +1133,6 @@ return;
                         ConcurrentDictionary<string, string>
                             threadSafeList = new ConcurrentDictionary<string, string>();
                         packageEditorWpf.BusyText = "Getting list of all package files";
-                        int numPackageFiles = 0;
                         var files = Directory.GetFiles(dlg.FileName, "*.pcc", SearchOption.AllDirectories)
                             .Where(x => x.RepresentsPackageFilePath()).ToList();
                         var totalfiles = files.Count;
@@ -2979,6 +2964,7 @@ defaultproperties
                 File.WriteAllLines(@"C:\users\public\wwisenames.txt", values.Keys);
                 return;
             }
+#if false
             if (pe.TryGetSelectedExport(out var sExp))
             {
                 var outDir = @"Redacted";
@@ -3047,6 +3033,7 @@ defaultproperties
 
                 return;
             }
+#endif
 
             // This is to just let me re-use variables. Sometimes I use this old code
 #if FALSE
@@ -3615,6 +3602,7 @@ defaultproperties
             ExportLoaderHostedWindow elhw = new ExportLoaderHostedWindow(mel, infile);
             elhw.Show();
             return;
+#if false
             var stream = new MemoryStream(File.ReadAllBytes(infile));
             Debug.WriteLine($"Magic: {stream.ReadStringASCII(4)}");
             Debug.WriteLine($"Unreal version: {stream.ReadInt32()}");
@@ -3678,6 +3666,7 @@ defaultproperties
             }
 
             Debug.WriteLine($"Position: 0x{(stream.Position):X8}");
+#endif
         }
 
         internal static void ConvertCover(IMEPackage srcPackage, IMEPackage destPackage)
@@ -5167,7 +5156,6 @@ defaultproperties
         internal static void TestTLKSystem(PackageEditorWindow packageEditorWindow)
         {
             MEGame[] games = [MEGame.ME1, MEGame.ME2, MEGame.ME3, MEGame.LE1, MEGame.LE2, MEGame.LE3];
-            bool male = true;
             foreach (var game in games)
             {
                 Debug.WriteLine(game);

@@ -211,7 +211,7 @@ namespace LegendaryExplorerCore.Gammtek.IO
 			var firstposition = Position;
 			Position = 0;
 			var destination = new byte[Length];
-			Read(destination, 0, (int) Length);
+			ReadExactly(destination, 0, (int) Length);
 			Position = firstposition;
 			return destination;
 		}

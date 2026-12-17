@@ -47,14 +47,6 @@ namespace LegendaryExplorer.Tools.LiveLevelEditor.MatEd
         /// </summary>
         public IMEPackage EditorPackage { get; set; }
 
-        /// <summary>
-        /// Invoked to push our material to the game for viewing.
-        /// </summary>
-        private readonly Action<IMEPackage, string> LoadMaterialInGameDelegate;
-
-        // If data is being loaded into the editor
-        private bool IsLoadingData;
-
         public InteropTarget GameTarget { get; set; }
 
         /// <summary>
@@ -159,7 +151,7 @@ namespace LegendaryExplorer.Tools.LiveLevelEditor.MatEd
                     CurrentComponentMaterials.ReplaceAll(materials);
                     // CallbackSetCustomMaterial();
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                     // Do nothing.
                 }
@@ -181,7 +173,7 @@ namespace LegendaryExplorer.Tools.LiveLevelEditor.MatEd
                 {
                     LoadedMaterials.Add(string.Join(' ', command[2..]));
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                     // Do nothing.
                 }

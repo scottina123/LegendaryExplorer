@@ -288,7 +288,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             }
             try
             {
-                return MELoadedFiles.GetMountPriority(dlcDirectory, game);
+                return MELoadedDLC.GetMountPriority(dlcDirectory, game);
             }
             catch
             {

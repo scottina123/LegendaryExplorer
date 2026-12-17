@@ -69,7 +69,7 @@ namespace LegendaryExplorer.GameInterop
                 SourceFiles = augmentedFiles.ToList()
             }));
 
-            if (Game is not MEGame.ME1 or MEGame.ME2)
+            if (Game is not (MEGame.ME1 or MEGame.ME2))
             {
                 TOCCreator.CreateTOCForGame(Game);
             }

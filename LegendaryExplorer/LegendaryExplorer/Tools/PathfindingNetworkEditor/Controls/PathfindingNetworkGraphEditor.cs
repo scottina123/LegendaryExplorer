@@ -1,3 +1,4 @@
+#nullable enable annotations
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.Tools.PathfindingNetworkEditor.Models;
 using LegendaryExplorer.Tools.PathfindingNetworkEditor.Nodes;

@@ -317,7 +317,7 @@ namespace LegendaryExplorer.Tools.FaceFXEditor.ElevenLabs
 
         public double Stability { get => _stability; set => SetProperty(ref _stability, value); }
         public double SimilarityBoost { get => _similarityBoost; set => SetProperty(ref _similarityBoost, value); }
-        public double Style { get => _style; set => SetProperty(ref _style, value); }
+        public new double Style { get => _style; set => SetProperty(ref _style, value); }
         public bool UseSpeakerBoost { get => _useSpeakerBoost; set => SetProperty(ref _useSpeakerBoost, value); }
         public double Speed { get => _speed; set => SetProperty(ref _speed, value); }
         public string ApplyTextNormalization { get => _applyTextNormalization; set => SetProperty(ref _applyTextNormalization, value); }

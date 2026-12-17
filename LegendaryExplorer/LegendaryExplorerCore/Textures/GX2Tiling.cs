@@ -120,7 +120,7 @@ namespace LegendaryExplorerCore.Textures
             long totalOffset = elemOffset + (macroTileOffset >> (BankBits + PipeBits));
             long offsetHigh = (totalOffset & ~groupMask) << (BankBits + PipeBits);
             long offsetLow = totalOffset & groupMask;
-            return (int)((bank << (PipeBits + GroupBits)) | (pipe << GroupBits) | offsetLow | offsetHigh);
+            return (int)((uint)((bank << (PipeBits + GroupBits)) | (pipe << GroupBits)) | offsetLow | offsetHigh);
         }
     }
 }

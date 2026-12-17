@@ -45,7 +45,6 @@ namespace LegendaryExplorer.Tools.TFCCompactor
 
             CurrentOperationText = "Select a directory to compact textures for";
         }
-        private bool movieScan;
         private int _progressBarMax = 100, _progressBarValue;
         private bool _progressBarIndeterminate;
         public int ProgressBarMax

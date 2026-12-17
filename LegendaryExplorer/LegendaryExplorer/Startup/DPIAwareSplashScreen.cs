@@ -1,4 +1,5 @@
-﻿using System.Drawing;
+﻿using System;
+using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -16,7 +17,10 @@ namespace LegendaryExplorer.Startup
 #endif
         public static unsafe void Show()
         {
-            Win32.SetProcessDpiAwarenessContext(Win32.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063))
+            {
+                Win32.SetProcessDpiAwarenessContext(Win32.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            }
             var wcex = new WNDCLASSEXW
             {
                 style = CS.CS_NOCLOSE,

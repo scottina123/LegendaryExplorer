@@ -374,7 +374,6 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
             //Debug.WriteLine($"Importing {sourceExport.InstancedFullPath}");
 #if DEBUG
             // These variables are used for debugging as it is semi-difficult to trace execution of this method. 
-            bool checkedDonor = false;
             var originalIFP = sourceExport.InstancedFullPath; // Can change if ObjectRedirector is followed
             if (originalIFP == "BioT_MPMoon.Materials.CliffBlend_INST")
             {

@@ -602,7 +602,7 @@ namespace LegendaryExplorerCore.Packages
             {
                 Span<byte> bytes = stackalloc byte[256];
                 Span<byte> lenBytes = bytes[..4];
-                Read(lenBytes);
+                ReadExactly(lenBytes);
                 int len = MemoryMarshal.Read<int>(lenBytes);
                 if (len == 0)
                 {
@@ -611,14 +611,14 @@ namespace LegendaryExplorerCore.Packages
                 if (len > 0)
                 {
                     Span<byte> strBytes = len > 256 ? new byte[len] : bytes[..len];
-                    Read(strBytes);
+                    ReadExactly(strBytes);
                     return Encoding.Latin1.GetString(strBytes).Trim('\0');
                 }
                 else
                 {
                     len *= -2;
                     Span<byte> strBytes = len > 256 ? new byte[len] : bytes[..len];
-                    Read(strBytes);
+                    ReadExactly(strBytes);
                     return Encoding.Unicode.GetString(strBytes).Trim('\0');
                 }
             }
@@ -755,7 +755,7 @@ namespace LegendaryExplorerCore.Packages
             {
                 Span<byte> datain = compressedBlock.AsSpan(0, compressedSize);
                 BaseStream.JumpTo(chunk.compressedOffset + blockstart);
-                BaseStream.Read(datain);
+                BaseStream.ReadExactly(datain);
                 return datain;
             }
 

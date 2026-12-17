@@ -584,7 +584,7 @@ internal static class ShaderParameterSetters
         buffer.WriteVal(p.ObjectNDCPosition, Vector3.Zero);
         buffer.WriteVal(p.OcclusionPercentage, mat.VertexFactoryType == MaterialRenderProxy.LensFlareVertexFactoryTypeName ? mat.LensFlareOcclusion : 0f);
 
-        const int isFading = 0;
+        int isFading = 0;
         buffer.WriteVal(p.EnableScreenDoorFade, isFading);
         if (isFading > 0)
         {

@@ -89,7 +89,7 @@ namespace LegendaryExplorer.SharedUI.Controls
             set => SetValue(IsReadOnlyProperty, value);
         }
 
-        public static readonly DependencyProperty VerticalContentAlignmentProperty =
+        public static new readonly DependencyProperty VerticalContentAlignmentProperty =
             DependencyProperty.Register(nameof(VerticalContentAlignment), typeof(VerticalAlignment), typeof(WatermarkComboBox),
                 new PropertyMetadata(VerticalAlignment.Center));
 

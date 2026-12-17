@@ -529,7 +529,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             {
                                 using FileStream fs = new FileStream(afcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                                 fs.Seek(w.DataOffset, SeekOrigin.Begin);
-                                fs.Read(headerbytes, 0, 0x56);
+                                _ = fs.ReadAtLeast(headerbytes, headerbytes.Length, throwOnEndOfStream: false);
                                 bytesread = true;
                             }
 
@@ -810,7 +810,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     using (FileStream fs = new FileStream(aEntry.AFCPath, FileMode.Open))
                     {
                         fs.Seek(aEntry.Offset, SeekOrigin.Begin);
-                        fs.Read(headerbytes, 0, 0x56);
+                        _ = fs.ReadAtLeast(headerbytes, headerbytes.Length, throwOnEndOfStream: false);
                         bytesread = true;
                     }
                 }

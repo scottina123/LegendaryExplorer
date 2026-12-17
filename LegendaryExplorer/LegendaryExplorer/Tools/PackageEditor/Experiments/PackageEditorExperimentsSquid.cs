@@ -2379,7 +2379,7 @@ defaultproperties
         {
             var parentMat = SharedMethods.ResolveEntryToExport(targetExport.FileRef.GetEntry(targetExport.GetProperty<ObjectProperty>("Parent").Value), new PackageCache());
 
-            ArrayProperty<StructProperty>? parentTextures = parentMat?.GetProperty<ArrayProperty<StructProperty>>("TextureParameterValues");
+            ArrayProperty<StructProperty> parentTextures = parentMat?.GetProperty<ArrayProperty<StructProperty>>("TextureParameterValues");
 
             ArrayProperty<StructProperty> sourceTextures = source.GetProperty<ArrayProperty<StructProperty>>("m_aTextureOverrides");
             ArrayProperty<StructProperty> sourceVectors = source.GetProperty<ArrayProperty<StructProperty>>("m_aColorOverrides");
@@ -2672,29 +2672,28 @@ defaultproperties
 
                     targetMesh.WriteBinary(targetBin);
 
-                    if (false)
+#if false
+                    // experiment to try to fix the skeleton discrepancy up through Chest1 without messing up the other stuff???
+                    var bonesToTouch = new string[] { "God", "Root", "LowerBack", "Chest", "Chest1", "Chest2" };
+                    foreach (var bone in sourceBin.RefSkeleton)
                     {
-                        // experiment to try to fix the skeleton discrepancy up through Chest1 without messing up the other stuff???
-                        var bonesToTouch = new string[] { "God", "Root", "LowerBack", "Chest", "Chest1", "Chest2" };
-                        foreach (var bone in sourceBin.RefSkeleton)
+                        if (!bonesToTouch.Contains(bone.Name.ToString()))
                         {
-                            if (!bonesToTouch.Contains(bone.Name.ToString()))
-                            {
-                                continue;
-                            }
-
-                            var targetIndex = targetBin.RefSkeleton.FindIndex(X => X.Name == bone.Name);
-                            if (targetIndex == -1)
-                            {
-                                continue;
-                            }
-
-                            targetBin.RefSkeleton[targetIndex].Position = bone.Position;
-                            targetBin.RefSkeleton[targetIndex].Orientation = bone.Orientation;
+                            continue;
                         }
 
-                        targetMesh.WriteBinary(targetBin);
+                        var targetIndex = targetBin.RefSkeleton.FindIndex(X => X.Name == bone.Name);
+                        if (targetIndex == -1)
+                        {
+                            continue;
+                        }
+
+                        targetBin.RefSkeleton[targetIndex].Position = bone.Position;
+                        targetBin.RefSkeleton[targetIndex].Orientation = bone.Orientation;
                     }
+
+                    targetMesh.WriteBinary(targetBin);
+#endif
                 }
             }
         }
@@ -2893,7 +2892,7 @@ defaultproperties
             return false;
         }
 
-        private static void ReplaceTexture(ExportEntry texExport, Image<Rgba32> newImage, string? tfcName = null)
+        private static void ReplaceTexture(ExportEntry texExport, Image<Rgba32> newImage, string tfcName = null)
         {
             using var s = new MemoryStream();
             var tex = new Texture2D(texExport);

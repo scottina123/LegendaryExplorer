@@ -194,9 +194,9 @@ namespace LegendaryExplorerCore.Compression
             if (len >= 0)
             {
                 byte[] strippedData = new byte[compressedStream.Length - 8];
-                compressedStream.Read(strippedData, 0, 5);
+                compressedStream.ReadExactly(strippedData, 0, 5);
                 compressedStream.Seek(8, SeekOrigin.Current); //Skip 8 bytes for length.
-                compressedStream.Read(strippedData, 5, (int)compressedStream.Length - 13);
+                compressedStream.ReadExactly(strippedData, 5, (int)compressedStream.Length - 13);
                 var decompressed = Decompress(strippedData, (uint)len);
                 decompressedStream.WriteFromBuffer(decompressed);
             }

@@ -45,9 +45,9 @@ namespace LegendaryExplorer.Tools.PathfindingNetworkEditor
                             await pipeServer.WaitForConnectionAsync(_cts.Token);
 
                             using var reader = new StreamReader(pipeServer, Encoding.UTF8, leaveOpen: true);
-                            while (!reader.EndOfStream && pipeServer.IsConnected && !_cts.IsCancellationRequested)
+                            while (pipeServer.IsConnected && !_cts.IsCancellationRequested)
                             {
-                                var line = await reader.ReadLineAsync();
+                                var line = await reader.ReadLineAsync(_cts.Token);
                                 if (line == null) break;
 
                                 ProcessMessage(line);

@@ -15,7 +15,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
     /// </summary>
     public partial class TextureCreatorDialog : NotifyPropertyChangedWindowBase
     {
-        private IEntry Parent;
+        private IEntry _parentEntry;
 
         private IMEPackage Package;
 
@@ -80,7 +80,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public TextureCreatorDialog(Window window, IMEPackage package, IEntry parent)
         {
             Owner = window; // must be here for centering
-            Parent = parent;
+            _parentEntry = parent;
             Package = package;
             InitializeComponent();
         }
@@ -96,7 +96,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 ValidateSettings();
             }
-            catch (TextureSizeNotPowerOf2Exception ex)
+            catch (TextureSizeNotPowerOf2Exception)
             {
                 MessageBox.Show(this, "Texture dimensions must be powers of 2 and less than 8192.", "Invalid settings", MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
@@ -112,7 +112,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 nameToUse += "_I1";
             }
-            GeneratedExport = Texture2D.CreateTexture(Package, NameReference.FromInstancedString(nameToUse), SizeX, SizeY, PixelFormat, IsMipped, Parent as ExportEntry);
+            GeneratedExport = Texture2D.CreateTexture(Package, NameReference.FromInstancedString(nameToUse), SizeX, SizeY, PixelFormat, IsMipped, _parentEntry as ExportEntry);
             if (IsUsedInSWF)
             {
                 Texture2D.CreateSWFForTexture(GeneratedExport);

@@ -154,8 +154,6 @@ namespace LegendaryExplorer.Tools.TextureStudio
                 }
             }
         }
-
-        private bool ScanCanceled;
         #endregion
 
         public TextureStudioWindow()
@@ -773,7 +771,6 @@ namespace LegendaryExplorer.Tools.TextureStudio
             bw.DoWork += ScanFolderThread;
             bw.RunWorkerCompleted += (sender, args) =>
             {
-                ScanCanceled = false;
                 IsBusy = false;
                 ApplyTreeFilter();
 

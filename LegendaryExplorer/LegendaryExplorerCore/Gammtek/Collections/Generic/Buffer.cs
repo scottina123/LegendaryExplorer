@@ -16,7 +16,7 @@ namespace LegendaryExplorerCore.Gammtek.Collections.Generic
 			_capacity = capacity;
 		}
 
-		public int Capacity
+		public new int Capacity
 		{
 			get
 			{

@@ -195,7 +195,11 @@ namespace LegendaryExplorerCore.Dialogue
                     {
                         entry.InterpData = ParseSingleNodeInterpData(entry, convStarts);
                     }
+#if DEBUG
                     catch (Exception e)
+#else
+                    catch (Exception)
+#endif
                     {
 #if DEBUG
                         throw new Exception($"EntryList parse interpdata failed: {entry.NodeCount}", e);
@@ -426,7 +430,11 @@ namespace LegendaryExplorerCore.Dialogue
                     }
                 }
             }
+#if DEBUG
             catch (Exception e)
+#else
+            catch (Exception)
+#endif
             {
 #if DEBUG
                 throw new Exception("Failure to parse wwisestreams for lines", e);
@@ -459,7 +467,11 @@ namespace LegendaryExplorerCore.Dialogue
                         reply.Script = ScriptList[scriptidx + 1];
                     }
                 }
+#if DEBUG
                 catch (Exception e)
+#else
+                catch (Exception)
+#endif
                 {
 #if DEBUG
                     throw new Exception("Parse failure on script list", e);
@@ -620,7 +632,11 @@ namespace LegendaryExplorerCore.Dialogue
                     }
                 }
             }
+#if DEBUG
             catch (Exception e)
+#else
+            catch (Exception)
+#endif
             {
 #if DEBUG
                 throw new Exception("Starting List Parse failed", e);
@@ -743,7 +759,11 @@ namespace LegendaryExplorerCore.Dialogue
                         }
                     }
                 }
+#if DEBUG
                 catch (Exception e)
+#else
+                catch (Exception)
+#endif
                 {
 #if DEBUG
                     throw new Exception($"WwiseBank Parse Failed. {ConvName}", e);
@@ -1793,7 +1813,11 @@ namespace LegendaryExplorerCore.Dialogue
                             }
                             StageDirections.Add(new StageDirection(strref, line, action));
                         }
+#if DEBUG
                         catch (Exception e)
+#else
+                        catch (Exception)
+#endif
                         {
 #if DEBUG
                             throw new Exception($"stage directions parse failed {ConvName}", e);

@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System;
 using System.Windows;
 using System.Windows.Media;

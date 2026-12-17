@@ -59,7 +59,6 @@ using LegendaryExplorer.DialogueEditor;
 using LegendaryExplorer.Libraries;
 using LegendaryExplorer.UserControls.PackageEditorControls;
 using LegendaryExplorerCore.Dialogue;
-using LegendaryExplorerCore.Matinee;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using MessageBoxResult = System.Windows.MessageBoxResult;
 using MessageBoxButton = System.Windows.MessageBoxButton;
@@ -5130,13 +5129,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     {
                         // TODO: LIMIT TO SINGLE INPUT CAUSE IT DOESN'T REALLY WORK
                         // WITH MULTIPLE 
-                        bool hasLinks = false;
                         skipObjMenuItem.Visibility = Visibility.Collapsed;
                         skipObjMenuItem.Items.Clear();
                         for (int i = 0; i < sBox.Outlinks.Count; i++)
                         {
                             skipObjMenuItem.Visibility = Visibility.Visible;
-                            hasLinks = true;
                             var temp = new MenuItem
                             {
                                 Header = $"Use {sBox.Outlinks[i].Desc} as skipped path"

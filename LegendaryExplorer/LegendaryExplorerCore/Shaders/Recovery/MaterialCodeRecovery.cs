@@ -99,7 +99,7 @@ namespace LegendaryExplorerCore.Shaders.Recovery
 
             var pool = new ExprPool();
             var unlit = DxbcSymbolicExecutor.Execute(unlitBytes, pool);
-            var mapper = new LeafMapper(pool, unlit, result);
+            var mapper = new LeafMapper(result);
 
             Expr Neutral(Expr e) => e.Op == ExprOp.Leaf && e.Leaf.StartsWith("cb:", StringComparison.Ordinal) &&
                                     EngineNeutral.TryGetValue(VariableOf(e.Leaf), out float neutral) ? pool.Const(neutral)
@@ -137,7 +137,7 @@ namespace LegendaryExplorerCore.Shaders.Recovery
                 lightVector = fogged ? "TEXCOORD3" : "TEXCOORD4";
                 if (fogged)
                     litNeutral = e => e.Op == ExprOp.Leaf && e.Leaf is "in:TEXCOORD4.x" or "in:TEXCOORD4.y" or "in:TEXCOORD4.z" ? pool.Zero : Neutral(e);
-                litMapper = new LeafMapper(pool, lit, result, lightVector);
+                litMapper = new LeafMapper(result, lightVector);
             }
             bool ReadsLightVector(Expr e) => lightVector != null && ExprAlgebra.Nodes(e).Any(n => n.Op == ExprOp.Leaf && n.Leaf.StartsWith($"in:{lightVector}.", StringComparison.Ordinal) && !n.Leaf.EndsWith(".w", StringComparison.Ordinal));
 
@@ -301,7 +301,7 @@ namespace LegendaryExplorerCore.Shaders.Recovery
                     var distortion = new[] { pool.Mul(pool.Sub(o[0], o[2]), pool.Const(scale)), pool.Mul(pool.Sub(o[1], o[3]), pool.Const(scale)) };
                     if (!distortion.All(d => d.IsZero))
                     {
-                        try { result.PropertyCode["Distortion"] = new LeafMapper(pool, distort, result).Write("Distortion", distortion); }
+                        try { result.PropertyCode["Distortion"] = new LeafMapper(result).Write("Distortion", distortion); }
                         catch (ShaderRecoveryException e) { result.Notes.Add("Distortion not recovered: " + e.Message); }
                     }
                 }
@@ -449,7 +449,7 @@ namespace LegendaryExplorerCore.Shaders.Recovery
 
         /// <summary>Writes recovered expressions as LE material template HLSL: interpolants as FMaterialPixelParameters fields, uniforms by their template names.</summary>
         /// <param name="lightVector">The lit pass's tangent-space light vector interpolant (TEXCOORD3 or TEXCOORD4): the material's LightVector node</param>
-        private sealed class LeafMapper(ExprPool pool, ShaderDataflow source, RecoveredMaterialCode result, string lightVector = null)
+        private sealed class LeafMapper(RecoveredMaterialCode result, string lightVector = null)
         {
             /// <summary>Statements and the return of a scalar (1 value) or vector property.</summary>
             public string Write(string property, Expr[] values, string format = null)

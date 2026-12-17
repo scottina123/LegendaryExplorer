@@ -29,7 +29,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.MaterialEditor
                 return;
             }
 
-            ExportEntry tex = null;
             if (texIdx < 0)
             {
                 mt.TextureImp = pcc.GetImport(texIdx);

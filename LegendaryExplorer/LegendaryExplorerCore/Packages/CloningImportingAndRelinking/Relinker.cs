@@ -937,7 +937,6 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                     else
                     {
                         bool continueConvertingToExport = true; // Should we just leave this as an import?
-                        bool isForcedExport = false; // If we should append the package name to the path - but only if continueConvertingToExport = false
 
                         string donorGamePath = rop.GamePathOverride ?? MEDirectories.GetDefaultGamePath(relinkingExport.Game);
 
@@ -988,18 +987,6 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                         }
                         else
                         {
-                            // See if target export is ForcedExport
-                            var targetTest = newSourcePackage.FindExport(originalInstancedFullPath);
-                            //if (targetTest == null && originalInstancedFullPath.StartsWith($"{Path.GetFileNameWithoutExtension(canddiates[0])}."))
-                            //{
-                            //    // Import starts with 'SFXGame.' or the like, which almost guarantees this is not a forced export...
-                            //    originalInstancedFullPath = originalInstancedFullPath
-                            //}
-                            if (targetTest != null)
-                            {
-                                isForcedExport = true;
-                            }
-
                             if (continueConvertingToExport)
                             {
                                 //if (originalInstancedFullPath.Contains("EngineMaterials"))

@@ -72,14 +72,21 @@ internal abstract class SolverGpu : IDisposable
     {
         if (kind == SolverDevice.Gpu && !DebugTokens().Contains("nohwrt"))
         {
-            try
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19043))
             {
-                if (SolverD3D12.TryCreate(out var d3d12, out string why)) return d3d12;
-                note?.Invoke($"Hardware ray tracing isn't available ({why}); the GPU traces rays with compute shaders.");
+                note?.Invoke("Hardware ray tracing requires Windows 10 21H1 or later; the GPU traces rays with compute shaders.");
             }
-            catch (Exception e)
+            else
             {
-                note?.Invoke($"Hardware ray tracing couldn't start ({e.Message}); the GPU traces rays with compute shaders.");
+                try
+                {
+                    if (SolverD3D12.TryCreate(out var d3d12, out string why)) return d3d12;
+                    note?.Invoke($"Hardware ray tracing isn't available ({why}); the GPU traces rays with compute shaders.");
+                }
+                catch (Exception e)
+                {
+                    note?.Invoke($"Hardware ray tracing couldn't start ({e.Message}); the GPU traces rays with compute shaders.");
+                }
             }
         }
         return SolverD3D.Create(kind);

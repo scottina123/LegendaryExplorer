@@ -86,7 +86,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.IDE
         {
         }
 
-        public event HighlightingStateChangedEventHandler HighlightingStateChanged;
+        public event HighlightingStateChangedEventHandler HighlightingStateChanged { add { } remove { } }
 
         public void Dispose()
         {

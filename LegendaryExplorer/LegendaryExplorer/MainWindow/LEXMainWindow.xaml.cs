@@ -395,7 +395,6 @@ namespace LegendaryExplorer.MainWindow
         /// If the main window is allowed to close - if a window is kept open this is set to false, which suppresses this window from also closing
         /// </summary>
         private static bool IsCloseCommandExecuting;
-        private static bool IsMainWindowTryingToClose;
 
         private void CloseCommand_Executed(object sender, ExecutedRoutedEventArgs e)
         {
@@ -430,7 +429,6 @@ namespace LegendaryExplorer.MainWindow
             }
             
             e.Cancel = !IsAllowedToClose;
-            IsMainWindowTryingToClose = false;
             Debug.WriteLine("MainWindowClosingEND " + !IsAllowedToClose);
         }
 

@@ -264,7 +264,7 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
 
             xr.WriteStartDocument();
             xr.WriteStartElement("tlkFile");
-            xr.WriteAttributeString("TLKToolVersion", LegendaryExplorerCoreLib.GetTLKToolVersion());
+            xr.WriteAttributeString("TLKToolVersion", "4.0.0.0");
 
             xr.WriteComment("Male entries section begin");
 

@@ -437,7 +437,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 graph.Paint(true);
                 MessageBox.Show("Import complete.", "Import Curves");
             }
+#if DEBUG
             catch (Exception e)
+#else
+            catch (Exception)
+#endif
             {
                 MessageBox.Show("Import failed. Check Import data.\n", "Error");
 #if DEBUG

@@ -1922,7 +1922,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             try
             {
                 var currentData = ((ReadOptimizedByteProvider)BinaryInterpreter_Hexbox.ByteProvider).Span;
-                if (currentData != null && start != -1 && start < size)
+                if (!currentData.IsEmpty && start != -1 && start < size)
                 {
                     string s = $"Byte: {currentData[start]}"; //if selection is same as size this will crash.
                     if (start <= currentData.Length - 2)

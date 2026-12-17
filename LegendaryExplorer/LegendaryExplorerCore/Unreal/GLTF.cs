@@ -32,7 +32,7 @@ namespace LegendaryExplorerCore.Unreal
         static readonly float[] displayFactors = [1.0f, 0.25f, 0.1f];
         // sqrt(2)/2 comes up repeatedly in 90 degree quaternion rotations
         private static readonly float Root2Over2 = (float)(Math.Sqrt(2) / 2);
-        private const bool ExportCollision = false;
+        private static readonly bool ExportCollision = false;
 
         // Exports name the container node and the LOD0 mesh node after the mesh (Blender's skeletal mesh layout),
         // and the importer relies on that to regroup LODs. SharpGLTF 1.0.7+ rejects duplicate node names
@@ -2118,7 +2118,7 @@ namespace LegendaryExplorerCore.Unreal
                         }
 
                         // UVs
-                        void AddUV(IList<Vector2>? column)
+                        void AddUV(IList<Vector2> column)
                         {
                             if (column != null)
                             {
@@ -2559,7 +2559,7 @@ namespace LegendaryExplorerCore.Unreal
                 meshBin.SkeletalDepth = skeletalDepth.Max();
             }
 
-            static void SetupMaterials(IList<IntermediateMaterial> materials, SkeletalMesh meshBin, IMEPackage package, ExportEntry? existingExport)
+            static void SetupMaterials(IList<IntermediateMaterial> materials, SkeletalMesh meshBin, IMEPackage package, ExportEntry existingExport)
             {
                 SetNumMaterialSlots(meshBin, materials.Count);
                 var anyMissingMaterials = false;

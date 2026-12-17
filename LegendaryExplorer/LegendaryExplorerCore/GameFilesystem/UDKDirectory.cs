@@ -161,10 +161,8 @@ namespace LegendaryExplorerCore.GameFilesystem
             {
                 DefaultGamePath = LegendaryExplorerCoreLibSettings.Instance.UDKCustomDirectory;
             }
-            else
+            else if (OperatingSystem.IsWindows())
             {
-                string hkey64 = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-
                 var uninstallList = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\");
                 if (uninstallList != null)
                 {

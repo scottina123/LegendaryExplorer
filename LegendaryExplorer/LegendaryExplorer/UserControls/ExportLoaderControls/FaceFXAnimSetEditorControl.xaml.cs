@@ -2100,7 +2100,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 graph.Paint(true);
                 SaveChanges();
             }
+#if DEBUG
             catch (Exception exp)
+#else
+            catch (Exception)
+#endif
             {
                 MessageBox.Show("Import failed. Check Import data.\n", "Error");
 #if DEBUG

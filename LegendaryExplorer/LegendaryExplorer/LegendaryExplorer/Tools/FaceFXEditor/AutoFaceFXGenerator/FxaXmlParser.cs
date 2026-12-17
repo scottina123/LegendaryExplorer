@@ -28,13 +28,14 @@ namespace LegendaryExplorer.Tools.FaceFXEditor.AutoFaceFXGenerator
 
             // First, check if it's a binary file by reading the first few bytes
             byte[] header = new byte[4];
+            int headerBytesRead;
             using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read))
             {
-                fs.Read(header, 0, 4);
+                headerBytesRead = fs.ReadAtLeast(header, 4, throwOnEndOfStream: false);
             }
 
             // Check for binary FXA format
-            if (IsBinaryFxa(header))
+            if (headerBytesRead == 4 && IsBinaryFxa(header))
             {
                 return ParseBinaryFxa(filePath);
             }

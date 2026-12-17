@@ -26,17 +26,16 @@ namespace LegendaryExplorerCore.Unreal
             public uint BlockTableOffset;
             public uint MaxBlockSize;
             public string CompressionScheme;
-            internal void Serialize(SerializingFile con)
+            internal void Deserialize(EndianReader reader)
             {
                 //Magic = magic;
-                Version = con + Version;
-                DataOffset = con + DataOffset;
-                EntryOffset = con + EntryOffset;
-                FileCount = con + FileCount;
-                BlockTableOffset = con + BlockTableOffset;
-                MaxBlockSize = con + MaxBlockSize;
-                if (con.isLoading)
-                    CompressionScheme = con.Memory.BaseStream.ReadStringLatin1(4).Trim();
+                Version = reader.ReadUInt32();
+                DataOffset = reader.ReadUInt32();
+                EntryOffset = reader.ReadUInt32();
+                FileCount = reader.ReadUInt32();
+                BlockTableOffset = reader.ReadUInt32();
+                MaxBlockSize = reader.ReadUInt32();
+                CompressionScheme = reader.BaseStream.ReadStringLatin1(4).Trim();
                 if (//Magic != 0x53464152 ||
                     Version != 0x00010000 ||
                     MaxBlockSize != 0x00010000)
@@ -64,29 +63,28 @@ namespace LegendaryExplorerCore.Unreal
             public string FileName { get; set; }
             public bool isActualFile;
 
-            internal void Serialize(SerializingFile con, HeaderStruct header)
+            internal void Deserialize(EndianReader reader, HeaderStruct header)
             {
                 Header = header;
-                MyOffset = (uint)con.GetPos();
+                MyOffset = (uint)reader.Position;
                 isActualFile = true; //default to true
-                if (con.isLoading)
-                    Hash = new byte[16];
+                Hash = new byte[16];
                 for (int i = 0; i < 16; i++)
-                    Hash[i] = con + Hash[i];
-                BlockSizeTableIndex = con + BlockSizeTableIndex;
-                if (con.Memory.Endian == Endian.Big)
+                    Hash[i] = reader.ReadByte();
+                BlockSizeTableIndex = reader.ReadUInt32();
+                if (reader.Endian == Endian.Big)
                 {
-                    UncompressedSizeAdder = con + UncompressedSizeAdder;
-                    UncompressedSize = con + UncompressedSize;
-                    DataOffsetAdder = con + DataOffsetAdder;
-                    DataOffset = con + DataOffset;
+                    UncompressedSizeAdder = reader.ReadByte();
+                    UncompressedSize = reader.ReadUInt32();
+                    DataOffsetAdder = reader.ReadByte();
+                    DataOffset = reader.ReadUInt32();
                 }
                 else
                 {
-                    UncompressedSize = con + UncompressedSize;
-                    UncompressedSizeAdder = con + UncompressedSizeAdder;
-                    DataOffset = con + DataOffset;
-                    DataOffsetAdder = con + DataOffsetAdder;
+                    UncompressedSize = reader.ReadUInt32();
+                    UncompressedSizeAdder = reader.ReadByte();
+                    DataOffset = reader.ReadUInt32();
+                    DataOffsetAdder = reader.ReadByte();
                 }
                 RealUncompressedSize = UncompressedSize + UncompressedSizeAdder; //<< 32
 
@@ -102,26 +100,23 @@ namespace LegendaryExplorerCore.Unreal
                 else //Compressed
                 {
                     int numBlocks = (int)Math.Ceiling(UncompressedSize / (double)header.MaxBlockSize);
-                    if (con.isLoading)
-                    {
-                        BlockOffsets = new long[numBlocks];
-                        BlockSizes = new ushort[numBlocks];
-                    }
+                    BlockOffsets = new long[numBlocks];
+                    BlockSizes = new ushort[numBlocks];
 
                     if (numBlocks > 0)
                     {
                         BlockOffsets[0] = RealDataOffset;
-                        long pos = con.Memory.Position;
-                        con.Seek((int)GetBlockOffset((int)BlockSizeTableIndex, header.EntryOffset, header.FileCount), SeekOrigin.Begin);
-                        BlockTableOffset = con.Memory.Position;
-                        BlockSizes[0] = con + BlockSizes[0];
+                        long pos = reader.Position;
+                        reader.Seek((int)GetBlockOffset((int)BlockSizeTableIndex, header.EntryOffset, header.FileCount), SeekOrigin.Begin);
+                        BlockTableOffset = reader.Position;
+                        BlockSizes[0] = reader.ReadUInt16();
                         for (int i = 1; i < numBlocks; i++) //read any further blocks
                         {
-                            BlockSizes[i] = con + BlockSizes[i];
+                            BlockSizes[i] = reader.ReadUInt16();
                             BlockOffsets[i] = BlockOffsets[i - 1] + BlockSizes[i];
                         }
 
-                        con.Seek((int)pos, SeekOrigin.Begin);
+                        reader.Seek((int)pos, SeekOrigin.Begin);
                     }
                 }
             }
@@ -160,22 +155,20 @@ namespace LegendaryExplorerCore.Unreal
             this.FileName = FileName;
             var fs = new FileStream(FileName, FileMode.Open, FileAccess.Read);
             //var rafs = 0x52414653;
-            SerializingFile con = new SerializingFile(EndianReader.SetupForReading(fs, 0x53464152, out int magic));
-            Serialize(con);
-            con.Memory.Close();
+            using var reader = EndianReader.SetupForReading(fs, 0x53464152, out _);
+            Deserialize(reader);
         }
 
-        private void Serialize(SerializingFile con)
+        private void Deserialize(EndianReader reader)
         {
-            if (con.isLoading)
-                Header = new HeaderStruct();
-            Header.Serialize(con);
-            con.Seek((int)Header.EntryOffset, SeekOrigin.Begin);
+            Header = new HeaderStruct();
+            Header.Deserialize(reader);
+            reader.Seek((int)Header.EntryOffset, SeekOrigin.Begin);
             for (int i = 0; i < Header.FileCount; i++)
             {
-                //Debug.WriteLine($"Serialize sfar file {i} at 0x{con.Memory.Position:X8}");
+                //Debug.WriteLine($"Serialize sfar file {i} at 0x{reader.Position:X8}");
                 var feStruct = new FileEntryStruct();
-                feStruct.Serialize(con, Header);
+                feStruct.Deserialize(reader, Header);
                 Files.Add(feStruct);
                 //Debug.WriteLine($"Data offset for {i}: 0x{Files[i].DataOffset:X8} (0x{Files[i].RealDataOffset:X8}), header at 0x{pos:X8}");
             }
@@ -187,8 +180,7 @@ namespace LegendaryExplorerCore.Unreal
             //}
             //var firstfile = Files.MinBy(x => x.RealDataOffset);
 
-            if (con.isLoading)
-                ReadFileNames();
+            ReadFileNames();
         }
 
         private const string FILENAMES_FILENAME = "Filenames.txt (this file has no real name)";
@@ -253,7 +245,7 @@ namespace LegendaryExplorerCore.Unreal
             if (e.BlockSizeTableIndex == 0xFFFFFFFF)
             {
                 buff = new byte[e.RealUncompressedSize];
-                fs.Read(buff, 0, buff.Length);
+                fs.ReadExactly(buff, 0, buff.Length);
                 res.Add(buff);
                 fs.Close();
                 return res;
@@ -268,7 +260,7 @@ namespace LegendaryExplorerCore.Unreal
                     if (compressedBlockSize == Header.MaxBlockSize || compressedBlockSize == left)
                     {
                         buff = new byte[compressedBlockSize];
-                        fs.Read(buff, 0, buff.Length);
+                        fs.ReadExactly(buff, 0, buff.Length);
                         res.Add(buff);
                         left -= compressedBlockSize;
                     }
@@ -280,7 +272,7 @@ namespace LegendaryExplorerCore.Unreal
                             throw new Exception("compressed block size smaller than 5");
                         }
                         inputBlock = new byte[compressedBlockSize];
-                        fs.Read(inputBlock, 0, (int)compressedBlockSize);
+                        fs.ReadExactly(inputBlock, 0, (int)compressedBlockSize);
                         res.Add(inputBlock);
                         left -= uncompressedBlockSize;
                     }
@@ -308,7 +300,7 @@ namespace LegendaryExplorerCore.Unreal
             if (e.BlockSizeTableIndex == 0xFFFFFFFF)
             {
                 byte[] buff = new byte[(int)e.RealUncompressedSize];
-                fs.Read(buff, 0, buff.Length);
+                fs.ReadExactly(buff, 0, buff.Length);
                 result = MEPackageHandler.CreateOptimizedLoadingMemoryStream(buff);
             }
             else
@@ -325,7 +317,7 @@ namespace LegendaryExplorerCore.Unreal
                     if (compressedBlockSize == Header.MaxBlockSize || compressedBlockSize == left)
                     {
                         //uncompressed?
-                        fs.Read(buffer.AsSpan(pos, compressedBlockSize));
+                        fs.ReadExactly(buffer.AsSpan(pos, compressedBlockSize));
                         pos += compressedBlockSize;
                         left -= compressedBlockSize;
                     }
@@ -340,7 +332,7 @@ namespace LegendaryExplorerCore.Unreal
                         //Debug.WriteLine($"Decompressing at 0x{fs.Position:X8}");
                         Span<byte> inputSpan = inputBlock.AsSpan(0, compressedBlockSize);
                         Span<byte> outputSpan = buffer.AsSpan(pos, uncompressedBlockSize);
-                        fs.Read(inputSpan);
+                        fs.ReadExactly(inputSpan);
                         if (Header.CompressionScheme == "amzl"  /* PC */|| Header.CompressionScheme == "lzma" /* PS3 (it doesn't appear to actually be LZMA!), WiiU */)
                         {
                             //if (Header.CompressionScheme == "lzma")
@@ -416,7 +408,7 @@ namespace LegendaryExplorerCore.Unreal
             if (e.BlockSizeTableIndex == 0xFFFFFFFF)
             {
                 buff = new byte[e.RealUncompressedSize];
-                fs.Read(buff, 0, buff.Length);
+                fs.ReadExactly(buff, 0, buff.Length);
                 result.Write(buff, 0, buff.Length);
             }
             else
@@ -429,7 +421,7 @@ namespace LegendaryExplorerCore.Unreal
                     if (compressedBlockSize == Header.MaxBlockSize || compressedBlockSize == left)
                     {
                         buff = new byte[compressedBlockSize];
-                        fs.Read(buff, 0, buff.Length);
+                        fs.ReadExactly(buff, 0, buff.Length);
                         result.Write(buff, 0, buff.Length);
                         left -= compressedBlockSize;
                     }
@@ -441,7 +433,7 @@ namespace LegendaryExplorerCore.Unreal
                             throw new Exception("compressed block size smaller than 5");
                         }
                         inputBlock = new byte[compressedBlockSize];
-                        fs.Read(inputBlock, 0, (int)compressedBlockSize);
+                        fs.ReadExactly(inputBlock, 0, (int)compressedBlockSize);
                         uint actualUncompressedBlockSize = uncompressedBlockSize;
                         uint actualCompressedBlockSize = compressedBlockSize;
 

@@ -1481,7 +1481,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
-                LoadFileAsync(FileQueuedForLoad);
+                _ = LoadFileAsync(FileQueuedForLoad);
                 FileQueuedForLoad = null;
 
                 Activate();

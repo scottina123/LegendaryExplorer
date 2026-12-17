@@ -1504,35 +1504,6 @@ public partial class GalaxyMapEditor : WPFBase, ISceneRenderContextConfigurable,
 
     #endregion
 
-    #region Busy
-
-    private bool _isBusy;
-    public bool IsBusy
-    {
-        get => _isBusy;
-        set => SetProperty(ref _isBusy, value);
-    }
-
-    private string _busyText;
-    public string BusyText
-    {
-        get => _busyText;
-        set => SetProperty(ref _busyText, value);
-    }
-
-    public void SetBusy(string text = null)
-    {
-        BusyText = text;
-        IsBusy = true;
-    }
-
-    public void EndBusy()
-    {
-        IsBusy = false;
-    }
-
-    #endregion
-
     #region IActorEditorContext
 
     // Returning true allows ActorProxy property setters to work (bypasses IsReadOnly check)
@@ -3415,14 +3386,6 @@ public partial class GalaxyMapEditor : WPFBase, ISceneRenderContextConfigurable,
         }
         RefreshRelayOverlay();
         SceneViewer?.MarkRenderDirty();
-    }
-
-    public void HandleSaveStateChange(bool isSaving)
-    {
-        if (isSaving)
-            SetBusy("Saving");
-        else
-            EndBusy();
     }
 }
 

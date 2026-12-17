@@ -612,7 +612,7 @@ namespace LegendaryExplorerCore.Gammtek.Extensions.IO
         internal static string ReadStringInternalStatic(this Stream stream, Encoding encoding, uint size, bool trailingNull)
         {
             var data = new byte[size];
-            stream.Read(data, 0, data.Length);
+            _ = stream.ReadAtLeast(data, data.Length, throwOnEndOfStream: false);
 
             var value = encoding.GetString(data, 0, data.Length);
 

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 using TerraFX.Interop.DirectX;
 using TerraFX.Interop.Windows;
@@ -45,6 +46,7 @@ internal sealed unsafe class D3D12Staging : GpuStaging
 /// their rays with inline ray queries against the scene's acceleration structure (the GPU's ray tracing units) instead of walking the BVH. Buffers
 /// are bound as root descriptors (b0, t0..t14, u0..u5), so no descriptor heaps are needed; resource states are tracked explicitly
 /// </summary>
+[SupportedOSPlatform("windows10.0.19043.0")]
 internal sealed unsafe class SolverD3D12 : SolverGpu
 {
     const int SrvCount = 15, UavCount = 6, Allocators = 3;

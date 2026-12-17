@@ -417,6 +417,7 @@ internal sealed unsafe partial class PhysXSDK : IDisposable
     private struct NxPhysicsSDK
     {
         private NxPhysicsSDKVTable* vtable;
+#pragma warning disable CS0649 // Populated from native PhysX vtable memory
         private struct NxPhysicsSDKVTable
         {
             public delegate* unmanaged[MemberFunction]<NxPhysicsSDK*, void> Destructor;
@@ -442,6 +443,7 @@ internal sealed unsafe partial class PhysXSDK : IDisposable
             public delegate* unmanaged[MemberFunction]<NxPhysicsSDK*, uint> getNbConvexMeshes;
             //followed by more functions, but we don't need them
         }
+#pragma warning restore CS0649
 
         public void Release()
         {
@@ -516,6 +518,7 @@ internal sealed unsafe partial class PhysXSDK : IDisposable
     private struct NxConvexMesh
     {
         private NxConvexMeshVTable* vtable;
+#pragma warning disable CS0649 // Populated from native PhysX vtable memory
         private struct NxConvexMeshVTable
         {
             public void* saveToDesc;
@@ -530,6 +533,7 @@ internal sealed unsafe partial class PhysXSDK : IDisposable
             public void* getInternal;
             public void* Destructor;
         }
+#pragma warning restore CS0649
 
         public uint GetCount(uint subMeshIndex, NxInternalArray array)
         {

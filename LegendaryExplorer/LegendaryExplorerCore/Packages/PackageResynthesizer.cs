@@ -574,7 +574,7 @@ namespace LegendaryExplorerCore.Packages
             return score;
         }
 
-        public int Compare(IEntry? x, IEntry? y)
+        public int Compare(IEntry x, IEntry y)
         {
             {
                 if (x is ExportEntry exp1 && y is ExportEntry exp2)

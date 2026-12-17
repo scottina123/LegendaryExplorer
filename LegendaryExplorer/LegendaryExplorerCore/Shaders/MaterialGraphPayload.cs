@@ -72,7 +72,7 @@ internal static class MaterialGraphPayload
             long numberDelta = (long)export.indexValue - previous.Number;
             WriteSigned(columns.For(Field.ExportClass), export.idxClass);
             WriteSigned(columns.For(Field.ExportParent), parent == 0 || (features & AbsoluteParent) != 0 ? parent : export.UIndex - parent);
-            columns.For(Field.ExportDescriptor).Write7BitEncodedInt64((((numberDelta << 1) ^ (numberDelta >> 63)) << FeatureBits) | features);
+            columns.For(Field.ExportDescriptor).Write7BitEncodedInt64((((numberDelta << 1) ^ (numberDelta >> 63)) << FeatureBits) | (uint)features);
             if ((features & ExplicitName) != 0) columns.For(Field.ExportName).Write7BitEncodedInt(name);
             WriteSigned(columns.For(Field.ExportArchetype), unchecked(export.idxArchetype - previous.Archetype));
             previousByClass[export.idxClass] = (export.indexValue, export.idxArchetype);

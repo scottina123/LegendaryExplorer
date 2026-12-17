@@ -110,7 +110,7 @@ namespace LegendaryExplorerCore.UnrealScript.Documentation
                     loaded = JsonConvert.DeserializeObject<DocuDB>(File.ReadAllText(filePath));
                     LoadedDBs[game] = loaded;
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                     // Failed to load document DB.
                     return null;

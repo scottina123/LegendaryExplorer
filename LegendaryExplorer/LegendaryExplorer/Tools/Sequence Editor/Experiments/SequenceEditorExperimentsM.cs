@@ -65,7 +65,6 @@ namespace LegendaryExplorer.Tools.Sequence_Editor.Experiments
         public static ExportEntry InstallSequencePrefab(SequenceEditorWPF seqEd)
         {
             OpenFileDialog ofd = AppDirectories.GetOpenPackageDialog();
-            bool reload = false;
             var result = DirectoryMemory.ShowDialog(ofd);
             if (result.HasValue && result.Value)
             {

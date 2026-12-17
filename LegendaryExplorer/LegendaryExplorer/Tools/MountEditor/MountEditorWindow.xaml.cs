@@ -139,7 +139,6 @@ namespace LegendaryExplorer.Tools.MountEditor
 
         public void LoadFile(string fileName)
         {
-            loadingNewData = true;
             var mf = new MountFile(fileName);
             SelectedGame = Games.First(uig => uig.Game == mf.Game);
             DLCFolder_TextBox.Text = IsME2 ? mf.ME2Only_DLCFolderName : "Not used in ME3"; // Update for LE3
@@ -161,7 +160,6 @@ namespace LegendaryExplorer.Tools.MountEditor
 
             CurrentMountFileText = fileName;
             SetSelectedFlagsUI(mf.MountFlags.FlagValue);
-            loadingNewData = false;
             RecentsController.AddRecent(fileName, false, mf.Game);
             CloseStartView();
         }
@@ -381,7 +379,6 @@ namespace LegendaryExplorer.Tools.MountEditor
         {
         }
 
-        private bool loadingNewData;
         private void MountOptionsComboBox_ItemSelectionChanged(object sender, LegendaryExplorer.SharedUI.Controls.ItemSelectionChangedEventArgs e)
         {
             //if (!loadingNewData)

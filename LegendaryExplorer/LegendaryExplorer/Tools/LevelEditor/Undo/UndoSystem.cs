@@ -19,6 +19,9 @@ public readonly record struct TransformSnapshot(
         Rotation == other.Rotation &&
         DrawScale == other.DrawScale &&
         DrawScale3D == other.DrawScale3D;
+
+    public override int GetHashCode() =>
+        HashCode.Combine(Location, Rotation, DrawScale, DrawScale3D);
 }
 
 /// <summary>

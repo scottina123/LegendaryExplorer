@@ -257,7 +257,6 @@ namespace LegendaryExplorer.Tools.TextureStudio
         }
 
         private int QueuedGotoNumber;
-        private bool IsLoadingFile;
 
         private void InitializeTreeViewBackground_Completed(Task<List<TreeViewEntry>> prevTask)
         {
@@ -267,7 +266,6 @@ namespace LegendaryExplorer.Tools.TextureStudio
                 AllTreeViewNodesX.AddRange(prevTask.Result);
             }
 
-            IsLoadingFile = false;
             if (QueuedGotoNumber != 0)
             {
                 //Wait for UI to render

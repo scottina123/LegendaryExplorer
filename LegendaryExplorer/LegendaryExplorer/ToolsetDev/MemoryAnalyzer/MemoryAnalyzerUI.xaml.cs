@@ -96,7 +96,7 @@ namespace LegendaryExplorer.ToolsetDev.MemoryAnalyzer
             DotMemory.Config conf = new DotMemory.Config();
             conf.SaveToDir(Path.GetTempPath());
             conf.OpenDotMemory();
-            await DotMemory.EnsurePrerequisiteAsync();
+            await DotMemory.InitAsync();
             IsBusyText = "Taking snapshot (app will freeze for a moment)";
             await Task.Run(() => Thread.Sleep(1000));
             DotMemory.GetSnapshotOnce(conf);

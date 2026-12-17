@@ -1089,7 +1089,9 @@ namespace LegendaryExplorerCore.Unreal
             return p?.Value ?? 0;
         }
 
+#pragma warning disable CS0067
         public event PropertyChangedEventHandler PropertyChanged;
+#pragma warning restore CS0067
     }
 
     /// <summary>
@@ -1438,6 +1440,11 @@ namespace LegendaryExplorerCore.Unreal
             // Note that the base class is not invoked because it is
             // System.Object, which defines Equals as reference equality.
             return Value == p.Value.Name && Value.Number == p.Value.Number;
+        }
+
+        public override int GetHashCode()
+        {
+            return HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(Value.Name ?? string.Empty), Value.Number);
         }
 
         public override string ToString()

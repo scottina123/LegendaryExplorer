@@ -36,7 +36,7 @@ namespace LegendaryExplorer.Startup
     /// <summary>
     /// Contains the application bootup code that is shown when loading, during the splash screen
     /// </summary>
-    public static class AppBoot
+    public static partial class AppBoot
     {
         private static bool IsLoaded;
         private static Queue<string[]> Arguments;
@@ -235,8 +235,9 @@ namespace LegendaryExplorer.Startup
                 game => _ = GlobalUnrealObjectInfo.GetClasses(game));
         }
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetLogicalProcessorInformationEx(int relationshipType, IntPtr buffer, ref uint returnedLength);
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool GetLogicalProcessorInformationEx(int relationshipType, IntPtr buffer, ref uint returnedLength);
 
         internal static int GetPhysicalProcessorCoreCount()
         {

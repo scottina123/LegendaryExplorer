@@ -333,7 +333,7 @@ public partial class MaterialGraphEditor : UserControl, IDisposable, INotifyProp
         else ShowPreview();
         RefreshPreviewStatus();
         // Once the canvas has made the nodes' containers.
-        if (arrangePending && IsLoaded) Dispatcher.InvokeAsync(ArrangeOpenedGraph, DispatcherPriority.Loaded);
+        if (arrangePending && IsLoaded) _ = Dispatcher.InvokeAsync(ArrangeOpenedGraph, DispatcherPriority.Loaded);
         RaisePreviewChanged();
         MaterialChanged?.Invoke(this, EventArgs.Empty);
         return true;

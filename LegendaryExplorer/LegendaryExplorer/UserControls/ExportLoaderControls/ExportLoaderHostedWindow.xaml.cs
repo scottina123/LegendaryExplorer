@@ -208,8 +208,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public ICommand LoadFileCommand { get; set; }
         public ICommand OpenFileCommand { get; set; }
         public ICommand ReloadCurrentExportCommand { get; set; }
-        public ICommand OpenCurrentFileLocationCommand { get; set; }
-        public ICommand CopyCurrentFileNameCommand { get; set; }
+        public new ICommand OpenCurrentFileLocationCommand { get; set; }
+        public new ICommand CopyCurrentFileNameCommand { get; set; }
         private void LoadCommands()
         {
             SaveCommand = new GenericCommand(SavePackage, CanSave);

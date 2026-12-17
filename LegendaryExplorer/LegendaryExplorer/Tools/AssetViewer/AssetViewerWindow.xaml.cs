@@ -1074,8 +1074,6 @@ namespace LegendaryExplorer.Tools.AssetViewer
 
         #endregion
 
-        private ESquadMember _selectedSquadMember = ESquadMember.Liara;
-
         /// <summary>
         /// If databases should be loaded.
         /// </summary>
