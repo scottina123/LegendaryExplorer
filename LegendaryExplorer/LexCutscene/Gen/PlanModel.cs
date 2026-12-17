@@ -20,16 +20,30 @@ sealed class Spec
     public bool Lighting = true;                    // propagate cinematic BioEvtSysTrackLighting from template nodes
     public float GestureEyeScale = 1f;              // eye rotation on human nods and downward glances
     public int CameraSide;                          // -1 or +1 to choose a background, 0 to auto-select
+    public bool Continuity { get; set; } // restrain automatic reactions across the actual dialogue graph
+    public PacingLimits Pacing;                    // optional advisory camera thresholds
     public ulong Seed = 1;
     public int Variants = 1;
 }
 
-/// <summary>Optional per-node directing intent: still pure intent, never raw keys.</summary>
+/// <summary>Optional per-node directions, including explicit performance and camera keys.</summary>
 sealed class NodeDirection
 {
+    public bool? SkipForPacing;                    // override the silent-node playback estimate
     public string Mood;                             // override beat mood for this line
     public string Focus;                            // speaker | listener | two | ots
     public string Setup;                            // inside | clean | side | ots | two | wide
+    public VoiceCue Voice { get; set; }
+    public string SplitEdit { get; set; } // J: show listener first, L: let the line play over the reaction
+    public List<CameraPoint> CameraPath { get; set; }
+    public List<FocusPoint> FocusKeys { get; set; }
+    public bool DualFocus { get; set; }
+    public string MatchFrom { get; set; }
+    public List<GazeCue> Gaze { get; set; }
+    public Dictionary<string, List<FaceKey>> FaceCurves { get; set; }
+    public bool BlinkOnGlance { get; set; }
+    public List<ContactCue> Contacts { get; set; }
+    public List<ActionCue> Actions { get; set; }
     public float? ReactionLead;                     // seconds before speech ends to cut to the listener
     public float? ReactionAt;                       // exact cut time in seconds from the start of the node
     public string ReactionSetup;                    // optional setup for the listener
@@ -51,6 +65,9 @@ sealed class NodeDirection
 
 sealed class CastMember
 {
+    public PerformanceProfile Profile { get; set; }
+    public List<MeshRef> Meshes { get; set; }
+    public Dictionary<string, float[]> Landmarks { get; set; }
     public float? Eye;          // eye height above pawn origin (cm)
     public string Skeleton;     // HMM / HMF / ...
     public float? KeyLight, FillLight;  // minimum scale for each light, retaining the rig's colour
@@ -109,7 +126,18 @@ sealed class BeatSpec
 }
 
 /// <summary>Who walks to which mark, in which node (default: the beat's first node). At (seconds, default 0) delays the walk start inside the node (e.g. a partner following ~1s after the lead walker). NoTurn overrides the automatic post-walk turn heuristic (null = auto: skip unnecessary turns when a walker already arrives within ~65 deg facing their partner).</summary>
-sealed class WalkSpec { public string Who, To, Node; public float At; public bool? NoTurn; }
+sealed class WalkSpec
+{
+    public string Who, To, Node;
+    public float At;
+    public string TogetherWith { get; set; }
+    public float Stagger { get; set; }
+    public float? ArriveAt { get; set; }
+    public bool? NoTurn;
+    public bool PlantFeet { get; set; }
+    public float Ease { get; set; }
+    public float Anticipate { get; set; }
+}
 
 /// <summary>The generated cutscene: every value the compiler writes, plus the reasoning the checker reports.</summary>
 sealed class Plan
@@ -123,6 +151,7 @@ sealed class Plan
     public List<NodePlan> Nodes = new();
     public List<string> Notes = new();
     public Spec Spec;
+    public PacingReport Pacing;                    // snapshot for this variant. Recompute after manual edits.
 }
 
 sealed class ActorInfo { public float Eye; public string Skeleton; }
@@ -142,6 +171,8 @@ sealed class NodePlan
     public List<ShotPlan> Shots = new();
     public Dictionary<string, GesturePlan> Gestures = new();
     public Dictionary<string, string> LookAt = new();   // actor -> who they look at from the node's start
+    public List<GazeCue> Gaze;
+    public VoiceAnalysis Audio;
     public List<DofKey> Dof = new();
     public List<string> Notes = new();
     public NoveltyInfo Novelty;
@@ -182,6 +213,8 @@ sealed class GestureKey
     public string BridgeFromSet, BridgeFromAnim; // loop to blend into TransAnim/Anim
     public float? BridgeFromTime;                // playback position of the loop at the cut
     public float BridgeDuration;                 // clip seconds before playback rate is applied
+    public StrideEdit Stride;
+    public List<BoneAdjustment> Adjustments;
     public float KissReachCm;                    // this actor's share of the additional reach
     public float CheekOutCm, CheekDropCm;
     public float EyeScale = 1f;

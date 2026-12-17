@@ -14,6 +14,7 @@ namespace LexCutscene.Gen;
 
 sealed class CompileResult
 {
+    public PacingReport Pacing;
     public string Loc, Main;
     public List<string> Backups = new(), Log = new(), Warnings = new();
     public int Nodes, Shots, Gestures, ClipsImported, ClipsListed, MatineesCreated, Trashed;
@@ -56,6 +57,9 @@ sealed class Compiler
     {
         Env.InitLib();
         string loc = Env.ResolvePackage(plan.Pcc), main = Env.ResolvePackage(plan.Main);
+        // Recheck edited plans, including ones created before the pacing report existed.
+        res.Pacing = CameraPacing.Review(plan, DialogueReader.Read(loc, plan.Conversation, main));
+        if (res.Pacing.Issues.Count > 0) Log($"Camera pacing: {res.Pacing.Issues.Count} for review");
         if (inPlace)
         {
             string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
@@ -436,6 +440,14 @@ sealed class Compiler
             var created = CreateMissingMatinees();
             EnsureClips();
             PrepareDerivedClips();
+            if (plan.Spec?.Directions.Values.Any(d => d.Contacts?.Count > 0) == true)
+            {
+                var rig = new Rig(plan,pcc) { Derived = derivedAnims };
+                foreach (var actor in plan.Actors.Keys)
+                    foreach (var m in rig.Cast(actor)?.Meshes ?? []) _ = new Skin(rig,actor,m);
+                MotionEdits.Solve(plan,rig);
+                PrepareDerivedClips(contactsOnly:true);
+            }
             var firstNodes = new HashSet<string>(FirstGenerated());
             bool convDirty = false;
             var entryList = conv.BioConvo.GetProp<ArrayProperty<StructProperty>>("m_EntryList");
@@ -444,7 +456,9 @@ sealed class Compiler
                 var interp = created.GetValueOrDefault(np.Id) ?? Interp(np.Id);
                 if (interp == null) { Warn($"{np.Id}: no matinee to write into"); continue; }
                 WriteNode(np, interp, firstNodes.Contains(np.Id));
-                if (plan.Spec?.Directions?.TryGetValue(np.Id, out var dir) == true && (dir.Expression is { Count: > 0 } || dir.BlinkAt.HasValue))
+                if (plan.Spec?.Directions?.TryGetValue(np.Id, out var dir) == true &&
+                    (dir.Expression is { Count: > 0 } || dir.BlinkAt.HasValue || dir.FaceCurves?.Count > 0 || dir.BlinkOnGlance ||
+                     np.Gaze?.Any(q=>q.EyePitch.HasValue)==true))
                     WriteExpression(np, dir, interp);
                 // On dialogue-wheel hubs, set nCameraIntimacy = 2 so ME3's BioCameraBehaviorConversation selects our
                 // static BioStage Cam{P}_{O}_2 two-shot camera rather than a tight single close-up on Shepard.
@@ -500,6 +514,52 @@ sealed class Compiler
             var set = ObjectBinary.From<FaceFXAnimSet>(fx);
             var line = set.Lines.FirstOrDefault(l => l.NameAsString.Equals(name, StringComparison.OrdinalIgnoreCase));
             if (line == null) { Warn($"{np.Id}: no FaceFX line {name}"); continue; }
+            var curves = new Dictionary<string,List<FaceKey>>(dir.FaceCurves ?? [], StringComparer.OrdinalIgnoreCase);
+            if (np.Gaze?.Any(q=>q.EyePitch.HasValue)==true)
+            {
+                var points=new List<FaceKey> { new() };
+                foreach (var q in np.Gaze.Where(q=>q.EyePitch.HasValue))
+                {
+                    float pitchStart=Math.Max(0,q.T-start);
+                    float finish=pitchStart+Math.Max(.03f,q.Ease);
+                    if (pitchStart<points[^1].T || finish>=np.Length-start)
+                        throw new UsageException($"{np.Id}: eyePitch cues overlap or fall outside VO");
+                    if (pitchStart>points[^1].T) points.Add(new() { T=pitchStart,Value=points[^1].Value });
+                    points.Add(new() { T=finish,Value=q.EyePitch.Value });
+                }
+                if (points[^1].Value!=0) points.Add(new() { T=Math.Min(np.Length-start,points[^1].T+.25f),Value=0 });
+                curves.Add("Gaze_Eye_Pitch",points);
+            }
+            if (dir.BlinkOnGlance && dir.BlinkAt == null && !curves.ContainsKey("Blink"))
+            {
+                var points = new List<FaceKey>();
+                foreach (var q in np.Gaze?.Where(x => x.Actor == np.Speaker) ?? [])
+                {
+                    float t = q.T - start - .05f;
+                    if (t < 0 || t + .25f > np.Length - start || points.Count > 0 && t < points[^1].T + .65f) continue;
+                    points.AddRange([new() { T = t }, new() { T = t+.075f, Value = 1 }, new() { T = t+.11f, Value = .96f }, new() { T = t+.25f }]);
+                }
+                if (points.Count > 0 && !line.AnimationNames.Any(i => set.Names[i] == "Blink")) curves.Add("Blink",points);
+            }
+            foreach (var (channel, points) in curves)
+            {
+                int index = set.Names.FindIndex(s => s.Equals(channel, StringComparison.OrdinalIgnoreCase));
+                if (index < 0 || !(channel.StartsWith("E_",StringComparison.OrdinalIgnoreCase) ||
+                    channel is "Blink" or "Gaze_Eye_Pitch" or "Gaze_Eye_Yaw" or "Eye_Pitch" or "Eye_Yaw" or "Eyebrow_Raise") ||
+                    points.Count < 2 || points.Any(k => k.T < 0 || k.T > np.Length-start || Math.Abs(k.Value) > 1) ||
+                    points.Zip(points.Skip(1)).Any(pair => pair.First.T >= pair.Second.T))
+                    throw new UsageException($"{np.Id}: invalid or unavailable FaceFX curve {channel} on {name}");
+                int old = line.AnimationNames.IndexOf(index);
+                if (old >= 0)
+                {
+                    line.Points.RemoveRange(line.NumKeys.Take(old).Sum(), line.NumKeys[old]);
+                    line.AnimationNames.RemoveAt(old);
+                    line.NumKeys.RemoveAt(old);
+                }
+                line.AnimationNames.Add(index);
+                line.NumKeys.Add(points.Count);
+                foreach (var k in points) line.Points.Add(new FaceFXControlPoint { time = k.T, weight = k.Value });
+            }
             if (dir.BlinkAt is float blink)
             {
                 int idx = set.Names.FindIndex(s => s.Equals("Blink", StringComparison.OrdinalIgnoreCase));
@@ -747,7 +807,14 @@ sealed class Compiler
                 tracks.Add(MakeGesture(interp, actor, gp));
                 res.Gestures += gp.Keys.Count;
             }
-            if (tLookAt != null && np.LookAt.TryGetValue(actor, out var target))
+            if (np.Gaze?.Any(q => q.Actor == actor) == true)
+            {
+                if (tLookAt == null) throw new UsageException($"{np.Id}: missing LookAt template");
+                var cues = np.Gaze.Where(q => q.Actor == actor).OrderBy(q => q.T).ToList();
+                if (cues[0].T > 0) cues.Insert(0,new() { Actor = actor, Target = np.LookAt.GetValueOrDefault(actor) ?? "none" });
+                tracks.Add(MakeGaze(interp, FindActorName(actor), cues));
+            }
+            else if (tLookAt != null && np.LookAt.TryGetValue(actor, out var target))
             {
                 if (target.Equals("none", StringComparison.OrdinalIgnoreCase)) tracks.Add(MakeLookAtOff(interp, FindActorName(actor)));
                 else tracks.Add(MakeLookAt(interp, FindActorName(actor), FindActorName(target)));
@@ -1060,7 +1127,7 @@ sealed class Compiler
             float startOff = derived != null && (g.TrimStart > 0.05f || g.BridgeFromAnim != null) ? 0f : g.StartOffset;
             var s = gTpl.DeepClone(); var sp = s.Properties;
             sp.AddOrReplaceProp(new NameProperty(g.Pose ? g.Set : "None", "nmPoseSet"));
-            sp.AddOrReplaceProp(new NameProperty(g.Pose ? g.Anim : "None", "nmPoseAnim"));
+            sp.AddOrReplaceProp(new NameProperty(g.Pose ? (derivedOnTrans ? g.Anim : derived ?? g.Anim) : "None", "nmPoseAnim"));
             sp.AddOrReplaceProp(new NameProperty(g.Pose ? "None" : g.Set, "nmGestureSet"));
             sp.AddOrReplaceProp(new NameProperty(gestureAnim, "nmGestureAnim"));
             sp.AddOrReplaceProp(new NameProperty(g.TransSet ?? "None", "nmTransitionSet"));
@@ -1340,6 +1407,26 @@ sealed class Compiler
         return CloneWith(tLookAt, parent, props);
     }
 
+    ExportEntry MakeGaze(ExportEntry parent, string actor, List<GazeCue> cues)
+    {
+        var props = tLookAt.GetProperties().DeepClone();
+        var template = props.GetProp<ArrayProperty<StructProperty>>("m_aLookAtKeys")[0];
+        var times = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys")[0];
+        var keys = cues.Select(q => {
+            var key = template.DeepClone();
+            key.Properties.AddOrReplaceProp(new NameProperty(q.Target == "none" ? "None" : FindActorName(q.Target), "nmFindActor"));
+            key.Properties.AddOrReplaceProp(new BoolProperty(q.Target != "none", "bEnabled"));
+            key.Properties.AddOrReplaceProp(new BoolProperty(q.Ease <= 0, "bInstantTransition"));
+            key.Properties.AddOrReplaceProp(new BoolProperty(false, "bLockedToTarget"));
+            return key;
+        }).ToList();
+        props.AddOrReplaceProp(new ArrayProperty<StructProperty>(keys,"m_aLookAtKeys"));
+        props.AddOrReplaceProp(TrackKeys(times,"LookAt",cues.Select(q => q.T)));
+        props.AddOrReplaceProp(new NameProperty(actor, "m_nmFindActor"));
+        props.AddOrReplaceProp(new StrProperty($"Look At -- {actor}", "TrackTitle"));
+        return CloneWith(tLookAt,parent,props);
+    }
+
     ExportEntry MakeLookAtOff(ExportEntry parent, string actor)
     {
         var props = tLookAt.GetProperties().DeepClone();
@@ -1447,10 +1534,11 @@ sealed class Compiler
     /// without dropping hands), exact start-trimming (including Pose=true TransAnims where LE3 ignores fStartOffset),
     /// forward Root.X reach envelopes (for close contact beyond pawn collision radius), or shoulder elevation tuning.
     /// </summary>
-    void PrepareDerivedClips()
+    void PrepareDerivedClips(bool contactsOnly = false)
     {
         var keys = plan.Nodes.Where(n => !n.Keep).SelectMany(n => n.Gestures.Values).SelectMany(g => g.Keys)
-            .Where(k => k.BridgeFromAnim != null || k.TrimStart > 0.05f || k.KissReachCm > 0 || k.EyeScale != 1f
+            .Where(k => !contactsOnly || k.Adjustments?.Count > 0)
+            .Where(k => k.Stride != null || k.Adjustments?.Count > 0 || k.BridgeFromAnim != null || k.TrimStart > 0.05f || k.KissReachCm > 0 || k.EyeScale != 1f
                 || k.CheekOutCm > 0 || k.CheekDropCm > 0 || MathF.Abs(k.RootForwardCm) > 0.1f || k.ShoulderScale > 0.01f
                 || MathF.Abs(k.HeadLeanDeg) > 0.5f || k.TargetLengthSec > 0.1f || MathF.Abs(k.TurnAlignDeg) > 1f)
             .ToList();
@@ -1558,6 +1646,11 @@ sealed class Compiler
             if (MathF.Abs(k.HeadLeanDeg) > 0.5f) parts.Add($"HL{(int)MathF.Round(k.HeadLeanDeg)}");
             if (k.TargetLengthSec > 0.1f) parts.Add($"L{(int)MathF.Round(k.TargetLengthSec * 100)}");
             if (MathF.Abs(k.TurnAlignDeg) > 1f) parts.Add($"TA{(int)MathF.Round(k.TurnAlignDeg)}");
+            if (k.Stride != null || k.Adjustments?.Count > 0)
+            {
+                var bytes = System.Text.Encoding.UTF8.GetBytes(Json.Write(new { k.Stride, k.Adjustments, k.StartOffset },false));
+                parts.Add("M"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..16]);
+            }
             string suffix = string.Join("_", parts);
             string derivedAnim = $"{anim}_LC_{suffix}";
             string cacheKey = $"{set}.{derivedAnim}";
@@ -1807,6 +1900,11 @@ sealed class Compiler
                 }
 
                 seq.Name = new NameReference(derivedAnim, 0);
+                if (k.Stride != null || k.Adjustments?.Count > 0)
+                {
+                    seq.Bones = Clips.ResolveBones(srcExp,seq);
+                    MotionEdits.Apply(seq,k);
+                }
                 // Clear compressed buffer so CompressAnimationDataAndUpdateProperties encodes our edited RawAnimationData.
                 seq.CompressedAnimationData = [];
                 var newProps = seq.CompressAnimationDataAndUpdateProperties();
@@ -1818,6 +1916,7 @@ sealed class Compiler
             }
             catch (Exception e)
             {
+                if (k.Stride != null || k.Adjustments?.Count > 0) throw;
                 Warn($"derived clip {set}.{derivedAnim}: {e.Message}");
             }
         }

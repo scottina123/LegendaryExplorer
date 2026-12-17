@@ -251,8 +251,9 @@ sealed partial class Planner
                 if (t <= 0 || t >= L) throw new UsageException($"{n.Id}: reaction cut at {t:0.000}s must be inside the node");
                 if (dir.ReactionLead != null && (t < 0.8f || L - t < 0.8f))
                     throw new UsageException($"{n.Id}: reaction cut at {t:0.00}s leaves less than 0.8s per shot");
-                cuts.Add((0, speaker, dir.Setup));
-                cuts.Add((t, listener, dir.ReactionSetup));
+                bool jCut = string.Equals(dir.SplitEdit, "J", StringComparison.OrdinalIgnoreCase);
+                cuts.Add((0, jCut ? listener : speaker, dir.Setup));
+                cuts.Add((t, jCut ? speaker : listener, dir.ReactionSetup));
             }
             else cuts.Add((0, speaker, "two"));
         }
@@ -372,6 +373,7 @@ sealed partial class Planner
             np.Shots.Add(shot);
         }
 
+        DirectCamera(np, dir, bodiesAt);
         // Carry end-of-node camera state so the next node can hold smoothly when desired.
         var last = np.Shots[^1];
         st.EndHeld = np.Shots.Count == 1 && last.Held;
@@ -382,7 +384,7 @@ sealed partial class Planner
         st.EndCam = lk;
         st.EndState = Shots.State(last.Role, last.Type, last.Size);
         st.ConsecutiveSingles = consecSingles;
-        FinishDof(np, bodiesAt);
+        if (dir?.DualFocus != true && dir?.FocusKeys == null) FinishDof(np, bodiesAt);
     }
 
     /// <summary>

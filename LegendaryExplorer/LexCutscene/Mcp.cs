@@ -12,6 +12,12 @@ static class Mcp
 {
     sealed record Tool(string Name, string Verb, string Description, (string Name, string Type, string Doc, bool Required)[] Params, string Sub = null);
 
+    static readonly (string Name,string Type,string Doc,bool Required)[] RigOptions =
+    [
+        ("plan","string","Plan JSON",true), ("cast","string","Mesh and landmark overrides JSON",false),
+        ("pcc","string","Compiled LOC package",false), ("main","string","Compiled main package",false)
+    ];
+
     static readonly Tool[] Tools =
     [
         new("read_dialogue", "read-dialogue", "The whole conversation: every node and branch, speakers, text, wheel slots, lengths and speech phrases (FaceFX). Read this first, all of it.",
@@ -24,10 +30,12 @@ static class Mcp
              ("include_siblings", "boolean", "also load discovered sibling BioD_* dressing levels into geometry", false), ("out", "string", "output folder", false)]),
         new("style_report", "style", "BioWare's measured cutscene style (shot sizes, cut rhythm, camera motion, gestures, blocking).",
             [("section", "string", "framing | editing | motion | performance | blocking", false)], Sub: "report"),
-        new("plan", "plan", "Generate a new cutscene from a spec file (intent only: beats, marks, walks, moods). Writes plan.json and a beat sheet; no package writes.",
+        new("plan", "plan", "Generate a cutscene from a spec. Writes a plan and beat sheet with camera pacing issues for each variant.",
             [("spec", "string", "path of the spec JSON", true), ("seed", "integer", "variation seed", false), ("variants", "integer", "how many versions", false),
              ("out", "string", "plan.json path (default next to the spec)", false), ("report", "boolean", "return the beat sheet instead of the summary", false)]),
-        new("check", "check", "Validate a plan (camera clearance and visibility over time, BioWare's style ranges, novelty) and the compiled package if present.",
+        new("pacing", "pacing", "Find short shots across dialogue branches and fast or heavy camera moves. Reports skipped silent nodes.",
+            [("plan", "string", "Plan JSON", true), ("dialogue", "string", "Optional read-dialogue JSON instead of the source packages", false)]),
+        new("check", "check", "Validate a plan (camera pacing, clearance, visibility, style ranges, novelty) and the compiled package if present.",
             [("plan", "string", "plan.json", true), ("pcc", "string", "compiled LOC package (default: out/ next to the plan)", false), ("main", "string", "compiled main package", false)]),
         new("preview", "preview", "Render every shot (level geometry + articulated 3D actor skeletons) to contact sheets + interactive storyboard.html, or start/middle/end frames of one node.",
             [("plan", "string", "plan.json", true), ("node", "string", "node id for full-size frames", false), ("out", "string", "output folder", false)]),
@@ -55,13 +63,40 @@ static class Mcp
         new("anim_catalog_build", "anim-catalog", "Build/refresh the measured bone-kinematics + BioWare corpus animation catalog.",
             [("limit", "integer", "max clips to analyze, default 350", false)], Sub: "build"),
         new("anim_catalog_query", "anim-catalog", "Query LE3 animations by real measured kinematics (arm energy, head_nod/head_shake/subtle_hand/expressive_arm tags) and BioWare corpus mood/role usage.",
-            [("tag", "string", "kinematic tag (head_only, head_nod, head_shake, head_tilt, look_down, subtle_hand, expressive_arm, broad_arm, two_arm, body_shift, walk, turn_180)", false),
+              [("description","string","Descriptive motion search such as gentle stationary listener",false),
+               ("tag", "string", "kinematic tag (head_only, head_nod, head_shake, head_tilt, look_down, subtle_hand, expressive_arm, broad_arm, two_arm, body_shift, walk, turn_180)", false),
              ("mood", "string", "BioWare corpus mood (warm, tender, playful, sad, tense, angry, neutral)", false),
              ("role", "string", "speaker | listener", false),
              ("max_arm_energy", "number", "upper bound on measured arm energy (0..100)", false),
              ("min_arm_energy", "number", "lower bound on measured arm energy (0..100)", false),
              ("no_nod", "boolean", "exclude clips with head nods", false),
              ("limit", "integer", "max results, default 30", false)], Sub: "query"),
+        new("assets","assets","List actual mesh, stream and FaceFX exports.",
+            [("pcc","string","Package",true),("query","string","Path substring",false),("bones","boolean","Include bind skeleton",false)]),
+        new("profile","profile","Measure per-character preferences from a dialogue or nodes.jsonl corpus.",
+            [("actor","string","Actor tag",true),("pcc","string","LOC package",false),("main","string","Main package",false),
+             ("conv","string","Conversation",false),("corpus","string","Corpus directory",false),("out","string","Profile JSON",false)]),
+        new("voice","voice","Analyze actual dialogue audio and supplied or approximate word boundaries.",
+            [("pcc","string","LOC package",true),("conv","string","Conversation",true),("main","string","Main package",false),
+             ("node","string","Node",true),("stream","integer","Wwise export",false),("gender","string","female or male",false),
+             ("wave","string","WAV override",false),("words","string","Timed word JSON",false),("out","string","Output JSON",false)]),
+        new("sample","sample","Evaluate skeletal landmarks at a node time.",
+            [.. RigOptions,("node","string","Node",true),("time","number","Seconds",true)]),
+        new("rig_preview","rig-preview","Create a scrubbable WebGL preview with local meshes and contact overlays.",
+            [.. RigOptions,("node","string","Node",true),("fps","integer","Sample rate",false),("geometry","boolean","Include level geometry",false),("out","string","Output HTML",true)]),
+        new("audit","audit","Validate geometry and compiled packages, score acting and measure joints and contacts.",
+            [.. RigOptions,("node","string","Limit motion analysis",false),("fps","integer","Sample rate",false),("out","string","Report JSON",false)]),
+        new("controls","controls","Check installed interop and actual LE3 console functions.",[]),
+        new("session","session","Launch a temporary LE3 preview and execute a local rehearsal script.",
+            [("scene","string","Scene JSON",true),("commands","string","Command file",true),("node","string","Start node",false),
+             ("count","integer","Number of nodes",false),("gender","string","female or male",false),("fps","integer","Step rate",false),("out","string","Output folder",true)]),
+        new("branches","branches","List dialogue routes. Set capture to play each in LE3.",
+            [("scene","string","Scene JSON",true),("node","string","Start node",false),("count","integer","Node limit",false),
+             ("limit","integer","Route limit",false),("capture","boolean","Launch game for each route",false),("out","string","Fresh output folder",false),
+             ("gender","string","female or male",false),("fps","integer","Capture rate",false),("seconds","number","Duration",false)]),
+        new("compare","compare","Synchronize two recorded sequences in a local HTML page.",
+            [("before","string","First capture folder",true),("after","string","Second capture folder",true),
+             ("offset","number","After offset in seconds",false),("out","string","Output HTML",true)]),
         new("search_anims", "search-anims", "Search all indexed LE3 animations across the entire game (sets, sequence names, lengths, source files) so any clip can be imported into the scene.",
             [("query", "string", "space-separated search keywords (e.g. 'kiss', 'hug', 'sit')", true), ("skeleton", "string", "optional skeleton filter (HMM, HMF)", false),
              ("min_length", "number", "minimum length in seconds", false), ("limit", "integer", "max results, default 50", false)]),
@@ -141,6 +176,7 @@ static class Mcp
         try
         {
             var a = new Args(argv);
+            if (tool.Verb == "session") a.Require("commands");
             Env.Configure(a);
             string text = Verbs.Run(tool.Verb, a);
             return new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text ?? "" }) };

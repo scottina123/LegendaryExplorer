@@ -241,7 +241,7 @@ sealed partial class Planner
             if (newBeat || !st.Pose.ContainsKey(a))
             {
                 string wantStance = ResolveStance(beat, a, np.Mood, np.Intimacy);
-                var chosen = PickStancePose(wantStance);
+                var chosen = ProfilePose(a, wantStance) ?? PickStancePose(wantStance);
                 if (chosen != null) st.Pose[a] = $"{chosen.Value.Set}.{chosen.Value.Anim}";
                 if (!st.PosePhase.ContainsKey(a))
                     st.PosePhase[a] = MathF.Round(0.4f + rng.Float() * 3.8f, 2);
@@ -424,6 +424,12 @@ sealed partial class Planner
                 // Apply adjustments after selection and the seeded rate draw so muting
                 // a reaction here doesn't reroll unrelated shots on the next line.
                 if (directedWeight == 0) continue;
+                if (explicitCue==null && profiles.TryGetValue(a, out var profile))
+                {
+                    if (profile.Frequency < 1 && !rng.Chance(profile.Frequency)) continue;
+                    playRate *= role == "listener" ? profile.ListenerRate : profile.SpeakerRate;
+                    weight = Math.Clamp(weight * profile.Weight, 0.01f, 1);
+                }
                 gp.Keys.Add(new GestureKey
                 {
                     T = MathF.Round(t, 3),
@@ -624,6 +630,12 @@ sealed partial class Planner
                     // Encourage genuine upper-body acting on speakers in MCU/two-shots instead of repeating head-only clips.
                     if (role == "speaker" && !tightOnly && meta.ArmEnergy is >= 14f and <= 70f) sc *= 1.45f;
                 }
+                if (profiles.TryGetValue(actor, out var profile))
+                {
+                    var preferences=role=="listener" ? profile.ListenerClips : profile.SpeakerClips;
+                    if (preferences.Count==0) preferences=profile.Clips;
+                    sc *= 1 + MathF.Log(1 + preferences.GetValueOrDefault(c.Set + "." + c.Anim));
+                }
                 valid.Add((c, meta, sc));
             }
             if (valid.Count == 0) return null;
@@ -643,6 +655,13 @@ sealed partial class Planner
             return (picked.Clip, picked.Meta);
         }
 
+        if (cue?.StartsWith("search:",StringComparison.OrdinalIgnoreCase)==true)
+        {
+            var matches=AnimCatalog.Query(description:cue[7..],maxArmEnergy:maxArm,limit:100)
+                .Where(m=>m.Set.StartsWith(actors[actor].Skeleton+"_DL_",StringComparison.OrdinalIgnoreCase))
+                .Take(5).Select(m=>new CuratedClip(m.Set,m.Anim,m.CorpusWeight,m.CorpusBlendIn,m.CorpusBlendOut,m.ArmEnergy<=18));
+            return Choose(matches,maxArm) ?? throw new UsageException($"No compatible gesture for {actor} '{cue}'. Build the animation catalog or refine the description.");
+        }
         // Try curated semantic pool with kinematic cap, then relaxed cap, then catalog-backed mood matches, then safe fallbacks.
         var found = Choose(pool, maxArm)
             ?? Choose(pool, maxArm + 18f);

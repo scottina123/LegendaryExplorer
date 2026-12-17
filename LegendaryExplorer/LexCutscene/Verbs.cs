@@ -24,6 +24,8 @@ static class Verbs
               Write the plan into the packages (backs them up first).
           deploy --plan <plan.json> --dlc <DLC name or dir> [--from <out dir>] [--backup] [--dry-run]
               Copy compiled main + LOC packages into a target DLC folder (auto-locates existing files, verifies SHA-256).
+          pacing --plan <plan.json> [--dialogue <read-dialogue.json>]
+              Recheck visible shot durations and camera motion without writing packages.
           check --plan <plan.json>
               Hard + style + novelty validation of a plan.
           preview --plan <plan.json> [--node E3] --out <dir>
@@ -40,6 +42,17 @@ static class Verbs
               Build or query measured bone-kinematics + BioWare corpus metadata for LE3 animations.
           search-anims --query <keywords> [--skeleton HMM|HMF] [--min-length 0] [--limit 50]
               Search all indexed LE3 AnimSequences across the entire game so any clip can be imported and used.
+          assets --pcc <file or name> [--query text] [--bones]
+          profile --actor <tag> (--corpus <dir> | --pcc <loc> --conv <name> [--main file]) [--out profile.json]
+          voice --pcc <loc> --conv <name> --node E3 [--main file] [--gender female|male] [--stream index | --wave file] [--words json]
+          anim-catalog query --description "gentle stationary listener, minimal head movement"
+          sample --plan file --node E3 --time 1.2 [--pcc compiledLoc --main compiledMain --cast json]
+          rig-preview --plan file --node E3 --out preview.html [--pcc compiledLoc --main compiledMain --cast json --geometry --fps 24]
+          audit --plan file [--node E3 --pcc compiledLoc --main compiledMain --cast json --fps 24 --out audit.json]
+          controls
+          session --scene file --out dir [--node E3 --count 1 --gender female --commands file --fps 30]
+          branches --scene file [--node E3 --limit 8 --count 4] [--capture --out dir --fps 8]
+          compare --before captureDir --after captureDir --out review.html [--offset seconds]
           mcp
               Serve these verbs as MCP tools on stdio.
         """;
@@ -98,7 +111,8 @@ static class Verbs
                     Json.WriteFile(path, plans[i]);
                     string report = Gen.PlanReport.Write(plans[i]);
                     File.WriteAllText(Path.ChangeExtension(path, ".txt"), report);
-                    written.Add(new { plan = path, beatSheet = Path.ChangeExtension(path, ".txt"), seed = plans[i].Seed, nodes = plans[i].Nodes.Count, shots = plans[i].Nodes.Sum(n => n.Shots.Count) });
+                    written.Add(new { plan = path, beatSheet = Path.ChangeExtension(path, ".txt"), seed = plans[i].Seed, nodes = plans[i].Nodes.Count,
+                        shots = plans[i].Nodes.Sum(n => n.Shots.Count), pacingIssues = plans[i].Pacing.Issues.Count });
                 }
                 return a.Flag("report") ? Gen.PlanReport.Write(plans[0]) : Json.Write(written);
             }
@@ -108,7 +122,7 @@ static class Verbs
                 bool inPlace = a.Flag("in-place");
                 string outDir = a.Get("out-dir") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(a.Require("plan"))), "out");
                 var res = Gen.Compiler.Run(plan, outDir, inPlace);
-                return Json.Write(new { res.Loc, res.Main, res.Backups, res.Nodes, res.Shots, res.Gestures, res.MatineesCreated, res.ClipsImported, res.ClipsListed, res.Trashed, res.Warnings });
+                return Json.Write(new { res.Loc, res.Main, res.Backups, res.Nodes, res.Shots, res.Gestures, res.MatineesCreated, res.ClipsImported, res.ClipsListed, res.Trashed, res.Warnings, res.Pacing });
             }
             case "deploy":
             {
@@ -160,6 +174,13 @@ static class Verbs
                     });
                 }
                 return Json.Write(new { dlc = dlcDir, dryRun, files = deployed });
+            }
+            case "pacing":
+            {
+                var plan = Json.ReadFile<Gen.Plan>(a.Require("plan"));
+                var doc = a.Get("dialogue") is { } path ? Json.ReadFile<DialogueDoc>(path)
+                    : DialogueReader.Read(plan.Pcc, plan.Conversation, plan.Main);
+                return Json.Write(Gen.CameraPacing.Review(plan, doc));
             }
             case "check":
             {
@@ -238,14 +259,14 @@ static class Verbs
                         minArmEnergy: minArm,
                         noNod: a.Flag("no-nod"),
                         inPlaceOnly: !a.Flag("all-motion"),
-                        limit: a.Int("limit", 30)));
+                        limit: a.Int("limit", 30), description: a.Get("description")));
                 }
                 throw new UsageException("anim-catalog build | anim-catalog query");
             }
             case "search-anims":
                 return Json.Write(Gen.Clips.SearchCatalog(a.Require("query"), a.Get("skeleton"), a.Float("min-length", 0), (int)a.Float("limit", 50)));
             default:
-                throw new UsageException($"unknown verb '{verb}'");
+                return Studio.Run(verb, a);
         }
     }
 

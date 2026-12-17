@@ -12,6 +12,7 @@ namespace LexCutscene.Gen;
 
 sealed class CheckResult
 {
+    public PacingReport Pacing;
     public bool Ok;
     public List<string> Hard = new();                    // must fix: the scene would look broken
     public List<string> Warnings = new();
@@ -28,7 +29,7 @@ sealed class StyleMeasure
 /// <summary>Hard (geometry, visibility), style (BioWare's ranges) and novelty checks for a plan; optionally the compiled package.</summary>
 static class Checker
 {
-    public static CheckResult Run(Plan plan, string compiledLoc = null, string compiledMain = null)
+    public static CheckResult Run(Plan plan, string compiledLoc = null, string compiledMain = null, DialogueDoc doc = null)
     {
         var res = new CheckResult();
         var style = StyleModel.Load();
@@ -201,7 +202,7 @@ static class Checker
                             res.Warnings.Add($"{np.Id}: speaker {actor} plays head-nod clip {k.Set}.{k.Anim} on a question line");
             }
         }
-        CheckJumpCuts(plan, res);
+        CheckPacing(plan, res, doc, compiledLoc, compiledMain);
         foreach (var (k, list) in values)
         {
             if (!style.Metrics.TryGetValue(k, out var p) || p.N == 0) continue;
@@ -220,49 +221,35 @@ static class Checker
 
     static Vector3 V(float[] a) => new(a[0], a[1], a[2]);
 
-    /// <summary>Flags subtle jump cuts between consecutive conversation nodes (including predecessor -> wheel hub).</summary>
-    static void CheckJumpCuts(Plan plan, CheckResult res)
+    static void CheckPacing(Plan plan, CheckResult res, DialogueDoc doc, string loc, string main)
     {
-        try
+        if (doc == null)
         {
-            if (string.IsNullOrWhiteSpace(plan.Pcc) || !File.Exists(Env.ResolvePackage(plan.Pcc))) return;
-            var doc = DialogueReader.Read(plan.Pcc, plan.Conversation, plan.Main);
-            var byId = plan.Nodes.Where(n => !n.Keep && n.Shots.Count > 0).ToDictionary(n => n.Id, StringComparer.OrdinalIgnoreCase);
-            string StagingKey(NodePlan np) => string.Join("|", np.Facing.OrderBy(k => k.Key).Select(k => $"{k.Key}={(k.Value.Count > 0 ? k.Value[^1].Bone : "")}"));
-
-            foreach (var n in doc.Nodes)
+            try { doc = DialogueReader.Read(loc ?? plan.Pcc, plan.Conversation, main ?? plan.Main); }
+            catch (Exception e) when (e is IOException or UsageException or UnauthorizedAccessException)
             {
-                if (!byId.TryGetValue(n.Id, out var pred)) continue;
-                // Follow through 0-length auto-continue nodes (like R83 -> E92, R88 -> E88) to find the real next shot.
-                var targets = new List<NodePlan>();
-                foreach (var nxId in n.Next)
-                {
-                    if (byId.TryGetValue(nxId, out var direct)) targets.Add(direct);
-                    else if (doc.Node(nxId) is { } mid)
-                        foreach (var nx2 in mid.Next)
-                            if (byId.TryGetValue(nx2, out var indirect)) targets.Add(indirect);
-                }
-                var endKey = pred.Shots[^1].Keys[^1];
-                Vector3 p0 = V(endKey.Pos);
-                Vector3 f0 = MathX.Forward(endKey.Rot[1], endKey.Rot[2]);
-                string st0 = StagingKey(pred);
-                foreach (var next in targets)
-                {
-                    if (next.Id == pred.Id || StagingKey(next) != st0) continue;
-                    var startKey = next.Shots[0].Keys[0];
-                    Vector3 p1 = V(startKey.Pos);
-                    Vector3 f1 = MathX.Forward(startKey.Rot[1], startKey.Rot[2]);
-                    float dPos = Vector3.Distance(p0, p1);
-                    float dAng = MathF.Acos(Math.Clamp(Vector3.Dot(f0, f1), -1f, 1f)) * MathX.Deg;
-                    float dFov = MathF.Abs(startKey.Fov - endKey.Fov);
-                    // Ignore intentional camera holds (identical setup) and clear cuts (>= 24 deg or >= 45 cm or >= 5 deg FOV).
-                    bool intentionalHold = !next.IsWheelHub && dPos < 4f && dAng < 2f && dFov < 1f;
-                    if (!intentionalHold && dPos < 45f && dAng < 24f && dFov < 5f)
-                        res.Warnings.Add($"{pred.Id} -> {next.Id}{(next.IsWheelHub ? " (wheel)" : "")}: jump cut (dPos={dPos:0} cm, dAng={dAng:0} deg, dFov={dFov:0.0})");
-                }
+                res.Warnings.Add($"No dialogue graph for camera pacing ({e.Message}). Checking each line in isolation.");
+                doc = new DialogueDoc { Nodes = plan.Nodes.Select(n => new NodeInfo { Id = n.Id }).ToList() };
             }
         }
-        catch { /* optional check when dialogue package is not present */ }
+        res.Pacing = CameraPacing.Review(plan, doc, CheckJump);
+        foreach (var issue in res.Pacing.Issues) res.Warnings.Add(issue.Reason);
+
+        // Use the same playback edges as the duration check, including chains of skipped nodes.
+        void CheckJump(NodePlan pred, NodePlan next)
+        {
+            static string StagingKey(NodePlan np) => string.Join("|", np.Facing.OrderBy(k => k.Key).Select(k => $"{k.Key}={k.Value.LastOrDefault()?.Bone}"));
+            if (StagingKey(pred) != StagingKey(next) || pred.Fade != null) return;
+            var a = Scene.CamAt(pred.Shots[^1], pred.Shots[^1].End);
+            var b = Scene.CamAt(next.Shots[0], next.Shots[0].Start);
+            float dPos = Vector3.Distance(a.Pos, b.Pos);
+            float dot = Vector3.Dot(MathX.Forward(a.Pitch, a.Yaw), MathX.Forward(b.Pitch, b.Yaw));
+            float dAng = MathF.Acos(Math.Clamp(dot, -1f, 1f)) * MathX.Deg;
+            float dFov = MathF.Abs(b.Fov - a.Fov);
+            if (dPos < 4f && dAng < 2f && dFov < 1f) return;
+            if (dPos < 45f && dAng < 24f && dFov < 5f)
+                res.Warnings.Add($"{pred.Id} -> {next.Id}: jump cut (dPos={dPos:0} cm, dAng={dAng:0} deg, dFov={dFov:0.0})");
+        }
     }
 
     /// <summary>Reads the compiled package back: broken references, director cuts to missing groups, unknown bones, unlisted clips.</summary>
@@ -366,9 +353,74 @@ static class Checker
                 bool reinforce = ci > 0 && (cuts[ci].GetProp<FloatProperty>("Time")?.Value ?? 99) <= 0.40f
                     && string.Equals(cuts[ci].GetProp<NameProperty>("TargetCamGroup")?.Value.Instanced,
                                      cuts[ci - 1].GetProp<NameProperty>("TargetCamGroup")?.Value.Instanced, StringComparison.OrdinalIgnoreCase);
-                if (!reinforce) logicalCuts++;
+                if (reinforce) continue;
+                float actual = cuts[ci].GetProp<FloatProperty>("Time")?.Value ?? -1;
+                if (logicalCuts < np.Shots.Count && Math.Abs(actual-np.Shots[logicalCuts].Start)>.025f)
+                    res.Package.Add($"{np.Id}: cut {logicalCuts+1} at {actual:0.000}s, expected {np.Shots[logicalCuts].Start:0.000}s");
+                logicalCuts++;
             }
             if (logicalCuts != np.Shots.Count) res.Package.Add($"{np.Id}: {logicalCuts} cuts written for {np.Shots.Count} shots");
+            var direction=plan.Spec?.Directions.GetValueOrDefault(np.Id);
+            if (direction?.FaceCurves?.Count > 0 || np.Gaze?.Any(q => q.EyePitch.HasValue) == true)
+            {
+                int checkedLines = 0;
+                foreach (bool male in new[] { false, true })
+                {
+                    if (conv.GetFaceFX(node.IsReply ? -2 : node.SpeakerIndex, male) is not ExportEntry fx || fx.FileRef != pcc) continue;
+                    string name = $"FXA_{node.LineStrRef}_{(male ? "M" : "F")}";
+                    var set = ObjectBinary.From<FaceFXAnimSet>(fx);
+                    var line = set.Lines.FirstOrDefault(l => l.NameAsString.Equals(name, StringComparison.OrdinalIgnoreCase));
+                    if (line == null) continue;
+                    checkedLines++;
+                    if (line.NumKeys.Count != line.AnimationNames.Count || line.NumKeys.Sum() != line.Points.Count)
+                    {
+                        res.Package.Add($"{np.Id}: invalid FaceFX point counts on {name}");
+                        continue;
+                    }
+                    int Curve(string s) => line.AnimationNames.FindIndex(i => set.Names[i].Equals(s, StringComparison.OrdinalIgnoreCase));
+                    if (np.Gaze?.Any(q => q.EyePitch.HasValue) == true && Curve("Gaze_Eye_Pitch") < 0)
+                        res.Package.Add($"{np.Id}: missing gaze pitch on {name}");
+                    foreach (var (channel, points) in direction?.FaceCurves ?? [])
+                    {
+                        int index = Curve(channel);
+                        int first = line.NumKeys.Take(index).Sum();
+                        if (index < 0 || line.NumKeys[index] != points.Count || points.Where((k,i) =>
+                            Math.Abs(line.Points[first+i].time - k.T) > .002f || Math.Abs(line.Points[first+i].weight - k.Value) > .002f).Any())
+                            res.Package.Add($"{np.Id}: FaceFX {channel} differs on {name}");
+                    }
+                }
+                if (checkedLines == 0) res.Package.Add($"{np.Id}: no local FaceFX line for the authored performance");
+            }
+            if (direction?.DualFocus==true || direction?.FocusKeys!=null)
+            {
+                var track=groups.SelectMany(Tracks).FirstOrDefault(t=>t.ClassName=="BioEvtSysTrackDOF");
+                var keys=track?.GetProperty<ArrayProperty<StructProperty>>("m_aDOFData");
+                var times=track?.GetProperty<ArrayProperty<StructProperty>>("m_aTrackKeys");
+                if (keys?.Count!=np.Dof.Count || times?.Count!=np.Dof.Count) res.Package.Add($"{np.Id}: missing or incomplete focus track");
+                else for (int i=0;i<keys.Count;i++)
+                {
+                    var k=np.Dof[i];
+                    bool Diff(string field,float expected) => Math.Abs((keys[i].GetProp<FloatProperty>(field)?.Value ?? -99)-expected)>.01f;
+                    if (Diff("fFocusDistance",k.Focus) || Diff("fFocusInnerRadius",k.Inner) || Diff("fInterpolateSeconds",k.InterpolateSeconds)
+                        || Diff("fBlurKernelSize",k.Blur) || Math.Abs((times[i].GetProp<FloatProperty>("fTime")?.Value ?? -1)-k.T)>.01f)
+                        res.Package.Add($"{np.Id}: focus key {i+1} differs from plan");
+                }
+            }
+            foreach (var cues in (np.Gaze ?? []).GroupBy(q=>q.Actor))
+            {
+                string Name(string tag) => tag==plan.OwnerTag ? "Owner" : tag;
+                var track=groups.SelectMany(Tracks).FirstOrDefault(t=>t.ClassName=="BioEvtSysTrackLookAt" &&
+                    t.GetProperty<NameProperty>("m_nmFindActor")?.Value.Instanced==Name(cues.Key));
+                var times=track?.GetProperty<ArrayProperty<StructProperty>>("m_aTrackKeys");
+                var keys=track?.GetProperty<ArrayProperty<StructProperty>>("m_aLookAtKeys");
+                foreach (var q in cues)
+                {
+                    int i=times?.ToList().FindIndex(t=>Math.Abs((t.GetProp<FloatProperty>("fTime")?.Value ?? -1)-q.T)<.01f) ?? -1;
+                    if (i<0 || keys==null || i>=keys.Count || keys[i].GetProp<BoolProperty>("bEnabled")?.Value!=(q.Target!="none")
+                        || q.Target!="none" && keys[i].GetProp<NameProperty>("nmFindActor")?.Value.Instanced!=Name(q.Target))
+                        res.Package.Add($"{np.Id}: {q.Actor} gaze differs at {q.T:0.00}s");
+                }
+            }
             foreach (var c in cuts)
                 if (c.GetProp<NameProperty>("TargetCamGroup")?.Value.Instanced is { } cam && !names.Contains(cam)) res.Package.Add($"{np.Id}: director cuts to {cam}, which is not a group");
             foreach (var t in groups.SelectMany(Tracks).Where(t => t.ClassName == "BioEvtSysTrackSetFacing"))

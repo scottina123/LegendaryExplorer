@@ -51,6 +51,7 @@ sealed class Scene
                     if (Root(walk.Set, walk.Anim) is { } c)
                     {
                         float ct = Math.Clamp((t - walk.T) * walk.Rate, 0f, c.Length);
+                        ct = walk.Stride?.At(ct,walk.StartOffset) ?? ct;
                         o += MathX.Local(new Vector3(c.At(ct), 0), kWalk.Yaw);
                         liveYaw = MathX.Wrap(kWalk.Yaw + c.YawAt(ct));
                     }
@@ -87,6 +88,7 @@ sealed class Scene
                 if (walk != null && Root(walk.Set, walk.Anim) is { } c)
                 {
                     float ct = walk.StartOffset + Math.Max(0, t - walk.T) * walk.Rate;
+                    ct = walk.Stride?.At(ct,walk.StartOffset) ?? ct;
                     if (ct < c.Length)
                     {
                         o += MathX.Local(new Vector3(c.At(ct), 0), kBase.Yaw);
@@ -133,9 +135,10 @@ sealed class Scene
         return new Pose
         {
             Pos = Vector3.Lerp(new(a.Pos[0], a.Pos[1], a.Pos[2]), new(b.Pos[0], b.Pos[1], b.Pos[2]), u),
+            Roll = a.Rot[0] + MathX.Wrap(b.Rot[0] - a.Rot[0]) * u,
             Pitch = MathX.Lerp(a.Rot[1], b.Rot[1], u), Yaw = a.Rot[2] + MathX.Wrap(b.Rot[2] - a.Rot[2]) * u, Fov = MathX.Lerp(a.Fov, b.Fov, u),
         };
-        static Pose P(CamKey k) => new() { Pos = new(k.Pos[0], k.Pos[1], k.Pos[2]), Pitch = k.Rot[1], Yaw = k.Rot[2], Fov = k.Fov };
+        static Pose P(CamKey k) => new() { Pos = new(k.Pos[0], k.Pos[1], k.Pos[2]), Roll = k.Rot[0], Pitch = k.Rot[1], Yaw = k.Rot[2], Fov = k.Fov };
     }
 
     public static string Partner(NodePlan np, string subject) => subject == np.Speaker ? np.Listener : np.Speaker;

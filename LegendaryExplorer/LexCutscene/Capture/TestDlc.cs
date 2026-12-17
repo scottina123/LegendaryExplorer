@@ -30,6 +30,8 @@ sealed class CaptureScene
     public Vector3 Start;
     /// <summary>Optional fast-capture start node (e.g. "E44" or "R69"): jumps straight to this node.</summary>
     public string StartNode;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? PreviewLead; // temporary direct link from a spoken entry to the chosen reply
     /// <summary>Optional fast-capture node count limit (0 = play entire path to end).</summary>
     public int MaxNodes;
     /// <summary>Use the original client resolution for inspecting fine movement or focus.</summary>
@@ -63,16 +65,27 @@ static class TestDlc
         public List<string> Notes = new();
     }
 
-    public static Result Build(CaptureScene scene)
+    public const string HoldingMap = "LexCutHolding";
+
+    public static Result Refresh(CaptureScene scene)
+    {
+        var res = new Result { Dir = Root };
+        res.Files.Add(CopyMain(scene, res));
+        res.Files.Add(CopyLoc(scene, res));
+        return res;
+    }
+
+    public static Result Build(CaptureScene scene, bool session = false)
     {
         Env.InitLib();
-        Remove();
+        if (Directory.Exists(Root)) throw new UsageException($"Existing preview DLC at {Root}");
         Directory.CreateDirectory(Cooked);
         var res = new Result { Dir = Root };
         WriteMount();
         WriteCoalesced();
         WriteTlk();
         res.Files.Add(WriteMap(scene));
+        if (session) res.Files.Add(WriteMap(scene,HoldingMap));
         res.Files.Add(CopyMain(scene, res));
         res.Files.Add(CopyLoc(scene, res));
         return res;
@@ -138,9 +151,9 @@ static class TestDlc
                 [new LegendaryExplorerCore.TLK.TLKStringRef(TlkId, "LexCut Test")]);
     }
 
-    static string WriteMap(CaptureScene scene)
+    static string WriteMap(CaptureScene scene, string mapName = Map)
     {
-        using var map = MEPackageHandler.OpenMEPackageFromStream(MEPackageHandler.CreateEmptyLevelStream(Map, MEGame.LE3), Map + ".pcc");
+        using var map = MEPackageHandler.OpenMEPackageFromStream(MEPackageHandler.CreateEmptyLevelStream(mapName, MEGame.LE3), mapName + ".pcc");
         var world = map.Exports.First(e => e.ClassName == "World");
         var level = map.Exports.First(e => e.ClassName == "Level");
         var info = map.Exports.First(e => e.ClassName == "BioWorldInfo");
@@ -166,6 +179,7 @@ static class TestDlc
             if (!levels.Any(l => l.Equals(baseHench, StringComparison.OrdinalIgnoreCase)) && Env.TryResolvePackage(baseHench) != null)
                 levels.Insert(levels.IndexOf(nc), baseHench);
         }
+        if (mapName == HoldingMap) levels.Clear();
         foreach (var lv in levels)
         {
             var ls = new ExportEntry(map, world, map.GetNextIndexedName("LevelStreamingKismet"),
@@ -199,7 +213,7 @@ static class TestDlc
         startExp.RemoveProperty("Location"); startExp.WriteProperty(CommonStructs.Vector3Prop(scene.Start, "location"));
         map.AddToLevelActorsIfNotThere(startExp);
 
-        string path = Path.Combine(Cooked, Map + ".pcc");
+        string path = Path.Combine(Cooked, mapName + ".pcc");
         map.Save(path);
         return path;
     }
@@ -292,7 +306,12 @@ static class TestDlc
             {
                 // Find an entry that already links to sr (or fall back to the first starting entry and retarget a cloned link).
                 // Keep its real nExportID intact: ME3 requires the starting entry to have a valid matinee export ID to enter conversation mode.
-                int pe = -1; StructProperty pickLink = null;
+                int pe = scene.PreviewLead ?? -1; StructProperty pickLink = null;
+                if (pe >= 0)
+                {
+                    pickLink = Links(pe).FirstOrDefault()?.DeepClone() ?? throw new UsageException("No reply link on spoken lead-in");
+                    pickLink.Properties.AddOrReplaceProp(new IntProperty(sr, "nIndex"));
+                }
                 for (int e = 0; e < entries.Count && pe < 0; e++)
                     foreach (var l in Links(e))
                         if (l.GetProp<IntProperty>("nIndex")?.Value == sr) { pe = e; pickLink = l; break; }
@@ -339,9 +358,24 @@ static class TestDlc
             pick.Properties.AddOrReplaceProp(new StrProperty("", "sParaphrase"));
             pick.Properties.AddOrReplaceProp(new EnumProperty("REPLY_CATEGORY_DEFAULT", "EReplyCategory", MEGame.LE3, "Category"));
             entries[e].Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>([pick], "ReplyListNew"));
+            if (want != null)
+            {
+                replies[Idx(pick)].Properties.AddOrReplaceProp(new IntProperty(-1, "nConditionalFunc"));
+                replies[Idx(pick)].Properties.AddOrReplaceProp(new BoolProperty(false, "bFireConditional"));
+            }
             res.Notes.Add($"E{e}: plays R{Idx(pick)}");
         }
 
+        // A scripted route may also choose an entry behind a conditional reply.
+        foreach (var (key,target) in scene.Choices.Where(p=>p.Key.StartsWith("R",StringComparison.OrdinalIgnoreCase)))
+        {
+            if (!int.TryParse(key.AsSpan(1),out int index) || index<0 || index>=replies.Count ||
+                !target.StartsWith('E') || !int.TryParse(target.AsSpan(1),out int e) || !Next(replies[index]).Contains(e))
+                throw new UsageException($"Invalid branch {key} to {target}");
+            replies[index].Properties.AddOrReplaceProp(new ArrayProperty<IntProperty>([new IntProperty(e)],"EntryList"));
+            entries[e].Properties.AddOrReplaceProp(new IntProperty(-1,"nConditionalFunc"));
+            entries[e].Properties.AddOrReplaceProp(new BoolProperty(false,"bFireConditional"));
+        }
         // The path the linearised conversation takes (first start node, first entry of each reply).
         // When MaxNodes > 0, cut the chain cleanly right after MaxNodes played nodes so LE3 finishes quickly.
         var startList = props.GetProp<ArrayProperty<IntProperty>>("m_StartingList");

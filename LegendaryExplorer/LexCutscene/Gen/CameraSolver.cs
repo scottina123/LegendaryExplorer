@@ -7,7 +7,7 @@ namespace LexCutscene.Gen;
 
 sealed class Pose
 {
-    public Vector3 Pos; public float Pitch, Yaw, Fov;
+    public Vector3 Pos; public float Roll, Pitch, Yaw, Fov;
     public Pose Clone() => (Pose)MemberwiseClone();
 }
 

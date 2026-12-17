@@ -22,7 +22,8 @@ sealed partial class Planner
     {
         public string Who, From, To, Set, Anim; public RootCurve Clip;
         public bool AnchorAtStart, NoTurn;
-        public float At, Offset, ClipEnd, Rate, Arrive, Yaw, FinalYaw, StartYaw;
+        public float At, Offset, ClipEnd, Rate, Arrive, Yaw, FinalYaw, StartYaw, Ease;
+        float ClipTime(float t) => StrideEdit.Warp(Offset+(t-At)*Rate,Offset,AnchorAtStart ? ClipEnd : Clip.Length,Ease);
         public string TurnSet, TurnAnim; public RootCurve TurnClip;
         public float TurnRate, TurnEnd, TurnAlignDeg;
         public Vector3 StartPos, Dest;
@@ -30,7 +31,7 @@ sealed partial class Planner
         {
             if (t >= Arrive) return Dest;
             if (t <= At) return AnchorAtStart ? StartPos : Dest + MathX.Local(new Vector3(Clip.At(Offset), 0), Yaw);
-            float ct = Offset + (t - At) * Rate;
+            float ct = ClipTime(t);
             if (AnchorAtStart) return StartPos + MathX.Local(new Vector3(Clip.At(MathF.Min(ct, ClipEnd)), 0), Yaw);
             return Dest + MathX.Local(new Vector3(Clip.At(ct), 0), Yaw);
         }
@@ -39,7 +40,7 @@ sealed partial class Planner
             if (t < At) return StartYaw;
             if (t < Arrive)
             {
-                float ct = Offset + (t - At) * Rate;
+                float ct = ClipTime(t);
                 if (AnchorAtStart) ct = MathF.Min(ct, ClipEnd);
                 return MathX.Wrap(Yaw + Clip.YawAt(ct));
             }
@@ -138,14 +139,18 @@ sealed partial class Planner
     Plan Run()
     {
         SetupCast();
+        PrepareProfiles();
         AssignBeats();
         SetupMarks();
         StageMoments();
         AllocateBones();
         GenerateNodes();
+        if (spec.Continuity) Acting.Restrain(plan, doc);
         foreach (var (name, m) in marks)
             plan.Marks[name] = new MarkPlan { Pos = MathX.A(m.Pos), Yaw = MathF.Round(m.Yaw ?? 0, 1), Bone = m.Bone, Pinned = m.Pinned };
         foreach (var (k, v) in actors) plan.Actors[k] = v;
+        plan.Pacing = CameraPacing.Review(plan, doc);
+        log($"camera pacing: {plan.Pacing.Issues.Count} for review, {plan.Pacing.SkippedNodes.Count} nodes counted as zero seconds");
         plan.Notes.Add($"camera solver: {solver.Attempts} framings tried, {solver.Rejected} rejected" +
                        (solver.Reasons.Count > 0 ? " (" + string.Join("; ", solver.Reasons.OrderByDescending(r => r.Value).Take(5).Select(r => $"{r.Key} {r.Value}")) + ")" : ""));
         return plan;
@@ -170,7 +175,7 @@ sealed partial class Planner
     }
 
     string ResolveTag(string tag) =>
-        tag.Equals("Owner", StringComparison.OrdinalIgnoreCase) ? doc.OwnerTag
+        string.Equals(tag,"Owner",StringComparison.OrdinalIgnoreCase) ? doc.OwnerTag
         : cast.FirstOrDefault(c => c.Equals(tag, StringComparison.OrdinalIgnoreCase)) ?? throw new UsageException($"'{tag}' is not an actor in {doc.Conversation} (cast: {string.Join(", ", cast)})");
 
     /// <summary>Beat ranges expand along the dialogue flow; every other node inherits the beat of the node before it.</summary>
@@ -413,6 +418,7 @@ sealed partial class Planner
             : MathF.Max(n.Text is { Length: > 0 } ? 1.5f : 1.0f, (n.SpeechEnd ?? 0) + 0.5f);
         np.SpeechStart = n.Phrases is { Count: > 0 } ? n.Phrases[0].Start : n.VoStart;
         np.SpeechEnd = n.SpeechEnd ?? (n.Text is { Length: > 0 } ? np.Length - 0.3f : np.SpeechStart);
+        if (nodeDir?.Voice != null) ApplyVoice(n, np, nodeDir);
         if (np.CreateMatinee) np.Notes.Add($"no matinee: one will be created ({np.Length:0.0}s)");
 
         // Blocking for this node: the beat's assignments on entering a new beat, else where the flow left everyone.
@@ -438,12 +444,36 @@ sealed partial class Planner
             st.At[tag] = w.To;
         }
         var walkAt = nodeWalks.ToDictionary(w => ResolveTag(w.Who), w => MathF.Max(0f, w.At), StringComparer.OrdinalIgnoreCase);
+        foreach (var w in nodeWalks.Where(w => w.TogetherWith != null))
+        {
+            var leader = nodeWalks.SingleOrDefault(x => ResolveTag(x.Who) == ResolveTag(w.TogetherWith));
+            if (leader == null || leader.TogetherWith != null || w.Stagger < 0)
+                throw new UsageException($"{n.Id}: togetherWith requires an independent leader and nonnegative stagger");
+            walkAt[ResolveTag(w.Who)] = leader.At + w.Stagger;
+        }
         foreach (var w in nodeWalks)
         {
             string tag = ResolveTag(w.Who);
             string from = start.At.GetValueOrDefault(tag);
-            var wp = from == null || from == w.To ? null : PlanWalk(tag, from, w.To, w.At, w.NoTurn, start, st, np, walks, walkAt);
-            if (wp != null) walks[tag] = wp;
+            var wp = from == null || from == w.To ? null : PlanWalk(tag, from, w.To, walkAt[tag], w.NoTurn, start, st, np, walks, walkAt);
+            if (wp == null)
+            {
+                if (w.ArriveAt!=null || w.PlantFeet || w.Ease!=0 || w.Anticipate!=0 || w.TogetherWith!=null)
+                    throw new UsageException($"{n.Id}: no valid walk path for {tag} to {w.To}");
+                continue;
+            }
+            wp.Ease=w.Ease;
+            if (w.ArriveAt is float arrival)
+            {
+                float turn=wp.TurnEnd-wp.Arrive;
+                float rate=wp.Rate*(wp.Arrive-wp.At)/(arrival-wp.At);
+                if (arrival<=wp.At || arrival+turn>np.Length || rate is < .5f or > 1.5f)
+                    throw new UsageException($"{n.Id}: arrival {arrival} cannot fit {tag}'s walk and turn at 0.5x to 1.5x");
+                wp.Arrive=arrival; wp.TurnEnd=arrival+turn; wp.Rate=rate;
+                np.Gestures[tag].Keys.Single(k=>k.Why=="walk").Rate=rate;
+                np.Notes.Add($"{tag} adjusted walk rate to {rate:0.00}x for arrival at {arrival:0.00}s");
+            }
+            walks[tag]=wp;
         }
         if (walks.Count > 0) st.EndCam = null;
 
@@ -618,6 +648,17 @@ sealed partial class Planner
         {
             st.HeldPairPose.Clear();
             st.HeldPairUntil = null;
+        }
+        DirectPerformance(np, nodeDir, nodeWalks, walks);
+        if (moment != null)
+        {
+            DirectCamera(np, nodeDir, BodiesAt);
+            if (nodeDir?.CameraPath != null || nodeDir?.MatchFrom != null)
+            {
+                st.EndShot = np.Shots[^1];
+                st.EndKeys = st.EndShot.Keys.ToList();
+                st.EndCam = Scene.CamAt(st.EndShot,np.Length);
+            }
         }
         np.Novelty = Novelty(np, yaw);
         st.Beat = b;

@@ -19,7 +19,8 @@ sealed class AnimMeta
     public float Drift, EndDisp, StartYaw, EndYaw, YawSweep;
     // Head & neck motion (degrees relative to rest/frame 0)
     public float HeadPitchRange, HeadYawRange, HeadRollRange, HeadLookDown;
-    public int NodCycles, ShakeCycles;
+    public int NodCycles, ShakeCycles, Reversals;
+    public float PeakHeadSpeed, PeakPitch, PeakYaw, PeakRoll, EndPitch, EndYawDelta, EndRoll;
     // Upper-body & arm motion (degrees of joint rotation over clip)
     public float LeftArmDeg, RightArmDeg, ArmEnergy, TorsoSwayDeg;
     public bool TwoHanded, HighArm, IsInPlace;
@@ -50,7 +51,7 @@ static class AnimCatalog
     static bool dirty;
     static readonly Dictionary<string, (float Length, PoseSample[] Frames)> poseCache = new(StringComparer.OrdinalIgnoreCase);
 
-    static string CachePath => Path.Combine(Env.DataDir, "anim_catalog_v3.json");
+    static string CachePath => Path.Combine(Env.DataDir, "anim_catalog_v5.json");
 
     static void EnsureLoaded()
     {
@@ -141,9 +142,10 @@ static class AnimCatalog
         return new { path = CachePath, total = cache.Values.Count(v => v != null), analyzed, cached = skipped, failed };
     }
 
-    public static List<AnimMeta> Query(string tag = null, string mood = null, string role = null, float? maxArmEnergy = null, float? minArmEnergy = null, bool noNod = false, bool inPlaceOnly = true, int limit = 30)
+    public static List<AnimMeta> Query(string tag = null, string mood = null, string role = null, float? maxArmEnergy = null, float? minArmEnergy = null, bool noNod = false, bool inPlaceOnly = true, int limit = 30, string description = null)
     {
         EnsureLoaded();
+        if (!string.IsNullOrWhiteSpace(description) && cache.Count<25) Build(Console.Error.WriteLine,220);
         IEnumerable<AnimMeta> q = cache.Values.Where(v => v != null);
         if (inPlaceOnly) q = q.Where(v => v.IsInPlace);
         if (!string.IsNullOrEmpty(tag)) q = q.Where(v => v.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
@@ -152,7 +154,10 @@ static class AnimCatalog
         if (string.Equals(role, "listener", StringComparison.OrdinalIgnoreCase)) q = q.Where(v => v.CorpusListener > 0 || v.Tags.Contains("body_shift") || v.Tags.Contains("head_tilt"));
         if (maxArmEnergy is { } hi) q = q.Where(v => v.ArmEnergy <= hi);
         if (minArmEnergy is { } lo) q = q.Where(v => v.ArmEnergy >= lo);
-        if (noNod) q = q.Where(v => !v.Tags.Contains("head_nod"));
+        if (noNod) q = q.Where(v => v.NodCycles == 0 && !v.Tags.Contains("head_nod") && !v.Anim.Contains("Nod", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(description))
+            return q.Select(v => (Clip:v, Rank:Acting.Score(v,description))).Where(x=>x.Rank>0)
+                .OrderByDescending(x=>x.Rank).ThenByDescending(x=>x.Clip.CorpusCount).Take(Math.Clamp(limit,1,100)).Select(x=>x.Clip).ToList();
         return q.OrderByDescending(v => v.CorpusCount).ThenBy(v => v.ArmEnergy).Take(Math.Clamp(limit, 1, 100)).ToList();
     }
 
@@ -206,7 +211,7 @@ static class AnimCatalog
         var activeHead = headBones.Where(i => i >= 0 && seq.RawAnimationData[i].Rotations.Count > 1).ToList();
         if (activeHead.Count > 0)
         {
-            int samples = 24;
+            int samples = Math.Clamp(seq.NumFrames, 3, 600);
             var pitches = new float[samples]; var yaws = new float[samples]; var rolls = new float[samples];
             for (int s = 0; s < samples; s++)
             {
@@ -228,6 +233,7 @@ static class AnimCatalog
             m.HeadYawRange = MathF.Round(yaws.Max() - yaws.Min(), 1);
             m.HeadRollRange = MathF.Round(rolls.Max() - rolls.Min(), 1);
             m.HeadLookDown = MathF.Round(MathF.Max(0, -pitches.Min()), 1);
+            Acting.Measure(m, pitches, yaws, rolls);
             m.NodCycles = CountOscillations(pitches, 6f);
             m.ShakeCycles = CountOscillations(yaws, 8f);
         }

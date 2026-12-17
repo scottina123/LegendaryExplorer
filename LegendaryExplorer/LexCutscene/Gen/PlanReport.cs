@@ -11,6 +11,13 @@ static class PlanReport
         sb.AppendLine($"# {p.Conversation}  seed {p.Seed}  stage {p.StageTag}");
         foreach (var (name, m) in p.Marks) sb.AppendLine($"mark {name,-14} {m.Pos[0]:0},{m.Pos[1]:0},{m.Pos[2]:0}  yaw {m.Yaw:0}  bone {m.Bone}");
         foreach (var note in p.Notes) sb.AppendLine("note: " + note);
+        if (p.Pacing is { } pacing)
+        {
+            sb.AppendLine($"Camera pacing · {pacing.Issues.Count} for review");
+            if (pacing.SkippedNodes.Count > 0)
+                sb.AppendLine($"  Assumed skipped during playback: {string.Join(", ", pacing.SkippedNodes)}");
+            foreach (var issue in pacing.Issues) sb.AppendLine("  ! " + issue.Reason);
+        }
         var unreachable = p.Nodes.Where(n => n.Keep && n.Notes.Any(x => x.StartsWith("unreachable"))).Select(n => n.Id).ToList();
         if (unreachable.Count > 0) sb.AppendLine($"left as is (no start node leads there): {string.Join(" ", unreachable)}");
         int beat = -1;

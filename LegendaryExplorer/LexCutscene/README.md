@@ -16,6 +16,17 @@ and when people gesture.
 The agent's job is directing: read the whole dialogue, look at the level, and decide what each part of the scene
 is about. The tool turns that into keys. If a result looks wrong, change the spec or the seed. Do not edit keys.
 
+## Performance tools
+
+Every generated variant gets a [camera pacing review](Performance.md#camera-pacing).
+Check the beat sheet for short reactions, skipped silent nodes and fast or heavy camera moves.
+Run `lexcut pacing --plan plan.json` to review an edited plan. The checks leave your timing and framing intact.
+
+See the [performance and rehearsal guide](Performance.md) for word cues, gaze and expression curves,
+character profiles, camera paths, contact correction, foot planting, the skinned WebGL viewer, branch
+capture and in-game testing. These controls are optional. Use `audit` with the compiled package paths
+to check the saved result against its plan.
+
 ## Build
 
 ```
