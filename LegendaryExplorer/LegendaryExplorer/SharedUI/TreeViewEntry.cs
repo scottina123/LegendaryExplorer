@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
@@ -261,6 +262,14 @@ namespace LegendaryExplorer.SharedUI
             _subTextVersion++;
             loadedSubtext = false;
             SubText = null;
+        }
+
+        public void RefreshSubTextIfLoaded()
+        {
+            if (loadedSubtext)
+            {
+                RefreshSubText();
+            }
         }
 
         private readonly string _displayName;
@@ -519,6 +528,45 @@ namespace LegendaryExplorer.SharedUI
                                     }
                                 }
                                 break;
+                            case "BioConversation":
+                                if (Settings.Global_UseOwnerFriendlyNames)
+                                {
+                                    if (ConversationOwnerFriendlyNameResolver.TryGetConversationOwnerFriendlyName(ee, out var ownerFriendlyName))
+                                    {
+                                        if (!string.IsNullOrWhiteSpace(ownerFriendlyName))
+                                        {
+                                            _subtext = $"owner ({ownerFriendlyName})";
+                                        }
+                                    }
+                                    else
+                                    {
+                                        var capturedExport = ee;
+                                        int capturedSubTextVersion = _subTextVersion;
+                                        _ = ConversationOwnerFriendlyNameResolver.ResolveConversationOwnerFriendlyNameAsync(capturedExport)
+                                            .ContinueWith(task =>
+                                            {
+                                                if (task.IsFaulted || task.IsCanceled)
+                                                    return;
+
+                                                var resolved = task.Result;
+                                                if (!string.IsNullOrWhiteSpace(resolved) && Settings.Global_UseOwnerFriendlyNames)
+                                                {
+                                                    Application.Current?.Dispatcher?.BeginInvoke(() =>
+                                                    {
+                                                        if (Settings.Global_UseOwnerFriendlyNames &&
+                                                            ReferenceEquals(Entry, capturedExport) &&
+                                                            _subTextVersion == capturedSubTextVersion &&
+                                                            string.IsNullOrEmpty(_subtext))
+                                                        {
+                                                            _subtext = $"owner ({resolved})";
+                                                            OnPropertyChanged(nameof(SubText));
+                                                        }
+                                                    }, DispatcherPriority.Background);
+                                                }
+                                            }, TaskScheduler.Default);
+                                    }
+                                }
+                                break;
                         }
 
                         {
@@ -527,9 +575,9 @@ namespace LegendaryExplorer.SharedUI
                             if (findActor != null && findActor.Value.Name != "None")
                             {
                                 string actorName = findActor.Value.Instanced;
-                                if (actorName == "Owner")
+                                if (actorName == "Owner" && Settings.Global_UseOwnerFriendlyNames)
                                 {
-                                    if (ConversationExtended.TryGetCachedOwnerTag(ee, out var cachedOwnerTag))
+                                    if (ConversationOwnerFriendlyNameResolver.TryGetOwnerFriendlyNameForExport(ee, out var cachedOwnerTag))
                                     {
                                         if (!string.IsNullOrEmpty(cachedOwnerTag))
                                         {
@@ -538,31 +586,36 @@ namespace LegendaryExplorer.SharedUI
                                     }
                                     else
                                     {
-                                        // Resolve in background and surgically update the subtext
+                                        // Resolve in background (deduplicated) and surgically update the subtext
                                         // without re-computing the entire subtext (avoids layout thrashing)
                                         var capturedExport = ee;
                                         int capturedSubTextVersion = _subTextVersion;
-                                        Task.Run(() =>
-                                        {
-                                            var resolved = ConversationExtended.ResolveOwnerTagFromExport(capturedExport);
-                                            if (!string.IsNullOrEmpty(resolved))
+                                        _ = ConversationOwnerFriendlyNameResolver.ResolveOwnerFriendlyNameForExportAsync(capturedExport)
+                                            .ContinueWith(task =>
                                             {
-                                                var resolvedName = $"Owner ({resolved})";
-                                                Application.Current?.Dispatcher?.BeginInvoke(() =>
+                                                if (task.IsFaulted || task.IsCanceled)
+                                                    return;
+
+                                                var resolved = task.Result;
+                                                if (!string.IsNullOrEmpty(resolved) && Settings.Global_UseOwnerFriendlyNames)
                                                 {
-                                                    // Only update if subtext still starts with unresolved "Owner"
-                                                    if (ReferenceEquals(Entry, capturedExport) &&
-                                                        _subTextVersion == capturedSubTextVersion &&
-                                                        _subtext != null &&
-                                                        _subtext.StartsWith("Owner", StringComparison.Ordinal) &&
-                                                        !_subtext.StartsWith("Owner (", StringComparison.Ordinal))
+                                                    var resolvedName = $"Owner ({resolved})";
+                                                    Application.Current?.Dispatcher?.BeginInvoke(() =>
                                                     {
-                                                        _subtext = resolvedName + _subtext.Substring("Owner".Length);
-                                                        OnPropertyChanged(nameof(SubText));
-                                                    }
-                                                }, DispatcherPriority.Background);
-                                            }
-                                        });
+                                                        // Only update if subtext still starts with unresolved "Owner"
+                                                        if (Settings.Global_UseOwnerFriendlyNames &&
+                                                            ReferenceEquals(Entry, capturedExport) &&
+                                                            _subTextVersion == capturedSubTextVersion &&
+                                                            _subtext != null &&
+                                                            _subtext.StartsWith("Owner", StringComparison.Ordinal) &&
+                                                            !_subtext.StartsWith("Owner (", StringComparison.Ordinal))
+                                                        {
+                                                            _subtext = resolvedName + _subtext.Substring("Owner".Length);
+                                                            OnPropertyChanged(nameof(SubText));
+                                                        }
+                                                    }, DispatcherPriority.Background);
+                                                }
+                                            }, TaskScheduler.Default);
                                     }
                                 }
 

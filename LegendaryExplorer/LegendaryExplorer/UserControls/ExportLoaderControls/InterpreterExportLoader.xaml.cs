@@ -264,9 +264,197 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 HideTopSelector = Settings.Interpreter_HideTopSelector;
             }
-            else if (e.PropertyName == nameof(Settings.Global_UseOwnerFriendlyNames) && CurrentLoadedExport != null)
+            else if (e.PropertyName == nameof(Settings.Global_UseOwnerFriendlyNames))
+            {
+                if (!Dispatcher.CheckAccess())
+                {
+                    Dispatcher.BeginInvoke(new Action(HandleOwnerFriendlyNamesSettingChanged));
+                    return;
+                }
+
+                HandleOwnerFriendlyNamesSettingChanged();
+            }
+        }
+
+        private void HandleOwnerFriendlyNamesSettingChanged()
+        {
+            if (CurrentLoadedExport == null || !UseAssetDatabaseOwnerFriendlyNames)
+            {
+                return;
+            }
+
+            if (ShouldRescanForOwnerFriendlyNamesSetting())
             {
                 StartScan();
+            }
+        }
+
+        private bool ShouldRescanForOwnerFriendlyNamesSetting()
+        {
+            if (CurrentLoadedExport == null)
+            {
+                return false;
+            }
+
+            if (CurrentLoadedExport.ClassName == "BioConversation")
+            {
+                return true;
+            }
+
+            return PropertiesMayDisplayOwnerFriendlyName(CurrentLoadedProperties, CurrentLoadedExport.FileRef);
+        }
+
+        private static bool PropertiesMayDisplayOwnerFriendlyName(PropertyCollection properties, IMEPackage package)
+        {
+            if (properties == null || package == null)
+            {
+                return false;
+            }
+
+            foreach (Property prop in properties)
+            {
+                switch (prop)
+                {
+                    case ObjectProperty op when op.Value > 0 && package.TryGetUExport(op.Value, out var target) && target.ClassName == "BioConversation":
+                        return true;
+                    case NameProperty np when np.Value.Name == "Owner" && np.Name.Name is "m_nmSFXFindActor" or "m_nmFindActor":
+                        return true;
+                    case StructProperty sp when PropertiesMayDisplayOwnerFriendlyName(sp.Properties, package):
+                        return true;
+                    case ArrayProperty<ObjectProperty> objArray:
+                        foreach (var item in objArray)
+                        {
+                            if (item.Value > 0 && package.TryGetUExport(item.Value, out var target) && target.ClassName == "BioConversation")
+                            {
+                                return true;
+                            }
+                        }
+                        break;
+                    case ArrayProperty<StructProperty> structArray:
+                        foreach (var item in structArray)
+                        {
+                            if (PropertiesMayDisplayOwnerFriendlyName(item.Properties, package))
+                            {
+                                return true;
+                            }
+                        }
+                        break;
+                }
+            }
+
+            return false;
+        }
+
+        private sealed class OwnerFriendlyNameDisplayContext
+        {
+            public bool Enabled { get; init; }
+            public IReadOnlyList<string> ConversationSpeakers { get; init; }
+            public string ConversationOwnerDisplayName { get; init; }
+            public bool ConversationOwnerNeedsAsync { get; init; }
+            public List<UPropertyTreeViewEntry> PendingBioConversationOwnerIntNodes { get; } = [];
+            public List<(UPropertyTreeViewEntry Node, ExportEntry BioConvExport)> PendingBioConversationObjectNodes { get; } = [];
+            public List<UPropertyTreeViewEntry> PendingOwnerActorNameNodes { get; } = [];
+        }
+
+        private void QueueAsyncOwnerFriendlyNameUpdates(ExportEntry loadedExport, OwnerFriendlyNameDisplayContext context)
+        {
+            if (loadedExport == null || context == null || !context.Enabled || !Settings.Global_UseOwnerFriendlyNames)
+            {
+                return;
+            }
+
+            // 1. BioConversation nSpeakerIndex / nListenerIndex == -1
+            if (context.ConversationOwnerNeedsAsync && context.PendingBioConversationOwnerIntNodes.Count > 0)
+            {
+                var pendingNodes = context.PendingBioConversationOwnerIntNodes;
+                _ = ConversationOwnerFriendlyNameResolver.ResolveConversationOwnerFriendlyNameAsync(loadedExport)
+                    .ContinueWith(task =>
+                    {
+                        if (task.IsFaulted || task.IsCanceled)
+                            return;
+
+                        string resolved = task.Result;
+                        if (string.IsNullOrWhiteSpace(resolved) || !Settings.Global_UseOwnerFriendlyNames)
+                            return;
+
+                        string display = ConversationOwnerFriendlyNameResolver.FormatOwnerDisplayName(resolved);
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (!ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
+                                return;
+
+                            foreach (var node in pendingNodes)
+                            {
+                                node.ParsedValue = display;
+                            }
+                        }), DispatcherPriority.Background);
+                    }, TaskScheduler.Default);
+            }
+
+            // 2. ObjectProperty references pointing to BioConversation exports
+            if (context.PendingBioConversationObjectNodes.Count > 0)
+            {
+                foreach (var group in context.PendingBioConversationObjectNodes.GroupBy(item => item.BioConvExport))
+                {
+                    ExportEntry bioConvExport = group.Key;
+                    var groupNodes = group.Select(item => item.Node).ToList();
+                    _ = ConversationOwnerFriendlyNameResolver.ResolveConversationOwnerFriendlyNameAsync(bioConvExport)
+                        .ContinueWith(task =>
+                        {
+                            if (task.IsFaulted || task.IsCanceled)
+                                return;
+
+                            string resolved = task.Result;
+                            if (string.IsNullOrWhiteSpace(resolved) || !Settings.Global_UseOwnerFriendlyNames)
+                                return;
+
+                            string displayText = ConversationOwnerFriendlyNameResolver.FormatBioConversationEntryDisplayText(bioConvExport, resolved);
+                            string ownerSuffix = ConversationOwnerFriendlyNameResolver.FormatOwnerDisplayName(resolved);
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (!ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
+                                    return;
+
+                                foreach (var node in groupNodes)
+                                {
+                                    node.ParsedValue = displayText;
+                                    node.EditableValue = $"{bioConvExport.UIndex} ({ownerSuffix})";
+                                    node.InlineObjectDisplayValue = $"{bioConvExport.UIndex} {displayText}";
+                                }
+                            }), DispatcherPriority.Background);
+                        }, TaskScheduler.Default);
+                }
+            }
+
+            // 3. NameProperty m_nmSFXFindActor / m_nmFindActor == Owner
+            if (context.PendingOwnerActorNameNodes.Count > 0)
+            {
+                var pendingNameNodes = context.PendingOwnerActorNameNodes;
+                _ = ConversationOwnerFriendlyNameResolver.ResolveOwnerFriendlyNameForExportAsync(loadedExport)
+                    .ContinueWith(task =>
+                    {
+                        if (task.IsFaulted || task.IsCanceled)
+                            return;
+
+                        string resolved = task.Result;
+                        if (string.IsNullOrWhiteSpace(resolved) || !Settings.Global_UseOwnerFriendlyNames)
+                            return;
+
+                        string display = $"Owner ({resolved})";
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (!ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
+                                return;
+
+                            foreach (var node in pendingNameNodes)
+                            {
+                                if (node.Property is NameProperty np && np.Value.Name == "Owner")
+                                {
+                                    node.ParsedValue = display;
+                                }
+                            }
+                        }), DispatcherPriority.Background);
+                    }, TaskScheduler.Default);
             }
         }
 
@@ -2036,10 +2224,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 try
                 {
                     CurrentLoadedProperties = (OverrideLoadedProperties ?? CurrentLoadedExport.GetProperties(includeNoneProperties: true)).DeepClone();
+                    OwnerFriendlyNameDisplayContext ownerDisplayContext = CreateOwnerFriendlyNameDisplayContext(CurrentLoadedExport, CurrentLoadedProperties, UseAssetDatabaseOwnerFriendlyNames);
                     foreach (Property prop in CurrentLoadedProperties)
                     {
-                        GenerateUPropertyTreeForProperty(prop, topLevelTree, CurrentLoadedExport, UseAssetDatabaseOwnerFriendlyNames, PropertyChangedHandler: OnUPropertyTreeViewEntry_PropertyChanged, PropertyUpdatedHandler: OnUPropertyTreeViewEntry_PropertyUpdated);
+                        GenerateUPropertyTreeForPropertyCore(prop, topLevelTree, CurrentLoadedExport, UseAssetDatabaseOwnerFriendlyNames, "", OnUPropertyTreeViewEntry_PropertyChanged, OnUPropertyTreeViewEntry_PropertyUpdated, ownerDisplayContext);
                     }
+                    QueueAsyncOwnerFriendlyNameUpdates(CurrentLoadedExport, ownerDisplayContext);
                     ApplyBioEvtSysTrackPropActionChoices(topLevelTree);
                     ApplyGestureAnimationPickerButtons(topLevelTree);
                     ApplySwitchCameraStageBoneChoices(topLevelTree);
@@ -2540,10 +2730,51 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return current;
         }
 
+        private static OwnerFriendlyNameDisplayContext CreateOwnerFriendlyNameDisplayContext(ExportEntry export, PropertyCollection loadedProperties, bool useOwnerFriendlyNames)
+        {
+            if (export == null)
+            {
+                return null;
+            }
+
+            bool enabled = useOwnerFriendlyNames && Settings.Global_UseOwnerFriendlyNames;
+            IReadOnlyList<string> speakers = null;
+            string ownerDisplayName = null;
+            bool needsAsync = false;
+
+            if (export.ClassName == "BioConversation")
+            {
+                speakers = ConversationOwnerFriendlyNameResolver.ExtractSpeakerNames(loadedProperties, export.FileRef.Game);
+                if (enabled)
+                {
+                    bool resolvedNow = ConversationOwnerFriendlyNameResolver.TryGetConversationOwnerFriendlyName(export, out var ownerFriendlyName);
+                    needsAsync = !resolvedNow;
+                    ownerDisplayName = ConversationOwnerFriendlyNameResolver.FormatOwnerDisplayName(ownerFriendlyName);
+                }
+                else
+                {
+                    ownerDisplayName = "owner";
+                }
+            }
+
+            return new OwnerFriendlyNameDisplayContext
+            {
+                Enabled = enabled,
+                ConversationSpeakers = speakers,
+                ConversationOwnerDisplayName = ownerDisplayName,
+                ConversationOwnerNeedsAsync = needsAsync
+            };
+        }
+
         #region Static tree generating code (shared with BinaryInterpreterExportLoader)
         public static void GenerateUPropertyTreeForProperty(Property prop, UPropertyTreeViewEntry parent, ExportEntry export, bool useAssetDatabaseOwnerFriendlyNames = false, string displayPrefix = "", PropertyChangedEventHandler PropertyChangedHandler = null, EventHandler PropertyUpdatedHandler = null)
         {
-            var upropertyEntry = GenerateUPropertyTreeViewEntry(prop, parent, export, useAssetDatabaseOwnerFriendlyNames, displayPrefix, PropertyChangedHandler, PropertyUpdatedHandler);
+            GenerateUPropertyTreeForPropertyCore(prop, parent, export, useAssetDatabaseOwnerFriendlyNames, displayPrefix, PropertyChangedHandler, PropertyUpdatedHandler, ownerDisplayContext: null);
+        }
+
+        private static void GenerateUPropertyTreeForPropertyCore(Property prop, UPropertyTreeViewEntry parent, ExportEntry export, bool useAssetDatabaseOwnerFriendlyNames, string displayPrefix, PropertyChangedEventHandler PropertyChangedHandler, EventHandler PropertyUpdatedHandler, OwnerFriendlyNameDisplayContext ownerDisplayContext)
+        {
+            var upropertyEntry = GenerateUPropertyTreeViewEntryCore(prop, parent, export, useAssetDatabaseOwnerFriendlyNames, displayPrefix, PropertyChangedHandler, PropertyUpdatedHandler, ownerDisplayContext);
             switch (prop)
             {
                 case ArrayPropertyBase arrayProp:
@@ -2565,7 +2796,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         {
                             foreach (Property listProp in arrayProp.Properties)
                             {
-                                GenerateUPropertyTreeForProperty(listProp, upropertyEntry, export, useAssetDatabaseOwnerFriendlyNames, $" Item {i++}:", PropertyChangedHandler, PropertyUpdatedHandler);
+                                GenerateUPropertyTreeForPropertyCore(listProp, upropertyEntry, export, useAssetDatabaseOwnerFriendlyNames, $" Item {i++}:", PropertyChangedHandler, PropertyUpdatedHandler, ownerDisplayContext);
                             }
                         }
                         break;
@@ -2574,7 +2805,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     {
                         foreach (var subProp in sProp.Properties)
                         {
-                            GenerateUPropertyTreeForProperty(subProp, upropertyEntry, export, useAssetDatabaseOwnerFriendlyNames, PropertyChangedHandler: PropertyChangedHandler, PropertyUpdatedHandler: PropertyUpdatedHandler);
+                            GenerateUPropertyTreeForPropertyCore(subProp, upropertyEntry, export, useAssetDatabaseOwnerFriendlyNames, "", PropertyChangedHandler, PropertyUpdatedHandler, ownerDisplayContext);
                         }
                         break;
                     }
@@ -2587,6 +2818,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         }
 
         public static UPropertyTreeViewEntry GenerateUPropertyTreeViewEntry(Property prop, UPropertyTreeViewEntry parent, ExportEntry parsingExport, bool useAssetDatabaseOwnerFriendlyNames = false, string displayPrefix = "", PropertyChangedEventHandler PropertyChangedHandler = null, EventHandler PropertyUpdatedHandler = null)
+        {
+            return GenerateUPropertyTreeViewEntryCore(prop, parent, parsingExport, useAssetDatabaseOwnerFriendlyNames, displayPrefix, PropertyChangedHandler, PropertyUpdatedHandler, ownerDisplayContext: null);
+        }
+
+        private static UPropertyTreeViewEntry GenerateUPropertyTreeViewEntryCore(Property prop, UPropertyTreeViewEntry parent, ExportEntry parsingExport, bool useAssetDatabaseOwnerFriendlyNames, string displayPrefix, PropertyChangedEventHandler PropertyChangedHandler, EventHandler PropertyUpdatedHandler, OwnerFriendlyNameDisplayContext ownerDisplayContext)
         {
             string displayName;
 
@@ -2640,6 +2876,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             bool isExpanded = false;
+            bool pendingOwnerIntNode = false;
+            ExportEntry pendingBioConvObjectExport = null;
+            bool pendingOwnerActorNameNode = false;
             string editableValue = ""; //editable value
             string parsedValue = ""; //human formatted item. Will most times be blank
             string voTrackSubtitle = "";
@@ -2652,15 +2891,30 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         editableValue = index.ToString();
                         if (entry != null)
                         {
-                            parsedValue = useAssetDatabaseOwnerFriendlyNames
-                                ? ConversationOwnerFriendlyNameResolver.GetEntryDisplayText(entry)
-                                : entry.InstancedFullPath;
+                            if (useAssetDatabaseOwnerFriendlyNames)
+                            {
+                                parsedValue = ConversationOwnerFriendlyNameResolver.GetEntryDisplayText(entry, out bool needsAsync);
+                                if (needsAsync && entry is ExportEntry { ClassName: "BioConversation" } bioConvExport)
+                                {
+                                    pendingBioConvObjectExport = bioConvExport;
+                                }
+                            }
+                            else
+                            {
+                                parsedValue = entry.InstancedFullPath;
+                            }
                             if (index > 0
                                 && entry is ExportEntry referencedExport
                                 && (ExportToStringConverters.Contains(entry.ClassName)
                                     || StaticMeshDisplayNameResolver.ResolveStaticMeshEntry(referencedExport) != null))
                             {
-                                editableValue = $"{index} {ExportToString(referencedExport)}";
+                                string extra = referencedExport.ClassName == "BioConversation" && !useAssetDatabaseOwnerFriendlyNames
+                                    ? string.Empty
+                                    : ExportToString(referencedExport);
+                                if (!string.IsNullOrEmpty(extra))
+                                {
+                                    editableValue = $"{index} {extra}";
+                                }
                             }
                             if (entry.ClassName == "WwiseEvent"
                                 && VoTrackAudioNavigation.TryGetPlayEventStringRef(entry.ObjectName.Name, out int tlkId))
@@ -2711,7 +2965,15 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         if (IntToStringConverters.Contains(parsingExport.ClassName)
                             || useAssetDatabaseOwnerFriendlyNames && parsingExport.ClassName == "BioConversation")
                         {
-                            parsedValue = IntToString(prop.Name.Name ?? parent?.Property.Name.Name, ip.Value, parsingExport, useAssetDatabaseOwnerFriendlyNames);
+                            NameReference intPropName = prop.Name.Name ?? parent?.Property.Name.Name;
+                            parsedValue = IntToString(intPropName, ip.Value, parsingExport, useAssetDatabaseOwnerFriendlyNames, ownerDisplayContext);
+                            if (ownerDisplayContext is { ConversationOwnerNeedsAsync: true }
+                                && ip.Value == -1
+                                && parsingExport.ClassName == "BioConversation"
+                                && intPropName.Name is "nSpeakerIndex" or "nListenerIndex")
+                            {
+                                pendingOwnerIntNode = true;
+                            }
                         }
                         if (IsTlkStringRefProperty(ip, parent?.Property))
                         {
@@ -2806,6 +3068,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 case NameProperty np:
                     editableValue = $"{parsingExport.FileRef.findName(np.Value.Name)}_{np.Value.Number}";
                     parsedValue = np.Value.Instanced;
+                    if (useAssetDatabaseOwnerFriendlyNames
+                        && Settings.Global_UseOwnerFriendlyNames
+                        && np.Value.Name == "Owner"
+                        && prop.Name.Name is "m_nmSFXFindActor" or "m_nmFindActor")
+                    {
+                        if (ConversationOwnerFriendlyNameResolver.TryGetOwnerFriendlyNameForExport(parsingExport, out var ownerTag))
+                        {
+                            if (!string.IsNullOrWhiteSpace(ownerTag))
+                            {
+                                parsedValue = $"Owner ({ownerTag})";
+                            }
+                        }
+                        else if (ownerDisplayContext != null)
+                        {
+                            pendingOwnerActorNameNode = true;
+                        }
+                    }
                     break;
                 case ByteProperty bp:
                     editableValue = parsedValue = bp.Value.ToString();
@@ -3167,6 +3446,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
             parent.ChildrenProperties.Add(item);
 
+            if (ownerDisplayContext != null)
+            {
+                if (pendingOwnerIntNode)
+                {
+                    ownerDisplayContext.PendingBioConversationOwnerIntNodes.Add(item);
+                }
+
+                if (pendingBioConvObjectExport != null)
+                {
+                    ownerDisplayContext.PendingBioConversationObjectNodes.Add((item, pendingBioConvObjectExport));
+                }
+
+                if (pendingOwnerActorNameNode)
+                {
+                    ownerDisplayContext.PendingOwnerActorNameNodes.Add(item);
+                }
+            }
+
             return item;
         }
 
@@ -3343,13 +3640,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         /// <param name="value">Value of the property to transform</param>
         /// <param name="export">export the property belongs to</param>
         /// <returns></returns>
-        private static string IntToString(NameReference name, int value, ExportEntry export, bool useAssetDatabaseOwnerFriendlyNames = false)
+        private static string IntToString(NameReference name, int value, ExportEntry export, bool useAssetDatabaseOwnerFriendlyNames = false, OwnerFriendlyNameDisplayContext ownerDisplayContext = null)
         {
             if (useAssetDatabaseOwnerFriendlyNames
                 && export.ClassName == "BioConversation"
                 && name.Name is "nSpeakerIndex" or "nListenerIndex")
             {
-                return ConversationOwnerFriendlyNameResolver.GetConversationSpeakerDisplay(export, value) ?? "";
+                return ConversationOwnerFriendlyNameResolver.GetConversationSpeakerDisplay(
+                    export,
+                    value,
+                    ownerDisplayContext?.ConversationSpeakers,
+                    ownerDisplayContext?.ConversationOwnerDisplayName) ?? "";
             }
 
             switch (export.ClassName)
@@ -4094,9 +4395,15 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             IEntry entry = Pcc?.GetEntry(uIndex);
-            return entry == null
-                ? "Index out of bounds of entry list"
-                : $"{uIndex} {entry.InstancedFullPath}";
+            if (entry == null)
+            {
+                return "Index out of bounds of entry list";
+            }
+
+            string displayPath = UseAssetDatabaseOwnerFriendlyNames
+                ? ConversationOwnerFriendlyNameResolver.GetEntryDisplayText(entry)
+                : entry.InstancedFullPath;
+            return $"{uIndex} {displayPath}";
         }
 
         private void PickObjectPropertyValue()
@@ -4284,7 +4591,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                     var entry = Pcc.GetEntry(index);
                                     if (entry != null)
                                     {
-                                        ParsedValue_TextBlock.Text = entry.InstancedFullPath;
+                                        ParsedValue_TextBlock.Text = UseAssetDatabaseOwnerFriendlyNames
+                                            ? ConversationOwnerFriendlyNameResolver.GetEntryDisplayText(entry)
+                                            : entry.InstancedFullPath;
                                     }
                                     else
                                     {
@@ -4302,7 +4611,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         {
                             if (TryGetObjectPropertyEditorSelection(out int index, out var entry, out _, out string errorMessage))
                             {
-                                ParsedValue_TextBlock.Text = index == 0 ? "Null" : entry.InstancedFullPath;
+                                ParsedValue_TextBlock.Text = index == 0
+                                    ? "Null"
+                                    : (UseAssetDatabaseOwnerFriendlyNames
+                                        ? ConversationOwnerFriendlyNameResolver.GetEntryDisplayText(entry)
+                                        : entry.InstancedFullPath);
                             }
                             else
                             {
@@ -7391,7 +7704,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 }
 
                 return package.GetEntry(objectProperty.Value) is IEntry entry
-                    ? $"{objectProperty.Value} {entry.InstancedFullPath}"
+                    ? $"{objectProperty.Value} {ConversationOwnerFriendlyNameResolver.GetEntryDisplayText(entry)}"
                     : "Index out of bounds of entry list";
             }
             set => SetProperty(ref _inlineObjectDisplayValue, value);

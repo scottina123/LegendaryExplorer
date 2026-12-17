@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using LegendaryExplorer.Misc;
+using LegendaryExplorer.Misc.AppSettings;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.Gammtek.Extensions.Collections.Generic;
@@ -346,7 +348,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
         /// </summary>
         private void ResolveOwnerInTrackTitle()
         {
-            if (TrackTitle == null || !TrackTitle.Contains("Owner"))
+            if (!Settings.Global_UseOwnerFriendlyNames || TrackTitle == null || !TrackTitle.Contains("Owner"))
                 return;
 
             var findActor = Export.GetProperty<NameProperty>("m_nmSFXFindActor")
@@ -354,7 +356,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
             if (findActor == null || findActor.Value.Instanced != "Owner")
                 return;
 
-            if (ConversationExtended.TryGetCachedOwnerTag(Export, out var cachedOwnerTag))
+            if (ConversationOwnerFriendlyNameResolver.TryGetOwnerFriendlyNameForExport(Export, out var cachedOwnerTag))
             {
                 if (!string.IsNullOrEmpty(cachedOwnerTag))
                 {
@@ -364,23 +366,28 @@ namespace LegendaryExplorer.Tools.InterpEditor
             else
             {
                 var capturedExport = Export;
-                Task.Run(() =>
-                {
-                    var resolved = ConversationExtended.ResolveOwnerTagFromExport(capturedExport);
-                    if (!string.IsNullOrEmpty(resolved))
+                _ = ConversationOwnerFriendlyNameResolver.ResolveOwnerFriendlyNameForExportAsync(capturedExport)
+                    .ContinueWith(task =>
                     {
-                        var resolvedName = $"Owner ({resolved})";
-                        Application.Current?.Dispatcher?.BeginInvoke(() =>
+                        if (task.IsFaulted || task.IsCanceled)
+                            return;
+
+                        var resolved = task.Result;
+                        if (!string.IsNullOrEmpty(resolved) && Settings.Global_UseOwnerFriendlyNames)
                         {
-                            if (TrackTitle != null &&
-                                TrackTitle.Contains("Owner", StringComparison.Ordinal) &&
-                                !TrackTitle.Contains("Owner (", StringComparison.Ordinal))
+                            var resolvedName = $"Owner ({resolved})";
+                            Application.Current?.Dispatcher?.BeginInvoke(() =>
                             {
-                                TrackTitle = TrackTitle.Replace("Owner", resolvedName);
-                            }
-                        }, DispatcherPriority.Background);
-                    }
-                });
+                                if (Settings.Global_UseOwnerFriendlyNames &&
+                                    TrackTitle != null &&
+                                    TrackTitle.Contains("Owner", StringComparison.Ordinal) &&
+                                    !TrackTitle.Contains("Owner (", StringComparison.Ordinal))
+                                {
+                                    TrackTitle = TrackTitle.Replace("Owner", resolvedName);
+                                }
+                            }, DispatcherPriority.Background);
+                        }
+                    }, TaskScheduler.Default);
             }
         }
 

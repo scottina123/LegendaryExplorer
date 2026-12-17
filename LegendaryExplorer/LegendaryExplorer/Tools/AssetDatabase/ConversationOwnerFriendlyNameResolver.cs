@@ -1,9 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.IO;
-using System.IO.Compression;
-using BinaryPack;
+using System.Threading;
+using System.Threading.Tasks;
 using LegendaryExplorer.Misc.AppSettings;
+using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
 
@@ -11,39 +12,171 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 {
     internal static class ConversationOwnerFriendlyNameResolver
     {
-        private static readonly object OwnerFriendlyNameCacheLock = new();
-        private static readonly Dictionary<MEGame, Dictionary<string, string>> OwnerFriendlyNameCache = [];
+        private static readonly ConcurrentDictionary<string, Task<string>> InFlightResolutions = new(StringComparer.OrdinalIgnoreCase);
 
-        public static string GetConversationOwnerFriendlyName(MEGame game, string conversationName)
+        /// <summary>
+        /// Invalidates cached owner friendly name data for <paramref name="package"/>.
+        /// </summary>
+        public static void InvalidatePackage(IMEPackage package)
         {
-            if (!Settings.Global_UseOwnerFriendlyNames)
-            {
-                return null;
-            }
-
-            if (string.IsNullOrWhiteSpace(conversationName))
-            {
-                return null;
-            }
-
-            Dictionary<string, string> ownerFriendlyNames;
-            lock (OwnerFriendlyNameCacheLock)
-            {
-                if (!OwnerFriendlyNameCache.TryGetValue(game, out ownerFriendlyNames))
-                {
-                    ownerFriendlyNames = LoadOwnerFriendlyNames(game);
-                    OwnerFriendlyNameCache[game] = ownerFriendlyNames;
-                }
-            }
-
-            return ownerFriendlyNames.TryGetValue(conversationName, out var ownerFriendlyName)
-                ? ownerFriendlyName
-                : null;
+            ConversationOwnerTagResolver.InvalidatePackage(package);
         }
 
-        public static string GetConversationOwnerDisplayName(MEGame game, string conversationName, string ownerName = "owner")
+        /// <summary>
+        /// Fast, non-blocking lookup for a conversation's owner friendly name.
+        /// Never reads external files on the caller's thread and does not require an Asset Database scan.
+        /// Returns true if the result is definitive (setting disabled, found in package, or already cached),
+        /// or false if an async sibling-file resolution can be queued via <see cref="ResolveConversationOwnerFriendlyNameAsync"/>.
+        /// </summary>
+        public static bool TryGetConversationOwnerFriendlyName(
+            IMEPackage package,
+            string conversationName,
+            out string ownerFriendlyName)
         {
-            var ownerFriendlyName = GetConversationOwnerFriendlyName(game, conversationName);
+            ownerFriendlyName = null;
+            if (!Settings.Global_UseOwnerFriendlyNames || package == null || string.IsNullOrWhiteSpace(conversationName))
+            {
+                return true;
+            }
+
+            return ConversationOwnerTagResolver.TryGetOwnerTagForConversation(
+                package,
+                conversationName,
+                allowSiblingFileScan: false,
+                out ownerFriendlyName);
+        }
+
+        /// <summary>
+        /// Fast, non-blocking lookup for a BioConversation export's owner friendly name.
+        /// </summary>
+        public static bool TryGetConversationOwnerFriendlyName(
+            ExportEntry conversationExport,
+            out string ownerFriendlyName)
+        {
+            ownerFriendlyName = null;
+            if (conversationExport?.ClassName != "BioConversation")
+            {
+                return true;
+            }
+
+            return TryGetConversationOwnerFriendlyName(
+                conversationExport.FileRef,
+                conversationExport.ObjectName.Instanced,
+                out ownerFriendlyName);
+        }
+
+        /// <summary>
+        /// Fast, non-blocking lookup for an export's resolved Owner actor tag (e.g. an InterpTrack/InterpGroup
+        /// with m_nmSFXFindActor = Owner, or a BioConversation). Never performs disk I/O.
+        /// </summary>
+        public static bool TryGetOwnerFriendlyNameForExport(ExportEntry export, out string ownerFriendlyName)
+        {
+            ownerFriendlyName = null;
+            if (!Settings.Global_UseOwnerFriendlyNames || export?.FileRef == null)
+            {
+                return true;
+            }
+
+            return ConversationOwnerTagResolver.TryGetOwnerTagForExport(
+                export,
+                allowSiblingFileScan: false,
+                out ownerFriendlyName);
+        }
+
+        /// <summary>
+        /// Deduplicated background resolution for a conversation's owner friendly name (including sibling files
+        /// such as base packages for _LOC_INT files). Does not require an Asset Database scan.
+        /// </summary>
+        public static Task<string> ResolveConversationOwnerFriendlyNameAsync(
+            IMEPackage package,
+            string conversationName,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Settings.Global_UseOwnerFriendlyNames || package == null || string.IsNullOrWhiteSpace(conversationName))
+            {
+                return Task.FromResult<string>(null);
+            }
+
+            if (TryGetConversationOwnerFriendlyName(package, conversationName, out var cached))
+            {
+                return Task.FromResult(cached);
+            }
+
+            string key = $"CONV|{package.FilePath}|{conversationName}";
+            return RunDeduplicatedAsync(key, () =>
+            {
+                if (cancellationToken.IsCancellationRequested || !Settings.Global_UseOwnerFriendlyNames)
+                {
+                    return null;
+                }
+
+                ConversationOwnerTagResolver.TryGetOwnerTagForConversation(
+                    package,
+                    conversationName,
+                    allowSiblingFileScan: true,
+                    out var resolved);
+                return resolved;
+            });
+        }
+
+        /// <summary>
+        /// Deduplicated background resolution for a BioConversation export's owner friendly name.
+        /// </summary>
+        public static Task<string> ResolveConversationOwnerFriendlyNameAsync(
+            ExportEntry conversationExport,
+            CancellationToken cancellationToken = default)
+        {
+            if (conversationExport?.ClassName != "BioConversation")
+            {
+                return Task.FromResult<string>(null);
+            }
+
+            return ResolveConversationOwnerFriendlyNameAsync(
+                conversationExport.FileRef,
+                conversationExport.ObjectName.Instanced,
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Deduplicated background resolution for any export's Owner actor tag (BioConversation or InterpTrack/Group/Data).
+        /// </summary>
+        public static Task<string> ResolveOwnerFriendlyNameForExportAsync(
+            ExportEntry export,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Settings.Global_UseOwnerFriendlyNames || export?.FileRef == null)
+            {
+                return Task.FromResult<string>(null);
+            }
+
+            if (export.ClassName == "BioConversation")
+            {
+                return ResolveConversationOwnerFriendlyNameAsync(export, cancellationToken);
+            }
+
+            if (TryGetOwnerFriendlyNameForExport(export, out var cached))
+            {
+                return Task.FromResult(cached);
+            }
+
+            string key = $"EXP|{export.FileRef.FilePath}|{export.UIndex}";
+            return RunDeduplicatedAsync(key, () =>
+            {
+                if (cancellationToken.IsCancellationRequested || !Settings.Global_UseOwnerFriendlyNames)
+                {
+                    return null;
+                }
+
+                ConversationOwnerTagResolver.TryGetOwnerTagForExport(
+                    export,
+                    allowSiblingFileScan: true,
+                    out var resolved);
+                return resolved;
+            });
+        }
+
+        public static string FormatOwnerDisplayName(string ownerFriendlyName, string ownerName = "owner")
+        {
             return string.IsNullOrWhiteSpace(ownerFriendlyName)
                 ? ownerName
                 : $"{ownerName} ({ownerFriendlyName})";
@@ -56,10 +189,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return ownerName;
             }
 
-            return GetConversationOwnerDisplayName(conversationExport.Game, conversationExport.ObjectName.Instanced, ownerName);
+            TryGetConversationOwnerFriendlyName(conversationExport, out var ownerFriendlyName);
+            return FormatOwnerDisplayName(ownerFriendlyName, ownerName);
         }
 
-        public static string GetConversationSpeakerDisplay(ExportEntry conversationExport, int speakerIndex)
+        public static string GetConversationSpeakerDisplay(
+            ExportEntry conversationExport,
+            int speakerIndex,
+            IReadOnlyList<string> cachedSpeakers = null,
+            string cachedOwnerDisplayName = null)
         {
             if (conversationExport?.ClassName != "BioConversation")
             {
@@ -70,17 +208,72 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 -3 => "None",
                 -2 => "player",
-                -1 => GetConversationOwnerDisplayName(conversationExport),
-                >= 0 => GetSpeakerName(conversationExport, speakerIndex),
+                -1 => cachedOwnerDisplayName ?? GetConversationOwnerDisplayName(conversationExport),
+                >= 0 => cachedSpeakers != null
+                    ? (speakerIndex < cachedSpeakers.Count ? cachedSpeakers[speakerIndex] : null)
+                    : GetSpeakerName(conversationExport, speakerIndex),
                 _ => null
             };
         }
 
+        /// <summary>
+        /// Extracts speaker names once from already-parsed BioConversation properties to avoid
+        /// re-deserializing the export binary on every nSpeakerIndex / nListenerIndex property.
+        /// </summary>
+        public static IReadOnlyList<string> ExtractSpeakerNames(PropertyCollection properties, MEGame game)
+        {
+            if (properties == null)
+            {
+                return [];
+            }
+
+            if (!game.IsGame3())
+            {
+                var speakers = properties.GetProp<ArrayProperty<StructProperty>>("m_SpeakerList");
+                if (speakers == null || speakers.Count == 0)
+                {
+                    return [];
+                }
+
+                var result = new string[speakers.Count];
+                for (int i = 0; i < speakers.Count; i++)
+                {
+                    result[i] = speakers[i].GetProp<NameProperty>("sSpeakerTag")?.Value.Instanced;
+                }
+
+                return result;
+            }
+            else
+            {
+                var speakers = properties.GetProp<ArrayProperty<NameProperty>>("m_aSpeakerList");
+                if (speakers == null || speakers.Count == 0)
+                {
+                    return [];
+                }
+
+                var result = new string[speakers.Count];
+                for (int i = 0; i < speakers.Count; i++)
+                {
+                    result[i] = speakers[i].Value.Instanced;
+                }
+
+                return result;
+            }
+        }
+
         public static string GetEntryDisplayText(IEntry entry)
         {
-            if (entry is ExportEntry { ClassName: "BioConversation" } conversationExport)
+            return GetEntryDisplayText(entry, out _);
+        }
+
+        public static string GetEntryDisplayText(IEntry entry, out bool needsAsyncResolution)
+        {
+            needsAsyncResolution = false;
+            if (entry is ExportEntry { ClassName: "BioConversation" } conversationExport
+                && Settings.Global_UseOwnerFriendlyNames)
             {
-                var ownerFriendlyName = GetConversationOwnerFriendlyName(conversationExport.Game, conversationExport.ObjectName.Instanced);
+                bool resolvedNow = TryGetConversationOwnerFriendlyName(conversationExport, out var ownerFriendlyName);
+                needsAsyncResolution = !resolvedNow;
                 if (!string.IsNullOrWhiteSpace(ownerFriendlyName))
                 {
                     return $"{conversationExport.InstancedFullPath} [owner ({ownerFriendlyName})]";
@@ -88,6 +281,36 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             return entry?.InstancedFullPath;
+        }
+
+        public static string FormatBioConversationEntryDisplayText(ExportEntry conversationExport, string ownerFriendlyName)
+        {
+            if (conversationExport == null)
+            {
+                return null;
+            }
+
+            return !string.IsNullOrWhiteSpace(ownerFriendlyName)
+                ? $"{conversationExport.InstancedFullPath} [owner ({ownerFriendlyName})]"
+                : conversationExport.InstancedFullPath;
+        }
+
+        private static Task<string> RunDeduplicatedAsync(string key, Func<string> work)
+        {
+            return InFlightResolutions.GetOrAdd(key, k =>
+            {
+                return Task.Run(() =>
+                {
+                    try
+                    {
+                        return work();
+                    }
+                    finally
+                    {
+                        InFlightResolutions.TryRemove(k, out _);
+                    }
+                });
+            });
         }
 
         private static string GetSpeakerName(ExportEntry conversationExport, int speakerIndex)
@@ -115,53 +338,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             return null;
-        }
-
-        private static Dictionary<string, string> LoadOwnerFriendlyNames(MEGame game)
-        {
-            var ownerFriendlyNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var databasePath = AssetDatabaseWindow.GetDBPath(game);
-            if (string.IsNullOrWhiteSpace(databasePath) || !File.Exists(databasePath))
-            {
-                return ownerFriendlyNames;
-            }
-
-            string build = AssetDatabaseWindow.dbCurrentBuild.Trim(' ', '*', '.');
-            string entryName = $"MasterDB.{game}_{build}.bin";
-
-            try
-            {
-                using ZipArchive archive = new(new FileStream(databasePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete));
-                if (archive.GetEntry(entryName) is not ZipArchiveEntry entry)
-                {
-                    return ownerFriendlyNames;
-                }
-
-                using var entryStream = entry.Open();
-                using var memoryStream = new MemoryStream((int)entry.Length);
-                entryStream.CopyTo(memoryStream);
-                var database = BinaryConverter.Deserialize<AssetDB>(memoryStream.GetBuffer().AsSpan(0, (int)memoryStream.Length));
-                if (database?.Conversations == null)
-                {
-                    return ownerFriendlyNames;
-                }
-
-                foreach (var conversation in database.Conversations)
-                {
-                    if (!string.IsNullOrWhiteSpace(conversation?.ConvName)
-                        && !string.IsNullOrWhiteSpace(conversation.OwnerFriendlyName)
-                        && !ownerFriendlyNames.ContainsKey(conversation.ConvName))
-                    {
-                        ownerFriendlyNames[conversation.ConvName] = conversation.OwnerFriendlyName;
-                    }
-                }
-            }
-            catch
-            {
-                return ownerFriendlyNames;
-            }
-
-            return ownerFriendlyNames;
         }
     }
 }

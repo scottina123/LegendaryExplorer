@@ -1940,7 +1940,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 postloadPackage(fileName);
 
                 var loadedPackage = Pcc;
-                if (loadedPackage != null)
+                if (loadedPackage != null && Settings.Global_UseOwnerFriendlyNames)
                 {
                     Task.Run(() => ConversationExtended.WarmOwnerTagCacheForPackage(loadedPackage));
                 }

@@ -1,4 +1,5 @@
-﻿using System.ComponentModel;
+﻿using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
@@ -28,7 +29,7 @@ namespace LegendaryExplorerCore.Dialogue
         {
             get
             {
-                if (SpeakerID == -1 && !string.IsNullOrEmpty(FriendlyName) && FriendlyName != "No data")
+                if (SpeakerID == -1 && !string.IsNullOrEmpty(FriendlyName) && !string.Equals(FriendlyName, "No data", StringComparison.OrdinalIgnoreCase))
                     return $"{SpeakerName} ({FriendlyName})";
                 return SpeakerName;
             }

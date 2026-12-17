@@ -6814,9 +6814,66 @@ namespace LegendaryExplorer.Tools.PackageEditor
             return false;
         }
 
-        private static string GetEntryPreviewText(IEntry entry)
+        private static string GetEntryPreviewText(IEntry entry, out bool needsAsyncResolution)
         {
-            return ConversationOwnerFriendlyNameResolver.GetEntryDisplayText(entry) ?? string.Empty;
+            return ConversationOwnerFriendlyNameResolver.GetEntryDisplayText(entry, out needsAsyncResolution) ?? string.Empty;
+        }
+
+        private void UpdateGotoPreviewForEntry(IEntry entry, string expectedGotoText)
+        {
+            Goto_Preview_TextBox.Text = GetEntryPreviewText(entry, out bool needsAsyncResolution);
+            if (!needsAsyncResolution || entry is not ExportEntry { ClassName: "BioConversation" } convExport)
+            {
+                return;
+            }
+
+            IMEPackage capturedPackage = Pcc;
+            _ = ConversationOwnerFriendlyNameResolver.ResolveConversationOwnerFriendlyNameAsync(convExport)
+                .ContinueWith(task =>
+                {
+                    if (task.IsFaulted || task.IsCanceled)
+                        return;
+
+                    string resolved = task.Result;
+                    if (string.IsNullOrWhiteSpace(resolved) || !Settings.Global_UseOwnerFriendlyNames)
+                        return;
+
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (ReferenceEquals(Pcc, capturedPackage)
+                            && Settings.Global_UseOwnerFriendlyNames
+                            && CurrentView != CurrentViewMode.Names
+                            && string.Equals(Goto_TextBox.Text, expectedGotoText, StringComparison.Ordinal))
+                        {
+                            Goto_Preview_TextBox.Text = ConversationOwnerFriendlyNameResolver.FormatBioConversationEntryDisplayText(convExport, resolved) ?? string.Empty;
+                        }
+                    }));
+                }, TaskScheduler.Default);
+        }
+
+        private void RefreshOwnerFriendlyNamesUI()
+        {
+            if (Pcc == null)
+            {
+                return;
+            }
+
+            if (AllTreeViewNodesX.Any)
+            {
+                foreach (TreeViewEntry tv in AllTreeViewNodesX[0].FlattenTree())
+                {
+                    tv.RefreshSubTextIfLoaded();
+                }
+            }
+
+            if (CurrentView != CurrentViewMode.Names
+                && !string.IsNullOrEmpty(Goto_TextBox.Text)
+                && int.TryParse(Goto_TextBox.Text, out int index)
+                && index != 0
+                && Pcc.GetEntry(index) is IEntry entry)
+            {
+                UpdateGotoPreviewForEntry(entry, Goto_TextBox.Text);
+            }
         }
 
         public override void HandleUpdate(List<PackageUpdate> updates)
@@ -6826,6 +6883,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
             MaterialGraphEditorTab_MaterialGraphLoader?.PackageChanged(updates);
 
             List<PackageChange> changes = updates.ConvertAll(x => x.Change);
+            if (changes.Any(x => x.HasFlag(PackageChange.Export)))
+            {
+                ConversationOwnerFriendlyNameResolver.InvalidatePackage(Pcc);
+            }
             if (changes.Any(x => x.HasFlag(PackageChange.Name)))
             {
                 foreach (ExportLoaderControl elc in ExportLoaders.Keys)
@@ -7761,7 +7822,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                             var entry = Pcc.GetEntry(index);
                             if (entry != null)
                             {
-                                Goto_Preview_TextBox.Text = GetEntryPreviewText(entry);
+                                UpdateGotoPreviewForEntry(entry, Goto_TextBox.Text);
                             }
                             else
                             {

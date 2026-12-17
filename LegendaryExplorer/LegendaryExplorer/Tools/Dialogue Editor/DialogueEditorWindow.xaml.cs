@@ -644,6 +644,7 @@ namespace LegendaryExplorer.DialogueEditor
         private readonly Dictionary<string, DataGridLength> inlineLinkEditorColumnWidths = new();
         private readonly Dictionary<int, List<DObj>> conversationGraphCache = new();
         private readonly Dictionary<int, (float X, float Y, float ViewScale)> conversationGraphViewStates = new();
+        private CancellationTokenSource ownerFriendlyNameCts;
         private int? speakerNodeFilterSpeakerId;
         private bool hideUnrelatedConnectionsOnSelection = true;
         private System.Windows.Forms.TextBox inlineLineStrRefEditor;
@@ -899,6 +900,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             // Subscribe to theme changes to update graph colors dynamically
             ThemeManager.ThemeChanged += OnThemeChanged;
+            Settings.StaticPropertyChanged += OnGlobalSettingChanged;
 
             graphEditor = (ConvGraphEditor)GraphHost.Child;
             graphEditor.Owner = this;
@@ -1453,7 +1455,9 @@ namespace LegendaryExplorer.DialogueEditor
 
             // Unsubscribe from theme changes to prevent memory leaks
             ThemeManager.ThemeChanged -= OnThemeChanged;
+            Settings.StaticPropertyChanged -= OnGlobalSettingChanged;
             ScottinaPreset.Applied -= OnScottinaPresetApplied;
+            CancelPendingOwnerFriendlyNameResolution();
 
             //Code here remove these objects from leaking the window memory
             graphEditor.Camera.MouseDown -= backMouseDown_Handler;
@@ -1530,6 +1534,7 @@ namespace LegendaryExplorer.DialogueEditor
         }
         public void LoadFile(string fileName)
         {
+            CancelPendingOwnerFriendlyNameResolution();
             ClearSelectionHistory();
             try
             {
@@ -1591,6 +1596,7 @@ namespace LegendaryExplorer.DialogueEditor
         }
         private void UnloadFile()
         {
+            CancelPendingOwnerFriendlyNameResolution();
             ClearSelectionHistory();
             RightBarColumn.Width = new GridLength(0);
             speakerNodeFilterSpeakerId = null;
@@ -1676,7 +1682,7 @@ namespace LegendaryExplorer.DialogueEditor
                 var conversation = new ConversationExtended(bioConversation);
                 conversation.LoadConversation(TLKLookup, detailedParse: true);
                 conversation.IsFirstParsed = true;
-                ApplyAssetDatabaseOwnerFriendlyName(conversation);
+                ApplyOwnerFriendlyName(conversation);
                 Conversations.Add(conversation);
 
                 foreach (ExportEntry export in referencedExports.Where(export => export.ClassName == "FaceFXAnimSet"))
@@ -1725,7 +1731,7 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 SelectedConv.ParseStartingList();
                 SelectedConv.ParseSpeakers();
-                ApplyAssetDatabaseOwnerFriendlyName(SelectedConv);
+                ApplyOwnerFriendlyName(SelectedConv);
                 GenerateSpeakerList();
                 SelectedConv.ParseEntryList(TLKLookup);
                 SelectedConv.ParseReplyList(TLKLookup);
@@ -1743,7 +1749,7 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 conv.ParseStartingList();
                 conv.ParseSpeakers();
-                ApplyAssetDatabaseOwnerFriendlyName(conv);
+                ApplyOwnerFriendlyName(conv);
                 conv.ParseEntryList(TLKLookup);
                 conv.ParseReplyList(TLKLookup);
                 conv.ParseScripts();
@@ -1848,23 +1854,226 @@ namespace LegendaryExplorer.DialogueEditor
             return GetDisplayTlkText(id, package);
         }
 
-        private static void ApplyAssetDatabaseOwnerFriendlyName(ConversationExtended conversation)
+        private void CancelPendingOwnerFriendlyNameResolution()
+        {
+            var cts = Interlocked.Exchange(ref ownerFriendlyNameCts, null);
+            if (cts != null)
+            {
+                try
+                {
+                    cts.Cancel();
+                }
+                finally
+                {
+                    cts.Dispose();
+                }
+            }
+        }
+
+        private CancellationToken ResetOwnerFriendlyNameCancellationToken()
+        {
+            CancelPendingOwnerFriendlyNameResolution();
+            var cts = new CancellationTokenSource();
+            ownerFriendlyNameCts = cts;
+            return cts.Token;
+        }
+
+        private CancellationToken GetOrCreateOwnerFriendlyNameCancellationToken()
+        {
+            return (ownerFriendlyNameCts ??= new CancellationTokenSource()).Token;
+        }
+
+        private void OnGlobalSettingChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName != nameof(Settings.Global_UseOwnerFriendlyNames))
+            {
+                return;
+            }
+
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(() => RefreshOwnerFriendlyNamesForSettingChange()));
+                return;
+            }
+
+            RefreshOwnerFriendlyNamesForSettingChange();
+        }
+
+        private void RefreshOwnerFriendlyNamesForSettingChange()
+        {
+            if (Pcc == null)
+            {
+                return;
+            }
+
+            ResetOwnerFriendlyNameCancellationToken();
+
+            bool anySpeakerChanged = false;
+            foreach (var conv in Conversations)
+            {
+                if (conv.IsFirstParsed)
+                {
+                    anySpeakerChanged |= ApplyOwnerFriendlyName(conv, queueAsyncIfNeeded: true);
+                }
+            }
+
+            if (SelectedConv != null)
+            {
+                anySpeakerChanged |= ApplyOwnerFriendlyName(SelectedConv, queueAsyncIfNeeded: true);
+            }
+
+            foreach (var root in InterpDataTreeNodes)
+            {
+                foreach (var tv in root.FlattenTree())
+                {
+                    tv.RefreshSubTextIfLoaded();
+                }
+            }
+
+            if (anySpeakerChanged)
+            {
+                ClearConversationGraphCache();
+                if (SelectedConv != null)
+                {
+                    RefreshOwnerSpeakerUi(rebuildGraph: true);
+                }
+            }
+        }
+
+        private void RefreshOwnerSpeakerUi(bool rebuildGraph)
+        {
+            RebuildSpeakerNodeFilterMenu();
+            Speakers_ListBox?.Items.Refresh();
+            Node_Combo_Spkr?.Items.Refresh();
+            Node_Combo_Lstnr?.Items.Refresh();
+
+            if (rebuildGraph && SelectedConv != null && CurrentObjects.Count > 0)
+            {
+                GenerateGraph(true);
+            }
+        }
+
+        private bool ApplyOwnerFriendlyName(ConversationExtended conversation, bool queueAsyncIfNeeded = true)
         {
             if (conversation?.Export?.FileRef == null || conversation.Speakers == null)
             {
-                return;
+                return false;
             }
 
             var ownerSpeaker = conversation.Speakers.FirstOrDefault(speaker => speaker.SpeakerID == -1);
             if (ownerSpeaker == null)
             {
-                return;
+                return false;
             }
 
-            var ownerFriendlyName = ConversationOwnerFriendlyNameResolver.GetConversationOwnerFriendlyName(conversation.Export.FileRef.Game, conversation.ConvName);
+            string previousFriendlyName = ownerSpeaker.FriendlyName;
+            string defaultFriendlyName = ownerSpeaker.StrRefID > 0
+                ? GlobalFindStrRefbyID(ownerSpeaker.StrRefID, conversation.Export.FileRef)
+                : null;
+
+            if (!Settings.Global_UseOwnerFriendlyNames)
+            {
+                ownerSpeaker.FriendlyName = defaultFriendlyName;
+                return !string.Equals(previousFriendlyName, ownerSpeaker.FriendlyName, StringComparison.Ordinal);
+            }
+
+            string ownerFriendlyName = null;
+            bool resolvedNow = false;
+
+            if (conversation.Sequence is ExportEntry seqExport
+                && seqExport.FileRef != null
+                && !ReferenceEquals(seqExport.FileRef, conversation.Export.FileRef))
+            {
+                ConversationOwnerFriendlyNameResolver.TryGetConversationOwnerFriendlyName(
+                    seqExport.FileRef,
+                    conversation.ConvName,
+                    out ownerFriendlyName);
+                resolvedNow = !string.IsNullOrWhiteSpace(ownerFriendlyName);
+            }
+
+            if (!resolvedNow)
+            {
+                resolvedNow = ConversationOwnerFriendlyNameResolver.TryGetConversationOwnerFriendlyName(
+                    conversation.Export,
+                    out ownerFriendlyName);
+            }
+
             if (!string.IsNullOrWhiteSpace(ownerFriendlyName))
             {
                 ownerSpeaker.FriendlyName = ownerFriendlyName;
+                return !string.Equals(previousFriendlyName, ownerSpeaker.FriendlyName, StringComparison.Ordinal);
+            }
+
+            if (resolvedNow)
+            {
+                ownerSpeaker.FriendlyName = defaultFriendlyName;
+                return !string.Equals(previousFriendlyName, ownerSpeaker.FriendlyName, StringComparison.Ordinal);
+            }
+
+            if (queueAsyncIfNeeded)
+            {
+                QueueAsyncOwnerFriendlyNameResolution(conversation);
+            }
+
+            return false;
+        }
+
+        private async void QueueAsyncOwnerFriendlyNameResolution(ConversationExtended conversation)
+        {
+            if (conversation?.Export?.FileRef is not IMEPackage capturedPackage || !Settings.Global_UseOwnerFriendlyNames)
+            {
+                return;
+            }
+
+            CancellationToken token = GetOrCreateOwnerFriendlyNameCancellationToken();
+            string resolved;
+            try
+            {
+                resolved = await ConversationOwnerFriendlyNameResolver.ResolveConversationOwnerFriendlyNameAsync(
+                    conversation.Export,
+                    token);
+            }
+            catch
+            {
+                return;
+            }
+
+            if (token.IsCancellationRequested
+                || !ReferenceEquals(Pcc, capturedPackage)
+                || !Settings.Global_UseOwnerFriendlyNames
+                || string.IsNullOrWhiteSpace(resolved))
+            {
+                return;
+            }
+
+            bool sourceChanged = false;
+            bool changedSelected = false;
+            var sourceOwner = conversation.Speakers?.FirstOrDefault(s => s.SpeakerID == -1);
+            if (sourceOwner != null && !string.Equals(sourceOwner.FriendlyName, resolved, StringComparison.Ordinal))
+            {
+                sourceOwner.FriendlyName = resolved;
+                sourceChanged = true;
+                RemoveConversationGraphCache([conversation.UIndex]);
+            }
+
+            if (SelectedConv != null && SelectedConv.UIndex == conversation.UIndex)
+            {
+                var selectedOwner = SelectedConv.Speakers?.FirstOrDefault(s => s.SpeakerID == -1);
+                if (selectedOwner != null && !string.Equals(selectedOwner.FriendlyName, resolved, StringComparison.Ordinal))
+                {
+                    selectedOwner.FriendlyName = resolved;
+                    changedSelected = true;
+                }
+                else if (sourceChanged && ReferenceEquals(sourceOwner, selectedOwner))
+                {
+                    changedSelected = true;
+                }
+            }
+
+            if (changedSelected)
+            {
+                RemoveConversationGraphCache([conversation.UIndex]);
+                RefreshOwnerSpeakerUi(rebuildGraph: true);
             }
         }
 
@@ -3523,6 +3732,10 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             List<PackageUpdate> relevantUpdates = updates.Where(x => x.Change.HasFlag(PackageChange.Export)).ToList();
+            if (relevantUpdates.Count > 0)
+            {
+                ConversationOwnerFriendlyNameResolver.InvalidatePackage(Pcc);
+            }
             if (updates.Any(update => update.Change != PackageChange.ExportData))
             {
                 InterpData_MetadataEditor.LoadPccData(Pcc);
@@ -6716,7 +6929,7 @@ namespace LegendaryExplorer.DialogueEditor
                 graphEditor.UseWaitCursor = true;
                 var nconv = Conversations[Conversations_ListBox.SelectedIndex];
                 SelectedConv = new ConversationExtended(nconv);
-                ApplyAssetDatabaseOwnerFriendlyName(SelectedConv);
+                ApplyOwnerFriendlyName(SelectedConv);
 
                 CurrentLoadedExport = SelectedConv.Export;
                 SetupConvJSON(CurrentLoadedExport);
@@ -6798,8 +7011,19 @@ namespace LegendaryExplorer.DialogueEditor
                 {
                     if (SelectedSpeaker.StrRefID <= 0)
                     {
-                        SelectedSpeaker.StrRefID = LookupTagRef(SelectedSpeaker.SpeakerName);
-                        SelectedSpeaker.FriendlyName = GlobalFindStrRefbyID(SelectedSpeaker.StrRefID, Pcc);
+                        int lookedUpStrRef = LookupTagRef(SelectedSpeaker.SpeakerName);
+                        if (lookedUpStrRef > 0)
+                        {
+                            SelectedSpeaker.StrRefID = lookedUpStrRef;
+                            SelectedSpeaker.FriendlyName = GlobalFindStrRefbyID(SelectedSpeaker.StrRefID, Pcc);
+                        }
+                        else if (SelectedSpeaker.SpeakerID != -1
+                                 || !Settings.Global_UseOwnerFriendlyNames
+                                 || string.IsNullOrWhiteSpace(SelectedSpeaker.FriendlyName))
+                        {
+                            SelectedSpeaker.StrRefID = lookedUpStrRef;
+                            SelectedSpeaker.FriendlyName = GlobalFindStrRefbyID(SelectedSpeaker.StrRefID, Pcc);
+                        }
                     }
 
                     TextBox_Speaker_Name.IsEnabled = SelectedSpeaker.SpeakerID >= 0;

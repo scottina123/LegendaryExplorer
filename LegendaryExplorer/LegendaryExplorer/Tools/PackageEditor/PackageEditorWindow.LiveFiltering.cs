@@ -39,6 +39,13 @@ public partial class PackageEditorWindow
             else
                 Dispatcher.BeginInvoke(new Action(ScheduleLiveFilter));
         }
+        else if (e.PropertyName == nameof(Settings.Global_UseOwnerFriendlyNames))
+        {
+            if (Dispatcher.CheckAccess())
+                RefreshOwnerFriendlyNamesUI();
+            else
+                Dispatcher.BeginInvoke(new Action(RefreshOwnerFriendlyNamesUI));
+        }
     }
 
     private async void ScheduleLiveFilter() => await UpdateLiveFilterAsync();
