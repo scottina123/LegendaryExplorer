@@ -26,7 +26,7 @@ public class GameSelectionDialogTests
                 Assert.IsTrue(FindGameButton(dialog, candidate).IsEnabled);
                 Assert.AreEqual(Visibility.Visible, FindGameButton(dialog, candidate).Visibility);
             }
-            foreach (MEGame candidate in new[] { MEGame.ME1, MEGame.ME2, MEGame.ME3 })
+            foreach (MEGame candidate in new[] { MEGame.ME1, MEGame.ME2, MEGame.ME3, MEGame.LMP })
             {
                 Assert.IsFalse(FindGameButton(dialog, candidate).IsEnabled);
                 Assert.AreEqual(Visibility.Collapsed, FindGameButton(dialog, candidate).Visibility);
@@ -37,6 +37,54 @@ public class GameSelectionDialogTests
             Assert.IsTrue(FindGameButton(dialog, MEGame.LE3).IsDefault);
             Assert.IsTrue(SelectGame(dialog, game) == true);
             Assert.AreEqual(game, dialog.SelectedGame);
+        }
+        finally
+        {
+            dialog.Close();
+        }
+    }
+
+    [STATestMethod]
+    [DataRow(MEGame.LE1)]
+    [DataRow(MEGame.LE2)]
+    [DataRow(MEGame.LE3)]
+    [DataRow(MEGame.LMP)]
+    public void LegendaryWithMultiplayerSelectorShowsFourButtonsAndAcceptsEachGame(MEGame game)
+    {
+        var dialog = CreateDialog([MEGame.LE1, MEGame.LE2, MEGame.LE3, MEGame.LMP], allowLocFile: false,
+            hideUnsupportedGames: true, defaultGame: MEGame.LE3);
+        try
+        {
+            foreach (MEGame candidate in new[] { MEGame.LE1, MEGame.LE2, MEGame.LE3, MEGame.LMP })
+            {
+                Assert.IsTrue(FindGameButton(dialog, candidate).IsEnabled);
+                Assert.AreEqual(Visibility.Visible, FindGameButton(dialog, candidate).Visibility);
+            }
+            foreach (MEGame candidate in new[] { MEGame.ME1, MEGame.ME2, MEGame.ME3 })
+            {
+                Assert.IsFalse(FindGameButton(dialog, candidate).IsEnabled);
+                Assert.AreEqual(Visibility.Collapsed, FindGameButton(dialog, candidate).Visibility);
+            }
+            Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)dialog.FindName("OriginalTrilogyPanel")).Visibility);
+            Assert.AreEqual(0, ((Grid)dialog.FindName("GameButtonsGrid")).ColumnDefinitions[1].Width.Value);
+            Assert.IsTrue(FindGameButton(dialog, MEGame.LE3).IsDefault);
+            Assert.IsTrue(SelectGame(dialog, game) == true);
+            Assert.AreEqual(game, dialog.SelectedGame);
+        }
+        finally
+        {
+            dialog.Close();
+        }
+    }
+
+    [STATestMethod]
+    public void DefaultGameSelectorHidesLMPButton()
+    {
+        var dialog = CreateDialog(allowLocFile: false);
+        try
+        {
+            Assert.IsFalse(FindGameButton(dialog, MEGame.LMP).IsEnabled);
+            Assert.AreEqual(Visibility.Collapsed, FindGameButton(dialog, MEGame.LMP).Visibility);
         }
         finally
         {

@@ -392,11 +392,14 @@ public static class ToolSet
             icon = Application.Current.FindResource("iconScriptDebugger") as ImageSource,
             open = () =>
             {
-                var gameStr = InputComboBoxWPF.GetValue(null, "Choose game you want to use Script Debugger with.", "Script Debugger game selector",
-                    ScriptDebuggerWindow.SupportedGames.Select(x => x.ToString()), "LE3", getDefaultValueFunc: GameController.GetRunningMEGameStrDelegate(ScriptDebuggerWindow.SupportedGames));
+                var gameDialog = new GameSelectionDialog(Application.Current.MainWindow, "Script Debugger game selector",
+                    promptText: "Choose a game to use Script Debugger with:", supportedGames: ScriptDebuggerWindow.SupportedGames,
+                    defaultGame: GameController.GetRunningMEGame(ScriptDebuggerWindow.SupportedGames) ?? MEGame.LE3,
+                    hideUnsupportedGames: true);
 
-                if (Enum.TryParse(gameStr, out MEGame game))
+                if (gameDialog.ShowDialog() == true)
                 {
+                    MEGame game = gameDialog.SelectedGame;
                     if (ScriptDebuggerWindow.Instance(game) is { } instance)
                     {
                         instance.RestoreAndBringToFront();

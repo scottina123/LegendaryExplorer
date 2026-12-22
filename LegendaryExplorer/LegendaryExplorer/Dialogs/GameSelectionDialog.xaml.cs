@@ -26,12 +26,18 @@ namespace LegendaryExplorer.Dialogs
             CreateLocFileCheckBox.Visibility = allowLocFile ? Visibility.Visible : Visibility.Collapsed;
             ConversationOptionsPanel.Visibility = allowLocFile ? Visibility.Visible : Visibility.Collapsed;
 
-            foreach (var button in new[] { LE1Button, LE2Button, LE3Button, ME1Button, ME2Button, ME3Button })
+            foreach (var button in AllGameButtons)
             {
                 var game = Enum.Parse<MEGame>((string)button.Tag);
-                button.IsEnabled = supportedGames == null || supportedGames.Contains(game);
-                if (hideUnsupportedGames && !button.IsEnabled)
+                button.IsEnabled = IsGameSupported(game);
+                if (game == MEGame.LMP)
+                {
+                    button.Visibility = button.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+                }
+                else if (hideUnsupportedGames && !button.IsEnabled)
+                {
                     button.Visibility = Visibility.Collapsed;
+                }
                 if (!button.IsEnabled)
                 {
                     button.ToolTip = "This game is not supported by this tool.";
@@ -47,7 +53,7 @@ namespace LegendaryExplorer.Dialogs
 
             if (hideUnsupportedGames)
             {
-                bool showLegendaryEdition = new[] { LE1Button, LE2Button, LE3Button }.Any(button => button.IsEnabled);
+                bool showLegendaryEdition = new[] { LE1Button, LE2Button, LE3Button, LMPButton }.Any(button => button.IsEnabled);
                 bool showOriginalTrilogy = new[] { ME1Button, ME2Button, ME3Button }.Any(button => button.IsEnabled);
                 LegendaryEditionPanel.Visibility = showLegendaryEdition ? Visibility.Visible : Visibility.Collapsed;
                 OriginalTrilogyPanel.Visibility = showOriginalTrilogy ? Visibility.Visible : Visibility.Collapsed;
@@ -109,6 +115,12 @@ namespace LegendaryExplorer.Dialogs
 
         private void ConversationName_TextChanged(object sender, TextChangedEventArgs e) => UpdateConversationNameValidation();
 
+        private Button[] AllGameButtons => [LE1Button, LE2Button, LE3Button, LMPButton, ME1Button, ME2Button, ME3Button];
+
+        private bool IsGameSupported(MEGame game) => game == MEGame.LMP
+            ? _supportedGames != null && _supportedGames.Contains(MEGame.LMP)
+            : _supportedGames == null || _supportedGames.Contains(game);
+
         private void UpdateConversationNameValidation()
         {
             if (TopPackageNameTextBox == null || ConversationNameTextBox == null || ConversationNameValidationText == null)
@@ -122,10 +134,10 @@ namespace LegendaryExplorer.Dialogs
                 && (conversationName.Length == 0 || StripConversationSuffix(conversationName).Length > 0);
             bool needsNames = CreateLocFile && CreateBlankConversationCheckBox.IsChecked == true;
             ConversationNameValidationText.Visibility = needsNames && !namesValid ? Visibility.Visible : Visibility.Collapsed;
-            foreach (var button in new[] { LE1Button, LE2Button, LE3Button, ME1Button, ME2Button, ME3Button })
+            foreach (var button in AllGameButtons)
             {
                 var game = Enum.Parse<MEGame>((string)button.Tag);
-                bool gameSupported = _supportedGames == null || _supportedGames.Contains(game);
+                bool gameSupported = IsGameSupported(game);
                 bool invalidNames = PackageEditorExperimentsScottina.SupportsBlankBioConversation(game)
                     && needsNames && !namesValid;
                 button.IsEnabled = gameSupported && !invalidNames;
