@@ -15,126 +15,126 @@ DataContext="{Binding RelativeSource={RelativeSource Self}}">
     <MenuItem Header=" &gt;&gt; THIS STUFF CAN BREAK GAMES/TOOLSET FUNCTIONALITY &lt;&lt;" IsEnabled="False"/>
     <MenuItem Header=" &gt;&gt; DO NOT USE IF YOU DON'T KNOW WHAT YOU'RE DOING &gt;&lt;" IsEnabled="False"/>
     <MenuItem Header=" &gt;&gt; Text may not reflect actual functionality &lt;&lt;" IsEnabled="False"/>
-    <MenuItem x:Name="BindExperimentToKey_MenuItem" Header="Bind Experiment to Key" Click="BindExperimentToKey_Click"/>
+    <MenuItem x:Name="BindExperimentToKey_MenuItem" Header="Bind Experiment to Key" Click="BindExperimentToKey_Click" ToolTip="Assigns custom keyboard shortcuts to Package Editor experiments and saves them to settings."/>
     <MenuItem Header="Force reload package*" Command="{Binding ForceReloadPackageCommand}" sharedUi:Bindings.VisibilityToEnabled="True" InputGestureText="Ctrl+Shift+R" ToolTip="Forcibly reloads this package file, if it was loaded from disk.&#10;This operation will drop this package out of the package sharing system across tools, be careful as edits will not sync across tools!"/>
 
-    <MenuItem Header="Trigger GetProperties() on current export" Click="RefreshProperties_Clicked"/>
-    <MenuItem Header="Trigger ObjectBinary GetNames() on current export" Click="TriggerObjBinGetNames_Clicked"/>
-    <MenuItem Header="Trigger ObjectBinary GetUIndexes() on current export" Click="TriggerObjBinGetUIndexes_Clicked"/>
+    <MenuItem Header="Trigger GetProperties() on current export" Click="RefreshProperties_Clicked" ToolTip="Calls GetProperties() on the currently selected export in the Interpreter tab for debugging property parsing."/>
+    <MenuItem Header="Trigger ObjectBinary GetNames() on current export" Click="TriggerObjBinGetNames_Clicked" ToolTip="Parses ObjectBinary on the selected export and prints all name references returned by GetNames() to the debug console."/>
+    <MenuItem Header="Trigger ObjectBinary GetUIndexes() on current export" Click="TriggerObjBinGetUIndexes_Clicked" ToolTip="Parses ObjectBinary on the selected export and prints all UIndex references returned by ForEachUIndex() to the debug console."/>
     <MenuItem Header="Rebuild Object Infos">
-        <MenuItem Header="Build ALL OT/LE Object Infos" Click="BuildAllObjectInfo_Clicked"/>
+        <MenuItem Header="Build ALL OT/LE Object Infos" Click="BuildAllObjectInfo_Clicked" ToolTip="Rebuilds the ObjectInfo JSON files for all six OT and LE games (ME1-ME3 and LE1-LE3) in LEX's exec folder."/>
         <Separator/>
-        <MenuItem Header="Build ME1 Object Info" Click="BuildME1ObjectInfo_Clicked"/>
-        <MenuItem Header="Build ME2 Object Info" Click="BuildME2ObjectInfo_Clicked"/>
-        <MenuItem Header="Build ME3 Object Info" Click="BuildME3ObjectInfo_Clicked"/>
-        <MenuItem Header="Build All 3 OT Object Infos" Click="BuildAllObjectInfoOT_Clicked"/>
+        <MenuItem Header="Build ME1 Object Info" Click="BuildME1ObjectInfo_Clicked" ToolTip="Rebuilds ME1ObjectInfo.json from your ME1 game files in LEX's exec folder."/>
+        <MenuItem Header="Build ME2 Object Info" Click="BuildME2ObjectInfo_Clicked" ToolTip="Rebuilds ME2ObjectInfo.json from your ME2 game files in LEX's exec folder."/>
+        <MenuItem Header="Build ME3 Object Info" Click="BuildME3ObjectInfo_Clicked" ToolTip="Rebuilds ME3ObjectInfo.json from your ME3 game files in LEX's exec folder."/>
+        <MenuItem Header="Build All 3 OT Object Infos" Click="BuildAllObjectInfoOT_Clicked" ToolTip="Rebuilds ME1ObjectInfo.json, ME2ObjectInfo.json, and ME3ObjectInfo.json in LEX's exec folder."/>
         <Separator/>
-        <MenuItem Header="Build LE1 Object Info" Click="BuildLE1ObjectInfo_Clicked"/>
-        <MenuItem Header="Build LE2 Object Info" Click="BuildLE2ObjectInfo_Clicked"/>
-        <MenuItem Header="Build LE3 Object Info" Click="BuildLE3ObjectInfo_Clicked"/>
-        <MenuItem Header="Build LMP Object Info" Click="BuildLMPObjectInfo_Clicked"/>
-        <MenuItem Header="Build All 3 LE Object Infos" Click="BuildAllObjectInfoLE_Clicked"/>
+        <MenuItem Header="Build LE1 Object Info" Click="BuildLE1ObjectInfo_Clicked" ToolTip="Rebuilds LE1ObjectInfo.json from your LE1 game files in LEX's exec folder."/>
+        <MenuItem Header="Build LE2 Object Info" Click="BuildLE2ObjectInfo_Clicked" ToolTip="Rebuilds LE2ObjectInfo.json from your LE2 game files in LEX's exec folder."/>
+        <MenuItem Header="Build LE3 Object Info" Click="BuildLE3ObjectInfo_Clicked" ToolTip="Rebuilds LE3ObjectInfo.json from your LE3 game files in LEX's exec folder."/>
+        <MenuItem Header="Build LMP Object Info" Click="BuildLMPObjectInfo_Clicked" ToolTip="Rebuilds LMPObjectInfo.json from your LMP game files in LEX's exec folder."/>
+        <MenuItem Header="Build All 3 LE Object Infos" Click="BuildAllObjectInfoLE_Clicked" ToolTip="Rebuilds LE1ObjectInfo.json, LE2ObjectInfo.json, and LE3ObjectInfo.json in LEX's exec folder."/>
         <Separator/>
-        <MenuItem Header="Build UDK Object Info" Click="BuildUDKObjectInfo_Clicked"/>
+        <MenuItem Header="Build UDK Object Info" Click="BuildUDKObjectInfo_Clicked" ToolTip="Rebuilds UDKObjectInfo.json from the UDK path configured in settings in LEX's exec folder."/>
         <!--<MenuItem Header="Generate ME3 Code" Click="GenerateME3Code_Click"/>-->
-        <MenuItem Header="Generate ME2/ME3 object info diff" Click="GenerateObjectInfoDiff_Click"/>
+        <MenuItem Header="Generate ME2/ME3 object info diff" Click="GenerateObjectInfoDiff_Click" ToolTip="Compares immutable structs across ME1, ME2, and ME3 ObjectInfos and writes them to Diff.json in LEX's exec folder."/>
         <Separator/>
         <MenuItem Header="Re-Inventory game resources file" ToolTip="Generates the code for custom classes in the resources zip. Check the code for which game" Click="ReInventoryCustomClasses_Click"/>
     </MenuItem>
     <MenuItem Header="Mgamerz's Programming Circus">
         <MenuItem Header="Useful for developers">
-            <MenuItem Header="EXPERIMENTAL: Convert export to import" Click="ConvertExportToImport_Click"/>
-            <MenuItem Header="Convert all importable exports to imports" Click="ConvertAllImportableExportsToImports_Click"/>
-            <MenuItem Header="Resynthesize package" Click="ResynthesizePackage_Click"/>
-            <MenuItem Header="Self package relink (redirect references)" Click="SelfPackageRelink_Click"/>
-            <MenuItem Header="Dump LE1 TLK to XML" Click="DumpLE1TLK_Clicked"/>
-            <MenuItem Header="Detect inconsistent ForcedExport chains" Click="DetectInconsistentForcedExport_Click"/>
-            <MenuItem Header="Fix inconsistent ForcedExport chains" Click="FixInconsistentForcedExport_Click"/>
-            <MenuItem Header="Organize Particle System Exports" Click="OrganizeParticleSystemExports_Click"/>
-            <MenuItem Header="Calculate Texture to Instances Map for package" Click="GenerateTextureToInstancesMap_Click"/>
+            <MenuItem Header="EXPERIMENTAL: Convert export to import" Click="ConvertExportToImport_Click" ToolTip="Converts the selected export into an import if it resolves in another package, or asks whether to force the conversion if it cannot be resolved."/>
+            <MenuItem Header="Convert all importable exports to imports" Click="ConvertAllImportableExportsToImports_Click" ToolTip="Finds every non-trash export in the open package whose entire subtree resolves as an import in another package with the same class, then converts them in place after confirmation."/>
+            <MenuItem Header="Resynthesize package" Click="ResynthesizePackage_Click" ToolTip="Rebuilds the open package cleanly keeping only objects reachable from ObjectReferencer, TheWorld, and SeekFreeShaderCache, saves directly to disk, and reopens it in a new Package Editor window."/>
+            <MenuItem Header="Self package relink (redirect references)" Click="SelfPackageRelink_Click" ToolTip="Redirects all references within the open package from the currently selected entry to another entry you pick in the same package."/>
+            <MenuItem Header="Dump LE1 TLK to XML" Click="DumpLE1TLK_Clicked" ToolTip="Scans all loaded LE1 packages for local TLK exports matching an optional language suffix and exports them (both genders) as XML files into a chosen folder."/>
+            <MenuItem Header="Detect inconsistent ForcedExport chains" Click="DetectInconsistentForcedExport_Click" ToolTip="Scans the open package for exports whose ForcedExport flag disagrees with their parent/root chain (or exports under imports missing ForcedExport) and lists them."/>
+            <MenuItem Header="Fix inconsistent ForcedExport chains" Click="FixInconsistentForcedExport_Click" ToolTip="Fixes inconsistent ForcedExport parent chains either in memory on the open package or recursively across all .pcc files in chosen folders (saving modified files to disk)."/>
+            <MenuItem Header="Organize Particle System Exports" Click="OrganizeParticleSystemExports_Click" ToolTip="Re-parents each ParticleSystem's LODLevel exports under their Emitter, and moves each LODLevel's modules and directly referenced exports under that LODLevel."/>
+            <MenuItem Header="Calculate Texture to Instances Map for package" Click="GenerateTextureToInstancesMap_Click" ToolTip="Rebuilds the Level binary's TextureToInstancesMap from all StaticMesh and SkeletalMesh components in TheWorld and writes it back to the Level export."/>
 
-            <MenuItem Header="LE2/LE3: Import generated soundbank (Wwise)" Click="ImportWwiseBankTest_Click"/>
-            <MenuItem Header="Strip lightmap from selected object" Click="StripLightmap_Click"/>
-            <MenuItem Header="Generate MaterialInstanceConstant from Material" Click="GenerateMaterialInstanceConstant_Click"/>
-            <MenuItem Header="Extract package textures to PNG" Click="ExtractPackageTextures_Click"/>
+            <MenuItem Header="LE2/LE3: Import generated soundbank (Wwise)" Click="ImportWwiseBankTest_Click" ToolTip="Imports a generated Wwise .bnk (with SoundbanksInfo.xml and optional dialogue .txt) into the open LE2/LE3 package, creating or overwriting WwiseBank, WwiseEvent, and WwiseStream exports and writing audio to a local AFC."/>
+            <MenuItem Header="Strip lightmap from selected object" Click="StripLightmap_Click" ToolTip="Clears lightmap data from every LOD on the selected StaticMeshComponent export in memory."/>
+            <MenuItem Header="Generate MaterialInstanceConstant from Material" Click="GenerateMaterialInstanceConstant_Click" ToolTip="Creates a new MaterialInstanceConstant export (&lt;Name&gt;_matInst) under the same parent from the selected Material or MaterialInstanceConstant, populating scalar, vector, and texture parameters from its Expressions."/>
+            <MenuItem Header="Extract package textures to PNG" Click="ExtractPackageTextures_Click" ToolTip="Exports every texture export in the open package as a PNG file into a chosen output folder."/>
 
         </MenuItem>
         <MenuItem Header="Useful for developers (ADVANCED)">
-            <MenuItem Header="Generate text mesh" Click="GenerateTextMesh_Click"/>
-            <MenuItem Header="Import static lighting from UDK" Click="ImportStaticLighting_Click"/>
-            <MenuItem Header="Port ME1 materials into UDK" Click="PortME1MaterialsIntoUDK_Click"/>
-            <MenuItem Header="Globally adjust UDK level brightness" Click="AdjustUDKLevelBrightness_Click"/>
+            <MenuItem Header="Generate text mesh" Click="GenerateTextMesh_Click" ToolTip="Prompts for a text string and generates a new StaticMesh export with UV-mapped character quads using a hardcoded GUI font atlas (A-Z, 0-9, -, space, and partial lowercase)."/>
+            <MenuItem Header="Import static lighting from UDK" Click="ImportStaticLighting_Click" ToolTip="Imports baked lightmaps and shadowmaps from matching .udk files in your UDK Maps folder into the open ME persistent level (in memory) and its AdditionalPackagesToCook sublevels (saved to disk)."/>
+            <MenuItem Header="Port ME1 materials into UDK" Click="PortME1MaterialsIntoUDK_Click" ToolTip="Scans all ME1 packages and ports Materials, Textures, MaterialInstanceConstants, and MaterialInstanceTimeVaryings into .upk files in UDK's ME1MaterialPort folder (clearing that folder first)."/>
+            <MenuItem Header="Globally adjust UDK level brightness" Click="AdjustUDKLevelBrightness_Click" ToolTip="Uses the open ME persistent level to locate matching .udk persistent and sublevel maps in UDK's Maps folder, scales every LightComponent's Brightness by a chosen multiplier, and saves those .udk files."/>
 
-            <MenuItem Header="Shift current selected InterpTrackMove" Click="ShiftInterpTrackMove"/>
-            <MenuItem Header="Shift all InterpTrackMove in package" Click="ShiftInterpTrackMovePackageWide"/>
-            <MenuItem Header="Convert Static Light component to non-static" Click="ConvertSLCALightToNonSLCA"/>
-            <MenuItem Header="Reset textures in package" Click="ResetPackageTextures_Click"/>
-            <MenuItem Header="Reset vanilla parts of package" Click="ResetVanillaPackagePart_Click"/>
-            <MenuItem Header="Scan folder for files containing objects of a specific name" Click="FindAllFilesWithSpecificName"/>
+            <MenuItem Header="Shift current selected InterpTrackMove" Click="ShiftInterpTrackMove" ToolTip="Prompts for X/Y/Z position, Roll/Pitch/Yaw rotation, and time offsets, then shifts all PosTrack, EulerTrack, and LookupTrack keyframes on the selected InterpTrackMove export."/>
+            <MenuItem Header="Shift all InterpTrackMove in package" Click="ShiftInterpTrackMovePackageWide" ToolTip="Prompts for X/Y/Z position, Roll/Pitch/Yaw rotation, and time offsets, then shifts keyframes on every InterpTrackMove export in the open package (including IMF_AnchorObject tracks)."/>
+            <MenuItem Header="Convert Static Light component to non-static" Click="ConvertSLCALightToNonSLCA" ToolTip="Select a LightComponent under a StaticLightCollectionActor to create a standalone light actor in PersistentLevel using its SLCA transform (does not remove it from the SLCA)."/>
+            <MenuItem Header="Reset textures in package" Click="ResetPackageTextures_Click" ToolTip="OT (ME1/ME2/ME3) only. Restores exports from an unmodded backup/SFAR donor by matching UIndex for a chosen class or all differences (note: due to a filter bug, it restores nearly all classes except BioMaterialInstanceConstant unless selected)."/>
+            <MenuItem Header="Reset vanilla parts of package" Click="ResetVanillaPackagePart_Click" ToolTip="OT (ME1/ME2/ME3) only. Restores the original name table slice, matching import headers, and matching export data/headers from an unmodded backup/SFAR donor while keeping newly added custom entries."/>
+            <MenuItem Header="Scan folder for files containing objects of a specific name" Click="FindAllFilesWithSpecificName" ToolTip="Prompts for an exact export object name (without instance number) and a folder, recursively scans all .pcc files in that folder, and lists every file containing a match."/>
 
         </MenuItem>
         <MenuItem Header="Useful for tooling development">
-            <MenuItem Header="Build Preview Level" Click="BuildPreviewLevel_Click"/>
-            <MenuItem Header="GlobalShaderCache research" Click="GlobalShaderCacheResearch_Click"/>
-            <MenuItem Header="Test current package binary against LEX serializer" Click="TestCurrentPackageBinary"/>
+            <MenuItem Header="Build Preview Level" Click="BuildPreviewLevel_Click" ToolTip="Builds the LE3 Asset Viewer preview level, saves a debug copy to LE3's CookedPCConsole as BioP_AssetViewerDebug.pcc, and opens it in Package Editor."/>
+            <MenuItem Header="GlobalShaderCache research" Click="GlobalShaderCacheResearch_Click" ToolTip="Opens LE3's GlobalShaderCache-PC-D3D-SM5.bin in a standalone Shader Export Loader window."/>
+            <MenuItem Header="Test current package binary against LEX serializer" Click="TestCurrentPackageBinary" ToolTip="Parses and re-serializes every export's ObjectBinary in the open package to check for byte-for-byte mismatches or classes with unparsed binary data, listing any failures."/>
             <MenuItem Header="Save package...">
-                <MenuItem Header="Compressed" Click="SavePackageCompressed_Click"/>
-                <MenuItem Header="UnCompressed" Click="SavePackageUnCompressed_Click"/>
+                <MenuItem Header="Compressed" Click="SavePackageCompressed_Click" ToolTip="Saves the open package with compression enabled (shows the mount warning if applicable)."/>
+                <MenuItem Header="UnCompressed" Click="SavePackageUnCompressed_Click" ToolTip="Saves the open package uncompressed (shows the mount warning if applicable)."/>
             </MenuItem>
-            <MenuItem Header="Generate Giga Startup File for SDK Gen" Click="GigaSDKGen_Click"/>
-            <MenuItem Header="Generate blank DocuDBs (DEBUG BUILDS ONLY)" Click="GenerateBlankDocuDBs_Click"/>
-            <MenuItem Header="Resolve all imports in game of opened package (see debug console)" Click="ResolveAllGameImports_Click"/>
-            <MenuItem Header="Print loaded packages to debug console" Click="PrintLoadedPackages_Clicked"/>
-            <MenuItem Header="Search ObjectInfo keys for value" Click="ObjectInfosSearch_Click"/>
-            <MenuItem Header="Open hosted shader export loader" Click="OpenHostedExportLoader_Shader_Click"/>
-            <MenuItem Header="View terrain materials" Click="ViewTerrainMaterials_Click"/>
-            <MenuItem Header="Test TLKSystem" Click="TestTLKSystem_Click"/>
-            <MenuItem Header="Move bank audio to new AFC" Click="MoveBankAudioToNewAFC_Click"/>
+            <MenuItem Header="Generate Giga Startup File for SDK Gen" Click="GigaSDKGen_Click" ToolTip="LE3 only (uses ME3Tweaks LE3 backup). Collects unique Class exports across loaded LE3 packages into a single package saved at C:\Users\Public\Startup_MOD_Giga_INT.pcc."/>
+            <MenuItem Header="Generate blank DocuDBs (DEBUG BUILDS ONLY)" Click="GenerateBlankDocuDBs_Click" ToolTip="Debug builds only (no-op in Release). Generates initial UnrealScript DocuDB JSON files for LE2 and LE3 in LEX's DocuDBs folder."/>
+            <MenuItem Header="Resolve all imports in game of opened package (see debug console)" Click="ResolveAllGameImports_Click" ToolTip="Scans every loaded package for the open package's game, attempts to resolve every non-Core, non-native import, and logs unresolvable imports to the debug console."/>
+            <MenuItem Header="Print loaded packages to debug console" Click="PrintLoadedPackages_Clicked" ToolTip="Prints all currently open packages tracked by MEPackageHandler to the debug console."/>
+            <MenuItem Header="Search ObjectInfo keys for value" Click="ObjectInfosSearch_Click" ToolTip="Prompts for a key name and searches Classes, Structs, and Enums across all six games' ObjectInfos (ME1-ME3 and LE1-LE3), displaying matches in a message box."/>
+            <MenuItem Header="Open hosted shader export loader" Click="OpenHostedExportLoader_Shader_Click" ToolTip="Opens an empty standalone window hosting the Shader Export Loader control."/>
+            <MenuItem Header="View terrain materials" Click="ViewTerrainMaterials_Click" ToolTip="Select a Terrain export to open its first cached terrain material ID in a standalone Shader Export Loader window."/>
+            <MenuItem Header="Test TLKSystem" Click="TestTLKSystem_Click" ToolTip="Loads INT TLKs through TLKSystem for all six games (ME1-ME3 and LE1-LE3) and prints each loaded TLK source to the debug console."/>
+            <MenuItem Header="Move bank audio to new AFC" Click="MoveBankAudioToNewAFC_Click" ToolTip="Select a WwiseBank export to copy all external WwiseStream audio referenced by its local WwiseEvents into a new AFC file and repoint those streams in the open package."/>
         </MenuItem>
         <MenuItem Header="Useful for Mgamerz (maybe)">
-            <MenuItem Header="Mgamerz' Easy Button™" Click="MScanner_Click"/>
+            <MenuItem Header="Mgamerz' Easy Button™" Click="MScanner_Click" ToolTip="Developer scratchpad scanner; currently scans all loaded LE3 packages for exports whose class name contains Wwise and writes their names to C:\users\public\wwisenames.txt."/>
             <MenuItem Header="Generate mips for selected texture" Click="GenerateMipsForTexture_Click" ToolTip="Regenerates the lower mips of the selected Texture2D from its top mip, even if it only has 1 mip."/>
             <MenuItem Header="Generate sharpened (Lanczos) mips for selected texture" Click="GenerateSharpenedMipsForTexture_Click" ToolTip="Like 'Generate mips', but builds each mip with a Lanczos downscale in premultiplied alpha, a mild sharpen and padded transparent colour. Better for cut-out art shown through Scaleform. The top mip is not recompressed."/>
 
             <!-- Most of this is old Crossgen, MER, and old OT MP things -->
-            <MenuItem Header="LE2: Convert selected BioPawn to SFXPawn class with assets" Click="LE2ConvertToSFXPawn_Click" Visibility="{x:Static global:App.IsDebugVisibility}"/>
-            <MenuItem Header="Extract Text Map to debug console" Click="ExtractTextMap_Click"/>
-            <MenuItem Header="Find externalizable textures" Click="FindExternalizableTextures_Click"/>
-            <MenuItem Header="Materialize Model" Click="MaterializeModel_Click"/>
-            <MenuItem Header="Dump material for compile" Click="DumpUScriptFromPackage_Click"/>
-            <MenuItem Header="Fix GUIDs on Material Instance Constant expressions" Click="FromPackageUScriptFromFolder_Click"/>
-            <MenuItem Header="Generate GUID cache binary for folder" Click="GenerateGUIDCacheForFolder_Clicked"/>
-            <MenuItem Header="Generate new GUID for package file" Click="GenerateNewGUIDForPackageFile_Clicked"/>
-            <MenuItem Header="Rebuild selected Material's expressions list" Click="RebuildSelectedMaterialExpressions"/>
-            <MenuItem Header="Map Material IDs" Click="MapMaterialIDs_Click" />
-            <MenuItem Header="Coalesce BioActorTypes into single file (LE1)" Click="CoalesceBioActorTypesLE1_Click"/>
+            <MenuItem Header="LE2: Convert selected BioPawn to SFXPawn class with assets" Click="LE2ConvertToSFXPawn_Click" Visibility="{x:Static global:App.IsDebugVisibility}" ToolTip="Debug builds only. Compiles a new SFXPawn_&lt;Tag&gt; class under MERGamePawns from the selected BioPawn export's meshes and ActorType, cloning its body materials onto the default mesh component."/>
+            <MenuItem Header="Extract Text Map to debug console" Click="ExtractTextMap_Click" ToolTip="Select an ME3/LE3/UDK sign-text StaticMesh and enter its displayed word to extract each letter quad's UVs and RGB channel from LOD 0 and print C# TextMap entries to the debug console."/>
+            <MenuItem Header="Find externalizable textures" Click="FindExternalizableTextures_Click" ToolTip="Scans a selected mod folder's packages in place for textures with more than 6 mips, moves eligible mips into Textures_&lt;FolderName&gt;.tfc, removes NeverStream, and saves modified packages."/>
+            <MenuItem Header="Materialize Model" Click="MaterializeModel_Click" ToolTip="Select a Model or ModelComponent export, then choose a Material or MaterialInstanceConstant in the open package to assign to all of its surfaces or elements."/>
+            <MenuItem Header="Dump material for compile" Click="DumpUScriptFromPackage_Click" ToolTip="Debug builds only. Decompiles the selected Material export and its Expressions to UnrealScript text, appends its JSON-serialized binary, and copies the result to the clipboard."/>
+            <MenuItem Header="Fix GUIDs on Material Instance Constant expressions" Click="FromPackageUScriptFromFolder_Click" ToolTip="Select a MaterialInstanceConstant export to resolve its Parent material's Expressions and update ExpressionGUID on matching parameter entries."/>
+            <MenuItem Header="Generate GUID cache binary for folder" Click="GenerateGUIDCacheForFolder_Clicked" ToolTip="Scans top-level .pcc files in a chosen folder for root Package GUIDs, logs them to the debug console, and updates any GuidCache*.pcc file in that folder."/>
+            <MenuItem Header="Generate new GUID for package file" Click="GenerateNewGUIDForPackageFile_Clicked" ToolTip="Prompts for a closed package file on disk, assigns a new random GUID to both the package header and its matching root Package export, and saves it immediately."/>
+            <MenuItem Header="Rebuild selected Material's expressions list" Click="RebuildSelectedMaterialExpressions" ToolTip="Rebuilds the selected Material export's Expressions array property from all direct child MaterialExpression exports."/>
+            <MenuItem Header="Map Material IDs" Click="MapMaterialIDs_Click" ToolTip="OT ME1 only. Scans all loaded ME1 packages and saves a JSON mapping of every Material's SM3MaterialResource ID GUID to its full path in ObjectDatabases\ME1MaterialMap.json." />
+            <MenuItem Header="Coalesce BioActorTypes into single file (LE1)" Click="CoalesceBioActorTypesLE1_Click" ToolTip="Scans all official LE1 packages and copies every non-default BioActorType export into a new file at LE1's CookedPCConsole\LE1ActorTypes.pcc."/>
         </MenuItem>
         <MenuItem Header="Terrain PTSD">
-            <MenuItem Header="Export Terrain Collision Data to UDK" Click="ExportTerrainCollisionDataToUDK_Clicked" Visibility="{x:Static global:App.IsDebugVisibility}"/>
-            <MenuItem Header="Print LE1 Terrains By Size to debug console" Click="PrintTerrainsBySize_Click"/>
-            <MenuItem Header="Import UDK Terrain Collision Data" Click="ImportUDKTerrain_Click"/>
-            <MenuItem Header="Make LE1 Mako Map from terrain from UDK file" Click="MakeLE1MakoMap_Click" IsEnabled="False"/>
+            <MenuItem Header="Export Terrain Collision Data to UDK" Click="ExportTerrainCollisionDataToUDK_Clicked" Visibility="{x:Static global:App.IsDebugVisibility}" ToolTip="Debug builds only. Copies Heights, InfoData, and TerrainComponent CollisionVertices from a chosen ME/LE package into a target .udk file that already has a Terrain with matching component count."/>
+            <MenuItem Header="Print LE1 Terrains By Size to debug console" Click="PrintTerrainsBySize_Click" ToolTip="Scans all loaded LE1 packages for Terrain exports and prints their TerrainComponents counts and filenames sorted ascending to the debug console."/>
+            <MenuItem Header="Import UDK Terrain Collision Data" Click="ImportUDKTerrain_Click" ToolTip="Imports Terrain Heights, InfoData, transform/int properties, and TerrainComponents from a chosen .udk file into the open package's Terrain export, trashing old TerrainComponents."/>
+            <MenuItem Header="Make LE1 Mako Map from terrain from UDK file" Click="MakeLE1MakoMap_Click" IsEnabled="False" ToolTip="Disabled placeholder; currently not implemented."/>
         </MenuItem>
         <MenuItem Header="Old experiments">
-            <MenuItem Header="Shift selected ME1 animcutscene position" Click="ShiftME1AnimCutScene"/>
-            <MenuItem Header="List NetIndexes" Click="ListNetIndexes_Click"/>
-            <MenuItem Header="Validate navpoint chain" Click="ValidateNavpointChain_Clicked"/>
-            <MenuItem Header="Find Empty Mips" Click="FindEmptyMips_Clicked"/>
-            <MenuItem Header="Find ME3 PowerCustomActions" Click="FindAllME3PowerCustomAction_Click"/>
-            <MenuItem Header="Find ME2 Powers" Click="FindAllME2PowerCustomAction_Click"/>
+            <MenuItem Header="Shift selected ME1 animcutscene position" Click="ShiftME1AnimCutScene" ToolTip="Select an AnimSequence export (intended for ME1 animations) and enter integer X, Y, Z offsets to decompress and shift every keyframe position in all RawAnimationData tracks."/>
+            <MenuItem Header="List NetIndexes" Click="ListNetIndexes_Click" ToolTip="Lists every export directly under PersistentLevel in the open package along with its NetIndex."/>
+            <MenuItem Header="Validate navpoint chain" Click="ValidateNavpointChain_Clicked" ToolTip="Walks PersistentLevel's nextNavigationPoint chain starting at NavListStart and logs each navpoint, total count, and any navpoints missing from NavRefs to the debug console."/>
+            <MenuItem Header="Find Empty Mips" Click="FindEmptyMips_Clicked" ToolTip="LE3 debugger-only scan. Checks every Texture2D in LE3's CookedPCConsole and triggers Debugger.Break() if its top mip has StorageTypes.empty (no UI output)."/>
+            <MenuItem Header="Find ME3 PowerCustomActions" Click="FindAllME3PowerCustomAction_Click" ToolTip="Scans all OT ME3 .pcc files for exports inheriting from SFXPowerCustomAction and writes the results to C:\users\public\me3powers.txt."/>
+            <MenuItem Header="Find ME2 Powers" Click="FindAllME2PowerCustomAction_Click" ToolTip="Scans all OT ME2 .pcc files for exports inheriting from SFXPower and writes the results to C:\users\public\me2powers.txt."/>
         </MenuItem>
         <MenuItem Header="Useful for nobody (probably)">
-            <MenuItem Header="Cram current LE3 BioP full of stuff that will take up lotsa memory" Click="CramLevelFullOfEverything_Click"/>
-            <MenuItem Header="Find bad index location from appErrorF message (doesn't work)" Click="FindAppErrorFLocation_Click"/>
-            <MenuItem Header="Check NeverStreams" Click="CheckNeverStream_Click"/>
-            <MenuItem Header="Print Texture Formats" Click="PrintTextureFormats_Click"/>
-            <MenuItem Header="Tint all normalized average colors in file" Click="TintAllNormalizedAverageColor_Clicked"/>
+            <MenuItem Header="Cram current LE3 BioP full of stuff that will take up lotsa memory" Click="CramLevelFullOfEverything_Click" ToolTip="Test tool for an open LE3 BioP: appends two hardcoded Geth Legion chunks to TIER_Global BioTriggerStream, clones LevelStreamingKismet exports for them, and rebuilds BioWorldInfo.StreamingLevels."/>
+            <MenuItem Header="Find bad index location from appErrorF message (doesn't work)" Click="FindAppErrorFLocation_Click" ToolTip="Attempts to search the open package's serialized bytes for a bad import/export/name index from an appErrorF message (currently broken due to a search loop bug and always returns no matches)."/>
+            <MenuItem Header="Check NeverStreams" Click="CheckNeverStream_Click" ToolTip="Scans textures in the open package, sets NeverStream = true on any texture with locally stored mips beyond the bottom 6 where NeverStream is false or missing, and lists modified exports."/>
+            <MenuItem Header="Print Texture Formats" Click="PrintTextureFormats_Click" ToolTip="Lists all unique texture Format enum values found in the open package, or across all loaded LE1 packages if no package is open."/>
+            <MenuItem Header="Tint all normalized average colors in file" Click="TintAllNormalizedAverageColor_Clicked" ToolTip="Currently not implemented (the ImageMagick tinting code for NormalizedAverageColor LightMapTexture2D exports is commented out)."/>
 
 
         </MenuItem>
         <MenuItem Header="Why would you do this?/Why did I make this?">
-            <MenuItem Header="Randomize Terrain Heightmap (SELECT TERRAIN EXPORT FIRST)" Click="RandomizeTerrain_Click"/>
-            <MenuItem Header="Cook object" Click="ExportDecookedObject_Click"/>
+            <MenuItem Header="Randomize Terrain Heightmap (SELECT TERRAIN EXPORT FIRST)" Click="RandomizeTerrain_Click" ToolTip="Replaces every height value in the open package's first Terrain export with random values between 13000 and 14999 (ignores the current selection)."/>
+            <MenuItem Header="Cook object" Click="ExportDecookedObject_Click" ToolTip="Select an export (intended for decooked packages) to cook it and its dependencies into a new LE package at a chosen save path."/>
         </MenuItem>
 
 
@@ -143,70 +143,70 @@ DataContext="{Binding RelativeSource={RelativeSource Self}}">
 
     </MenuItem>
     <MenuItem Header="SirCxyrtyx's Garden of Modding Delights">
-        <MenuItem Header="Dump GlobalShaderCache-PC-D3D-SM5.bin" Click="DumpGlobalShaders_Click"/>
-        <MenuItem Header="Re-Serialize All Properties in game(check code to see which game)" Click="ReSerializeAllProperties_Click"/>
-        <MenuItem Header="Re-Serialize All Binary in game(check code to see which game)" Click="ReSerializeAllObjectBinary_Click"/>
-        <MenuItem Header="Re-Serialize All Binary in file" Click="ReSerializeAllObjectBinaryInFile_Click"/>
-        <MenuItem Header="Re-serialize export" Click="ReSerializeExport_Click"/>
-        <MenuItem Header="Enable Dynamic Lighting" Click="CreateDynamicLighting"/>
-        <MenuItem Header="Scan stuff" Click="ScanStuff_Click"/>
-        <MenuItem Header="Make all Dialogue Nodes in game skippable" Click="ConvertAllDialogueToSkippable_Click"/>
-        <MenuItem Header="Convert To Different Game Format" Click="ConvertToDifferentGameFormat_Click"/>
-        <MenuItem Header="Dump All Shaders in File" Click="DumpAllShaders_Click"/>
-        <MenuItem Header="Dump FLocalVertexFactory Shaders for Selected Material" Click="DumpMaterialShaders_Click"/>
-        <MenuItem Header="Scan LE3 RefShaderCache for game shader renderer compatibility" Click="ScanGameShaderRendererCompatibility_Click"/>
-        <MenuItem Header="Open this map in game" Click="OpenMapInGame_Click"/>
-        <MenuItem Header="Run PropertyCollection test" Click="RunPropertyCollectionTest"/>
-        <MenuItem Header="UDKify" Click="UDKifyTest"/>
-        <MenuItem Header="Make List of ME1 files with externally referenced textures" Click="MakeME1TextureFileList"/>
-        <MenuItem Header="Condense All Level Archetypes" Click="CondenseAllArchetypes"/>
-        <MenuItem Header="Recompile All classes in file" Click="RecompileAll_OnClick" />
-        <MenuItem Header="Find OpCode" Click="FindOpCode_OnClick" />
-        <MenuItem Header="Build Native Table" Click="BuildNativeTable_OnClick" />
-        <MenuItem Header="DumpTaggedWwiseStreams" Click="DumptTaggedWwiseStreams_OnClick" />
-        <MenuItem Header="Dump Shader Types" Click="DumpShaderTypes_OnClick" />
-        <MenuItem Header="Compile Compression Stats" Click="CompileCompressionStats_Click" />
-        <MenuItem Header="Scan Headers" Click="ScanHeaders_OnCLick" />
-        <MenuItem Header="Calculate Probe Functions" Click="CalculateProbeFuncs_OnClick"/>
-        <MenuItem Header="Port ShadowMaps for BioA_CitSam_800Finalroom.pcc" Click="PortShadowMaps_Click"/>
-        <MenuItem Header="Generate Ghidra Struct insertion script" Click="GenerateGhidraStructInsertionScript"/>
-        <MenuItem Header="Compile loose class folder" Click="CompileLooseClassFolder_Click"/>
-        <MenuItem Header="Dump Class source code" Click="DumpClassSource_Click"/>
-        <MenuItem Header="Regenerate BrushComponent's CachedPhysBrush Data from AggGeom" Click="RegenCachedPhysBrushData_Click"/>
-        <MenuItem Header="JSON serialize" Click="JSONSerialize_Click"/>
-        <MenuItem Header="Compile Asset T3Ds into this file (will not work for map T3Ds)" Click="CompileT3Ds_Click"/>
+        <MenuItem Header="Dump GlobalShaderCache-PC-D3D-SM5.bin" Click="DumpGlobalShaders_Click" ToolTip="Prompts for an LE game (LE1, LE2, or LE3) and output folder, then decompiles every shader in GlobalShaderCache-PC-D3D-SM5.bin to HLSL files."/>
+        <MenuItem Header="Re-Serialize All Properties in game(check code to see which game)" Click="ReSerializeAllProperties_Click" ToolTip="Scans all official LE1, LE2, and LE3 packages, re-serializes every export's PropertyCollection in memory without saving, and lists any byte mismatches or errors."/>
+        <MenuItem Header="Re-Serialize All Binary in game(check code to see which game)" Click="ReSerializeAllObjectBinary_Click" ToolTip="Scans all official LE1 packages, re-serializes every export's ObjectBinary in memory without saving, and lists byte mismatches, errors, and classes with unparsed trailing binary."/>
+        <MenuItem Header="Re-Serialize All Binary in file" Click="ReSerializeAllObjectBinaryInFile_Click" ToolTip="Re-serializes every export's ObjectBinary in the open package in memory, reporting elapsed time, byte mismatches, errors, and classes with unparsed trailing binary."/>
+        <MenuItem Header="Re-serialize export" Click="ReSerializeExport_Click" ToolTip="Re-reads and re-writes the selected export's properties and binary data in memory, then reports whether it matched identically or where it differed."/>
+        <MenuItem Header="Enable Dynamic Lighting" Click="CreateDynamicLighting" ToolTip="Updates MeshComponents, non-Volume BrushComponents, and LightComponents in the open package to disable precomputed shadows and enable Static, Dynamic, and CompositeDynamic lighting channels."/>
+        <MenuItem Header="Scan stuff" Click="ScanStuff_Click" ToolTip="Developer scratchpad scanner (disabled in Release builds). In Debug builds, scans official LE3 ShaderCaches for MaterialShaderMaps missing from LE3's RefShaderCache."/>
+        <MenuItem Header="Make all Dialogue Nodes in game skippable" Click="ConvertAllDialogueToSkippable_Click" ToolTip="Prompts for a game (ME1-ME3 or LE1-LE3), scans all loaded packages including DLCs and mods, sets all BioConversation entry and reply nodes to skippable, and saves modified packages to disk."/>
+        <MenuItem Header="Convert To Different Game Format" Click="ConvertToDifferentGameFormat_Click" ToolTip="Currently not implemented (the game format conversion handler is commented out)."/>
+        <MenuItem Header="Dump All Shaders in File" Click="DumpAllShaders_Click" ToolTip="Intended to decompile every shader in an open LE package's ShaderCache to HLSL .txt files, but currently fails because the folder picker dialog call is commented out."/>
+        <MenuItem Header="Dump FLocalVertexFactory Shaders for Selected Material" Click="DumpMaterialShaders_Click" ToolTip="Currently a no-op (its implementation for dumping disassembled shaders of a selected MaterialInterface is commented out)."/>
+        <MenuItem Header="Scan LE3 RefShaderCache for game shader renderer compatibility" Click="ScanGameShaderRendererCompatibility_Click" ToolTip="Tests every MaterialShaderMap in LE3's RefShaderCache against the Level Editor's D3D11 game shader renderer, shows a pass/fail summary, and writes a full report to %TEMP%\LE3_GameShaderRendererScan.txt."/>
+        <MenuItem Header="Open this map in game" Click="OpenMapInGame_Click" ToolTip="Saves the open level package to a temporary __ME3EXPDEBUGLOAD map in the game's cooked folder, inserts a PlayerStart if missing, and launches the game directly into it."/>
+        <MenuItem Header="Run PropertyCollection test" Click="RunPropertyCollectionTest" ToolTip="Scans all official ME2 and ME1 packages, re-serializes every export's PropertyCollection in memory, and stops at the first mismatch or error (opening the export and dumping o.bin/c.bin on mismatch)."/>
+        <MenuItem Header="UDKify" Click="UDKifyTest" ToolTip="Converts the open persistent level and all AdditionalPackagesToCook sublevels to .udk files in your UDK Custom folder, adding LevelStreamingAlwaysLoaded entries to the persistent .udk."/>
+        <MenuItem Header="Make List of ME1 files with externally referenced textures" Click="MakeME1TextureFileList" ToolTip="Scans all official ME1 packages for textures with externally stored mips, lists all referenced external texture packages, and saves the list to ME1TextureFiles.json in LEX's exec folder."/>
+        <MenuItem Header="Condense All Level Archetypes" Click="CondenseAllArchetypes" ToolTip="Calls CondenseArchetypes(false) on every descendant export of the open package's Level export in memory."/>
+        <MenuItem Header="Recompile All classes in file" Click="RecompileAll_OnClick" ToolTip="Decompiles and recompiles every ScriptStruct export in the open PC non-UDK package in memory, stopping on the first error (class recompilation is currently commented out)." />
+        <MenuItem Header="Find OpCode" Click="FindOpCode_OnClick" ToolTip="Prompts for a decimal UnrealScript bytecode opcode number, scans all Function exports in the open package for that opcode, and lists matching functions." />
+        <MenuItem Header="Build Native Table" Click="BuildNativeTable_OnClick" ToolTip="Currently a no-op (its implementation for generating native function tables from UDK base scripts is commented out)." />
+        <MenuItem Header="DumpTaggedWwiseStreams" Click="DumptTaggedWwiseStreams_OnClick" ToolTip="Prompts for a game (ME2/ME3/LE2/LE3), language, character tag (e.g. player_f), and folder, then scans all official files and exports matching WwiseStreams as WAV files." />
+        <MenuItem Header="Dump Shader Types" Click="DumpShaderTypes_OnClick" ToolTip="Scans official ME2, ME3, LE1, LE2, and LE3 ShaderCache headers to find the first location of 19 hardcoded shader types and writes them to ShaderLocs.txt." />
+        <MenuItem Header="Compile Compression Stats" Click="CompileCompressionStats_Click" ToolTip="Reads headers of all official LE1, LE2, and LE3 packages, tallies compressed vs. uncompressed chunk sizes by compression type, and saves CompressionStats.xlsx in LEX's exec folder." />
+        <MenuItem Header="Scan Headers" Click="ScanHeaders_OnCLick" ToolTip="Reads package headers of all official LE1, LE2, and LE3 files and displays all distinct Build and Branch values per game." />
+        <MenuItem Header="Calculate Probe Functions" Click="CalculateProbeFuncs_OnClick" ToolTip="Marked as not working in source. Scans all official LE3 files to attempt deducing EProbeFunctions mappings and writes to the hardcoded path D:\Exports\LE3ProbeFuncs.txt."/>
+        <MenuItem Header="Port ShadowMaps for BioA_CitSam_800Finalroom.pcc" Click="PortShadowMaps_Click" ToolTip="For an open LE3 level package that has a matching OT ME3 package, trashes existing ShadowMapTexture2D exports and ports shadow maps for StaticMeshActor and StaticMeshCollectionActor components from OT ME3."/>
+        <MenuItem Header="Generate Ghidra Struct insertion script" Click="GenerateGhidraStructInsertionScript" ToolTip="Attaches to any running LE1, LE2, or LE3 game process, reads native classes and ScriptStructs from GObjects, and writes a Ghidra Java import script to LEX's exec folder."/>
+        <MenuItem Header="Compile loose class folder" Click="CompileLooseClassFolder_Click" ToolTip="Prompts for a folder of .uc files, target game, and output package path, compiles all .uc classes into a new package under CompiledClasses, saves it, and opens it in Package Editor."/>
+        <MenuItem Header="Dump Class source code" Click="DumpClassSource_Click" ToolTip="Prompts for an output folder and decompiles every fully defined Class export in the open package into .uc source files."/>
+        <MenuItem Header="Regenerate BrushComponent's CachedPhysBrush Data from AggGeom" Click="RegenCachedPhysBrushData_Click" ToolTip="Select a BrushComponent export in an LE1-LE3 package to regenerate its cached physics brush binary data from AggGeom in memory."/>
+        <MenuItem Header="JSON serialize" Click="JSONSerialize_Click" ToolTip="Select a Material export in an LE1-LE3 package to serialize its binary data as JSON to Mat.json in LEX's exec folder."/>
+        <MenuItem Header="Compile Asset T3Ds into this file (will not work for map T3Ds)" Click="CompileT3Ds_Click" ToolTip="Prompts for a folder of .t3d asset files and recursively compiles them into the open package in memory, creating package exports matching subfolder names (does not support map T3Ds)."/>
     </MenuItem>
     <MenuItem Header="Kinkojiro's 101 ways to cause an aneurysm">
-        <MenuItem Header="Convert to ME3 (retain instances)" Click="ConvertFileToME3"/>
-        <MenuItem Header="Enumerate Class NetIndexes" Click="AutoEnumerateClassNetIndex"/>
-        <MenuItem Header="Replace all objects of Selected Class" Click="ClassUpgrade"/>
-        <MenuItem Header="Set All WwiseEvent Durations" Click="SetAllWwiseEventDurations_Click"/>
-        <MenuItem Header="Copy Package Name" Click="CopyPackageName"/>
-        <MenuItem Header="Save as New Package" Click="SaveAsNewPackage"/>
-        <MenuItem Header="Create New Seekfree Package" Click="NewSeekFreeFile"/>
-        <MenuItem Header="Add All Assets to Seekfree Referencer" Click="AddAssetsToReferencer"/>
-        <MenuItem Header="Add All Groups to InterpData" Click="AddGrpsToInterpData"/>
-        <MenuItem Header="Create Preloads on InterpData" Click="AddPreloadsToInterpData"/>
-        <MenuItem Header="Parse Map Names" Click="ParseMapNamesToObjects"/>
-        <MenuItem Header="Destroyer" Click="BlowMeUp"/>
-        <MenuItem Header="Trash Compactor" Click="RunTrashCompactor"/>
-        <MenuItem Header="Move Scene" Click="ShiftInterpTrackMovePackageWideScene"/>
-        <MenuItem Header="Anchor Moves" Click="MakeInterpTrackMovesIntoAnchors"/>
-        <MenuItem Header="Bulk Replace TLK refs" Click="ReplaceAllTlkRefs"/>
-        <MenuItem Header="RenameFXA (including internal)" Click="RenameFXA"/>
-        <MenuItem Header="Wwise Import Bank and References - Do not overwrite existing streams" Click="ImportWwiseBankRefs_Click"/>
-        <MenuItem Header="Wwise Import Bank and References - Overwrite existing streams" Click="ImportWwiseBankTest_Click"/>
+        <MenuItem Header="Convert to ME3 (retain instances)" Click="ConvertFileToME3" ToolTip="Currently not implemented (the ME3 package conversion handler is commented out)."/>
+        <MenuItem Header="Enumerate Class NetIndexes" Click="AutoEnumerateClassNetIndex" ToolTip="Select a Class export to assign NetIndex + 1 to its Defaults export and recursively assign decrementing NetIndexes across its child functions, states, and properties."/>
+        <MenuItem Header="Replace all objects of Selected Class" Click="ClassUpgrade" ToolTip="Select a Class entry and choose a replacement Class in the same package to reassign all non-default exports of the selected class (also renaming exports whose ObjectName matched the old class)."/>
+        <MenuItem Header="Set All WwiseEvent Durations" Click="SetAllWwiseEventDurations_Click" ToolTip="ME3/LE3 only. Scans all non-default WwiseEvent exports in the open package that have a Duration property and updates them from their linked local WwiseStream audio duration."/>
+        <MenuItem Header="Copy Package Name" Click="CopyPackageName" ToolTip="Copies the open package's filename (without extension) to the clipboard."/>
+        <MenuItem Header="Save as New Package" Click="SaveAsNewPackage" ToolTip="Saves the open package to a new path, reopens it in a new Package Editor window, renames the matching name-table entry to the new filename, assigns a new PackageGuid, and saves again."/>
+        <MenuItem Header="Create New Seekfree Package" Click="NewSeekFreeFile" ToolTip="Prompts for a game (ME2, ME3, LE2, or LE3) and save path, creates a new seekfree package from LEX's empty template with updated internal names and a fresh PackageGuid, and opens it."/>
+        <MenuItem Header="Add All Assets to Seekfree Referencer" Click="AddAssetsToReferencer" ToolTip="Select an ObjectReferencer export (with an existing ReferencedObjects array) to populate it with all seekfree asset exports in the open package (textures, meshes, materials, sequences, conversations, audio, FaceFX, etc.)."/>
+        <MenuItem Header="Add All Groups to InterpData" Click="AddGrpsToInterpData" ToolTip="Select an InterpData export to add all direct child InterpGroup and InterpDirector exports that are not already listed in its InterpGroups array."/>
+        <MenuItem Header="Create Preloads on InterpData" Click="AddPreloadsToInterpData" ToolTip="Select an InterpData export to collect timed Wwise audio and Bink movie track keys from its InterpGroups and rebuild its m_aBioPreloadData preload list sorted by time."/>
+        <MenuItem Header="Parse Map Names" Click="ParseMapNamesToObjects" ToolTip="Select an SFXGalaxyMapObject export to recursively rename it and its child galaxy map objects using their resolved DisplayName TLK strings (with spaces and quotes stripped)."/>
+        <MenuItem Header="Destroyer" Click="BlowMeUp" ToolTip="LE3 only. Overwrites the open package's first ShaderCache VertexFactoryTypeCRCMap and ShaderTypeCRCMap CRCs with those from LE3's RefShaderCache after confirmation."/>
+        <MenuItem Header="Trash Compactor" Click="RunTrashCompactor" ToolTip="Experimental (make backups). Finds and trashes all exports unreferenced by the open package's Level export (or first ObjectReferencer in seekfree files), also cleaning unreferenced Level binary references."/>
+        <MenuItem Header="Move Scene" Click="ShiftInterpTrackMovePackageWideScene" ToolTip="Prompts for origin and target X/Y/Z coordinates and Yaw angles, then translates and rotates all keyframes on every non-anchor InterpTrackMove in the open package."/>
+        <MenuItem Header="Anchor Moves" Click="MakeInterpTrackMovesIntoAnchors" ToolTip="Prompts for an anchor X/Y/Z location and Yaw angle, then converts keyframes on every non-anchor InterpTrackMove in the open package to anchor-relative coordinates and sets MoveFrame to IMF_AnchorObject."/>
+        <MenuItem Header="Bulk Replace TLK refs" Click="ReplaceAllTlkRefs" ToolTip="Prompts for an old TLK StringRef (or inclusive range) and a new starting StringRef, then remaps matching IDs across the Name table, BioConversations, FaceFXAnimSets, and BioEvtSysTrackVOElements."/>
+        <MenuItem Header="RenameFXA (including internal)" Click="RenameFXA" ToolTip="Select a FaceFXAnimSet export (ending in _M, _F, or _NonSpkr; non-ME1) and enter a new base name to rename the export and update its internal FaceFXAnimSet names and line references."/>
+        <MenuItem Header="Wwise Import Bank and References - Do not overwrite existing streams" Click="ImportWwiseBankRefs_Click" ToolTip="Imports a generated Wwise .bnk (with SoundbanksInfo.xml and optional dialogue .txt) into the open package along with events and only new WwiseStream exports, leaving existing streams untouched."/>
+        <MenuItem Header="Wwise Import Bank and References - Overwrite existing streams" Click="ImportWwiseBankTest_Click" ToolTip="Imports a generated Wwise .bnk (with SoundbanksInfo.xml and optional dialogue .txt) into the open LE2/LE3 package, creating or overwriting WwiseBank, WwiseEvent, and WwiseStream exports and writing audio to a local AFC."/>
     </MenuItem>
     <MenuItem Header="HenBagle's stuff that saved five minutes once">
-        <MenuItem Header="Build ME1/LE1 SuperTlk File" Click="BuildME1SuperTLK_Clicked"/>
-        <MenuItem Header="Associate all file extensions" Click="AssociateAllExtensions_Clicked"/>
-        <MenuItem Header="Generate audio file info JSON (check code for game)" Click="GenerateAudioFileInfo_Click"/>
-        <MenuItem Header="Generate Wwise ID from entry name" Click="GenerateWwiseId_Click"/>
-        <MenuItem Header="Create test TLK from XML with IDs in string" Click="CreateTestTLKWithStringIDs_Click"/>
+        <MenuItem Header="Build ME1/LE1 SuperTlk File" Click="BuildME1SuperTLK_Clicked" ToolTip="Scans a folder of ME1 or LE1 packages for BioTlkFile exports matching a chosen localization suffix, then merges all non-blank strings into a target GlobalTlk package and saves it."/>
+        <MenuItem Header="Associate all file extensions" Click="AssociateAllExtensions_Clicked" ToolTip="Registers current-user Windows file associations for .pcc, .sfm, .upk, .udk, .u, .tlk, .afc, .isb, .dlc, and .cnd files to open with this LEX executable."/>
+        <MenuItem Header="Generate audio file info JSON (check code for game)" Click="GenerateAudioFileInfo_Click" ToolTip="Scans all official LE3 .afc files and writes a JSON map of AFC base names to byte sizes into Documents\LE3-vanillaaudiosizes.json."/>
+        <MenuItem Header="Generate Wwise ID from entry name" Click="GenerateWwiseId_Click" ToolTip="Computes and displays the 32-bit Wwise FNV-1 short ID for the currently selected export's ObjectName."/>
+        <MenuItem Header="Create test TLK from XML with IDs in string" Click="CreateTestTLKWithStringIDs_Click" ToolTip="Prompts for an XML TLK file and compiles an ME2/ME3 debug .tlk beside it with each string's StringID appended to its text for in-game testing."/>
         <MenuItem Header="Relink Children Tree and Update Local Functions" ToolTip="Must have UStruct selected (Class, State, Function, Struct, ScriptStruct)" Click="UpdateLocalFunctions_Click"/>
-        <MenuItem Header="Dump TOC file" Click="DumpTOC_Click"/>
+        <MenuItem Header="Dump TOC file" Click="DumpTOC_Click" ToolTip="Prompts for a .bin TOC file and writes a text dump of its hash buckets and file entries (offsets, flags, sizes, SHA1 hashes, and filenames) to a .txt file beside it."/>
         <MenuItem Header="Export BioMorphFace to PSK with UModel" Click="ExportBioMorphFace_Click" ToolTip="Must have BioMorphFace selected and UModel installed"/>
-        <MenuItem Header="Replace all wems" Click="ReplaceAllWems_Click"/>
+        <MenuItem Header="Replace all wems" Click="ReplaceAllWems_Click" ToolTip="ME3/LE2/LE3 only. Prompts for a folder of .wem files and replaces audio on every WwiseStream in the open package whose instanced name matches a .wem filename, preserving embedded or local AFC storage."/>
     </MenuItem>
     <MenuItem Header="Squid's new and exciting ways to break stuff">
         <MenuItem Header="Export to glTF/glb (no textures)" Click="ExportGltf_Click" ToolTip="Export a mesh as a glTF/glb file. quick, small files."/>
@@ -242,22 +242,22 @@ DataContext="{Binding RelativeSource={RelativeSource Self}}">
             <MenuItem Header="Generate m3to text for package" Click="GenerateM3to_Click" ToolTip="Given a package, generates the json for an m3to file that overrides all textures by path with the ones in that pacakge."/>
             <MenuItem Header="Squid's lazy texture import button" Click="LazyDiffImport_Click" ToolTip="Imports a texture over an existing one while keeping the alpha channel of the existing one. Useful for when you re baked the color channels and need to add back on the alpha channel"/>
             <MenuItem Header="Squid's lazy Normal Map import button" Click="LazyNormImport_Click" ToolTip="Imports a normal map texture (over an existing one or new, depending on what is selected) and flips the green channel for you. Useful for when you forgot to bake it for unreal conventions"/>
-            <MenuItem Header="Fix LE2 Locker bug" Click="FixLE2LockerBug_Click"/>
-            <MenuItem Header="Move All Package Stored Textures to tfc" Click="TexturesToTfc_Click"/>
-            <MenuItem Header="Make Selected Texture tfc stored" Click="SelectedTextureToTfc_Click"/>
-            <MenuItem Header="Move All Externally Stored Textures to package stored" Click="TexturesToPackageStored_Click"/>
+            <MenuItem Header="Fix LE2 Locker bug" Click="FixLE2LockerBug_Click" ToolTip="Currently a no-op stub (the TODO code to zero a mesh's ClothingAssets array is commented out)."/>
+            <MenuItem Header="Move All Package Stored Textures to tfc" Click="TexturesToTfc_Click" ToolTip="Moves every package-stored Texture2D in the open DLC mod package into Textures_&lt;DLCName&gt;.tfc (package must be inside a non-official DLC mod folder)."/>
+            <MenuItem Header="Make Selected Texture tfc stored" Click="SelectedTextureToTfc_Click" ToolTip="Moves the selected package-stored Texture2D export in the open DLC mod package into Textures_&lt;DLCName&gt;.tfc (does nothing if already TFC-stored)."/>
+            <MenuItem Header="Move All Externally Stored Textures to package stored" Click="TexturesToPackageStored_Click" ToolTip="Re-imports every externally (TFC) stored Texture2D export in the open package so that its mips are stored directly inside the package."/>
             <MenuItem Header="Remove LODs" Click="RemoveLODs_Click" ToolTip="Removes all but the first LOD."/>
             <MenuItem Header="Calculate normal map blue channel" Click="CalculateNormalBlue_Click" ToolTip="Calculates the blue channel of a normal map from the red and green channels. some engines do this at runtime to save space or pack other data into the blue and alpha channels."/>
             <MenuItem Header="Invert Green Channel of normal map" Click="InvertGreenChannel_Click" ToolTip="Inverts the green channel of a normal map. useful for converting from engines that have the opposite convention."/>
-            <MenuItem Header="Make Texture transparent" Click="MakeTransparent_Click" ToolTip="."/>
-            <MenuItem Header="make texture opaque" Click="RemoveTranparency_Click" ToolTip="."/>
+            <MenuItem Header="Make Texture transparent" Click="MakeTransparent_Click" ToolTip="Sets the alpha channel of every pixel in the selected Texture2D export to 0 (fully transparent) while preserving RGB colors."/>
+            <MenuItem Header="make texture opaque" Click="RemoveTranparency_Click" ToolTip="Sets the alpha channel of every pixel in the selected Texture2D export to 255 (fully opaque) while preserving RGB colors."/>
             <MenuItem Header="Smooth Mesh Seams" Click="SmoothMeshSeams_Click" ToolTip="Attempts to reduce seams between meshes."/>
             <MenuItem Header="Fix misaligned skeleton" Click="FixMisalignedSkeleton_Click" ToolTip="Attempts to fix a misaligned skeleton. This issue will pop up when the vertices on the neck seam match at rest, but there is a gap when animations are applied."/>
         </MenuItem>
     </MenuItem>
     <MenuItem Header="Scottina's Funzone">
-        <MenuItem Header="Shift current selected InterpTrackMove" Click="ShiftInterpTrackMove"/>
-        <MenuItem Header="Shift all InterpTrackMove in package" Click="ShiftInterpTrackMovePackageWide"/>
+        <MenuItem Header="Shift current selected InterpTrackMove" Click="ShiftInterpTrackMove" ToolTip="Prompts for X/Y/Z position, Roll/Pitch/Yaw rotation, and time offsets, then shifts all PosTrack, EulerTrack, and LookupTrack keyframes on the selected InterpTrackMove export."/>
+        <MenuItem Header="Shift all InterpTrackMove in package" Click="ShiftInterpTrackMovePackageWide" ToolTip="Prompts for X/Y/Z position, Roll/Pitch/Yaw rotation, and time offsets, then shifts keyframes on every InterpTrackMove export in the open package (including IMF_AnchorObject tracks)."/>
         <MenuItem Header="Bulk add/edit/delete properties to class" Click="BulkManagePropertiesToClass_Click" ToolTip="Pick a class used in the open package, then add properties, edit an existing property's value, or delete an existing property across exports of that class. Edit and delete skip exports where the property is absent."/>
         <MenuItem Header="Reindex all duplicate indexes in package" Click="ReindexAllDuplicateIndicesInPackage_Click" ToolTip="Finds every duplicate instanced index in the open package and renumbers matching imports and exports under the same parent/class starting at 1."/>
         <MenuItem Header="Add speaker with shared FXAs to all dialogues" Click="AddSpeakerWithSharedFxaToAllDialogues_Click" ToolTip="Adds a speaker tag plus shared male and female FaceFXAnimSets to every BioConversation export in the open package."/>
@@ -276,7 +276,7 @@ DataContext="{Binding RelativeSource={RelativeSource Self}}">
         <MenuItem Header="Recompile materials" Click="RecompileMaterials_Click" ToolTip="LE3: compiles shaders for the selected Material (or static-permutation MaterialInstance), or with no material selected for every broken material in the open package, and installs them in its SeekFreeShaderCache. Sets the bUsedWith flags the package uses them with first. Materials whose graph was stripped by the cooker (LE2) are reported, not compiled."/>
     </MenuItem>
     <MenuItem Header="Other people's box of Legos">
-        <MenuItem Header="Export level to T3D" Click="ExportLevelToT3D_Click"/>
+        <MenuItem Header="Export level to T3D" Click="ExportLevelToT3D_Click" ToolTip="Unfinished stub; currently writes nothing (the PersistentLevel lookup has Name and Class swapped and the T3D export call is commented out)."/>
         <MenuItem Header="Add Preset Director InterpGroup" Click="AddPresetDirectorGroup_Click" ToolTip="Add an InterpGroupDirector along with Director and DOF tracks."/>
         <MenuItem Header="Add Preset Camera InterpGroup" Click="AddPresetCameraGroup_Click" ToolTip="Add a Camera InterpGroup with its actor set along with Move and FOV tracks."/>
         <MenuItem Header="Add Preset Actor InterpGroup" Click="AddPresetActorGroup_Click" ToolTip="Add an Actor InterpGroup with its actor set along with Move and Gesture tracks, as designed by Mentlegen."/>
@@ -308,14 +308,14 @@ DataContext="{Binding RelativeSource={RelativeSource Self}}">
         <MenuItem Header="Add BioTlkFile StringRefs to BioConversation" Click="CreateConvo_Click" ToolTip="Adds all the stringrefs found in a BioTlkfile and will ask if each line is a reply or entry, and will create all nodes"/>
     </MenuItem>
     <MenuItem Header="Object Database">
-        <MenuItem Header="Build ME1 Object Database" Click="ChonkyDB_BuildME1GameDB"/>
-        <MenuItem Header="Build LE1 Object Database" Click="ChonkyDB_BuildLE1GameDB"/>
-        <MenuItem Header="Build ME2 Object Database" Click="ChonkyDB_BuildME2GameDB" />
-        <MenuItem Header="Build LE2 Object Database" Click="ChonkyDB_BuildLE2GameDB"/>
-        <MenuItem Header="Build ME3 Object Database" Click="ChonkyDB_BuildME3GameDB"/>
-        <MenuItem Header="Build LE3 Object Database" Click="ChonkyDB_BuildLE3GameDB"/>
+        <MenuItem Header="Build ME1 Object Database" Click="ChonkyDB_BuildME1GameDB" ToolTip="Indexes all loaded ME1 packages in the background and saves ME1.bin to LEX's ObjectDatabases folder for object instance searches and cross-game lookups."/>
+        <MenuItem Header="Build LE1 Object Database" Click="ChonkyDB_BuildLE1GameDB" ToolTip="Indexes all loaded LE1 packages in the background and saves LE1.bin to LEX's ObjectDatabases folder for object instance searches and cross-game lookups."/>
+        <MenuItem Header="Build ME2 Object Database" Click="ChonkyDB_BuildME2GameDB" ToolTip="Indexes all loaded ME2 packages in the background and saves ME2.bin to LEX's ObjectDatabases folder for object instance searches and cross-game lookups."/>
+        <MenuItem Header="Build LE2 Object Database" Click="ChonkyDB_BuildLE2GameDB" ToolTip="Indexes all loaded LE2 packages in the background and saves LE2.bin to LEX's ObjectDatabases folder for object instance searches and cross-game lookups."/>
+        <MenuItem Header="Build ME3 Object Database" Click="ChonkyDB_BuildME3GameDB" ToolTip="Indexes all loaded ME3 packages and SFAR archives in the background and saves ME3.bin to LEX's ObjectDatabases folder for object instance searches and cross-game lookups."/>
+        <MenuItem Header="Build LE3 Object Database" Click="ChonkyDB_BuildLE3GameDB" ToolTip="Indexes all loaded LE3 packages in the background and saves LE3.bin to LEX's ObjectDatabases folder for object instance searches and cross-game lookups."/>
         <Separator/>
-        <MenuItem Header="Search for object instances" Click="ObjectInstanceDBSearch_Click"/>
+        <MenuItem Header="Search for object instances" Click="ObjectInstanceDBSearch_Click" ToolTip="Prompts for a game (ME1-LE3) and an instanced full path, then searches that game's built Object Database (.bin) and lists every package containing that object."/>
 
     </MenuItem>
 </MenuItem>
