@@ -22,11 +22,11 @@ namespace LegendaryExplorer.Dialogs
             FileNameText.ToolTip = fileName;
         }
 
-        public static string GetTool(string fileName)
+        public static string GetTool(string fileName, Window owner = null)
         {
             var dialog = new OpenPccToolSelector(fileName);
-            var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive)
-                        ?? Application.Current.MainWindow;
+            owner ??= Application.Current.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive)
+                      ?? Application.Current.MainWindow;
 
             if (owner?.IsLoaded == true
                 && owner.IsVisible

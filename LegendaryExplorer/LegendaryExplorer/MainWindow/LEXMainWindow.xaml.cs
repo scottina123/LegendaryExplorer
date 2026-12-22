@@ -137,12 +137,10 @@ namespace LegendaryExplorer.MainWindow
         private void NewLevelFile_Click(object sender, RoutedEventArgs e) =>
             OpenCreatedPackage(PackageEditorWindow.CreateNewLevelFile(this));
 
-        private static void OpenCreatedPackage(string fileName)
+        private void OpenCreatedPackage(string fileName)
         {
-            if (fileName == null) return;
-            var editor = new PackageEditorWindow();
-            editor.Show();
-            editor.LoadFile(fileName);
+            if (string.IsNullOrWhiteSpace(fileName)) return;
+            CommandLineArgs.OpenPackageWithToolSelector(fileName, owner: this);
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)

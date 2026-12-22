@@ -198,39 +198,49 @@ namespace LegendaryExplorer.Startup
             return false;
         }
 
+        /// <summary>
+        /// Prompts the user to choose which tool should open a package file and opens it in the selected tool.
+        /// </summary>
+        public static void OpenPackageWithToolSelector(string fileName, int uIndex = 0, Window owner = null)
+        {
+            if (string.IsNullOrWhiteSpace(fileName)) return;
+
+            // Start reading and decompressing the package into MEPackageHandler's shared cache
+            // while the user chooses a tool in OpenPccToolSelector.
+            Task<IMEPackage> preopenTask = StartPreopenPackage(fileName);
+            string selectedTool = OpenPccToolSelector.GetTool(fileName, owner);
+
+            switch (selectedTool)
+            {
+                case PackageEditorTool:
+                    OpenPackageEditorAsync(fileName, uIndex, preopenTask);
+                    break;
+                case DialogueEditorTool:
+                    OpenTool<DialogueEditorWindow>((d) => d.LoadFile(fileName, uIndex));
+                    DisposePreopenedPackageAsync(preopenTask);
+                    break;
+                case SequenceEditorTool:
+                    OpenTool<SequenceEditorWPF>((s) => s.LoadFileAndGoTo(fileName, uIndex));
+                    DisposePreopenedPackageAsync(preopenTask);
+                    break;
+                case LevelEditorTool:
+                    OpenTool<LevelEditor>(l => _ = LoadLevelAndDisposePreopenAsync(l, fileName, preopenTask));
+                    break;
+                case MeshplorerTool:
+                    OpenTool<MeshplorerWindow>((m) => m.LoadFile(fileName, uIndex));
+                    DisposePreopenedPackageAsync(preopenTask);
+                    break;
+                default:
+                    DisposePreopenedPackageAsync(preopenTask);
+                    break;
+            }
+        }
+
         private static void OpenPackageFile(string fileName, int uIndex, string extension)
         {
             if (extension.Equals(".pcc", StringComparison.OrdinalIgnoreCase))
             {
-                // Start reading and decompressing the package into MEPackageHandler's shared cache
-                // while the user chooses a tool in OpenPccToolSelector.
-                Task<IMEPackage> preopenTask = StartPreopenPackage(fileName);
-                string selectedTool = OpenPccToolSelector.GetTool(fileName);
-
-                switch (selectedTool)
-                {
-                    case PackageEditorTool:
-                        OpenPackageEditorAsync(fileName, uIndex, preopenTask);
-                        break;
-                    case DialogueEditorTool:
-                        OpenTool<DialogueEditorWindow>((d) => d.LoadFile(fileName, uIndex));
-                        DisposePreopenedPackageAsync(preopenTask);
-                        break;
-                    case SequenceEditorTool:
-                        OpenTool<SequenceEditorWPF>((s) => s.LoadFileAndGoTo(fileName, uIndex));
-                        DisposePreopenedPackageAsync(preopenTask);
-                        break;
-                    case LevelEditorTool:
-                        OpenTool<LevelEditor>(l => _ = LoadLevelAndDisposePreopenAsync(l, fileName, preopenTask));
-                        break;
-                    case MeshplorerTool:
-                        OpenTool<MeshplorerWindow>((m) => m.LoadFile(fileName, uIndex));
-                        DisposePreopenedPackageAsync(preopenTask);
-                        break;
-                    default:
-                        DisposePreopenedPackageAsync(preopenTask);
-                        break;
-                }
+                OpenPackageWithToolSelector(fileName, uIndex);
             }
             else
             {
