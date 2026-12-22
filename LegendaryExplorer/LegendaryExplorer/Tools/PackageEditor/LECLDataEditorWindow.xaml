@@ -10,7 +10,7 @@
         mc:Ignorable="d"
         SizeToContent="WidthAndHeight"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
-        Title="LECL Metadata Editor"
+        Title=""
         WindowStartupLocation="CenterOwner"
         MaxWidth="700">
     <Window.Resources>

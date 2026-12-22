@@ -620,7 +620,7 @@ public static class ToolSet
             {
                 var elhw = new ExportLoaderHostedWindow(new TLKEditorExportLoader())
                 {
-                    Title = $"TLK Editor"
+                    Title = ""
                 };
                 elhw.Show();
             },

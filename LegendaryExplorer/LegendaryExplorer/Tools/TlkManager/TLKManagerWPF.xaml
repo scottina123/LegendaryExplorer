@@ -9,7 +9,7 @@
         xmlns:controls="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         mc:Ignorable="d"
         Icon="pack://application:,,,/Tools/Icons/16x16/TLKManager_Icon_16.ico"
-        Title="TLK Manager" Height="450" Width="800"
+        Title="" Height="450" Width="800"
         Closing="TLKManager_Closing"
         d:DataContext="{Binding RelativeSource={RelativeSource Self}}">
 

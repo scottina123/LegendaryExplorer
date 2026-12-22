@@ -214,7 +214,7 @@ namespace LegendaryExplorer.Tools.TextureStudio
                     SelectEntry(selected);
                     SelectedItem = selected;
                 }
-                Title = $"Texture Studio - {filePath}";
+                Title = filePath;
                 StatusText = Path.GetFileName(filePath);
                 TextureViewer_ExportLoader?.PreviewRenderer?.SetShouldRender(true);
             }

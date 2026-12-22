@@ -12,7 +12,7 @@
         xmlns:interpEditor="clr-namespace:LegendaryExplorer.Tools.InterpEditor"
         mc:Ignorable="d"
         Icon="pack://application:,,,/Tools/Icons/16x16/InterpEditor_Icon_16.ico"
-        Title="Interp Editor" Height="750" Width="1300" MinWidth="900" MinHeight="200"
+        Title="" Height="750" Width="1300" MinWidth="900" MinHeight="200"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
         DragOver="Window_DragOver"
         Drop="Window_Drop"

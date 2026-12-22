@@ -12,7 +12,7 @@
         Drop="Window_Drop"
         AllowDrop="True"
         Icon="pack://application:,,,/Tools/Icons/16x16/MountEditor_Icon_16.ico"
-        Title="Mount Editor" Height="520" Width="1040" MinHeight="460" MinWidth="900" Closed="Root_Closed">
+        Title="" Height="520" Width="1040" MinHeight="460" MinWidth="900" Closed="Root_Closed">
     <DockPanel>
         <Menu DockPanel.Dock="Top">
             <MenuItem Header="_File">

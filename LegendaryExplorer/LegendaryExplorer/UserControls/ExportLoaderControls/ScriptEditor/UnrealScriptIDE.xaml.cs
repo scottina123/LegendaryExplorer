@@ -188,7 +188,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor
             {
                 var elhw = new ExportLoaderHostedWindow(new UnrealScriptIDE() { PreloadedText = ScriptText }, CurrentLoadedExport)
                 {
-                    Title = $"Script Viewer - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
+                    Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
                 };
                 // Todo: Transfer current content to the popped out window
                 elhw.Show();

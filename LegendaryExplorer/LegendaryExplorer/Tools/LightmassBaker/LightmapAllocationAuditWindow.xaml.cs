@@ -311,7 +311,7 @@ public partial class LightmapAllocationAuditWindow : TrackingNotifyPropertyChang
 
         if (!TryBuildOptions(out var options, out var error))
         {
-            MessageBox.Show(this, error, Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, error, "Baked Lightmap Allocation Audit", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -363,7 +363,7 @@ public partial class LightmapAllocationAuditWindow : TrackingNotifyPropertyChang
         catch (Exception ex)
         {
             StatusText = $"Scan failed: {ex.Message}";
-            MessageBox.Show(this, $"Lightmap allocation audit failed:\n{ex.Message}", Title, MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, $"Lightmap allocation audit failed:\n{ex.Message}", "Baked Lightmap Allocation Audit", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -562,7 +562,7 @@ public partial class LightmapAllocationAuditWindow : TrackingNotifyPropertyChang
             return;
         }
 
-        MessageBox.Show(this, $"Cannot locate package file to open:\n{packageFilePath}", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        MessageBox.Show(this, $"Cannot locate package file to open:\n{packageFilePath}", "Baked Lightmap Allocation Audit", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     private static bool IsSamePackage(IMEPackage pcc, string normalizedTargetPath)
@@ -601,7 +601,7 @@ public partial class LightmapAllocationAuditWindow : TrackingNotifyPropertyChang
         var existingPaths = PackageFiles.Select(p => p.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         if (existingPaths.Count == 0)
         {
-            MessageBox.Show(this, "Add a persistent level file first so its streaming levels can be discovered.", Title);
+            MessageBox.Show(this, "Add a persistent level file first so its streaming levels can be discovered.", "Baked Lightmap Allocation Audit");
             return;
         }
 
@@ -614,7 +614,7 @@ public partial class LightmapAllocationAuditWindow : TrackingNotifyPropertyChang
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Could not read streaming levels:\n{ex.Message}", Title, MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, $"Could not read streaming levels:\n{ex.Message}", "Baked Lightmap Allocation Audit", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
 
@@ -719,7 +719,7 @@ public partial class LightmapAllocationAuditWindow : TrackingNotifyPropertyChang
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Failed to export CSV:\n{ex.Message}", Title, MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, $"Failed to export CSV:\n{ex.Message}", "Baked Lightmap Allocation Audit", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

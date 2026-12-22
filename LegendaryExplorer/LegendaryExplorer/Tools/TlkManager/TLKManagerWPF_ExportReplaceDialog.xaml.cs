@@ -85,7 +85,7 @@ namespace LegendaryExplorer.Tools.TlkManagerNS
                 var export = pcc.GetUExport(tlk.exportNumber);
                 var elhw = new ExportLoaderHostedWindow(new TLKEditorExportLoader() { ForceHideRecents = true }, export)
                 {
-                    Title = $"TLK Editor - {export.UIndex} {export.InstancedFullPath} - {export.FileRef.FilePath}",
+                    Title = $"{export.UIndex} {export.InstancedFullPath} - {export.FileRef.FilePath}",
                 };
                 elhw.Show();
             }

@@ -118,7 +118,7 @@ namespace LegendaryExplorer.Tools.LiveLevelEditor
             GameOpenTimer.Tick += CheckIfGameOpen;
             RetryLoadTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
             RetryLoadTimer.Tick += RetryLoadLiveEditor;
-            Title = $"{Game} Live Level Editor";
+            Title = Game.ToString();
         }
 
         private void LiveLevelEditor_OnClosing(object sender, CancelEventArgs e)

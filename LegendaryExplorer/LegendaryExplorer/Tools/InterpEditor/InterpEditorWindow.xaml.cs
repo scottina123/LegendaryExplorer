@@ -256,7 +256,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
             RecentsController.SaveRecentList(true);
             InterpDataExports.AddRange(Pcc.Exports.Where(exp => exp.ClassName == "InterpData"));
             Animations.AddRange(Pcc.Exports.Where(exp => exp.ClassName == "AnimSequence").Select(a => a.ObjectNameString));
-            Title = $"Interp Editor - {Pcc.FilePath}";
+            Title = Pcc.FilePath;
             StatusText = Path.GetFileName(Pcc.FilePath);
             TimelineControl.UnloadExport();
         }
@@ -345,12 +345,15 @@ namespace LegendaryExplorer.Tools.InterpEditor
             }
             else
             {
+                var editorLabels = openEditors
+                    .Select((editor, index) => (Editor: editor, Label: string.IsNullOrWhiteSpace(editor.Title) ? $"Level Editor {index + 1}" : editor.Title))
+                    .ToList();
                 var dlg = new Dialogs.DropdownPromptDialog(
                     "Multiple Level Editors are open. Choose one:",
                     "Select Level Editor", "Level Editor",
-                    openEditors.Select(e => e.Title), this);
+                    editorLabels.Select(e => e.Label), this);
                 if (dlg.ShowDialog() != true || dlg.Response is null) return;
-                chosen = openEditors.First(e => e.Title == dlg.Response);
+                chosen = editorLabels.First(e => e.Label == dlg.Response).Editor;
             }
 
             _connectedLevelEditor = chosen;

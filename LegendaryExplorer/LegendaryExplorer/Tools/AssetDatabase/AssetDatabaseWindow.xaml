@@ -19,7 +19,7 @@
         Closing="AssetDB_Closing"
         AllowDrop="True"
         Icon="pack://application:,,,/Tools/Icons/16x16/AssetDatabase_Icon_16.ico"
-        Title="Asset Database" Height="700" Width="1200"
+        Title="" Height="700" Width="1200"
         Style="{DynamicResource AudemusToolWindowStyle}"
         DataContext="{Binding RelativeSource={RelativeSource Self}}">
     <Window.Resources>

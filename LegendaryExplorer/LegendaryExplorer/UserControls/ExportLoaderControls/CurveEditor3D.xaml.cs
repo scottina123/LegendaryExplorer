@@ -4195,7 +4195,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
 
         var window = new ExportLoaderHostedWindow(new CurveEditor3D(), CurrentLoadedExport)
         {
-            Title = $"3D Curve Editor - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath}"
+            Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath}"
         };
         window.Show();
     }

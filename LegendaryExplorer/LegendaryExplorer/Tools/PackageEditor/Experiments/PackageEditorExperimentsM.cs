@@ -5147,7 +5147,7 @@ defaultproperties
             var loader = new ShaderExportLoader { AutoLoad = true };
             var hosted = new ExportLoaderHostedWindow(loader)
             {
-                Title = $"Shader Viewer - Terrain {exp.UIndex} {exp.InstancedFullPath} - {exp.FileRef.FilePath}"
+                Title = $"Terrain {exp.UIndex} {exp.InstancedFullPath} - {exp.FileRef.FilePath}"
             };
             hosted.Show();
             loader.LoadByMaterialId(firstMaterialId, exp.FileRef);

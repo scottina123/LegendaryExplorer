@@ -10,7 +10,7 @@
         ResizeMode="NoResize"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
         Icon="pack://application:,,,/Tools/Icons/16x16/TFCCompactor_Icon_16.ico"
-        Title="TFC Compactor" Width="600">
+        Title="" Width="600">
     <lexui:BusyIndicator IsBusy="{Binding IsBusyUI}" BusyContent="{Binding BusyText}" >
         <lexui:BusyIndicator.ProgressBarStyle>
             <Style TargetType="ProgressBar">

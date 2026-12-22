@@ -439,11 +439,11 @@ public partial class LevelEditor
     private void UpdateTitle()
     {
         if (OpenFiles.Count == 0)
-            Title = "Level Editor";
+            Title = "";
         else if (OpenFiles.Count == 1)
-            Title = $"Level Editor - {OpenFiles[0].FilePath}";
+            Title = OpenFiles[0].FilePath;
         else
-            Title = $"Level Editor - {OpenFiles.Count} files";
+            Title = $"{OpenFiles.Count} files";
 
         StatusBar_LeftMostText.Text = OpenFiles.Count switch
         {

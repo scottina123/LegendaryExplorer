@@ -19,7 +19,7 @@
              d:DataContext="{Binding RelativeSource={RelativeSource Self}}"
              Icon="pack://application:,,,/Tools/Icons/16x16/FaceFXEditor_Icon_16.ico"
              Closing="FaceFXEditorWindow_OnClosing"
-             Title="FaceFX Editor" Loaded="WPFBase_Loaded">
+             Title="" Loaded="WPFBase_Loaded">
     <Window.Resources>
         <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
     </Window.Resources>

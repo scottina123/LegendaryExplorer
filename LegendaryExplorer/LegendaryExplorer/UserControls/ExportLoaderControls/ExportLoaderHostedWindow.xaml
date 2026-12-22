@@ -18,7 +18,7 @@
             AllowDrop="True"
             Drop="ExportLoaderHostedWindow_OnDrop"
             ContentRendered="ExportLoaderHostedWindow_OnContentRendered"
-            d:DesignHeight="297.789" d:DesignWidth="600.737" Title="Hosted Export Loader">
+            d:DesignHeight="297.789" d:DesignWidth="600.737" Title="">
     <Window.Resources>
         <Converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
         <Converters:GameTypeConverter x:Key="GameTypeConverter"/>

@@ -124,7 +124,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 var elhw = new ExportLoaderHostedWindow(new BytecodeEditor(), CurrentLoadedExport)
                 {
-                    Title = $"Bytecode Editor - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
+                    Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
                 };
                 elhw.Show();
             }

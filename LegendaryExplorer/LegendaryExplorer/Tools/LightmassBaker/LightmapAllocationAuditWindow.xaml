@@ -8,7 +8,7 @@
         xmlns:lightmaps="clr-namespace:LegendaryExplorer.Lightmaps.Game"
         mc:Ignorable="d"
         Icon="pack://application:,,,/Tools/Icons/16x16/LightmassBaker_Icon_16.ico"
-        Title="Baked Lightmap Allocation Audit" Width="1220" Height="780" MinWidth="820" MinHeight="520"
+        Title="" Width="1220" Height="780" MinWidth="820" MinHeight="520"
         AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop" Closing="Window_Closing"
         WindowStartupLocation="CenterOwner">
     <Window.Resources>

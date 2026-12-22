@@ -46,7 +46,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             var window = new ExportLoaderHostedWindow(control, export)
             {
-                Title = $"{Title.Split(new[] { " - " }, 2, StringSplitOptions.None)[0]} - {export.UIndex} {export.InstancedFullPath} - {filePath}"
+                Title = $"{export.UIndex} {export.InstancedFullPath} - {filePath}"
             };
             // Retain the package until the new window's deferred Loaded handler runs.
             window.RegisterPackage(package);

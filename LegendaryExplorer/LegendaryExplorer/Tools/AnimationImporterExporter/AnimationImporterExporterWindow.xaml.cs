@@ -978,7 +978,7 @@ namespace LegendaryExplorer.Tools.AnimationImporterExporter
                 SkeletalMeshExports.ReplaceAll(Pcc.Exports.Where(exp => exp.ClassName == "SkeletalMesh"));
 
                 StatusBar_LeftMostText.Text = Path.GetFileName(s);
-                Title = $"Animation Importer/Exporter - {s}";
+                Title = s;
 
                 RecentsController.AddRecent(s, false, Pcc?.Game);
                 RecentsController.SaveRecentList(true);

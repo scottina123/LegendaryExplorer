@@ -1688,7 +1688,7 @@ public partial class GalaxyMapEditor : WPFBase, ISceneRenderContextConfigurable,
             NavigateToLevel(null); // show galaxy root level
             CenterView();
 
-            Title = $"Galaxy Map Editor - {Path.GetFileName(path)}";
+            Title = Path.GetFileName(path);
             StatusBar_LeftMostText.Text = $"{Path.GetFileName(path)} — {_allObjects.Count} galaxy map objects";
         }
         catch (Exception ex)
@@ -1761,7 +1761,7 @@ public partial class GalaxyMapEditor : WPFBase, ISceneRenderContextConfigurable,
         HasFileOpen = false;
         IsDirty = false;
         Game = MEGame.Unknown;
-        Title = "Galaxy Map Editor";
+        Title = "";
         StatusBar_LeftMostText.Text = "Open a galaxy map package to begin";
         RelayOverlay?.Children.Clear();
         _visibleRelayClusterCenters.Clear();

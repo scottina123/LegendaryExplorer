@@ -83,7 +83,7 @@ namespace LegendaryExplorer.ToolsetDev
 
             bytes = File.ReadAllBytes(fileName);
             Interpreter_Hexbox.ByteProvider = new ReadOptimizedByteProvider(bytes);
-            Title = "FileHexViewer - " + fileName;
+            Title = fileName;
             AddRecent(fileName, false);
             SaveRecentList();
             RefreshRecent();

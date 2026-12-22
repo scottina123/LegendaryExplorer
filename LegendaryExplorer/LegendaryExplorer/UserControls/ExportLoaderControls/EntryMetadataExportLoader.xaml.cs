@@ -322,7 +322,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     Height = 620,
                     Width = 780,
-                    Title = $"Metadata Editor - {export.UIndex} {export.InstancedFullPath} - {export.FileRef.FilePath}"
+                    Title = $"{export.UIndex} {export.InstancedFullPath} - {export.FileRef.FilePath}"
                 };
                 mde.RefreshAllEntriesList(CurrentLoadedEntry.FileRef);
                 elhw.Show();

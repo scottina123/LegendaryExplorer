@@ -921,7 +921,7 @@ namespace LegendaryExplorer.Tools.PathfindingEditor
                 CurrentFile = Path.GetFileName(fileName);
                 RecentsController.AddRecent(fileName, false, Pcc?.Game);
                 RecentsController.SaveRecentList(true);
-                Title = $"Pathfinding Editor - {fileName}";
+                Title = fileName;
                 StatusText = null; //Nothing to prepend.
                 PathfindingEditorWPF_ValidationPanel.SetLevel(PersistentLevelExport);
                 if (GameController.GetInteropTargetForGame(Pcc.Game) is InteropTarget interopTarget2)
@@ -1914,7 +1914,7 @@ namespace LegendaryExplorer.Tools.PathfindingEditor
             var export = (ExportEntry)ActiveNodes_ListBox.SelectedItem;
             var elhw = new ExportLoaderHostedWindow(new InterpreterExportLoader(), export)
             {
-                Title = $"Properties - {export.UIndex} {export.InstancedFullPath} - {Pcc.FilePath}"
+                Title = $"{export.UIndex} {export.InstancedFullPath} - {Pcc.FilePath}"
             };
             elhw.Show();
         }

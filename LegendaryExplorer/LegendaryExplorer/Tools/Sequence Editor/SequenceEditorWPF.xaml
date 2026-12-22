@@ -26,7 +26,7 @@
         Loaded="SequenceEditorWPF_Loaded"
         Closing="SequenceEditorWPF_Closing"
         PreviewMouseDown="SequenceEditor_CommitRenameOnOutsideClick"
-        Title="Sequence Editor" Height="750" Width="1300" MinWidth="900" MinHeight="200"
+        Title="" Height="750" Width="1300" MinWidth="900" MinHeight="200"
         Style="{DynamicResource AudemusToolWindowStyle}">
     <Window.Resources>
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>

@@ -124,7 +124,7 @@ namespace LegendaryExplorer.Tools.ScriptDebugger
             DataContext = this;
             LoadCommands();
             InitializeComponent();
-            Title = $"{game.ToGameName(true)} Script Debugger";
+            Title = game.ToGameName(true);
             GameOpenTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             GameOpenTimer.Tick += CheckIfGameOpen;
 

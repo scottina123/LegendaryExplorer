@@ -14,7 +14,7 @@
                                          xmlns:sharedToolControls="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls"
                                          mc:Ignorable="d"
                                          d:DataContext="{Binding RelativeSource={RelativeSource Self}}"
-                                         Title="Script Debugger" Closing="ScriptDebuggerWindow_OnClosing">
+                                         Title="" Closing="ScriptDebuggerWindow_OnClosing">
 
     <Window.Resources>
         <converters:InverseBooleanConverter x:Key="InverseBooleanConverter"/>

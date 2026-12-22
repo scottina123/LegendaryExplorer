@@ -124,7 +124,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 var elhw = new ExportLoaderHostedWindow(new CollectionActorEditorExportLoader(), CurrentLoadedExport)
                 {
-                    Title = $"Collection Actor Editor - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {Pcc.FilePath}"
+                    Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {Pcc.FilePath}"
                 };
                 elhw.Show();
             }

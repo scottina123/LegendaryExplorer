@@ -11,7 +11,7 @@
                                  mc:Ignorable="d"
                                  DataContext="{Binding RelativeSource={RelativeSource Self}}"
                                  Loaded="WindowLoaded"
-                                 Title="ObjectInstanceDB Viewer" Height="450" Width="800">
+                                 Title="" Height="450" Width="800">
     <Window.Resources>
         <sharedUi:BindingProxy x:Key="bindingProxy" Data="{Binding}"/>
     </Window.Resources>

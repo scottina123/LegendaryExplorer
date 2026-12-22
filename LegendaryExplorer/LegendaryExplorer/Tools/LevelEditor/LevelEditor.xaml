@@ -23,7 +23,7 @@
         PreviewKeyDown="LevelEditor_PreviewKeyDown"
         mc:Ignorable="d"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
-        Title="Level Editor" Height="800" Width="1000">
+        Title="" Height="800" Width="1000">
     <Window.Resources>
         <ResourceDictionary>
             <!--fork theme adapter for the upstream panels' style keys (aliases the fork theme's brushes; no implicit styles)-->

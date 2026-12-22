@@ -230,7 +230,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
             RecentsController.AddRecent(path, false, Pcc?.Game);
             RecentsController.SaveRecentList(true);
-            Title = $"Plot Editor - {path}";
+            Title = path;
             OnPropertyChanged(nameof(CurrentFile));
 
             //Hiding "Recents" panel

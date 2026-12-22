@@ -11,7 +11,7 @@
                Icon="pack://application:,,,/Tools/Icons/16x16/MaterialEditor_Icon_16.ico"
                DataContext="{Binding RelativeSource={RelativeSource Self}}"
                AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop" Loaded="Window_Loaded"
-               Title="Material Editor" Width="1600" Height="900" MinWidth="1200" MinHeight="580"
+               Title="" Width="1600" Height="900" MinWidth="1200" MinHeight="580"
                Background="{DynamicResource EditorChrome}" Foreground="{DynamicResource EditorText}"
                FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True">
     <Window.Resources>

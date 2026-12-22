@@ -25,7 +25,7 @@
         mc:Ignorable="d"
         xmlns:global="clr-namespace:LegendaryExplorer"
         Icon="pack://application:,,,/Tools/Icons/16x16/PackageEditor_Icon_16.ico"
-        Title="Package Editor" Height="720" Width="1100"
+        Title="" Height="720" Width="1100"
         Style="{DynamicResource AudemusToolWindowStyle}"
         DragOver="Window_DragOver"
         Drop="Window_Drop"

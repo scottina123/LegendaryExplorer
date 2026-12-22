@@ -6483,7 +6483,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             RefreshView();
             InitStuff();
             StatusBar_LeftMostText.Text = GetStatusBarText(includeMountWarning: false);
-            Title = $"Package Editor - {filePath}";
+            Title = filePath;
             InterpreterTab_Interpreter.UnloadExport();
 
             QueuedGotoNumber = goToIndex;

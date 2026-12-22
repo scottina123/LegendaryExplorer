@@ -7,7 +7,7 @@
         xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
         xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:fa="http://schemas.fontawesome.com/icons/"
-        Title="Terrain Editor" Width="1040" Height="740" MinWidth="960" MinHeight="540"
+        Title="" Width="1040" Height="740" MinWidth="960" MinHeight="540"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="{DynamicResource EditorChrome}" Foreground="{DynamicResource EditorText}"
         FontFamily="Segoe UI" FontSize="12" UseLayoutRounding="True">

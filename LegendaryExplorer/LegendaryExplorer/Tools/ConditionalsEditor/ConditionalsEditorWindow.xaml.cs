@@ -869,7 +869,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                     CurrentFilePath = d.FileName;
                     RecentsController.AddRecent(d.FileName, false, null); // Can we infer game this file is for?
                     RecentsController.SaveRecentList(true);
-                    Title = $"Conditionals Editor - {d.FileName}";
+                    Title = d.FileName;
                 }
 
                 SaveFile();
@@ -1184,13 +1184,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 File = null;
                 CurrentFileName = null;
                 CurrentFilePath = null;
-                Title = "Conditionals Editor";
+                Title = "";
                 return;
             }
 
             CurrentFileName = Path.GetFileName(filePath);
             CurrentFilePath = filePath;
-            Title = $"Conditionals Editor - {filePath}";
+            Title = filePath;
             Conditionals.AddRange(File.ConditionalEntries.OrderBy(c => c.ID).Select(c => new CondListEntry(c)));
             if (ShowReferencesPane)
             {
@@ -1220,7 +1220,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             CurrentFilePath = d.FileName;
             RecentsController.AddRecent(d.FileName, false, null); // Can we infer game this file is for?
             RecentsController.SaveRecentList(true);
-            Title = $"Conditionals Editor - {d.FileName}";
+            Title = d.FileName;
             ConditionalsFilterText = string.Empty;
             Conditionals.Clear();
             SelectedCond = null;

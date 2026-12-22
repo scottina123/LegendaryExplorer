@@ -6,7 +6,7 @@
         xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
         mc:Ignorable="d"
         Icon="pack://application:,,,/Tools/Icons/16x16/LightmassBaker_Icon_16.ico"
-        Title="Lightmass Baker" Width="900" Height="760" MinWidth="640" MinHeight="520"
+        Title="" Width="900" Height="760" MinWidth="640" MinHeight="520"
         AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop" Closing="Window_Closing">
     <DockPanel>
         <Menu DockPanel.Dock="Top" IsEnabled="{Binding IsIdle}">

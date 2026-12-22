@@ -2052,14 +2052,14 @@ namespace LegendaryExplorer.Tools.WwiseEditor
                     UnLoadMEPackage();
                     MessageBox.Show(this, "This file does not contain any WwiseBanks!");
                     StatusText = string.Empty;
-                    Title = "Wwise Editor";
+                    Title = "";
                     CurrentFile = null;
                     soundPanelColumn.Width = GridLength.Auto;
                     return;
                 }
 
                 StatusBar_LeftMostText.Text = Path.GetFileName(s);
-                Title = $"Wwise Editor - {s}";
+                Title = s;
 
                 RecentsController.AddRecent(s, false, Pcc?.Game);
                 RecentsController.SaveRecentList(true);
@@ -2080,7 +2080,7 @@ namespace LegendaryExplorer.Tools.WwiseEditor
                 StatusBar_LeftMostText.Text = "Failed to load " + Path.GetFileName(s);
                 MessageBox.Show($"Error loading {Path.GetFileName(s)}:\n{e.Message}");
                 UnLoadMEPackage();
-                Title = "Wwise Editor";
+                Title = "";
                 CurrentFile = null;
                 soundPanelColumn.Width = GridLength.Auto;
             }

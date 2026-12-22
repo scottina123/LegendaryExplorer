@@ -18,7 +18,7 @@
         AllowDrop="True"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
         Icon="pack://application:,,,/Tools/Icons/16x16/SoundExplorer_Icon_16.ico"
-        Title="Sound Explorer" Height="583" Width="900" Loaded="SoundplorerWPF_OnLoaded">
+        Title="" Height="583" Width="900" Loaded="SoundplorerWPF_OnLoaded">
     <Window.Resources>
         <converters:NullEnabledConverter x:Key="NullEnabledConverter"/>
         <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>

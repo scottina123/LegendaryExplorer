@@ -9,7 +9,7 @@
                                  DragOver="Window_DragOver"
                                  Drop="Window_Drop"
                                  AllowDrop="True"
-                                 Title="{Binding WindowTitle, FallbackValue=PSAViewer}" Height="450" Width="800">
+                                 Title="" Height="450" Width="800">
     <Grid>
         <DockPanel>
             <Menu DockPanel.Dock="Top">

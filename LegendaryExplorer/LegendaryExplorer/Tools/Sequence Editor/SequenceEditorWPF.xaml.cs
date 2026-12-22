@@ -1658,7 +1658,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             catch (Exception ex) when (!App.IsDebug)
             {
                 MessageBox.Show(this, "Package Pre-Load Error:\n" + ex.Message);
-                Title = "Sequence Editor";
+                Title = "";
                 CurrentFile = null;
                 UnLoadMEPackage();
             }
@@ -1680,7 +1680,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 graphEditor.nodeLayer.RemoveAllChildren();
                 graphEditor.edgeLayer.RemoveAllChildren();
 
-                Title = $"Sequence Editor - {filePath}";
+                Title = filePath;
                 StatusText = GetStatusBarText(includeMountWarning: false);
 
                 if (!isReadOnlyPreview)
@@ -1691,7 +1691,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             catch (Exception ex) when (!App.IsDebug)
             {
                 MessageBox.Show(this, "Package Post-Load Error:\n" + ex.Message);
-                Title = "Sequence Editor";
+                Title = "";
                 CurrentFile = null;
                 UnLoadMEPackage();
             }
@@ -1881,7 +1881,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             catch (Exception ex) when (!App.IsDebug)
             {
                 MessageBox.Show(this, "Package Stream-Load Error:\n" + ex.Message);
-                Title = "Sequence Editor";
+                Title = "";
                 CurrentFile = null;
                 UnLoadMEPackage();
             }
@@ -1948,7 +1948,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             catch (Exception ex) when (!App.IsDebug)
             {
                 MessageBox.Show(this, "Error:\n" + ex.Message);
-                Title = "Sequence Editor";
+                Title = "";
                 CurrentFile = null;
                 UnLoadMEPackage();
             }

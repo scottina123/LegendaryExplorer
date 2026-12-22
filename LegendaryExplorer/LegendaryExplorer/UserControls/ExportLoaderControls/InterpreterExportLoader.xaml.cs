@@ -1595,7 +1595,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 ExportEntry export = Pcc.GetUExport(op.Value);
                 var elhw = new ExportLoaderHostedWindow(new InterpreterExportLoader(), export)
                 {
-                    Title = $"Properties - {export.UIndex} {export.InstancedFullPath} - {Pcc.FilePath}"
+                    Title = $"{export.UIndex} {export.InstancedFullPath} - {Pcc.FilePath}"
                 };
                 elhw.Show();
             }
@@ -6585,7 +6585,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 var elhw = new ExportLoaderHostedWindow(new InterpreterExportLoader(), CurrentLoadedExport)
                 {
-                    Title = $"Properties - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {Pcc.FilePath}"
+                    Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {Pcc.FilePath}"
                 };
                 elhw.Show();
             }

@@ -258,7 +258,7 @@ namespace LegendaryExplorer.Tools.Soundplorer
                 {
                     LoadObjects();
                 }
-                Title = $"Soundplorer - {Path.GetFileName(fileName)}";
+                Title = Path.GetFileName(fileName);
                 OnPropertyChanged(nameof(AudioFileLoaded));
                 OnPropertyChanged(nameof(CanFilterByTLK));
                 RecentsController.AddRecent(fileName, false, Pcc?.Game);

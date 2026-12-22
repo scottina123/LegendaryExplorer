@@ -246,7 +246,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.MaterialEditor
 
         private string GetPoppedOutTitle()
         {
-            return $"Material Editor - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}";
+            return $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}";
         }
 
         public override void Dispose()

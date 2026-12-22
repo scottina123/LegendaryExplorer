@@ -143,7 +143,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 ExportLoaderHostedWindow elhw = new ExportLoaderHostedWindow(new ParticleModuleExportLoader(), CurrentLoadedExport)
                 {
-                    Title = $"Particle Module Viewer - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
+                    Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
                 };
                 elhw.Show();
             }

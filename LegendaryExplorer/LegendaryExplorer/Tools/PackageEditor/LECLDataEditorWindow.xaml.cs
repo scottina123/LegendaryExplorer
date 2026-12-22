@@ -42,8 +42,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 ImportableFileHints.ReplaceAll(pcc.LECLTagData.ImportHintFiles);
             }
-            Title += $" {pcc.FilePath}";
             InitializeComponent();
+            Title = pcc.FilePath;
         }
 
         /// <summary>

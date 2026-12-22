@@ -20,7 +20,7 @@
         Closing="DialogueEditorWPF_Closing"
         PreviewMouseDown="DialogueEditorWPF_PreviewMouseDown"
         Icon="pack://application:,,,/LegendaryExplorer;component/Tools/Icons/16x16/DialogueEditor_Icon_16.ico"
-        Title="Dialogue Editor" Height="750" Width="1300" MinWidth="900" MinHeight="300"
+        Title="" Height="750" Width="1300" MinWidth="900" MinHeight="300"
         DataContext="{Binding RelativeSource={RelativeSource Self}}">
     <Window.Resources>
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>

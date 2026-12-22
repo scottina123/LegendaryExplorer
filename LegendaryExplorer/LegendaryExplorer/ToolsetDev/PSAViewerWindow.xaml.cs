@@ -45,7 +45,7 @@ public partial class PSAViewerWindow : NotifyPropertyChangedWindowBase
 
     private void LoadFile(string fileName)
     {
-        Title = "PSA Viewer - " + fileName;
+        Title = fileName;
         AddRecent(fileName, false);
         SaveRecentList();
         RefreshRecent();

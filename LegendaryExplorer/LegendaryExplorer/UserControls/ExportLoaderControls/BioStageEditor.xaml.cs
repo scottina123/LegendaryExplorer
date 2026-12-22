@@ -818,7 +818,7 @@ public sealed partial class BioStageEditor : ExportLoaderControl, IActorEditorCo
         if (exportToLoad is null) return;
         var window = new ExportLoaderHostedWindow(new BioStageEditor(), exportToLoad)
         {
-            Title = $"BioStage Editor - {exportToLoad.UIndex} {exportToLoad.InstancedFullPath}"
+            Title = $"{exportToLoad.UIndex} {exportToLoad.InstancedFullPath}"
         };
         window.Show();
     }

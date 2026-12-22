@@ -18,7 +18,7 @@
         DragOver="Window_DragOver"
         Drop="Window_Drop"
         Icon="pack://application:,,,/Tools/Icons/16x16/AnimationImporter_Icon_16.ico"
-        Title="Animation Importer/Exporter" Height="800" Width="1200" Loaded="AnimationImporter_OnLoaded">
+        Title="" Height="800" Width="1200" Loaded="AnimationImporter_OnLoaded">
     <Window.Resources>
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
         <converters:NullEnabledConverter x:Key="NullEnabledConverter"/>

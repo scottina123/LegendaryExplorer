@@ -688,8 +688,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             window.Title = CurrentLoadedExport != null
-                ? $"TLK Editor - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
-                : string.IsNullOrWhiteSpace(CurrentLoadedFile) ? "TLK Editor" : "TLK Editor - " + CurrentLoadedFile;
+                ? $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
+                : string.IsNullOrWhiteSpace(CurrentLoadedFile) ? "" : CurrentLoadedFile;
         }
 
         private TLKEditorTab GetAdjacentTab(TLKEditorTab tab)
@@ -763,7 +763,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 var elhw = new ExportLoaderHostedWindow(new TLKEditorExportLoader(), CurrentLoadedExport)
                 {
-                    Title = $"TLK Editor - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
+                    Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
                 };
                 elhw.Show();
             }

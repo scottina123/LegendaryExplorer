@@ -150,7 +150,7 @@ namespace LegendaryExplorer.Tools.FaceFXEditor
                 editorControl.UnloadExport();
                 RefreshComboBox();
 
-                Title = $"FaceFX Editor - {Pcc.FilePath}";
+                Title = Pcc.FilePath;
                 RecentsController.AddRecent(fileName, false, Pcc?.Game);
                 RecentsController.SaveRecentList(true);
                 OnPropertyChanged(nameof(CurrentFile));

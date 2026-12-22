@@ -14,7 +14,7 @@
     Height="600" 
     Width="1200" 
     SizeToContent="Manual" 
-    Title="Plot Editor"
+    Title=""
     DragOver="Window_DragOver"
     Drop="Window_Drop"
     AllowDrop="True"

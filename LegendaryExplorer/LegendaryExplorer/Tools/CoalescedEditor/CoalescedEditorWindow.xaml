@@ -9,7 +9,7 @@
         xmlns:avalonedit="http://icsharpcode.net/sharpdevelop/avalonedit"
         mc:Ignorable="d"
         Icon="pack://application:,,,/Tools/Icons/16x16/CoalescedCompiler_Icon_16.ico"
-        Title="Coalesced Editor" Height="700" Width="1100" MinHeight="400" MinWidth="700"
+        Title="" Height="700" Width="1100" MinHeight="400" MinWidth="700"
         DragOver="Window_DragOver"
         Drop="Window_Drop"
         AllowDrop="True"

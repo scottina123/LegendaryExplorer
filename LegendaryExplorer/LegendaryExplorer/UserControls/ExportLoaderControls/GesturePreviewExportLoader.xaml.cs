@@ -779,7 +779,7 @@ public partial class GesturePreviewExportLoader : ExportLoaderControl
 
         var window = new ExportLoaderHostedWindow(new GesturePreviewExportLoader(), CurrentLoadedExport)
         {
-            Title = $"Gesture Preview - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath}",
+            Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath}",
         };
         window.Show();
     }

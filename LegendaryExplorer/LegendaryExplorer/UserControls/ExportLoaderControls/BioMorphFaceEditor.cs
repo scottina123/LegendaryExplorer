@@ -53,7 +53,7 @@ public sealed class BioMorphFaceEditor : MeshRenderer
             IsMorphEditorReadOnly = IsMorphEditorReadOnly
         }, CurrentLoadedExport)
         {
-            Title = $"{(IsMorphEditorReadOnly ? "Morph Preview" : "Morph Editor")} - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
+            Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
         };
         window.Show();
     }

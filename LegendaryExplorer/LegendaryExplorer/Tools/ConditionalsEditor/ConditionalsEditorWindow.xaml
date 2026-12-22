@@ -24,7 +24,7 @@
         Drop="Window_Drop"
         AllowDrop="True"
         Icon="pack://application:,,,/Tools/Icons/16x16/ConditionalEditor_Icon_16.ico"
-        Title="Conditionals Editor" Height="450" Width="800">
+        Title="" Height="450" Width="800">
     <!-- UserControl Resources -->
     <Window.Resources>
         <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>

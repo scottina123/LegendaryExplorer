@@ -21,7 +21,7 @@
         MinHeight="500"
         Icon="pack://application:,,,/Tools/Icons/16x16/LiveLevelEditor_Icon_16.ico"
         d:DataContext="{Binding RelativeSource={RelativeSource Self}}"
-        Title="Live Level Editor" SizeToContent="Manual" Closing="LiveLevelEditor_OnClosing">
+        Title="" SizeToContent="Manual" Closing="LiveLevelEditor_OnClosing">
     <Window.Resources>
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
         <converters:NullEnabledConverter x:Key="NullEnabledConverter"/>

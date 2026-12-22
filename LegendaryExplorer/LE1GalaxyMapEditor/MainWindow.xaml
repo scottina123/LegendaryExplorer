@@ -7,7 +7,7 @@
         xmlns:models="clr-namespace:LE1GalaxyMapEditor.Models"
         xmlns:viewModels="clr-namespace:LE1GalaxyMapEditor.ViewModels"
         mc:Ignorable="d"
-        Title="LE1 Galaxy Map Editor"
+        Title=""
         Icon="resources/branding/icon.ico"
         Width="1440"
         Height="860"

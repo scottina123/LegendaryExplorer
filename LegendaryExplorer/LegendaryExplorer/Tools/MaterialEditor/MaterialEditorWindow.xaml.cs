@@ -123,7 +123,7 @@ public partial class MaterialEditorWindow : WPFBase, IRecents
         finally
         {
             Materials.Clear();
-            Title = "Material Editor";
+            Title = "";
         }
 
         if (Pcc is not { Platform: MEPackage.GamePlatform.PC } || !MaterialGraphDocument.IsSupportedGame(Pcc.Game))
@@ -132,7 +132,7 @@ public partial class MaterialEditorWindow : WPFBase, IRecents
             MessageBox.Show(this, "Material Editor edits LE1, LE2, LE3 and LMP PC packages.", "Material Editor", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        Title = $"Material Editor - {Pcc.FilePath}";
+        Title = Pcc.FilePath;
         if (Pcc.FilePath != null)
         {
             RecentsController.AddRecent(Pcc.FilePath, false, Pcc.Game);

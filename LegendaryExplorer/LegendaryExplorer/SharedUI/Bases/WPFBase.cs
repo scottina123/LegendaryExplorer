@@ -83,7 +83,8 @@ namespace LegendaryExplorer.SharedUI.Bases
             if (pcc is { IsModified: true } && pcc.Users.Count == 1)
             {
                 this.RestoreAndBringToFront();
-                if (MessageBoxResult.No == ThemedMessageBox.Show(this, $"{Path.GetFileName(pcc.FilePath)} has unsaved changes. Do you really want to close {Title}?", "Unsaved changes", MessageBoxButton.YesNo, MessageBoxImage.Warning))
+                string closeTarget = string.IsNullOrWhiteSpace(Title) ? "this window" : Title;
+                if (MessageBoxResult.No == ThemedMessageBox.Show(this, $"{Path.GetFileName(pcc.FilePath)} has unsaved changes. Do you really want to close {closeTarget}?", "Unsaved changes", MessageBoxButton.YesNo, MessageBoxImage.Warning))
                 {
                     LEXMainWindow.IsAllowedToClose = false; // Do not let main window close at this time
                     e.Cancel = true;

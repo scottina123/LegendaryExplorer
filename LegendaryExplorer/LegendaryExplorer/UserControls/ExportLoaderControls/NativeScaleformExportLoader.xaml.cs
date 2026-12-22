@@ -545,7 +545,7 @@ public partial class NativeScaleformExportLoader : ExportLoaderControl
         if (CurrentLoadedExport == null) return;
         new ExportLoaderHostedWindow(new NativeScaleformExportLoader(), CurrentLoadedExport)
         {
-            Title = $"Scaleform Editor - {CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
+            Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
         }.Show();
     }
 

@@ -540,7 +540,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
                 CompanionSyncStatus = $"Loaded required map object package {packageSet.SecondaryFile}.";
             }
             // Match Level Editor: keep the exact loaded package path visible in the window title.
-            Title = $"SFXGalaxy Editor ({packageSet.GameLabel}) — {Pcc.FilePath}";
+            Title = $"{packageSet.GameLabel} — {Pcc.FilePath}";
             RecentsController.AddRecent(galaxyMapPath, false, Pcc.Game);
             RecentsController.SaveRecentList(true);
             OnPropertyChanged(nameof(Pcc));
@@ -620,7 +620,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
                 {
                     CompanionSyncStatus = $"Saved {_packageSet.GalaxyMapFile} to the selected path; {_packageSet.SecondaryFile} remains loaded as support data.";
                 }
-                Title = $"SFXGalaxy Editor ({_packageSet.GameLabel}) — {Pcc.FilePath}";
+                Title = $"{_packageSet.GameLabel} — {Pcc.FilePath}";
                 OnPropertyChanged(nameof(Pcc));
                 OnPropertyChanged(nameof(AuthoritativePackagePath));
                 OnPropertyChanged(nameof(CompanionPackagePath));

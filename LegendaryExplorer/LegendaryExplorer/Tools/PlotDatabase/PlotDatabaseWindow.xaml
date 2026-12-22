@@ -17,7 +17,7 @@
         Closing="PlotDB_Closing"
         mc:Ignorable="d"
         Icon="pack://application:,,,/Tools/Icons/16x16/PlotDatabase_Icon_16.ico"
-        Title="Plot Database" Height="900" Width="1500">
+        Title="" Height="900" Width="1500">
     <Window.Resources>
         <plotDatabase1:PlotElementTypeConverter x:Key="PlotElementTypeConverter"/>
         <Style x:Key="PlotFilterToggleButtonStyle" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource {x:Type ToggleButton}}">

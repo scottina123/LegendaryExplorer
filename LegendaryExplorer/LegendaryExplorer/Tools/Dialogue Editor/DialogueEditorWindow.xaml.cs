@@ -1562,7 +1562,7 @@ namespace LegendaryExplorer.DialogueEditor
                 RecentsController.AddRecent(fileName, false, Pcc?.Game);
                 RecentsController.SaveRecentList(true);
 
-                Title = $"Dialogue Editor - {fileName}";
+                Title = fileName;
                 StatusText = null;
 
                 Level = Path.GetFileName(Pcc.FilePath);
@@ -1590,7 +1590,7 @@ namespace LegendaryExplorer.DialogueEditor
             catch (Exception ex)
             {
                 MessageBox.Show("Error:\n" + ex.Message);
-                Title = "Dialogue Editor";
+                Title = "";
                 UnloadFile();
             }
         }

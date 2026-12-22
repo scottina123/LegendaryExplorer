@@ -299,7 +299,7 @@ namespace LegendaryExplorer.Tools.Meshplorer
                 MeshExports.ReplaceAll(Pcc.Exports.Where(Mesh3DViewer.CanParse));
 
                 StatusBar_LeftMostText.Text = Path.GetFileName(s);
-                Title = $"Meshplorer - {s}";
+                Title = s;
 
                 RecentsController.AddRecent(s, false, Pcc?.Game);
                 RecentsController.SaveRecentList(true);

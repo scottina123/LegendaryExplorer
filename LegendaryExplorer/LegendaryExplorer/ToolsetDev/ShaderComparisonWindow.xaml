@@ -11,7 +11,7 @@
         xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
         mc:Ignorable="d"
         d:DataContext="{Binding RelativeSource={RelativeSource Self}}"
-        Title="Shader Comparison" Height="800" Width="1400">
+        Title="" Height="800" Width="1400">
     <lexui:BusyIndicator IsBusy="{Binding IsBusy}" BusyContent="{Binding BusyText}">
         <DockPanel>
             <Menu DockPanel.Dock="Top">

@@ -20,7 +20,7 @@
         Closing="GalaxyMapEditor_Closing"
         mc:Ignorable="d"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
-        Title="Galaxy Map Editor" Height="800" Width="1200">
+        Title="" Height="800" Width="1200">
     <Window.Resources>
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
         <converters:NullEnabledConverter x:Key="NullEnabledConverter"/>

@@ -90,7 +90,7 @@ namespace LegendaryExplorer.Tools.ClassViewer
             RootObjects.AddRange(roots);
             InitializeComponent();
 
-            Title = $"{game.ToGameName()} Class Viewer";
+            Title = game.ToGameName();
         }
 
         private void SortChildren(ClassObject classObject)

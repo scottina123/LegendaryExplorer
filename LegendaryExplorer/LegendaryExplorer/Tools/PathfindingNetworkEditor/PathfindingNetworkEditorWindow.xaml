@@ -11,7 +11,7 @@
         xmlns:sharedToolControls="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls" xmlns:exportloadercontrols="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls" xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
     mc:Ignorable="d"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
-        Title="Pathfinding Network Editor" Height="450" Width="800">
+        Title="" Height="450" Width="800">
     <Window.Resources>
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
         <converters:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibilityConverter"/>
