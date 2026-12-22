@@ -79,16 +79,11 @@ namespace LegendaryExplorer.MainWindow
             Task.Run(TLKLoader.LoadSavedTlkList);
         }
 
-        public void TransitionFromSplashToMainWindow()
+        public void ShowMainWindow()
         {
-            {
-                Opacity = 1;
-                Show();
-                DPIAwareSplashScreen.DestroySplashScreen();
-                DependencyCheck.CheckDependencies(this);
-                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, CustomWindowChrome.Prewarm);
-                return;
-            }
+            Show();
+            DependencyCheck.CheckDependencies(this);
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, CustomWindowChrome.Prewarm);
         }
 
         private void ToolSet_TaskbarPinsChanged(object sender, EventArgs e) => RefreshTaskbarPins();

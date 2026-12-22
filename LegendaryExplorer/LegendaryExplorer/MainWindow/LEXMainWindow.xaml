@@ -10,7 +10,7 @@
         mc:Ignorable="d"
         d:DataContext="{Binding RelativeSource={RelativeSource Self}}"
         MaxWidth="790"
-        Title="Legendary Explorer" Height="670" Width="790" Opacity="0"
+        Title="Legendary Explorer" Height="670" Width="790"
         Icon="pack://application:,,,/Resources/Images/LEX_icon.ico"
         WindowStyle="None" Foreground="{x:Null}" AllowsTransparency="True"
         Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}" WindowStartupLocation="CenterScreen" ResizeMode="CanMinimize"

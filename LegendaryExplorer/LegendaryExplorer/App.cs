@@ -32,7 +32,6 @@ namespace LegendaryExplorer
             }
 
             string[] commandLineArgs = Environment.GetCommandLineArgs();
-            bool isRebuildAndLaunch = CommandLineArgs.IsRebuildAndLaunchRequest(commandLineArgs);
 
             // Fast-path forwarding whenever LEX is already running so taskbar clicks, Explorer launches,
             // double-clicked .pcc files, and --rebuild-and-launch skip WPF startup completely.
@@ -59,11 +58,6 @@ namespace LegendaryExplorer
             }
 
             TaskbarIdentity.InitializeProcess();
-
-            if (!IsInitialPccOpenRequest(commandLineArgs) && !isRebuildAndLaunch)
-            {
-                DPIAwareSplashScreen.Show();
-            }
 
             var app = new App { _singleInstance = preAcquiredSingleInstance };
             app.Startup += app.Application_Startup;

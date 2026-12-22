@@ -34,7 +34,7 @@ using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 namespace LegendaryExplorer.Startup
 {
     /// <summary>
-    /// Contains the application bootup code that is shown when loading, during the splash screen
+    /// Contains the application bootup code
     /// </summary>
     public static partial class AppBoot
     {
@@ -44,7 +44,7 @@ namespace LegendaryExplorer.Startup
         private static RootCommand _cliHandler;
 
         /// <summary>
-        /// Invoked during the splash screen sequence for the application
+        /// Invoked during application startup
         /// </summary>
         public static void Startup(App app)
         {
@@ -133,7 +133,7 @@ namespace LegendaryExplorer.Startup
             Window startupOpenedTool = Application.Current.Windows.OfType<Window>()
                 .LastOrDefault(w => w != mainWindow && w.IsVisible);
 
-            mainWindow.TransitionFromSplashToMainWindow();
+            mainWindow.ShowMainWindow();
 
             GameController.InitializeMessageHook(mainWindow);
 
