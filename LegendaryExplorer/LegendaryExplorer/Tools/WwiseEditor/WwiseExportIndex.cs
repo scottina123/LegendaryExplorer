@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Sound.Wwise;
 using LegendaryExplorerCore.Unreal;
+using ME3Tweaks.Wwiser.Model.Hierarchy;
+using Sound = ME3Tweaks.Wwiser.Model.Hierarchy.Sound;
 
 namespace LegendaryExplorer.Tools.WwiseEditor;
 
@@ -84,6 +87,79 @@ public sealed partial record WwiseExportReference
     }
 
     public static implicit operator WwiseExportReference(ExportEntry entry) => entry == null ? null : new(entry);
+}
+
+/// <summary>
+/// Resolves TLK dialogue subtitles for Wwise event/stream names and HIRC objects with optional per-refresh caching.
+/// </summary>
+internal static partial class WwiseTlkLookup
+{
+    [GeneratedRegex(@"^VO_([0-9]+)_[mf](?:_Play|_Stop)?(?:_[0-9]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DialogueEventPattern();
+
+    [GeneratedRegex(@"(?:^|[_,])([0-9]+)_[mf](?:_wav|_Play|_Stop)?(?:_[0-9]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DialogueNamePattern();
+
+    public static int? TryGetTlkId(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var match = DialogueEventPattern().Match(name);
+        if (!match.Success) match = DialogueNamePattern().Match(name);
+        if (match.Success && int.TryParse(match.Groups[1].ValueSpan, out int id) && id > 0)
+            return id;
+        return WwiseHelper.GetTlkIdFromWwiseStreamName(name);
+    }
+
+    public static string Resolve(int tlkId, IMEPackage package, Dictionary<int, string> cache = null) =>
+        package == null ? null : Resolve(tlkId, package.Game, package, cache);
+
+    public static string Resolve(int tlkId, MEGame game, IMEPackage package = null, Dictionary<int, string> cache = null)
+    {
+        if (tlkId <= 0 || game == MEGame.Unknown) return null;
+        if (cache != null && cache.TryGetValue(tlkId, out string cached))
+            return cached;
+
+        string line = null;
+        try
+        {
+            string raw = package != null
+                ? TLKManagerWPF.GlobalFindStrRefbyID(tlkId, package)
+                : TLKManagerWPF.GlobalFindStrRefbyID(tlkId, game);
+            if (raw != null && !raw.Equals("No Data", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(raw.Trim('"')))
+            {
+                line = raw.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
+            }
+        }
+        catch
+        {
+            // TLK lookup is best-effort for UI labels.
+        }
+
+        if (cache != null) cache[tlkId] = line;
+        return line;
+    }
+
+    public static string ResolveForName(string name, IMEPackage package, Dictionary<int, string> cache = null) =>
+        TryGetTlkId(name) is int id ? Resolve(id, package, cache) : null;
+
+    public static string ResolveForHirc(
+        HircItemContainer container,
+        string resolvedName,
+        IMEPackage package,
+        WwiseExportIndex exports = null,
+        Dictionary<int, string> cache = null)
+    {
+        if (package == null) return null;
+        if (ResolveForName(resolvedName, package, cache) is { } fromName)
+            return fromName;
+        if (container?.Item is Sound snd && !WwiseBankOperations.IsSourcePlugin(snd.BankSourceData))
+        {
+            uint sid = snd.BankSourceData.MediaInformation.SourceId;
+            if (sid != 0 && exports?.Streams.TryGetValue(sid, out var stream) == true)
+                return ResolveForName(stream.Name, package, cache);
+        }
+        return null;
+    }
 }
 
 /// <summary>Package exports as they will appear after the active draft edits, without creating any package entries.</summary>

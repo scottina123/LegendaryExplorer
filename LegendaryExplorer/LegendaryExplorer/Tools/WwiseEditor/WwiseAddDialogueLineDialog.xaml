@@ -41,6 +41,8 @@
                           ToolTip="Search or type a custom NPC tag. Speakers in this bank appear first." />
             </StackPanel>
         </Grid>
+        <TextBlock x:Name="TlkSubtitlePreview" TextWrapping="Wrap" FontStyle="Italic"
+                   Foreground="{StaticResource EditorText}" Visibility="Collapsed" Margin="0,0,0,6"/>
         <TextBlock x:Name="RoutePreview" TextWrapping="Wrap" Foreground="{StaticResource EditorMuted}" Margin="0,0,0,6"/>
         <TextBlock x:Name="EventPreviewText" Foreground="{StaticResource EditorMuted}" FontFamily="Consolas"
                    FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12" />

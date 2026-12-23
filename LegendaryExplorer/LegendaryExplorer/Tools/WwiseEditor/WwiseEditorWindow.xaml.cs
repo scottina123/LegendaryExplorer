@@ -1295,8 +1295,9 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
             runSerializationCheck: false, checkPrefetchStream: exports.CheckPrefetch,
             resolveExternalHirc: id => pkgIndex.CrossBankIndex.FormatExternalSummary(id, bankExport, resolver));
 
+        var tlkCache = new Dictionary<int, string>();
         var tree = WwiseGraphAndTreeBuilder.BuildHierarchyTree(bank, resolver, treeSearch, treeCategory,
-            gIndex, pkgIndex.CrossBankIndex, bankExport);
+            gIndex, pkgIndex.CrossBankIndex, bankExport, package, exports, tlkCache);
 
         var items = bank.HIRC?.Items ?? [];
         var flat = new List<WwiseHircListRow>(items.Count);
@@ -1305,12 +1306,14 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         {
             var c = items[i];
             var (label, brush, icon) = WwiseGraphNode.GetPresentation(c.Type.Value);
+            string resolvedName = resolver.TryResolve(WwiseBankOperations.GetHircKey(c), out string n) ? n : null;
             flat.Add(new WwiseHircListRow
             {
                 Index = i,
                 Id = c.Item.Id,
                 Type = c.Type.Value,
-                DisplayName = resolver.TryResolve(WwiseBankOperations.GetHircKey(c), out string n) ? n : $"{label} {c.Item.Id}",
+                DisplayName = resolvedName ?? $"{label} {c.Item.Id}",
+                DialogueLine = WwiseTlkLookup.ResolveForHirc(c, resolvedName, package, exports, tlkCache),
                 Summary = $"{label} · ID {c.Item.Id}",
                 AccentBrush = brush,
                 Icon = icon,
@@ -1353,16 +1356,18 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
             Tree = tree,
             FlatHirc = flat,
             EmbeddedMedia = mediaRows,
-            PackageStreams = ReferencedStreams(exports, gIndex),
+            PackageStreams = ReferencedStreams(exports, gIndex, package, tlkCache),
             GraphNodes = graphNodes,
             GraphConnections = graphConns
         };
     }
 
-    private static List<WwiseStreamListEntry> ReferencedStreams(WwiseExportIndex exports, WwiseBankGraphIndex index) =>
+    private static List<WwiseStreamListEntry> ReferencedStreams(WwiseExportIndex exports, WwiseBankGraphIndex index,
+        IMEPackage package = null, Dictionary<int, string> tlkCache = null) =>
         exports.StreamRows
             .Where(stream => index.StreamReferenceCounts.ContainsKey(stream.Id))
-            .Select(stream => new WwiseStreamListEntry(stream, index.StreamReferenceCounts[stream.Id]))
+            .Select(stream => new WwiseStreamListEntry(stream, index.StreamReferenceCounts[stream.Id],
+                WwiseTlkLookup.ResolveForName(stream.Name, package ?? stream.Export?.FileRef, tlkCache)))
             .ToList();
 
     private void UpdateValidationDisplay(List<WwiseValidationIssue> issues)
@@ -1674,10 +1679,12 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         UpdateScopeBanner(scopeSelection, GraphNodes.Count);
 
         // 2. Rebuild Hierarchy Tree only when structure or labels actually changed (preserving expansion state)
+        var tlkCache = new Dictionary<int, string>();
+        var pkg = editorState.BankExport?.FileRef ?? Pcc;
         string search = HircSearchBox?.Text;
         string cat = (HircTypeFilterBox?.SelectedItem as ComboBoxItem)?.Content as string;
         var newTree = WwiseGraphAndTreeBuilder.BuildHierarchyTree(bank, nameResolver, search, cat,
-            graphIndex, packageIndex.CrossBankIndex, editorState.BankExport);
+            graphIndex, packageIndex.CrossBankIndex, editorState.BankExport, pkg, draftExports, tlkCache);
         if (!TreesStructurallyEqual(HierarchyTree, newTree))
         {
             var expandedState = CaptureTreeExpansionState(HierarchyTree);
@@ -1692,12 +1699,14 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         {
             var c = items[i];
             var (label, brush, icon) = WwiseGraphNode.GetPresentation(c.Type.Value);
+            string resolvedName = nameResolver.TryResolve(WwiseBankOperations.GetHircKey(c), out string n) ? n : null;
             newFlat.Add(new WwiseHircListRow
             {
                 Index = i,
                 Id = c.Item.Id,
                 Type = c.Type.Value,
-                DisplayName = nameResolver.TryResolve(WwiseBankOperations.GetHircKey(c), out string n) ? n : $"{label} {c.Item.Id}",
+                DisplayName = resolvedName ?? $"{label} {c.Item.Id}",
+                DialogueLine = WwiseTlkLookup.ResolveForHirc(c, resolvedName, pkg, draftExports, tlkCache),
                 Summary = $"{label} · ID {c.Item.Id}",
                 AccentBrush = brush,
                 Icon = icon,
@@ -1725,7 +1734,7 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         if (!MediaRowsEqual(EmbeddedMedia, newMedia))
             EmbeddedMedia.ReplaceAll(newMedia);
 
-        var newStreams = ReferencedStreams(draftExports, graphIndex);
+        var newStreams = ReferencedStreams(draftExports, graphIndex, pkg, tlkCache);
         if (!StreamRowsEqual(PackageStreams, newStreams))
             PackageStreams.ReplaceAll(newStreams);
 
@@ -1754,7 +1763,8 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         if (a.Count != b.Count) return false;
         for (int i = 0; i < a.Count; i++)
         {
-            if (a[i].HircId != b[i].HircId || a[i].Header != b[i].Header || a[i].Detail != b[i].Detail)
+            if (a[i].HircId != b[i].HircId || a[i].Header != b[i].Header || a[i].Detail != b[i].Detail
+                || a[i].DialogueLine != b[i].DialogueLine)
                 return false;
             if (!TreesStructurallyEqual(a[i].Children, b[i].Children))
                 return false;
@@ -1802,7 +1812,8 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         if (a.Count != b.Count) return false;
         for (int i = 0; i < a.Count; i++)
         {
-            if (a[i].Id != b[i].Id || a[i].Type != b[i].Type || a[i].DisplayName != b[i].DisplayName || a[i].Summary != b[i].Summary)
+            if (a[i].Id != b[i].Id || a[i].Type != b[i].Type || a[i].DisplayName != b[i].DisplayName
+                || a[i].DialogueLine != b[i].DialogueLine || a[i].Summary != b[i].Summary)
                 return false;
         }
         return true;
@@ -1826,7 +1837,7 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         for (int i = 0; i < a.Count; i++)
         {
             if (a[i].Export != b[i].Export || a[i].Id != b[i].Id || a[i].Storage != b[i].Storage
-                || a[i].ReferenceCount != b[i].ReferenceCount || a[i].Name != b[i].Name)
+                || a[i].ReferenceCount != b[i].ReferenceCount || a[i].Name != b[i].Name || a[i].DialogueLine != b[i].DialogueLine)
                 return false;
         }
         return true;
@@ -1848,7 +1859,7 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         string cat = (HircTypeFilterBox?.SelectedItem as ComboBoxItem)?.Content as string;
         var expandedState = CaptureTreeExpansionState(HierarchyTree);
         var tree = WwiseGraphAndTreeBuilder.BuildHierarchyTree(editorState.Draft, nameResolver, search, cat,
-            graphIndex, packageIndex.CrossBankIndex, editorState.BankExport);
+            graphIndex, packageIndex.CrossBankIndex, editorState.BankExport, editorState.BankExport?.FileRef ?? Pcc, draftExports);
         if (string.IsNullOrWhiteSpace(search))
             ApplyTreeExpansionState(tree, expandedState);
         HierarchyTree.ReplaceAll(tree);
@@ -3443,7 +3454,10 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
                 string afc = stream.PendingStream?.AfcName ?? stream.Export?.GetProperty<NameProperty>("Filename")?.Value.Instanced;
                 if (!string.IsNullOrWhiteSpace(afc)) defaultAfc ??= afc;
             }
-            templates.Add(new(sound.Id, $"{label} · Sound {sound.Id} · Parent {sound.NodeBaseParameters.DirectParentId}"));
+            string templateDisplay = $"{label} · Sound {sound.Id} · Parent {sound.NodeBaseParameters.DirectParentId}";
+            if (WwiseTlkLookup.ResolveForName(label, editorState.BankExport?.FileRef ?? Pcc) is { } templateTlk)
+                templateDisplay = $"{label} ({templateTlk}) · Sound {sound.Id}";
+            templates.Add(new(sound.Id, templateDisplay));
         }
         defaultAfc ??= bankName + (game == MEGame.LE2 ? "_S_Int" : "_D_Int");
         bool HasRoot(bool ambient) => mixers.Contains(WwiseDialogueRoute.Root(game, ambient, false))
@@ -3451,7 +3465,8 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         bool defaultAmbient = HasRoot(true) && !HasRoot(false);
         var dlg = new WwiseAddDialogueLineDialog(defaultAfc, templates, GetBusOptions(), game, eventIds, defaultAmbient,
             conversationTags: WwiseDialogueRoute.BankNpcTags(game, false, mixers, editorState.Labels, streamTags),
-            ambientTags: WwiseDialogueRoute.BankNpcTags(game, true, mixers, editorState.Labels, streamTags))
+            ambientTags: WwiseDialogueRoute.BankNpcTags(game, true, mixers, editorState.Labels, streamTags),
+            package: editorState.BankExport?.FileRef ?? Pcc)
             { Owner = this };
         if (dlg.ShowDialog() != true) return;
 
@@ -3536,6 +3551,34 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
     private void OpenBankInPackageEditor_Click(object sender, RoutedEventArgs e)
     {
         if (editorState.BankExport != null) OpenExportInPackageEditor(editorState.BankExport);
+    }
+
+    private void BanksListBox_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        var item = FindVisualAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+        if (item?.DataContext is not WwiseBankListItem { Export: not null } bankItem)
+        {
+            e.Handled = true;
+            return;
+        }
+        BanksListBox.ContextMenu = BuildBankContextMenu(bankItem);
+    }
+
+    internal ContextMenu BuildBankContextMenu(WwiseBankListItem bankItem)
+    {
+        var menu = new ContextMenu();
+        var openInPe = new MenuItem
+        {
+            Header = "Open in Package Editor",
+            Icon = TryFindResource("PackageEditorMenuIcon"),
+            IsEnabled = bankItem?.Export != null
+        };
+        openInPe.Click += (_, _) =>
+        {
+            if (bankItem?.Export != null) OpenExportInPackageEditor(bankItem.Export);
+        };
+        menu.Items.Add(openInPe);
+        return menu;
     }
 
     private void OpenBankInSoundplorer_Click(object sender, RoutedEventArgs e)
@@ -4075,6 +4118,12 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
             string displayLabel = string.IsNullOrEmpty(label) || (!annotated && WwiseBankOperations.IsPrefetch(editorState.Draft, sourceId))
                 ? resolvedLabel
                 : prefetchFallback && !label.EndsWith(" (Prefetch only)", StringComparison.Ordinal) ? $"{label} (Prefetch only)" : label;
+            var pkg = editorState.BankExport?.FileRef ?? Pcc;
+            string tlkSubtitle = WwiseTlkLookup.ResolveForName(displayLabel, pkg);
+            if (tlkSubtitle == null && draftExports.Streams.TryGetValue(sourceId, out var playStream))
+                tlkSubtitle = WwiseTlkLookup.ResolveForName(playStream.Name, pkg);
+            if (tlkSubtitle != null && !displayLabel.Contains(tlkSubtitle, StringComparison.Ordinal))
+                displayLabel = $"{displayLabel} · {tlkSubtitle}";
             _ = PlayAudioAsync(sourceId, displayLabel, () => WwiseAudio.DecodeWave(rawMedia), effect);
         }
         catch (Exception ex)

@@ -824,7 +824,10 @@ public sealed class WwiseGraphNode : NotifyPropertyChangedBase
         WwiseBusRouting routing,
         HashSet<uint> playableIds,
         WwisePackageCrossBankIndex crossBankIndex = null,
-        ExportEntry currentBankExport = null)
+        ExportEntry currentBankExport = null,
+        IMEPackage package = null,
+        WwiseExportIndex exports = null,
+        Dictionary<int, string> tlkCache = null)
     {
         HircContainer = container;
         Id = container.Item.Id;
@@ -832,7 +835,7 @@ public sealed class WwiseGraphNode : NotifyPropertyChangedBase
 
         (TypeLabel, HeaderBrush, Icon) = GetPresentation(container.Type.Value);
         IconImage = WwisePalette.GetCachedWhiteIcon(Icon);
-        UpdateFrom(container, names, routing, playableIds, crossBankIndex, currentBankExport);
+        UpdateFrom(container, names, routing, playableIds, crossBankIndex, currentBankExport, package, exports, tlkCache);
         BuildPins(container.Item);
         pinsInitialized = true;
     }
@@ -847,11 +850,15 @@ public sealed class WwiseGraphNode : NotifyPropertyChangedBase
         WwiseBusRouting routing,
         HashSet<uint> playableIds,
         WwisePackageCrossBankIndex crossBankIndex = null,
-        ExportEntry currentBankExport = null)
+        ExportEntry currentBankExport = null,
+        IMEPackage package = null,
+        WwiseExportIndex exports = null,
+        Dictionary<int, string> tlkCache = null)
     {
         HircContainer = container;
         Id = container.Item.Id;
         Title = names.TryResolve(WwiseBankOperations.GetHircKey(container), out string resolved) ? resolved : $"{TypeLabel} {Id}";
+        DialogueLine = WwiseTlkLookup.ResolveForHirc(container, resolved, package ?? currentBankExport?.FileRef, exports, tlkCache);
 
         uint playableSid = 0;
         bool canPlay = false;
@@ -973,7 +980,7 @@ public sealed class WwiseGraphNode : NotifyPropertyChangedBase
         return pinsInitialized && SyncDynamicPins(container.Item);
     }
 
-    public WwiseGraphNode(WwiseExportReference export, IMEPackage package = null)
+    public WwiseGraphNode(WwiseExportReference export, IMEPackage package = null, Dictionary<int, string> tlkCache = null)
     {
         IsExportNode = true;
         bool isEvent = export.IsEvent;
@@ -983,7 +990,7 @@ public sealed class WwiseGraphNode : NotifyPropertyChangedBase
         BadgeText = isEvent ? "Export" : "Stream";
         Icon = isEvent ? EFontAwesomeIcon.Solid_Cube : EFontAwesomeIcon.Solid_FileAudio;
         IconImage = WwisePalette.GetCachedWhiteIcon(Icon);
-        UpdateFromExport(export, package);
+        UpdateFromExport(export, package, tlkCache);
 
         if (isEvent)
         {
@@ -998,17 +1005,16 @@ public sealed class WwiseGraphNode : NotifyPropertyChangedBase
         NotifyPinLayoutChanged();
     }
 
-    public void UpdateFromExport(WwiseExportReference export, IMEPackage package = null)
+    public void UpdateFromExport(WwiseExportReference export, IMEPackage package = null, Dictionary<int, string> tlkCache = null)
     {
         ExportReference = export;
         bool isEvent = export.IsEvent;
         Id = export.Id;
         Title = export.Name;
         package ??= export.Export?.FileRef;
-        string line = package != null && export.GetDialogueStringRef() is int id
-            ? TLKManagerWPF.GlobalFindStrRefbyID(id, package)
+        DialogueLine = package != null && (export.GetDialogueStringRef() ?? WwiseTlkLookup.TryGetTlkId(export.Name)) is int id
+            ? WwiseTlkLookup.Resolve(id, package, tlkCache)
             : null;
-        DialogueLine = line is null or "No Data" || string.IsNullOrWhiteSpace(line.Trim('"')) ? null : line;
         Subtitle = export.IsPending ? $"Pending · ID {Id}" : $"Export #{export.Export.UIndex} · ID {Id}";
         CanPlayAudio = !isEvent;
         PlayableSourceId = isEvent ? 0 : Id;
@@ -1377,6 +1383,7 @@ public sealed class WwiseTreeItem : NotifyPropertyChangedBase
 {
     public string Header { get; set; }
     public string Detail { get; set; }
+    public string DialogueLine { get; set; }
     public uint? HircId { get; set; }
     public HircType? HircType { get; set; }
     public WwiseHircKey? HircKey => HircId.HasValue && HircType.HasValue
@@ -1409,6 +1416,7 @@ public sealed class WwiseHircListRow
     public HircType Type { get; init; }
     public WwiseHircKey HircKey => new(Id, WwiseBankOperations.GetHircNamespace(Type));
     public string DisplayName { get; init; }
+    public string DialogueLine { get; init; }
     public string Summary { get; init; }
     public Brush AccentBrush { get; init; }
     public EFontAwesomeIcon Icon { get; init; }
@@ -1427,12 +1435,13 @@ public sealed class WwiseMediaEntry
     public byte[] Data { get; init; }
 }
 
-public sealed class WwiseStreamListEntry(WwiseExportReference stream, int referenceCount)
+public sealed class WwiseStreamListEntry(WwiseExportReference stream, int referenceCount, string dialogueLine = null)
 {
     public ExportEntry Export => stream.Export;
     public uint Id => stream.Id;
     public string IdHex => $"0x{Id:X8}";
     public string Name => stream.Name;
+    public string DialogueLine => dialogueLine;
     public string Storage => stream.IsPending ? $"{stream.Storage} · Pending" : stream.Storage;
     public int ReferenceCount => referenceCount;
 }
@@ -1571,11 +1580,16 @@ public static class WwiseGraphAndTreeBuilder
         string typeCategoryFilter = null,
         WwiseBankGraphIndex graphIndex = null,
         WwisePackageCrossBankIndex crossBankIndex = null,
-        ExportEntry currentBankExport = null)
+        ExportEntry currentBankExport = null,
+        IMEPackage package = null,
+        WwiseExportIndex exports = null,
+        Dictionary<int, string> tlkCache = null)
     {
         if (bank?.HIRC == null) return [];
 
         graphIndex ??= WwiseBankGraphIndex.Build(bank);
+        package ??= currentBankExport?.FileRef;
+        tlkCache ??= [];
         var itemsByKey = graphIndex.ItemsByKey;
         string query = searchFilter?.Trim();
         bool hasQuery = !string.IsNullOrEmpty(query);
@@ -1601,7 +1615,11 @@ public static class WwiseGraphAndTreeBuilder
             if (c.Item.Id.ToString().Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
             if ($"0x{c.Item.Id:X8}".Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
             if (c.Type.Value.ToString().Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
-            if (names.TryResolve(WwiseBankOperations.GetHircKey(c), out string n) && n.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+            names.TryResolve(WwiseBankOperations.GetHircKey(c), out string resolved);
+            if (!string.IsNullOrEmpty(resolved) && resolved.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+            if (WwiseTlkLookup.ResolveForHirc(c, resolved, package, exports, tlkCache) is { } dialogue
+                && dialogue.Contains(query, StringComparison.OrdinalIgnoreCase))
+                return true;
             if (c.Item is Sound s && ($"{s.BankSourceData.MediaInformation.SourceId}".Contains(query, StringComparison.OrdinalIgnoreCase)
                 || $"0x{s.BankSourceData.MediaInformation.SourceId:X8}".Contains(query, StringComparison.OrdinalIgnoreCase)))
                 return true;
@@ -1612,6 +1630,7 @@ public static class WwiseGraphAndTreeBuilder
         {
             var (label, brush, icon) = WwiseGraphNode.GetPresentation(c.Type.Value);
             string name = names.TryResolve(WwiseBankOperations.GetHircKey(c), out string r) ? r : $"{label} {c.Item.Id}";
+            string dialogueLine = WwiseTlkLookup.ResolveForHirc(c, r, package, exports, tlkCache);
             string detail = extraDetail;
             if (detail == null)
             {
@@ -1631,6 +1650,7 @@ public static class WwiseGraphAndTreeBuilder
             {
                 Header = name,
                 Detail = detail,
+                DialogueLine = dialogueLine,
                 HircId = c.Item.Id,
                 HircType = c.Type.Value,
                 Icon = icon,
@@ -2150,6 +2170,7 @@ public static class WwiseGraphAndTreeBuilder
         var (issueByKey, issueById) = IndexIssues(issues);
 
         var bankItemIds = new HashSet<uint>(bank.HIRC.Items.Select(i => i.Item.Id));
+        var tlkCache = new Dictionary<int, string>();
         var hircNodes = new Dictionary<WwiseHircKey, WwiseGraphNode>();
         var hircNodesById = new Dictionary<uint, WwiseGraphNode>();
         foreach (var item in bank.HIRC.Items)
@@ -2165,7 +2186,7 @@ public static class WwiseGraphAndTreeBuilder
             }
             if (hircNodes.ContainsKey(hKey)) continue;
             bool needCrossBank = item.Item is Action a && a.TargetId != 0 && !bankItemIds.Contains(a.TargetId);
-            var node = new WwiseGraphNode(item, names, routing, playableIds, needCrossBank ? crossBankIndex : null, currentBankExport);
+            var node = new WwiseGraphNode(item, names, routing, playableIds, needCrossBank ? crossBankIndex : null, currentBankExport, package, exports, tlkCache);
             if (issueByKey.TryGetValue(hKey, out string tip) || issueById.TryGetValue(item.Item.Id, out tip))
             {
                 node.HasIssue = true;
@@ -2181,7 +2202,7 @@ public static class WwiseGraphAndTreeBuilder
         {
             if (!exportNodes.TryGetValue(exp.NodeKey, out var n))
             {
-                n = new WwiseGraphNode(exp, package);
+                n = new WwiseGraphNode(exp, package, tlkCache);
                 exportNodes[exp.NodeKey] = n;
                 nodes.Add(n);
             }
@@ -2614,6 +2635,7 @@ public static class WwiseGraphAndTreeBuilder
         var hircNodesById = new Dictionary<uint, WwiseGraphNode>();
 
         var bankItemIds = new HashSet<uint>(bank.HIRC.Items.Select(i => i.Item.Id));
+        var tlkCache = new Dictionary<int, string>();
 
         // 1. Update existing HIRC nodes in-place or create new ones
         foreach (var item in bank.HIRC.Items)
@@ -2633,7 +2655,7 @@ public static class WwiseGraphAndTreeBuilder
             var cbIdx = needCrossBank ? crossBankIndex : null;
             if (existingByKey.TryGetValue(key, out var existing) && !existing.IsExportNode && existing.HircType == item.Type.Value)
             {
-                if (existing.UpdateFrom(item, names, routing, playableIds, cbIdx, currentBankExport))
+                if (existing.UpdateFrom(item, names, routing, playableIds, cbIdx, currentBankExport, package, exports, tlkCache))
                     nodesWithChangedPins?.Add(existing);
                 bool hasIssue = issueByKey.TryGetValue(hKey, out string tip) || issueById.TryGetValue(item.Item.Id, out tip);
                 existing.HasIssue = hasIssue;
@@ -2644,7 +2666,7 @@ public static class WwiseGraphAndTreeBuilder
             }
             else
             {
-                var created = new WwiseGraphNode(item, names, routing, playableIds, cbIdx, currentBankExport);
+                var created = new WwiseGraphNode(item, names, routing, playableIds, cbIdx, currentBankExport, package, exports, tlkCache);
                 if (issueByKey.TryGetValue(hKey, out string tip) || issueById.TryGetValue(item.Item.Id, out tip))
                 {
                     created.HasIssue = true;
@@ -2666,12 +2688,12 @@ public static class WwiseGraphAndTreeBuilder
             var existing = exp.IsEvent ? existingEvents.GetValueOrDefault(exp.EventIdentity) : existingByKey.GetValueOrDefault(key);
             if (existing != null && existing.IsExportNode)
             {
-                existing.UpdateFromExport(exp, package);
+                existing.UpdateFromExport(exp, package, tlkCache);
                 exportNodes[exp.NodeKey] = existing;
                 keptKeys.Add(key);
                 return existing;
             }
-            var created = new WwiseGraphNode(exp, package);
+            var created = new WwiseGraphNode(exp, package, tlkCache);
             exportNodes[exp.NodeKey] = created;
             keptKeys.Add(key);
             newlyAdded.Add(created);

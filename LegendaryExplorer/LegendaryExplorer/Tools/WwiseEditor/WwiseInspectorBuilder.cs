@@ -181,6 +181,8 @@ public static partial class WwiseInspectorBuilder
         var body = (StackPanel)card.Child;
 
         body.Children.Add(KeyValueRow("Object Name", reference.Name));
+        if (WwiseTlkLookup.ResolveForName(reference.Name, host.Package ?? export?.FileRef) is { } exportSubtitle)
+            body.Children.Add(KeyValueRow("TLK Subtitle", exportSubtitle));
         if (export != null && !reference.IsPending) body.Children.Add(KeyValueRow("Full Path", export.InstancedFullPath));
         uint id = reference.Id;
         body.Children.Add(KeyValueRow("Wwise ID", $"{id} (0x{id:X8})"));
@@ -334,6 +336,13 @@ public static partial class WwiseInspectorBuilder
         }
         panel.Children.Add(hashBtns);
 
+        if (WwiseTlkLookup.ResolveForHirc(container, resolvedName, host.Package, host.Exports) is { } hircSubtitle)
+        {
+            var tlkRow = KeyValueRow("TLK Subtitle", hircSubtitle);
+            tlkRow.Margin = new Thickness(0, 6, 0, 0);
+            panel.Children.Add(tlkRow);
+        }
+
         return card;
     }
 
@@ -360,13 +369,27 @@ public static partial class WwiseInspectorBuilder
                     : SmallButton("Package Ed", () => host.OpenExportInPackageEditor(exp.Export));
                 DockPanel.SetDock(openBtn, Dock.Right);
                 row.Children.Add(openBtn);
-                row.Children.Add(new TextBlock
+                string expSubtitle = WwiseTlkLookup.ResolveForName(exp.Name, host.Package ?? exp.Export?.FileRef);
+                var expText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                expText.Children.Add(new TextBlock
                 {
                     Text = $"{exp.Name} · {exp.Label}",
-                    ToolTip = exp.Label,
-                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = expSubtitle ?? exp.Label,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
+                if (expSubtitle != null)
+                {
+                    expText.Children.Add(new TextBlock
+                    {
+                        Text = expSubtitle,
+                        FontStyle = FontStyles.Italic,
+                        FontSize = 11,
+                        Foreground = Res("EditorMuted"),
+                        TextWrapping = TextWrapping.Wrap,
+                        ToolTip = expSubtitle
+                    });
+                }
+                row.Children.Add(expText);
                 uePanel.Children.Add(row);
             }
         }
@@ -2730,6 +2753,8 @@ public static partial class WwiseInspectorBuilder
             subtitle = WwiseBankOperations.GetKnownPluginName(s.BankSourceData.Plugin) ?? "Source Plugin";
         else if (c.Item is FxBase fx)
             subtitle = WwiseBankOperations.GetKnownPluginName(fx.Plugin) ?? $"Plugin 0x{fx.Plugin.PluginId:X8}";
+        if (WwiseTlkLookup.ResolveForHirc(c, rn, host.Package, host.Exports) is { } pickerTlk)
+            subtitle = $"{pickerTlk} · {subtitle}";
         return WwisePickerItem.Create(c.Item.Id, name, category, typeLabel, subtitle, icon, brush);
     }
 
@@ -2739,6 +2764,8 @@ public static partial class WwiseInspectorBuilder
         var key = new WwiseHircKey(ext.HircId, WwiseBankOperations.GetHircNamespace(ext.Type));
         string name = host.NameResolver.TryResolveSharedName(key, out string rn) ? rn : $"{typeLabel} {ext.HircId}";
         string subtitle = $"Bank: {ext.BankExport.ObjectName.Instanced} (#{ext.BankExport.UIndex})";
+        if (WwiseTlkLookup.ResolveForName(rn, host.Package ?? ext.BankExport.FileRef) is { } extTlk)
+            subtitle = $"{extTlk} · {subtitle}";
         return WwisePickerItem.Create(ext.HircId, name, "Other Banks", typeLabel, subtitle, icon, brush);
     }
 

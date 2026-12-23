@@ -5120,6 +5120,39 @@ public class WwiseBankEditorTests
         Assert.AreEqual(expectedMs, persisted.Playlist.Single().SrcDuration, 0.01);
     }
 
+    [TestMethod]
+    public void TlkSubtitlesAndSoundBankContextMenu_WorkAcrossViews()
+    {
+        Assert.AreEqual(654972, WwiseTlkLookup.TryGetTlkId("VO_654972_f_Play"));
+        Assert.AreEqual(654972, WwiseTlkLookup.TryGetTlkId("VO_654972_m_Stop"));
+        Assert.AreEqual(654972, WwiseTlkLookup.TryGetTlkId("ss_global_hench_liara_654972_f_wav"));
+        Assert.IsNull(WwiseTlkLookup.TryGetTlkId("Play_Ambient_Wind"));
+
+        RunOnSharedStaThread(() =>
+        {
+            using var pkg = MEPackageHandler.CreateMemoryEmptyPackage("BankMenuTest.pcc", MEGame.LE3);
+            var bankExport = WwisePackageSync.CreateNewBankExport(pkg, "Wwise_Test_Tlk");
+            var bankItem = new WwiseBankListItem(bankExport);
+
+            var win = new WwiseEditorWindow();
+            var menu = win.BuildBankContextMenu(bankItem);
+            var openItem = menu.Items.OfType<System.Windows.Controls.MenuItem>()
+                .FirstOrDefault(m => Equals(m.Header, "Open in Package Editor"));
+            Assert.IsNotNull(openItem, "Right-clicking a SoundBank must offer Open in Package Editor.");
+            Assert.IsTrue(openItem.IsEnabled);
+
+            var dlg = new WwiseAddDialogueLineDialog("Custom_Int", [], [], MEGame.LE3, package: pkg);
+            var tlkBox = (System.Windows.Controls.TextBox)dlg.FindName("TlkIdBox");
+            var subtitlePreview = (System.Windows.Controls.TextBlock)dlg.FindName("TlkSubtitlePreview");
+            Assert.IsNotNull(tlkBox);
+            Assert.IsNotNull(subtitlePreview);
+            Assert.AreEqual(System.Windows.Visibility.Collapsed, subtitlePreview.Visibility);
+            tlkBox.Text = "654972";
+            Assert.AreEqual(System.Windows.Visibility.Visible, subtitlePreview.Visibility);
+            StringAssert.Contains(subtitlePreview.Text, "TLK 654972:");
+        });
+    }
+
     private static System.Collections.Generic.IEnumerable<T> FindDescendants<T>(System.Windows.DependencyObject root) where T : System.Windows.DependencyObject
     {
         foreach (object child in System.Windows.LogicalTreeHelper.GetChildren(root))

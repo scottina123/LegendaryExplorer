@@ -40,6 +40,7 @@ public sealed class WwiseContentsRow
     public EFontAwesomeIcon Icon { get; init; }
     public Brush AccentBrush { get; init; }
     public string Name { get; init; }
+    public string DialogueLine { get; init; }
     public string TypeLabel { get; init; }
     public string Detail { get; init; }
     public bool CanPlay { get; init; }
@@ -281,6 +282,19 @@ public static class WwiseContentsViewBuilder
             TextTrimming = TextTrimming.CharacterEllipsis
         });
 
+        if (WwiseTlkLookup.ResolveForHirc(container, resolved, host.Package, host.Exports) is { } headerSubtitle)
+        {
+            nameBlock.Children.Add(new TextBlock
+            {
+                Text = headerSubtitle,
+                FontSize = 12,
+                FontStyle = FontStyles.Italic,
+                Foreground = TextCol,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 2)
+            });
+        }
+
         var metaParts = new List<string> { typeLabel, $"ID {id} (0x{id:X8})" };
         if (container.Item is IHasNode && host.BusRouting != null)
         {
@@ -459,6 +473,7 @@ public static class WwiseContentsViewBuilder
                             Icon = EFontAwesomeIcon.Solid_FileAudio,
                             AccentBrush = WwisePalette.StreamBrush,
                             Name = linkedStream?.Name ?? $"Media Source 0x{sid:X8}",
+                            DialogueLine = linkedStream != null ? WwiseTlkLookup.ResolveForName(linkedStream.Name, host.Package) : null,
                             TypeLabel = linkedStream != null ? $"UE {linkedStream.Label}" : "Bank Media",
                             Detail = srcDetail,
                             CanPlay = sid != 0 && IsPlayable(host, sid),
@@ -739,6 +754,7 @@ public static class WwiseContentsViewBuilder
                     Icon = EFontAwesomeIcon.Solid_Cube,
                     AccentBrush = WwisePalette.UeEventBrush,
                     Name = ueEv.Name,
+                    DialogueLine = WwiseTlkLookup.ResolveForName(ueEv.Name, host.Package),
                     TypeLabel = ueEv.Label,
                     Detail = ueEv.IsPending ? $"ID {ueEv.Id}" : ueEv.Export.InstancedFullPath
                 });
@@ -778,14 +794,28 @@ public static class WwiseContentsViewBuilder
             DockPanel.SetDock(openBtn, Dock.Right);
             hdr.Children.Add(openBtn);
         }
-        hdr.Children.Add(new TextBlock
+        var exportHeaderStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        exportHeaderStack.Children.Add(new TextBlock
         {
             Text = $"{export.Label} — {export.Name} (ID {expId})",
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = TextCol,
-            VerticalAlignment = VerticalAlignment.Center
+            TextTrimming = TextTrimming.CharacterEllipsis
         });
+        if (WwiseTlkLookup.ResolveForName(export.Name, host.Package) is { } exportSubtitle)
+        {
+            exportHeaderStack.Children.Add(new TextBlock
+            {
+                Text = exportSubtitle,
+                FontSize = 12,
+                FontStyle = FontStyles.Italic,
+                Foreground = TextCol,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+        }
+        hdr.Children.Add(exportHeaderStack);
         var hdrCard = new Border
         {
             Background = CardBg,
@@ -904,6 +934,7 @@ public static class WwiseContentsViewBuilder
             Icon = icon,
             AccentBrush = accentBrush,
             Name = name,
+            DialogueLine = WwiseTlkLookup.ResolveForName(resolved, host.Package),
             TypeLabel = $"{typeLabel} in {ext.BankExport.ObjectName.Instanced}",
             Detail = $"ID {ext.HircId} · Bank #{ext.BankExport.UIndex} (double-click to open)"
         };
@@ -970,6 +1001,7 @@ public static class WwiseContentsViewBuilder
             Icon = icon,
             AccentBrush = accentBrush,
             Name = name,
+            DialogueLine = WwiseTlkLookup.ResolveForHirc(c, resolved, host.Package, host.Exports),
             TypeLabel = typeLabel,
             Detail = string.Join(" · ", detailParts),
             CanPlay = playSid != 0 && IsPlayable(host, playSid),
@@ -1048,6 +1080,7 @@ public static class WwiseContentsViewBuilder
         private readonly Border roleBadge;
         private readonly TextBlock roleText;
         private readonly TextBlock nameText;
+        private readonly TextBlock dialogueText;
         private readonly TextBlock detailText;
         private readonly Button playBtn;
         private readonly Button openBtn;
@@ -1136,8 +1169,10 @@ public static class WwiseContentsViewBuilder
 
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             nameText = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = TextCol, TextTrimming = TextTrimming.CharacterEllipsis };
+            dialogueText = new TextBlock { FontSize = 11.5, FontStyle = FontStyles.Italic, Foreground = TextCol, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = Visibility.Collapsed };
             detailText = new TextBlock { FontSize = 10.5, Foreground = MutedCol, TextTrimming = TextTrimming.CharacterEllipsis };
             info.Children.Add(nameText);
+            info.Children.Add(dialogueText);
             info.Children.Add(detailText);
             dock.Children.Add(info);
 
@@ -1154,6 +1189,9 @@ public static class WwiseContentsViewBuilder
             roleBadge.Background = r.RoleBrush ?? BorderCol;
             roleBadge.Visibility = string.IsNullOrEmpty(r.RoleBadge) ? Visibility.Collapsed : Visibility.Visible;
             nameText.Text = r.Name ?? "";
+            dialogueText.Text = r.DialogueLine ?? "";
+            dialogueText.ToolTip = r.DialogueLine;
+            dialogueText.Visibility = string.IsNullOrEmpty(r.DialogueLine) ? Visibility.Collapsed : Visibility.Visible;
             detailText.Text = string.IsNullOrEmpty(r.TypeLabel) ? r.Detail : $"{r.TypeLabel} · {r.Detail}";
             playBtn.Visibility = r.CanPlay ? Visibility.Visible : Visibility.Collapsed;
             bool canOpenExternal = r.ExternalBankExport != null && r.HircId != 0;

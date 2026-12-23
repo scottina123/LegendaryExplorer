@@ -18,6 +18,7 @@ public partial class WwiseAddDialogueLineDialog : Window
 {
     public int TlkStringRef => int.TryParse(TlkIdBox.Text?.Trim(), out int id) ? id : 0;
     private readonly MEGame game;
+    private readonly IMEPackage package;
     private readonly ISet<uint> eventIds;
     private readonly IReadOnlyList<string> conversationTags;
     private readonly IReadOnlyList<string> ambientTags;
@@ -42,9 +43,11 @@ public partial class WwiseAddDialogueLineDialog : Window
         string defaultAfcName,
         IReadOnlyList<WwiseTemplateSoundOption> templateSounds,
         IReadOnlyList<WwiseBusOption> busOptions, MEGame game = MEGame.LE3, ISet<uint> eventIds = null, bool ambient = false,
-        string defaultTag = null, IReadOnlyList<string> conversationTags = null, IReadOnlyList<string> ambientTags = null)
+        string defaultTag = null, IReadOnlyList<string> conversationTags = null, IReadOnlyList<string> ambientTags = null,
+        IMEPackage package = null)
     {
         this.game = game;
+        this.package = package;
         this.conversationTags = conversationTags ?? [];
         this.ambientTags = ambientTags ?? [];
         useDefaultTag = defaultTag == null;
@@ -229,9 +232,14 @@ public partial class WwiseAddDialogueLineDialog : Window
         int tlk = TlkStringRef;
         if (tlk <= 0)
         {
+            TlkSubtitlePreview.Text = "";
+            TlkSubtitlePreview.Visibility = Visibility.Collapsed;
             EventPreviewText.Text = "Enter a positive TLK StringRef to preview Event IDs.";
             return;
         }
+        string subtitle = WwiseTlkLookup.Resolve(tlk, game, package);
+        TlkSubtitlePreview.Text = subtitle != null ? $"TLK {tlk}: {subtitle}" : $"TLK {tlk}: No subtitle found";
+        TlkSubtitlePreview.Visibility = Visibility.Visible;
         var previews = new List<string>();
         foreach (char sex in Takes.Sexes())
         {

@@ -490,8 +490,12 @@
                                             Margin="7,2,7,6" TextChanged="BankSearchBox_TextChanged" />
                     <ListBox x:Name="BanksListBox" ItemsSource="{Binding FilteredBanks}"
                              SelectedItem="{Binding SelectedBankItem, Mode=TwoWay}"
+                             ContextMenuOpening="BanksListBox_ContextMenuOpening"
                              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                              HorizontalContentAlignment="Stretch" BorderThickness="0">
+                        <ListBox.ContextMenu>
+                            <ContextMenu />
+                        </ListBox.ContextMenu>
                         <ListBox.ItemTemplate>
                             <DataTemplate DataType="{x:Type local:WwiseBankListItem}">
                                 <DockPanel Margin="2,2">
@@ -642,7 +646,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="96" />
                                         </Grid.ColumnDefinitions>
-                                        <lexui:WatermarkTextBox x:Name="HircSearchBox" Watermark="Search ID, name, source…"
+                                        <lexui:WatermarkTextBox x:Name="HircSearchBox" Watermark="Search ID, name, subtitle, source…"
                                                                 TextChanged="HircFilter_TextChanged" Margin="0,0,4,0" />
                                         <ComboBox x:Name="HircTypeFilterBox" Grid.Column="1" SelectionChanged="HircFilter_Changed">
                                             <ComboBoxItem Content="All" IsSelected="True" />
@@ -670,10 +674,14 @@
                                         </TreeView.ItemContainerStyle>
                                         <TreeView.ItemTemplate>
                                             <HierarchicalDataTemplate DataType="{x:Type local:WwiseTreeItem}" ItemsSource="{Binding Children}">
-                                                <StackPanel Orientation="Horizontal" Margin="1,2" PreviewMouseLeftButtonDown="TreeHeader_PreviewMouseLeftButtonDown">
+                                                <StackPanel Orientation="Horizontal" Margin="1,2" PreviewMouseLeftButtonDown="TreeHeader_PreviewMouseLeftButtonDown"
+                                                            ToolTip="{Binding DialogueLine}">
                                                     <fa:ImageAwesome Icon="{Binding Icon}" Width="12" Height="12"
                                                                      Foreground="{Binding AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
                                                     <TextBlock Text="{Binding Header}" FontSize="12" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding DialogueLine}" FontSize="11.5" FontStyle="Italic"
+                                                               Foreground="#D8C79A" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                               Visibility="{Binding DialogueLine, Converter={StaticResource NullVisibilityConverter}}" />
                                                     <TextBlock Text="{Binding Detail}" Foreground="{StaticResource EditorMuted}" FontSize="11"
                                                                Margin="6,0,0,0" VerticalAlignment="Center" />
                                                 </StackPanel>
@@ -695,8 +703,11 @@
                                                            Foreground="{StaticResource EditorMuted}" FontSize="11" VerticalAlignment="Center" />
                                                 <fa:ImageAwesome DockPanel.Dock="Left" Icon="{Binding Icon}" Width="12" Height="12"
                                                                  Foreground="{Binding AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                                <StackPanel>
+                                                <StackPanel ToolTip="{Binding DialogueLine}">
                                                     <TextBlock Text="{Binding DisplayName}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding DialogueLine}" FontSize="11" FontStyle="Italic"
+                                                               Foreground="#D8C79A" TextTrimming="CharacterEllipsis"
+                                                               Visibility="{Binding DialogueLine, Converter={StaticResource NullVisibilityConverter}}" />
                                                     <TextBlock Text="{Binding Summary}" Foreground="{StaticResource EditorMuted}" FontSize="10.5" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </DockPanel>
@@ -767,8 +778,11 @@
                                                                 Padding="5,2" Margin="4,0,0,0" ToolTip="Play WwiseStream">
                                                             <fa:ImageAwesome Icon="Solid_Play" Width="9" Height="9" Foreground="{StaticResource EditorText}" />
                                                         </Button>
-                                                        <StackPanel>
+                                                        <StackPanel ToolTip="{Binding DialogueLine}">
                                                             <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding DialogueLine}" FontSize="11" FontStyle="Italic"
+                                                                       Foreground="#D8C79A" TextTrimming="CharacterEllipsis"
+                                                                       Visibility="{Binding DialogueLine, Converter={StaticResource NullVisibilityConverter}}" />
                                                             <TextBlock Foreground="{StaticResource EditorMuted}" FontSize="10.5">
                                                                 <Run Text="{Binding IdHex, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding Storage, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding ReferenceCount, Mode=OneWay}" /><Run Text=" refs" />
                                                             </TextBlock>
@@ -1080,7 +1094,7 @@
                                                 </MultiBinding>
                                             </TextBlock.Text>
                                         </TextBlock>
-                                        <TextBlock Text="{Binding NowPlayingText}" FontSize="11.5" FontWeight="SemiBold"
+                                        <TextBlock Text="{Binding NowPlayingText}" ToolTip="{Binding NowPlayingText}" FontSize="11.5" FontWeight="SemiBold"
                                                    TextTrimming="CharacterEllipsis" />
                                     </DockPanel>
                                     <Slider x:Name="AudioSeekSlider" Minimum="0" Maximum="{Binding AudioDuration, Mode=OneWay}"
