@@ -18,12 +18,13 @@ public partial class SFXGalaxyAddObjectDialog : Window
     public int DisplayNameStringRef { get; private set; }
 
     public SFXGalaxyAddObjectDialog(Window owner, string kindName, string defaultObjectName, IMEPackage package,
-        bool usesDisplayNameTlk)
+        bool usesDisplayNameTlk, string title = null, string confirmButtonText = "Add")
     {
         InitializeComponent();
         CustomWindowChrome.ApplyCustomChrome(this);
         Owner = owner;
-        Title = $"Add {kindName}";
+        Title = string.IsNullOrWhiteSpace(title) ? $"Add {kindName}" : title;
+        ConfirmButton.Content = string.IsNullOrWhiteSpace(confirmButtonText) ? "Add" : confirmButtonText;
         _package = package;
         _usesDisplayNameTlk = usesDisplayNameTlk;
 

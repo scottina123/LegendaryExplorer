@@ -12,7 +12,7 @@
         mc:Ignorable="d"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
         Loaded="Window_Loaded"
-        Closing="Window_Closing"
+        KeyDown="Window_KeyDown"
         DragOver="Window_DragOver"
         Drop="Window_Drop"
         AllowDrop="True"
@@ -35,8 +35,6 @@
         <KeyBinding Key="S" Modifiers="Control" Command="{Binding SaveCommand}" />
         <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SaveAsCommand}" />
         <KeyBinding Key="F" Modifiers="Control" Command="{Binding FocusSearchCommand}" />
-        <KeyBinding Key="Delete" Command="{Binding DeleteCommand}" />
-        <KeyBinding Key="Back" Command="{Binding BackCommand}" />
     </Window.InputBindings>
 
     <lexui:BusyIndicator IsBusy="{Binding IsBusy}" BusyContent="{Binding BusyText}">
@@ -207,9 +205,9 @@
                         </Grid.RowDefinitions>
                         <DockPanel Margin="8,2,8,7">
                             <Button DockPanel.Dock="Left" Margin="0,0,8,0" Padding="10,4" Content="‹ Back" Command="{Binding BackCommand}" />
-                            <StackPanel x:Name="BreadcrumbPanel" Orientation="Horizontal" VerticalAlignment="Center" />
                             <CheckBox DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Center"
                                       Content="Coordinate grid" IsChecked="{Binding ShowCoordinateGrid}" />
+                            <StackPanel x:Name="BreadcrumbPanel" Orientation="Horizontal" VerticalAlignment="Center" />
                         </DockPanel>
                         <DockPanel Grid.Row="1" Margin="8,0,8,4" LastChildFill="True">
                             <TextBlock Width="105" Margin="0,0,7,0" VerticalAlignment="Center" Foreground="Gray" Text="Viewport/map data:" />
@@ -238,7 +236,8 @@
                                     </Viewbox.RenderTransform>
                                     <Canvas x:Name="MapCanvas" Width="1024" Height="1024" Background="Transparent" ClipToBounds="True"
                                             MouseMove="MapCanvas_MouseMove" MouseLeftButtonUp="MapCanvas_MouseLeftButtonUp"
-                                            MouseLeave="MapCanvas_MouseLeave" MouseRightButtonUp="MapCanvas_MouseRightButtonUp" />
+                                            MouseLeave="MapCanvas_MouseLeave" MouseRightButtonUp="MapCanvas_MouseRightButtonUp"
+                                            LostMouseCapture="MapCanvas_LostMouseCapture" />
                                 </Viewbox>
                                 <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16" Padding="12,8"
                                         Background="#D0121B25" BorderBrush="#665FAECF" BorderThickness="1" CornerRadius="3"
@@ -279,9 +278,9 @@
                             <TextBlock Margin="0,5,0,0" MaxHeight="72" Foreground="Gray" Text="{Binding SelectedNode.Description}" TextWrapping="Wrap" />
                         </StackPanel>
                         <DockPanel Grid.Row="1" Margin="5,0,5,5">
+                            <Button DockPanel.Dock="Right" Margin="5,0,0,0" Padding="8,3" Content="Enter" Command="{Binding NavigateIntoCommand}" />
                             <ComboBox x:Name="EditableExportCombo" ItemsSource="{Binding EditableExports}"
                                       SelectionChanged="EditableExportCombo_SelectionChanged" MinWidth="180" />
-                            <Button DockPanel.Dock="Right" Margin="5,0,0,0" Padding="8,3" Content="Enter" Command="{Binding NavigateIntoCommand}" />
                         </DockPanel>
                         <TabControl Grid.Row="2">
                             <TabItem Header="Properties">

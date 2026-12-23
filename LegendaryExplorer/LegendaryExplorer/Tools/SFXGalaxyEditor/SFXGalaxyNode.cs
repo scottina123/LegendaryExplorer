@@ -30,12 +30,17 @@ public sealed class SFXGalaxyNode
     public string DisplayName { get; init; }
     public string Description { get; init; }
     public bool IsImplicitStar { get; init; }
+    public bool ShowOrbit { get; init; }
+    public int ClusterTextureUIndex { get; init; }
+    public List<int> RelayConnectionUIndexes { get; } = [];
     public int PosX { get; set; }
     public int PosY { get; set; }
 
     public bool CanNavigateInto => !IsImplicitStar
         && Kind is SFXGalaxyNodeKind.Galaxy or SFXGalaxyNodeKind.Cluster or SFXGalaxyNodeKind.System;
-    public string ExportLabel => IsImplicitStar ? "Implicit SFXSystem star" : $"[{Export.UIndex}] {Export.ClassName}";
+    public string ExportLabel => IsImplicitStar
+        ? "Implicit SFXSystem star"
+        : Export is null ? string.Empty : $"[{Export.UIndex}] {Export.ClassName}";
     public string KindLabel => Kind switch
     {
         SFXGalaxyNodeKind.AsteroidBelt => "Asteroid belt",

@@ -4,7 +4,6 @@ using System.Windows;
 using LegendaryExplorer.DialogueEditor;
 using LegendaryExplorer.Tools.AnimationImporterExporter;
 using LegendaryExplorer.Tools.FaceFXEditor;
-using LegendaryExplorer.Tools.GalaxyMapEditor;
 using LegendaryExplorer.Tools.InterpEditor;
 using LegendaryExplorer.Tools.LevelEditor;
 using LegendaryExplorer.Tools.Meshplorer;
@@ -44,7 +43,6 @@ internal static class PackageToolLauncher
         PathfindingEditorWindow => Show(new PathfindingEditorWindow(filePath)),
         PathfindingNetworkEditorWindow => Open<PathfindingNetworkEditorWindow>(window => window.LoadFile(filePath)),
         LevelEditor => OpenAsync<LevelEditor>(window => window.LoadFileAsync(filePath)),
-        GalaxyMapEditor => OpenAsync<GalaxyMapEditor>(window => window.LoadFileAsync(filePath)),
         TextureStudioWindow editor => OpenAsync<TextureStudioWindow>(window =>
             window.LoadPackageAsync(filePath, editor.SelectedInstance?.ExportPath)),
         ExportLoaderHostedWindow editor => Show(editor.CreateForPackageVersion(filePath)),

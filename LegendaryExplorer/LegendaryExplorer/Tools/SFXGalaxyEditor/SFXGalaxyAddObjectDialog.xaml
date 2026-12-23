@@ -69,7 +69,8 @@
                     Margin="0,14,0,0"
                     HorizontalAlignment="Right"
                     Orientation="Horizontal">
-            <Button MinWidth="80"
+            <Button x:Name="ConfirmButton"
+                    MinWidth="80"
                     Margin="0,0,8,0"
                     Click="Add_Click"
                     Content="Add"

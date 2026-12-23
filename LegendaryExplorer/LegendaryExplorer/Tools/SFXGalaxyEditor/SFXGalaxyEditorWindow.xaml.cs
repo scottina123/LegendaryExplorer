@@ -9,12 +9,14 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using LegendaryExplorer.Dialogs;
+using LegendaryExplorer.MainWindow;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.SharedUI.Bases;
@@ -73,11 +75,30 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     private static readonly GalaxyMapPackageSet LE3PackageSet = new(MEGame.LE3, LE3GalaxyMapFile,
         LE3CompanionGalaxyMapFile, LE3GalaxyArtFile, SynchronizesSecondary: true);
 
+    private const double MarkerDragThreshold = 3.0;
+
+    private static readonly SolidColorBrush GridMajorBrush = CreateFrozenBrush(85, 65, 137, 165);
+    private static readonly SolidColorBrush GridMinorBrush = CreateFrozenBrush(38, 91, 139, 158);
+    private static readonly SolidColorBrush RelayLineBrush = CreateFrozenBrush(180, 224, 61, 77);
+    private static readonly SolidColorBrush AsteroidOrbitBrush = CreateFrozenBrush(175, 194, 169, 121);
+    private static readonly SolidColorBrush PlanetOrbitBrush = CreateFrozenBrush(90, 88, 150, 177);
+    private static readonly SolidColorBrush MarkerDefaultStrokeBrush = CreateFrozenBrush(210, 22, 91, 118);
+    private static readonly SolidColorBrush StarCoronaBrush = CreateFrozenBrush(100, 255, 190, 42);
+    private static readonly SolidColorBrush MarkerLabelBackgroundBrush = CreateFrozenBrush(145, 6, 13, 20);
+    private static readonly DoubleCollection AsteroidDashArray = CreateFrozenDashArray(1, 3);
+    private static readonly DoubleCollection RelayPreviewDashArray = CreateFrozenDashArray(4, 3);
+    private static readonly ImageSource SpaceBackgroundImage = CreateSpaceBackgroundImage();
+    private static readonly ImageSource CoordinateGridImage = CreateCoordinateGridImage();
+
+    private sealed record MarkerVisual(Canvas Root, Ellipse Body);
+    internal sealed record CompanionSyncResult(int ExportCount, IReadOnlyList<string> Warnings);
+
     private readonly Dictionary<int, SFXGalaxyNode> _nodesByUIndex = [];
     private readonly Dictionary<int, string> _tlkCache = [];
-    private readonly Dictionary<SFXGalaxyNode, FrameworkElement> _markerElements = [];
+    private readonly Dictionary<SFXGalaxyNode, MarkerVisual> _markerElements = [];
     private readonly Dictionary<SFXGalaxyNode, Point> _visibleCenters = [];
     private readonly Dictionary<string, ImageSource> _backgroundTextureCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(int ClusterUIndex, int TextureUIndex), ImageSource> _clusterBackgroundCache = [];
     private readonly PackageCache _texturePackageCache = new();
     private string _queuedFile;
     private int _queuedExportUIndex;
@@ -85,7 +106,13 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     private string _queuedExportClass;
     private bool _handledInitialLoad;
     private bool _suppressPackageRefresh;
+    private bool _suppressCanvasRender;
+    private bool _suppressPropertyExportRefresh;
+    private bool _suppressSearchSelectionNavigation;
     private bool _refreshQueued;
+    private bool _isSaving;
+    private int _packageLoadGeneration;
+    private (int PlanetUIndex, string PropertyName, int MaterialUIndex)? _loadedMaterialPreviewKey;
     private GalaxyMapPackageSet _packageSet;
     private IMEPackage _companionPcc;
     private IMEPackage _supportPcc;
@@ -95,6 +122,79 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     private ImageSource _galaxyBackground;
     private string _galaxyArtPackagePath;
     private IMEPackage _galaxyArtPcc;
+
+    private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
+    {
+        SolidColorBrush brush = new(Color.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static DoubleCollection CreateFrozenDashArray(params double[] values)
+    {
+        DoubleCollection collection = new(values);
+        collection.Freeze();
+        return collection;
+    }
+
+    private static ImageSource CreateSpaceBackgroundImage()
+    {
+        DrawingGroup group = new();
+        group.Children.Add(new GeometryDrawing(
+            Brushes.Transparent,
+            null,
+            new RectangleGeometry(new Rect(0, 0, MapExtent, MapExtent))));
+
+        RadialGradientBrush glowBrush = new(Color.FromArgb(70, 24, 83, 113), Color.FromArgb(0, 1, 5, 10));
+        glowBrush.Freeze();
+        group.Children.Add(new GeometryDrawing(
+            glowBrush,
+            null,
+            new EllipseGeometry(new Point(72 + 440, 72 + 440), 440, 440)));
+
+        Random random = new(203);
+        for (int i = 0; i < 180; i++)
+        {
+            double radius = (random.NextDouble() * 1.8 + 0.5) / 2.0;
+            byte alpha = (byte)Math.Clamp(Math.Round((random.NextDouble() * 0.65 + 0.25) * 255), 0, 255);
+            Color baseColor = i % 13 == 0 ? Colors.LightSkyBlue : Colors.White;
+            SolidColorBrush starBrush = CreateFrozenBrush(alpha, baseColor.R, baseColor.G, baseColor.B);
+            double x = random.NextDouble() * MapExtent + radius;
+            double y = random.NextDouble() * MapExtent + radius;
+            group.Children.Add(new GeometryDrawing(starBrush, null, new EllipseGeometry(new Point(x, y), radius, radius)));
+        }
+
+        group.Freeze();
+        DrawingImage image = new(group);
+        image.Freeze();
+        return image;
+    }
+
+    private static ImageSource CreateCoordinateGridImage()
+    {
+        DrawingGroup group = new();
+        group.Children.Add(new GeometryDrawing(
+            Brushes.Transparent,
+            null,
+            new RectangleGeometry(new Rect(0, 0, MapExtent, MapExtent))));
+
+        Pen majorPen = new(GridMajorBrush, 1.2);
+        majorPen.Freeze();
+        Pen minorPen = new(GridMinorBrush, 0.6);
+        minorPen.Freeze();
+
+        for (int coordinate = 0; coordinate <= MapExtent; coordinate += 64)
+        {
+            Pen pen = coordinate % 256 == 0 ? majorPen : minorPen;
+            group.Children.Add(new GeometryDrawing(null, pen, new LineGeometry(new Point(coordinate, 0), new Point(coordinate, MapExtent))));
+            group.Children.Add(new GeometryDrawing(null, pen, new LineGeometry(new Point(0, coordinate), new Point(MapExtent, coordinate))));
+        }
+
+        group.Freeze();
+        DrawingImage image = new(group);
+        image.Freeze();
+        return image;
+    }
 
     public string AuthoritativePackagePath => Pcc?.FilePath ?? string.Empty;
     public string CompanionPackagePath => _companionPcc?.FilePath ?? _supportPcc?.FilePath ?? string.Empty;
@@ -120,6 +220,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     private SFXGalaxyNode _dragNode;
     private Point _dragStart;
     private Point _dragOrigin;
+    private bool _dragMoved;
     private SFXGalaxyNode _relaySource;
     private Line _relayPreview;
     private bool _isViewportPanning;
@@ -159,9 +260,13 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         get => _selectedNode;
         private set
         {
+            SFXGalaxyNode previous = _selectedNode;
             if (SetProperty(ref _selectedNode, value))
             {
-                RefreshPropertyExports();
+                if (!_suppressPropertyExportRefresh)
+                {
+                    RefreshPropertyExports();
+                }
                 OnPropertyChanged(nameof(CanOpenPlanetMaterialEditor));
                 if (IsPlanetMaterialEditorOpen)
                 {
@@ -175,7 +280,10 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
                     }
                 }
                 UpdateStatus();
-                RenderCurrentLevel();
+                if (!_suppressCanvasRender)
+                {
+                    UpdateMarkerSelectionVisuals(previous, value);
+                }
                 CommandManager.InvalidateRequerySuggested();
             }
         }
@@ -302,7 +410,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     public static bool CanOpenExport(ExportEntry export) =>
         TryGetGalaxyObject(export, out _) && export.Game is MEGame.LE2 or MEGame.LE3;
 
-    private bool CanSavePackageSet() => Pcc is not null && _packageSet is not null
+    private bool CanSavePackageSet() => !_isSaving && Pcc is not null && _packageSet is not null
         && (_packageSet.SynchronizesSecondary ? _companionPcc is not null : _supportPcc is not null);
 
     public static bool TryGetGalaxyObject(ExportEntry export, [NotNullWhen(true)] out ExportEntry galaxyObject)
@@ -341,12 +449,17 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
                 _queuedExportPath = null;
                 _queuedExportClass = null;
                 LoadFile(file);
-                SFXGalaxyNode node = _nodesByUIndex.GetValueOrDefault(exportIndex);
+                SFXGalaxyNode node = null;
                 if (!string.IsNullOrWhiteSpace(exportPath))
                 {
                     node = _nodesByUIndex.Values.FirstOrDefault(candidate =>
                         candidate.Export.ClassName.CaseInsensitiveEquals(exportClass)
-                        && candidate.Export.InstancedFullPath.CaseInsensitiveEquals(exportPath)) ?? node;
+                        && candidate.Export.InstancedFullPath.CaseInsensitiveEquals(exportPath));
+                }
+                if (node is null && Pcc is not null
+                    && string.Equals(Pcc.FilePath, file, StringComparison.OrdinalIgnoreCase))
+                {
+                    node = _nodesByUIndex.GetValueOrDefault(exportIndex);
                 }
                 if (node is not null)
                 {
@@ -360,32 +473,194 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         }));
     }
 
-    private void Window_Closing(object sender, CancelEventArgs e)
+    protected override void OnClosing(CancelEventArgs e)
     {
+        if (_isSaving)
+        {
+            MessageBox.Show(this, "A galaxy map save operation is currently in progress. Wait for it to finish before closing.",
+                "SFXGalaxy Editor", MessageBoxButton.OK, MessageBoxImage.Information);
+            LEXMainWindow.IsAllowedToClose = false;
+            e.Cancel = true;
+            return;
+        }
+
+        if (_companionPcc is { IsModified: true } && (Pcc?.IsModified != true || Pcc.Users.Count > 1))
+        {
+            this.RestoreAndBringToFront();
+            if (MessageBox.Show(this,
+                    $"{Path.GetFileName(_companionPcc.FilePath)} has unsaved synchronized changes. Close without saving the package pair?",
+                    "Unsaved galaxy map changes", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            {
+                LEXMainWindow.IsAllowedToClose = false;
+                e.Cancel = true;
+                return;
+            }
+        }
+
+        base.OnClosing(e);
         if (e.Cancel)
         {
             return;
         }
 
-        if (_companionPcc is { IsModified: true } && Pcc?.IsModified != true
-            && MessageBox.Show(this,
-                $"{Path.GetFileName(_companionPcc.FilePath)} has unsaved synchronized changes. Close without saving the package pair?",
-                "Unsaved galaxy map changes", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        RecentsController?.Dispose();
+        PlanetMaterialMeshViewer?.Dispose();
+        PropertiesInterpreter?.Dispose();
+        MetadataLoader?.Dispose();
+        ResetLoadedState(updateUi: false);
+    }
+
+    private void Window_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Handled)
         {
-            e.Cancel = true;
             return;
         }
 
-        RecentsController?.Dispose();
+        if (e.Key == Key.Escape)
+        {
+            if (_relaySource is not null)
+            {
+                CancelRelayDrag();
+                e.Handled = true;
+                return;
+            }
+            if (_dragNode is not null)
+            {
+                CancelMarkerDrag();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        if (Keyboard.Modifiers != ModifierKeys.None
+            || IsTextInputElement(e.OriginalSource as DependencyObject)
+            || IsTextInputElement(Keyboard.FocusedElement as DependencyObject))
+        {
+            return;
+        }
+
+        if (e.Key == Key.Delete && DeleteCommand.CanExecute(null))
+        {
+            DeleteCommand.Execute(null);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Back && BackCommand.CanExecute(null))
+        {
+            BackCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private static bool IsTextInputElement(DependencyObject element)
+    {
+        for (DependencyObject current = element; current is not null; current = GetParentObject(current))
+        {
+            if (current is TextBoxBase or PasswordBox)
+            {
+                return true;
+            }
+            if (current is ComboBox { IsEditable: true })
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static DependencyObject GetParentObject(DependencyObject child) => child switch
+    {
+        Visual or System.Windows.Media.Media3D.Visual3D => VisualTreeHelper.GetParent(child),
+        FrameworkContentElement contentElement => contentElement.Parent,
+        _ => null
+    };
+
+    private bool ConfirmDiscardUnsavedChanges()
+    {
+        bool pccUnsaved = Pcc is { IsModified: true } && Pcc.Users.Count == 1;
+        bool companionUnsaved = _companionPcc is { IsModified: true };
+        if (!pccUnsaved && !companionUnsaved)
+        {
+            return true;
+        }
+
+        string message = pccUnsaved && companionUnsaved
+            ? $"{Path.GetFileName(Pcc.FilePath)} and {Path.GetFileName(_companionPcc.FilePath)} have unsaved changes. Discard them and open another package set?"
+            : pccUnsaved
+                ? $"{Path.GetFileName(Pcc.FilePath)} has unsaved changes. Discard them and open another package set?"
+                : $"{Path.GetFileName(_companionPcc.FilePath)} has unsaved synchronized changes. Discard them and open another package set?";
+        return MessageBox.Show(this, message, "Unsaved galaxy map changes",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+    }
+
+    private void ResetLoadedState(bool updateUi = true)
+    {
+        _packageLoadGeneration++;
+        CancelRelayDrag();
+        CancelMarkerDrag();
+        EndViewportPan();
         PropertiesInterpreter?.UnloadExport();
         MetadataLoader?.UnloadExport();
+        UnloadVisualAssets();
+        UnloadSecondaryPackages();
+        UnLoadMEPackage();
+
+        _rootNode = null;
+        _nodesByUIndex.Clear();
+        _tlkCache.Clear();
+        _markerElements.Clear();
+        _visibleCenters.Clear();
         HierarchyRoots.ClearEx();
         TitleSearchResults.ClearEx();
         DescriptionSearchResults.ClearEx();
         EditableExports.ClearEx();
-        UnloadVisualAssets();
-        UnloadSecondaryPackages();
-        UnLoadMEPackage();
+
+        if (updateUi)
+        {
+            _suppressCanvasRender = true;
+            try
+            {
+                CurrentNode = null;
+                SelectedNode = null;
+            }
+            finally
+            {
+                _suppressCanvasRender = false;
+            }
+            ClearSearchBoxes();
+            MapCanvas?.Children.Clear();
+            Title = string.Empty;
+            OnPropertyChanged(nameof(Pcc));
+            OnPropertyChanged(nameof(AuthoritativePackagePath));
+            OnPropertyChanged(nameof(CompanionPackagePath));
+            OnPropertyChanged(nameof(SecondaryPackageLabel));
+            OnPropertyChanged(nameof(GalaxyArtPackagePath));
+            OnPropertyChanged(nameof(SupportsLE3ObjectTypes));
+            UpdateStatus();
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    private void ClearSearchBoxes()
+    {
+        if (TitleSearchBox is not null && !string.IsNullOrEmpty(TitleSearchBox.Text))
+        {
+            TitleSearchBox.Text = string.Empty;
+        }
+        if (DescriptionSearchBox is not null && !string.IsNullOrEmpty(DescriptionSearchBox.Text))
+        {
+            DescriptionSearchBox.Text = string.Empty;
+        }
+        TitleSearchResults.ClearEx();
+        DescriptionSearchResults.ClearEx();
+        if (TitleSearchResultsList is not null)
+        {
+            TitleSearchResultsList.Visibility = Visibility.Collapsed;
+        }
+        if (DescriptionSearchResultsList is not null)
+        {
+            DescriptionSearchResultsList.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void OpenPackage()
@@ -436,6 +711,15 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         galaxyArtPath = null;
         if (packageSet is null)
         {
+            if (showErrors)
+            {
+                string hint = game == MEGame.LE1
+                    ? " Use File > Open LE1 Galaxy Map Editor for LE1 galaxy maps."
+                    : string.Empty;
+                MessageBox.Show(this,
+                    $"SFXGalaxy Editor supports LE2 and LE3 packages only (selected package is {game}).{hint}",
+                    "SFXGalaxy Editor", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
             return false;
         }
         if (string.IsNullOrWhiteSpace(MEDirectories.GetDefaultGamePath(game)))
@@ -487,12 +771,28 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     private void LoadPackageSet(GalaxyMapPackageSet packageSet, string galaxyMapPath, string secondaryPath,
         string galaxyArtPath)
     {
+        if (_isSaving)
+        {
+            MessageBox.Show(this, "Wait for the current save operation to finish before opening another package set.",
+                "SFXGalaxy Editor", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (!ConfirmDiscardUnsavedChanges())
+        {
+            return;
+        }
+
+        _packageLoadGeneration++;
         try
         {
+            CancelRelayDrag();
+            CancelMarkerDrag();
+            EndViewportPan();
             PropertiesInterpreter.UnloadExport();
             MetadataLoader.UnloadExport();
             UnloadVisualAssets();
             UnloadSecondaryPackages();
+            ClearSearchBoxes();
             LoadMEPackage(galaxyMapPath);
 
             if (Pcc.Game != packageSet.Game)
@@ -554,12 +854,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         }
         catch (Exception exception)
         {
-            PropertiesInterpreter.UnloadExport();
-            MetadataLoader.UnloadExport();
-            UnloadVisualAssets();
-            UnloadSecondaryPackages();
-            UnLoadMEPackage();
-            HierarchyRoots.ClearEx();
+            ResetLoadedState();
             MessageBox.Show(this, $"Unable to open the galaxy map package set:\n\n{exception.Message}",
                 "SFXGalaxy Editor", MessageBoxButton.OK, MessageBoxImage.Error);
         }
@@ -567,23 +862,41 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
 
     private async void SavePackage()
     {
+        if (!CanSavePackageSet())
+        {
+            return;
+        }
+
+        _isSaving = true;
+        CommandManager.InvalidateRequerySuggested();
         try
         {
             // The authoritative hierarchy is always persisted first. LE3 then mirrors it into 203CIC;
             // LE2's 103b package is a read-only support level and has no SFXGalaxy hierarchy to mirror.
-            if (!await Pcc.SaveWithMountWarningAsync(this)) return;
-            if (_packageSet.SynchronizesSecondary)
+            IMEPackage authoritativePcc = Pcc;
+            GalaxyMapPackageSet packageSet = _packageSet;
+            IMEPackage companionPcc = _companionPcc;
+            if (!await authoritativePcc.SaveWithMountWarningAsync(this)) return;
+            if (!ReferenceEquals(Pcc, authoritativePcc) || !ReferenceEquals(_packageSet, packageSet))
             {
-                if (!SynchronizeCompanionFromAuthoritative(fullHierarchy: true, changedExports: null, showErrors: true))
+                return;
+            }
+            if (packageSet.SynchronizesSecondary)
+            {
+                if (companionPcc is null || !SynchronizeCompanionFromAuthoritative(fullHierarchy: true, changedExports: null, showErrors: true))
                 {
                     return;
                 }
-                if (!await _companionPcc.SaveWithMountWarningAsync(this)) return;
+                if (!await companionPcc.SaveWithMountWarningAsync(this)) return;
+                if (!ReferenceEquals(Pcc, authoritativePcc))
+                {
+                    return;
+                }
                 CompanionSyncStatus = "Both highest-mounted galaxy map packages are synchronized and saved.";
             }
             else
             {
-                CompanionSyncStatus = $"Saved {_packageSet.GalaxyMapFile}; required map object package {_packageSet.SecondaryFile} remains loaded.";
+                CompanionSyncStatus = $"Saved {packageSet.GalaxyMapFile}; required map object package {packageSet.SecondaryFile} remains loaded.";
             }
             UpdateStatus();
         }
@@ -592,10 +905,20 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             MessageBox.Show(this, $"Unable to save the galaxy map package set:\n\n{exception.Message}",
                 "SFXGalaxy Editor", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+        finally
+        {
+            _isSaving = false;
+            CommandManager.InvalidateRequerySuggested();
+        }
     }
 
     private async void SavePackageAs()
     {
+        if (!CanSavePackageSet())
+        {
+            return;
+        }
+
         SaveFileDialog dialog = new()
         {
             Filter = "Unreal package|*.pcc;*.upk;*.u|All files|*.*",
@@ -603,24 +926,49 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         };
         if (DirectoryMemory.ShowDialog(dialog) == true)
         {
+            if (_packageSet.SynchronizesSecondary)
+            {
+                string companionPathCheck = Path.Combine(Path.GetDirectoryName(dialog.FileName)!, _packageSet.SecondaryFile);
+                if (string.Equals(Path.GetFullPath(dialog.FileName), Path.GetFullPath(companionPathCheck), StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show(this,
+                        $"Choose a file name other than {_packageSet.SecondaryFile} so the authoritative galaxy map does not overwrite the synchronized companion package.",
+                        "SFXGalaxy Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+            }
+
+            _isSaving = true;
+            CommandManager.InvalidateRequerySuggested();
             try
             {
-                if (!await Pcc.SaveWithMountWarningAsync(this, dialog.FileName)) return;
-                if (_packageSet.SynchronizesSecondary)
+                IMEPackage authoritativePcc = Pcc;
+                GalaxyMapPackageSet packageSet = _packageSet;
+                IMEPackage companionPcc = _companionPcc;
+                if (!await authoritativePcc.SaveWithMountWarningAsync(this, dialog.FileName)) return;
+                if (!ReferenceEquals(Pcc, authoritativePcc) || !ReferenceEquals(_packageSet, packageSet))
                 {
-                    string companionSavePath = Path.Combine(Path.GetDirectoryName(dialog.FileName)!, _packageSet.SecondaryFile);
-                    if (!SynchronizeCompanionFromAuthoritative(fullHierarchy: true, changedExports: null, showErrors: true))
+                    return;
+                }
+                if (packageSet.SynchronizesSecondary)
+                {
+                    string companionSavePath = Path.Combine(Path.GetDirectoryName(dialog.FileName)!, packageSet.SecondaryFile);
+                    if (companionPcc is null || !SynchronizeCompanionFromAuthoritative(fullHierarchy: true, changedExports: null, showErrors: true))
                     {
                         return;
                     }
-                    if (!await _companionPcc.SaveWithMountWarningAsync(this, companionSavePath)) return;
+                    if (!await companionPcc.SaveWithMountWarningAsync(this, companionSavePath)) return;
+                    if (!ReferenceEquals(Pcc, authoritativePcc))
+                    {
+                        return;
+                    }
                     CompanionSyncStatus = "Both galaxy map packages were synchronized and saved to the selected folder.";
                 }
                 else
                 {
-                    CompanionSyncStatus = $"Saved {_packageSet.GalaxyMapFile} to the selected path; {_packageSet.SecondaryFile} remains loaded as support data.";
+                    CompanionSyncStatus = $"Saved {packageSet.GalaxyMapFile} to the selected path; {packageSet.SecondaryFile} remains loaded as support data.";
                 }
-                Title = $"{_packageSet.GameLabel} — {Pcc.FilePath}";
+                Title = $"{packageSet.GameLabel} — {Pcc.FilePath}";
                 OnPropertyChanged(nameof(Pcc));
                 OnPropertyChanged(nameof(AuthoritativePackagePath));
                 OnPropertyChanged(nameof(CompanionPackagePath));
@@ -631,11 +979,17 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
                 MessageBox.Show(this, $"Unable to save the galaxy map package set:\n\n{exception.Message}",
                     "SFXGalaxy Editor", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+            finally
+            {
+                _isSaving = false;
+                CommandManager.InvalidateRequerySuggested();
+            }
         }
     }
 
     private static ExportEntry GetGalaxyRoot(IMEPackage package) => package?.Exports
-        .FirstOrDefault(export => export.ClassName == "SFXGalaxy" && !export.IsDefaultObject && !export.IsTrash());
+        .FirstOrDefault(export => export.ClassName == "SFXGalaxy" && !export.IsDefaultObject && !export.IsTrash())
+        ?? package?.Exports.FirstOrDefault(export => export.IsA("SFXGalaxy") && !export.IsDefaultObject && !export.IsTrash());
 
     private static List<ExportEntry> GetGalaxyExports(ExportEntry galaxy) =>
         [galaxy, .. galaxy.GetAllDescendants().OfType<ExportEntry>().Where(export => !export.IsTrash())];
@@ -651,8 +1005,8 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         HashSet<string> companionKeys = GetGalaxyExports(companionGalaxy).Select(GalaxySyncKey)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        int differences = sourceKeys.Except(companionKeys, StringComparer.OrdinalIgnoreCase).Count()
-                          + companionKeys.Except(sourceKeys, StringComparer.OrdinalIgnoreCase).Count();
+        int differences = sourceKeys.Count(key => !companionKeys.Contains(key))
+                          + companionKeys.Count(key => !sourceKeys.Contains(key));
         return (sourceKeys.Count, companionKeys.Count, differences);
     }
 
@@ -695,6 +1049,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         _galaxyBackground = null;
         _galaxyArtPackagePath = null;
         _backgroundTextureCache.Clear();
+        _clusterBackgroundCache.Clear();
         _texturePackageCache.ReleasePackages();
         OnPropertyChanged(nameof(GalaxyArtPackagePath));
     }
@@ -706,7 +1061,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             return null;
         }
 
-        string cacheKey = $"{textureExport.FileRef.FilePath}|{textureExport.UIndex}|{textureExport.DataSize}|opaque={ignoreTextureAlpha}";
+        string cacheKey = $"{textureExport.FileRef.FilePath}|{textureExport.UIndex}|{textureExport.DataSize}|{textureExport.DataOffset}|opaque={ignoreTextureAlpha}";
         if (_backgroundTextureCache.TryGetValue(cacheKey, out ImageSource cached))
         {
             return cached;
@@ -725,10 +1080,10 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
                 return null;
             }
 
-            byte[] png;
+            BitmapSource bitmap;
             try
             {
-                png = DecodeBackgroundMip(texture, mip, ignoreTextureAlpha);
+                bitmap = DecodeBackgroundMipToBitmap(texture, mip, ignoreTextureAlpha);
             }
             catch (FileNotFoundException)
             {
@@ -741,17 +1096,14 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
                 {
                     throw;
                 }
-                png = DecodeBackgroundMip(texture, packageMip, ignoreTextureAlpha);
+                bitmap = DecodeBackgroundMipToBitmap(texture, packageMip, ignoreTextureAlpha);
             }
 
-            using MemoryStream stream = new(png, writable: false);
-            BitmapImage bitmap = new();
-            bitmap.BeginInit();
-            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.DecodePixelWidth = MapExtent;
-            bitmap.StreamSource = stream;
-            bitmap.EndInit();
-            bitmap.Freeze();
+            if (bitmap is null)
+            {
+                return null;
+            }
+
             _backgroundTextureCache[cacheKey] = bitmap;
             return bitmap;
         }
@@ -762,20 +1114,21 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         }
     }
 
-    private static byte[] DecodeBackgroundMip(LECTexture2D texture, Texture2DMipInfo mip, bool ignoreTextureAlpha)
+    private static BitmapSource DecodeBackgroundMipToBitmap(LECTexture2D texture, Texture2DMipInfo mip, bool ignoreTextureAlpha)
     {
-        if (!ignoreTextureAlpha)
-        {
-            return texture.GetPNG(mip);
-        }
-
         LEPixelFormat format = LEImage.getPixelFormatType(texture.TextureFormat);
         byte[] encoded = LECTexture2D.GetTextureData(mip, texture.Export.Game);
         int width = mip.width;
         int height = mip.height;
-        byte[] bgra = LEImage.convertRawToARGB(encoded, ref width, ref height, format, clearAlpha: true);
-        using MemoryStream png = LEImage.convertToPng(bgra, width, height, LEPixelFormat.ARGB);
-        return png.ToArray();
+        byte[] bgra = LEImage.convertRawToARGB(encoded, ref width, ref height, format, clearAlpha: ignoreTextureAlpha);
+        if (width <= 0 || height <= 0 || bgra is null || bgra.Length < width * height * 4)
+        {
+            return null;
+        }
+
+        BitmapSource bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, bgra, width * 4);
+        bitmap.Freeze();
+        return bitmap;
     }
 
     private bool SynchronizeCompanionFromAuthoritative(bool fullHierarchy,
@@ -796,86 +1149,29 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
 
         try
         {
-            ExportEntry sourceGalaxy = GetGalaxyRoot(Pcc)
-                ?? throw new InvalidDataException($"{_packageSet.GalaxyMapFile} no longer contains SFXGalaxy.");
-            ExportEntry companionGalaxy = GetGalaxyRoot(_companionPcc)
-                ?? throw new InvalidDataException($"{_packageSet.SecondaryFile} no longer contains SFXGalaxy.");
-
             fullHierarchy |= _companionNeedsFullSync;
-            List<ExportEntry> sourcesToPort;
-            if (fullHierarchy)
-            {
-                sourcesToPort = PrepareFullGalaxySync(sourceGalaxy, companionGalaxy);
-            }
-            else
-            {
-                string galaxyPathPrefix = $"{sourceGalaxy.InstancedFullPath}.";
-                sourcesToPort = changedExports?.Where(export => export is not null && !export.IsTrash()
-                        && (includeExplicitExternalExports || export == sourceGalaxy
-                            || export.InstancedFullPath.StartsWith(galaxyPathPrefix, StringComparison.OrdinalIgnoreCase)))
-                    .DistinctBy(export => export.UIndex).ToList() ?? [];
-                if (sourcesToPort.Count == 0)
-                {
-                    return true;
-                }
-            }
+            using PackageCache syncCache = new();
+            CompanionSyncResult result = SynchronizeCompanionPackages(
+                Pcc,
+                _companionPcc,
+                fullHierarchy,
+                changedExports,
+                includeExplicitExternalExports,
+                syncCache);
 
-            RelinkerOptionsPackage relinkerOptions = new()
-            {
-                ImportExportDependencies = true
-            };
-            List<string> portErrors = [];
-            relinkerOptions.ErrorOccurredCallback = portErrors.Add;
-            AddExistingCompanionMappings(relinkerOptions, sourcesToPort);
-            Dictionary<string, ExportEntry> companionByKey = _companionPcc.Exports.Where(export => !export.IsTrash())
-                .GroupBy(GalaxySyncKey, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-
-            foreach (ExportEntry source in sourcesToPort)
-            {
-                string key = GalaxySyncKey(source);
-                if (!companionByKey.TryGetValue(key, out ExportEntry target))
-                {
-                    if (!fullHierarchy && !includeExplicitExternalExports)
-                    {
-                        return SynchronizeCompanionFromAuthoritative(fullHierarchy: true, changedExports: null, showErrors);
-                    }
-                    if (source.Parent is not ExportEntry sourceParent
-                        || !relinkerOptions.CrossPackageMap.TryGetValue(sourceParent, out IEntry targetParent))
-                    {
-                        throw new InvalidDataException($"Could not resolve the companion parent for {source.InstancedFullPath}.");
-                    }
-                    target = EntryImporter.ImportExport(_companionPcc, source, targetParent.UIndex, relinkerOptions) as ExportEntry
-                             ?? throw new InvalidDataException($"Could not port {source.InstancedFullPath} into {_packageSet.SecondaryFile}.");
-                    companionByKey[key] = target;
-                }
-                relinkerOptions.CrossPackageMap[source] = target;
-                relinkerOptions.RelinkMapEntriesToSkip.Remove(source);
-            }
-
-            // Copy through LegendaryExplorerCore's existing export serializer first. This makes the
-            // companion's property/binary boundaries match the authoritative export before Relinker
-            // rewrites package-local references (whose UIndexes are intentionally allowed to differ).
-            foreach (ExportEntry source in sourcesToPort)
-            {
-                if (relinkerOptions.CrossPackageMap[source] is not ExportEntry target
-                    || !EntryImporter.ReplaceExportDataWithAnother(source, target, relinkerOptions))
-                {
-                    throw new InvalidDataException($"Could not serialize {source.InstancedFullPath} into {_packageSet.SecondaryFile}.");
-                }
-            }
-
-            Relinker.RelinkAll(relinkerOptions);
-            if (portErrors.Count > 0)
-            {
-                throw new InvalidDataException(string.Join(Environment.NewLine, portErrors));
-            }
-
-            _companionNeedsFullSync = false;
-            int warningCount = relinkerOptions.RelinkReport.Count;
+            int warningCount = result.Warnings.Count;
+            _companionNeedsFullSync = warningCount > 0;
             CompanionSyncStatus = warningCount == 0
-                ? $"Synchronized {sourcesToPort.Count} exports from {_packageSet.GalaxyMapFile} to {_packageSet.SecondaryFile}."
+                ? $"Synchronized {result.ExportCount} exports from {_packageSet.GalaxyMapFile} to {_packageSet.SecondaryFile}."
                 : $"Synchronized with {warningCount} relinker warnings; save will retry a full synchronization.";
+            if (warningCount > 0 && showErrors)
+            {
+                string preview = string.Join(Environment.NewLine, result.Warnings.Take(10));
+                string extra = warningCount > 10 ? $"{Environment.NewLine}...and {warningCount - 10} more warnings." : string.Empty;
+                MessageBox.Show(this,
+                    $"{_packageSet.GalaxyMapFile} was updated, but synchronizing {_packageSet.SecondaryFile} reported {warningCount} relinker warnings and was not saved:\n\n{preview}{extra}",
+                    "Galaxy map synchronization", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
             return warningCount == 0;
         }
         catch (Exception exception)
@@ -892,15 +1188,170 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         }
     }
 
-    private void AddExistingCompanionMappings(RelinkerOptionsPackage relinkerOptions,
+    internal static CompanionSyncResult SynchronizeCompanionPackages(
+        IMEPackage sourcePackage,
+        IMEPackage companionPackage,
+        bool fullHierarchy,
+        IEnumerable<ExportEntry> changedExports,
+        bool includeExplicitExternalExports = false,
+        PackageCache cache = null)
+    {
+        ExportEntry sourceGalaxy = GetGalaxyRoot(sourcePackage)
+            ?? throw new InvalidDataException($"{Path.GetFileName(sourcePackage.FilePath)} no longer contains SFXGalaxy.");
+        ExportEntry companionGalaxy = GetGalaxyRoot(companionPackage)
+            ?? throw new InvalidDataException($"{Path.GetFileName(companionPackage.FilePath)} no longer contains SFXGalaxy.");
+
+        List<ExportEntry> sourcesToPort;
+        if (fullHierarchy)
+        {
+            sourcesToPort = PrepareFullGalaxySync(sourceGalaxy, companionGalaxy);
+        }
+        else
+        {
+            string galaxyPathPrefix = $"{sourceGalaxy.InstancedFullPath}.";
+            sourcesToPort = changedExports?.Where(export => export is not null && !export.IsTrash()
+                    && (includeExplicitExternalExports || export == sourceGalaxy
+                        || export.InstancedFullPath.StartsWith(galaxyPathPrefix, StringComparison.OrdinalIgnoreCase)))
+                .DistinctBy(export => export.UIndex).ToList() ?? [];
+            if (sourcesToPort.Count == 0)
+            {
+                return new CompanionSyncResult(0, []);
+            }
+        }
+
+        // Order ancestors before descendants so parent exports are always mapped/imported first.
+        sourcesToPort = sourcesToPort
+            .OrderBy(GetExportDepth)
+            .ThenBy(export => export.UIndex)
+            .ToList();
+
+        RelinkerOptionsPackage relinkerOptions = new(cache)
+        {
+            ImportExportDependencies = true
+        };
+        List<string> portErrors = [];
+        relinkerOptions.ErrorOccurredCallback = portErrors.Add;
+        AddExistingCompanionMappings(sourcePackage, companionPackage, relinkerOptions, sourcesToPort);
+        Dictionary<string, ExportEntry> companionByKey = companionPackage.Exports
+            .Where(export => !export.IsTrash())
+            .GroupBy(GalaxySyncKey, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+
+        if (!fullHierarchy && !includeExplicitExternalExports
+            && sourcesToPort.Any(source => !companionByKey.ContainsKey(GalaxySyncKey(source))))
+        {
+            return SynchronizeCompanionPackages(sourcePackage, companionPackage, fullHierarchy: true,
+                changedExports: null, includeExplicitExternalExports: false, cache: cache);
+        }
+
+        HashSet<int> newlyImportedSourceUIndexes = [];
+        foreach (ExportEntry source in sourcesToPort)
+        {
+            ExportEntry target = EnsureCompanionExport(source, companionPackage, companionByKey, relinkerOptions,
+                newlyImportedSourceUIndexes);
+            relinkerOptions.CrossPackageMap[source] = target;
+            relinkerOptions.RelinkMapEntriesToSkip.Remove(source);
+        }
+
+        // Copy through LegendaryExplorerCore's existing export serializer for pre-existing exports.
+        // Freshly imported exports were already copied by EntryImporter.ImportExport.
+        foreach (ExportEntry source in sourcesToPort)
+        {
+            if (newlyImportedSourceUIndexes.Contains(source.UIndex))
+            {
+                continue;
+            }
+            if (relinkerOptions.CrossPackageMap[source] is not ExportEntry target
+                || !EntryImporter.ReplaceExportDataWithAnother(source, target, relinkerOptions))
+            {
+                throw new InvalidDataException($"Could not serialize {source.InstancedFullPath} into {Path.GetFileName(companionPackage.FilePath)}.");
+            }
+        }
+
+        Relinker.RelinkAll(relinkerOptions);
+        if (portErrors.Count > 0)
+        {
+            throw new InvalidDataException(string.Join(Environment.NewLine, portErrors));
+        }
+
+        List<string> warnings = relinkerOptions.RelinkReport.Select(entry => entry.Message).ToList();
+        return new CompanionSyncResult(sourcesToPort.Count, warnings);
+    }
+
+    private static ExportEntry EnsureCompanionExport(
+        ExportEntry source,
+        IMEPackage companionPackage,
+        Dictionary<string, ExportEntry> companionByKey,
+        RelinkerOptionsPackage relinkerOptions,
+        HashSet<int> newlyImportedSourceUIndexes)
+    {
+        string key = GalaxySyncKey(source);
+        if (companionByKey.TryGetValue(key, out ExportEntry existing))
+        {
+            return existing;
+        }
+
+        int targetParentUIndex = 0;
+        if (source.Parent is ExportEntry sourceParent)
+        {
+            if (sourceParent.IsTrash())
+            {
+                throw new InvalidDataException($"Cannot port trashed export {source.InstancedFullPath}.");
+            }
+            if (!relinkerOptions.CrossPackageMap.TryGetValue(sourceParent, out IEntry targetParent))
+            {
+                targetParent = EnsureCompanionExport(sourceParent, companionPackage, companionByKey,
+                    relinkerOptions, newlyImportedSourceUIndexes);
+                relinkerOptions.CrossPackageMap[sourceParent] = targetParent;
+            }
+            targetParentUIndex = targetParent.UIndex;
+        }
+        else if (source.Parent is ImportEntry sourceImportParent)
+        {
+            IEntry targetParent = relinkerOptions.CrossPackageMap.TryGetValue(sourceImportParent, out IEntry mapped)
+                ? mapped
+                : EntryImporter.GetOrAddCrossImportOrPackage(sourceImportParent.InstancedFullPath,
+                    source.FileRef, companionPackage, rop: relinkerOptions);
+            if (targetParent is null)
+            {
+                throw new InvalidDataException($"Could not resolve the companion parent for {source.InstancedFullPath}.");
+            }
+            relinkerOptions.CrossPackageMap[sourceImportParent] = targetParent;
+            targetParentUIndex = targetParent.UIndex;
+        }
+
+        ExportEntry target = EntryImporter.ImportExport(companionPackage, source, targetParentUIndex, relinkerOptions) as ExportEntry
+                             ?? throw new InvalidDataException($"Could not port {source.InstancedFullPath} into {Path.GetFileName(companionPackage.FilePath)}.");
+        companionByKey[key] = target;
+        newlyImportedSourceUIndexes.Add(source.UIndex);
+        return target;
+    }
+
+    private static int GetExportDepth(IEntry entry)
+    {
+        int depth = 0;
+        for (IEntry current = entry?.Parent; current is not null; current = current.Parent)
+        {
+            depth++;
+        }
+        return depth;
+    }
+
+    private static void AddExistingCompanionMappings(
+        IMEPackage sourcePackage,
+        IMEPackage companionPackage,
+        RelinkerOptionsPackage relinkerOptions,
         IReadOnlyCollection<ExportEntry> sourcesToPort)
     {
         HashSet<int> portUIndexes = sourcesToPort.Select(export => export.UIndex).ToHashSet();
-        Dictionary<string, IEntry> companionEntries = _companionPcc.Exports.Cast<IEntry>()
-            .Concat(_companionPcc.Imports)
+        Dictionary<string, IEntry> companionEntries = companionPackage.Exports
+            .Where(export => !export.IsTrash())
+            .Cast<IEntry>()
+            .Concat(companionPackage.Imports.Where(import => !import.IsTrash()))
             .GroupBy(EntrySyncKey, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-        foreach (IEntry sourceEntry in Pcc.Exports.Cast<IEntry>().Concat(Pcc.Imports))
+        foreach (IEntry sourceEntry in sourcePackage.Exports.Where(export => !export.IsTrash()).Cast<IEntry>()
+                     .Concat(sourcePackage.Imports.Where(import => !import.IsTrash())))
         {
             if (sourceEntry is ExportEntry sourceExport && portUIndexes.Contains(sourceExport.UIndex))
             {
@@ -964,6 +1415,11 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
 
         PropertyCollection properties = export.GetProperties();
         SFXGalaxyNodeKind kind = Classify(export, properties);
+        bool showOrbit = export.IsA("BioPlanet")
+            && properties.GetProp<EnumProperty>("OrbitRing")?.Value.Name != "OR_NONE";
+        int clusterTextureUIndex = kind == SFXGalaxyNodeKind.Cluster
+            ? properties.GetProp<ObjectProperty>("ClusterTexture")?.Value ?? 0
+            : 0;
         SFXGalaxyNode node = new()
         {
             Export = export,
@@ -971,9 +1427,22 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             Kind = kind,
             DisplayName = ResolveDisplayName(export, properties, kind),
             Description = ResolveDescription(properties),
+            ShowOrbit = showOrbit,
+            ClusterTextureUIndex = clusterTextureUIndex,
             PosX = properties.GetProp<IntProperty>("PosX")?.Value ?? MapExtent / 2,
             PosY = properties.GetProp<IntProperty>("PosY")?.Value ?? MapExtent / 2
         };
+        if (kind == SFXGalaxyNodeKind.Cluster
+            && properties.GetProp<ArrayProperty<ObjectProperty>>("RelayConnections") is { } relayLinks)
+        {
+            foreach (ObjectProperty link in relayLinks)
+            {
+                if (link.Value > 0 && !node.RelayConnectionUIndexes.Contains(link.Value))
+                {
+                    node.RelayConnectionUIndexes.Add(link.Value);
+                }
+            }
+        }
         _nodesByUIndex[export.UIndex] = node;
 
         if (kind == SFXGalaxyNodeKind.System)
@@ -1025,14 +1494,11 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         {
             return [];
         }
-        return export.ClassName switch
-        {
-            "SFXGalaxy" => ["Clusters"],
-            "SFXCluster" => ["Systems"],
-            "SFXSystem" => ["Planets"],
-            "BioPlanet" => ["Features"],
-            _ => []
-        };
+        if (export.IsA("SFXGalaxy")) return ["Clusters"];
+        if (export.IsA("SFXCluster")) return ["Systems"];
+        if (export.IsA("SFXSystem")) return ["Planets"];
+        if (export.IsA("BioPlanet")) return ["Features"];
+        return [];
     }
 
     private static SFXGalaxyNodeKind Classify(ExportEntry export, PropertyCollection properties)
@@ -1137,22 +1603,34 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             return;
         }
 
+        _clusterBackgroundCache.Clear();
         BuildHierarchy(galaxy);
         HierarchyRoots.ClearEx();
         HierarchyRoots.Add(_rootNode);
 
-        CurrentNode = _nodesByUIndex.GetValueOrDefault(currentUIndex) ?? _rootNode;
-        SFXGalaxyNode selected = _nodesByUIndex.GetValueOrDefault(selectedUIndex) ?? CurrentNode;
+        SFXGalaxyNode current = _nodesByUIndex.GetValueOrDefault(currentUIndex) ?? _rootNode;
+        SFXGalaxyNode selected = _nodesByUIndex.GetValueOrDefault(selectedUIndex) ?? current;
         if (selectedWasStar && selected.Kind == SFXGalaxyNodeKind.System)
         {
             selected = selected.Children.FirstOrDefault(c => c.IsImplicitStar) ?? selected;
         }
-        SelectedNode = selected;
-        if (editableExportUIndex != 0 && EditableExports.FirstOrDefault(option => option.Export.UIndex == editableExportUIndex) is { } preferred)
+
+        _suppressCanvasRender = true;
+        _suppressPropertyExportRefresh = true;
+        try
         {
-            EditableExportCombo.SelectedItem = preferred;
+            CurrentNode = current;
+            SelectedNode = selected;
+            RefreshPropertyExports(editableExportUIndex);
         }
+        finally
+        {
+            _suppressPropertyExportRefresh = false;
+            _suppressCanvasRender = false;
+        }
+
         RenderCurrentLevel();
+        RefreshActiveSearchResults();
         SelectTreeNode(selected);
     }
 
@@ -1162,8 +1640,16 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         {
             return;
         }
-        CurrentNode = node;
-        SelectedNode = node;
+        _suppressCanvasRender = true;
+        try
+        {
+            CurrentNode = node;
+            SelectedNode = node;
+        }
+        finally
+        {
+            _suppressCanvasRender = false;
+        }
         ResetViewportTransform();
         RenderCurrentLevel();
         SelectTreeNode(node);
@@ -1178,8 +1664,16 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     {
         if (CurrentNode?.Parent is SFXGalaxyNode parent)
         {
-            CurrentNode = parent;
-            SelectedNode = parent;
+            _suppressCanvasRender = true;
+            try
+            {
+                CurrentNode = parent;
+                SelectedNode = parent;
+            }
+            finally
+            {
+                _suppressCanvasRender = false;
+            }
             ResetViewportTransform();
             RenderCurrentLevel();
             SelectTreeNode(parent);
@@ -1430,17 +1924,36 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         });
     }
 
+    private void UpdateMarkerSelectionVisuals(SFXGalaxyNode previous, SFXGalaxyNode current)
+    {
+        if (previous is not null && _markerElements.TryGetValue(previous, out MarkerVisual previousVisual))
+        {
+            previousVisual.Body.Stroke = MarkerDefaultStrokeBrush;
+            previousVisual.Body.StrokeThickness = 1.5;
+        }
+        if (current is not null && _markerElements.TryGetValue(current, out MarkerVisual currentVisual))
+        {
+            currentVisual.Body.Stroke = Brushes.White;
+            currentVisual.Body.StrokeThickness = 3;
+        }
+    }
+
     private ImageSource GetClusterBackground(SFXGalaxyNode cluster)
     {
-        ObjectProperty textureReference = cluster.Export.GetProperty<ObjectProperty>("ClusterTexture");
-        if (textureReference is null || textureReference.Value == 0)
+        if (cluster.ClusterTextureUIndex == 0)
         {
             return null;
         }
 
+        (int ClusterUIndex, int TextureUIndex) cacheKey = (cluster.Export.UIndex, cluster.ClusterTextureUIndex);
+        if (_clusterBackgroundCache.TryGetValue(cacheKey, out ImageSource cached))
+        {
+            return cached;
+        }
+
         try
         {
-            IEntry textureEntry = textureReference.ResolveToEntry(cluster.Export.FileRef);
+            IEntry textureEntry = cluster.Export.FileRef.GetEntry(cluster.ClusterTextureUIndex);
             ExportEntry textureExport = textureEntry as ExportEntry;
             if (textureExport is null && textureEntry is ImportEntry textureImport)
             {
@@ -1448,61 +1961,46 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             }
             // Cluster textures use alpha for auxiliary game data (for example, Cluster01's
             // alpha contains a hard square), not for compositing the background artwork.
-            return DecodeBackgroundTexture(textureExport, ignoreTextureAlpha: true);
+            ImageSource decoded = DecodeBackgroundTexture(textureExport, ignoreTextureAlpha: true);
+            _clusterBackgroundCache[cacheKey] = decoded;
+            return decoded;
         }
         catch (Exception exception)
         {
             Debug.WriteLine($"Could not resolve ClusterTexture for {cluster.Export.InstancedFullPath}: {exception}");
+            _clusterBackgroundCache[cacheKey] = null;
             return null;
         }
     }
 
     private void DrawSpaceBackground()
     {
-        Ellipse glow = new()
+        MapCanvas.Children.Add(new Image
         {
-            Width = 880,
-            Height = 880,
-            IsHitTestVisible = false,
-            Fill = new RadialGradientBrush(Color.FromArgb(70, 24, 83, 113), Color.FromArgb(0, 1, 5, 10))
-        };
-        Canvas.SetLeft(glow, 72);
-        Canvas.SetTop(glow, 72);
-        MapCanvas.Children.Add(glow);
-
-        Random random = new(203);
-        for (int i = 0; i < 180; i++)
-        {
-            double size = random.NextDouble() * 1.8 + 0.5;
-            Ellipse star = new()
-            {
-                Width = size,
-                Height = size,
-                Fill = i % 13 == 0 ? Brushes.LightSkyBlue : Brushes.White,
-                Opacity = random.NextDouble() * 0.65 + 0.25,
-                IsHitTestVisible = false
-            };
-            Canvas.SetLeft(star, random.NextDouble() * MapExtent);
-            Canvas.SetTop(star, random.NextDouble() * MapExtent);
-            MapCanvas.Children.Add(star);
-        }
+            Width = MapExtent,
+            Height = MapExtent,
+            Source = SpaceBackgroundImage,
+            Stretch = Stretch.None,
+            IsHitTestVisible = false
+        });
     }
 
     private void DrawCoordinateGrid()
     {
-        for (int coordinate = 0; coordinate <= MapExtent; coordinate += 64)
+        MapCanvas.Children.Add(new Image
         {
-            bool major = coordinate % 256 == 0;
-            Brush stroke = new SolidColorBrush(major ? Color.FromArgb(85, 65, 137, 165) : Color.FromArgb(38, 91, 139, 158));
-            MapCanvas.Children.Add(new Line { X1 = coordinate, Y1 = 0, X2 = coordinate, Y2 = MapExtent, Stroke = stroke, StrokeThickness = major ? 1.2 : 0.6, IsHitTestVisible = false });
-            MapCanvas.Children.Add(new Line { X1 = 0, Y1 = coordinate, X2 = MapExtent, Y2 = coordinate, Stroke = stroke, StrokeThickness = major ? 1.2 : 0.6, IsHitTestVisible = false });
-            if (major && coordinate < MapExtent)
-            {
-                TextBlock label = new() { Text = (coordinate / (double)MapExtent).ToString("0.00"), Foreground = Brushes.LightBlue, FontSize = 12, IsHitTestVisible = false };
-                Canvas.SetLeft(label, coordinate + 3);
-                Canvas.SetTop(label, 2);
-                MapCanvas.Children.Add(label);
-            }
+            Width = MapExtent,
+            Height = MapExtent,
+            Source = CoordinateGridImage,
+            Stretch = Stretch.None,
+            IsHitTestVisible = false
+        });
+        for (int coordinate = 0; coordinate < MapExtent; coordinate += 256)
+        {
+            TextBlock label = new() { Text = (coordinate / (double)MapExtent).ToString("0.00"), Foreground = Brushes.LightBlue, FontSize = 12, IsHitTestVisible = false };
+            Canvas.SetLeft(label, coordinate + 3);
+            Canvas.SetTop(label, 2);
+            MapCanvas.Children.Add(label);
         }
     }
 
@@ -1511,14 +2009,9 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         HashSet<(int, int)> drawn = [];
         foreach (SFXGalaxyNode cluster in CurrentNode.Children.Where(n => n.Kind == SFXGalaxyNodeKind.Cluster))
         {
-            ArrayProperty<ObjectProperty> links = cluster.Export.GetProperty<ArrayProperty<ObjectProperty>>("RelayConnections");
-            if (links is null)
+            foreach (int targetUIndex in cluster.RelayConnectionUIndexes)
             {
-                continue;
-            }
-            foreach (ObjectProperty link in links)
-            {
-                if (!_nodesByUIndex.TryGetValue(link.Value, out SFXGalaxyNode other) || other.Parent != CurrentNode)
+                if (!_nodesByUIndex.TryGetValue(targetUIndex, out SFXGalaxyNode other) || other.Parent != CurrentNode)
                 {
                     continue;
                 }
@@ -1531,8 +2024,12 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
                 }
                 MapCanvas.Children.Add(new Line
                 {
-                    X1 = cluster.PosX, Y1 = cluster.PosY, X2 = other.PosX, Y2 = other.PosY,
-                    Stroke = new SolidColorBrush(Color.FromArgb(180, 224, 61, 77)), StrokeThickness = 2.4,
+                    X1 = Math.Clamp(cluster.PosX, 0, MapExtent),
+                    Y1 = Math.Clamp(cluster.PosY, 0, MapExtent),
+                    X2 = Math.Clamp(other.PosX, 0, MapExtent),
+                    Y2 = Math.Clamp(other.PosY, 0, MapExtent),
+                    Stroke = RelayLineBrush,
+                    StrokeThickness = 2.4,
                     IsHitTestVisible = false
                 });
             }
@@ -1541,22 +2038,23 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
 
     private void DrawSystemOrbits()
     {
-        foreach (SFXGalaxyNode node in CurrentNode.Children.Where(n => !n.IsImplicitStar && ShouldShowOrbit(n)))
+        foreach (SFXGalaxyNode node in CurrentNode.Children.Where(n => !n.IsImplicitStar && n.ShowOrbit))
         {
-            double radius = Math.Sqrt(Math.Pow(node.PosX - MapExtent / 2.0, 2) + Math.Pow(node.PosY - MapExtent / 2.0, 2));
+            double dx = Math.Clamp(node.PosX, 0, MapExtent) - MapExtent / 2.0;
+            double dy = Math.Clamp(node.PosY, 0, MapExtent) - MapExtent / 2.0;
+            double radius = Math.Sqrt(dx * dx + dy * dy);
             if (radius < 16)
             {
                 continue;
             }
+            bool isAsteroidBelt = node.Kind == SFXGalaxyNodeKind.AsteroidBelt;
             Ellipse orbit = new()
             {
                 Width = radius * 2,
                 Height = radius * 2,
-                Stroke = node.Kind == SFXGalaxyNodeKind.AsteroidBelt
-                    ? new SolidColorBrush(Color.FromArgb(175, 194, 169, 121))
-                    : new SolidColorBrush(Color.FromArgb(90, 88, 150, 177)),
-                StrokeThickness = node.Kind == SFXGalaxyNodeKind.AsteroidBelt ? 4 : 1.2,
-                StrokeDashArray = node.Kind == SFXGalaxyNodeKind.AsteroidBelt ? new DoubleCollection([1, 3]) : null,
+                Stroke = isAsteroidBelt ? AsteroidOrbitBrush : PlanetOrbitBrush,
+                StrokeThickness = isAsteroidBelt ? 4 : 1.2,
+                StrokeDashArray = isAsteroidBelt ? AsteroidDashArray : null,
                 IsHitTestVisible = false
             };
             Canvas.SetLeft(orbit, MapExtent / 2.0 - radius);
@@ -1565,27 +2063,9 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         }
     }
 
-    private static bool ShouldShowOrbit(SFXGalaxyNode node)
-    {
-        if (!node.Export.IsA("BioPlanet"))
-        {
-            return false;
-        }
-        PropertyCollection properties = node.Export.GetProperties();
-        return properties.GetProp<EnumProperty>("OrbitRing")?.Value.Name != "OR_NONE";
-    }
-
     private void DrawMarker(SFXGalaxyNode node)
     {
-        double size = node.Kind switch
-        {
-            SFXGalaxyNodeKind.Star => 42,
-            SFXGalaxyNodeKind.Cluster => 28,
-            SFXGalaxyNodeKind.System => 24,
-            SFXGalaxyNodeKind.Planet => 22,
-            SFXGalaxyNodeKind.AsteroidBelt => 15,
-            _ => 18
-        };
+        double size = MarkerSize(node);
         double x = Math.Clamp(node.PosX, 0, MapExtent);
         double y = Math.Clamp(node.PosY, 0, MapExtent);
         Canvas marker = new() { Width = 230, Height = 58, Tag = node, Cursor = Cursors.Hand };
@@ -1594,14 +2074,14 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             Width = size,
             Height = size,
             Fill = node.KindBrush,
-            Stroke = node == SelectedNode ? Brushes.White : new SolidColorBrush(Color.FromArgb(210, 22, 91, 118)),
+            Stroke = node == SelectedNode ? Brushes.White : MarkerDefaultStrokeBrush,
             StrokeThickness = node == SelectedNode ? 3 : 1.5
         };
         marker.Children.Add(body);
 
         if (node.Kind == SFXGalaxyNodeKind.Star)
         {
-            Ellipse corona = new() { Width = size + 24, Height = size + 24, Stroke = new SolidColorBrush(Color.FromArgb(100, 255, 190, 42)), StrokeThickness = 8, IsHitTestVisible = false };
+            Ellipse corona = new() { Width = size + 24, Height = size + 24, Stroke = StarCoronaBrush, StrokeThickness = 8, IsHitTestVisible = false };
             Canvas.SetLeft(corona, -12);
             Canvas.SetTop(corona, -12);
             marker.Children.Insert(0, corona);
@@ -1613,7 +2093,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             Foreground = Brushes.White,
             FontSize = node.Kind is SFXGalaxyNodeKind.Cluster or SFXGalaxyNodeKind.System ? 15 : 13,
             FontWeight = FontWeights.SemiBold,
-            Background = new SolidColorBrush(Color.FromArgb(145, 6, 13, 20)),
+            Background = MarkerLabelBackgroundBrush,
             Padding = new Thickness(3, 1, 3, 1),
             MaxWidth = 180,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1647,7 +2127,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         Canvas.SetLeft(marker, x - size / 2);
         Canvas.SetTop(marker, y - size / 2);
         MapCanvas.Children.Add(marker);
-        _markerElements[node] = marker;
+        _markerElements[node] = new MarkerVisual(marker, body);
         _visibleCenters[node] = new Point(x, y);
     }
 
@@ -1664,8 +2144,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         SelectedNode = node;
         if (e.ClickCount == 2 && node.Kind is SFXGalaxyNodeKind.Cluster or SFXGalaxyNodeKind.System)
         {
-            _dragNode = null;
-            Mouse.Capture(null);
+            CancelMarkerDrag();
             NavigateTo(node);
             e.Handled = true;
             return;
@@ -1678,6 +2157,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         _dragNode = node;
         _dragStart = e.GetPosition(MapCanvas);
         _dragOrigin = new Point(node.PosX, node.PosY);
+        _dragMoved = false;
         Mouse.Capture(MapCanvas);
         e.Handled = true;
     }
@@ -1693,8 +2173,13 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         Point pointer = e.GetPosition(MapCanvas);
         _relayPreview = new Line
         {
-            X1 = cluster.PosX, Y1 = cluster.PosY, X2 = pointer.X, Y2 = pointer.Y,
-            Stroke = Brushes.OrangeRed, StrokeThickness = 2, StrokeDashArray = new DoubleCollection([4, 3]),
+            X1 = Math.Clamp(cluster.PosX, 0, MapExtent),
+            Y1 = Math.Clamp(cluster.PosY, 0, MapExtent),
+            X2 = Math.Clamp(pointer.X, 0, MapExtent),
+            Y2 = Math.Clamp(pointer.Y, 0, MapExtent),
+            Stroke = Brushes.OrangeRed,
+            StrokeThickness = 2,
+            StrokeDashArray = RelayPreviewDashArray,
             IsHitTestVisible = false
         };
         MapCanvas.Children.Add(_relayPreview);
@@ -1707,20 +2192,40 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         Point pointer = e.GetPosition(MapCanvas);
         if (_relaySource is not null && _relayPreview is not null)
         {
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                CancelRelayDrag();
+                return;
+            }
             _relayPreview.X2 = Math.Clamp(pointer.X, 0, MapExtent);
             _relayPreview.Y2 = Math.Clamp(pointer.Y, 0, MapExtent);
             return;
         }
-        if (_dragNode is null || e.LeftButton != MouseButtonState.Pressed || !_markerElements.TryGetValue(_dragNode, out FrameworkElement marker))
+        if (_dragNode is null)
         {
             return;
         }
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            CancelMarkerDrag();
+            return;
+        }
+        if (!_markerElements.TryGetValue(_dragNode, out MarkerVisual marker))
+        {
+            CancelMarkerDrag();
+            return;
+        }
         Vector delta = pointer - _dragStart;
+        if (!_dragMoved && delta.Length < MarkerDragThreshold)
+        {
+            return;
+        }
+        _dragMoved = true;
         _dragNode.PosX = (int)Math.Round(Math.Clamp(_dragOrigin.X + delta.X, 0, MapExtent));
         _dragNode.PosY = (int)Math.Round(Math.Clamp(_dragOrigin.Y + delta.Y, 0, MapExtent));
         double markerSize = MarkerSize(_dragNode);
-        Canvas.SetLeft(marker, _dragNode.PosX - markerSize / 2);
-        Canvas.SetTop(marker, _dragNode.PosY - markerSize / 2);
+        Canvas.SetLeft(marker.Root, _dragNode.PosX - markerSize / 2);
+        Canvas.SetTop(marker.Root, _dragNode.PosY - markerSize / 2);
         _visibleCenters[_dragNode] = new Point(_dragNode.PosX, _dragNode.PosY);
         UpdateStatus();
     }
@@ -1740,22 +2245,43 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             {
                 AddRelayConnection(source, target);
             }
+            e.Handled = true;
             return;
         }
         if (_dragNode is not null)
         {
             SFXGalaxyNode node = _dragNode;
+            bool moved = _dragMoved;
+            int originX = (int)Math.Round(_dragOrigin.X);
+            int originY = (int)Math.Round(_dragOrigin.Y);
             _dragNode = null;
-            Mouse.Capture(null);
+            _dragMoved = false;
+            if (Mouse.Captured == MapCanvas)
+            {
+                Mouse.Capture(null);
+            }
+            if (!moved || (node.PosX == originX && node.PosY == originY))
+            {
+                e.Handled = true;
+                return;
+            }
             PropertyCollection properties = node.Export.GetProperties();
             properties.AddOrReplaceProp(new IntProperty(node.PosX, "PosX"));
             properties.AddOrReplaceProp(new IntProperty(node.PosY, "PosY"));
             _suppressPackageRefresh = true;
-            node.Export.WriteProperties(properties);
-            _suppressPackageRefresh = false;
+            try
+            {
+                node.Export.WriteProperties(properties);
+            }
+            finally
+            {
+                _suppressPackageRefresh = false;
+            }
+            ReloadEditableExportIfShowing(node.Export);
             SynchronizeCompanionFromAuthoritative(fullHierarchy: false, [node.Export], showErrors: false);
             RenderCurrentLevel();
             UpdateStatus();
+            e.Handled = true;
         }
     }
 
@@ -1767,15 +2293,73 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         }
     }
 
+    private void MapCanvas_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        CancelRelayDrag();
+        CancelMarkerDrag();
+    }
+
+    private void CancelMarkerDrag()
+    {
+        if (_dragNode is null)
+        {
+            return;
+        }
+
+        SFXGalaxyNode node = _dragNode;
+        bool wasMoved = _dragMoved;
+        int originX = (int)Math.Round(_dragOrigin.X);
+        int originY = (int)Math.Round(_dragOrigin.Y);
+        _dragNode = null;
+        _dragMoved = false;
+
+        if (wasMoved)
+        {
+            node.PosX = originX;
+            node.PosY = originY;
+            if (_markerElements.TryGetValue(node, out MarkerVisual marker))
+            {
+                double x = Math.Clamp(node.PosX, 0, MapExtent);
+                double y = Math.Clamp(node.PosY, 0, MapExtent);
+                double markerSize = MarkerSize(node);
+                Canvas.SetLeft(marker.Root, x - markerSize / 2);
+                Canvas.SetTop(marker.Root, y - markerSize / 2);
+                _visibleCenters[node] = new Point(x, y);
+            }
+            UpdateStatus();
+        }
+
+        if (Mouse.Captured == MapCanvas)
+        {
+            Mouse.Capture(null);
+        }
+    }
+
     private void CancelRelayDrag()
     {
         if (_relayPreview is not null)
         {
-            MapCanvas.Children.Remove(_relayPreview);
+            MapCanvas?.Children.Remove(_relayPreview);
         }
         _relayPreview = null;
         _relaySource = null;
-        Mouse.Capture(null);
+        if (Mouse.Captured == MapCanvas)
+        {
+            Mouse.Capture(null);
+        }
+    }
+
+    private void ReloadEditableExportIfShowing(params ExportEntry[] exports)
+    {
+        if (EditableExportCombo?.SelectedItem is not SFXGalaxyEditableExport current)
+        {
+            return;
+        }
+        if (exports.Any(export => export is not null && export == current.Export))
+        {
+            PropertiesInterpreter.LoadExport(current.Export);
+            MetadataLoader.LoadExport(current.Export);
+        }
     }
 
     private void Marker_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
@@ -1895,16 +2479,15 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             return null;
         }
 
-        string syncKey = GalaxySyncKey(authoritativeExport);
-        return _companionPcc.Exports.FirstOrDefault(export => !export.IsTrash()
-            && GalaxySyncKey(export).Equals(syncKey, StringComparison.OrdinalIgnoreCase));
+        ExportEntry match = _companionPcc.FindExport(authoritativeExport.InstancedFullPath, authoritativeExport.ClassName);
+        return match is not null && !match.IsTrash() ? match : null;
     }
 
     private static void OpenInPackageEditor(ExportEntry export)
     {
         PackageEditorWindow packageEditor = new();
         packageEditor.Show();
-        packageEditor.LoadFile(export.FileRef.FilePath, export.UIndex);
+        packageEditor.LoadPackage(export.FileRef, export.UIndex);
         packageEditor.Activate();
     }
 
@@ -1989,14 +2572,31 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
 
     private void AddRelayConnection(SFXGalaxyNode first, SFXGalaxyNode second)
     {
-        if (first == second || HasRelayConnection(first.Export, second.Export.UIndex))
+        if (first == second
+            || (HasRelayConnection(first.Export, second.Export.UIndex)
+                && HasRelayConnection(second.Export, first.Export.UIndex)))
         {
             return;
         }
         _suppressPackageRefresh = true;
-        WriteRelayReference(first.Export, second.Export, true);
-        WriteRelayReference(second.Export, first.Export, true);
-        _suppressPackageRefresh = false;
+        try
+        {
+            WriteRelayReference(first.Export, second.Export, true);
+            WriteRelayReference(second.Export, first.Export, true);
+            if (!first.RelayConnectionUIndexes.Contains(second.Export.UIndex))
+            {
+                first.RelayConnectionUIndexes.Add(second.Export.UIndex);
+            }
+            if (!second.RelayConnectionUIndexes.Contains(first.Export.UIndex))
+            {
+                second.RelayConnectionUIndexes.Add(first.Export.UIndex);
+            }
+        }
+        finally
+        {
+            _suppressPackageRefresh = false;
+        }
+        ReloadEditableExportIfShowing(first.Export, second.Export);
         SynchronizeCompanionFromAuthoritative(fullHierarchy: false, [first.Export, second.Export], showErrors: false);
         RenderCurrentLevel();
     }
@@ -2004,9 +2604,18 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     private void RemoveRelayConnection(SFXGalaxyNode first, SFXGalaxyNode second)
     {
         _suppressPackageRefresh = true;
-        WriteRelayReference(first.Export, second.Export, false);
-        WriteRelayReference(second.Export, first.Export, false);
-        _suppressPackageRefresh = false;
+        try
+        {
+            WriteRelayReference(first.Export, second.Export, false);
+            WriteRelayReference(second.Export, first.Export, false);
+            first.RelayConnectionUIndexes.Remove(second.Export.UIndex);
+            second.RelayConnectionUIndexes.Remove(first.Export.UIndex);
+        }
+        finally
+        {
+            _suppressPackageRefresh = false;
+        }
+        ReloadEditableExportIfShowing(first.Export, second.Export);
         SynchronizeCompanionFromAuthoritative(fullHierarchy: false, [first.Export, second.Export], showErrors: false);
         RenderCurrentLevel();
     }
@@ -2040,12 +2649,10 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     private static bool HasRelayConnection(ExportEntry cluster, int otherUIndex) =>
         cluster.GetProperty<ArrayProperty<ObjectProperty>>("RelayConnections")?.Any(reference => reference.Value == otherUIndex) == true;
 
-    private IEnumerable<SFXGalaxyNode> GetRelayConnections(SFXGalaxyNode cluster)
-    {
-        ArrayProperty<ObjectProperty> connections = cluster.Export.GetProperty<ArrayProperty<ObjectProperty>>("RelayConnections");
-        return connections?.Select(reference => _nodesByUIndex.GetValueOrDefault(reference.Value)).Where(node => node is not null)
-               ?? [];
-    }
+    private IEnumerable<SFXGalaxyNode> GetRelayConnections(SFXGalaxyNode cluster) =>
+        cluster.RelayConnectionUIndexes
+            .Select(uIndex => _nodesByUIndex.GetValueOrDefault(uIndex))
+            .Where(node => node is not null);
 
     private void HierarchyTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
@@ -2057,7 +2664,12 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
 
     private void HierarchyTree_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (HierarchyTree.SelectedItem is SFXGalaxyNode node)
+        DependencyObject source = e.OriginalSource as DependencyObject;
+        if (FindVisualParent<ToggleButton>(source) is not null)
+        {
+            return;
+        }
+        if (FindVisualParent<TreeViewItem>(source) is { DataContext: SFXGalaxyNode node })
         {
             NavigateTo(node);
             e.Handled = true;
@@ -2090,7 +2702,11 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         return null;
     }
 
-    private void TitleSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    private void TitleSearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshTitleSearchResults();
+
+    private void DescriptionSearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshDescriptionSearchResults();
+
+    private void RefreshTitleSearchResults()
     {
         string titleQuery = TitleSearchBox?.Text.Trim() ?? string.Empty;
         RefreshSearchResults(
@@ -2100,7 +2716,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             node => node.DisplayName?.Contains(titleQuery, StringComparison.OrdinalIgnoreCase) ?? false);
     }
 
-    private void DescriptionSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    private void RefreshDescriptionSearchResults()
     {
         string descriptionQuery = DescriptionSearchBox?.Text.Trim() ?? string.Empty;
         RefreshSearchResults(
@@ -2108,6 +2724,27 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             DescriptionSearchResults,
             DescriptionSearchResultsList,
             node => node.Description?.Contains(descriptionQuery, StringComparison.OrdinalIgnoreCase) ?? false);
+    }
+
+    private void RefreshActiveSearchResults()
+    {
+        if (TitleSearchResultsList?.Visibility == Visibility.Visible)
+        {
+            RefreshTitleSearchResults();
+        }
+        else
+        {
+            TitleSearchResults.ClearEx();
+        }
+
+        if (DescriptionSearchResultsList?.Visibility == Visibility.Visible)
+        {
+            RefreshDescriptionSearchResults();
+        }
+        else
+        {
+            DescriptionSearchResults.ClearEx();
+        }
     }
 
     private void RefreshSearchResults(
@@ -2119,11 +2756,17 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         results.ClearEx();
         if (_rootNode is null || query.Length < 2)
         {
-            resultsList.Visibility = Visibility.Collapsed;
+            if (resultsList is not null)
+            {
+                resultsList.Visibility = Visibility.Collapsed;
+            }
             return;
         }
         results.AddRange(_rootNode.SelfAndDescendants().Where(matches).Take(100));
-        resultsList.Visibility = results.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (resultsList is not null)
+        {
+            resultsList.Visibility = results.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void SearchBox_KeyDown(object sender, KeyEventArgs e)
@@ -2149,6 +2792,10 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
 
     private void SearchResultsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_suppressSearchSelectionNavigation || Mouse.RightButton == MouseButtonState.Pressed)
+        {
+            return;
+        }
         if (sender is ListBox { SelectedItem: SFXGalaxyNode node, IsKeyboardFocusWithin: true })
         {
             NavigateToSearchResult(node);
@@ -2171,7 +2818,15 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             return;
         }
 
-        item.IsSelected = true;
+        _suppressSearchSelectionNavigation = true;
+        try
+        {
+            item.IsSelected = true;
+        }
+        finally
+        {
+            _suppressSearchSelectionNavigation = false;
+        }
         SelectedNode = node;
         ContextMenu menu = BuildObjectContextMenu(node);
         item.ContextMenu = menu;
@@ -2182,16 +2837,29 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     private void NavigateToSearchResult(SFXGalaxyNode node)
     {
         SFXGalaxyNode owningView = FindOwningView(node);
+        SFXGalaxyNode previousSelected = SelectedNode;
         bool viewChanged = CurrentNode != owningView;
-        CurrentNode = owningView;
-        SelectedNode = node;
+        _suppressCanvasRender = true;
+        try
+        {
+            CurrentNode = owningView;
+            SelectedNode = node;
+        }
+        finally
+        {
+            _suppressCanvasRender = false;
+        }
         TitleSearchResultsList.Visibility = Visibility.Collapsed;
         DescriptionSearchResultsList.Visibility = Visibility.Collapsed;
         if (viewChanged)
         {
             ResetViewportTransform();
+            RenderCurrentLevel();
         }
-        RenderCurrentLevel();
+        else
+        {
+            UpdateMarkerSelectionVisuals(previousSelected, node);
+        }
         SelectTreeNode(node);
     }
 
@@ -2207,7 +2875,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         return node;
     }
 
-    private void RefreshPropertyExports()
+    private void RefreshPropertyExports(int preferredExportUIndex = 0)
     {
         EditableExports.ClearEx();
         PropertiesInterpreter?.UnloadExport();
@@ -2219,18 +2887,24 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
 
         string label = SelectedNode.IsImplicitStar ? "SFXSystem (star properties)" : $"Object: {export.ObjectName.Instanced}";
         EditableExports.Add(new SFXGalaxyEditableExport(export, label));
-        if (!SelectedNode.IsImplicitStar && export.GetProperty<ObjectProperty>("Appearance")?.ResolveToEntry(Pcc) is ExportEntry appearance)
+        if (!SelectedNode.IsImplicitStar
+            && export.GetProperty<ObjectProperty>("Appearance")?.ResolveToEntry(Pcc) is ExportEntry appearance
+            && !appearance.IsTrash())
         {
             EditableExports.Add(new SFXGalaxyEditableExport(appearance, $"Appearance: {appearance.ObjectName.Instanced}"));
         }
-        EditableExportCombo.SelectedIndex = 0;
+
+        SFXGalaxyEditableExport preferred = preferredExportUIndex != 0
+            ? EditableExports.FirstOrDefault(option => option.Export.UIndex == preferredExportUIndex)
+            : null;
+        EditableExportCombo.SelectedItem = preferred ?? EditableExports[0];
     }
 
-    private static bool HasPlanetMaterialReference(ExportEntry planet)
+    internal static bool HasPlanetMaterialReference(ExportEntry planet)
     {
         PropertyCollection properties = planet?.GetProperties();
-        return properties?.GetProp<ObjectProperty>("PlanetMaterial")?.Value != 0
-               || properties?.GetProp<ObjectProperty>("CloudMaterial")?.Value != 0;
+        return properties?.GetProp<ObjectProperty>("PlanetMaterial") is { Value: not 0 }
+               || properties?.GetProp<ObjectProperty>("CloudMaterial") is { Value: not 0 };
     }
 
     private void OpenPlanetMaterialEditor_Click(object sender, RoutedEventArgs e)
@@ -2241,7 +2915,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         }
 
         IsPlanetMaterialEditorOpen = true;
-        RefreshPlanetMaterialSlots();
+        RefreshPlanetMaterialSlots(forceReload: true);
     }
 
     private void ClosePlanetMaterialEditor_Click(object sender, RoutedEventArgs e) => ClosePlanetMaterialEditor();
@@ -2249,6 +2923,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     private void ClosePlanetMaterialEditor()
     {
         IsPlanetMaterialEditorOpen = false;
+        _loadedMaterialPreviewKey = null;
         PlanetMaterialMeshViewer?.UnloadExport();
         if (PlanetMaterialMeshViewer is not null)
         {
@@ -2259,30 +2934,51 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         SelectedPlanetMaterialSlot = null;
     }
 
-    private void RefreshPlanetMaterialSlots()
+    private void RefreshPlanetMaterialSlots(bool forceReload = false)
     {
         string selectedProperty = SelectedPlanetMaterialSlot?.PropertyName;
-        SelectedPlanetMaterialSlot = null;
-        PlanetMaterialSlots.ClearEx();
+        List<SFXGalaxyPlanetMaterialSlot> newSlots = [];
 
-        if (SelectedNode?.Export is not { } planet || !planet.IsA("BioPlanet"))
+        if (SelectedNode?.Export is { } planet && planet.IsA("BioPlanet"))
         {
+            PropertyCollection properties = planet.GetProperties();
+            if (properties.GetProp<ObjectProperty>("PlanetMaterial") is { Value: not 0 })
+            {
+                newSlots.Add(new SFXGalaxyPlanetMaterialSlot("PlanetMaterial", "Planet surface", PlanetMeshPath));
+            }
+            if (properties.GetProp<ObjectProperty>("CloudMaterial") is { Value: not 0 })
+            {
+                newSlots.Add(new SFXGalaxyPlanetMaterialSlot("CloudMaterial", "Cloud layer", CloudMeshPath));
+            }
+        }
+
+        if (newSlots.Count == 0)
+        {
+            ClosePlanetMaterialEditor();
             return;
         }
 
-        PropertyCollection properties = planet.GetProperties();
-        if (properties.GetProp<ObjectProperty>("PlanetMaterial")?.Value != 0)
+        SFXGalaxyPlanetMaterialSlot targetSlot = newSlots.FirstOrDefault(slot =>
+            slot.PropertyName.Equals(selectedProperty, StringComparison.OrdinalIgnoreCase)) ?? newSlots[0];
+
+        bool slotsChanged = PlanetMaterialSlots.Count != newSlots.Count
+            || !PlanetMaterialSlots.SequenceEqual(newSlots);
+        if (slotsChanged)
         {
-            PlanetMaterialSlots.Add(new SFXGalaxyPlanetMaterialSlot("PlanetMaterial", "Planet surface", PlanetMeshPath));
-        }
-        if (properties.GetProp<ObjectProperty>("CloudMaterial")?.Value != 0)
-        {
-            PlanetMaterialSlots.Add(new SFXGalaxyPlanetMaterialSlot("CloudMaterial", "Cloud layer", CloudMeshPath));
+            _selectedPlanetMaterialSlot = null;
+            PlanetMaterialSlots.ReplaceAll(newSlots);
         }
 
-        SelectedPlanetMaterialSlot = PlanetMaterialSlots.FirstOrDefault(slot =>
-                                         slot.PropertyName.Equals(selectedProperty, StringComparison.OrdinalIgnoreCase))
-                                     ?? PlanetMaterialSlots.FirstOrDefault();
+        if (forceReload)
+        {
+            _loadedMaterialPreviewKey = null;
+        }
+
+        SetProperty(ref _selectedPlanetMaterialSlot, targetSlot, nameof(SelectedPlanetMaterialSlot));
+        if (IsPlanetMaterialEditorOpen)
+        {
+            LoadSelectedPlanetMaterialPreview();
+        }
     }
 
     private ExportEntry ResolveSelectedPlanetMaterial(out ObjectProperty materialReference)
@@ -2299,9 +2995,10 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
 
     private void LoadSelectedPlanetMaterialPreview()
     {
-        PlanetMaterialMeshViewer?.UnloadExport();
-        if (!IsPlanetMaterialEditorOpen || _galaxyArtPcc is null || SelectedPlanetMaterialSlot is not { } slot)
+        if (!IsPlanetMaterialEditorOpen || _galaxyArtPcc is null || SelectedNode?.Export is not { } planet || SelectedPlanetMaterialSlot is not { } slot)
         {
+            _loadedMaterialPreviewKey = null;
+            PlanetMaterialMeshViewer?.UnloadExport();
             return;
         }
 
@@ -2309,6 +3006,8 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         ExportEntry mesh = _galaxyArtPcc.FindExport(slot.MeshPath, "StaticMesh");
         if (material is null || mesh is null)
         {
+            _loadedMaterialPreviewKey = null;
+            PlanetMaterialMeshViewer?.UnloadExport();
             MessageBox.Show(this,
                 material is null
                     ? $"The selected planet's {slot.PropertyName} reference could not be resolved."
@@ -2317,9 +3016,17 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             return;
         }
 
+        (int PlanetUIndex, string PropertyName, int MaterialUIndex) key = (planet.UIndex, slot.PropertyName, material.UIndex);
+        if (_loadedMaterialPreviewKey == key)
+        {
+            return;
+        }
+
+        PlanetMaterialMeshViewer?.UnloadExport();
         PlanetMaterialMeshViewer.LiveMaterialSourceOverrides = [material];
         PlanetMaterialMeshViewer.OverlayMaterials = [material];
         PlanetMaterialMeshViewer.LoadExport(mesh);
+        _loadedMaterialPreviewKey = key;
     }
 
     private async Task RandomizePlanetMaterialScalars(LiveMaterialEditorMaterial material)
@@ -2513,7 +3220,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             throw new InvalidOperationException("The previewed material is no longer assigned to this planet layer.");
         }
 
-        string defaultName = $"{source.ObjectName.Name}_Edited";
+        string defaultName = GetUniquePlanetMaterialName(planet, $"{source.ObjectName.Name}_Edited");
         string newName = PromptDialog.Prompt(this,
             "Name the new MaterialInstanceConstant:",
             $"Create {slot.DisplayName} MIC",
@@ -2551,7 +3258,15 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
                 CompanionSyncStatus = $"Created {newMaterial.InstancedFullPath}, repointed {slot.PropertyName}, and synchronized the galaxy hierarchy.";
             }
             UpdateStatus();
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(RefreshPlanetMaterialSlots));
+            int expectedGeneration = _packageLoadGeneration;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (_packageLoadGeneration == expectedGeneration && IsPlanetMaterialEditorOpen
+                    && SelectedNode?.Export == planet)
+                {
+                    RefreshPlanetMaterialSlots(forceReload: true);
+                }
+            }));
             return true;
         }
         catch
@@ -2566,6 +3281,23 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         {
             _suppressPackageRefresh = false;
         }
+    }
+
+    private static string GetUniquePlanetMaterialName(ExportEntry planet, string baseName)
+    {
+        if (ValidatePlanetMaterialName(planet, baseName).Item1)
+        {
+            return baseName;
+        }
+        for (int suffix = 2; suffix < 1000; suffix++)
+        {
+            string candidate = $"{baseName}_{suffix}";
+            if (ValidatePlanetMaterialName(planet, candidate).Item1)
+            {
+                return candidate;
+            }
+        }
+        return baseName;
     }
 
     private static (bool, string) ValidatePlanetMaterialName(ExportEntry planet, string value)
@@ -2667,14 +3399,14 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         {
             string objectName = MakeObjectName(label, kind);
             created = Pcc.CreateExport(objectName, className, parent.Export, indexed: true);
-            PropertyCollection properties = CreateInitialProperties(kind, label, displayNameStringRef, parent, requestedPosition);
+            PropertyCollection properties = CreateInitialProperties(created, kind, label, displayNameStringRef, parent, requestedPosition);
 
             if (Pcc.Game == MEGame.LE3
                 && kind is SFXGalaxyNodeKind.Planet or SFXGalaxyNodeKind.AsteroidBelt or SFXGalaxyNodeKind.Anomaly)
             {
                 ExportEntry appearance = Pcc.CreateExport($"{objectName}_Appearance", "SFXGalaxyMapPlanetAppearance", created, indexed: true);
                 appearance.WriteProperties(new PropertyCollection());
-                AddSerializedProperty(properties, "BioPlanet", new ObjectProperty(appearance, "Appearance"));
+                AddSerializedProperty(properties, created, new ObjectProperty(appearance, "Appearance"));
             }
 
             created.WriteProperties(properties);
@@ -2706,48 +3438,47 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         }
     }
 
-    private PropertyCollection CreateInitialProperties(SFXGalaxyNodeKind kind, string label, int displayNameStringRef,
+    private PropertyCollection CreateInitialProperties(ExportEntry owner, SFXGalaxyNodeKind kind, string label, int displayNameStringRef,
         SFXGalaxyNode parent, Point? requestedPosition)
     {
         int ordinal = parent.Children.Count(child => !child.IsImplicitStar);
         Point position = requestedPosition ?? new Point(
             Math.Clamp(256 + ordinal * 73 % 640, 0, MapExtent),
             Math.Clamp(300 + ordinal * 109 % 560, 0, MapExtent));
-        string className = ClassNameForKind(kind);
         PropertyCollection properties = [];
-        AddSerializedProperty(properties, className, new IntProperty((int)Math.Round(position.X), "PosX"));
-        AddSerializedProperty(properties, className, new IntProperty((int)Math.Round(position.Y), "PosY"));
-        if (GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, "DisplayName", className) is not null)
+        AddSerializedProperty(properties, owner, new IntProperty((int)Math.Round(position.X), "PosX"));
+        AddSerializedProperty(properties, owner, new IntProperty((int)Math.Round(position.Y), "PosY"));
+        if (GlobalUnrealObjectInfo.GetPropertyInfo(owner.Game, "DisplayName", owner.ClassName, containingExport: owner) is not null)
         {
-            AddSerializedProperty(properties, className, new StringRefProperty(displayNameStringRef, "DisplayName"));
+            AddSerializedProperty(properties, owner, new StringRefProperty(displayNameStringRef, "DisplayName"));
         }
 
         if (kind == SFXGalaxyNodeKind.WarAsset)
         {
-            AddSerializedProperty(properties, className, new StrProperty(label, "AssetName"));
+            AddSerializedProperty(properties, owner, new StrProperty(label, "AssetName"));
         }
 
         if (kind is SFXGalaxyNodeKind.Planet or SFXGalaxyNodeKind.AsteroidBelt or SFXGalaxyNodeKind.Anomaly)
         {
-            AddSerializedProperty(properties, className, new EnumProperty(
+            AddSerializedProperty(properties, owner, new EnumProperty(
                 kind == SFXGalaxyNodeKind.Planet ? "SL_PLANET" : "SL_ANOMALY",
-                "ESystemLevelType", Pcc.Game, "SystemLevelType"));
-            AddSerializedProperty(properties, className, new EnumProperty(
+                "ESystemLevelType", owner.Game, "SystemLevelType"));
+            AddSerializedProperty(properties, owner, new EnumProperty(
                 kind switch
                 {
                     SFXGalaxyNodeKind.Planet => "OR_ORBIT",
                     SFXGalaxyNodeKind.AsteroidBelt => "OR_ASTEROID",
                     _ => "OR_NONE"
-                }, "EOrbitRingType", Pcc.Game, "OrbitRing"));
+                }, "EOrbitRingType", owner.Game, "OrbitRing"));
         }
         return properties;
     }
 
-    private void AddSerializedProperty(PropertyCollection properties, string className, Property property)
+    private static void AddSerializedProperty(PropertyCollection properties, ExportEntry owner, Property property)
     {
-        if (GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, property.Name, className) is null)
+        if (GlobalUnrealObjectInfo.GetPropertyInfo(owner.Game, property.Name, owner.ClassName, containingExport: owner) is null)
         {
-            throw new InvalidOperationException($"{property.Name} is not a serialized {className} property in {Pcc.Game} metadata.");
+            throw new InvalidOperationException($"{property.Name} is not a serialized {owner.ClassName} property in {owner.Game} metadata.");
         }
         properties.AddOrReplaceProp(property);
     }
@@ -2765,34 +3496,35 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "This galaxy map object type cannot be created.")
     };
 
-    private static string MakeObjectName(string label, SFXGalaxyNodeKind kind)
+    internal static string MakeObjectName(string label, SFXGalaxyNodeKind kind)
     {
-        char[] characters = label.Select(character => char.IsLetterOrDigit(character) ? character : '_').ToArray();
+        char[] characters = (label ?? string.Empty)
+            .Select(character => char.IsLetterOrDigit(character) ? character : '_')
+            .ToArray();
         string sanitized = new string(characters).Trim('_');
-        return string.IsNullOrWhiteSpace(sanitized) ? $"Custom{kind}" : sanitized;
+        return string.IsNullOrWhiteSpace(sanitized) || sanitized.Equals("None", StringComparison.OrdinalIgnoreCase)
+            ? $"Custom{kind}"
+            : sanitized;
     }
 
     private void CloneObject(SFXGalaxyNode template, SFXGalaxyNode parent)
     {
-        string className = template.Export.ClassName;
-        string label = PromptDialog.Prompt(this, "Custom name for the clone:", "Clone galaxy map object",
-            $"{template.DisplayName} Copy", true)?.Trim();
-        if (string.IsNullOrWhiteSpace(label))
+        bool usesDisplayNameTlk = GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, "DisplayName",
+            template.Export.ClassName, containingExport: template.Export) is not null;
+        var dialog = new SFXGalaxyAddObjectDialog(
+            this,
+            KindName(template.Kind),
+            $"{template.DisplayName} Copy",
+            Pcc,
+            usesDisplayNameTlk,
+            title: "Clone galaxy map object",
+            confirmButtonText: "Clone");
+        if (dialog.ShowDialog() != true)
         {
             return;
         }
-        int displayNameStringRef = 0;
-        if (GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, "DisplayName", className) is not null)
-        {
-            string stringRefText = PromptDialog.Prompt(this,
-                "DisplayName TLK StringRef ID (leave blank or use 0 to use the custom name):",
-                "Clone galaxy map object", "0", true);
-            if (stringRefText is null)
-            {
-                return;
-            }
-            int.TryParse(stringRefText, out displayNameStringRef);
-        }
+        string label = dialog.ObjectName;
+        int displayNameStringRef = dialog.DisplayNameStringRef;
 
         ExportEntry clone = null;
         bool parentReferencesAdded = false;
@@ -2806,18 +3538,18 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             int ordinal = parent.Children.Count(child => !child.IsImplicitStar);
             if (template.Kind == SFXGalaxyNodeKind.WarAsset)
             {
-                AddSerializedProperty(cloneProperties, className, new StrProperty(label, "AssetName"));
+                AddSerializedProperty(cloneProperties, clone, new StrProperty(label, "AssetName"));
             }
-            AddSerializedProperty(cloneProperties, className,
+            AddSerializedProperty(cloneProperties, clone,
                 new IntProperty(Math.Clamp(256 + ordinal * 73 % 640, 0, MapExtent), "PosX"));
-            AddSerializedProperty(cloneProperties, className,
+            AddSerializedProperty(cloneProperties, clone,
                 new IntProperty(Math.Clamp(300 + ordinal * 109 % 560, 0, MapExtent), "PosY"));
-            if (GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, "DisplayName", className) is not null)
+            if (usesDisplayNameTlk)
             {
-                AddSerializedProperty(cloneProperties, className, new StringRefProperty(displayNameStringRef, "DisplayName"));
+                AddSerializedProperty(cloneProperties, clone, new StringRefProperty(displayNameStringRef, "DisplayName"));
             }
+            CloneOwnedSubExports(template.Export, clone, cloneProperties);
             clone.WriteProperties(cloneProperties);
-            CloneOwnedAppearance(template.Export, clone);
             AddChildReferences(parent, clone);
             parentReferencesAdded = true;
             int currentIndex = CurrentNode?.Export.UIndex ?? parent.Export.UIndex;
@@ -2861,7 +3593,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             {
                 SFXGalaxyNodeKind.Cluster => ["Children", "Systems", "RelayConnections"],
                 SFXGalaxyNodeKind.System => ["Children", "Planets"],
-                SFXGalaxyNodeKind.Planet or SFXGalaxyNodeKind.AsteroidBelt or SFXGalaxyNodeKind.Anomaly => ["Children"],
+                SFXGalaxyNodeKind.Planet or SFXGalaxyNodeKind.AsteroidBelt or SFXGalaxyNodeKind.Anomaly => ["Children", "Features"],
                 _ => []
             };
         foreach (string arrayName in arrayNames)
@@ -2870,15 +3602,18 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         }
     }
 
-    private void CloneOwnedAppearance(ExportEntry template, ExportEntry clone)
+    private void CloneOwnedSubExports(ExportEntry template, ExportEntry clone, PropertyCollection cloneProperties)
     {
-        if (template.GetProperty<ObjectProperty>("Appearance")?.ResolveToEntry(Pcc) is not ExportEntry appearance
-            || appearance.Parent != template || appearance.IsDefaultObject)
+        foreach (string propertyName in new[] { "Appearance", "PlanetMaterial", "CloudMaterial" })
         {
-            return;
+            if (cloneProperties.GetProp<ObjectProperty>(propertyName)?.ResolveToEntry(Pcc) is not ExportEntry owned
+                || owned.Parent != template || owned.IsDefaultObject || owned.IsTrash())
+            {
+                continue;
+            }
+            ExportEntry ownedClone = EntryCloner.CloneEntry(owned, incrementIndex: true, newParentUIndex: clone.UIndex);
+            cloneProperties.AddOrReplaceProp(new ObjectProperty(ownedClone, propertyName));
         }
-        ExportEntry appearanceClone = EntryCloner.CloneEntry(appearance, incrementIndex: true, newParentUIndex: clone.UIndex);
-        clone.WriteProperty(new ObjectProperty(appearanceClone, "Appearance"));
     }
 
     private static void AddChildReferences(SFXGalaxyNode parent, ExportEntry child)
@@ -2905,8 +3640,8 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         }
         string le3TypedArrayName = parent.Kind switch
         {
-            SFXGalaxyNodeKind.Galaxy when child.ClassName == "SFXCluster" => "Clusters",
-            SFXGalaxyNodeKind.Cluster when child.ClassName == "SFXSystem" => "Systems",
+            SFXGalaxyNodeKind.Galaxy when child.IsA("SFXCluster") => "Clusters",
+            SFXGalaxyNodeKind.Cluster when child.IsA("SFXSystem") => "Systems",
             // LE3's Planets array is really the table for every SFXSystemLevelObject,
             // including relays, depots, Reapers, and anomalies—not only BioPlanet.
             SFXGalaxyNodeKind.System => "Planets",
@@ -2968,9 +3703,13 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         {
             if (target.Kind == SFXGalaxyNodeKind.Cluster)
             {
-                foreach (SFXGalaxyNode connected in GetRelayConnections(target).ToList())
+                foreach (SFXGalaxyNode sibling in parent.Children.Where(node => node.Kind == SFXGalaxyNodeKind.Cluster && node != target).ToList())
                 {
-                    WriteRelayReference(connected.Export, target.Export, false);
+                    if (sibling.RelayConnectionUIndexes.Contains(target.Export.UIndex)
+                        || HasRelayConnection(sibling.Export, target.Export.UIndex))
+                    {
+                        WriteRelayReference(sibling.Export, target.Export, false);
+                    }
                 }
             }
             RemoveChildReferences(parent.Export, target.Export);
@@ -3008,7 +3747,7 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
                 if (array[i].Value == child.UIndex) array.RemoveAt(i);
             }
         }
-        foreach (string arrayName in new[] { "Clusters", "Systems", "Planets" })
+        foreach (string arrayName in new[] { "Clusters", "Systems", "Planets", "Features" })
         {
             if (properties.GetProp<ArrayProperty<ObjectProperty>>(arrayName) is not { } array) continue;
             foreach (ObjectProperty reference in array.Where(reference => reference.Value == child.UIndex))
@@ -3075,10 +3814,14 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         {
             return;
         }
+        int expectedGeneration = _packageLoadGeneration;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
-            ExpandAncestors(node);
-            TreeViewItem container = FindTreeViewItem(HierarchyTree, node);
+            if (_packageLoadGeneration != expectedGeneration || !ReferenceEquals(SelectedNode, node))
+            {
+                return;
+            }
+            TreeViewItem container = ExpandAndFindTreeViewItem(node);
             if (container is not null)
             {
                 container.IsSelected = true;
@@ -3087,31 +3830,26 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         }));
     }
 
-    private void ExpandAncestors(SFXGalaxyNode node)
+    private TreeViewItem ExpandAndFindTreeViewItem(SFXGalaxyNode node)
     {
-        foreach (SFXGalaxyNode ancestor in GetPath(node).TakeWhile(item => item != node))
+        ItemsControl currentParent = HierarchyTree;
+        TreeViewItem currentItem = null;
+        foreach (SFXGalaxyNode segment in GetPath(node))
         {
-            if (FindTreeViewItem(HierarchyTree, ancestor) is TreeViewItem item)
+            currentParent.ApplyTemplate();
+            currentParent.UpdateLayout();
+            currentItem = currentParent.ItemContainerGenerator.ContainerFromItem(segment) as TreeViewItem;
+            if (currentItem is null)
             {
-                item.IsExpanded = true;
-                item.UpdateLayout();
+                return null;
+            }
+            if (segment != node)
+            {
+                currentItem.IsExpanded = true;
+                currentParent = currentItem;
             }
         }
-    }
-
-    private static TreeViewItem FindTreeViewItem(ItemsControl parent, object target)
-    {
-        if (parent.ItemContainerGenerator.ContainerFromItem(target) is TreeViewItem direct)
-        {
-            return direct;
-        }
-        foreach (object item in parent.Items)
-        {
-            if (parent.ItemContainerGenerator.ContainerFromItem(item) is not TreeViewItem child) continue;
-            TreeViewItem result = FindTreeViewItem(child, target);
-            if (result is not null) return result;
-        }
-        return null;
+        return currentItem;
     }
 
     public override void HandleUpdate(List<PackageUpdate> updates)
@@ -3136,6 +3874,8 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
             return;
         }
         _refreshQueued = true;
+        int expectedGeneration = _packageLoadGeneration;
+        IMEPackage expectedPcc = Pcc;
         int currentIndex = CurrentNode?.Export?.UIndex ?? 0;
         int selectedIndex = SelectedNode?.Export?.UIndex ?? 0;
         bool selectedWasStar = SelectedNode?.IsImplicitStar == true;
@@ -3143,12 +3883,24 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
             _refreshQueued = false;
+            if (Pcc is null || !ReferenceEquals(Pcc, expectedPcc) || _packageLoadGeneration != expectedGeneration)
+            {
+                _pendingCompanionSyncUIndexes.Clear();
+                _pendingCompanionFullSync = false;
+                return;
+            }
             List<ExportEntry> changedExports = _pendingCompanionSyncUIndexes
-                .Where(index => index <= Pcc.ExportCount)
-                .Select(index => Pcc.GetUExport(index)).Where(export => export is not null).ToList();
+                .Where(index => Pcc.IsUExport(index))
+                .Select(index => Pcc.GetUExport(index))
+                .Where(export => export is not null)
+                .ToList();
             bool fullSync = _pendingCompanionFullSync;
             _pendingCompanionSyncUIndexes.Clear();
             _pendingCompanionFullSync = false;
+            if (changedExports.Any(export => export.IsA("Texture2D")))
+            {
+                _backgroundTextureCache.Clear();
+            }
             RebuildHierarchy(currentIndex, selectedIndex, selectedWasStar, editableExportIndex);
             SynchronizeCompanionFromAuthoritative(fullSync, changedExports, showErrors: false);
         }));
@@ -3160,8 +3912,8 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
     private void Window_DragOver(object sender, DragEventArgs e)
     {
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-        string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
-        if (files.Length != 1 || !files[0].EndsWith(".pcc", StringComparison.OrdinalIgnoreCase))
+        string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+        if (files is not { Length: 1 } || !files[0].EndsWith(".pcc", StringComparison.OrdinalIgnoreCase))
         {
             e.Effects = DragDropEffects.None;
             e.Handled = true;
@@ -3170,7 +3922,9 @@ public partial class SFXGalaxyEditorWindow : WPFBase, IRecents
 
     private void Window_Drop(object sender, DragEventArgs e)
     {
-        if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files)
+        if (e.Data.GetDataPresent(DataFormats.FileDrop)
+            && e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } files
+            && files[0].EndsWith(".pcc", StringComparison.OrdinalIgnoreCase))
         {
             LoadFile(files[0]);
         }
