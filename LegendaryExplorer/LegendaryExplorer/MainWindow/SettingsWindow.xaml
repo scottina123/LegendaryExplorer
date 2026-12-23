@@ -292,9 +292,12 @@
                     <Button Margin="10" Click="AssociateUPKUDK_Click"
                             ToolTip="Opens .UPK and .UDK files in Package Editor when double clicked in Windows Explorer"
                     >Associate .UPK and .UDK Files</Button>
+                    <Button Margin="10" Click="AssociateTFC_Click"
+                            ToolTip="Opens .TFC files in TFC Editor when double clicked in Windows Explorer"
+                    >Associate .TFC Files</Button>
                     <Button Margin="10" Click="AssociateOthers_Click"
-                            ToolTip="Makes appropriate tool open when double clicking on TLK/AFC/ISB/DLC/CND files in Windows Explorer"
-                    >Associate Other Filetypes (TLK/AFC/ISB/DLC/CND)</Button>
+                            ToolTip="Makes appropriate tool open when double clicking on TLK/AFC/ISB/DLC/CND/TFC files in Windows Explorer"
+                    >Associate Other Filetypes (TLK/AFC/ISB/DLC/CND/TFC)</Button>
                     <Button Margin="10" Click="AssociateCoalescedBin_Click"
                             ToolTip="Opens Coalesced.bin and Default_DLC_*.bin files in Coalesced Editor when double clicked in Windows Explorer"
                     >Associate Coalesced .BIN Files</Button>

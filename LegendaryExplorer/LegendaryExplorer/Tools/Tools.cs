@@ -24,6 +24,7 @@ using LegendaryExplorer.Tools.Meshplorer;
 using LegendaryExplorer.Tools.PathfindingEditor;
 using LegendaryExplorer.Tools.WwiseEditor;
 using LegendaryExplorer.Tools.TFCCompactor;
+using LegendaryExplorer.Tools.TFCEditor;
 using LegendaryExplorer.Tools.MountEditor;
 using LegendaryExplorer.ToolsetDev;
 using LegendaryExplorer.ToolsetDev.MemoryAnalyzer;
@@ -690,6 +691,21 @@ public static class ToolSet
             category = "Meshes + Textures",
             category2 = "Utilities",
             description = "TFC Compactor can compact your DLC mod TFC file by effectively removing unreferenced chunks and compressing the referenced textures. It can also reduce or remove TFC dependencies so users do not have to have DLC installed for certain textures to work.",
+        });
+        set.Add(new Tool
+        {
+            name = "TFC Editor",
+            Abbreviation = "tfe",
+            type = typeof(TFCEditorWindow),
+            icon = Application.Current.FindResource("iconTFCEditor") as ImageSource,
+            open = () =>
+            {
+                (new TFCEditorWindow()).Show();
+            },
+            tags = ["utility", "tfc", "textures", "extract", "clean", "compact"],
+            category = "Meshes + Textures",
+            category2 = "Utilities",
+            description = "TFC Editor lets you inspect and preview textures stored inside a .tfc file, extract textures individually or in batch, and clean or compact unused TFC data by scanning your live DLC folder and any additional patch folders.",
         });
         #endregion
 

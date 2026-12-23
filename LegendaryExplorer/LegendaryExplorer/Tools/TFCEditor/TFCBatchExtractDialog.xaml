@@ -1,0 +1,40 @@
+<Window x:Class="LegendaryExplorer.Tools.TFCEditor.TFCBatchExtractDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Extract Textures from TFC"
+        Width="520" Height="215"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+        Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
+        DataContext="{Binding RelativeSource={RelativeSource Self}}">
+    <DockPanel Margin="14">
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="Extract" Width="90" Padding="8,4" Margin="0,0,8,0"
+                    IsDefault="True" IsEnabled="{Binding CanExtract}" Click="Extract_Click"/>
+            <Button Content="Cancel" Width="80" Padding="8,4" IsCancel="True" Click="Cancel_Click"/>
+        </StackPanel>
+
+        <StackPanel>
+            <TextBlock Text="{Binding SummaryText}" FontWeight="SemiBold" Margin="0,0,0,10"/>
+
+            <TextBlock Text="Output folder:" Margin="0,0,0,4"/>
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox Grid.Column="0" Text="{Binding OutputFolder, UpdateSourceTrigger=PropertyChanged}"
+                         VerticalContentAlignment="Center" Padding="4,3"/>
+                <Button Grid.Column="1" Content="Browse..." Margin="6,0,0,0" Padding="10,3" Click="Browse_Click"/>
+            </Grid>
+
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="Texture format:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <ComboBox Width="160" ItemsSource="{Binding FormatOptions}" SelectedItem="{Binding SelectedFormat}"/>
+                <TextBlock Text="(TextureMovies always export as .bik)" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="11" Opacity="0.75"/>
+            </StackPanel>
+        </StackPanel>
+    </DockPanel>
+</Window>

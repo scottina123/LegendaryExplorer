@@ -292,6 +292,11 @@ namespace LegendaryExplorer.MainWindow
             FileAssociations.AssociateUPKUDK();
         }
 
+        private void AssociateTFC_Click(object sender, RoutedEventArgs e)
+        {
+            FileAssociations.AssociateTFC();
+        }
+
         private void AssociateOthers_Click(object sender, RoutedEventArgs e)
         {
             FileAssociations.AssociateOthers();

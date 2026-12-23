@@ -1,0 +1,109 @@
+<Window x:Class="LegendaryExplorer.Tools.TFCEditor.TFCCleanCompactDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Clean / Compact TFC"
+        Width="680" Height="560"
+        MinWidth="580" MinHeight="460"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+        Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
+        DataContext="{Binding RelativeSource={RelativeSource Self}}">
+    <DockPanel Margin="12">
+        <!-- Bottom Buttons -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                <CheckBox IsChecked="{Binding CreateBackup}"
+                          Content="{Binding CreateBackupCheckText}"
+                          Margin="0,0,0,4"
+                          ToolTip="Saves a .bak copy of the original TFC (and any modified PCCs in Compact mode) without overwriting existing .bak files."/>
+                <CheckBox IsChecked="{Binding UpdateToc}"
+                          IsEnabled="{Binding CanUpdateToc}"
+                          Content="Update existing PCConsoleTOC.bin in affected DLC folder(s)"
+                          ToolTip="Refreshes PCConsoleTOC.bin after shrinking the TFC or updating PCC files (only when a TOC already exists in the DLC folder)."/>
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                <Button x:Name="ApplyButton" Content="Apply" Width="96" Padding="8,4" Margin="0,0,8,0"
+                        IsDefault="True" IsEnabled="{Binding CanApply}" Click="Apply_Click"/>
+                <Button Content="Cancel" Width="84" Padding="8,4" IsCancel="True" Click="Cancel_Click"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Main Content -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <!-- Header Summary -->
+                <TextBlock Text="{Binding HeaderTitle}" FontSize="14" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding HeaderSummary}" Margin="0,2,0,10" Opacity="0.85" TextWrapping="Wrap"/>
+
+                <!-- Warnings -->
+                <Border Visibility="{Binding WarningBannerVisibility}"
+                        Background="#33D97706" BorderBrush="#D97706" BorderThickness="1"
+                        CornerRadius="3" Padding="8,6" Margin="0,0,0,10">
+                    <TextBlock Text="{Binding WarningBannerText}" TextWrapping="Wrap"/>
+                </Border>
+
+                <!-- Mode 1: Clean (No PCC edits) -->
+                <Border BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                        BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
+                    <StackPanel>
+                        <RadioButton GroupName="CleanMode" IsChecked="{Binding IsNoPccEditMode}"
+                                     FontWeight="SemiBold"
+                                     Content="Clean Unused — No PCC Edits (Safe for all external mods &amp; patches)"/>
+                        <TextBlock Margin="20,4,0,0" TextWrapping="Wrap" Opacity="0.9"
+                                   Text="{Binding NoPccSummary}"/>
+                        <CheckBox Margin="20,6,0,0"
+                                  IsChecked="{Binding ZeroInteriorGaps}"
+                                  IsEnabled="{Binding IsNoPccEditMode}"
+                                  Content="{Binding ZeroInteriorCheckText}"
+                                  ToolTip="Overwrites unreferenced interior byte ranges with zeros without moving any offsets. File size stays the same for interior gaps, but 7z/zip mod archives compress zeros to nearly 0 bytes."/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Mode 2: Tail-Pack (Minimize PCC edits) -->
+                <Border BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                        BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
+                    <StackPanel>
+                        <RadioButton GroupName="CleanMode" IsChecked="{Binding IsTailPackMode}"
+                                     IsEnabled="{Binding CanCompact}"
+                                     FontWeight="SemiBold"
+                                     Content="Compact In-Place (Tail-Pack) — True Size Reduction, Minimal PCC Edits"/>
+                        <TextBlock Margin="20,4,0,0" TextWrapping="Wrap" Opacity="0.9"
+                                   Text="{Binding TailPackSummary}"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Mode 3: Full Compact (Maximum size reduction) -->
+                <Border BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                        BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
+                    <StackPanel>
+                        <RadioButton GroupName="CleanMode" IsChecked="{Binding IsFullCompactMode}"
+                                     IsEnabled="{Binding CanCompact}"
+                                     FontWeight="SemiBold"
+                                     Content="Compact In-Place (Full Compact) — Maximum True Size Reduction"/>
+                        <TextBlock Margin="20,4,0,0" TextWrapping="Wrap" Opacity="0.9"
+                                   Text="{Binding FullCompactSummary}"/>
+                        <CheckBox Margin="20,6,0,0"
+                                  IsChecked="{Binding DeduplicateChunks}"
+                                  IsEnabled="{Binding CanToggleDeduplicate}"
+                                  Content="Deduplicate identical mip payloads (shares one TFC copy across matching chunks)"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Affected PCC Preview -->
+                <Border Visibility="{Binding AffectedPackagesVisibility}"
+                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                        BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,4,0,0">
+                    <StackPanel>
+                        <TextBlock Text="{Binding AffectedPackagesHeader}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock Text="Note: Only DataOffset values for moved chunks are updated in these packages. The TFC name and GUID remain unchanged. Any external PCC outside your scanned folders pointing to a moved offset would not be updated."
+                                   TextWrapping="Wrap" FontSize="11" Opacity="0.8" Margin="0,0,0,6"/>
+                        <ListBox ItemsSource="{Binding SelectedAffectedPackages}"
+                                 MaxHeight="130"
+                                 FontSize="11"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

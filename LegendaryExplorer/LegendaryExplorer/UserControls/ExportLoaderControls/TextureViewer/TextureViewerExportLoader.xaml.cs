@@ -48,6 +48,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public event EventHandler<ExportEntry> TextureModified;
         internal bool IsModifyingTexture { get; private set; }
 
+        /// <summary>
+        /// Optional path to a specific TFC file to read external mips from when their cache name matches,
+        /// overriding default game-directory lookup (used by TFC Editor).
+        /// </summary>
+        public string ExplicitTfcPath { get; set; }
+
         // Renderer
         private TextureRenderContext TextureContext { get; } = new TextureRenderContext();
         public ObservableCollectionExtended<Texture2DMipInfo> MipList { get; } = new ObservableCollectionExtended<Texture2DMipInfo>();
@@ -502,6 +508,30 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             // A cubemap lists its faces as mips: export the selected face
             var export = (Mips_ListBox.SelectedItem as Texture2DMipInfo)?.Export ?? CurrentLoadedExport;
+            if (!string.IsNullOrWhiteSpace(ExplicitTfcPath) && export != null && export.IsTexture())
+            {
+                try
+                {
+                    var texture = new UnrealTexture2D(export);
+                    var topMip = texture.GetTopMip() ?? throw new InvalidOperationException("The texture has no non-empty mips to export.");
+                    var dialog = new SaveFileDialog
+                    {
+                        Filter = "PNG files (*.png)|*.png|DDS files (*.dds)|*.dds|TGA files (*.tga)|*.tga",
+                        FileName = export.ObjectName.Instanced + ".png"
+                    };
+                    if (DirectoryMemory.ShowDialog(dialog, Window.GetWindow(this)) != true)
+                        return;
+
+                    byte[] imageBytes = TFCEditorService.ReadMipFromExplicitTfc(topMip, export.Game, ExplicitTfcPath);
+                    TexturePixelFormat fmt = Image.getPixelFormatType(texture.TextureFormat);
+                    TexConverter.SaveTexture(imageBytes, (uint)topMip.width, (uint)topMip.height, fmt, dialog.FileName);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(Window.GetWindow(this), $"Error exporting texture:\n{ex.Message}", "Export texture", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                return;
+            }
             TextureFileActions.ExportToFile(export, this);
         }
 
@@ -695,7 +725,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             var externalMip = mips.Find(x => x.storageType != StorageTypes.empty && ((int)x.storageType & (int)StorageFlags.externalFile) != 0);
             if (externalMip != null && exportEntry.Game != MEGame.ME1)
             {
-                TextureCachePath = LegendaryExplorerCore.Unreal.Classes.Texture2D.FindTextureArchive(exportEntry.Game, externalMip.TextureCacheName, null, null, exportEntry.FileRef.FilePath);
+                if (!string.IsNullOrWhiteSpace(ExplicitTfcPath)
+                    && File.Exists(ExplicitTfcPath)
+                    && string.Equals(externalMip.TextureCacheName, Path.GetFileNameWithoutExtension(ExplicitTfcPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    TextureCachePath = ExplicitTfcPath;
+                }
+                else
+                {
+                    List<string> additionalTfcs = !string.IsNullOrWhiteSpace(ExplicitTfcPath) ? [ExplicitTfcPath] : null;
+                    TextureCachePath = LegendaryExplorerCore.Unreal.Classes.Texture2D.FindTextureArchive(exportEntry.Game, externalMip.TextureCacheName, null, additionalTfcs, exportEntry.FileRef.FilePath);
+                }
                 TextureCacheToolTip = TextureCachePath ?? $"{externalMip.TextureCacheName}.tfc was not found on disk"
                     + (exportEntry.Game == MEGame.ME3 ? "; it may be read from an official DLC's SFAR" : "");
             }
@@ -706,7 +746,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            TextureCRC = LegendaryExplorerCore.Unreal.Classes.Texture2D.GetMipCRC(topMip, CurrentLoadedFormat);
+            if (!string.IsNullOrWhiteSpace(ExplicitTfcPath))
+            {
+                byte[] crcData = TFCEditorService.ReadMipFromExplicitTfc(topMip, exportEntry.Game, ExplicitTfcPath);
+                TextureCRC = CurrentLoadedFormat == "PF_NormalMap_HQ"
+                    ? LegendaryExplorerCore.Textures.TextureCRC.Compute(crcData, 0, crcData.Length / 2)
+                    : LegendaryExplorerCore.Textures.TextureCRC.Compute(crcData);
+            }
+            else
+            {
+                TextureCRC = LegendaryExplorerCore.Unreal.Classes.Texture2D.GetMipCRC(topMip, CurrentLoadedFormat);
+            }
             if (Settings.TextureViewer_AutoLoadMip || ViewerModeOnly || IsPoppedOut || CurrentLoadedExport.ClassName == "TextureCube")
                 Mips_ListBox.SelectedIndex = MipList.IndexOf(topMip);
         }
@@ -754,7 +804,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 //TextureImage.Source = (BitmapSource)new ImageSourceConverter().ConvertFrom(memory);
 
                 LegendaryExplorerCore.Textures.PixelFormat pixelFormat = Image.getPixelFormatType(CurrentLoadedFormat);
-                TextureContext.Texture = TextureContext.LoadUnrealMip(mipToLoad, pixelFormat);
+                TextureContext.Texture = TextureContext.LoadUnrealMip(mipToLoad, pixelFormat, explicitTfcPath: ExplicitTfcPath);
                 SetNormalReconstruction(pixelFormat);
                 CannotShowTextureTextVisibility = Visibility.Collapsed;
             }

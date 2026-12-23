@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics;
+using System.IO;
 using LegendaryExplorer.Libraries;
 using Microsoft.Win32;
 
@@ -12,6 +13,7 @@ namespace LegendaryExplorer.Misc
         public string FileTypeDescription { get; set; }
         public string ExecutableFilePath { get; set; }
         public int IconIndex { get; set; } = -1;
+        public string IconPath { get; set; }
     }
 
     public class FileAssociations
@@ -24,7 +26,7 @@ namespace LegendaryExplorer.Misc
         /// </summary>
         /// <param name="extension">File extension to set. Must not contain a .</param>
         /// <param name="filetypeDescription">Description to show in WE details for "Type"</param>
-        public static void EnsureAssociationsSet(string extension, string filetypeDescription, int iconIndex = -1)
+        public static void EnsureAssociationsSet(string extension, string filetypeDescription, int iconIndex = -1, string iconPath = null)
         {
             var filePath = Process.GetCurrentProcess().MainModule.FileName;
             EnsureAssociationsSet(
@@ -34,7 +36,8 @@ namespace LegendaryExplorer.Misc
                     ProgId = "LegendaryExplorerMTF." + extension,
                     FileTypeDescription = filetypeDescription,
                     ExecutableFilePath = filePath,
-                    IconIndex = iconIndex
+                    IconIndex = iconIndex,
+                    IconPath = iconPath
                 });
         }
 
@@ -48,7 +51,8 @@ namespace LegendaryExplorer.Misc
                     association.ProgId,
                     association.FileTypeDescription,
                     association.ExecutableFilePath,
-                    association.IconIndex);
+                    association.IconIndex,
+                    association.IconPath);
             }
 
             if (madeChanges)
@@ -58,13 +62,17 @@ namespace LegendaryExplorer.Misc
             }
         }
 
-        public static bool SetAssociation(string extension, string progId, string fileTypeDescription, string applicationFilePath, int iconIndex = -1)
+        public static bool SetAssociation(string extension, string progId, string fileTypeDescription, string applicationFilePath, int iconIndex = -1, string iconPath = null)
         {
             bool madeChanges = false;
             madeChanges |= SetKeyDefaultValue(@"Software\Classes\" + extension, progId);
             madeChanges |= SetKeyDefaultValue(@"Software\Classes\" + progId, fileTypeDescription);
             madeChanges |= SetKeyDefaultValue($@"Software\Classes\{progId}\shell\open\command", "\"" + applicationFilePath + "\" -o \"%1\"");
-            if (iconIndex >= 0)
+            if (!string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath))
+            {
+                madeChanges |= SetKeyDefaultValue($@"Software\Classes\{progId}\DefaultIcon", $"{iconPath},0");
+            }
+            else if (iconIndex >= 0)
             {
                 madeChanges |= SetKeyDefaultValue($@"Software\Classes\{progId}\DefaultIcon", $"{applicationFilePath},{iconIndex}");
             }
@@ -106,6 +114,19 @@ namespace LegendaryExplorer.Misc
             EnsureAssociationsSet("u", "Mass Effect 1 Package File");
         }
 
+        private static string GetBundledIconPath(string fileName)
+        {
+            var exeDir = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
+            if (string.IsNullOrEmpty(exeDir)) return null;
+            var candidate = Path.Combine(exeDir, fileName);
+            return File.Exists(candidate) ? candidate : null;
+        }
+
+        public static void AssociateTFC()
+        {
+            EnsureAssociationsSet("tfc", "Mass Effect Texture File Cache", 0, GetBundledIconPath("TFC_file_icon.ico"));
+        }
+
         public static void AssociateOthers()
         {
             // Icons start at 40001 in the exe - but are defined as 1 2 3 4... (0 being default icon) and are defined in iconlist.txt in the build folder.
@@ -115,6 +136,7 @@ namespace LegendaryExplorer.Misc
             EnsureAssociationsSet("isb", "ISACT Bank File", 2);
             EnsureAssociationsSet("dlc", "Mass Effect DLC Mount File", 1);
             EnsureAssociationsSet("cnd", "Mass Effect Conditionals File", 4);
+            EnsureAssociationsSet("tfc", "Mass Effect Texture File Cache", 0, GetBundledIconPath("TFC_file_icon.ico"));
         }
 
         public static void AssociateCoalescedBin()

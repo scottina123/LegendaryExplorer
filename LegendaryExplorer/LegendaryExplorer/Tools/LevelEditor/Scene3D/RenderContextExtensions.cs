@@ -150,10 +150,12 @@ public static class RenderContextExtensions
     public static byte[] ReadTextureData(this RenderContext renderContext, LegendaryExplorerCore.Unreal.Classes.Texture2DMipInfo mip)
         => renderContext is MeshRenderContext meshContext ? meshContext.ReadTextureMip(mip) : LECTexture2D.GetTextureData(mip, mip.Export.Game);
 
-    public static Texture2D LoadUnrealMip(this RenderContext renderContext, LegendaryExplorerCore.Unreal.Classes.Texture2DMipInfo mip, LegendaryExplorerCore.Textures.PixelFormat pixelFormat, bool typelessResource = false)
+    public static Texture2D LoadUnrealMip(this RenderContext renderContext, LegendaryExplorerCore.Unreal.Classes.Texture2DMipInfo mip, LegendaryExplorerCore.Textures.PixelFormat pixelFormat, bool typelessResource = false, string explicitTfcPath = null)
     {
         // Todo: Needs way to set black alpha
-        var imagebytes = renderContext.ReadTextureData(mip);
+        var imagebytes = !string.IsNullOrWhiteSpace(explicitTfcPath)
+            ? LegendaryExplorerCore.Textures.TFCEditorService.ReadMipFromExplicitTfc(mip, mip.Export.Game, explicitTfcPath)
+            : renderContext.ReadTextureData(mip);
         uint mipWidth = (uint)mip.width;
         uint mipHeight = (uint)mip.height;
         var mipFormat = (Format)LegendaryExplorerCore.Textures.TexConverter.GetDXGIFormatForPixelFormat(pixelFormat);

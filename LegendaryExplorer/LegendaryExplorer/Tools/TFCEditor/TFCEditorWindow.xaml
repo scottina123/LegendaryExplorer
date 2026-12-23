@@ -1,0 +1,341 @@
+<bases:TrackingNotifyPropertyChangedWindowBase
+        x:Class="LegendaryExplorer.Tools.TFCEditor.TFCEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:bases="clr-namespace:LegendaryExplorer.SharedUI.Bases"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+        xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
+        xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
+        xmlns:sharedToolControls="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls"
+        mc:Ignorable="d"
+        Title="{Binding WindowTitle, FallbackValue='TFC Editor'}"
+        Width="1320" Height="820"
+        MinWidth="960" MinHeight="600"
+        AllowDrop="True"
+        DragOver="Window_DragOver"
+        Drop="Window_Drop"
+        Closed="Window_Closed"
+        Icon="pack://application:,,,/Resources/Images/TFC_file_icon.ico"
+        DataContext="{Binding RelativeSource={RelativeSource Self}}">
+    <Window.Resources>
+        <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
+        <converters:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibilityConverter"/>
+        <converters:FilesizeToHumanSizeConverter x:Key="FilesizeToHumanSizeConverter"/>
+    </Window.Resources>
+
+    <Window.InputBindings>
+        <KeyBinding Key="O" Modifiers="Control" Command="{Binding OpenTfcCommand}"/>
+        <KeyBinding Key="F5" Command="{Binding RescanCommand}"/>
+    </Window.InputBindings>
+
+    <DockPanel>
+        <!-- Menu Bar -->
+        <Menu DockPanel.Dock="Top">
+            <MenuItem Header="_File">
+                <MenuItem Header="_Open TFC..." InputGestureText="Ctrl+O" Command="{Binding OpenTfcCommand}"/>
+                <MenuItem x:Name="Recents_MenuItem" Header="Recent"/>
+                <Separator/>
+                <MenuItem Header="_Rescan Folders" InputGestureText="F5" Command="{Binding RescanCommand}"/>
+                <MenuItem Header="Open Containing _Folder" Command="{Binding OpenContainingFolderCommand}"/>
+                <Separator/>
+                <MenuItem Header="E_xit" Click="Exit_Click"/>
+            </MenuItem>
+            <MenuItem Header="_Extract">
+                <MenuItem Header="Extract _Selected Texture(s)..." Command="{Binding ExtractSelectedCommand}"/>
+                <MenuItem Header="Extract _All Textures..." Command="{Binding ExtractAllCommand}"/>
+            </MenuItem>
+            <MenuItem Header="_Clean &amp; Compact">
+                <MenuItem Header="_Clean Unused (No PCC Edits)..." Command="{Binding CleanNoPccEditsCommand}"/>
+                <MenuItem Header="Compact _In-Place (Update Affected PCCs)..." Command="{Binding CompactInPlaceCommand}"/>
+            </MenuItem>
+        </Menu>
+
+        <!-- Action Toolbar -->
+        <Border DockPanel.Dock="Top"
+                Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                BorderThickness="0,0,0,1"
+                Padding="8,5">
+            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="Open TFC..." Command="{Binding OpenTfcCommand}" Padding="10,4" Margin="0,0,6,0"/>
+                <Button Content="Rescan" Command="{Binding RescanCommand}" Padding="10,4" Margin="0,0,12,0"/>
+                <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" Margin="0,2,12,2"/>
+                <Button Content="Extract Selected..." Command="{Binding ExtractSelectedCommand}" Padding="10,4" Margin="0,0,6,0"
+                        ToolTip="Extract the selected texture(s) to PNG, DDS, or TGA (or .bik for TextureMovie)"/>
+                <Button Content="Extract All..." Command="{Binding ExtractAllCommand}" Padding="10,4" Margin="0,0,12,0"
+                        ToolTip="Batch extract every texture referenced in this TFC into a folder"/>
+                <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" Margin="0,2,12,2"/>
+                <Button Content="Clean Unused (No PCC Edits)..." Command="{Binding CleanNoPccEditsCommand}" Padding="10,4" Margin="0,0,6,0"
+                        ToolTip="Truncate trailing unused data and optionally zero-fill interior gaps without modifying any PCC files"/>
+                <Button Content="Compact In-Place..." Command="{Binding CompactInPlaceCommand}" Padding="10,4"
+                        ToolTip="Remove middle unused gaps for true TFC size reduction while updating only affected PCC files (Tail-Pack or Full Compact)"/>
+            </WrapPanel>
+        </Border>
+
+        <!-- Status Bar -->
+        <StatusBar DockPanel.Dock="Bottom" Padding="6,2">
+            <StatusBarItem>
+                <TextBlock Text="{Binding StatusText}"/>
+            </StatusBarItem>
+            <StatusBarItem HorizontalAlignment="Right">
+                <StackPanel Orientation="Horizontal" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <ProgressBar Width="200" Height="14"
+                                 IsIndeterminate="{Binding ProgressIndeterminate}"
+                                 Maximum="{Binding ProgressMax}"
+                                 Value="{Binding ProgressValue}"
+                                 Margin="0,0,8,0"/>
+                    <Button Content="Cancel" Padding="8,1" Command="{Binding CancelOperationCommand}"/>
+                </StackPanel>
+            </StatusBarItem>
+        </StatusBar>
+
+        <!-- Main Body -->
+        <Grid>
+            <!-- Welcome / Recents View when no TFC is loaded -->
+            <Grid Visibility="{Binding HasLoadedTfc, Converter={StaticResource InverseBoolToVisibilityConverter}}"
+                  Margin="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="420"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="12">
+                    <TextBlock Text="TFC Editor" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <TextBlock TextWrapping="Wrap" Opacity="0.85" Margin="0,0,0,14"
+                               Text="Inspect textures stored inside a Texture File Cache (.tfc), preview and extract assets, and clean or compact unused TFC data by scanning your live DLC folder plus any additional folders such as patch files."/>
+                    <Button Content="Open a .tfc File..." Command="{Binding OpenTfcCommand}"
+                            HorizontalAlignment="Left" Padding="14,7" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                    <TextBlock Text="Tip: You can also drag and drop any .tfc file onto this window, or associate .tfc files in Settings &gt; Files to open them by double-clicking in Windows Explorer."
+                               TextWrapping="Wrap" FontSize="11" Opacity="0.7"/>
+                </StackPanel>
+                <DockPanel Grid.Column="1" Margin="16,0,0,0">
+                    <TextBlock DockPanel.Dock="Top" Text="Recent and pinned TFC files" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <sharedToolControls:RecentsControl x:Name="RecentsController"/>
+                </DockPanel>
+            </Grid>
+
+            <!-- Loaded TFC View -->
+            <DockPanel Visibility="{Binding HasLoadedTfc, Converter={StaticResource BoolToVisibilityConverter}}">
+                <!-- Top Info, Storage Map, and Scan Folders -->
+                <StackPanel DockPanel.Dock="Top"
+                            Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                            Margin="0">
+                    <!-- TFC Metadata & Storage Map -->
+                    <Border BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                            BorderThickness="0,0,0,1" Padding="10,7">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,4">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVisibilityConverter}}"
+                                            Content="{Binding WarningsButtonText}"
+                                            Click="ViewWarnings_Click"
+                                            Background="#33D97706" BorderBrush="#D97706"
+                                            Padding="8,2" Margin="8,0,0,0"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding LoadedTfcFileName}" FontWeight="Bold" FontSize="13" Margin="0,0,10,0"/>
+                                    <TextBlock Text="{Binding LoadedTfcMetaText}" Opacity="0.8" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </DockPanel>
+
+                            <!-- Storage Stats Row -->
+                            <TextBlock Text="{Binding StorageSummaryText}" Margin="0,0,0,5" FontSize="12"/>
+
+                            <!-- Visual Byte Layout Map -->
+                            <Border BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                    BorderThickness="1" CornerRadius="2" Height="16"
+                                    Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                                    ClipToBounds="True">
+                                <Canvas x:Name="StorageMapCanvas" SizeChanged="StorageMapCanvas_SizeChanged"/>
+                            </Border>
+
+                            <!-- Compact Legend -->
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0" Opacity="0.8">
+                                <Rectangle Width="10" Height="10" Fill="#2B8CBE" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="Used Mips" FontSize="11" Margin="0,0,12,0"/>
+                                <Rectangle Width="10" Height="10" Fill="#D97706" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="Interior Unused (Non-Zero)" FontSize="11" Margin="0,0,12,0"/>
+                                <Rectangle Width="10" Height="10" Fill="#6B7280" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="Interior Unused (Zeroed)" FontSize="11" Margin="0,0,12,0"/>
+                                <Rectangle Width="10" Height="10" Fill="#DC2626" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="Trailing Unused (Truncatable)" FontSize="11"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Scan Folders Bar -->
+                    <Expander Header="{Binding ScanFoldersHeader}" IsExpanded="True"
+                              BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                              BorderThickness="0,0,0,1" Padding="10,4,10,6">
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <ListBox x:Name="ScanFolders_ListBox"
+                                     Grid.Column="0"
+                                     ItemsSource="{Binding ScanFolders}"
+                                     SelectedItem="{Binding SelectedScanFolder}"
+                                     MaxHeight="78"
+                                     FontSize="11.5">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding RoleTag}" FontWeight="SemiBold" Margin="0,0,6,0" Opacity="0.75"/>
+                                            <TextBlock Text="{Binding FolderPath}"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="8,0,0,0">
+                                <Button Content="+ Add Folder..." Command="{Binding AddScanFolderCommand}" Padding="8,3" Margin="0,0,5,0"
+                                        ToolTip="Add another folder to scan (such as a patch folder or another DLC that references this TFC)"/>
+                                <Button Content="Remove" Command="{Binding RemoveScanFolderCommand}" Padding="8,3" Margin="0,0,5,0"
+                                        ToolTip="Remove the selected extra scan folder"/>
+                                <Button Content="Change Primary..." Command="{Binding ChangePrimaryFolderCommand}" Padding="8,3"
+                                        ToolTip="Change the primary live DLC / base folder scanned for this TFC"/>
+                            </StackPanel>
+                        </Grid>
+                    </Expander>
+                </StackPanel>
+
+                <!-- Split View: Left Texture List | Right Preview + References -->
+                <Grid Margin="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="460"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="460" MinWidth="340"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left Pane: Filter + Texture Table -->
+                    <DockPanel Grid.Column="0">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding FilterCountText}"
+                                       VerticalAlignment="Center" Margin="8,0,2,0" FontSize="11.5" Opacity="0.8"/>
+                            <ComboBox DockPanel.Dock="Right" Width="145" Margin="6,0,0,0"
+                                      ItemsSource="{Binding ClassFilterOptions}"
+                                      SelectedItem="{Binding SelectedClassFilter}"/>
+                            <lexui:WatermarkTextBox x:Name="Filter_TextBox"
+                                                    Watermark="Filter by texture name, full path, format, or package..."
+                                                    Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"/>
+                        </DockPanel>
+
+                        <DataGrid x:Name="Textures_DataGrid"
+                                  ItemsSource="{Binding TexturesView}"
+                                  SelectedItem="{Binding SelectedTexture}"
+                                  SelectionMode="Extended"
+                                  SelectionUnit="FullRow"
+                                  IsReadOnly="True"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="False"
+                                  CanUserDeleteRows="False"
+                                  CanUserReorderColumns="True"
+                                  CanUserSortColumns="True"
+                                  GridLinesVisibility="Horizontal"
+                                  HeadersVisibility="Column"
+                                  EnableRowVirtualization="True"
+                                  SelectionChanged="Textures_DataGrid_SelectionChanged"
+                                  MouseDoubleClick="Textures_DataGrid_MouseDoubleClick">
+                            <DataGrid.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Extract Selected..." Command="{Binding ExtractSelectedCommand}"/>
+                                    <MenuItem Header="Open Primary Package in Package Editor" Command="{Binding OpenPrimaryInPackageEditorCommand}"/>
+                                    <Separator/>
+                                    <MenuItem Header="Copy Instanced Full Path" Click="CopyFullPath_Click"/>
+                                </ContextMenu>
+                            </DataGrid.ContextMenu>
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Texture Name" Binding="{Binding ObjectName}" Width="2*" MinWidth="150"/>
+                                <DataGridTextColumn Header="Size" Binding="{Binding DimensionsDisplay}" Width="90"/>
+                                <DataGridTextColumn Header="Format" Binding="{Binding PixelFormat}" Width="110"/>
+                                <DataGridTextColumn Header="Class" Binding="{Binding ClassName}" Width="115"/>
+                                <DataGridTextColumn Header="Mips" Binding="{Binding TfcMipCount}" Width="48"/>
+                                <DataGridTextColumn Header="TFC Bytes" Binding="{Binding TotalTfcBytes, Converter={StaticResource FilesizeToHumanSizeConverter}}" SortMemberPath="TotalTfcBytes" Width="84"/>
+                                <DataGridTextColumn Header="Offset" Binding="{Binding FirstOffsetHex}" SortMemberPath="FirstOffset" Width="88"/>
+                                <DataGridTextColumn Header="Refs" Binding="{Binding ReferenceCount}" Width="46"/>
+                                <DataGridTextColumn Header="Status" Binding="{Binding StatusText}" Width="90"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+
+                    <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                  ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"/>
+
+                    <!-- Right Pane: Preview + Referencing Packages -->
+                    <Grid Grid.Column="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" MinHeight="240"/>
+                            <RowDefinition Height="6"/>
+                            <RowDefinition Height="195" MinHeight="120"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Texture Preview Area -->
+                        <Border Grid.Row="0"
+                                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                BorderThickness="1">
+                            <Grid>
+                                <exportLoaderControls:TextureViewerExportLoader
+                                    x:Name="TexturePreview_ExportLoader"
+                                    IsReadOnly="True"
+                                    Visibility="{Binding ShowTextureViewer, Converter={StaticResource BoolToVisibilityConverter}}"/>
+
+                                <!-- Movie Preview Placeholder -->
+                                <StackPanel Visibility="{Binding ShowMovieInfo, Converter={StaticResource BoolToVisibilityConverter}}"
+                                            VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20">
+                                    <TextBlock Text="{Binding SelectedTexture.ObjectName}" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                                    <TextBlock Text="External TextureMovie (Bink video data stored in this TFC)" Opacity="0.8" HorizontalAlignment="Center" Margin="0,0,0,4"/>
+                                    <TextBlock Text="{Binding SelectedMovieDetails}" Opacity="0.8" HorizontalAlignment="Center" Margin="0,0,0,12"/>
+                                    <Button Content="Extract .bik File..." Command="{Binding ExtractSelectedCommand}" HorizontalAlignment="Center" Padding="12,5"/>
+                                </StackPanel>
+
+                                <!-- Empty Selection Placeholder -->
+                                <TextBlock Visibility="{Binding ShowEmptyPreviewHint, Converter={StaticResource BoolToVisibilityConverter}}"
+                                           Text="Select a texture from the list to preview it"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Opacity="0.65"/>
+                            </Grid>
+                        </Border>
+
+                        <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                      ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"/>
+
+                        <!-- Referencing Packages List -->
+                        <DockPanel Grid.Row="2">
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                                <Button DockPanel.Dock="Right" Content="Open in Package Editor"
+                                        Command="{Binding OpenSelectedReferenceInPackageEditorCommand}"
+                                        Padding="8,2" FontSize="11"/>
+                                <TextBlock Text="{Binding ReferencesHeaderText}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DataGrid x:Name="References_DataGrid"
+                                      ItemsSource="{Binding SelectedTextureReferences}"
+                                      SelectedItem="{Binding SelectedPackageReference}"
+                                      IsReadOnly="True"
+                                      AutoGenerateColumns="False"
+                                      CanUserAddRows="False"
+                                      CanUserDeleteRows="False"
+                                      GridLinesVisibility="Horizontal"
+                                      HeadersVisibility="Column"
+                                      SelectionMode="Single"
+                                      MouseDoubleClick="References_DataGrid_MouseDoubleClick">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Package" Binding="{Binding PackageFileName}" Width="150">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="ToolTip" Value="{Binding PackagePath}"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Export Path" Binding="{Binding ExportPath}" Width="*"/>
+                                    <DataGridTextColumn Header="UIndex" Binding="{Binding ExportUIndex}" Width="56"/>
+                                    <DataGridTextColumn Header="GUID" Binding="{Binding GuidStatus}" Width="84"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Grid>
+                </Grid>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</bases:TrackingNotifyPropertyChangedWindowBase>

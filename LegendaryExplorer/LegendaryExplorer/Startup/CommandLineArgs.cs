@@ -25,6 +25,7 @@ using LegendaryExplorer.Tools.PathfindingEditor;
 using LegendaryExplorer.Tools.Sequence_Editor;
 using LegendaryExplorer.Tools.Soundplorer;
 using LegendaryExplorer.Tools.SFXGalaxyEditor;
+using LegendaryExplorer.Tools.TFCEditor;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
@@ -98,6 +99,9 @@ namespace LegendaryExplorer.Startup
                     case "MaterialEditor":
                         OpenTool<MaterialEditorWindow>(m => m.LoadFile(file.FullName));
                         break;
+                    case "TFCEditor":
+                        OpenTool<TFCEditorWindow>(t => t.LoadFile(file.FullName));
+                        break;
                     default:
                         OpenFile(file.FullName, UIndex);
                         break;
@@ -146,6 +150,9 @@ namespace LegendaryExplorer.Startup
                     case "AssetDB":
                         (new AssetDatabaseWindow()).Show();
                         break;
+                    case "TFCEditor":
+                        OpenTool<TFCEditorWindow>();
+                        break;
                 }
             }
         }
@@ -186,6 +193,9 @@ namespace LegendaryExplorer.Startup
                     var ce = new ConditionalsEditorWindow();
                     ce.Show();
                     ce.LoadFile(fileName);
+                    return true;
+                case ".tfc":
+                    OpenTool<TFCEditorWindow>(t => t.LoadFile(fileName));
                     return true;
                 case ".bin":
                     if (CoalescedEditorWindow.IsCoalescedBinFileName(fileName))
