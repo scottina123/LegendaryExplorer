@@ -29,8 +29,8 @@ public class LevelEditorUpstreamIntegrationTests
         using var volumetric = new TestActor(editor, export, volumetric: true);
         // The window's View options > Show > Hidden actors (upstream's default is off)
         context.ShowHidden = true;
-        // Upstream shows the Volumes and Volumetric meshes categories by default; the fork's View options can still hide them
-        Assert.IsTrue(context.ShowVolumes);
+        // Upstream hides Volumes out of the box and shows Volumetric meshes; the fork's View options can toggle both
+        Assert.IsFalse(context.ShowVolumes);
         Assert.IsTrue(context.ShowVolumetrics);
         context.ShowVolumes = false;
         context.ShowVolumetrics = false;

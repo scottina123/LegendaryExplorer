@@ -887,7 +887,7 @@ public static class ToolSet
         });
         set.Add(new Tool
         {
-            name = "Wwise Graph Editor",
+            name = "Wwise Bank Editor",
             Abbreviation = "wse",
             type = typeof(WwiseEditorWindow),
             icon = Application.Current.FindResource("iconWwiseGraphEditor") as ImageSource,
@@ -895,10 +895,9 @@ public static class ToolSet
             {
                 (new WwiseEditorWindow()).Show();
             },
-            tags = ["developer", "audio", "music", "sound", "wwise", "bank"],
+            tags = ["developer", "audio", "music", "sound", "wwise", "bank", "hirc", "graph"],
             category = "Audio Tools",
-            description = "Wwise Graph Editor currently has no editing functionality. " +
-            "It can be used to help visualize the relationships between HIRC objects as well as their connection to WwiseEvent and WwiseStream Exports."
+            description = "Full-featured LE2 and LE3 WwiseBank authoring tool. Browse and edit Wwise HIRC hierarchies (Events, Actions, Sounds, Containers, Interactive Music, Buses, Attenuations, States), wire relationships in an interactive node graph, import WAV audio natively, and sync paired WwiseEvent/WwiseStream exports."
         });
         set.Add(new Tool
         {

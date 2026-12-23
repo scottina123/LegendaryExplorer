@@ -134,7 +134,7 @@ public class BIKExternalExportLoaderLifetimeTests
             var textures = (ListBox)window.FindName("lstbx_Textures");
             textures.ItemsSource = window.CurrentDataBase.Textures;
             textures.SelectedItem = movie;
-            var viewer = (BIKExternalExportLoader)window.FindName("BIKExternalExportLoaderTab_BIKExternalExportLoader");
+            var viewer = window.EnsureBikExternalControl();
 
             // Closing this unshown window exercises the real selection-clearing path
             // without loading a game database or starting an external player.

@@ -8,6 +8,7 @@ using LegendaryExplorer.Tools.PathfindingEditor;
 using LegendaryExplorer.Tools.PlotEditor;
 using LegendaryExplorer.Tools.SFXGalaxyEditor;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
+using LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
 
@@ -34,6 +35,7 @@ public sealed class ExportOpenInToolAction
 
 public static class PackageEditorOpenInTools
 {
+    public const string AnimationImporterTool = "AnimationImporter";
     public const string DialogueEditorTool = "DialogueEditor";
     public const string FaceFXEditorTool = "FaceFXEditor";
     public const string MeshplorerTool = "Meshplorer";
@@ -50,6 +52,7 @@ public static class PackageEditorOpenInTools
 
     private static readonly ExportOpenInToolAction[] AllActions =
     [
+        new(AnimationImporterTool, "Open in Animation Importer/Exporter", "iconAnimationImporter16"),
         new(DialogueEditorTool, "Open in Dialogue Editor", "iconDialogueEditor16"),
         new(FaceFXEditorTool, "Open in FaceFX Editor", "iconFaceFXEditor16"),
         new(MeshplorerTool, "Open in Mesh Explorer", "iconMeshplorer16"),
@@ -59,7 +62,7 @@ public static class PackageEditorOpenInTools
         new(InterpViewerTool, "Open in Interp Editor", "iconInterpEditor16"),
         new(GestureImporterTool, "Open Gesture Animation Importer", "iconAnimationImporter16"),
         new(PathfindingEditorTool, "Open in Pathfinding Editor", "iconPathfindingEditor16"),
-        new(WwiseEditorTool, "Open in WwiseEditor", "iconWwiseEditor16"),
+        new(WwiseEditorTool, "Open in Wwise Bank Editor", "iconWwiseEditor16"),
         new(LevelEditorTool, "Open in Level Editor", "iconLevelEditor"),
         new(SFXGalaxyEditorTool, "Open in SFXGalaxy Editor", "iconSFXGalaxyEditor"),
         new(MaterialEditorTool, "Open in Material Editor", "iconMaterialEditor16"),
@@ -74,6 +77,7 @@ public static class PackageEditorOpenInTools
 
         return toolName switch
         {
+            AnimationImporterTool => export.ClassName == "AnimSequence",
             DialogueEditorTool => export.ClassName == "BioConversation",
             FaceFXEditorTool => export.ClassName == "FaceFXAnimSet",
             MeshplorerTool => MeshRenderer.CanParseStatic(export),

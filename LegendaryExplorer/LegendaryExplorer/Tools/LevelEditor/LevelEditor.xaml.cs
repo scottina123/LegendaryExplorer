@@ -87,7 +87,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         }
     }
 
-    private bool _showHidden = false;
+    private bool _showHidden = true;
     public bool ShowHidden
     {
         get => _showHidden;
@@ -187,6 +187,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         RenderContext.LightGizmo.OnDragComplete = OnLightGizmoDragComplete;
         RenderContext.SplineGizmo.OnDragComplete = OnSplineGizmoDragComplete;
         InitializeForkState();
+        InitVolumeShapeEditing();
         InitTerrainSculpting();
         ActorsView =CollectionViewSource.GetDefaultView(Actors);
         ActorsView.Filter = ActorFilter;
@@ -217,6 +218,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             UpdatePlacementOptions();
             //(with no level open, the Terrain tab is disabled, so its tool couldn't be clicked off)
             if (OpenFiles.Count == 0) EndSculpting();
+            UpdateActorPicking();
             RefreshCommandStates();
         };
         SyncLevelTabs();
@@ -266,13 +268,26 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         };
     }
 
-    private string FileQueuedForLoad;
+    private IMEPackage PackageQueuedForLoad;
+    private IReadOnlyList<string> FilesQueuedForLoad;
     private int ExportQueuedForFocusing;
 
-    public LevelEditor(ExportEntry exportToLoad) : this()
+    public LevelEditor(ExportEntry exportToLoad) : this(exportToLoad.FileRef)
     {
-        FileQueuedForLoad = exportToLoad.FileRef.FilePath;
         ExportQueuedForFocusing = exportToLoad.UIndex;
+    }
+
+    /// <summary>Opens <paramref name="package"/>, which another tool has open</summary>
+    public LevelEditor(IMEPackage package) : this()
+    {
+        PackageQueuedForLoad = package;
+        package?.RegisterUse();
+    }
+
+    /// <summary>Opens the level files <paramref name="files"/> together</summary>
+    public LevelEditor(IReadOnlyList<string> files) : this()
+    {
+        FilesQueuedForLoad = files;
     }
 
     private void UpdateScene(object sender, float e)
@@ -287,6 +302,8 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
 
     private void RenderScene(object sender, EventArgs e)
     {
+        CheckVolumeShapeEditing();
+        UpdateActorPicking();
         ApplyActorLightingEdits();
         ApplyLightEdits();
         UpdateLightHighlights();
@@ -306,8 +323,14 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         RenderContext.CullingFrustum = UseFrustumCulling ? viewFrustum : null;
         RenderContext.ShowHidden = ShowHidden;
         PrepareForkVisibility();
+        RenderContext.SolidVolumes = SolidVolumes;
         outlinedHitIds.Clear();
-        if (ShowSelectionOutline)
+        //(while picking, the outline is of what a click picks)
+        if (picking is not null)
+        {
+            if (RenderContext.HoveredPick is (var hovered, null)) outlinedHitIds.Add(hovered.HitID);
+        }
+        else if (ShowSelectionOutline)
         {
             foreach (ActorProxy selected in RenderContext.SelectedActors)
             {
@@ -316,9 +339,12 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         }
         RenderContext.SetOutlinedHitIDs(outlinedHitIds);
         visibleActors.Clear();
+        RenderContext.PickedActors.Clear();
         foreach (ActorProxy actor in RenderContext.DrawList_3D)
         {
-            if (RenderContext.IsActorVisible(actor) && IsVisibleInForkView(actor)) visibleActors.Add(actor);
+            if (!RenderContext.IsActorVisible(actor) || !IsVisibleInForkView(actor)) continue;
+            visibleActors.Add(actor);
+            if (picking?.IsPicked(actor) == true) RenderContext.PickedActors.Add(actor);
         }
         Span<RenderPass> passes = ShowCollision
             ? [RenderPass.Base, RenderPass.Hair, RenderPass.Lighting, RenderPass.Decals, RenderPass.Translucent, RenderPass.Collision]
@@ -347,8 +373,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             : (IEnumerable<ActorProxy>)visibleActors;
         foreach (ActorProxy actor in actors)
         {
-            int hitID = actor.HitID;
-            RenderContext.CurrentHitTestId = new Vector3((hitID & 0xFF) / 255f, ((hitID >> 8) & 0xFF) / 255f, ((hitID >> 16) & 0xFF) / 255f);
+            RenderContext.SetHitTestId(actor.HitID);
             //(not while the material editor is open: the selection is often what its edits are seen on. Fork: nor while the actor's live material editor is)
             if (RenderContext.IsActorSelected(actor) && !IsMaterialEditing && !IsLevelMaterialEditorOpen)
             {
@@ -385,7 +410,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
     /// </summary>
     private void PlaceStartingCamera(ExportEntry levelExport)
     {
-        if (pendingRecentCamera is { } recent)
+        if (pendingRecentSet?.Camera is { } recent)
         {
             PlaceCamera(new Vector3(recent.X, recent.Y, recent.Z), recent.Pitch, recent.Yaw);
         }
@@ -535,10 +560,10 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             .SelectMany(index => CreateActorViews(level.Export.FileRef.GetUExport(index), owningFile)).ToList();
         HashSet<string> ignoredActorClasses = actors.Where(a => a.Coverage.Representation == ActorRepresentation.Unsupported)
             .Select(a => a.Export.ClassName).ToHashSet();
-        var actorsByExport = ActorProxy.BuildExportLookup(actors);
+        var bases = new AttachmentLookup(actors);
         foreach (var actor in actors)
         {
-            actor.ResolveAttachment(actorsByExport);
+            actor.ResolveAttachment(bases);
         }
         if (CreateLevelModelView(level, owningFile) is { } bsp) actors.Add(bsp);
 
@@ -740,13 +765,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
                 Actors.AddRange(adding);
             }
 
-            Dictionary<ExportEntry, ActorProxy> byExport = null;
-            foreach (var actor in adding)
-            {
-                if (!actor.HasBaseProperty) continue;
-                if (adding.Count == 1) actor.ResolveAttachment(Actors);
-                else actor.ResolveAttachment(byExport ??= ActorProxy.BuildExportLookup(Actors));
-            }
+            ResolveBases(adding);
 
             if (adding.Count == 1)
             {
@@ -764,6 +783,15 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         });
     }
 
+    private void ResolveBases(IReadOnlyList<ActorProxy> added)
+    {
+        AttachmentLookup bases = null;
+        foreach (var actor in added)
+        {
+            if (actor.HasBase) actor.ResolveAttachment(bases ??= new AttachmentLookup(Actors));
+        }
+    }
+
     //a scene edit has already drawn the views and made them their files' actors
     void IActorEditorContext.OnViewsAttached(IReadOnlyList<ActorProxy> views)
     {
@@ -777,13 +805,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             sorted.Sort((a, b) => a.SortIndex.CompareTo(b.SortIndex));
             Actors.ReplaceAll(sorted);
 
-            Dictionary<ExportEntry, ActorProxy> byExport = null;
-            foreach (var view in added)
-            {
-                if (!view.HasBaseProperty) continue;
-                if (added.Count == 1) view.ResolveAttachment(Actors);
-                else view.ResolveAttachment(byExport ??= ActorProxy.BuildExportLookup(Actors));
-            }
+            ResolveBases(added);
             foreach (var group in added.Where(v => v.OwningFile is not null).GroupBy(v => v.OwningFile))
             {
                 group.Key.ReattachTo(group.ToArray());
@@ -791,6 +813,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         });
         foreach (var light in added.OfType<ILightProxy>()) OnLightEdited(light);
         UpdateGlobalDirtyState();
+        RefreshActorLists();
     }
 
     //the views aren't disposed: the scene edit's caller (an undo step) can attach them again. The scene edit deselected them first (Deselect)
@@ -811,6 +834,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             if (view is ILightProxy light) OnLightEdited(light);
         }
         UpdateGlobalDirtyState();
+        RefreshActorLists();
     }
 
     //without focusing the camera, which would also throw off a drag that's moving the selection
@@ -887,10 +911,19 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
                 e.Handled = true;
                 return;
             }
-            if (placing is not null || sculpting is not null)
+            if (placing is not null || sculpting is not null || picking is not null)
             {
                 EndPlacement();
                 EndSculpting();
+                EndActorPicking();
+                e.Handled = true;
+                return;
+            }
+            //reshaping: lets go of the points, then stops
+            if (IsEditingVolumeShape && Keyboard.FocusedElement is not (TextBoxBase or PasswordBox or ComboBox { IsEditable: true }))
+            {
+                if (HasVolumePointSelection) VolumeGizmo.ClearSelection();
+                else IsEditingVolumeShape = false;
                 e.Handled = true;
                 return;
             }
@@ -902,6 +935,13 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             }
         }
         if (Keyboard.FocusedElement is TextBoxBase or PasswordBox or ComboBox { IsEditable: true }) return;
+        //while reshaping, Delete deletes points, never the volume
+        if (e.Key is Key.Delete && IsEditingVolumeShape)
+        {
+            if (HasVolumePointSelection) DeleteVolumePoints();
+            e.Handled = true;
+            return;
+        }
 
         ICommand command = e.Key switch
         {
@@ -1331,6 +1371,11 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
     private void OnActorPropertyChanged(object sender, PropertyChangedEventArgs e)
     {
         OnForkActorPropertyChanged(e.PropertyName);
+        if (e.PropertyName is nameof(ActorProxy.Shape))
+        {
+            NotifyVolumeShape();
+            return;
+        }
         if (e.PropertyName is not (nameof(ActorProxy.Location) or nameof(ActorProxy.Rotation) or nameof(ActorProxy.DrawScale) or nameof(ActorProxy.DrawScale3D))) return;
         // Which lights reach the selection depends on its bounds. Refreshed once a drag ends
         LightDiagnosticsStale = true;
@@ -1431,6 +1476,8 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
 
         CloseForkEditors();
         CloseAllFiles();
+        PackageQueuedForLoad?.Dispose();
+        PackageQueuedForLoad = null;
         ReleaseAll();
         terrainWindow?.CloseForGood();
         //a search of the game's files for missing assets
@@ -1468,15 +1515,35 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         RenderContext.ActorMenuRequested += ViewportActorMenu;
         RenderContext.RightClickViewport += OnViewportRightClickViewport;
 
-        if (!string.IsNullOrEmpty(FileQueuedForLoad))
+        if (PackageQueuedForLoad is not null || FilesQueuedForLoad is not null)
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
-                _ = LoadFileAsync(FileQueuedForLoad);
-                FileQueuedForLoad = null;
+                if (PackageQueuedForLoad is { } package)
+                {
+                    PackageQueuedForLoad = null;
+                    _ = LoadQueuedPackageAsync(package);
+                }
+                else if (FilesQueuedForLoad is { } files)
+                {
+                    FilesQueuedForLoad = null;
+                    _ = LoadFilesAsync(files);
+                }
 
                 Activate();
             }));
+        }
+    }
+
+    private async Task LoadQueuedPackageAsync(IMEPackage package)
+    {
+        try
+        {
+            await LoadPackageAsync(package);
+        }
+        finally
+        {
+            package.Dispose();
         }
     }
 
@@ -1521,6 +1588,31 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             Settings.LevelEditor_ShowSelectionOutline = value;
             OnPropertyChanged();
         }
+    }
+
+    /// <summary>Draw volumes' faces see-through in their color, kept between sessions</summary>
+    public bool SolidVolumes
+    {
+        get => Settings.LevelEditor_SolidVolumes;
+        set
+        {
+            if (Settings.LevelEditor_SolidVolumes == value) return;
+            Settings.LevelEditor_SolidVolumes = value;
+            OnPropertyChanged();
+        }
+    }
+
+    private void VolumeColors_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new VolumeColorsWindow(OpenFiles.SelectMany(f => f.Actors).Where(a => a.IsVolume)) { Owner = this };
+        dialog.ShowDialog();
+        SceneViewer.Focus();
+    }
+
+    private void CategoryVisibility_Click(object sender, RoutedEventArgs e)
+    {
+        new CategoryVisibilityWindow { Owner = this }.ShowDialog();
+        SceneViewer.Focus();
     }
 
     /// <summary>Units per second the camera flies at, kept between sessions</summary>

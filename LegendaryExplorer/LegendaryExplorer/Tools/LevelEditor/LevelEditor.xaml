@@ -176,7 +176,7 @@
                     <MenuItem Header="Commit Changes" Command="{Binding CommitChangesCommand}" IsEnabled="{Binding IsDirty, Converter={StaticResource BoolEnabledConverter}}"/>
                     <MenuItem Header="Reset Uncommitted Changes..." Click="ResetUncommittedChanges_Click" IsEnabled="{Binding IsDirty}"/>
                 </MenuItem>
-                <MenuItem Header="View" Padding="4">
+                <MenuItem Header="View" Padding="4" SubmenuOpened="ViewMenu_SubmenuOpened">
                     <MenuItem Header="Focus Selected Actor" Command="{Binding FocusSelectedCommand}" InputGestureText="F"/>
                     <MenuItem Header="Top Down" IsCheckable="True" IsChecked="{Binding IsOrthographicView}" InputGestureText="Numpad 5"/>
                     <MenuItem Header="Local Coordinates" IsCheckable="True" IsChecked="{Binding UseLocalCoordsForWidget}" InputGestureText="L"/>
@@ -185,6 +185,16 @@
                     <MenuItem Header="Outliner Pane" IsCheckable="True" IsChecked="{Binding IsOutlinerPaneExpanded, Mode=TwoWay}"/>
                     <MenuItem Header="Details Pane" IsCheckable="True" IsChecked="{Binding IsDetailsPaneExpanded, Mode=TwoWay}"
                               Visibility="{Binding CanEditScene, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                    <MenuItem Header="Show Categories" ItemsSource="{Binding ViewMenuCategories}" IsEnabled="{Binding HasAnyFileOpen}">
+                        <MenuItem.ItemContainerStyle>
+                            <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                <Setter Property="Header" Value="{Binding Name}"/>
+                                <Setter Property="IsCheckable" Value="True"/>
+                                <Setter Property="IsChecked" Value="{Binding IsVisible, Mode=TwoWay}"/>
+                                <Setter Property="StaysOpenOnClick" Value="True"/>
+                            </Style>
+                        </MenuItem.ItemContainerStyle>
+                    </MenuItem>
                     <Separator/>
                     <MenuItem Header="Open Selected Actor in Package Editor" Command="{Binding OpenInPackageEditorCommand}"/>
                     <MenuItem Header="Terrain Editor..." Command="{Binding OpenTerrainEditorCommand}" IsEnabled="{Binding CanEditScene}"
@@ -212,6 +222,8 @@
                 </MenuItem>
                 <MenuItem Header="_Settings" Padding="4">
                     <MenuItem Header="Controller Bindings..." Click="ControllerBindings_Click"/>
+                    <MenuItem Header="Volume Colors..." Click="VolumeColors_Click" ToolTip="Choose the color each type of volume is drawn in"/>
+                    <MenuItem Header="Default Category Visibility..." Click="CategoryVisibility_Click" ToolTip="Choose which outliner categories are visible when you open a level set"/>
                 </MenuItem>
                 <MenuItem Header="_Help" Padding="4">
                     <MenuItem Header="Level Editor Help" Click="Help_Click"/>
@@ -541,8 +553,10 @@
                                           ToolTip="Draw collision geometry"/>
                                 <CheckBox Content="Selection outline" Margin="4,1" IsChecked="{Binding ShowSelectionOutline}"
                                           ToolTip="Outline the selected actor, as well as tinting it"/>
-                                <CheckBox Content="Selected light's reach" Margin="4,1,4,5" IsChecked="{Binding ShowLightReach}"
+                                <CheckBox Content="Selected light's reach" Margin="4,1" IsChecked="{Binding ShowLightReach}"
                                           ToolTip="Tint and outline the meshes the selected light is eligible to light"/>
+                                <CheckBox Content="Solid volumes" Margin="4,1,4,5" IsChecked="{Binding SolidVolumes}"
+                                          ToolTip="Fill volumes' faces see-through in their color. Only their outlines can be clicked"/>
 
                                 <Separator Margin="0,4,0,4"/>
                                 <CheckBox Content="Use in-game mesh shaders" Margin="4,1,4,5"
@@ -1067,6 +1081,17 @@
                         </StackPanel>
                     </Border>
                 </Grid>
+                <Border Grid.Column="6" Panel.ZIndex="10" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                        Background="#D5161B22" CornerRadius="4" Padding="12,8" Margin="10,12"
+                        Visibility="{Binding IsPickingActors, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Done" Click="EndActorPicking_Click" VerticalAlignment="Center" Margin="14,0,0,0" ToolTip="Stop picking actors (Esc)"/>
+                        <StackPanel>
+                            <TextBlock Text="{Binding PickPrompt}" Foreground="White" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding PickStatus}" Foreground="#97D3FF" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
                 <Border Grid.Column="6" Panel.ZIndex="10" VerticalAlignment="Top" Margin="8" Padding="8" CornerRadius="4"
                         HorizontalAlignment="Left" Width="760" MaxWidth="{Binding ActualWidth, ElementName=SceneViewer}"
                         Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
@@ -1567,10 +1592,13 @@
                         </StackPanel>
                     </GroupBox>
                     </WrapPanel>
-                    <!--upstream detail panels: mesh and material choices, decal, spline, the light's channels and shadows, and actor lighting-->
+                    <!--upstream detail panels: visibility, mesh and material choices, attachments, decal, spline, volume shape, the light's channels and shadows, and actor lighting-->
+                    <local:VisibilityPanel/>
                     <local:MeshPanel/>
+                    <local:AttachmentPanel/>
                     <local:DecalPanel/>
                     <local:SplinePanel/>
+                    <local:VolumePanel/>
                     <local:LightPanel/>
                     <local:ActorLightingPanel/>
                         </StackPanel>

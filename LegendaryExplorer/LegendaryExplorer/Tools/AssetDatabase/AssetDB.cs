@@ -41,6 +41,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         public List<MeshRecord> Meshes { get; set; } = new();
 
+        public List<FaceFXAssetRecord> FaceFXAssets { get; set; } = new();
+
         public List<ParticleSysRecord> Particles { get; set; } = new();
 
         public List<TextureRecord> Textures { get; set; } = new();
@@ -96,6 +98,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             Materials.Clear();
             MaterialBoolSpecs.Clear();
             Meshes.Clear();
+            FaceFXAssets.Clear();
             Particles.Clear();
             Textures.Clear();
             GUIElements.Clear();
@@ -119,6 +122,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             Materials.AddRange(from.Materials);
             MaterialBoolSpecs.AddRange(from.MaterialBoolSpecs);
             Meshes.AddRange(from.Meshes);
+            FaceFXAssets.AddRange(from.FaceFXAssets);
             Particles.AddRange(from.Particles);
             Textures.AddRange(from.Textures);
             GUIElements.AddRange(from.GUIElements);
@@ -575,6 +579,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public string ParentPath { get; set; }
 
         /// <summary>
+        /// Whether it's inside an LE3 RvrEffectsMaterialUser (a CombinedEffect material, an instance of one, or the multiplexor): drawn only as what the
+        /// user is swapped to, so the Level Editor's asset pickers don't offer it as a material of its own
+        /// </summary>
+        public bool IsEffectsVariant { get; set; }
+
+        /// <summary>
         /// Containing memory package
         /// </summary>
         public string ParentPackage { get; set; }
@@ -709,6 +719,30 @@ namespace LegendaryExplorer.Tools.AssetDatabase
     public sealed record MeshUsage(int FileKey, int UIndex, bool IsInMod) : IAssetUsage
     {
         public MeshUsage() : this(default, default, default) { }
+    }
+
+    /// <summary>A FaceFXAsset, a face's FaceFX actor, which the FaceFX editor's animation preview picks</summary>
+    public class FaceFXAssetRecord : IAssetRecord
+    {
+        public string InstancedFullPath { get; set; }
+
+        public bool IsModOnly { get; set; }
+
+        [IgnoredMember] public IEnumerable<IAssetUsage> AssetUsages => Usages;
+        public List<FaceFXAssetUsage> Usages { get; set; } = new();
+
+        public FaceFXAssetRecord(string instancedFullPath)
+        {
+            InstancedFullPath = instancedFullPath;
+        }
+
+        public FaceFXAssetRecord()
+        { }
+    }
+
+    public sealed record FaceFXAssetUsage(int FileKey, int UIndex, bool IsInMod) : IAssetUsage
+    {
+        public FaceFXAssetUsage() : this(default, default, default) { }
     }
 
     public class ParticleSysRecord : IAssetRecord

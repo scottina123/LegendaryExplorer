@@ -46,7 +46,7 @@ public partial class BinaryInterpreterWPF
         }
     }
 
-    private void AttachWwiseStreamReference(BinInterpNode node, ExportEntry stream, bool includeStreamPathInHeader = false)
+    internal static void AttachWwiseStreamReference(BinInterpNode node, ExportEntry stream, bool includeStreamPathInHeader = false)
     {
         if (node is null || stream?.ClassName != "WwiseStream")
         {

@@ -207,6 +207,7 @@ DataContext="{Binding RelativeSource={RelativeSource Self}}">
         <MenuItem Header="Dump TOC file" Click="DumpTOC_Click" ToolTip="Prompts for a .bin TOC file and writes a text dump of its hash buckets and file entries (offsets, flags, sizes, SHA1 hashes, and filenames) to a .txt file beside it."/>
         <MenuItem Header="Export BioMorphFace to PSK with UModel" Click="ExportBioMorphFace_Click" ToolTip="Must have BioMorphFace selected and UModel installed"/>
         <MenuItem Header="Replace all wems" Click="ReplaceAllWems_Click" ToolTip="ME3/LE2/LE3 only. Prompts for a folder of .wem files and replaces audio on every WwiseStream in the open package whose instanced name matches a .wem filename, preserving embedded or local AFC storage."/>
+        <MenuItem Header="Export all WwiseBanks (all files, all games)" Click="DumpWwiseBanks_Click" ToolTip="Scans all official packages across games and exports all WwiseBank binary files to a selected folder."/>
     </MenuItem>
     <MenuItem Header="Squid's new and exciting ways to break stuff">
         <MenuItem Header="Export to glTF/glb (no textures)" Click="ExportGltf_Click" ToolTip="Export a mesh as a glTF/glb file. quick, small files."/>

@@ -888,8 +888,13 @@
                                 <Border BorderThickness="1" Background="{StaticResource LexCheckerboardBrush}" MinWidth="16"
                                         BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}">
                                     <Grid>
-                                        <Border Background="{TemplateBinding PreviewColorBrush}"/>
-                                        <Border x:Name="HdrBadge" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="1" Padding="2,0"
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.ColumnSpan="2" Background="{TemplateBinding PreviewColorBrush}"/>
+                                        <Border Grid.Column="0" Background="{TemplateBinding OpaquePreviewColorBrush}"/>
+                                        <Border x:Name="HdrBadge" Grid.ColumnSpan="2" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="1" Padding="2,0"
                                                 Visibility="Collapsed" Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
                                             <TextBlock Text="HDR" FontSize="8" FontWeight="Bold"
                                                        Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>

@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
+using LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;

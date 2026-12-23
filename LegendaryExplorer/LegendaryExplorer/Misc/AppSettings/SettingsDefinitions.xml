@@ -115,6 +115,9 @@
   <setting name="LevelEditor_ShowOpenLevelsPane" type="bool" defaultvalue="true"/>
   <setting name="LevelEditor_ShowOutlinerPane" type="bool" defaultvalue="true"/>
   <setting name="LevelEditor_ShowDetailsPane" type="bool" defaultvalue="true"/>
+  <setting name="LevelEditor_SolidVolumes" type="bool" defaultvalue="true"/>
+  <setting name="LevelEditor_VolumeColors" type="Dictionary&lt;string, string&gt;" defaultvalue="new Dictionary&lt;string, string&gt;()"/>
+  <setting name="LevelEditor_CategoryVisibility" type="Dictionary&lt;string, string&gt;" defaultvalue="new Dictionary&lt;string, string&gt;()"/>
 
   <!-- Lightmass Baker specific settings -->
   <setting name="LightmassBaker_OpenPreviewAfterBake" type="bool" defaultvalue="true"/>

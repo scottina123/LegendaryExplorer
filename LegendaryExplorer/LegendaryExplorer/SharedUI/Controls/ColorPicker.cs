@@ -1209,6 +1209,12 @@ namespace LegendaryExplorer.SharedUI.Controls
         /// <summary>The selected colour as its swatch shows it (see <see cref="ColorUtilities.ToPreviewColor"/>).</summary>
         public Brush PreviewColorBrush => (Brush)GetValue(PreviewColorBrushProperty);
 
+        private static readonly DependencyPropertyKey OpaquePreviewColorBrushPropertyKey = DependencyProperty.RegisterReadOnly(nameof(OpaquePreviewColorBrush), typeof(Brush),
+            typeof(ColorPicker), new FrameworkPropertyMetadata(Brushes.Transparent));
+        public static readonly DependencyProperty OpaquePreviewColorBrushProperty = OpaquePreviewColorBrushPropertyKey.DependencyProperty;
+        /// <summary><see cref="PreviewColorBrush"/> with alpha forced opaque so low/zero-alpha colours stay identifiable.</summary>
+        public Brush OpaquePreviewColorBrush => (Brush)GetValue(OpaquePreviewColorBrushProperty);
+
         #endregion
 
         #region Drop-down
@@ -1451,13 +1457,21 @@ namespace LegendaryExplorer.SharedUI.Controls
             SetValue(SelectedColorTextPropertyKey, color is { } c ? FormatColorText(c) : string.Empty);
             SetValue(IsCurrentColorHdrPropertyKey, color is { } hdr && Kind == ColorPickerKind.HdrFloat && ColorUtilities.IsHdrColor(hdr));
             Brush preview = Brushes.Transparent;
+            Brush opaquePreview = Brushes.Transparent;
             if (color is { } p)
             {
-                var brush = new SolidColorBrush(ColorUtilities.ToPreviewColor(p, Kind, UseSrgbPreview));
+                Color previewColor = ColorUtilities.ToPreviewColor(p, Kind, UseSrgbPreview);
+                var brush = new SolidColorBrush(previewColor);
                 brush.Freeze();
                 preview = brush;
+
+                previewColor.A = 255;
+                var opaqueBrush = new SolidColorBrush(previewColor);
+                opaqueBrush.Freeze();
+                opaquePreview = opaqueBrush;
             }
             SetValue(PreviewColorBrushPropertyKey, preview);
+            SetValue(OpaquePreviewColorBrushPropertyKey, opaquePreview);
         }
 
         //a Byte picker names a named colour; otherwise it's the kind's code, whatever made the colour

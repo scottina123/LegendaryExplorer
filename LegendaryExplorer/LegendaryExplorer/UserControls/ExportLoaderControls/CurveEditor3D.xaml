@@ -5,6 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
+        xmlns:soundpanel="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel"
         xmlns:scene3D="clr-namespace:LegendaryExplorer.Tools.LevelEditor.Scene3D"
         mc:Ignorable="d"
         d:DesignHeight="600" d:DesignWidth="1000"
@@ -489,8 +490,8 @@
                         <DockPanel Margin="8">
                             <TextBlock DockPanel.Dock="Top" Text="Dialogue Actors" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
                             <StackPanel DockPanel.Dock="Bottom" Visibility="Collapsed">
-                                <exportLoaderControls:Soundpanel x:Name="DialoguePreviewSoundpanel" MiniPlayerMode="True"/>
-                                <exportLoaderControls:Soundpanel x:Name="FaceOnlyVoSoundpanel" MiniPlayerMode="True"/>
+                                <soundpanel:Soundpanel x:Name="DialoguePreviewSoundpanel" MiniPlayerMode="True"/>
+                                <soundpanel:Soundpanel x:Name="FaceOnlyVoSoundpanel" MiniPlayerMode="True"/>
                             </StackPanel>
                             <ListBox x:Name="DialoguePreviewActorListBox" DisplayMemberPath="DisplayName"
                                      SelectionChanged="DialoguePreviewActorListBox_SelectionChanged"/>

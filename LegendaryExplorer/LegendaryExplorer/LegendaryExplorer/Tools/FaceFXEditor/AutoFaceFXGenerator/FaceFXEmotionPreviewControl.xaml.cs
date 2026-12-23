@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
+using LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel;
 using LegendaryExplorerCore.Audio;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;

@@ -523,7 +523,7 @@ namespace LegendaryExplorer.UserControls.SharedToolControls
             pin.Click += (_, _) => TogglePinItem(item);
             menu.Items.Add(pin);
             menu.Items.Add(new Separator());
-            menu.Items.Add(new MenuItem { Header = "Open file location", Icon = FindResource("WindowsExplorerMenuIcon"), Command = OpenRecentItemLocationCommand, CommandParameter = item.Path });
+            menu.Items.Add(new MenuItem { Header = "Open file location", Icon = TryFindResource("WindowsExplorerMenuIcon"), Command = OpenRecentItemLocationCommand, CommandParameter = item.Path });
             menu.Items.Add(new MenuItem { Header = "Copy file path", Command = CopyRecentItemPathCommand, CommandParameter = item.Path });
             menu.Items.Add(new MenuItem { Header = "Copy file name", Command = CopyRecentItemNameCommand, CommandParameter = item.Path });
             return menu;
@@ -705,6 +705,8 @@ namespace LegendaryExplorer.UserControls.SharedToolControls
             }
         }
 
+        internal Func<string, bool> PathExists { get; set; }
+
         /// <summary>
         /// Adds a new item to the recents list in the appropriate position.
         /// </summary>
@@ -719,6 +721,10 @@ namespace LegendaryExplorer.UserControls.SharedToolControls
             }
             else
             {
+                if (string.IsNullOrEmpty(path) || !(PathExists?.Invoke(path) ?? (IsFolderRecents ? Directory.Exists(path) : File.Exists(path))))
+                {
+                    return;
+                }
                 // Remove the new recent from the list if it exists - as we will re-insert it (at the front)
                 RecentItems.ReplaceAll(RecentItems.Where(x =>
                     !x.Path.Equals(path, StringComparison.InvariantCultureIgnoreCase)).ToList());

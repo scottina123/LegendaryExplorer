@@ -2,6 +2,8 @@
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
+using LegendaryExplorer.Tools.AssetDatabase;
+using LegendaryExplorer.Tools.LevelEditor;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorer.UnrealExtensions;
 using LegendaryExplorer.UserControls.SharedToolControls;
@@ -30,6 +32,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Xml.Linq;
+using LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel;
 using Point = System.Windows.Point;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
@@ -342,32 +345,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         #endregion
 
-        private void BrowseFxAsset_Click(object sender, RoutedEventArgs e)
-        {
-            if (CurrentLoadedExport == null) return;
-            Window owner = sender as Window ?? Window.GetWindow(this);
-            if (CurrentLoadedExport.Game == MEGame.LE3)
-            {
-                BrowseLE3FxAsset(owner);
-                return;
-            }
-
-            var ofd = AppDirectories.GetOpenPackageDialog();
-            if (DirectoryMemory.ShowDialog(ofd) != true) return;
-
-            using var pkg = MEPackageHandler.OpenMEPackage(ofd.FileName);
-            var export = EntrySelector.GetEntry<ExportEntry>(
-                owner, pkg,
-                "Select FaceFX Asset",
-                x => x.ClassName == "FaceFXAsset" && !x.IsDefaultObject);
-
-            if (export != null)
+        private void BrowseFxAsset_Click(object sender, RoutedEventArgs e) =>
+            PickPreviewAsset("FaceFxAsset for the animation preview", AssetKind.FaceFXAsset, (export, label) =>
             {
                 _fxActorForPreview = export.GetBinaryData<FaceFXAsset>();
-                PreviewFxAssetLabel = $"{Path.GetFileName(ofd.FileName)}: {export.ObjectNameString}";
+                PreviewFxAssetLabel = label;
                 UpdateAnimationPreview();
-            }
-        }
+            });
 
         private static bool IsPreviewFxAssetPackage(IMEPackage package) =>
             package.Game != MEGame.LE3
@@ -434,45 +418,74 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void BrowseSkelMesh_Click(object sender, RoutedEventArgs e)
         {
-            if (CurrentLoadedExport == null) return;
-            bool isLE3 = CurrentLoadedExport.Game == MEGame.LE3;
-            string packagePath;
-            if (isLE3)
-            {
-                packagePath = Path.Combine(AppContext.BaseDirectory, "WwiseTestData", "LE3Morphs.pcc");
-            }
-            else
-            {
-                var ofd = AppDirectories.GetOpenPackageDialog();
-                if (DirectoryMemory.ShowDialog(ofd) != true) return;
-                packagePath = ofd.FileName;
-            }
-
-            try
-            {
-                using var pkg = MEPackageHandler.OpenMEPackage(packagePath);
-                if (isLE3 && pkg.Game != MEGame.LE3)
-                {
-                    throw new InvalidDataException("WwiseTestData/LE3Morphs.pcc must be an LE3 package.");
-                }
-                var export = EntrySelector.GetEntry<ExportEntry>(
-                    Window.GetWindow(this), pkg,
-                    isLE3 ? "Select a skeletal mesh from LE3Morphs.pcc" : "Select Skeletal Mesh",
-                    x => x.ClassName == "SkeletalMesh" && !x.IsDefaultObject);
-
-                if (export != null)
+            //with a FaceFxAsset, only meshes with at least as many bones as it drives: that rules out props cheaply, without opening them
+            int bones = _fxActorForPreview is null ? 0 : BonesDriven(_fxActorForPreview);
+            PickPreviewAsset(bones > 0 ? $"Head mesh for {PreviewFxAssetLabel} (at least {bones} bones)" : "Head mesh for the animation preview",
+                AssetKind.SkeletalMesh, (export, label) =>
                 {
                     animPreview?.LoadSkeletalMesh(export);
-                    PreviewSkelMeshLabel = $"{Path.GetFileName(packagePath)}: {export.ObjectNameString}";
+                    PreviewSkelMeshLabel = label;
                     UpdateAnimationPreview();
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(Window.GetWindow(this), $"Could not load preview meshes from {packagePath}: {ex.Message}",
-                    "Select Skeletal Mesh");
-            }
+                }, bones > 0 ? choice => HasEnoughBones(choice, bones) : null);
         }
+
+        /// <summary>How many bones a FaceFxAsset's animations drive (its reference bones), which the mesh they're played on has to have</summary>
+        internal static int BonesDriven(FaceFXAsset fxAsset) => fxAsset.RefBones?.Select(b => b.RefBone.BoneName).Distinct().Count() ?? 0;
+
+        /// <summary>
+        /// Whether a skeletal mesh choice may have <paramref name="bones"/> bones, as far as the asset database knows: one it has no record of is kept
+        /// </summary>
+        internal static bool HasEnoughBones(AssetChoice choice, int bones) => choice.Indexed?.BoneCount is not { } count || count >= bones;
+
+        //the games whose missing or outdated asset database the user declined to rebuild, which pickers don't ask about again
+        private readonly HashSet<MEGame> declinedAssetDatabasePrompts = [];
+
+        /// <summary>
+        /// Picks an asset of the kind for the animation preview with the asset picker, from this file, its non-localized file (listed next), or anywhere in
+        /// its game, then reads it with <paramref name="read"/>, given the export and a label for it. Another file's is read from that file, which is open
+        /// only while it's read
+        /// </summary>
+        private void PickPreviewAsset(string title, AssetKind kind, Action<ExportEntry, string> read, Func<AssetChoice, bool> filter = null)
+        {
+            if (Pcc is null) return;
+            var reference = AssetPickerWindow.Pick(Window.GetWindow(this), declinedAssetDatabasePrompts,
+                new AssetPickRequest(title, Pcc, kind) { OnlyRead = true, RelatedFile = NonLocalizedFile(Pcc.FilePath, Pcc.Game), Filter = filter }, chosen => chosen);
+            if (reference is null) return;
+            using var cache = new PackageCache();
+            var export = reference.Find(cache) switch
+            {
+                ExportEntry found => found,
+                ImportEntry import => EntryImporter.ResolveImport(import, cache),
+                _ => null
+            };
+            if (export is null)
+            {
+                MessageBox.Show(Window.GetWindow(this), $"{reference.Description} couldn't be found.", "Animation preview", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            read(export, reference.Description);
+        }
+
+        /// <summary>
+        /// The non-localized file of a localized one (Name_LOC_INT.pcc's Name.pcc), which has the FaceFX assets and meshes its lines are played on. For
+        /// the copy the game loads, the one the game loads with it; for any other copy (a mod's working copy, or one a DLC overrides), the one beside it,
+        /// else the one the game loads. Null for a file that isn't localized, or if there's none
+        /// </summary>
+        internal static string NonLocalizedFile(string filePath, MEGame game)
+        {
+            if (filePath is null || LocalizedFileName().Match(Path.GetFileNameWithoutExtension(filePath)) is not { Success: true } match) return null;
+            string fileName = match.Groups[1].Value + Path.GetExtension(filePath);
+            var loaded = MELoadedFiles.GetFilesLoadedInGame(game);
+            bool isMounted = loaded.TryGetValue(Path.GetFileName(filePath), out string mountedLocalized)
+                && string.Equals(Path.GetFullPath(mountedLocalized), Path.GetFullPath(filePath), StringComparison.OrdinalIgnoreCase);
+            bool hasMounted = loaded.TryGetValue(fileName, out string mounted);
+            if (isMounted && hasMounted) return mounted;
+            string beside = Path.Combine(Path.GetDirectoryName(filePath)!, fileName);
+            return File.Exists(beside) ? beside : hasMounted ? mounted : null;
+        }
+
+        [GeneratedRegex(@"^(.+)_LOC_[A-Z]{3}$", RegexOptions.IgnoreCase)]
+        private static partial Regex LocalizedFileName();
 
         private void LoadFaceFXAnimset()
         {

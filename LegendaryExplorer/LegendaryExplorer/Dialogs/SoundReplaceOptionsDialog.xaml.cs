@@ -1,11 +1,17 @@
-﻿using System.IO;
+﻿using System;
+using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using LegendaryExplorer.SharedUI;
+using LegendaryExplorer.SharedUI.Bases;
+using LegendaryExplorer.UnrealExtensions;
+using Microsoft.WindowsAPICodePack.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
-using Microsoft.WindowsAPICodePack.Dialogs;
+using LegendaryExplorerCore.Sound.Wwise;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Dialogs
 {
@@ -110,6 +116,42 @@ namespace LegendaryExplorer.Dialogs
         {
             Owner = w;
             Game_Combobox.IsEnabled = false;
+        }
+
+        internal static async Task ConvertFolderAsync(WPFBase owner, MEGame game = MEGame.LE3)
+        {
+            using var folder = new CommonOpenFileDialog("Select a folder of audio files") { IsFolderPicker = true };
+            if (DirectoryMemory.ShowDialog(folder, owner) != CommonFileDialogResult.Ok) return;
+
+            var dialog = new SoundReplaceOptionsDialog(showUpdateEvents: false, game: game)
+            {
+                Owner = owner,
+                Title = "Convert audio folder"
+            };
+            if (dialog.ShowDialog() != true) return;
+            var settings = dialog.ChosenSettings;
+            if (!WwiseConversion.SupportsEncoding(settings.TargetGame))
+            {
+                MessageBox.Show(owner, $"Wwise audio encoding is not supported for {settings.TargetGame}.",
+                    "Wwise conversion failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            owner.SetBusy("Converting audio files");
+            try
+            {
+                string output = await AudioImport.ConvertFolderAsync(settings.TargetGame, folder.FileName,
+                    settings.TargetSamplerate);
+                MessageBox.Show(owner, $"Converted files are in\n{output}", dialog.Title);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(owner, ex.Message, "Wwise conversion failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                owner.EndBusy();
+            }
         }
 
         public ICommand ConvertAudioCommand { get; private set; }

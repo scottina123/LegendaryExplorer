@@ -283,7 +283,7 @@ public partial class MeshRenderer
                 if (voice != null)
                 {
                     // Reuse Soundpanel's Wwise/AFC and ISACT resolution and decoding without creating another viewport.
-                    using var decoder = new Soundpanel { PlayBackOnlyMode = true };
+                    using var decoder = new Soundpanel.Soundpanel { PlayBackOnlyMode = true };
                     decoder.LoadExport(voice);
                     if (voice.ClassName == "SoundNodeWave" && decoder.ExportInfoListBox.SelectedItem == null)
                         decoder.ExportInfoListBox.SelectedItem = decoder.ExportInformationList.OfType<ISACTListBankChunk>().FirstOrDefault();

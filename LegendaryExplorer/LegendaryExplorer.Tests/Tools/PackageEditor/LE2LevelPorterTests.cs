@@ -348,18 +348,13 @@ public class LE2LevelPorterTests
 
         // Build a minimal v134 WwiseBank with:
         // 1. ActorMixer (IHasNode) using LE2 Ambiences - Streaming
-        // 2. MusicSwitch (EmptyHircItem) using LE2 Music at offset 4
+        // 2. MusicSwitch (IHasNode) using LE2 Music
         // 3. Action (IsBus=true) targeting LE2 Ambiences - NonStreaming
         var actorMixer = new ActorMixer { Id = 0x1001 };
         actorMixer.NodeBaseParameters.OverrideBusId = le2AmbStream;
 
-        byte[] musicSwitchData = new byte[12];
-        musicSwitchData[0] = 0x06; // uFlags
-        musicSwitchData[1] = 0x00; // bIsOverrideParentFX
-        musicSwitchData[2] = 0x00; // uNumFx
-        musicSwitchData[3] = 0x00; // bOverrideAttachmentParams
-        BinaryPrimitives.WriteUInt32LittleEndian(musicSwitchData.AsSpan(4, 4), le2Music);
-        var musicSwitch = new EmptyHircItem { Id = 0x1002, Data = musicSwitchData };
+        var musicSwitch = new MusicSwitch { Id = 0x1002 };
+        musicSwitch.NodeBaseParameters.OverrideBusId = le2Music;
 
         var busAction = new WwiserAction
         {
@@ -399,9 +394,9 @@ public class LE2LevelPorterTests
         Assert.IsNotNull(reparsedMixer);
         Assert.AreEqual(le3AmbStream, reparsedMixer.NodeBaseParameters.OverrideBusId);
 
-        var reparsedMusic = reparsed.HIRC.Items[1].Item as EmptyHircItem;
+        var reparsedMusic = reparsed.HIRC.Items[1].Item as MusicSwitch;
         Assert.IsNotNull(reparsedMusic);
-        Assert.AreEqual(le3Music, BinaryPrimitives.ReadUInt32LittleEndian(reparsedMusic.Data.AsSpan(4, 4)));
+        Assert.AreEqual(le3Music, reparsedMusic.NodeBaseParameters.OverrideBusId);
 
         var reparsedAction = reparsed.HIRC.Items[2].Item as WwiserAction;
         Assert.IsNotNull(reparsedAction);

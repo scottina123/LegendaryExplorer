@@ -72,6 +72,7 @@ using MessageBoxImage = System.Windows.MessageBoxImage;
 using LegendaryExplorer.Tools.ObjectReferenceViewer;
 using LegendaryExplorer.Tools.PackageEditor.Experiments;
 using LegendaryExplorer.Tools.Dialogue_Editor.DialogueEditorExperiments;
+using LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel;
 using System.Windows.Media;
 using TextureImage = LegendaryExplorerCore.Textures.Image;
 using Texture2D = LegendaryExplorerCore.Unreal.Classes.Texture2D;
@@ -1793,6 +1794,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             switch (toolName)
             {
+                case PackageEditorOpenInTools.AnimationImporterTool:
+                    if (exp.ClassName == "AnimSequence")
+                    {
+                        ShowAndActivateTool(new AnimationImporterExporter.AnimationImporterExporterWindow(exp));
+                    }
+                    break;
                 case PackageEditorOpenInTools.SequenceEditorTool:
                     if (PackageEditorOpenInTools.TryGetSequenceEditorTargetExport(exp, out var sequenceTarget))
                     {
@@ -1804,7 +1811,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     {
                         var p = new InterpEditor.InterpEditorWindow();
                         ShowAndActivateTool(p);
-                        p.LoadFile(Pcc.FilePath);
+                        p.LoadPackage(Pcc);
                         if (exp.ObjectName == "InterpData")
                         {
                             p.SelectedInterpData = exp;
@@ -6672,6 +6679,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
+            EnsureExportLoadersInitialized();
+
             if (CurrentView == CurrentViewMode.Names)
             {
                 LeftSideList_ItemsSource.ReplaceAll(NamesList);
@@ -9057,42 +9066,56 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void OpenInAfterMenuClosed(string myValue)
         {
+            // Each tool gets this window's package, not its file path: a package from an SFAR or memory has no file that leads to it
             switch (myValue)
             {
-                case "SequenceEditor":
-                    var seqEditor = new Sequence_Editor.SequenceEditorWPF(Pcc);
-                    ShowAndActivateTool(seqEditor);
+                case "AnimationImporter":
+                    var animationImporter = new AnimationImporterExporter.AnimationImporterExporterWindow();
+                    ShowAndActivateTool(animationImporter);
+                    animationImporter.LoadPackage(Pcc);
+                    break;
+                case "DialogueEditor":
+                    var dialogueEditor = new DialogueEditorWindow();
+                    ShowAndActivateTool(dialogueEditor);
+                    dialogueEditor.LoadPackage(Pcc);
                     break;
                 case "FaceFXEditor":
                     var facefxEditor = new FaceFXEditor.FaceFXEditorWindow();
-                    facefxEditor.LoadFile(Pcc.FilePath);
                     ShowAndActivateTool(facefxEditor);
+                    facefxEditor.LoadPackage(Pcc);
                     break;
-                case "SoundplorerWPF":
-                    var soundplorerWPF = new Soundplorer.SoundplorerWPF();
-                    soundplorerWPF.LoadFile(Pcc.FilePath);
-                    ShowAndActivateTool(soundplorerWPF);
-                    break;
-                case "DialogueEditor":
-                    var dialogueEditorWPF = new DialogueEditorWindow();
-                    dialogueEditorWPF.LoadFile(Pcc.FilePath);
-                    ShowAndActivateTool(dialogueEditorWPF);
-                    break;
-                case "PathfindingEditor":
-                    var pathEditor = new PathfindingEditor.PathfindingEditorWindow(Pcc);
-                    ShowAndActivateTool(pathEditor);
+                case "InterpEditor":
+                    var interpEditor = new InterpEditor.InterpEditorWindow();
+                    ShowAndActivateTool(interpEditor);
+                    interpEditor.LoadPackage(Pcc);
                     break;
                 case "LevelEditor":
-                    var levelEditor = new LevelEditor.LevelEditor();
-                    ShowAndActivateTool(levelEditor);
-                    _ = levelEditor.LoadFileAsync(Pcc.FilePath);
+                    ShowAndActivateTool(new LevelEditor.LevelEditor(Pcc));
+                    break;
+                case "MaterialEditor":
+                    MaterialEditorWindow.Open(Pcc);
                     break;
                 case "Meshplorer":
                     var meshplorer = new MeshplorerWindow();
-                    meshplorer.LoadFile(Pcc.FilePath);
                     ShowAndActivateTool(meshplorer);
+                    meshplorer.LoadPackage(Pcc);
                     break;
-
+                case "PathfindingEditor":
+                    ShowAndActivateTool(new PathfindingEditor.PathfindingEditorWindow(Pcc));
+                    break;
+                case "SequenceEditor":
+                    ShowAndActivateTool(new Sequence_Editor.SequenceEditorWPF(Pcc));
+                    break;
+                case "SoundplorerWPF":
+                    var soundplorer = new Soundplorer.SoundplorerWPF();
+                    ShowAndActivateTool(soundplorer);
+                    soundplorer.LoadPackage(Pcc);
+                    break;
+                case "WwiseEditor":
+                    var wwiseEditor = new WwiseEditor.WwiseEditorWindow();
+                    ShowAndActivateTool(wwiseEditor);
+                    wwiseEditor.LoadPackage(Pcc);
+                    break;
             }
         }
 
@@ -9311,37 +9334,6 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
         }
 
-        private void AdjustWwiseSettings_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not MenuItem { Parent: ContextMenu contextMenu } ||
-                !TryGetContextMenuExport(contextMenu, out var export))
-            {
-                return;
-            }
-
-            Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
-            {
-                bool changed = export.ClassName switch
-                {
-                    "WwiseBank" => WwiseEditor.WwiseEditorWindow.TryAdjustBankSettings(this, export),
-                    "WwiseEvent" => WwiseEditor.WwiseEditorWindow.TryAdjustEventSettings(this, export),
-                    _ => false
-                };
-                if (!changed)
-                {
-                    return;
-                }
-
-                StatusBar_LeftMostText.Text = $"Updated settings for {export.ObjectName.Instanced}";
-                if (ReferenceEquals(export, SelectedItem?.Entry) ||
-                    GetSelected(out int selectedIndex) && selectedIndex == export.UIndex)
-                {
-                    Preview(true);
-                }
-            }));
-            e.Handled = true;
-        }
-
         private void EntryContextMenu_Opened(object sender, RoutedEventArgs e)
         {
             if (sender is not ContextMenu contextMenu)
@@ -9383,13 +9375,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             var goToWwiseEventMenuItem = contextMenu.Items
                 .OfType<MenuItem>()
                 .FirstOrDefault(item => Equals(item.Tag, "GoToWwiseEvent"));
-            var adjustWwiseBankSettingsMenuItem = contextMenu.Items
-                .OfType<MenuItem>()
-                .FirstOrDefault(item => Equals(item.Tag, "AdjustWwiseBankSettings"));
-            var adjustWwiseEventSettingsMenuItem = contextMenu.Items
-                .OfType<MenuItem>()
-                .FirstOrDefault(item => Equals(item.Tag, "AdjustWwiseEventSettings"));
-            if (changeLinksMenuItem is null && matchMicMenuItem is null && restoreMaterialMenuItem is null && addMissingTexturesMenuItem is null && stripLightmapMenuItem is null && stripShadowmapMenuItem is null && copyObjectNameMenuItem is null && copyFullPathMenuItem is null && renameObjectMenuItem is null && goToWwiseStreamMenuItem is null && goToWwiseEventMenuItem is null && adjustWwiseBankSettingsMenuItem is null && adjustWwiseEventSettingsMenuItem is null)
+            if (changeLinksMenuItem is null && matchMicMenuItem is null && restoreMaterialMenuItem is null && addMissingTexturesMenuItem is null && stripLightmapMenuItem is null && stripShadowmapMenuItem is null && copyObjectNameMenuItem is null && copyFullPathMenuItem is null && renameObjectMenuItem is null && goToWwiseStreamMenuItem is null && goToWwiseEventMenuItem is null)
             {
                 return;
             }
@@ -9476,20 +9462,6 @@ namespace LegendaryExplorer.Tools.PackageEditor
             if (goToWwiseEventMenuItem is not null)
             {
                 ConfigureWwiseEventNavigationMenu(goToWwiseEventMenuItem, export);
-            }
-
-            if (adjustWwiseBankSettingsMenuItem is not null)
-            {
-                adjustWwiseBankSettingsMenuItem.Visibility = export?.ClassName == "WwiseBank"
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-            }
-
-            if (adjustWwiseEventSettingsMenuItem is not null)
-            {
-                adjustWwiseEventSettingsMenuItem.Visibility = export?.ClassName == "WwiseEvent"
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
             }
         }
 

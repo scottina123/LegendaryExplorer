@@ -205,12 +205,6 @@ namespace LegendaryExplorer.Misc
                 SObj.CommentTextColor = palette.GraphComment;
                 SObj.BoxTextColor = palette.GraphText;
 
-                WwiseHircObjNode.NodeBrushColor = palette.GraphNode;
-                WwiseHircObjNode.TitleBoxBrushColor = palette.GraphTitleBox;
-                WwiseHircObjNode.CommentTextColor = palette.GraphComment;
-                WwiseHircObjNode.BoxTextColor = palette.GraphText;
-                WwiseHircObjNode.ConnectionColor = palette.GraphConnection;
-
                 DBox.lineColor = DarkThemePalette.DialogueLine;
                 DObj.linkTextColor = DarkThemePalette.DialogueLinkText;
                 DObj.paraintColor = DarkThemePalette.DialogueParaint;
@@ -235,13 +229,6 @@ namespace LegendaryExplorer.Misc
                 SObj.TitleBoxBrushColor = Color.FromArgb(112, 112, 112);
                 SObj.CommentTextColor = Color.FromArgb(25, 25, 112);
                 SObj.BoxTextColor = Color.FromArgb(255, 255, 255);
-
-                // Wwise Graph Editor light theme (original colors)
-                WwiseHircObjNode.NodeBrushColor = Color.FromArgb(140, 140, 140);
-                WwiseHircObjNode.TitleBoxBrushColor = Color.FromArgb(112, 112, 112);
-                WwiseHircObjNode.CommentTextColor = Color.FromArgb(74, 63, 190);
-                WwiseHircObjNode.BoxTextColor = Color.FromArgb(255, 255, 128);
-                WwiseHircObjNode.ConnectionColor = Color.Black;
 
                 // Dialogue Editor light theme
                 DBox.lineColor = Color.White;

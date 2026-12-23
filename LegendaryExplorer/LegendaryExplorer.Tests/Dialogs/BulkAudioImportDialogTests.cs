@@ -1582,7 +1582,7 @@ public class BulkAudioImportDialogTests
         var method = typeof(WwiseBankImport).GetMethod("FindOrCreateEventExport",
             BindingFlags.NonPublic | BindingFlags.Static);
         Assert.IsNotNull(method);
-        var wwiseEvent = method.Invoke(null, [package, parent, "VO_1850000_m_Play"]) as ExportEntry;
+        var wwiseEvent = method.Invoke(null, [package, parent, "VO_1850000_m_Play", false]) as ExportEntry;
 
         Assert.IsNotNull(wwiseEvent);
         Assert.AreEqual("WwiseEvent", wwiseEvent.ClassName);

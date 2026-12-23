@@ -69,7 +69,6 @@ namespace LegendaryExplorer.Tools.Meshplorer
             }
         }
 
-        private string FileQueuedForLoad;
         private ExportEntry ExportQueuedForFocusing;
 
         /// <summary>
@@ -105,7 +104,7 @@ namespace LegendaryExplorer.Tools.Meshplorer
 
         public MeshplorerWindow(ExportEntry exportToLoad) : this()
         {
-            FileQueuedForLoad = exportToLoad.FileRef.FilePath;
+            QueuePackageForLoad(exportToLoad.FileRef);
             ExportQueuedForFocusing = exportToLoad;
         }
 
@@ -281,7 +280,12 @@ namespace LegendaryExplorer.Tools.Meshplorer
             }
         }
 
-        public void LoadFile(string s, int goToIndex = 0)
+        public void LoadFile(string s, int goToIndex = 0) => Load(s, null, goToIndex);
+
+        /// <summary>Opens <paramref name="package"/>, which another tool has open</summary>
+        public void LoadPackage(IMEPackage package, int goToIndex = 0) => Load(package.FilePath, package, goToIndex);
+
+        private void Load(string s, IMEPackage package, int goToIndex)
         {
             if (!EndInlineMeshNameEdit(commit: true))
                 return;
@@ -291,10 +295,10 @@ namespace LegendaryExplorer.Tools.Meshplorer
                 //BusyText = "Loading " + Path.GetFileName(s);
                 //IsBusy = true;
                 StatusBar_LeftMostText.Text =
-                    $"Loading {Path.GetFileName(s)} ({FileSize.FormatSize(new FileInfo(s).Length)})";
+                    package is null ? $"Loading {Path.GetFileName(s)} ({FileSize.FormatSize(new FileInfo(s).Length)})" : $"Loading {Path.GetFileName(s)}";
                 Dispatcher.Invoke(new Action(() => { }), DispatcherPriority.ContextIdle, null);
                 ClearTextureSidePane();
-                LoadMEPackage(s);
+                LoadMEPackage(s, package);
 
                 MeshExports.ReplaceAll(Pcc.Exports.Where(Mesh3DViewer.CanParse));
 
@@ -438,13 +442,12 @@ namespace LegendaryExplorer.Tools.Meshplorer
 
         private void MeshplorerWPF_OnLoaded(object sender, RoutedEventArgs e)
         {
-            if (!string.IsNullOrEmpty(FileQueuedForLoad))
+            if (HasQueuedPackage)
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
                 {
                     //Wait for all children to finish loading
-                    LoadFile(FileQueuedForLoad);
-                    FileQueuedForLoad = null;
+                    LoadQueuedPackage(package => LoadPackage(package));
 
                     if (MeshExports.Contains(ExportQueuedForFocusing))
                     {

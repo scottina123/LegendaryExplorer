@@ -270,10 +270,10 @@ public class InterpreterObjectNavigationTests
         byte[] originalBinary = binarySource.Data.ToArray();
         var binaryNodes = new[]
         {
-            new BinInterpNode(0, "Export reference", BinaryInterpreterWPF.NodeType.StructLeafObject),
-            new BinInterpNode(4, "Import reference", BinaryInterpreterWPF.NodeType.ArrayLeafObject),
-            new BinInterpNode(8, "Null reference", BinaryInterpreterWPF.NodeType.StructLeafObject),
-            new BinInterpNode(12, "Invalid reference", BinaryInterpreterWPF.NodeType.StructLeafObject)
+            new BinInterpNode(0, "Export reference", NodeType.StructLeafObject),
+            new BinInterpNode(4, "Import reference", NodeType.ArrayLeafObject),
+            new BinInterpNode(8, "Null reference", NodeType.StructLeafObject),
+            new BinInterpNode(12, "Invalid reference", NodeType.StructLeafObject)
         };
         var previousWindows = Application.Current.Windows.OfType<PackageEditorWindow>().ToHashSet();
         try

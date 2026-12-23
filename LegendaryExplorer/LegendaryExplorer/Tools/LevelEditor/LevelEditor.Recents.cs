@@ -40,6 +40,9 @@ public class RecentFileSet
     /// <summary>Where the camera was when the set was last closed. Null for a set never closed since this was recorded</summary>
     public RecentCameraView Camera { get; set; }
 
+    /// <summary>What was shown and hidden when the set was last closed. Null for a set never closed since this was recorded</summary>
+    public RecentVisibility Visibility { get; set; }
+
     /// <summary>Where the first file is: Basegame, the DLC folder it's in, or its directory if it's outside the game</summary>
     [JsonIgnore]
     public string LocationText => FilePaths.Count == 0 ? "" : DescribeLocation(Game, FilePaths[0]);
@@ -91,6 +94,13 @@ public class RecentFileSetGroup(MEGame? game, bool isPinned = false, bool isLeve
     public ObservableCollectionExtended<RecentFileSet> Items { get; } = [];
 }
 
+/// <summary>Whether each outliner category was visible, by name, and whether hidden actors were shown</summary>
+public class RecentVisibility
+{
+    public Dictionary<string, bool> Categories { get; set; } = [];
+    public bool ShowHidden { get; set; } = true;
+}
+
 public partial class LevelEditor
 {
     /// <summary>Each game keeps this many recent sets</summary>
@@ -119,8 +129,10 @@ public partial class LevelEditor
         set => SetProperty(ref _selectedRecentSetGroup, value);
     }
 
-    /// <summary>The camera of the recent set being opened, which its first file starts at instead of the level's own view</summary>
-    private RecentCameraView pendingRecentCamera;
+    /// <summary>
+    /// The recent set being opened. Its first file starts at its camera instead of the level's own view, with its visibility instead of the defaults
+    /// </summary>
+    private RecentFileSet pendingRecentSet;
 
     private static string RecentSetsFile => Path.Combine(
         Directory.CreateDirectory(Path.Combine(AppDirectories.AppDataFolder, "LevelEditor")).FullName,
@@ -207,26 +219,20 @@ public partial class LevelEditor
 
     private void RecordCurrentFilesAsRecent()
     {
-        if (OpenFiles.Count == 0) return;
+        if (OpenFiles.Count == 0 || OpenFiles.Any(f => string.IsNullOrEmpty(f.FilePath) || !File.Exists(f.FilePath))) return;
         var currentPaths = OpenFiles.Select(f => f.FilePath).ToList();
 
-        //(the set keeps its camera until it's closed again)
-        RecentCameraView camera = FindRecentSet(currentPaths[0])?.Camera;
-        for (int i = RecentSets.Count - 1; i >= 0; i--)
-        {
-            var existing = RecentSets[i].FilePaths;
-            if (existing.Count > 0 && IsSameFile(existing[0], currentPaths[0]))
-            {
-                RecentSets.RemoveAt(i);
-            }
-        }
+        //(the set keeps its camera and visibility until it's closed again)
+        RecentFileSet previous = FindRecentSet(currentPaths[0]);
+        RecentSets.RemoveAll(set => set.FilePaths.Count > 0 && IsSameFile(set.FilePaths[0], currentPaths[0]));
 
         RecentSets.Insert(0, new RecentFileSet
         {
             Game = Game,
             FilePaths = currentPaths,
             ReadOnlyFilePaths = OpenFiles.Where(f => f.IsMarkedReadOnly).Select(f => f.FilePath).ToList(),
-            Camera = camera
+            Camera = previous?.Camera,
+            Visibility = previous?.Visibility
         });
 
         // Each game keeps its own history, like the shared recent-items control
@@ -244,13 +250,33 @@ public partial class LevelEditor
 
     private static bool IsSameFile(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Stores where the camera is with the open files' recent set, which reopening it from Recent returns to</summary>
-    private void RememberCameraInRecents()
+    /// <summary>Stores where the camera is, and what's shown and hidden, with the open files' recent set, which reopening it from Recent returns to</summary>
+    private void RememberViewInRecents()
     {
-        if (IsBakePreview || OpenFiles.Count == 0 || FindRecentSet(OpenFiles[0].FilePath) is not { } set) return;
+        if (IsBakePreview || OpenFiles.Count == 0 || OpenFiles[0].FilePath is null || FindRecentSet(OpenFiles[0].FilePath) is not { } set) return;
         (Vector3 position, float pitch, float yaw) = RenderContext.Camera.PerspectiveView;
         set.Camera = new RecentCameraView { X = position.X, Y = position.Y, Z = position.Z, Pitch = pitch, Yaw = yaw };
+        set.Visibility = new RecentVisibility
+        {
+            Categories = OutlinerCategories.All.ToDictionary(category => category, category => RenderContext.GetCategoryState(category).IsVisible),
+            ShowHidden = ShowHidden
+        };
         SaveRecentSets();
+    }
+
+    /// <summary>
+    /// What's shown and hidden as the first file opens: as it was when the recent set being opened was last closed, else the settings' default categories,
+    /// with hidden actors shown
+    /// </summary>
+    private void SetStartingVisibility()
+    {
+        RecentVisibility recent = pendingRecentSet?.Visibility;
+        foreach (string category in OutlinerCategories.All)
+        {
+            RenderContext.GetCategoryState(category).IsVisible =
+                recent?.Categories?.TryGetValue(category, out bool visible) == true ? visible : OutlinerCategories.IsVisibleByDefault(category);
+        }
+        ShowHidden = recent?.ShowHidden ?? true;
     }
 
     private async void OpenRecentFileSet(RecentFileSet set) => await OpenRecentFileSetAsync(set);
@@ -265,12 +291,14 @@ public partial class LevelEditor
         string loadingPath = null;
         try
         {
-            //(this stores the camera of the files open now, which may be this set)
+            //(this stores the view of the files open now, which may be this set)
             CloseAllFiles();
 
             using var guard = new RenderGuard(this);
 
-            pendingRecentCamera = cameraPreset == null ? set.Camera : null;
+            pendingRecentSet = cameraPreset == null
+                ? set
+                : new RecentFileSet { Game = set.Game, FilePaths = set.FilePaths, ReadOnlyFilePaths = set.ReadOnlyFilePaths, Visibility = set.Visibility };
             var paths = set.FilePaths.Where(File.Exists).ToList();
             for (int i = 0; i < paths.Count; i++)
             {
@@ -296,7 +324,7 @@ public partial class LevelEditor
         }
         finally
         {
-            pendingRecentCamera = null;
+            pendingRecentSet = null;
         }
     }
 

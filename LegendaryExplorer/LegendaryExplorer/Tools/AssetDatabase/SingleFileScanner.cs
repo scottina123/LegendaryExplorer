@@ -255,6 +255,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private static readonly PropActionScanner PropActionScannerInstance = new();
         private static readonly BioMorphScanner BioMorphScannerInstance = new();
         private static readonly BioPlanetScanner BioPlanetScannerInstance = new();
+        private static readonly FaceFXAssetScanner FaceFXAssetScannerInstance = new();
 
         // Kept for compatibility/reflection if inspected externally.
         private static readonly List<AssetScanner> Scanners =
@@ -263,6 +264,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             MaterialScannerInstance,
             AnimationScannerInstance,
             MeshScannerInstance,
+            FaceFXAssetScannerInstance,
             VFXScannerInstance,
             TextureScannerInstance,
             GUIScannerInstance,
@@ -278,7 +280,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         ];
 
         [Flags]
-        private enum ScannerMask : ushort
+        private enum ScannerMask : uint
         {
             None = 0,
             Material = 1 << 0,
@@ -296,7 +298,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             BioMorph = 1 << 12,
             BioPlanet = 1 << 13,
             TlkBinaryMap = 1 << 14,
-            GestureConversationAux = 1 << 15
+            GestureConversationAux = 1 << 15,
+            FaceFXAsset = 1 << 16
         }
 
         private sealed class ClassScanMeta
@@ -560,6 +563,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                                     AnimationScannerInstance.ScanExport(esi, dbScanner, _options);
                                 if ((mask & ScannerMask.Mesh) != 0)
                                     MeshScannerInstance.ScanExport(esi, dbScanner, _options);
+                                if ((mask & ScannerMask.FaceFXAsset) != 0)
+                                    FaceFXAssetScannerInstance.ScanExport(esi, dbScanner, _options);
                                 if ((mask & ScannerMask.VFX) != 0)
                                     VFXScannerInstance.ScanExport(esi, dbScanner, _options);
                                 if ((mask & ScannerMask.Texture) != 0)
@@ -662,6 +667,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     mask |= ScannerMask.Animation;
                 if (className is "SkeletalMesh" or "StaticMesh")
                     mask |= ScannerMask.Mesh;
+                if (className == "FaceFXAsset")
+                    mask |= ScannerMask.FaceFXAsset;
                 if (className is "ParticleSystem" or "RvrClientEffect" or "BioVFXTemplate")
                     mask |= ScannerMask.VFX;
                 if (className is "Texture2D" or "LightMapTexture2D" or "ShadowMapTexture2D" or "TerrainWeightMapTexture" or "TextureFlipBook" or "TextureCube" or "TextureMovie")

@@ -1,11 +1,12 @@
-﻿using NAudio.Wave;
-using System;
+﻿using System;
 using System.IO;
+using LegendaryExplorer.UnrealExtensions;
 using LegendaryExplorerCore.Audio;
 using NAudio.Vorbis;
-using NVorbis;
+using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 
-namespace LegendaryExplorer.UserControls.ExportLoaderControls
+namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
 {
     public class SoundpanelAudioPlayer
     {
@@ -17,43 +18,48 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public PlaybackStopTypes PlaybackStopType { get; set; }
 
         public WaveStream _audioFileReader { get; set; }
-        private WaveOutEvent _output;
+        private IWavePlayer _output;
+        internal Exception PlaybackError { get; private set; }
 
         public event Action PlaybackResumed;
         public event Action PlaybackStopped;
         public event Action PlaybackPaused;
 
-        private WaveChannel32 waveChannel;
+        private VolumeSampleProvider samples;
 
-        public SoundpanelAudioPlayer(Stream audioBuffer, float volume)
+        public SoundpanelAudioPlayer(Stream audioBuffer, float volume) : this(audioBuffer, new WaveOutEvent())
         {
-            _output = new WaveOutEvent();
+        }
+
+        internal SoundpanelAudioPlayer(Stream audioBuffer, IWavePlayer output, Func<ISampleProvider, ISampleProvider> effect = null)
+        {
+            _output = output;
             _output.PlaybackStopped += _output_PlaybackStopped;
-
-            if (audioBuffer.CanSeek)
+            try
             {
-                audioBuffer.Position = 0;
-            }
-
-            if (audioBuffer is RawSourceWaveStream rwss)
-            {
-                _output.Init(rwss);
-            }
-            else
-            {
-                if (audioBuffer is OggWaveStream)
+                if (audioBuffer.CanSeek)
                 {
-                    _audioFileReader = new VorbisWaveReader(audioBuffer);
+                    audioBuffer.Position = 0;
+                }
+                if (audioBuffer is RawSourceWaveStream rwss)
+                {
+                    if (effect == null) _output.Init(rwss);
+                    else _output.Init(effect(rwss.ToPlaybackSamples()));
                 }
                 else
                 {
-                    _audioFileReader = new WaveFileReader(audioBuffer);
+                    _audioFileReader = audioBuffer is OggWaveStream
+                        ? new VorbisWaveReader(audioBuffer)
+                        : new WaveFileReader(audioBuffer);
+                    var playback = _audioFileReader.ToPlaybackSamples();
+                    samples = new VolumeSampleProvider(effect == null ? playback : effect(playback));
+                    _output.Init(samples);
                 }
-                //for debugging
-                //audioBuffer.WriteToFile(@"C:\users\Mgamerz\desktop\out.wav");
-                waveChannel = new WaveChannel32(_audioFileReader);
-                waveChannel.PadWithZeroes = false;
-                _output.Init(waveChannel);
+            }
+            catch
+            {
+                Dispose();
+                throw;
             }
 
             PlaybackStopType = PlaybackStopTypes.PlaybackStoppedReachingEndOfFile;
@@ -61,12 +67,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public void Play(PlaybackState playbackState, double currentVolumeLevel)
         {
+            SetVolume((float)currentVolumeLevel);
             if (playbackState == PlaybackState.Stopped || playbackState == PlaybackState.Paused)
             {
                 _output.Play();
             }
-
-            waveChannel.Volume = (float)currentVolumeLevel;
 
             if (PlaybackResumed != null)
             {
@@ -76,6 +81,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void _output_PlaybackStopped(object sender, StoppedEventArgs e)
         {
+            PlaybackError = e.Exception;
             Dispose();
             if (PlaybackStopped != null)
             {
@@ -127,6 +133,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             if (_output != null)
             {
+                _output.PlaybackStopped -= _output_PlaybackStopped;
                 if (_output.PlaybackState == PlaybackState.Playing)
                 {
                     _output.Stop();
@@ -160,9 +167,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public float GetVolume()
         {
-            if (waveChannel != null)
+            if (samples != null)
             {
-                return waveChannel.Volume;
+                return samples.Volume;
             }
             return 1;
         }
@@ -177,9 +184,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public void SetVolume(float value)
         {
-            if (waveChannel != null)
+            if (samples != null)
             {
-                waveChannel.Volume = value;
+                samples.Volume = value;
             }
         }
     }

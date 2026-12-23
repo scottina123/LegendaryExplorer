@@ -163,6 +163,7 @@ public partial class LevelEditor
             CancelViewportDrag();
             EndPlacement(release: false);
             EndSculpting();
+            EndActorPicking();
             placing = option;
             option.IsPlacing = true;
             placingAsset = asset;

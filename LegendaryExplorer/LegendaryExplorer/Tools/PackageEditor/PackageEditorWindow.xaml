@@ -24,6 +24,7 @@
         xmlns:materialGraph="clr-namespace:LegendaryExplorer.Tools.MaterialEditor"
         mc:Ignorable="d"
         xmlns:global="clr-namespace:LegendaryExplorer"
+        xmlns:soundpanel="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel"
         Icon="pack://application:,,,/Tools/Icons/16x16/PackageEditor_Icon_16.ico"
         Title="" Height="720" Width="1100"
         Style="{DynamicResource AudemusToolWindowStyle}"
@@ -160,6 +161,7 @@
             <MenuItem Header="Add name" ToolTip="Add a name to this package" Command="{Binding AddNameCommand}" CommandParameter="FromContextMenu" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Header="Edit name" ToolTip="Edits the string this name represents" Command="{Binding EditNameCommand}" SharedUI:Bindings.VisibilityToEnabled="True"/>
 
+            <MenuItem Icon="{StaticResource AnimationImporterMenuIcon}" Header="Open in Animation Importer/Exporter" Command="{Binding OpenExportInCommand}" CommandParameter="AnimationImporter" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Icon="{StaticResource DialogueEditorMenuIcon}" Header="Open in Dialogue Editor" Command="{Binding OpenExportInCommand}" CommandParameter="DialogueEditor" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Icon="{StaticResource FaceFXEditorMenuIcon}" Header="Open in FaceFX Editor" Command="{Binding OpenExportInCommand}" CommandParameter="FaceFXEditor" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Icon="{StaticResource MeshplorerMenuIcon}" Header="Open in Mesh Explorer" Command="{Binding OpenExportInCommand}" CommandParameter="Meshplorer" SharedUI:Bindings.VisibilityToEnabled="True"/>
@@ -187,9 +189,7 @@
             <MenuItem Icon="{StaticResource AnimationImporterMenuIcon}" Header="Open Gesture Animation Importer" ToolTip="Open the Gesture Animation Importer for this BioEvtSysTrackGesture" Command="{Binding OpenGestureImporterCommand}" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Header="Add Gesture Track to Favorites..." ToolTip="Save this BioEvtSysTrackGesture as a named favorite" Command="{Binding AddGestureTrackFavoriteCommand}" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Icon="{StaticResource PathfindingEditorMenuIcon}" Header="Open in Pathfinding Editor" Command="{Binding OpenExportInCommand}" CommandParameter="PathfindingEditor" SharedUI:Bindings.VisibilityToEnabled="True"/>
-            <MenuItem Icon="{StaticResource WwiseEditorMenuIcon}" Header="Open in WwiseEditor" Command="{Binding OpenExportInCommand}" CommandParameter="WwiseEditor" SharedUI:Bindings.VisibilityToEnabled="True"/>
-            <MenuItem Header="Adjust Bank Settings..." ToolTip="Adjust routing and audio processing for this WwiseBank" Click="AdjustWwiseSettings_Click" Tag="AdjustWwiseBankSettings" Visibility="Collapsed"/>
-            <MenuItem Header="Adjust Event Settings..." ToolTip="Adjust routing and audio processing for the Sound objects played by this WwiseEvent" Click="AdjustWwiseSettings_Click" Tag="AdjustWwiseEventSettings" Visibility="Collapsed"/>
+            <MenuItem Icon="{StaticResource WwiseEditorMenuIcon}" Header="Open in Wwise Bank Editor" Command="{Binding OpenExportInCommand}" CommandParameter="WwiseEditor" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Header="Go to WwiseStream" ToolTip="Go to the WwiseStream referenced by this WwiseEvent" Click="GoToWwiseStream_Click" Tag="GoToWwiseStream" Visibility="Collapsed"/>
             <MenuItem Header="Go to WwiseEvent" ToolTip="Go to the WwiseEvent that plays this WwiseStream" Click="GoToWwiseEvent_Click" Tag="GoToWwiseEvent" Visibility="Collapsed"/>
             <MenuItem Icon="{StaticResource LevelEditorMenuIcon}" Header="Open in Level Editor" Command="{Binding OpenExportInCommand}" CommandParameter="LevelEditor" SharedUI:Bindings.VisibilityToEnabled="True"/>
@@ -296,13 +296,17 @@
                     <MenuItem Header="Open file location" Command="{Binding OpenCurrentFileLocationCommand}" ToolTip="{Binding CurrentPackageFilePath, StringFormat=Open containing folder for {0}}"/>
                     <MenuItem Header="Copy file name" Command="{Binding CopyCurrentFileNameCommand}"/>
                     <MenuItem Header="Open in...">
+                        <MenuItem Header="Animation Importer/Exporter" Tag="AnimationImporter" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource AnimationImporterMenuIcon}"/>
                         <MenuItem Header="Dialogue Editor" Tag="DialogueEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource DialogueEditorMenuIcon}"/>
                         <MenuItem Header="FaceFX Editor" Tag="FaceFXEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource FaceFXEditorMenuIcon}"/>
+                        <MenuItem Header="Interp Editor" Tag="InterpEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource InterpEditorMenuIcon}"/>
+                        <MenuItem Header="Level Editor" Tag="LevelEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource LevelEditorMenuIcon}"/>
+                        <MenuItem Header="Material Editor" Tag="MaterialEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource MaterialEditorMenuIcon}"/>
                         <MenuItem Header="Meshplorer" Tag="Meshplorer" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource MeshplorerMenuIcon}"/>
                         <MenuItem Header="Pathfinding Editor" Tag="PathfindingEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource PathfindingEditorMenuIcon}"/>
-                        <MenuItem Header="Level Editor" Tag="LevelEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource LevelEditorMenuIcon}"/>
-                        <MenuItem Header="Soundplorer" Tag="SoundplorerWPF" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource SoundplorerMenuIcon}"/>
                         <MenuItem Header="Sequence Editor" Tag="SequenceEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource SequenceEditorMenuIcon}"/>
+                        <MenuItem Header="Soundplorer" Tag="SoundplorerWPF" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource SoundplorerMenuIcon}"/>
+                        <MenuItem Header="Wwise Bank Editor" Tag="WwiseEditor" Click="OpenIn_Clicked" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}" Icon="{StaticResource WwiseEditorMenuIcon}"/>
                     </MenuItem>
                     <Separator />
                     <MenuItem Name="Recents_MenuItem" Header="Recent" IsEnabled="false"/>

@@ -38,6 +38,7 @@ public class MeshplorerWindowTests
             ShowInTaskbar = false
         };
         var recents = (RecentsControl)window.FindName("RecentsController");
+        recents.PathExists = _ => true;
         var renderer = (MeshRenderer)window.FindName("Mesh3DViewer");
         var animationButton = (Button)renderer.AdditionalToolbarContent;
         var toolbarPresenter = (ContentPresenter)renderer.FindName("AdditionalToolbarContentPresenter");

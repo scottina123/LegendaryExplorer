@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Xml.Linq;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Sound.Wwise;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 
@@ -126,6 +127,7 @@ namespace LegendaryExplorerCore.Audio
             var soundBankChunk = infoDoc.Root.Descendants("SoundBank").FirstOrDefault(b => b.Element("ShortName").Value == bankName);
 
             var localization = GetMELocalizationFromWwiseLocalization(soundBankChunk.Attribute("Language").Value);
+            bool localised = localization != MELocalization.None;
             var eventInfos = soundBankChunk.Element("IncludedEvents").Descendants("Event").Select(x => new
             {
                 Id = uint.Parse(x.Attribute("Id")?.Value),
@@ -178,7 +180,7 @@ namespace LegendaryExplorerCore.Audio
             bankExport ??= package.FindExport($"{parentPackage.InstancedFullPath}.{bankName}", "WwiseBank");
             if (bankExport == null)
             {
-                bankExport = ExportCreator.CreateExport(package, bankName, "WwiseBank", parentPackage, indexed: false);
+                bankExport = WwisePackageSync.CreateAudioExport(package, bankName, "WwiseBank", parentPackage, localised);
             }
 
             if (targetBankExport == null)
@@ -233,14 +235,23 @@ namespace LegendaryExplorerCore.Audio
                 }
                 foreach (var streamInfo in referencedStreamingAudio)
                 {
+                    // A localized bank may share language-independent SFX with other languages.
+                    bool streamLocalised = string.IsNullOrWhiteSpace(streamInfo.Language)
+                        ? localised
+                        : !streamInfo.Language.Trim().Equals("SFX", StringComparison.OrdinalIgnoreCase);
                     var exportName = GetExportNameFromShortname(streamInfo.Shortname);
                     var streamExport = package.FindExport($"{parentPackage.InstancedFullPath}.{exportName}",
                         "WwiseStream");
                     bool newStreamExport = false;
                     if (streamExport == null)
                     {
-                        streamExport = ExportCreator.CreateExport(package, exportName, "WwiseStream", parentPackage, indexed: false);
+                        streamExport = WwisePackageSync.CreateAudioExport(package, exportName, "WwiseStream", parentPackage, streamLocalised);
                         newStreamExport = true;
+                    }
+                    else if (!importNewStreamsOnly && WwisePackageSync.IsSupportedGame(package.Game))
+                    {
+                        if (streamLocalised) streamExport.ObjectFlags |= UnrealFlags.EObjectFlags.LocalizedResource;
+                        else streamExport.ObjectFlags &= ~UnrealFlags.EObjectFlags.LocalizedResource;
                     }
 
                     PropertyCollection p = new PropertyCollection();
@@ -311,7 +322,7 @@ namespace LegendaryExplorerCore.Audio
             parentPackage = bankExport.Parent; //Events go next to bank. Reset.
             foreach (var eventInfo in eventInfos)
             {
-                var eventExport = FindOrCreateEventExport(package, parentPackage, eventInfo.Name);
+                var eventExport = FindOrCreateEventExport(package, parentPackage, eventInfo.Name, localised);
 
                 PropertyCollection p = new PropertyCollection();
                 if (package.Game.IsLEGame3())
@@ -405,14 +416,13 @@ namespace LegendaryExplorerCore.Audio
         }
 
         private static ExportEntry FindOrCreateEventExport(IMEPackage package, IEntry parentPackage,
-            string eventName)
+            string eventName, bool localised)
         {
             // A WwiseStream may legitimately have the same name and parent. The class-specific
             // lookup prevents that stream from being reused as the event export.
             string eventPath = $"{parentPackage.InstancedFullPath}.{eventName}";
             return package.FindExport(eventPath, "WwiseEvent")
-                   ?? ExportCreator.CreateExport(package, eventName, "WwiseEvent", parentPackage,
-                       indexed: false);
+                   ?? WwisePackageSync.CreateAudioExport(package, eventName, "WwiseEvent", parentPackage, localised);
         }
 
         /// <summary>

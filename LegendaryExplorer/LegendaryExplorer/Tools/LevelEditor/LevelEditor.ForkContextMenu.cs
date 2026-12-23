@@ -254,6 +254,15 @@ public partial class LevelEditor
             contextMenu.Items.Add(snapHereItem);
         }
 
+        // Upstream's interactive volume reshaping directly in the viewport
+        if (CanEditScene && MenuShowEditShape)
+        {
+            var editShapeItem = CommandMenuItem(MenuEditShapeHeader, EditVolumeShapeCommand, actor, MenuEditShapeRefusal, null,
+                "Edit the volume's vertices, edges and faces directly in the viewport");
+            editShapeItem.IsEnabled = MenuCanEditShape;
+            contextMenu.Items.Add(editShapeItem);
+        }
+
         // Upstream's Terrain editor (which replaced the Terrain tab), on the terrain clicked
         if (CanEditScene && actor is TerrainProxy { IsDisposed: false, PendingDeletion: null })
             contextMenu.Items.Add(new MenuItem { Header = "Open Terrain Editor", Command = OpenTerrainEditorForCommand, CommandParameter = actor });

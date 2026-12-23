@@ -31,13 +31,6 @@ public partial class LevelEditorRenderContext : IVfxDepthStateProvider
 
     #region Hit proxies
 
-    /// <summary>Registers a hit proxy drawn by the caller (with <see cref="IHitProxy.HitID"/> as its hit color). Returns its ID</summary>
-    public int AddHitProxy(IHitProxy hitProxy)
-    {
-        hitProxy.HitID = HitProxies.Add(hitProxy);
-        return hitProxy.HitID;
-    }
-
     public void RemoveHitProxy(IHitProxy hitProxy)
     {
         if (hitProxy.HitID > 0)

@@ -48,7 +48,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public int Offset { get; set; } = -1;
 
         public int Length { get; set; }
-        public BinaryInterpreterWPF.NodeType Tag { get; set; }
+        public NodeType Tag { get; set; }
 
         private bool _isVisible = true;
         public bool IsVisible
@@ -79,9 +79,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public bool IsWwiseStreamReference => ReferencedWwiseStreamUIndex > 0;
         public bool IsObjectReference => ReferencedEntryUIndex.HasValue || IsWwiseStreamReference
-            || Tag is BinaryInterpreterWPF.NodeType.ArrayLeafObject
-                or BinaryInterpreterWPF.NodeType.StructLeafObject
-                or BinaryInterpreterWPF.NodeType.ObjectProperty;
+            || Tag is NodeType.ArrayLeafObject
+                or NodeType.StructLeafObject
+                or NodeType.ObjectProperty;
         /// <summary>
         /// Indicates that this object reference is a material slot and can use the material picker.
         /// </summary>
@@ -109,21 +109,21 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
-        public bool IsInlineEditable => Tag is BinaryInterpreterWPF.NodeType.ArrayLeafObject
-            or BinaryInterpreterWPF.NodeType.ArrayLeafName
-            or BinaryInterpreterWPF.NodeType.ArrayLeafEnum
-            or BinaryInterpreterWPF.NodeType.ArrayLeafBool
-            or BinaryInterpreterWPF.NodeType.ArrayLeafFloat
-            or BinaryInterpreterWPF.NodeType.ArrayLeafInt
-            or BinaryInterpreterWPF.NodeType.ArrayLeafByte
-            or BinaryInterpreterWPF.NodeType.StructLeafInt
-            or BinaryInterpreterWPF.NodeType.StructLeafFloat
-            or BinaryInterpreterWPF.NodeType.StructLeafObject
-            or BinaryInterpreterWPF.NodeType.StructLeafName
-            or BinaryInterpreterWPF.NodeType.StructLeafBool
-            or BinaryInterpreterWPF.NodeType.StructLeafByte
-            or BinaryInterpreterWPF.NodeType.StructLeafEnum
-            or BinaryInterpreterWPF.NodeType.Guid;
+        public bool IsInlineEditable => Tag is NodeType.ArrayLeafObject
+            or NodeType.ArrayLeafName
+            or NodeType.ArrayLeafEnum
+            or NodeType.ArrayLeafBool
+            or NodeType.ArrayLeafFloat
+            or NodeType.ArrayLeafInt
+            or NodeType.ArrayLeafByte
+            or NodeType.StructLeafInt
+            or NodeType.StructLeafFloat
+            or NodeType.StructLeafObject
+            or NodeType.StructLeafName
+            or NodeType.StructLeafBool
+            or NodeType.StructLeafByte
+            or NodeType.StructLeafEnum
+            or NodeType.Guid;
 
         public bool ShowHeader => true;
         public string InlineLabel
@@ -139,21 +139,21 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return valueSeparator >= 0 ? Header[..(valueSeparator + 2)] : Header;
             }
         }
-        public bool ShowTextInlineEditor => Tag is BinaryInterpreterWPF.NodeType.StructLeafInt
-            or BinaryInterpreterWPF.NodeType.ArrayLeafInt
-            or BinaryInterpreterWPF.NodeType.StructLeafFloat
-            or BinaryInterpreterWPF.NodeType.ArrayLeafFloat
-            or BinaryInterpreterWPF.NodeType.StructLeafBool
-            or BinaryInterpreterWPF.NodeType.ArrayLeafBool
-            or BinaryInterpreterWPF.NodeType.StructLeafByte
-            or BinaryInterpreterWPF.NodeType.ArrayLeafByte
-            or BinaryInterpreterWPF.NodeType.Guid;
-        public bool ShowObjectInlineEditor => Tag is BinaryInterpreterWPF.NodeType.ArrayLeafObject
-            or BinaryInterpreterWPF.NodeType.StructLeafObject;
-        public bool ShowNameInlineEditor => Tag is BinaryInterpreterWPF.NodeType.StructLeafName
-            or BinaryInterpreterWPF.NodeType.StructLeafEnum
-            or BinaryInterpreterWPF.NodeType.ArrayLeafName
-            or BinaryInterpreterWPF.NodeType.ArrayLeafEnum;
+        public bool ShowTextInlineEditor => Tag is NodeType.StructLeafInt
+            or NodeType.ArrayLeafInt
+            or NodeType.StructLeafFloat
+            or NodeType.ArrayLeafFloat
+            or NodeType.StructLeafBool
+            or NodeType.ArrayLeafBool
+            or NodeType.StructLeafByte
+            or NodeType.ArrayLeafByte
+            or NodeType.Guid;
+        public bool ShowObjectInlineEditor => Tag is NodeType.ArrayLeafObject
+            or NodeType.StructLeafObject;
+        public bool ShowNameInlineEditor => Tag is NodeType.StructLeafName
+            or NodeType.StructLeafEnum
+            or NodeType.ArrayLeafName
+            or NodeType.ArrayLeafEnum;
 
         private string _inlineEditorValue;
         public string InlineEditorValue
@@ -242,7 +242,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
-        public BinInterpNode(long pos, string text, BinaryInterpreterWPF.NodeType nodeType = BinaryInterpreterWPF.NodeType.Unknown) : this()
+        public BinInterpNode(long pos, string text, NodeType nodeType = NodeType.Unknown) : this()
         {
             Header = pos >= 0 ? $"0x{pos:X8}: {text}" : text;
             if (pos >= 0)
@@ -262,7 +262,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             if (MaterialTexture != null) return MaterialTexture.ReadIndex();
             if (UIndexValue != 0) return UIndexValue; //cached
-            if (Tag is BinaryInterpreterWPF.NodeType.ArrayLeafObject or BinaryInterpreterWPF.NodeType.ObjectProperty or BinaryInterpreterWPF.NodeType.StructLeafObject)
+            if (Tag is NodeType.ArrayLeafObject or NodeType.ObjectProperty or NodeType.StructLeafObject)
             {
                 UIndexValue = EndianReader.ToInt32(export.DataReadOnly, GetPos(), export.FileRef.Endian);
             }
@@ -398,6 +398,18 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     }
                 }
             }
+        }
+    }
+
+    public class BinInterpNodeOffsetReference : BinInterpNode
+    {
+        public int OffsetTarget { get; set; } = -1;
+
+        public BinInterpNodeOffsetReference(long pos, string text,
+            NodeType nodeType = NodeType.ReferenceToOffset) : base(pos, text,
+            nodeType)
+        {
+            
         }
     }
 }

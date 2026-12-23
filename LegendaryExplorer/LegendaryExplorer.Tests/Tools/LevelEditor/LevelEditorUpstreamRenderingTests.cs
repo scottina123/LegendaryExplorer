@@ -302,9 +302,10 @@ float4 PSMain(float4 position : SV_POSITION) : SV_TARGET0
 
             Vector4[] colors = ReadPixels(color);
             Vector4[] hits = ReadPixels(hit);
-            // Only alpha (the game-shaded marker) is written: the game's shaders tint selections themselves (SelectionColor)
+            // Only alpha (the game-shaded marker) is written: the game's shaders tint selections themselves (SelectionColor).
+            // HitTestAlpha encodes FLAG_SELECTED as 1/3 so modulated shadows preserve the selection tint.
             AssertPixel(new Vector4(0.25f, 0.5f, 0.75f, 2), colors[1]);
-            AssertPixel(new Vector4(hitConstants.HitProxyID, 1), hits[1]);
+            AssertPixel(new Vector4(hitConstants.HitProxyID, 1f / 3f), hits[1]);
             AssertPixel(colors[1], colors[0]);
             AssertPixel(hits[1], hits[0]);
         }

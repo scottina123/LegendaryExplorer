@@ -372,6 +372,21 @@ namespace LegendaryExplorer.Misc.AppSettings
             get => _leveleditor_showdetailspane;
             set => SetProperty(ref _leveleditor_showdetailspane, value);
         }
+        private static bool _leveleditor_solidvolumes = true;
+        public static bool LevelEditor_SolidVolumes {
+            get => _leveleditor_solidvolumes;
+            set => SetProperty(ref _leveleditor_solidvolumes, value);
+        }
+        private static Dictionary<string, string> _leveleditor_volumecolors = new Dictionary<string, string>();
+        public static Dictionary<string, string> LevelEditor_VolumeColors {
+            get => _leveleditor_volumecolors;
+            set => SetProperty(ref _leveleditor_volumecolors, value);
+        }
+        private static Dictionary<string, string> _leveleditor_categoryvisibility = new Dictionary<string, string>();
+        public static Dictionary<string, string> LevelEditor_CategoryVisibility {
+            get => _leveleditor_categoryvisibility;
+            set => SetProperty(ref _leveleditor_categoryvisibility, value);
+        }
         private static bool _lightmassbaker_openpreviewafterbake = true;
         public static bool LightmassBaker_OpenPreviewAfterBake {
             get => _lightmassbaker_openpreviewafterbake;
@@ -811,6 +826,9 @@ namespace LegendaryExplorer.Misc.AppSettings
             LevelEditor_ShowOpenLevelsPane = TryGetSetting(settingsJson, "leveleditor_showopenlevelspane", true);
             LevelEditor_ShowOutlinerPane = TryGetSetting(settingsJson, "leveleditor_showoutlinerpane", true);
             LevelEditor_ShowDetailsPane = TryGetSetting(settingsJson, "leveleditor_showdetailspane", true);
+            LevelEditor_SolidVolumes = TryGetSetting(settingsJson, "leveleditor_solidvolumes", true);
+            LevelEditor_VolumeColors = TryGetSetting(settingsJson, "leveleditor_volumecolors", new Dictionary<string, string>());
+            LevelEditor_CategoryVisibility = TryGetSetting(settingsJson, "leveleditor_categoryvisibility", new Dictionary<string, string>());
             LightmassBaker_OpenPreviewAfterBake = TryGetSetting(settingsJson, "lightmassbaker_openpreviewafterbake", true);
             AssetDB_DefaultGame = TryGetSetting(settingsJson, "assetdb_defaultgame", "");
             AssetDBGame = TryGetSetting(settingsJson, "assetdbgame", "LE3");
@@ -963,6 +981,9 @@ namespace LegendaryExplorer.Misc.AppSettings
                     settingsJson["leveleditor_showopenlevelspane"] = LevelEditor_ShowOpenLevelsPane.ToString();
                     settingsJson["leveleditor_showoutlinerpane"] = LevelEditor_ShowOutlinerPane.ToString();
                     settingsJson["leveleditor_showdetailspane"] = LevelEditor_ShowDetailsPane.ToString();
+                    settingsJson["leveleditor_solidvolumes"] = LevelEditor_SolidVolumes.ToString();
+                    settingsJson["leveleditor_volumecolors"] = LevelEditor_VolumeColors;
+                    settingsJson["leveleditor_categoryvisibility"] = LevelEditor_CategoryVisibility;
                     settingsJson["lightmassbaker_openpreviewafterbake"] = LightmassBaker_OpenPreviewAfterBake.ToString();
                     settingsJson["assetdb_defaultgame"] = AssetDB_DefaultGame.ToString();
                     settingsJson["assetdbgame"] = AssetDBGame.ToString();

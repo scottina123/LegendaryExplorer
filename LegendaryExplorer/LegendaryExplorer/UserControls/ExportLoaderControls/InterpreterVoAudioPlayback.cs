@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using LegendaryExplorer.SharedUI;
+using SoundpanelControl = LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel.Soundpanel;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
 
@@ -24,7 +25,7 @@ public partial class InterpreterExportLoader
     public RelayCommand PlayFemaleVoAudioCommand { get; private set; }
     public RelayCommand StopVoAudioPreviewCommand { get; private set; }
 
-    private Soundpanel voAudioPreviewPlayer;
+    private SoundpanelControl voAudioPreviewPlayer;
     private PackageCache voAudioPreviewPackageCache;
     private VoTrackAudioImportResolver voTrackAudioImportResolver;
     private ContextMenu voAudioMenu;
@@ -122,7 +123,7 @@ public partial class InterpreterExportLoader
 
             if (voAudioPreviewPlayer == null)
             {
-                voAudioPreviewPlayer = new Soundpanel
+                voAudioPreviewPlayer = new SoundpanelControl
                 {
                     MiniPlayerMode = true, PlayBackOnlyMode = true, GenerateWaveformGraph = false
                 };

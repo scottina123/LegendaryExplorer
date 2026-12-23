@@ -15,6 +15,7 @@ using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.UnrealExtensions;
 using LegendaryExplorer.UnrealExtensions.Classes;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
+using LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel;
 using static LegendaryExplorer.Tools.TlkManagerNS.TLKManagerWPF;
 using LegendaryExplorer.Misc;
 using LegendaryExplorerCore.Audio;

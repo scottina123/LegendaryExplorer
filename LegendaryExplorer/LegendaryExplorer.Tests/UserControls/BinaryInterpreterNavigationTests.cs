@@ -42,9 +42,9 @@ public class BinaryInterpreterNavigationTests
         byte[] originalData = source.Data.ToArray();
         BinInterpNode[] references =
         [
-            new(0, "Object", BinaryInterpreterWPF.NodeType.ObjectProperty),
-            new(4, "Array element", BinaryInterpreterWPF.NodeType.ArrayLeafObject),
-            new(8, "Struct field", BinaryInterpreterWPF.NodeType.StructLeafObject)
+            new(0, "Object", NodeType.ObjectProperty),
+            new(4, "Array element", NodeType.ArrayLeafObject),
+            new(8, "Struct field", NodeType.StructLeafObject)
         ];
         foreach (BinInterpNode node in references)
         {
@@ -127,13 +127,13 @@ public class BinaryInterpreterNavigationTests
         ImportEntry mesh = AddImport(package, "StaticMesh");
         source.Data = IndexBytes(unrelated.UIndex, unrelated.UIndex, replacementStream.UIndex);
         byte[] originalData = source.Data.ToArray();
-        var wwise = new BinInterpNode(0, "Wwise ID", BinaryInterpreterWPF.NodeType.StructLeafInt)
+        var wwise = new BinInterpNode(0, "Wwise ID", NodeType.StructLeafInt)
         {
             ReferencedWwiseStreamUIndex = stream.UIndex,
             WwiseStreamTlkDisplayText = "No TLK ID found"
         };
         var derived = new BinInterpNode(4, "Mesh transform") { ReferencedEntryUIndex = mesh.UIndex };
-        var taggedStream = new BinInterpNode(8, "Stream object reference", BinaryInterpreterWPF.NodeType.StructLeafObject)
+        var taggedStream = new BinInterpNode(8, "Stream object reference", NodeType.StructLeafObject)
         {
             ReferencedWwiseStreamUIndex = stream.UIndex
         };
@@ -169,7 +169,7 @@ public class BinaryInterpreterNavigationTests
             .SetValue(package, bigEndian ? Endian.Big : Endian.Little);
         source.Data = IndexBytes(bigEndian, 0, target.UIndex, import.UIndex, int.MaxValue, int.MinValue);
         using var view = new BinaryTestView(source, _ => { });
-        var reference = new BinInterpNode(4, "Reference", BinaryInterpreterWPF.NodeType.StructLeafObject)
+        var reference = new BinInterpNode(4, "Reference", NodeType.StructLeafObject)
         {
             UIndexValue = import.UIndex,
             InlineObjectIndexValue = "invalid"
@@ -189,9 +189,9 @@ public class BinaryInterpreterNavigationTests
             Assert.IsNull(Resolve(view.Interpreter, reference), $"Offset {offset} must not navigate.");
             Assert.IsFalse(view.Interpreter.GoToReferenceCommand.CanExecute(reference));
         }
-        Assert.IsNull(Resolve(view.Interpreter, new BinInterpNode(4, "Integer", BinaryInterpreterWPF.NodeType.StructLeafInt)));
+        Assert.IsNull(Resolve(view.Interpreter, new BinInterpNode(4, "Integer", NodeType.StructLeafInt)));
         SetLoadedExport(view.Interpreter, null);
-        Assert.IsNull(Resolve(view.Interpreter, new BinInterpNode(4, "Unloaded", BinaryInterpreterWPF.NodeType.StructLeafObject)));
+        Assert.IsNull(Resolve(view.Interpreter, new BinInterpNode(4, "Unloaded", NodeType.StructLeafObject)));
     });
 
     [TestMethod]
@@ -234,8 +234,8 @@ public class BinaryInterpreterNavigationTests
         ExportEntry target = package.CreateExport("Target", "Object", indexed: false);
         ImportEntry import = AddImport(package, "ImportedTarget");
         source.Data = IndexBytes(target.UIndex, import.UIndex);
-        var exportNode = new BinInterpNode(0, "Export", BinaryInterpreterWPF.NodeType.StructLeafObject);
-        var importNode = new BinInterpNode(4, "Import", BinaryInterpreterWPF.NodeType.ArrayLeafObject);
+        var exportNode = new BinInterpNode(0, "Export", NodeType.StructLeafObject);
+        var importNode = new BinInterpNode(4, "Import", NodeType.ArrayLeafObject);
         var currentEditor = new List<IEntry>();
         var newWindows = new List<IEntry>();
         using var view = new BinaryTestView(source, entry => currentEditor.Add((IEntry)entry), entry => newWindows.Add((IEntry)entry));
@@ -264,7 +264,7 @@ public class BinaryInterpreterNavigationTests
         ExportEntry source = package.CreateExport("Source", "Object", indexed: false);
         ExportEntry target = package.CreateExport("Target", "Object", indexed: false);
         source.Data = IndexBytes(target.UIndex);
-        var node = new BinInterpNode(0, "Reference", BinaryInterpreterWPF.NodeType.StructLeafObject);
+        var node = new BinInterpNode(0, "Reference", NodeType.StructLeafObject);
         var newWindows = new List<IEntry>();
         using var view = new BinaryTestView(source, null, entry => newWindows.Add((IEntry)entry), items: [node]);
 
@@ -295,7 +295,7 @@ public class BinaryInterpreterNavigationTests
         Material materialBinary = Material.Create();
         materialBinary.SM3MaterialResource.UniformExpressionTextures = [first.UIndex];
         material.WriteBinary(materialBinary);
-        var node = new BinInterpNode(-1, "Texture slot", BinaryInterpreterWPF.NodeType.StructLeafObject)
+        var node = new BinInterpNode(-1, "Texture slot", NodeType.StructLeafObject)
         {
             MaterialTexture = new MaterialTextureReference(material, "UniformExpressionTextures", 0, "Texture[0]"),
             UIndexValue = unrelated.UIndex,

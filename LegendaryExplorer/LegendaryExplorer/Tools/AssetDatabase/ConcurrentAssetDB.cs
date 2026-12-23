@@ -30,6 +30,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         /// </summary>
         public ConcurrentDictionary<string, MeshRecord> GeneratedMeshes = new();
         /// <summary>
+        /// Dictionary that stores generated FaceFXAssets
+        /// </summary>
+        public ConcurrentDictionary<string, FaceFXAssetRecord> GeneratedFaceFXAssets = new();
+        /// <summary>
         /// Dictionary that stores generated Particle Systems
         /// </summary>
         public ConcurrentDictionary<string, ParticleSysRecord> GeneratedPS = new();
@@ -121,6 +125,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             GeneratedAnims.Clear();
             GeneratedMats.Clear();
             GeneratedMeshes.Clear();
+            GeneratedFaceFXAssets.Clear();
             GeneratedPS.Clear();
             GeneratedText.Clear();
             GeneratedGUI.Clear();
@@ -149,6 +154,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                    $"Animations: {GeneratedAnims.Count}\n" +
                    $"Materials: {GeneratedMats.Count}\n" +
                    $"Meshes: {GeneratedMeshes.Count}\n" +
+                   $"FaceFX Assets: {GeneratedFaceFXAssets.Count}\n" +
                    $"Particles: {GeneratedPS.Count}\n" +
                    $"Textures: {GeneratedText.Count}\n" +
                    $"GUI Elements: {GeneratedGUI.Count}\n" +
@@ -214,6 +220,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         meshRecord.IsModOnly = meshRecord.Usages.All(m => m.IsInMod);
                     }
                     pdb.Meshes = meshesSorted;
+
+                    var faceFXAssetsSorted = GeneratedFaceFXAssets.Values.OrderBy(x => x.InstancedFullPath).ToList();
+                    foreach (FaceFXAssetRecord faceFXAsset in faceFXAssetsSorted)
+                    {
+                        faceFXAsset.IsModOnly = faceFXAsset.Usages.All(u => u.IsInMod);
+                    }
+                    pdb.FaceFXAssets = faceFXAssetsSorted;
 
                     var particleSysSorted = GeneratedPS.Values.OrderBy(x => x.PSName).ToList();
                     foreach (ParticleSysRecord particleSysRecord in particleSysSorted)

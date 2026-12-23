@@ -261,6 +261,7 @@ public partial class LevelEditor
             : (count == 1 ? targets[0].PackageEditorRefusal : "Select an actor first.");
 
         MenuShowTerrainEditor = CanEditScene && clicked is TerrainProxy { IsDisposed: false, PendingDeletion: null };
+        UpdateVolumeMenuState(clicked);
 
         OnPropertyChanged(nameof(MenuDeleteHeader));
         OnPropertyChanged(nameof(MenuDeleteRefusal));
@@ -341,11 +342,12 @@ public partial class LevelEditor
         }
 
         ActorProxy nextSingle = next.Count == 1 ? next[0] : null;
-        // A handle drag belongs to the light/spline it started on, so end it before changing selection
+        // A handle drag belongs to the light/spline/volume it started on, so end it before changing selection
         if (nextSingle != selectedActor)
         {
             RenderContext.LightGizmo.EndDrag();
             RenderContext.SplineGizmo.EndDrag();
+            RenderContext.VolumeGizmo.EndDrag();
         }
         bool sequenceChanged = !RenderContext.SelectedActors.SequenceEqual(next);
         var prevSingle = selectedActor;
@@ -386,9 +388,13 @@ public partial class LevelEditor
             OnPropertyChanged(nameof(IsTerrainSelected));
             OnPropertyChanged(nameof(SelectedTerrainActor));
             SelectedDecal?.RefreshFilterCandidates();
+            SelectedAttachment.Actor = selectedActor;
             RenderContext.SplineGizmo.Attach = selectedActor as SplineActorProxy;
             OnPropertyChanged(nameof(SelectedSpline));
             OnPropertyChanged(nameof(IsSplineSelected));
+            OnVolumeSelectionChanged();
+            //(a preview refresh deselects an actor whose view it replaces, then selects the new one)
+            if (!PreviewRefreshInProgress) UpdateActorPicking();
             RefreshMeshChoices();
             RefreshLightingDiagnostics();
             OnForkSelectionChanged();
@@ -435,6 +441,7 @@ public partial class LevelEditor
     internal void OnSelectionReadOnlyChanged()
     {
         OnPropertyChanged(nameof(SelectionReadOnlyNote));
+        SelectedAttachment.Refresh();
         RefreshCommandStates();
     }
 

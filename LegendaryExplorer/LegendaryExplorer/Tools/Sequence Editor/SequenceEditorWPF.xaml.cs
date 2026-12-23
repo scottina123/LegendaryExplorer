@@ -492,14 +492,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         /// <param name="onFocused">Called with whether <paramref name="export"/> could be shown, once its package is loaded. Not called if it couldn't be, which is said</param>
         public SequenceEditorWPF(ExportEntry export, Action<bool> onFocused = null) : this()
         {
-            PackageQueuedForLoad = export.FileRef;
+            QueuePackageForLoad(export.FileRef);
             ExportQueuedForFocusing = export;
             QueuedFocusResult = onFocused;
         }
 
         public SequenceEditorWPF(IMEPackage package) : this()
         {
-            PackageQueuedForLoad = package;
+            QueuePackageForLoad(package);
         }
 
         public FrameworkElement TakeContentForEmbedding()
@@ -4156,7 +4156,6 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         // Explicit placements remain valid for this sequence session even when saved views are disabled.
         private readonly Dictionary<int, PointF> customSaveData = new();
         private bool panToSelection = true;
-        private IMEPackage PackageQueuedForLoad;
         private string FileQueuedForLoad;
         private ExportEntry ExportQueuedForFocusing;
         private Action<bool> QueuedFocusResult;
@@ -7679,7 +7678,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private void SequenceEditorWPF_Loaded(object sender, RoutedEventArgs e)
         {
-            if (FileQueuedForLoad != null || PackageQueuedForLoad != null || ExportQueuedForFocusing != null)
+            if (FileQueuedForLoad != null || HasQueuedPackage || ExportQueuedForFocusing != null)
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
                 {
@@ -7689,10 +7688,9 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                         LoadFile(FileQueuedForLoad);
                         FileQueuedForLoad = null;
                     }
-                    else if (PackageQueuedForLoad != null)
+                    else if (HasQueuedPackage)
                     {
-                        LoadFile(PackageQueuedForLoad.FilePath, () => RegisterPackage(PackageQueuedForLoad));
-                        PackageQueuedForLoad = null;
+                        LoadQueuedPackage(package => LoadFile(package.FilePath, () => RegisterPackage(package)));
                     }
 
                     if (ExportQueuedForFocusing != null)

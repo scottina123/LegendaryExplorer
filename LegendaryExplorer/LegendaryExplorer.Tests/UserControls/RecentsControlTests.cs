@@ -24,7 +24,7 @@ public class RecentsControlTests
         Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         Application.Current.Resources = (ResourceDictionary)Application.LoadComponent(
             new Uri("/LegendaryExplorer;component/AppResources.xaml", UriKind.Relative));
-        return new RecentsControl { RecentsMenu = new MenuItem() };
+        return new RecentsControl { RecentsMenu = new MenuItem(), PathExists = _ => true };
     }
 
     [STATestMethod]
