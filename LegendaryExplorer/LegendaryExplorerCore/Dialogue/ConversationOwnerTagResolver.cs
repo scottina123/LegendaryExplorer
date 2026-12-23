@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using LegendaryExplorerCore.GameFilesystem;
+using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
@@ -45,6 +46,11 @@ namespace LegendaryExplorerCore.Dialogue
         private static readonly Dictionary<string, ExternalFileCacheEntry> ExternalFileCache = new(StringComparer.OrdinalIgnoreCase);
         private static readonly LinkedList<string> ExternalFileCacheOrder = new();
 
+        private static readonly HashSet<string> GenericSequenceNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Node_Data_Sequence", "Main_Sequence", "Sequence"
+        };
+
         private sealed class ExternalFileCacheEntry
         {
             public DateTime LastWriteTimeUtc { get; init; }
@@ -62,10 +68,15 @@ namespace LegendaryExplorerCore.Dialogue
             public Dictionary<string, string> ConvNameToOwner = new(StringComparer.OrdinalIgnoreCase);
             public Dictionary<int, List<(string ConvName, string OwnerTag)>> SequenceToStartConvs = [];
             public Dictionary<int, string> SequenceUIndexToConvName = [];
+            public Dictionary<string, string> SequenceFullPathToConvName = new(StringComparer.OrdinalIgnoreCase);
             public Dictionary<string, string> SequenceNameToConvName = new(StringComparer.OrdinalIgnoreCase);
             public Dictionary<int, string> InterpDataToConvName = [];
             public string SingleBioConversationName;
             public int BioConversationCount;
+
+            // Cached per-sequence property lookups to avoid re-deserializing Sequence exports repeatedly.
+            public readonly ConcurrentDictionary<int, string> SequenceObjNames = new();
+            public readonly ConcurrentDictionary<int, int> SequenceParentUIndices = new();
 
             // Lock-free reads from UI thread; empty string represents a negative cache entry.
             public readonly ConcurrentDictionary<string, string> ResolvedConvOwners = new(StringComparer.OrdinalIgnoreCase);
@@ -127,7 +138,7 @@ namespace LegendaryExplorerCore.Dialogue
             if (startConvNode?.FileRef == null)
                 return null;
 
-            return ResolveOwnerFromStartConvCore(startConvNode, lazyPcc: null);
+            return ResolveOwnerFromStartConvCore(startConvNode, props: null, lazyPcc: null);
         }
 
         /// <summary>
@@ -270,24 +281,26 @@ namespace LegendaryExplorerCore.Dialogue
                 {
                     foreach (var seq in ancestorSequences)
                     {
-                        if (index.SequenceUIndexToConvName.TryGetValue(seq.UIndex, out conversationName)
-                            || index.SequenceNameToConvName.TryGetValue(seq.ObjectName.Instanced, out conversationName))
+                        if (TryMatchSequenceConversation(index, seq, out conversationName))
                         {
                             break;
                         }
 
                         // Check ObjName on MatineeSequence (often matches the conversation name even when BioConversation is an import).
-                        var objName = seq.GetProperty<StrProperty>("ObjName")?.Value;
-                        if (!string.IsNullOrWhiteSpace(objName) && index.ConvNameToOwner.ContainsKey(objName))
+                        if (index.ConvNameToOwner.Count > 0)
                         {
-                            conversationName = objName;
-                            break;
+                            string objName = GetCachedSequenceObjName(index, seq);
+                            if (!string.IsNullOrWhiteSpace(objName) && index.ConvNameToOwner.ContainsKey(objName))
+                            {
+                                conversationName = objName;
+                                break;
+                            }
                         }
                     }
                 }
 
                 // Check sequence-local StartConversation nodes (this sequence and its parent sequence).
-                if (ancestorSequences != null)
+                if (ancestorSequences != null && index.SequenceToStartConvs.Count > 0)
                 {
                     foreach (var seq in ancestorSequences)
                     {
@@ -328,6 +341,34 @@ namespace LegendaryExplorerCore.Dialogue
             }
         }
 
+        private static bool TryMatchSequenceConversation(PackageOwnerIndex index, ExportEntry seq, out string conversationName)
+        {
+            if (index.SequenceUIndexToConvName.TryGetValue(seq.UIndex, out conversationName))
+                return true;
+
+            if (index.SequenceFullPathToConvName.TryGetValue(seq.InstancedFullPath, out conversationName))
+                return true;
+
+            if (index.SequenceNameToConvName.TryGetValue(seq.ObjectName.Instanced, out conversationName)
+                && !string.IsNullOrEmpty(conversationName))
+            {
+                return true;
+            }
+
+            conversationName = null;
+            return false;
+        }
+
+        private static string GetCachedSequenceObjName(PackageOwnerIndex index, ExportEntry seq)
+        {
+            return index.SequenceObjNames.GetOrAdd(seq.UIndex, _ => seq.GetProperty<StrProperty>("ObjName")?.Value ?? string.Empty);
+        }
+
+        private static int GetCachedSequenceParentUIndex(PackageOwnerIndex index, ExportEntry seq)
+        {
+            return index.SequenceParentUIndices.GetOrAdd(seq.UIndex, _ => seq.GetProperty<ObjectProperty>("ParentSequence")?.Value ?? 0);
+        }
+
         private static bool TryResolveFromSequenceStartConvs(
             IMEPackage pcc,
             PackageOwnerIndex index,
@@ -335,13 +376,19 @@ namespace LegendaryExplorerCore.Dialogue
             string conversationName,
             out string ownerTag)
         {
+            if (index.SequenceToStartConvs.Count == 0)
+            {
+                ownerTag = null;
+                return false;
+            }
+
             if (TryMatchSequenceStartConvList(index, sequence.UIndex, conversationName, out ownerTag))
                 return true;
 
-            var parentSeqProp = sequence.GetProperty<ObjectProperty>("ParentSequence");
-            if (parentSeqProp != null && parentSeqProp.Value > 0 && pcc.IsUExport(parentSeqProp.Value))
+            int parentSeqUIndex = GetCachedSequenceParentUIndex(index, sequence);
+            if (parentSeqUIndex > 0 && pcc.IsUExport(parentSeqUIndex))
             {
-                if (TryMatchSequenceStartConvList(index, parentSeqProp.Value, conversationName, out ownerTag))
+                if (TryMatchSequenceStartConvList(index, parentSeqUIndex, conversationName, out ownerTag))
                     return true;
             }
 
@@ -415,9 +462,31 @@ namespace LegendaryExplorerCore.Dialogue
 
                 string matineeSeqPropName = pcc.Game.IsGame1() ? "m_pEvtSystemSeq" : "MatineeSequence";
 
-                foreach (var exp in pcc.Exports)
+                var convNameToOwner = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var sequenceToStartConvs = new Dictionary<int, List<(string ConvName, string OwnerTag)>>();
+                var sequenceUIndexToConvName = new Dictionary<int, string>();
+                var sequenceFullPathToConvName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var sequenceNameToConvName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                string singleBioConversationName = null;
+                int bioConversationCount = 0;
+
+                var exports = pcc.Exports;
+                int exportCount = exports.Count;
+                for (int i = 0; i < exportCount; i++)
                 {
-                    if (exp.IsDefaultObject)
+                    ExportEntry exp;
+                    try
+                    {
+                        if (i >= exports.Count)
+                            break;
+                        exp = exports[i];
+                    }
+                    catch
+                    {
+                        break;
+                    }
+
+                    if (exp == null || exp.IsDefaultObject)
                         continue;
 
                     string className = exp.ClassName;
@@ -425,7 +494,8 @@ namespace LegendaryExplorerCore.Dialogue
                     {
                         try
                         {
-                            var convProp = exp.GetProperty<ObjectProperty>("Conv");
+                            var props = exp.GetProperties();
+                            var convProp = props.GetProp<ObjectProperty>("Conv");
                             if (convProp == null || convProp.Value == 0)
                                 continue;
 
@@ -434,24 +504,24 @@ namespace LegendaryExplorerCore.Dialogue
                             if (string.IsNullOrWhiteSpace(convName))
                                 continue;
 
-                            string ownerTag = ResolveOwnerFromStartConvCore(exp, lazyPcc: null);
+                            string ownerTag = ResolveOwnerFromStartConvCore(exp, props, lazyPcc: null);
                             if (string.IsNullOrWhiteSpace(ownerTag))
                                 continue;
 
-                            index.ConvNameToOwner.TryAdd(convName, ownerTag);
+                            convNameToOwner.TryAdd(convName, ownerTag);
 
                             int parentSeqUIndex = exp.idxLink;
                             if (parentSeqUIndex <= 0)
                             {
-                                parentSeqUIndex = exp.GetProperty<ObjectProperty>("ParentSequence")?.Value ?? 0;
+                                parentSeqUIndex = props.GetProp<ObjectProperty>("ParentSequence")?.Value ?? 0;
                             }
 
                             if (parentSeqUIndex > 0)
                             {
-                                if (!index.SequenceToStartConvs.TryGetValue(parentSeqUIndex, out var list))
+                                if (!sequenceToStartConvs.TryGetValue(parentSeqUIndex, out var list))
                                 {
                                     list = [];
-                                    index.SequenceToStartConvs[parentSeqUIndex] = list;
+                                    sequenceToStartConvs[parentSeqUIndex] = list;
                                 }
 
                                 list.Add((convName, ownerTag));
@@ -465,8 +535,8 @@ namespace LegendaryExplorerCore.Dialogue
                     else if (className == "BioConversation")
                     {
                         string convName = exp.ObjectName.Instanced;
-                        index.BioConversationCount++;
-                        index.SingleBioConversationName = index.BioConversationCount == 1 ? convName : null;
+                        bioConversationCount++;
+                        singleBioConversationName = bioConversationCount == 1 ? convName : null;
 
                         try
                         {
@@ -476,12 +546,33 @@ namespace LegendaryExplorerCore.Dialogue
                                 var seqEntry = pcc.GetEntry(seqProp.Value);
                                 if (seqEntry is ExportEntry seqExport)
                                 {
-                                    index.SequenceUIndexToConvName.TryAdd(seqExport.UIndex, convName);
+                                    sequenceUIndexToConvName.TryAdd(seqExport.UIndex, convName);
                                 }
 
-                                if (seqEntry != null && !string.IsNullOrWhiteSpace(seqEntry.ObjectName.Instanced))
+                                if (seqEntry != null)
                                 {
-                                    index.SequenceNameToConvName.TryAdd(seqEntry.ObjectName.Instanced, convName);
+                                    string seqFullPath = seqEntry.InstancedFullPath;
+                                    if (!string.IsNullOrWhiteSpace(seqFullPath))
+                                    {
+                                        sequenceFullPathToConvName.TryAdd(seqFullPath, convName);
+                                    }
+
+                                    string seqShortName = seqEntry.ObjectName.Instanced;
+                                    if (!string.IsNullOrWhiteSpace(seqShortName) && !GenericSequenceNames.Contains(seqShortName))
+                                    {
+                                        if (sequenceNameToConvName.TryGetValue(seqShortName, out string existingConv))
+                                        {
+                                            if (!string.Equals(existingConv, convName, StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                // Ambiguous short name shared by multiple conversations -> invalidate
+                                                sequenceNameToConvName[seqShortName] = string.Empty;
+                                            }
+                                        }
+                                        else
+                                        {
+                                            sequenceNameToConvName[seqShortName] = convName;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -492,6 +583,13 @@ namespace LegendaryExplorerCore.Dialogue
                     }
                 }
 
+                index.ConvNameToOwner = convNameToOwner;
+                index.SequenceToStartConvs = sequenceToStartConvs;
+                index.SequenceUIndexToConvName = sequenceUIndexToConvName;
+                index.SequenceFullPathToConvName = sequenceFullPathToConvName;
+                index.SequenceNameToConvName = sequenceNameToConvName;
+                index.BioConversationCount = bioConversationCount;
+                index.SingleBioConversationName = singleBioConversationName;
                 index.IsBuilt = true;
                 return index;
             }
@@ -507,9 +605,24 @@ namespace LegendaryExplorerCore.Dialogue
                 if (index.InterpDataMapBuilt)
                     return;
 
-                foreach (var exp in pcc.Exports)
+                var interpDataToConvName = new Dictionary<int, string>();
+                var exports = pcc.Exports;
+                int exportCount = exports.Count;
+                for (int i = 0; i < exportCount; i++)
                 {
-                    if (exp.IsDefaultObject || exp.ClassName != "SeqAct_Interp")
+                    ExportEntry exp;
+                    try
+                    {
+                        if (i >= exports.Count)
+                            break;
+                        exp = exports[i];
+                    }
+                    catch
+                    {
+                        break;
+                    }
+
+                    if (exp == null || exp.IsDefaultObject || exp.ClassName != "SeqAct_Interp")
                         continue;
 
                     if (exp.idxLink <= 0 || !pcc.IsUExport(exp.idxLink))
@@ -522,8 +635,7 @@ namespace LegendaryExplorerCore.Dialogue
                     {
                         if (seqCursor.ClassName == "Sequence" || seqCursor.IsA("Sequence"))
                         {
-                            if (index.SequenceUIndexToConvName.TryGetValue(seqCursor.UIndex, out convName)
-                                || index.SequenceNameToConvName.TryGetValue(seqCursor.ObjectName.Instanced, out convName))
+                            if (TryMatchSequenceConversation(index, seqCursor, out convName))
                             {
                                 break;
                             }
@@ -557,7 +669,7 @@ namespace LegendaryExplorerCore.Dialogue
                             {
                                 if (lv.Value > 0)
                                 {
-                                    index.InterpDataToConvName.TryAdd(lv.Value, convName);
+                                    interpDataToConvName.TryAdd(lv.Value, convName);
                                 }
                             }
                         }
@@ -568,6 +680,7 @@ namespace LegendaryExplorerCore.Dialogue
                     }
                 }
 
+                index.InterpDataToConvName = interpDataToConvName;
                 index.InterpDataMapBuilt = true;
             }
         }
@@ -580,7 +693,7 @@ namespace LegendaryExplorerCore.Dialogue
             var candidates = GetCandidateSiblingFiles(pcc.FilePath, pcc.Game, conversationName);
             foreach (var candidatePath in candidates)
             {
-                var convMap = GetOrScanExternalPackageOwners(candidatePath);
+                var convMap = GetOrScanExternalPackageOwners(candidatePath, pcc.Game);
                 if (convMap == null || convMap.Count == 0)
                     continue;
 
@@ -590,7 +703,10 @@ namespace LegendaryExplorerCore.Dialogue
                 {
                     if (!string.IsNullOrWhiteSpace(discoveredOwner))
                     {
-                        index.ResolvedConvOwners.TryAdd(discoveredConv, discoveredOwner);
+                        index.ResolvedConvOwners.AddOrUpdate(
+                            discoveredConv,
+                            discoveredOwner,
+                            (_, existing) => string.IsNullOrEmpty(existing) ? discoveredOwner : existing);
                     }
                 }
 
@@ -616,6 +732,9 @@ namespace LegendaryExplorerCore.Dialogue
 
             string currentFullPath = NormalizePathForCache(currentFilePath);
             string ext = Path.GetExtension(currentFilePath);
+            string[] candidateExtensions = game == MEGame.ME1
+                ? new[] { ".sfm", ".upk", ".u" }
+                : new[] { ext };
             string dir = Path.GetDirectoryName(currentFilePath);
             string currentNoExt = Path.GetFileNameWithoutExtension(currentFilePath);
             var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { currentFullPath };
@@ -658,13 +777,21 @@ namespace LegendaryExplorerCore.Dialogue
                 }
             }
 
+            void TryAddByBaseName(string baseName)
+            {
+                foreach (string candExt in candidateExtensions)
+                {
+                    TryAddByFileName(baseName + candExt);
+                }
+            }
+
             // Priority 1: Exact _LOC_<LANG> base file (e.g. BioD_Nor_203b_LOC_INT.pcc -> BioD_Nor_203b.pcc)
             string baseNoExt = currentNoExt;
             int locIdx = currentNoExt.LastIndexOf("_LOC_", StringComparison.OrdinalIgnoreCase);
             if (locIdx > 0)
             {
                 baseNoExt = currentNoExt[..locIdx];
-                TryAddByFileName(baseNoExt + ext);
+                TryAddByBaseName(baseNoExt);
             }
 
             // Priority 2: Voice/dialogue split variants (_v_ -> _d_ or stripped)
@@ -674,9 +801,9 @@ namespace LegendaryExplorerCore.Dialogue
                 string dVariant = string.Concat(baseNoExt.AsSpan(0, voiceMarkerIdx), "_d_", baseNoExt.AsSpan(voiceMarkerIdx + 3));
                 string strippedVariant = string.Concat(baseNoExt.AsSpan(0, voiceMarkerIdx), "_", baseNoExt.AsSpan(voiceMarkerIdx + 3));
                 string prefixVariant = baseNoExt[..voiceMarkerIdx];
-                TryAddByFileName(dVariant + ext);
-                TryAddByFileName(strippedVariant + ext);
-                TryAddByFileName(prefixVariant + ext);
+                TryAddByBaseName(dVariant);
+                TryAddByBaseName(strippedVariant);
+                TryAddByBaseName(prefixVariant);
             }
 
             if (results.Count >= MaxSiblingFilesToScan)
@@ -707,9 +834,12 @@ namespace LegendaryExplorerCore.Dialogue
             {
                 try
                 {
-                    foreach (string localFile in Directory.EnumerateFiles(dir, "*" + ext))
+                    foreach (string candExt in candidateExtensions)
                     {
-                        ConsiderCandidate(localFile, Path.GetFileNameWithoutExtension(localFile));
+                        foreach (string localFile in Directory.EnumerateFiles(dir, "*" + candExt))
+                        {
+                            ConsiderCandidate(localFile, Path.GetFileNameWithoutExtension(localFile));
+                        }
                     }
                 }
                 catch
@@ -722,7 +852,17 @@ namespace LegendaryExplorerCore.Dialogue
             {
                 foreach (var (gameFileName, gameFilePath) in gameFiles)
                 {
-                    if (!string.Equals(Path.GetExtension(gameFileName), ext, StringComparison.OrdinalIgnoreCase))
+                    string gfExt = Path.GetExtension(gameFileName);
+                    bool extMatches = false;
+                    foreach (string candExt in candidateExtensions)
+                    {
+                        if (string.Equals(gfExt, candExt, StringComparison.OrdinalIgnoreCase))
+                        {
+                            extMatches = true;
+                            break;
+                        }
+                    }
+                    if (!extMatches)
                         continue;
 
                     ConsiderCandidate(gameFilePath, Path.GetFileNameWithoutExtension(gameFileName));
@@ -835,7 +975,7 @@ namespace LegendaryExplorerCore.Dialogue
             return tokens;
         }
 
-        private static Dictionary<string, string> GetOrScanExternalPackageOwners(string fullPath)
+        private static Dictionary<string, string> GetOrScanExternalPackageOwners(string fullPath, MEGame expectedGame)
         {
             string normalized = NormalizePathForCache(fullPath);
             DateTime writeTimeUtc;
@@ -864,15 +1004,23 @@ namespace LegendaryExplorerCore.Dialogue
                 }
             }
 
-            var scanned = ScanExternalPackageForStartConversations(normalized);
+            var scanned = ScanExternalPackageForStartConversations(normalized, expectedGame);
             if (scanned == null)
                 return null;
 
             lock (ExternalCacheLock)
             {
-                if (ExternalFileCache.TryGetValue(normalized, out var existing) && existing.OrderNode != null)
+                if (ExternalFileCache.TryGetValue(normalized, out var existing))
                 {
-                    ExternalFileCacheOrder.Remove(existing.OrderNode);
+                    if (existing.LastWriteTimeUtc > writeTimeUtc)
+                    {
+                        return existing.ConvNameToOwner;
+                    }
+
+                    if (existing.OrderNode != null)
+                    {
+                        ExternalFileCacheOrder.Remove(existing.OrderNode);
+                    }
                 }
 
                 var node = ExternalFileCacheOrder.AddFirst(normalized);
@@ -894,7 +1042,7 @@ namespace LegendaryExplorerCore.Dialogue
             return scanned;
         }
 
-        private static Dictionary<string, string> ScanExternalPackageForStartConversations(string fullPath)
+        private static Dictionary<string, string> ScanExternalPackageForStartConversations(string fullPath, MEGame expectedGame)
         {
             try
             {
@@ -907,14 +1055,21 @@ namespace LegendaryExplorerCore.Dialogue
                     FileOptions.SequentialScan);
 
                 using IMEPackage pcc = MEPackageHandler.UnsafeLazyLoadForScan(fs, fullPath);
-                if (pcc == null)
+                if (pcc == null || pcc.Game != expectedGame)
                     return null;
 
-                // Fast NameTable check: if none of the StartConversation classes exist in this package,
-                // we don't need to read a single export's data bytes!
-                bool hasStartConvName = pcc.findName("BioSeqAct_StartConversation") >= 0
-                                     || pcc.findName("SFXSeqAct_StartConversation") >= 0
-                                     || pcc.findName("SFXSeqAct_StartAmbientConv") >= 0;
+                // Fast NameTable check without allocating nameLookupTable (preserves ReadOnlyScan fast path):
+                // if none of the StartConversation classes exist in this package, skip reading any export data bytes.
+                bool hasStartConvName = false;
+                var names = pcc.Names;
+                for (int i = 0; i < names.Count; i++)
+                {
+                    if (StartConversationClassNames.Contains(names[i]))
+                    {
+                        hasStartConvName = true;
+                        break;
+                    }
+                }
                 if (!hasStartConvName)
                 {
                     return [];
@@ -932,7 +1087,8 @@ namespace LegendaryExplorerCore.Dialogue
                     {
                         lazyPcc?.LoadExport(exp, loadParents: false);
 
-                        var convProp = exp.GetProperty<ObjectProperty>("Conv");
+                        var props = exp.GetProperties();
+                        var convProp = props.GetProp<ObjectProperty>("Conv");
                         if (convProp == null || convProp.Value == 0)
                             continue;
 
@@ -941,7 +1097,7 @@ namespace LegendaryExplorerCore.Dialogue
                         if (string.IsNullOrWhiteSpace(convName) || convNameToOwner.ContainsKey(convName))
                             continue;
 
-                        string ownerTag = ResolveOwnerFromStartConvCore(exp, lazyPcc);
+                        string ownerTag = ResolveOwnerFromStartConvCore(exp, props, lazyPcc);
                         if (!string.IsNullOrWhiteSpace(ownerTag))
                         {
                             convNameToOwner[convName] = ownerTag;
@@ -961,15 +1117,15 @@ namespace LegendaryExplorerCore.Dialogue
             }
         }
 
-        private static string ResolveOwnerFromStartConvCore(ExportEntry startConvNode, ILazyLoadPackage lazyPcc)
+        private static string ResolveOwnerFromStartConvCore(ExportEntry startConvNode, PropertyCollection props, ILazyLoadPackage lazyPcc)
         {
-            int ownerObjIdx = GetFirstLinkedVariableIndex(startConvNode, "Owner");
+            int ownerObjIdx = GetFirstLinkedVariableIndex(props ?? startConvNode.GetProperties(), "Owner");
             return ResolveTagFromVariableExport(startConvNode.FileRef, ownerObjIdx, lazyPcc);
         }
 
-        private static int GetFirstLinkedVariableIndex(ExportEntry sequenceObject, params string[] linkDescriptions)
+        private static int GetFirstLinkedVariableIndex(PropertyCollection props, params string[] linkDescriptions)
         {
-            var links = sequenceObject.GetProperty<ArrayProperty<StructProperty>>("VariableLinks");
+            var links = props?.GetProp<ArrayProperty<StructProperty>>("VariableLinks");
             if (links == null)
                 return 0;
 
@@ -1076,6 +1232,9 @@ namespace LegendaryExplorerCore.Dialogue
         {
             if (gameFiles.TryGetValue(fileName, out filePath))
                 return true;
+
+            if (gameFiles is CaseInsensitiveDictionary<string>)
+                return false;
 
             foreach (var kvp in gameFiles)
             {

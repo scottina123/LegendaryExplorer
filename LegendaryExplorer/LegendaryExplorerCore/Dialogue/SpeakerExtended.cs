@@ -18,7 +18,7 @@ namespace LegendaryExplorerCore.Dialogue
         public string SpeakerName
         {
             get => SpeakerNameRef.Instanced;
-            set => SpeakerNameRef = NameReference.FromInstancedString(value);
+            set => SpeakerNameRef = value is null ? default : NameReference.FromInstancedString(value);
         }
 
         /// <summary>

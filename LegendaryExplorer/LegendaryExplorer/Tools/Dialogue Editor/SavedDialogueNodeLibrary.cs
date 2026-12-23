@@ -37,6 +37,11 @@ public static class SavedDialogueNodeLibrary
 
     public static IReadOnlyList<SavedDialogueNode> Load()
     {
+        return LoadInternal(throwOnCorruption: false);
+    }
+
+    private static List<SavedDialogueNode> LoadInternal(bool throwOnCorruption)
+    {
         if (!File.Exists(IndexPath))
         {
             return [];
@@ -49,8 +54,12 @@ public static class SavedDialogueNodeLibrary
                 .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList() ?? [];
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
+            if (throwOnCorruption)
+            {
+                throw;
+            }
             return [];
         }
     }
@@ -126,7 +135,7 @@ public static class SavedDialogueNodeLibrary
 
     public static void Add(SavedDialogueNode item)
     {
-        var items = Load().ToList();
+        var items = LoadInternal(throwOnCorruption: true);
         items.Add(item);
         SaveIndex(items);
     }
@@ -145,7 +154,7 @@ public sealed class SavedDialogueNodeSnapshot(
 
     public static void Rename(SavedDialogueNode item, string name)
     {
-        var items = Load().ToList();
+        var items = LoadInternal(throwOnCorruption: true);
         SavedDialogueNode storedItem = items.FirstOrDefault(candidate => candidate.Id == item.Id);
         if (storedItem == null)
         {
@@ -159,19 +168,29 @@ public sealed class SavedDialogueNodeSnapshot(
 
     public static void Delete(SavedDialogueNode item)
     {
-        var items = Load().Where(candidate => candidate.Id != item.Id).ToList();
-        SaveIndex(items);
         string snapshotPath = GetSnapshotPath(item);
         if (File.Exists(snapshotPath))
         {
             File.Delete(snapshotPath);
         }
+        var items = LoadInternal(throwOnCorruption: true).Where(candidate => candidate.Id != item.Id).ToList();
+        SaveIndex(items);
     }
 
     private static void SaveIndex(IReadOnlyCollection<SavedDialogueNode> items)
     {
-        string temporaryPath = IndexPath + ".tmp";
-        File.WriteAllText(temporaryPath, JsonConvert.SerializeObject(items, Formatting.Indented));
-        File.Move(temporaryPath, IndexPath, true);
+        string temporaryPath = $"{IndexPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temporaryPath, JsonConvert.SerializeObject(items, Formatting.Indented));
+            File.Move(temporaryPath, IndexPath, true);
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+            {
+                try { File.Delete(temporaryPath); } catch { }
+            }
+        }
     }
 }

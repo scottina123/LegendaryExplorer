@@ -139,6 +139,7 @@ namespace LegendaryExplorerCore.Dialogue
             Transition = nodeExtended.Transition;
             SpeakerTag = nodeExtended.SpeakerTag;
             InterpData = nodeExtended.InterpData;
+            InterpLength = nodeExtended.InterpLength;
             WwiseStream_Male = nodeExtended.WwiseStream_Male;
             WwiseStream_Female = nodeExtended.WwiseStream_Female;
             FaceFX_Male = nodeExtended.FaceFX_Male;

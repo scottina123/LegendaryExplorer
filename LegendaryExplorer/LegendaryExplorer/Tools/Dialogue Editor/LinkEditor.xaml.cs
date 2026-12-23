@@ -76,7 +76,7 @@ namespace LegendaryExplorer.DialogueEditor
             FinishedCommand = new GenericCommand(Close_LinkEditor);
             AddCommand = new GenericCommand(CloneLink, HasActiveLink);
             EditCommand = new GenericCommand(EditItem, HasActiveLink);
-            DeleteCommand = new GenericCommand(DeleteLink, HasActiveLink);
+            DeleteCommand = new RelayCommand(DeleteLink, CanDeleteLink);
             UpCommand = new RelayCommand(MoveLink);
             DownCommand = new RelayCommand(MoveLink);
             GoToTargetCommand = new RelayCommand(GoToTargetNode);
@@ -98,17 +98,22 @@ namespace LegendaryExplorer.DialogueEditor
 
             link.ReplyLine = GlobalFindStrRefbyID(link.ReplyStrRef, ParentWindow.Pcc);
 
-            var tgtObj = ParentWindow.CurrentObjects.First(t => t.NodeUID == tgtUID);
-            var tgtNode = (DiagNode)tgtObj;
-
-            link.TgtFireCnd = "Conditional";
-            if (!tgtNode.Node.FiresConditional)
-                link.TgtFireCnd = "Bool";
-
-            link.TgtCondition = tgtNode.Node.ConditionalOrBool;
-            link.TgtLine = tgtNode.Node.Line;
+            var tgtNode = ParentWindow.CurrentObjects.FirstOrDefault(t => t.NodeUID == tgtUID) as DiagNode;
+            if (tgtNode != null)
+            {
+                link.TgtFireCnd = tgtNode.Node.FiresConditional ? "Conditional" : "Bool";
+                link.TgtCondition = tgtNode.Node.ConditionalOrBool;
+                link.TgtLine = tgtNode.Node.Line;
+                link.TgtSpeaker = tgtNode.Node.SpeakerTag?.SpeakerName ?? "Unknown";
+            }
+            else
+            {
+                link.TgtFireCnd = string.Empty;
+                link.TgtCondition = -1;
+                link.TgtLine = "<Missing target>";
+                link.TgtSpeaker = "Unknown";
+            }
             link.Ordinal = DialogueEditorWindow.AddOrdinal(link.Order + 1);
-            link.TgtSpeaker = tgtNode.Node.SpeakerTag.SpeakerName;
         }
 
         private static ReplyChoiceNode CreateLinkSectionDivider(string label)
@@ -393,11 +398,25 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             datagrid_Links.MouseDoubleClick += Datagrid_Table_MouseDoubleClick;
+            datagrid_Links.BeginningEdit += Datagrid_Links_BeginningEdit;
             datagrid_Links.CellEditEnding += Datagrid_Links_CellEditEnding;
+        }
+
+        private void Datagrid_Links_BeginningEdit(object sender, DataGridBeginningEditEventArgs e)
+        {
+            if (e.Row.Item is not ReplyChoiceNode { IsEditableLink: true })
+            {
+                e.Cancel = true;
+            }
         }
 
         private void Datagrid_Links_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
         {
+            if (e.EditAction == DataGridEditAction.Cancel)
+            {
+                return;
+            }
+
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (e.Row.Item is not ReplyChoiceNode { IsEditableLink: true } link)
@@ -414,7 +433,24 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void Datagrid_Table_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
+            if (FindVisualAncestor<DataGridRow>(e.OriginalSource as DependencyObject) == null)
+            {
+                return;
+            }
             EditItem();
+        }
+
+        private static T FindVisualAncestor<T>(DependencyObject current) where T : DependencyObject
+        {
+            while (current != null)
+            {
+                if (current is T match)
+                {
+                    return match;
+                }
+                current = VisualTreeHelper.GetParent(current);
+            }
+            return null;
         }
 
         private void EditItem()
@@ -500,6 +536,8 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void Close_LinkEditor()
         {
+            datagrid_Links.CommitEdit(DataGridEditingUnit.Cell, true);
+            datagrid_Links.CommitEdit(DataGridEditingUnit.Row, true);
             SaveToProperties();
             Close();
         }
@@ -545,15 +583,22 @@ namespace LegendaryExplorer.DialogueEditor
             return datagrid_Links.SelectedItem is ReplyChoiceNode { IsEditableLink: true };
         }
 
-        private void DeleteLink()
+        private bool CanDeleteLink(object obj)
         {
-            if (datagrid_Links.SelectedItem is not ReplyChoiceNode { IsEditableLink: true } result)
+            return (obj as ReplyChoiceNode ?? datagrid_Links.SelectedItem as ReplyChoiceNode) is { IsEditableLink: true };
+        }
+
+        private void DeleteLink(object obj)
+        {
+            if ((obj as ReplyChoiceNode ?? datagrid_Links.SelectedItem as ReplyChoiceNode) is not { IsEditableLink: true } result)
             {
                 return;
             }
 
-            var editableLinks = GetEditableLinks();
-            editableLinks.Remove(result);
+            if (!linkTable.Remove(result))
+            {
+                return;
+            }
             NeedsSave = true;
             ReOrderTable();
             SaveAndRefreshNode();
@@ -567,10 +612,19 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             var editableLinks = GetEditableLinks();
-            editableLinks.Add(new ReplyChoiceNode(donor) { Order = editableLinks.Count + 1 });
+            editableLinks.Add(new ReplyChoiceNode(donor) { Order = editableLinks.Count });
             NeedsSave = true;
             RebuildDisplayRows(editableLinks, donor);
             SaveAndRefreshNode();
+        }
+
+        private void RowMoveButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: ReplyChoiceNode { IsEditableLink: true } link, Tag: string command })
+            {
+                datagrid_Links.SelectedItem = link;
+                MoveLink(command, link);
+            }
         }
 
         private void MoveLink(object obj)
@@ -580,10 +634,19 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
-            string command = obj as string;
+            MoveLink(obj as string, selectedLink);
+        }
+
+        private void MoveLink(string command, ReplyChoiceNode selectedLink)
+        {
+            if (selectedLink is not { IsEditableLink: true } || string.IsNullOrEmpty(command))
+            {
+                return;
+            }
+
             var editableLinks = GetEditableLinks();
             int moveLinkID = editableLinks.IndexOf(selectedLink);
-            if ((moveLinkID == 0 && command is "Up" or "Top") || (moveLinkID >= editableLinks.Count - 1 && command is "Down" or "Bottom"))
+            if (moveLinkID < 0 || (moveLinkID == 0 && command is "Up" or "Top") || (moveLinkID >= editableLinks.Count - 1 && command is "Down" or "Bottom"))
                 return;
 
             int numSwaps = 1;

@@ -142,12 +142,13 @@ namespace LegendaryExplorer.Dialogs
                 FontWeight = FontWeights.Bold,
                 Margin = new Thickness(0, 0, 0, 4)
             });
-            orderPanel.Children.Add(new TextBlock
+            var orderHint = new TextBlock
             {
                 Text = "Focus the list and use ↑ or ↓ to move this link, or Ctrl+↑ / Ctrl+↓ to move it to the top or bottom.",
-                Margin = new Thickness(0, 0, 0, 6),
-                Foreground = SystemColors.GrayTextBrush
-            });
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            orderHint.SetResourceReference(TextBlock.ForegroundProperty, SystemColors.GrayTextBrushKey);
+            orderPanel.Children.Add(orderHint);
 
             var orderGrid = new Grid();
             orderGrid.ColumnDefinitions.Add(new ColumnDefinition());
@@ -233,15 +234,15 @@ namespace LegendaryExplorer.Dialogs
             });
             replyStrRefTextBox = new TextBox
             {
-                Text = replyStrRef > 0 ? replyStrRef.ToString() : string.Empty
+                Text = replyStrRef >= 0 ? replyStrRef.ToString() : string.Empty
             };
             replyOptionsPanel.Children.Add(TlkStringRefSelector.CreatePickerInput(this, package, replyStrRefTextBox));
             replyStrRefPreviewTextBlock = new TextBlock
             {
                 Margin = new Thickness(0, 6, 0, 0),
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = SystemColors.GrayTextBrush
+                TextWrapping = TextWrapping.Wrap
             };
+            replyStrRefPreviewTextBlock.SetResourceReference(TextBlock.ForegroundProperty, SystemColors.GrayTextBrushKey);
             replyOptionsPanel.Children.Add(replyStrRefPreviewTextBlock);
             replyOptionsPanel.Children.Add(new TextBlock
             {
@@ -461,9 +462,21 @@ namespace LegendaryExplorer.Dialogs
                 return;
             }
 
-            if (!int.TryParse(replyStrRefTextBox.Text, out int replyStrRef) || replyStrRef <= 0)
+            if (string.IsNullOrWhiteSpace(replyStrRefTextBox.Text))
             {
-                replyStrRefPreviewTextBlock.Text = "Enter a positive TLK string reference.";
+                replyStrRefPreviewTextBlock.Text = "No paraphrase string reference (0).";
+                return;
+            }
+
+            if (!int.TryParse(replyStrRefTextBox.Text, out int replyStrRef) || replyStrRef < 0)
+            {
+                replyStrRefPreviewTextBlock.Text = "Enter a non-negative TLK string reference (0 for none).";
+                return;
+            }
+
+            if (replyStrRef == 0)
+            {
+                replyStrRefPreviewTextBlock.Text = "No paraphrase string reference (0).";
                 return;
             }
 
@@ -538,7 +551,7 @@ namespace LegendaryExplorer.Dialogs
         {
             if (targetLinkComboBox.SelectedItem is not string selectedTarget || string.IsNullOrWhiteSpace(selectedTarget))
             {
-                System.Windows.MessageBox.Show(this, "Select a target node.", "Dialogue Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ThemedMessageBox.Show(this, "Select a target node.", "Dialogue Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -546,16 +559,20 @@ namespace LegendaryExplorer.Dialogs
             string selectedCategory = null;
             if (showReplyOptions)
             {
-                if (!int.TryParse(replyStrRefTextBox.Text, out replyStrRef) || replyStrRef <= 0)
+                if (string.IsNullOrWhiteSpace(replyStrRefTextBox.Text))
                 {
-                    System.Windows.MessageBox.Show(this, "The string reference must be a positive whole number.", "Dialogue Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    replyStrRef = 0;
+                }
+                else if (!int.TryParse(replyStrRefTextBox.Text, out replyStrRef) || replyStrRef < 0)
+                {
+                    ThemedMessageBox.Show(this, "The string reference must be a non-negative whole number (0 for none).", "Dialogue Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
 
                 selectedCategory = (categoryComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
                 if (string.IsNullOrWhiteSpace(selectedCategory))
                 {
-                    System.Windows.MessageBox.Show(this, "Select a dialogue wheel category.", "Dialogue Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    ThemedMessageBox.Show(this, "Select a dialogue wheel category.", "Dialogue Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
             }

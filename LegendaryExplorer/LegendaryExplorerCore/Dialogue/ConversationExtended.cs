@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using LegendaryExplorerCore.Kismet;
 using LegendaryExplorerCore.Misc;
@@ -118,6 +119,7 @@ namespace LegendaryExplorerCore.Dialogue
             ParseSequence();
             ParseWwiseBank();
             ParseStageDirections(tlkLookup);
+            IsFirstParsed = true;
 
             if (detailedParse)
             {
@@ -207,9 +209,15 @@ namespace LegendaryExplorerCore.Dialogue
                     {
                         reply.InterpData = ParseSingleNodeInterpData(reply, convStarts);
                     }
+#if DEBUG
                     catch (Exception e)
+#else
+                    catch (Exception)
+#endif
                     {
+#if DEBUG
                         throw new Exception($"ReplyList parse interpdata failed: {reply.NodeCount}", e);
+#endif
                     }
                 }
             }
@@ -223,7 +231,7 @@ namespace LegendaryExplorerCore.Dialogue
         {
             foreach (var entry in EntryList)
             {
-                if (entry.Line != "No data" && !string.IsNullOrWhiteSpace(entry.Line))
+                if (!string.Equals(entry.Line, "No data", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(entry.Line))
                 {
                     entry.FaceFX_Female = $"FXA_{entry.LineStrRef}_F";
                     entry.FaceFX_Male = $"FXA_{entry.LineStrRef}_M";
@@ -237,7 +245,7 @@ namespace LegendaryExplorerCore.Dialogue
 
             foreach (var reply in ReplyList)
             {
-                if (reply.Line != "No data" && !string.IsNullOrWhiteSpace(reply.Line))
+                if (!string.Equals(reply.Line, "No data", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(reply.Line))
                 {
                     reply.FaceFX_Female = $"FXA_{reply.LineStrRef}_F";
                     reply.FaceFX_Male = $"FXA_{reply.LineStrRef}_M";
@@ -264,10 +272,13 @@ namespace LegendaryExplorerCore.Dialogue
 
             var seqobjs = sequence.GetProperty<ArrayProperty<ObjectProperty>>("SequenceObjects");
             var convStarts = new Dictionary<int, ExportEntry>();
+            if (seqobjs == null)
+            {
+                return convStarts;
+            }
             foreach (var prop in seqobjs)
             {
-                var seqobj = Sequence.FileRef.GetUExport(prop.Value);
-                if (seqobj.ClassName == "BioSeqEvt_ConvNode")
+                if (Sequence.FileRef.TryGetUExport(prop.Value, out var seqobj) && seqobj.ClassName == "BioSeqEvt_ConvNode")
                 {
                     int key = seqobj.GetProperty<IntProperty>("m_nNodeID"); //ME3
                     if (!convStarts.ContainsKey(key))
@@ -305,20 +316,27 @@ namespace LegendaryExplorerCore.Dialogue
                     // Find the interp data
                     var searchingExports = new List<ExportEntry> {convstart};
                     var seqActInterp = recursiveFindSeqActInterp(searchingExports, new List<ExportEntry>(), 10);
+                    if (seqActInterp == null)
+                    {
+                        return null;
+                    }
 
                     var varLinksProp = seqActInterp.GetProperty<ArrayProperty<StructProperty>>("VariableLinks");
                     if (varLinksProp != null)
                     {
                         foreach (var prop in varLinksProp)
                         {
-                            var desc = prop.GetProp<StrProperty>("LinkDesc").Value; //ME3/ME2/ME1
+                            var desc = prop.GetProp<StrProperty>("LinkDesc")?.Value; //ME3/ME2/ME1
                             if (desc == "Data") //ME3/ME1
                             {
                                 var linkedVars = prop.GetProp<ArrayProperty<ObjectProperty>>("LinkedVariables");
                                 if (linkedVars != null && linkedVars.Count > 0)
                                 {
                                     var datalink = linkedVars[0].Value;
-                                    return Sequence.FileRef.GetUExport(datalink);
+                                    if (Sequence.FileRef.TryGetUExport(datalink, out var interpData))
+                                    {
+                                        return interpData;
+                                    }
                                 }
                                 break;
                             }
@@ -388,24 +406,44 @@ namespace LegendaryExplorerCore.Dialogue
                     var audioPackages = WwiseBank == null || WwiseBank.FileRef == Export.FileRef
                         ? new[] { Export.FileRef }
                         : new[] { Export.FileRef, WwiseBank.FileRef };
-                    Dictionary<string, ExportEntry> streams = audioPackages.SelectMany(package => package.Exports)
-                        .Where(x => x.ClassName == "WwiseStream")
-                        .ToDictionary(x => $"{x.ObjectName.Name.ToLower()}_{x.FileRef.FilePath}_{x.UIndex}");
+                    var streamLookup = new Dictionary<(int StrRef, bool IsMale), ExportEntry>();
+                    foreach (var package in audioPackages)
+                    {
+                        foreach (var exp in package.Exports)
+                        {
+                            if (exp.ClassName != "WwiseStream")
+                                continue;
+
+                            IndexWwiseStreamName(exp.ObjectName.Name, exp, streamLookup);
+                        }
+                    }
 
                     foreach (var node in EntryList)
                     {
-                        string srchFem = $"{node.LineStrRef}_f";
-                        string srchM = $"{node.LineStrRef}_m";
-                        node.WwiseStream_Female = streams.FirstOrDefault(s => s.Key.Contains(srchFem)).Value;
-                        node.WwiseStream_Male = streams.FirstOrDefault(s => s.Key.Contains(srchM)).Value;
+                        if (node.LineStrRef > 0)
+                        {
+                            node.WwiseStream_Female = streamLookup.GetValueOrDefault((node.LineStrRef, false));
+                            node.WwiseStream_Male = streamLookup.GetValueOrDefault((node.LineStrRef, true));
+                        }
+                        else
+                        {
+                            node.WwiseStream_Female = null;
+                            node.WwiseStream_Male = null;
+                        }
                     }
 
                     foreach (var node in ReplyList)
                     {
-                        string srchFem = $"{node.LineStrRef}_f";
-                        string srchM = $"{node.LineStrRef}_m";
-                        node.WwiseStream_Female = streams.FirstOrDefault(s => s.Key.Contains(srchFem)).Value;
-                        node.WwiseStream_Male = streams.FirstOrDefault(s => s.Key.Contains(srchM)).Value;
+                        if (node.LineStrRef > 0)
+                        {
+                            node.WwiseStream_Female = streamLookup.GetValueOrDefault((node.LineStrRef, false));
+                            node.WwiseStream_Male = streamLookup.GetValueOrDefault((node.LineStrRef, true));
+                        }
+                        else
+                        {
+                            node.WwiseStream_Female = null;
+                            node.WwiseStream_Male = null;
+                        }
                     }
                 }
             }
@@ -421,29 +459,61 @@ namespace LegendaryExplorerCore.Dialogue
             }
         }
 
+        private static void IndexWwiseStreamName(string name, ExportEntry export, Dictionary<(int StrRef, bool IsMale), ExportEntry> lookup)
+        {
+            if (string.IsNullOrEmpty(name))
+                return;
+
+            string[] parts = name.Split('_');
+            for (int i = 1; i < parts.Length; i++)
+            {
+                bool isMale;
+                if (parts[i].Equals("m", StringComparison.OrdinalIgnoreCase))
+                {
+                    isMale = true;
+                }
+                else if (parts[i].Equals("f", StringComparison.OrdinalIgnoreCase))
+                {
+                    isMale = false;
+                }
+                else
+                {
+                    continue;
+                }
+
+                if (int.TryParse(parts[i - 1], NumberStyles.None, CultureInfo.InvariantCulture, out int strRef) && strRef > 0)
+                {
+                    lookup.TryAdd((strRef, isMale), export);
+                }
+            }
+        }
+
         /// <summary>
         /// Parses each dialogue node's <see cref="DialogueNodeExtended.Script"/> property from the node's struct.
         /// Conversation entries, replies, and scripted events should be populated first
         /// </summary>
         /// <remarks>
-        /// Will return early if <see cref="IsFirstParsed"/> is false
+        /// Will return early if <see cref="IsFirstParsed"/> is false and <see cref="ScriptList"/> is empty
         /// </remarks>
         /// <exception cref="Exception">Parse failure on script list</exception>
         private void parseLinesScripts()
         {
-            if (IsFirstParsed)
+            if (IsFirstParsed || ScriptList.Count > 0)
             {
                 try
                 {
+                    NameReference defaultScript = ScriptList.Count > 0 ? ScriptList[0] : (NameReference)"None";
                     foreach (var entry in EntryList)
                     {
                         var scriptidx = entry.NodeProp.GetProp<IntProperty>("nScriptIndex");
-                        entry.Script = ScriptList[scriptidx + 1];
+                        int idx = (scriptidx?.Value ?? -1) + 1;
+                        entry.Script = idx >= 0 && idx < ScriptList.Count ? ScriptList[idx] : defaultScript;
                     }
                     foreach (var reply in ReplyList)
                     {
                         var scriptidx = reply.NodeProp.GetProp<IntProperty>("nScriptIndex");
-                        reply.Script = ScriptList[scriptidx + 1];
+                        int idx = (scriptidx?.Value ?? -1) + 1;
+                        reply.Script = idx >= 0 && idx < ScriptList.Count ? ScriptList[idx] : defaultScript;
                     }
                 }
 #if DEBUG
@@ -520,6 +590,7 @@ namespace LegendaryExplorerCore.Dialogue
             int stevent = -1;
             bool bcond = false;
             EReplyTypes eReply = EReplyTypes.REPLY_STANDARD;
+            int listenerIdx = -3;
             try
             {
                 linestrref = node.GetProp<StringRefProperty>("srText")?.Value ?? 0;
@@ -531,14 +602,17 @@ namespace LegendaryExplorerCore.Dialogue
                 bcond = node.GetProp<BoolProperty>("bFireConditional");
                 if (isReply)
                 {
-                    Enum.TryParse(node.GetProp<EnumProperty>("ReplyType").Value.Name, out eReply);
+                    if (node.GetProp<EnumProperty>("ReplyType") is { } replyTypeProp)
+                    {
+                        Enum.TryParse(replyTypeProp.Value.Name, out eReply);
+                    }
                 }
                 else
                 {
                     spkridx = node.GetProp<IntProperty>("nSpeakerIndex");
                 }
 
-                int listenerIdx = node.GetProp<IntProperty>("nListenerIndex")?.Value ?? -3;
+                listenerIdx = node.GetProp<IntProperty>("nListenerIndex")?.Value ?? -3;
                 return new DialogueNodeExtended(node, isReply, count, spkridx, linestrref, line, bcond, cond, stevent, eReply, param, transitionParam)
                 {
                     Listener = listenerIdx
@@ -550,7 +624,10 @@ namespace LegendaryExplorerCore.Dialogue
                 {
                     throw new Exception($"List Parse failed: N{count} Reply?:{isReply}, {linestrref}, {line}, {cond}, {stevent}, {transitionParam}, {bcond}, {eReply}", e);  //Note some convos don't have replies.
                 }
-                return new DialogueNodeExtended(node, isReply, count, spkridx, linestrref, line, bcond, cond, stevent, eReply, transitionParam: transitionParam);
+                return new DialogueNodeExtended(node, isReply, count, spkridx, linestrref, line, bcond, cond, stevent, eReply, param, transitionParam)
+                {
+                    Listener = listenerIdx
+                };
             }
         }
 
@@ -591,7 +668,8 @@ namespace LegendaryExplorerCore.Dialogue
                     {
                         for (int id = 0; id < s_speakers.Count; id++)
                         {
-                            var spkr = new SpeakerExtended(id, s_speakers[id].GetProp<NameProperty>("sSpeakerTag").Value);
+                            var speakerTag = s_speakers[id].GetProp<NameProperty>("sSpeakerTag")?.Value ?? default;
+                            var spkr = new SpeakerExtended(id, speakerTag);
                             Speakers.Add(spkr);
                         }
                     }
@@ -618,7 +696,7 @@ namespace LegendaryExplorerCore.Dialogue
 #endif
             {
 #if DEBUG
-                throw new Exception("Starting List Parse failed", e);
+                throw new Exception("Speaker List Parse failed", e);
 #endif
             }
         }
@@ -626,8 +704,9 @@ namespace LegendaryExplorerCore.Dialogue
         /// <summary>
         /// Populates the <see cref="ScriptList"/> property from the scripted events defined in the export
         /// </summary>
-        public void ParseScripts() 
+        public void ParseScripts()
         {
+            ScriptList.ClearEx();
             ScriptList.Add("None");
             if (Export.FileRef.Game.IsGame3())
             {
@@ -649,7 +728,10 @@ namespace LegendaryExplorerCore.Dialogue
                     foreach (var scriptprop in a_sscripts)
                     {
                         var s = scriptprop.GetProp<NameProperty>("sScriptTag");
-                        ScriptList.Add(s.Value);
+                        if (s != null)
+                        {
+                            ScriptList.Add(s.Value);
+                        }
                     }
                 }
             }
@@ -733,6 +815,12 @@ namespace LegendaryExplorerCore.Dialogue
                             if (bank?.ClassName == "WwiseBank")
                             {
                                 WwiseBank = bank;
+                                // Detach WwiseBank's package from the temporary cache before disposing ownedCache
+                                // so WwiseBank.FileRef remains usable by parseLinesAudioStreams and callers.
+                                if (ownedCache != null && bank.FileRef != null && !ReferenceEquals(bank.FileRef, Export.FileRef))
+                                {
+                                    DetachPackageFromCache(ownedCache, bank.FileRef);
+                                }
                                 return;
                             }
                         }
@@ -747,6 +835,18 @@ namespace LegendaryExplorerCore.Dialogue
 #if DEBUG
                     throw new Exception($"WwiseBank Parse Failed. {ConvName}", e);
 #endif
+                }
+            }
+        }
+
+        private static void DetachPackageFromCache(PackageCache cache, IMEPackage package)
+        {
+            foreach (var kvp in cache.Cache)
+            {
+                if (ReferenceEquals(kvp.Value, package))
+                {
+                    cache.Cache.TryRemove(kvp.Key, out _);
+                    break;
                 }
             }
         }
@@ -766,10 +866,14 @@ namespace LegendaryExplorerCore.Dialogue
             if (seq != null)
             {
                 Sequence = Export.FileRef.GetEntry(seq.Value);
-                // TODO: Use a packagecache or something for this?
                 if (Sequence is ImportEntry sequenceImport)
                 {
-                    Sequence = EntryImporter.ResolveImport(sequenceImport, null);
+                    using var resolveCache = new PackageCache { AlwaysOpenFromDisk = false };
+                    Sequence = EntryImporter.ResolveImport(sequenceImport, resolveCache);
+                    if (Sequence?.FileRef != null && !ReferenceEquals(Sequence.FileRef, Export.FileRef))
+                    {
+                        DetachPackageFromCache(resolveCache, Sequence.FileRef);
+                    }
                 }
             }
             else
@@ -851,6 +955,7 @@ namespace LegendaryExplorerCore.Dialogue
         /// <exception cref="Exception">Unable to parse stage direction</exception>
         public void ParseStageDirections(Func<int, IMEPackage, string> tlkLookup = null)
         {
+            StageDirections.ClearEx();
             if (Export.FileRef.Game.IsGame3())
             {
                 var dprop = BioConvo.GetProp<ArrayProperty<StructProperty>>("m_aStageDirections"); //ME3 Only not in ME1/2
@@ -905,7 +1010,7 @@ namespace LegendaryExplorerCore.Dialogue
             }
             var ffxList = BioConvo.GetProp<ArrayProperty<ObjectProperty>>(ffxPropName);
             int speakerIdx = speakerID + 2;
-            if (ffxList != null && ffxList.Count > speakerIdx)
+            if (ffxList != null && speakerIdx >= 0 && speakerIdx < ffxList.Count)
             {
                 return Export.FileRef.GetEntry(ffxList[speakerIdx].Value);
             }
@@ -993,15 +1098,27 @@ namespace LegendaryExplorerCore.Dialogue
             {
                 BioConvo.AddOrReplaceProp(newstartlist);
             }
+            else
+            {
+                BioConvo.RemoveNamedProperty(newstartlist.Name);
+            }
 
             if (newentryList.Count > 0)
             {
                 BioConvo.AddOrReplaceProp(newentryList);
             }
+            else
+            {
+                BioConvo.RemoveNamedProperty(newentryList.Name);
+            }
 
             if (newreplyList.Count > 0)
             {
                 BioConvo.AddOrReplaceProp(newreplyList);
+            }
+            else
+            {
+                BioConvo.RemoveNamedProperty(newreplyList.Name);
             }
 
             if (commitToExport)
@@ -1019,58 +1136,103 @@ namespace LegendaryExplorerCore.Dialogue
         {
             bool hasLoopingPaths = false;
 
-            // Set blank speakers/listeners
-            var blankaSpkr = new ArrayProperty<IntProperty>("aSpeakerList");
+            // Set blank speakers/listeners (each node gets its own ArrayProperty instance)
+            var entriesByCount = new Dictionary<int, DialogueNodeExtended>(EntryList.Count);
             foreach (var dnode in EntryList)
             {
-                dnode.NodeProp.Properties.AddOrReplaceProp(blankaSpkr);
+                dnode.NodeProp.Properties.AddOrReplaceProp(new ArrayProperty<IntProperty>("aSpeakerList"));
+                entriesByCount.TryAdd(dnode.NodeCount, dnode);
             }
 
-            // Traverse conversation graph
+            var repliesByCount = new Dictionary<int, DialogueNodeExtended>(ReplyList.Count);
+            foreach (var rnode in ReplyList)
+            {
+                repliesByCount.TryAdd(rnode.NodeCount, rnode);
+            }
+
+            // Traverse conversation graph using 3-color DFS (0=unvisited, 1=on current path, 2=finished)
+            // so converging DAG branches do not falsely report cycles.
             foreach (int entryIndex in StartingList.Values)
             {
-                var aSpkrs = new SortedSet<int>();
-                var startNode = EntryList[entryIndex];
-                var visitedNodes = new HashSet<DialogueNodeExtended>();
-                var newNodes = new Queue<DialogueNodeExtended>();
-                aSpkrs.Add(startNode.SpeakerIndex);
-                var startprop = startNode.NodeProp.GetProp<ArrayProperty<StructProperty>>("ReplyListNew");
-                foreach (var e in startprop)
+                if (!entriesByCount.TryGetValue(entryIndex, out var startNode))
                 {
-                    var lprop = e.GetProp<IntProperty>("nIndex");
-                    newNodes.Enqueue(ReplyList[lprop.Value]);
+                    continue;
                 }
-                visitedNodes.Add(startNode);
-                while (newNodes.Any())
+
+                var aSpkrs = new SortedSet<int>();
+                var visitState = new Dictionary<DialogueNodeExtended, byte>();
+                var stack = new Stack<(DialogueNodeExtended Node, List<DialogueNodeExtended> Children, int NextChildIndex)>();
+
+                List<DialogueNodeExtended> GetChildren(DialogueNodeExtended node)
                 {
-                    var thisnode = newNodes.Dequeue();
-                    if (!visitedNodes.Contains(thisnode))
+                    var children = new List<DialogueNodeExtended>();
+                    if (node.IsReply)
                     {
-                        if (thisnode.IsReply)
+                        var entryLinks = node.NodeProp.GetProp<ArrayProperty<IntProperty>>("EntryList");
+                        if (entryLinks != null)
                         {
-                            var thisprop = thisnode.NodeProp.GetProp<ArrayProperty<IntProperty>>("EntryList");
-                            if (thisprop != null)
+                            foreach (var r in entryLinks)
                             {
-                                foreach (var r in thisprop)
+                                if (entriesByCount.TryGetValue(r.Value, out var targetEntry))
                                 {
-                                    newNodes.Enqueue(EntryList[r.Value]);
+                                    children.Add(targetEntry);
                                 }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var replyLinks = node.NodeProp.GetProp<ArrayProperty<StructProperty>>("ReplyListNew");
+                        if (replyLinks != null)
+                        {
+                            foreach (var e in replyLinks)
+                            {
+                                int replyIndex = e.GetProp<IntProperty>("nIndex")?.Value ?? 0;
+                                if (repliesByCount.TryGetValue(replyIndex, out var targetReply))
+                                {
+                                    children.Add(targetReply);
+                                }
+                            }
+                        }
+                    }
+                    return children;
+                }
+
+                aSpkrs.Add(startNode.SpeakerIndex);
+                visitState[startNode] = 1;
+                stack.Push((startNode, GetChildren(startNode), 0));
+
+                while (stack.Count > 0)
+                {
+                    var top = stack.Pop();
+                    if (top.NextChildIndex < top.Children.Count)
+                    {
+                        var child = top.Children[top.NextChildIndex];
+                        stack.Push((top.Node, top.Children, top.NextChildIndex + 1));
+
+                        if (visitState.TryGetValue(child, out byte state))
+                        {
+                            if (state == 1)
+                            {
+                                hasLoopingPaths = true;
                             }
                         }
                         else
                         {
-                            aSpkrs.Add(thisnode.SpeakerIndex);
-                            var thisprop = thisnode.NodeProp.GetProp<ArrayProperty<StructProperty>>("ReplyListNew");
-                            foreach (var e in thisprop)
+                            if (!child.IsReply)
                             {
-                                var eprop = e.GetProp<IntProperty>("nIndex");
-                                newNodes.Enqueue(ReplyList[eprop.Value]);
+                                aSpkrs.Add(child.SpeakerIndex);
                             }
+                            visitState[child] = 1;
+                            stack.Push((child, GetChildren(child), 0));
                         }
-                        visitedNodes.Add(thisnode);
                     }
-                    else { hasLoopingPaths = true; }
+                    else
+                    {
+                        visitState[top.Node] = 2;
+                    }
                 }
+
                 var newaSpkr = new ArrayProperty<IntProperty>("aSpeakerList");
                 foreach (var a in aSpkrs)
                 {

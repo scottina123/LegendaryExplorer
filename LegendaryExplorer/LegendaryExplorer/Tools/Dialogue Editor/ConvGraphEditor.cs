@@ -68,7 +68,7 @@ namespace LegendaryExplorer.DialogueEditor
             backLayer = new PLayer();
             Root.AddChild(backLayer);
             backLayer.MoveToBack();
-            this.Camera.AddLayer(1, backLayer);
+            this.Camera.AddLayer(0, backLayer);
             dragHandler = new NodeDragHandler(this);
             nodeLayer.AddInputEventListener(dragHandler);
             zoomController = new ZoomController(this);
@@ -192,6 +192,7 @@ namespace LegendaryExplorer.DialogueEditor
         public class NodeDragHandler : PDragEventHandler
         {
             private readonly ConvGraphEditor graph;
+            private readonly HashSet<DiagEdEdge> edgesToUpdate = new();
             private bool crossEditorDragActive;
             private DateTime nextCrossEditorDragAllowedUtc;
 
@@ -215,12 +216,17 @@ namespace LegendaryExplorer.DialogueEditor
 
             public override bool DoesAcceptEvent(PInputEventArgs e)
             {
-                return !ReferenceEquals(e.PickedNode?.Tag, NonDraggableNodeTag)
-                       && e.IsMouseEvent
-                       && (e.Button != MouseButtons.None || e.IsMouseEnterOrMouseLeave);
+                if (e.Handled || ReferenceEquals(e.PickedNode?.Tag, NonDraggableNodeTag) || !e.IsMouseEvent)
+                {
+                    return false;
+                }
+
+                return e.Button == MouseButtons.Left
+                       || e.IsMouseEnterOrMouseLeave
+                       || (Dragging && e.Type == PInputType.MouseUp);
             }
 
-            protected override void OnStartDrag(object sender, PInputEventArgs e)
+            public override void OnMouseDown(object sender, PInputEventArgs e)
             {
                 if (crossEditorDragActive || DateTime.UtcNow < nextCrossEditorDragAllowedUtc)
                 {
@@ -228,7 +234,11 @@ namespace LegendaryExplorer.DialogueEditor
                     return;
                 }
 
-                if (!DObj.draggingOutlink
+                // Handle Shift+Left-Click cross-editor drag BEFORE base.OnMouseDown so
+                // PDragSequenceEventHandler.sequenceInitiatedButton is not left stuck when
+                // OLE DoDragDrop consumes WM_LBUTTONUP.
+                if (e.Button == MouseButtons.Left
+                    && !DObj.draggingOutlink
                     && !DObj.draggingInputlink
                     && Control.ModifierKeys.HasFlag(Keys.Shift)
                     && GetDraggedNode(e.PickedNode) is DiagNode draggedDialogueNode
@@ -248,6 +258,17 @@ namespace LegendaryExplorer.DialogueEditor
                     return;
                 }
 
+                base.OnMouseDown(sender, e);
+            }
+
+            protected override void OnStartDrag(object sender, PInputEventArgs e)
+            {
+                if (crossEditorDragActive || DateTime.UtcNow < nextCrossEditorDragAllowedUtc)
+                {
+                    e.Handled = true;
+                    return;
+                }
+
                 base.OnStartDrag(sender, e);
                 e.Handled = true;
                 if (!DObj.draggingOutlink && !DObj.draggingInputlink)
@@ -260,7 +281,7 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 if (!e.Handled)
                 {
-                    var edgesToUpdate = new HashSet<DiagEdEdge>();
+                    edgesToUpdate.Clear();
                     DObj draggedNode = GetDraggedNode(e.PickedNode);
                     PNode nodeToMove = draggedNode ?? e.PickedNode;
                     SizeF dragDelta = e.GetDeltaRelativeTo(nodeToMove);
@@ -269,10 +290,7 @@ namespace LegendaryExplorer.DialogueEditor
 
                     if (draggedNode is not null)
                     {
-                        foreach (DiagEdEdge edge in draggedNode.Edges)
-                        {
-                            edgesToUpdate.Add(edge);
-                        }
+                        draggedNode.CollectEdges(edgesToUpdate);
 
                         if (draggedNode is DiagNode draggedDiagNode)
                         {
@@ -281,7 +299,27 @@ namespace LegendaryExplorer.DialogueEditor
                         }
                     }
 
-                    if (e.Canvas is ConvGraphEditor g)
+                    if (graph.Owner != null)
+                    {
+                        var selectedObjects = graph.Owner.SelectedObjects;
+                        for (int i = 0; i < selectedObjects.Count; i++)
+                        {
+                            DObj obj = selectedObjects[i];
+                            if (obj != null && obj.IsSelected && obj != draggedNode)
+                            {
+                                SizeF s = e.GetDeltaRelativeTo(obj);
+                                s = obj.LocalToParent(s);
+                                obj.OffsetBy(s.Width, s.Height);
+                                if (obj is DiagNode selectedDiagNode)
+                                {
+                                    selectedDiagNode.SyncInlineLineStrRefEditorPosition();
+                                    selectedDiagNode.SyncInlinePlotFieldEditorPosition();
+                                }
+                                obj.CollectEdges(edgesToUpdate);
+                            }
+                        }
+                    }
+                    else if (e.Canvas is ConvGraphEditor g)
                     {
                         foreach (PNode node in g.nodeLayer)
                         {
@@ -295,10 +333,7 @@ namespace LegendaryExplorer.DialogueEditor
                                     selectedDiagNode.SyncInlineLineStrRefEditorPosition();
                                     selectedDiagNode.SyncInlinePlotFieldEditorPosition();
                                 }
-                                foreach (DiagEdEdge edge in obj.Edges)
-                                {
-                                    edgesToUpdate.Add(edge);
-                                }
+                                obj.CollectEdges(edgesToUpdate);
                             }
                         }
                     }
@@ -355,7 +390,8 @@ namespace LegendaryExplorer.DialogueEditor
             else
             {
                 const string msg = "Updating, please wait............";
-                e.Graphics.DrawString(msg.Substring(0, updatingCount + 21), AppTypography.InterfaceDrawingFont, Brushes.Black, Width - Width / 2, Height - Height / 2);
+                Brush textBrush = Settings.Global_DarkMode_Enabled ? Brushes.White : Brushes.Black;
+                e.Graphics.DrawString(msg.Substring(0, updatingCount + 21), AppTypography.InterfaceDrawingFont, textBrush, Width - Width / 2, Height - Height / 2);
                 updatingCount++;
                 if (updatingCount + 21 > msg.Length)
                 {
@@ -400,10 +436,10 @@ namespace LegendaryExplorer.DialogueEditor
                 switch (e.KeyCode)
                 {
                     case Keys.OemMinus:
-                        scaleView(0.8f, new PointF(camera.ViewBounds.X + (camera.ViewBounds.Height / 2), camera.ViewBounds.Y + (camera.ViewBounds.Width / 2)));
+                        scaleView(0.8f, new PointF(camera.ViewCenterX, camera.ViewCenterY));
                         break;
                     case Keys.Oemplus:
-                        scaleView(1.2f, new PointF(camera.ViewBounds.X + (camera.ViewBounds.Height / 2), camera.ViewBounds.Y + (camera.ViewBounds.Width / 2)));
+                        scaleView(1.2f, new PointF(camera.ViewCenterX, camera.ViewCenterY));
                         break;
                 }
             }
@@ -411,24 +447,29 @@ namespace LegendaryExplorer.DialogueEditor
 
         public void OnMouseWheel(object o, PInputEventArgs ea)
         {
-            scaleView(1.0f + (0.001f * ea.WheelDelta), ea.Position);
+            float scaleDelta = MathF.Pow(1.001f, ea.WheelDelta);
+            scaleView(scaleDelta, ea.Position);
         }
 
         private void scaleView(float scaleDelta, PointF p)
         {
             float currentScale = camera.ViewScale;
+            if (currentScale <= 0f || scaleDelta <= 0f)
+            {
+                return;
+            }
+
             float newScale = currentScale * scaleDelta;
-            if (newScale < MIN_SCALE)
+            float clampedScale = MAX_SCALE > 0
+                ? Math.Clamp(newScale, MIN_SCALE, MAX_SCALE)
+                : MathF.Max(newScale, MIN_SCALE);
+            float effectiveDelta = clampedScale / currentScale;
+            if (MathF.Abs(effectiveDelta - 1f) < 1e-6f)
             {
-                camera.ViewScale = MIN_SCALE;
                 return;
             }
-            if ((MAX_SCALE > 0) && (newScale > MAX_SCALE))
-            {
-                camera.ViewScale = MAX_SCALE;
-                return;
-            }
-            camera.ScaleViewBy(scaleDelta, p.X, p.Y);
+
+            camera.ScaleViewBy(effectiveDelta, p.X, p.Y);
         }
     }
 }

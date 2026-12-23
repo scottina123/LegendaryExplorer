@@ -4,9 +4,12 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using LegendaryExplorer.SharedUI.Bases;
 using LegendaryExplorer.Tools.InterpEditor;
 using LegendaryExplorer.Tools.LevelEditor;
@@ -24,6 +27,8 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
     private readonly MEGame game;
     private readonly LevelCameraPreset currentCamera;
     private readonly IMEPackage conversationPackage;
+    private readonly CancellationTokenSource discoveryCts = new();
+    private bool isClosed;
 
     public sealed record HenchmanChoice(string ActorTag, string DisplayName);
 
@@ -106,9 +111,71 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
             .ToArray();
 
         AutoDetectLevelsButton.IsEnabled = conversationPackage is not null;
-        if (conversationPackage is not null)
+        Loaded += DialoguePreviewLevelPicker_Loaded;
+        Closed += (_, _) =>
         {
-            AddPaths(DialoguePreviewTracks.DiscoverConversationLevelPaths(conversationPackage));
+            isClosed = true;
+            discoveryCts.Cancel();
+            discoveryCts.Dispose();
+        };
+    }
+
+    private async void DialoguePreviewLevelPicker_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (conversationPackage is null)
+        {
+            return;
+        }
+        await DiscoverLevelsAsync(showEmptyNotice: false);
+    }
+
+    private async Task DiscoverLevelsAsync(bool showEmptyNotice)
+    {
+        if (conversationPackage is null || isClosed)
+        {
+            return;
+        }
+
+        AutoDetectLevelsButton.IsEnabled = false;
+        try
+        {
+            IReadOnlyList<string> discovered = await Task.Run(
+                () => DialoguePreviewTracks.DiscoverConversationLevelPaths(conversationPackage),
+                discoveryCts.Token);
+            if (isClosed)
+            {
+                return;
+            }
+            if (discovered.Count == 0)
+            {
+                if (showEmptyNotice)
+                {
+                    MessageBox.Show(this,
+                        "No companion BioA/BioP level packages were found next to this conversation package.",
+                        "Auto-Detect Levels", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                return;
+            }
+            AddPaths(discovered);
+        }
+        catch (OperationCanceledException)
+        {
+            // Window closed while scanning
+        }
+        catch (Exception ex)
+        {
+            if (!isClosed && showEmptyNotice)
+            {
+                MessageBox.Show(this, $"Failed to auto-detect companion level packages: {ex.Message}",
+                    "Auto-Detect Levels", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        finally
+        {
+            if (!isClosed)
+            {
+                AutoDetectLevelsButton.IsEnabled = conversationPackage is not null;
+            }
         }
     }
 
@@ -125,7 +192,12 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
 
     internal static string GetHenchmanDisplayName(string actorTag)
     {
-        string knownName = actorTag?.ToLowerInvariant() switch
+        if (string.IsNullOrWhiteSpace(actorTag))
+        {
+            return string.Empty;
+        }
+
+        string knownName = actorTag.ToLowerInvariant() switch
         {
             "hench_humanmale" => "Kaidan",
             "hench_humanfemale" => "Ashley",
@@ -178,26 +250,34 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
                || preset.SavedDisplay.Contains(search, StringComparison.CurrentCultureIgnoreCase);
     }
 
-    private void AutoDetectLevels_Click(object sender, RoutedEventArgs e)
+    private async void AutoDetectLevels_Click(object sender, RoutedEventArgs e)
     {
-        if (conversationPackage is null)
-        {
-            return;
-        }
-        IReadOnlyList<string> discovered = DialoguePreviewTracks.DiscoverConversationLevelPaths(conversationPackage);
-        if (discovered.Count == 0)
-        {
-            MessageBox.Show(this,
-                "No companion BioA/BioP level packages were found next to this conversation package.",
-                "Auto-Detect Levels", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-        AddPaths(discovered);
+        await DiscoverLevelsAsync(showEmptyNotice: true);
     }
 
     private void AddRecentSet_Click(object sender, RoutedEventArgs e) => AddSelectedRecentSet();
 
-    private void RecentSetsList_MouseDoubleClick(object sender, MouseButtonEventArgs e) => AddSelectedRecentSet();
+    private void RecentSetsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (FindVisualAncestor<ListBoxItem>(e.OriginalSource as DependencyObject) == null)
+        {
+            return;
+        }
+        AddSelectedRecentSet();
+    }
+
+    private static T FindVisualAncestor<T>(DependencyObject current) where T : DependencyObject
+    {
+        while (current != null)
+        {
+            if (current is T match)
+            {
+                return match;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
 
     private void AddSelectedRecentSet()
     {
@@ -241,6 +321,10 @@ public partial class DialoguePreviewLevelPicker : TrackingNotifyPropertyChangedW
 
     private void AddPaths(IEnumerable<string> paths)
     {
+        if (paths is null)
+        {
+            return;
+        }
         foreach (string path in paths.Where(File.Exists))
         {
             if (!SelectedFiles.Contains(path, StringComparer.OrdinalIgnoreCase))

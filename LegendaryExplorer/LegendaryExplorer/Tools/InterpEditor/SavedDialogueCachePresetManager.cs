@@ -150,7 +150,7 @@ public static class SavedDialogueCachePresetManager
         try
         {
             DialogueCachePreset preset;
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
                        JsonBufferSize, FileOptions.SequentialScan))
             using (var textReader = new StreamReader(stream, System.Text.Encoding.UTF8, true, JsonBufferSize))
             using (var jsonReader = new JsonTextReader(textReader))

@@ -517,10 +517,10 @@
                 <MenuItem Header="Layout" Padding="4">
                     <MenuItem Header="Save Current Layout" Command="{Binding SaveViewCommand}"
                               InputGestureText="Ctrl+Shift+M" ToolTip="Save the node layout"
-                              IsEnabled="{Binding SelectedConv, Converter={StaticResource NullVisibilityConverter}}" />
+                              IsEnabled="{Binding SelectedConv, Converter={StaticResource NullEnabledConverter}}" />
                     <MenuItem Header="Re-Center view" Command="{Binding RecenterCommand}"
                               InputGestureText="Ctrl+Shift+C" ToolTip="Recenter to starting nodes"
-                              IsEnabled="{Binding SelectedConv, Converter={StaticResource NullVisibilityConverter}}" />
+                              IsEnabled="{Binding SelectedConv, Converter={StaticResource NullEnabledConverter}}" />
                     <Separator />
                     <MenuItem Name="ManualSaveView_MenuItem" Header="Manual-Save Layouts"
                               Command="{Binding UpdateLayoutDefaultsCommand}" CommandParameter="Lay_Manual"
@@ -807,7 +807,7 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                         <ListBox.ItemContainerStyle>
-                            <Style TargetType="{x:Type ListBoxItem}">
+                            <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                                 <Setter Property="IsEnabled" Value="{Binding IsParsed}" />
                                 <Style.Triggers>
                                     <Trigger Property="Selector.IsSelected" Value="True">
@@ -894,7 +894,7 @@
                                         </HierarchicalDataTemplate>
                                     </TreeView.Resources>
                                     <TreeView.ItemContainerStyle>
-                                        <Style TargetType="{x:Type TreeViewItem}">
+                                        <Style TargetType="{x:Type TreeViewItem}" BasedOn="{StaticResource {x:Type TreeViewItem}}">
                                             <Setter Property="IsSelected" Value="{Binding Path=IsSelected, Mode=TwoWay}" />
                                             <Setter Property="IsExpanded" Value="{Binding Path=IsExpanded, Mode=TwoWay}" />
                                             <Style.Triggers>
@@ -1002,15 +1002,14 @@
                                         </Style>
                                     </DataGrid.Resources>
                                     <DataGrid.RowStyle>
-                                        <Style TargetType="DataGridRow">
-                                            <Setter Property="Background" Value="Transparent" />
+                                        <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
                                             <Setter Property="FontWeight" Value="Normal" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsDividerRow}" Value="True">
-                                                    <Setter Property="Background" Value="#334A4A4A" />
-                                                    <Setter Property="Foreground" Value="#FFF4D35E" />
+                                                    <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" />
                                                     <Setter Property="FontWeight" Value="Bold" />
-                                                    <Setter Property="BorderBrush" Value="#FF9A9A9A" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" />
                                                     <Setter Property="BorderThickness" Value="0,3,0,1" />
                                                     <Setter Property="IsHitTestVisible" Value="False" />
                                                  <Setter Property="Template">
@@ -1420,7 +1419,7 @@
                                              Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
                                              Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
                                              GotKeyboardFocus="EditBox_GotKeyboardFocus"
-                                             LostKeyboardFocus="EditBox_LostKeyboardFocus"
+                                             LostKeyboardFocus="EditBox_CommitAndLostKeyboardFocus"
                                              KeyUp="EditBox_Node_KeyUp" />
                                     <TextBlock Text="seconds" VerticalAlignment="Center" FontSize="15"
                                                Margin="2" />
@@ -1835,7 +1834,7 @@
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
                                         <ListBox.ItemContainerStyle>
-                                            <Style>
+                                            <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                                                 <Style.Triggers>
                                                     <Trigger Property="Selector.IsSelected" Value="True">
                                                         <Setter Property="TextElement.FontWeight" Value="Bold" />
@@ -1912,7 +1911,7 @@
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
                                         <ListBox.ItemContainerStyle>
-                                            <Style>
+                                            <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                                                 <Style.Triggers>
                                                     <Trigger Property="Selector.IsSelected" Value="True">
                                                         <Setter Property="TextElement.FontWeight" Value="Bold" />
@@ -1934,7 +1933,7 @@
                                                 <Separator />
                                                 <MenuItem Header="Extract All Audio for Speaker" Command="{Binding ExtractSpeakerAudioCommand}">
                                                     <MenuItem.Icon>
-                                                        <fa:ImageAwesome Icon="Solid_FileAudio" Width="16" Height="16" />
+                                                        <fa:ImageAwesome Icon="Solid_FileAudio" Width="16" Height="16" Foreground="{DynamicResource IconForegroundBrush}" />
                                                     </MenuItem.Icon>
                                                 </MenuItem>
                                                 <Separator />

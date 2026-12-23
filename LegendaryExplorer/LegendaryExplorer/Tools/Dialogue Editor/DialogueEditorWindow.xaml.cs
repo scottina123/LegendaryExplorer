@@ -168,7 +168,9 @@ namespace LegendaryExplorer.DialogueEditor
             if (paths.Skip(1).Any(candidate =>
                     !CameraActorAnchorResolver.HaveEquivalentTransforms(path, candidate, selection.ActorTags)))
             {
-                var choices = paths.ToDictionary(FormatActorPathChoice, candidate => candidate, StringComparer.Ordinal);
+                var choices = paths
+                    .GroupBy(FormatActorPathChoice, StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
                 string selectedChoice = StringSelectorDialog.GetValue(this,
                     "Incoming conversation paths resolve different actor transforms. Choose the path used for camera re-centering.",
                     "Choose Actor Transform Path", choices.Keys);
@@ -325,8 +327,26 @@ namespace LegendaryExplorer.DialogueEditor
         public DialogueNodeExtended SelectedDialogueNode
         {
             get => _SelectedDialogueNode;
-            set => SetProperty(ref _SelectedDialogueNode, value);
+            set
+            {
+                if (ReferenceEquals(_SelectedDialogueNode, value))
+                {
+                    return;
+                }
+
+                if (_SelectedDialogueNode != null)
+                {
+                    _SelectedDialogueNode.PropertyChanged -= NodePropertyChanged;
+                }
+
+                if (SetProperty(ref _SelectedDialogueNode, value) && _SelectedDialogueNode != null)
+                {
+                    _SelectedDialogueNode.PropertyChanged += NodePropertyChanged;
+                }
+            }
         }
+
+        internal Dictionary<string, (bool checksExpanded, bool transitionsExpanded, bool matineeExpanded)> PlotSectionStates { get; } = new();
 
         private static List<DialogueNodeExtended> GetCrossEditorNodesToCopy(
             ConversationExtended sourceConversation,
@@ -357,8 +377,13 @@ namespace LegendaryExplorer.DialogueEditor
             var visited = new HashSet<DialogueNodeExtended>();
             var pending = new Queue<DialogueNodeExtended>();
             pending.Enqueue(sourceNode);
-            while (pending.TryDequeue(out DialogueNodeExtended node) && visited.Add(node))
+            while (pending.TryDequeue(out DialogueNodeExtended node))
             {
+                if (!visited.Add(node))
+                {
+                    continue;
+                }
+
                 result.Add(node);
                 foreach (DialogueNodeExtended target in outgoing[node])
                 {
@@ -402,11 +427,15 @@ namespace LegendaryExplorer.DialogueEditor
             DialogueNodeExtended draggedNode,
             CrossEditorParticipantSelection draggedNodeSelection)
         {
+            int draggedSpeakerId = draggedNode.IsReply ? -2 : draggedNode.SpeakerIndex;
             var participantMap = new Dictionary<int, CrossEditorParticipantOption>
             {
-                [draggedNode.SpeakerIndex] = draggedNodeSelection.Speaker,
-                [draggedNode.Listener] = draggedNodeSelection.Listener
+                [draggedSpeakerId] = draggedNodeSelection.Speaker
             };
+            if (draggedNode.Listener != draggedSpeakerId)
+            {
+                participantMap[draggedNode.Listener] = draggedNodeSelection.Listener;
+            }
 
             foreach (int participantId in sourceNodes
                          .SelectMany(node => new[] { node.IsReply ? -2 : node.SpeakerIndex, node.Listener })
@@ -488,7 +517,8 @@ namespace LegendaryExplorer.DialogueEditor
                     destinationParticipants[speakerId],
                     destinationParticipants[sourceNode.Listener],
                     importResult?.InterpData,
-                    newExportId);
+                    newExportId,
+                    persistConversation: false);
                 if (copiedNode != null)
                 {
                     result.CopiedNodes[sourceNode] = copiedNode;
@@ -519,14 +549,30 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             List<string> errors = [];
-            foreach (ExportEntry trackMove in copyResult.ImportedInterpData
-                         .SelectMany(interpData => Pcc.Exports.Where(export =>
-                             export.ClassName == "InterpTrackMove" && export.IsDescendantOf(interpData)))
-                         .DistinctBy(export => export.UIndex))
+            var importedInterpDataSet = copyResult.ImportedInterpData;
+            if (importedInterpDataSet.Count > 0)
             {
-                if (!CameraPresetTrackCapture.TryRecenter(trackMove, origin, out string error))
+                foreach (ExportEntry export in Pcc.Exports)
                 {
-                    errors.Add($"{trackMove.InstancedFullPath}: {error}");
+                    if (export.ClassName != "InterpTrackMove")
+                    {
+                        continue;
+                    }
+
+                    bool isInImported = false;
+                    for (IEntry parent = export.Parent; parent is ExportEntry parentExp; parent = parentExp.Parent)
+                    {
+                        if (importedInterpDataSet.Contains(parentExp))
+                        {
+                            isInImported = true;
+                            break;
+                        }
+                    }
+
+                    if (isInImported && !CameraPresetTrackCapture.TryRecenter(export, origin, out string error))
+                    {
+                        errors.Add($"{export.InstancedFullPath}: {error}");
+                    }
                 }
             }
 
@@ -621,8 +667,14 @@ namespace LegendaryExplorer.DialogueEditor
         private int CurrentUIMode = -1; //Sets which panel is up.
         #endregion ConvoBox//Conversation Box Links
 
-        private BlockingCollection<ConversationExtended> BackQueue = new();
-        private BackgroundWorker BackParser = new();
+        private BlockingCollection<ConversationExtended> BackQueue;
+        private BackgroundWorker BackParser;
+        private CancellationTokenSource backParseCts;
+        private readonly CancellationTokenSource windowClosedCts = new();
+        private bool isWindowClosing;
+        private bool suppressColorPickerRefresh;
+        private Dictionary<int, List<ExportEntry>> cachedInterpChildrenByParent;
+        private IMEPackage cachedInterpChildrenPcc;
         private int suppressedPackageUpdateDepth;
         private readonly bool persistUserState;
         private int suppressInterpDataInterpreterUnloadDepth;
@@ -640,7 +692,10 @@ namespace LegendaryExplorer.DialogueEditor
         private bool panToSelection = true;
         private DiagNode inlineLinkEditorNode;
         private bool inlineLinkEditorIsReply;
+        private bool inlineLinkEditorColumnsAreReply;
         private bool inlineLinkEditorNeedsSave;
+        private bool suppressGotoSelectionNavigate;
+        private int clipboardStatusVersion;
         private readonly Dictionary<string, DataGridLength> inlineLinkEditorColumnWidths = new();
         private readonly Dictionary<int, List<DObj>> conversationGraphCache = new();
         private readonly Dictionary<int, (float X, float Y, float ViewScale)> conversationGraphViewStates = new();
@@ -648,9 +703,11 @@ namespace LegendaryExplorer.DialogueEditor
         private int? speakerNodeFilterSpeakerId;
         private bool hideUnrelatedConnectionsOnSelection = true;
         private System.Windows.Forms.TextBox inlineLineStrRefEditor;
+        private System.Drawing.Font inlineLineStrRefEditorFont;
         private DiagNode inlineLineStrRefNode;
         private bool inlineLineStrRefEditClosing;
         private System.Windows.Forms.Control inlinePlotFieldEditor;
+        private System.Drawing.Font inlinePlotFieldEditorFont;
         private DiagNode inlinePlotFieldNode;
         private PlotFieldEditorInfo inlinePlotFieldInfo;
         private bool inlinePlotFieldEditClosing;
@@ -928,9 +985,28 @@ namespace LegendaryExplorer.DialogueEditor
             // Detect if theme changed while editor was closed so we skip stale saved colors
             bool themeChangedWhileEditorClosed = false;
             bool hasSavedOptions = persistUserState && File.Exists(OptionsPath);
+            Dictionary<string, object> options = null;
+            if (hasSavedOptions)
+            {
+                try
+                {
+                    options = JsonConvert.DeserializeObject<Dictionary<string, object>>(File.ReadAllText(OptionsPath));
+                }
+                catch
+                {
+                    options = null;
+                }
+                if (options == null)
+                {
+                    hasSavedOptions = false;
+                }
+            }
+
+            suppressColorPickerRefresh = true;
+            try
+            {
             if (hasSavedOptions) //Handle options
             {
-                var options = JsonConvert.DeserializeObject<Dictionary<string, object>>(File.ReadAllText(OptionsPath));
                 if (options.TryGetValue("LastTheme", out var lastThemeValue))
                 {
                     themeChangedWhileEditorClosed = !string.Equals(
@@ -943,9 +1019,9 @@ namespace LegendaryExplorer.DialogueEditor
                     themeChangedWhileEditorClosed = !string.Equals(
                         migratedTheme, Settings.Global_Theme, StringComparison.OrdinalIgnoreCase);
                 }
-                if (options.ContainsKey("LineTextSize"))
+                if (options.TryGetValue("LineTextSize", out var lineTextSizeValue) && lineTextSizeValue != null)
                 {
-                    ChangeLineSize(null);
+                    ChangeLineSize(lineTextSizeValue);
                 }
                 // Only load saved color settings if the theme hasn't changed since last save.
                 // If theme changed, the correct colors were already set by ThemeManager.ApplyGraphEditorTheme
@@ -1117,6 +1193,11 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             UpdateLayoutDefaults("startup");
+            }
+            finally
+            {
+                suppressColorPickerRefresh = false;
+            }
         }
 
         private void OnScottinaPresetApplied(object sender, EventArgs e)
@@ -1225,9 +1306,9 @@ namespace LegendaryExplorer.DialogueEditor
             ChangeLineSizeCommand = new RelayCommand(ChangeLineSize);
             StartUpCommand = new RelayCommand(StartMoveAction, StartCanMoveUp);
             StartDownCommand = new RelayCommand(StartMoveAction, StartCanMoveDown);
-            StartAddCommand = new RelayCommand(StartAddEdit);
+            StartAddCommand = new RelayCommand(StartAddEdit, _ => SelectedConv != null && SelectedConv.EntryList.Count > 0);
             StartDeleteCommand = new GenericCommand(StartDelete, StartCanDelete);
-            StartEditCommand = new RelayCommand(StartAddEdit);
+            StartEditCommand = new RelayCommand(StartAddEdit, _ => SelectedConv != null && Start_ListBox.SelectedIndex >= 0 && SelectedConv.EntryList.Count > 0);
             ScriptAddCommand = new GenericCommand(Script_Add);
             ScriptDeleteCommand = new GenericCommand(Script_Delete, ScriptCanDelete);
             NodeEditCommand = new RelayCommand(DialogueNode_OpenLinkEditor);
@@ -1238,7 +1319,7 @@ namespace LegendaryExplorer.DialogueEditor
             CloneNodeAndSequenceCommand = new GenericCommand(() => DialogueEditorExperimentsE.CloneNodeAndSequence(this), LineHasInterpData);
             UpdateInterpLengthCommand = new GenericCommand(() => DialogueEditorExperimentsE.UpdateInterpLengthExperiment(this), LineHasInterpData);
             UpdateVOElementsAndInterpCommentCommand = new GenericCommand(() => DialogueEditorExperimentsE.UpdateVOAndCommentExperiment(this), LineHasInterpData);
-            NodeRemoveCommand = new RelayCommand(DialogueNode_Delete);
+            NodeRemoveCommand = new RelayCommand(DialogueNode_Delete, _ => SelectedConv != null && SelectedDialogueNode != null);
             NodeDeleteAllLinksCommand = new RelayCommand(DialogueNode_DeleteLinks);
             StageDirectionsModCommand = new RelayCommand(StageDirections_Modify);
             TestPathsCommand = new GenericCommand(TestPaths);
@@ -1255,7 +1336,7 @@ namespace LegendaryExplorer.DialogueEditor
             UpdateLayoutDefaultsCommand = new RelayCommand(UpdateLayoutDefaults);
             SearchCommand = new GenericCommand(SearchDialogue, () => CurrentObjects.Any);
             CopyToClipboardCommand = new RelayCommand(CopyStringToClipboard);
-            ForceRefreshCommand = new RelayCommand(ForceRefresh);
+            ForceRefreshCommand = new RelayCommand(ForceRefresh, _ => Pcc != null);
             GenerateBlankBioConversationCommand = new GenericCommand(GenerateBlankBioConversation, CanGenerateBlankBioConversation);
             ExtractSpeakerAudioCommand = new GenericCommand(ExtractSpeakerAudio, () => SelectedSpeaker != null && SelectedSpeaker.SpeakerID >= -2);
             LocalizeSpeakerFaceFXCommand = new GenericCommand(() => DialogueEditorExperimentsS.LocalizeSpeakerFaceFX(this), () => SelectedSpeaker != null && SelectedConv != null);
@@ -1344,23 +1425,31 @@ namespace LegendaryExplorer.DialogueEditor
             // Update node brush
             UpdateNodeBrush();
 
-            // Update color pickers to reflect the new theme colors
-            ClrPcker_Line.SelectedColor = DBox.lineColor.ToWPFColor();
-            ClrPcker_LinkText.SelectedColor = DObj.linkTextColor.ToWPFColor();
-            ClrPcker_ParaInt.SelectedColor = DObj.paraintColor.ToWPFColor();
-            ClrPcker_RenInt.SelectedColor = DObj.renintColor.ToWPFColor();
-            ClrPcker_Agree.SelectedColor = DObj.agreeColor.ToWPFColor();
-            ClrPcker_Disagree.SelectedColor = DObj.disagreeColor.ToWPFColor();
-            ClrPcker_Friendly.SelectedColor = DObj.friendlyColor.ToWPFColor();
-            ClrPcker_Hostile.SelectedColor = DObj.hostileColor.ToWPFColor();
-            ClrPcker_Connection.SelectedColor = DObj.connectionColor.ToWPFColor();
-            ClrPcker_Entry.SelectedColor = DObj.entryColor.ToWPFColor();
-            ClrPcker_EntryPen.SelectedColor = DObj.entryPenColor.ToWPFColor();
-            ClrPcker_Reply.SelectedColor = DObj.replyColor.ToWPFColor();
-            ClrPcker_ReplyPen.SelectedColor = DObj.replyPenColor.ToWPFColor();
-            ClrPcker_GraphBackground.SelectedColor = GraphBackgroundColor.ToWPFColor();
-            ClrPcker_BoxColor.SelectedColor = BoxColor.ToWPFColor();
-            ClrPcker_BoxText.SelectedColor = DObj.boxTextColor.ToWPFColor();
+            // Update color pickers to reflect the new theme colors without triggering 16 redundant RefreshView calls
+            suppressColorPickerRefresh = true;
+            try
+            {
+                ClrPcker_Line.SelectedColor = DBox.lineColor.ToWPFColor();
+                ClrPcker_LinkText.SelectedColor = DObj.linkTextColor.ToWPFColor();
+                ClrPcker_ParaInt.SelectedColor = DObj.paraintColor.ToWPFColor();
+                ClrPcker_RenInt.SelectedColor = DObj.renintColor.ToWPFColor();
+                ClrPcker_Agree.SelectedColor = DObj.agreeColor.ToWPFColor();
+                ClrPcker_Disagree.SelectedColor = DObj.disagreeColor.ToWPFColor();
+                ClrPcker_Friendly.SelectedColor = DObj.friendlyColor.ToWPFColor();
+                ClrPcker_Hostile.SelectedColor = DObj.hostileColor.ToWPFColor();
+                ClrPcker_Connection.SelectedColor = DObj.connectionColor.ToWPFColor();
+                ClrPcker_Entry.SelectedColor = DObj.entryColor.ToWPFColor();
+                ClrPcker_EntryPen.SelectedColor = DObj.entryPenColor.ToWPFColor();
+                ClrPcker_Reply.SelectedColor = DObj.replyColor.ToWPFColor();
+                ClrPcker_ReplyPen.SelectedColor = DObj.replyPenColor.ToWPFColor();
+                ClrPcker_GraphBackground.SelectedColor = GraphBackgroundColor.ToWPFColor();
+                ClrPcker_BoxColor.SelectedColor = BoxColor.ToWPFColor();
+                ClrPcker_BoxText.SelectedColor = DObj.boxTextColor.ToWPFColor();
+            }
+            finally
+            {
+                suppressColorPickerRefresh = false;
+            }
 
             // Refresh the view if there are objects loaded
             if (CurrentObjects.Any())
@@ -1391,22 +1480,47 @@ namespace LegendaryExplorer.DialogueEditor
         }
         private async void SavePackageAs()
         {
-            string extension = Path.GetExtension(Pcc.FilePath);
-            SaveFileDialog d = new() { Filter = $"*{extension}|*{extension}" };
-            if (DirectoryMemory.ShowDialog(d) == true)
+            if (Pcc == null)
             {
-                if (!await Pcc.SaveWithMountWarningAsync(this, d.FileName)) return;
-                MessageBox.Show("Done.");
+                return;
+            }
+            try
+            {
+                string extension = Path.GetExtension(Pcc.FilePath);
+                SaveFileDialog d = new() { Filter = $"*{extension}|*{extension}" };
+                if (DirectoryMemory.ShowDialog(d) == true)
+                {
+                    if (!await Pcc.SaveWithMountWarningAsync(this, d.FileName)) return;
+                    MessageBox.Show("Done.");
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error saving package:\n{ex.Message}", "Dialogue Editor", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
         private async void SavePackage()
         {
-            if (!await Pcc.SaveWithMountWarningAsync(this)) return;
+            if (Pcc == null)
+            {
+                return;
+            }
+            try
+            {
+                if (!await Pcc.SaveWithMountWarningAsync(this)) return;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error saving package:\n{ex.Message}", "Dialogue Editor", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
-        private async void DialogueEditorWPF_Closing(object sender, CancelEventArgs e)
+        private void DialogueEditorWPF_Closing(object sender, CancelEventArgs e)
         {
             if (e.Cancel)
                 return;
+
+            isWindowClosing = true;
+            windowClosedCts.Cancel();
 
             if (persistUserState)
             {
@@ -1443,38 +1557,57 @@ namespace LegendaryExplorer.DialogueEditor
                     {"LastTheme", Settings.Global_Theme},
                     {"LastThemeDarkMode", Settings.Global_DarkMode_Enabled},
                 };
-                await Task.Run(() =>
+                try
                 {
                     if (!Directory.Exists(DialogueEditorDataFolder))
                         Directory.CreateDirectory(DialogueEditorDataFolder);
-                    File.WriteAllText(OptionsPath, JsonConvert.SerializeObject(options));
-                });
+                    string tempPath = $"{OptionsPath}.{Guid.NewGuid():N}.tmp";
+                    File.WriteAllText(tempPath, JsonConvert.SerializeObject(options));
+                    File.Move(tempPath, OptionsPath, true);
+                }
+                catch
+                {
+                    // Best-effort options persistence on close
+                }
             }
 
-            // Unsubscribe from theme changes to prevent memory leaks
+            // Unsubscribe from theme/settings changes and cancel background work synchronously
             ThemeManager.ThemeChanged -= OnThemeChanged;
             Settings.StaticPropertyChanged -= OnGlobalSettingChanged;
             ScottinaPreset.Applied -= OnScottinaPresetApplied;
             CancelPendingOwnerFriendlyNameResolution();
+            CancelPendingBackParse();
+            pendingInterpDataEditorsReload?.Abort();
+            pendingInterpDataEditorsReload = null;
 
-            //Code here remove these objects from leaking the window memory
+            EndInlineLineStrRefEdit(false);
+            EndInlinePlotFieldEdit(false);
+            SelectedDialogueNode = null;
+            MirrorDialogueNode = null;
+
+            // Clean up graph objects, cache, and embedded editors to prevent leaks
             graphEditor.Camera.MouseDown -= backMouseDown_Handler;
             graphEditor.Camera.MouseUp -= back_MouseUp;
             graphEditor.Camera.ViewTransformChanged -= graphEditor_ViewTransformChanged;
             graphEditor.Click -= graphEditor_Click;
             graphEditor.DragDrop -= DialogueEditor_DragDrop;
             graphEditor.DragEnter -= DialogueEditor_DragEnter;
-            CurrentObjects.ForEach(x =>
-            {
-                x.MouseDown -= node_MouseDown;
-                x.Click -= node_Click;
-                x.Dispose();
-            });
+            ClearConversationGraphCache(disposeAll: true);
+            DisposeGraphObjects(CurrentObjects);
             CurrentObjects.Clear();
+            SelectedObjects.Clear();
+            PlotSectionStates.Clear();
+            InvalidateInterpChildrenCache();
+
+            embeddedSequenceEditor?.DisposeEmbeddedContent();
+            embeddedSequenceEditor = null;
+            SequenceEditorHost.Content = null;
+
             graphEditor.Dispose();
             ClearInterpDataTree();
             Properties_InterpreterWPF.Dispose();
             InterpData_InterpreterWPF.Dispose();
+            InterpData_MetadataEditor.Dispose();
             InterpData_CurveEditor.Dispose();
             InterpData_CurveEditor3D.Dispose();
             SoundpanelWPF_F.Dispose();
@@ -1483,6 +1616,7 @@ namespace LegendaryExplorer.DialogueEditor
             FaceFXAnimSetEditorControl_M.Dispose();
             GraphHost.Child = null; //This seems to be required to clear OnChildGotFocus handler from WinFormsHost
             GraphHost.Dispose();
+            windowClosedCts.Dispose();
             DataContext = null;
             DispatcherHelper.EmptyQueue();
             RecentsController?.Dispose();
@@ -1548,7 +1682,15 @@ namespace LegendaryExplorer.DialogueEditor
         private void Load(string fileName, IMEPackage package)
         {
             CancelPendingOwnerFriendlyNameResolution();
+            CancelPendingBackParse();
             ClearSelectionHistory();
+            EndInlineLineStrRefEdit(false);
+            EndInlinePlotFieldEdit(false);
+            ClearConversationGraphCache(disposeAll: true);
+            DisposeGraphObjects(CurrentObjects);
+            CurrentObjects.Clear();
+            PlotSectionStates.Clear();
+            InvalidateInterpChildrenCache();
             try
             {
                 speakerNodeFilterSpeakerId = null;
@@ -1556,6 +1698,7 @@ namespace LegendaryExplorer.DialogueEditor
                 SelectedSpeakerList.ClearEx();
                 SelectedObjects.ClearEx();
                 SelectedDialogueNode = null;
+                MirrorDialogueNode = null;
                 SelectedConv = null;
 
                 LoadMEPackage(fileName, package);
@@ -1578,17 +1721,21 @@ namespace LegendaryExplorer.DialogueEditor
                 Title = fileName;
                 StatusText = null;
 
-                Level = Path.GetFileName(Pcc.FilePath);
+                string pccFileName = Path.GetFileName(Pcc.FilePath) ?? string.Empty;
+                string pccBaseName = Path.GetFileNameWithoutExtension(pccFileName);
+                string pccExt = Path.GetExtension(pccFileName);
                 if (Pcc.Game.IsGame1())
                 {
-                    if (Pcc.Localization == MELocalization.None)
-                    {
-                        Level = $"{Level.Remove(Level.Length - 4)}_LOC_INT{Path.GetExtension(Pcc.FilePath)}";
-                    }
+                    Level = Pcc.Localization == MELocalization.None && !string.IsNullOrEmpty(pccBaseName)
+                        ? $"{pccBaseName}_LOC_INT{pccExt}"
+                        : pccFileName;
                 }
                 else
                 {
-                    Level = $"{Level.Remove(Level.Length - 12)}.pcc";
+                    int locIndex = pccBaseName.LastIndexOf("_LOC_", StringComparison.OrdinalIgnoreCase);
+                    Level = locIndex > 0
+                        ? $"{pccBaseName[..locIndex]}.pcc"
+                        : pccFileName;
                 }
 
                 //Build Animset list
@@ -1610,9 +1757,17 @@ namespace LegendaryExplorer.DialogueEditor
         private void UnloadFile()
         {
             CancelPendingOwnerFriendlyNameResolution();
+            CancelPendingBackParse();
+            pendingInterpDataEditorsReload?.Abort();
+            pendingInterpDataEditorsReload = null;
             ClearSelectionHistory();
             RightBarColumn.Width = new GridLength(0);
             speakerNodeFilterSpeakerId = null;
+            EndInlineLineStrRefEdit(false);
+            EndInlinePlotFieldEdit(false);
+            SelectedDialogueNode = null;
+            MirrorDialogueNode = null;
+            SelectedObjects.ClearEx();
             SelectedConv = null;
             CurrentLoadedExport = null;
             Conversations.ClearEx();
@@ -1624,8 +1779,13 @@ namespace LegendaryExplorer.DialogueEditor
             SoundpanelWPF_M.UnloadExport();
             FaceFXAnimSetEditorControl_F.UnloadExport();
             FaceFXAnimSetEditorControl_M.UnloadExport();
+            ClearInlineLinkEditor();
             ClearInterpDataTree();
+            ClearConversationGraphCache(disposeAll: true);
+            DisposeGraphObjects(CurrentObjects);
             CurrentObjects.Clear();
+            PlotSectionStates.Clear();
+            InvalidateInterpChildrenCache();
             graphEditor.nodeLayer.RemoveAllChildren();
             graphEditor.edgeLayer.RemoveAllChildren();
             CurrentFile = null;
@@ -1719,66 +1879,136 @@ namespace LegendaryExplorer.DialogueEditor
                     MessageBoxImage.Error);
             }
         }
+        private void CancelPendingBackParse()
+        {
+            try
+            {
+                backParseCts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            try
+            {
+                BackQueue?.CompleteAdding();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            BackParser?.CancelAsync();
+            backParseCts = null;
+            BackQueue = null;
+            BackParser = null;
+        }
+
         private async void FirstParse()
         {
-            BackQueue = new BlockingCollection<ConversationExtended>();
-            BackParser = new BackgroundWorker
+            CancelPendingBackParse();
+            var localCts = new CancellationTokenSource();
+            var localQueue = new BlockingCollection<ConversationExtended>();
+            var localWorker = new BackgroundWorker
             {
                 WorkerReportsProgress = true,
                 WorkerSupportsCancellation = true
             };
-            BackParser.DoWork += BackParse;
-            BackParser.RunWorkerCompleted += BackParser_RunWorkerCompleted;
-            BackParser.RunWorkerAsync();
+            backParseCts = localCts;
+            BackQueue = localQueue;
+            BackParser = localWorker;
 
-            if (!TLKLoader.TlkFirstLoadDone)
+            CancellationToken ct = localCts.Token;
+            localWorker.DoWork += (_, _) => BackParse(localQueue, ct);
+            localWorker.RunWorkerCompleted += (_, _) =>
             {
-                bool waitingfortlks = true;
-                while (waitingfortlks)
+                localQueue.Dispose();
+                localCts.Dispose();
+                localWorker.Dispose();
+#if DEBUG
+                Debug.WriteLine("BackParse Done");
+#endif
+            };
+            localWorker.RunWorkerAsync();
+
+            try
+            {
+                if (!TLKLoader.TlkFirstLoadDone)
                 {
-                    waitingfortlks = await CheckProcess(100, TLKLoader.TlkFirstLoadDone, true);
+                    bool waitingfortlks = true;
+                    while (waitingfortlks && !ct.IsCancellationRequested && !isWindowClosing)
+                    {
+                        waitingfortlks = await CheckProcess(100, TLKLoader.TlkFirstLoadDone, true);
+                    }
+                }
+
+                if (ct.IsCancellationRequested || isWindowClosing || Pcc == null)
+                {
+                    return;
+                }
+
+                if (SelectedConv != null && SelectedConv.IsFirstParsed == false) //Get Active setup pronto.
+                {
+                    SelectedConv.ParseStartingList();
+                    SelectedConv.ParseSpeakers();
+                    ApplyOwnerFriendlyName(SelectedConv);
+                    GenerateSpeakerList();
+                    SelectedConv.ParseEntryList(TLKLookup);
+                    SelectedConv.ParseReplyList(TLKLookup);
+                    SelectedConv.ParseScripts();
+                    SelectedConv.ParseNSFFX();
+                    SelectedConv.ParseSequence();
+                    SelectedConv.ParseWwiseBank();
+                    SelectedConv.ParseStageDirections(TLKLookup);
+
+                    SelectedConv.IsFirstParsed = true;
+                    SelectedConv.DetailedParse();
+                }
+
+                foreach (var conv in Conversations.Where(conv => conv.IsFirstParsed == false).ToList()) //Get Speakers entry and replies plus convo data first
+                {
+                    if (ct.IsCancellationRequested || isWindowClosing || Pcc == null)
+                    {
+                        break;
+                    }
+
+                    conv.ParseStartingList();
+                    conv.ParseSpeakers();
+                    ApplyOwnerFriendlyName(conv);
+                    conv.ParseEntryList(TLKLookup);
+                    conv.ParseReplyList(TLKLookup);
+                    conv.ParseScripts();
+                    conv.ParseNSFFX();
+                    conv.ParseSequence();
+                    conv.ParseWwiseBank();
+                    conv.ParseStageDirections(TLKLookup);
+                    conv.IsFirstParsed = true;
+
+                    if (!conv.IsParsed && !localQueue.IsAddingCompleted)
+                    {
+                        localQueue.Add(conv);
+                    }
+                }
+#if DEBUG
+                Debug.WriteLine("FirstParse Done");
+#endif
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or InvalidOperationException)
+            {
+                // Cancelled or closed during parse
+            }
+            finally
+            {
+                try
+                {
+                    if (!localQueue.IsAddingCompleted)
+                    {
+                        localQueue.CompleteAdding();
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
                 }
             }
-
-            if (SelectedConv != null && SelectedConv.IsFirstParsed == false) //Get Active setup pronto.
-            {
-                SelectedConv.ParseStartingList();
-                SelectedConv.ParseSpeakers();
-                ApplyOwnerFriendlyName(SelectedConv);
-                GenerateSpeakerList();
-                SelectedConv.ParseEntryList(TLKLookup);
-                SelectedConv.ParseReplyList(TLKLookup);
-                SelectedConv.ParseScripts();
-                SelectedConv.ParseNSFFX();
-                SelectedConv.ParseSequence();
-                SelectedConv.ParseWwiseBank();
-                SelectedConv.ParseStageDirections(TLKLookup);
-
-                SelectedConv.IsFirstParsed = true;
-                SelectedConv.DetailedParse();
-            }
-
-            foreach (var conv in Conversations.Where(conv => conv.IsFirstParsed == false)) //Get Speakers entry and replies plus convo data first
-            {
-                conv.ParseStartingList();
-                conv.ParseSpeakers();
-                ApplyOwnerFriendlyName(conv);
-                conv.ParseEntryList(TLKLookup);
-                conv.ParseReplyList(TLKLookup);
-                conv.ParseScripts();
-                conv.ParseNSFFX();
-                conv.ParseSequence();
-                conv.ParseWwiseBank();
-                conv.ParseStageDirections(TLKLookup);
-                conv.IsFirstParsed = true;
-
-                if (!conv.IsParsed)
-                    BackQueue.Add(conv);
-            }
-#if DEBUG
-            Debug.WriteLine("FirstParse Done");
-#endif
-            BackQueue.CompleteAdding();
         }
 
         public static string GetReplyCategoryDisplayText(EReplyCategory category)
@@ -1843,23 +2073,26 @@ namespace LegendaryExplorer.DialogueEditor
         }
 
 
-        private void BackParse(object sender, DoWorkEventArgs e)
+        private static void BackParse(BlockingCollection<ConversationExtended> queue, CancellationToken ct)
         {
 #if DEBUG
             Debug.WriteLine("BackParse Starting");
 #endif
-            //Do minor stuff
-            foreach (var conv in BackQueue.GetConsumingEnumerable(CancellationToken.None))
+            try
             {
-                conv.DetailedParse();
+                foreach (var conv in queue.GetConsumingEnumerable(ct))
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    conv.DetailedParse();
+                }
             }
-        }
-        private void BackParser_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
-        {
-            BackParser.CancelAsync();
-#if DEBUG
-            Debug.WriteLine("BackParse Done");
-#endif
+            catch (OperationCanceledException)
+            {
+                // Cancelled due to reload/unload/close
+            }
         }
 
         private string TLKLookup(int id, IMEPackage package)
@@ -2314,7 +2547,10 @@ namespace LegendaryExplorer.DialogueEditor
                 node.IsAmbient = nodeprop.GetProp<BoolProperty>("bAmbient");
                 node.IsNonTextLine = nodeprop.GetProp<BoolProperty>("bNonTextLine");
                 node.IgnoreBodyGesture = nodeprop.GetProp<BoolProperty>("bIgnoreBodyGestures");
-                node.GUIStyle = Enums.Parse<EConvGUIStyles>(nodeprop.GetProp<EnumProperty>("eGUIStyle").Value.Name);
+                node.GUIStyle = nodeprop.GetProp<EnumProperty>("eGUIStyle") is { } guiStyleProp
+                    && Enum.TryParse<EConvGUIStyles>(guiStyleProp.Value.Name, out var parsedGuiStyle)
+                    ? parsedGuiStyle
+                    : EConvGUIStyles.GUI_STYLE_NONE;
                 bool isNotGame3Reply = true;
                 if (Pcc.Game.IsGame3())
                 {
@@ -2361,11 +2597,17 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 try
                 {
-                    var actors = Pcc.Exports.Where(xp => xp.ClassName == "BioPawn");
-                    ExportEntry actor = actors.First(a => a.GetProperty<NameProperty>("Tag").ToString() == tag);
+                    ExportEntry actor = Pcc.Exports.FirstOrDefault(xp =>
+                        xp.ClassName == "BioPawn" && xp.GetProperty<NameProperty>("Tag")?.Value.Instanced == tag);
+                    if (actor == null)
+                        return 0;
                     var behav = actor.GetProperty<ObjectProperty>("m_oBehavior");
-                    var set = Pcc.GetUExport(behav.Value).GetProperty<ObjectProperty>("m_oActorType");
-                    var strrefprop = Pcc.GetUExport(set.Value).GetProperty<StringRefProperty>("ActorGameNameStrRef");
+                    if (behav == null || !Pcc.TryGetUExport(behav.Value, out var behavExp))
+                        return 0;
+                    var set = behavExp.GetProperty<ObjectProperty>("m_oActorType");
+                    if (set == null || !Pcc.TryGetUExport(set.Value, out var setExp))
+                        return 0;
+                    var strrefprop = setExp.GetProperty<StringRefProperty>("ActorGameNameStrRef");
                     if (strrefprop != null)
                     {
                         return strrefprop.Value;
@@ -2436,6 +2678,15 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void RemoveGraphObject(DObj obj)
         {
+            if (obj == null)
+            {
+                return;
+            }
+
+            obj.MouseDown -= node_MouseDown;
+            obj.Click -= node_Click;
+            SelectedObjects.Remove(obj);
+
             switch (obj)
             {
                 case DiagNode diagNode:
@@ -2552,7 +2803,7 @@ namespace LegendaryExplorer.DialogueEditor
             return new PointF(0, startOrder * 127);
         }
 
-        private void AddDialogueNodeToGraphInPlace(DiagNode node, PointF position, bool centerView = true, bool createConnections = true)
+        private void AddDialogueNodeToGraphInPlace(DiagNode node, PointF position, bool centerView = true, bool createConnections = true, bool refreshGraph = true)
         {
             if (node == null)
             {
@@ -2570,19 +2821,22 @@ namespace LegendaryExplorer.DialogueEditor
                 node.RecreateConnections(CurrentObjects);
             }
 
-            foreach (DiagEdEdge edge in graphEditor.edgeLayer)
+            if (refreshGraph)
             {
-                ConvGraphEditor.UpdateEdge(edge);
-            }
+                foreach (DiagEdEdge edge in graphEditor.edgeLayer)
+                {
+                    ConvGraphEditor.UpdateEdge(edge);
+                }
 
-            if (centerView)
-            {
-                graphEditor.Camera.AnimateViewToCenterBounds(node.GlobalFullBounds, false, 500);
-            }
+                if (centerView)
+                {
+                    graphEditor.Camera.AnimateViewToCenterBounds(node.GlobalFullBounds, false, 500);
+                }
 
-            ApplySpeakerNodeHighlighting();
-            UpdateSelectedConnectionHighlighting();
-            graphEditor.Refresh();
+                ApplySpeakerNodeHighlighting();
+                UpdateSelectedConnectionHighlighting();
+                graphEditor.Refresh();
+            }
         }
 
         private void ApplyStartMutationInPlace(IReadOnlyDictionary<int, PointF> preferredPositions = null)
@@ -2602,7 +2856,8 @@ namespace LegendaryExplorer.DialogueEditor
         }
 
         private DialogueNodeExtended AddDialogueNodeInPlace(bool isReply, int? lineStrRef = null, EReplyTypes? replyType = null,
-            int entrySpeakerIndex = -1, int? entryListenerIndex = null, PointF? preferredPosition = null, bool selectNode = true)
+            int entrySpeakerIndex = -1, int? entryListenerIndex = null, PointF? preferredPosition = null, bool selectNode = true,
+            bool persistAndRefresh = true)
         {
             if (SelectedConv == null)
             {
@@ -2641,8 +2896,11 @@ namespace LegendaryExplorer.DialogueEditor
                 InitializeDialogueNodeDerivedData(nodeExtended);
                 SelectedConv.ReplyList.Add(nodeExtended);
 
-                IsLocalUpdate = true;
-                RecreateNodesToProperties(SelectedConv);
+                if (persistAndRefresh)
+                {
+                    IsLocalUpdate = true;
+                    RecreateNodesToProperties(SelectedConv);
+                }
                 graphNode = new DiagNodeReply(this, nodeExtended, position.X, position.Y, graphEditor);
             }
             else
@@ -2675,12 +2933,15 @@ namespace LegendaryExplorer.DialogueEditor
                 InitializeDialogueNodeDerivedData(nodeExtended);
                 SelectedConv.EntryList.Add(nodeExtended);
 
-                IsLocalUpdate = true;
-                RecreateNodesToProperties(SelectedConv);
+                if (persistAndRefresh)
+                {
+                    IsLocalUpdate = true;
+                    RecreateNodesToProperties(SelectedConv);
+                }
                 graphNode = new DiagNodeEntry(this, nodeExtended, position.X, position.Y, graphEditor);
             }
 
-            AddDialogueNodeToGraphInPlace(graphNode, position, centerView: false);
+            AddDialogueNodeToGraphInPlace(graphNode, position, centerView: false, createConnections: persistAndRefresh, refreshGraph: persistAndRefresh);
             if (selectNode)
             {
                 DialogueNode_SelectByIndex(newIndex, isReply);
@@ -2724,7 +2985,7 @@ namespace LegendaryExplorer.DialogueEditor
                     {
                         DialogueNodeExtended entryNode = AddDialogueNodeInPlace(isReply: false, lineStrRef: row.EntryTlk.Value,
                             entrySpeakerIndex: -1, entryListenerIndex: -2,
-                            preferredPosition: new PointF(entryX, topY), selectNode: false);
+                            preferredPosition: new PointF(entryX, topY), selectNode: false, persistAndRefresh: false);
                         createdEntryNodes.Add(entryNode);
                         createdNodes.Add(entryNode);
                     }
@@ -2732,7 +2993,7 @@ namespace LegendaryExplorer.DialogueEditor
                     if (row.ReplyTlk.HasValue)
                     {
                         DialogueNodeExtended replyNode = AddDialogueNodeInPlace(isReply: true, lineStrRef: row.ReplyTlk.Value,
-                            preferredPosition: new PointF(replyX, topY), selectNode: false);
+                            preferredPosition: new PointF(replyX, topY), selectNode: false, persistAndRefresh: false);
                         createdReplyNodes.Add(replyNode);
                         createdNodes.Add(replyNode);
                     }
@@ -2837,9 +3098,10 @@ namespace LegendaryExplorer.DialogueEditor
                 diagNode.IsSelected = wasSelected;
             }
 
+            var nodesById = BuildDiagNodeLookup();
             foreach (var graphObject in CurrentObjects.OfType<DBox>())
             {
-                graphObject.RecreateConnections(CurrentObjects);
+                graphObject.RecreateConnections(nodesById);
             }
 
             foreach (DiagEdEdge edge in graphEditor.edgeLayer)
@@ -2951,13 +3213,27 @@ namespace LegendaryExplorer.DialogueEditor
                     m_aFemaleFaceSets.Add(new ObjectProperty(spkr.FaceFX_Female));
                 }
 
-                if (m_aSpeakerList.Count > 0 && Pcc.Game.IsGame3())
+                if (Pcc.Game.IsGame3())
                 {
-                    SelectedConv.BioConvo.AddOrReplaceProp(m_aSpeakerList);
+                    if (m_aSpeakerList.Count > 0)
+                    {
+                        SelectedConv.BioConvo.AddOrReplaceProp(m_aSpeakerList);
+                    }
+                    else
+                    {
+                        SelectedConv.BioConvo.RemoveNamedProperty(m_aSpeakerList.Name);
+                    }
                 }
-                else if (m_SpeakerList.Count > 0)
+                else
                 {
-                    SelectedConv.BioConvo.AddOrReplaceProp(m_SpeakerList);
+                    if (m_SpeakerList.Count > 0)
+                    {
+                        SelectedConv.BioConvo.AddOrReplaceProp(m_SpeakerList);
+                    }
+                    else
+                    {
+                        SelectedConv.BioConvo.RemoveNamedProperty(m_SpeakerList.Name);
+                    }
                 }
                 if (m_aMaleFaceSets.Count > 0)
                 {
@@ -3291,103 +3567,138 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             var (folderPath, speakerTag) = options.Value;
-            while (!TLKLoader.TlkFirstLoadDone)
+            CancellationToken ct = windowClosedCts.Token;
+            try
             {
-                await Task.Delay(100);
-            }
-
-            StatusText = $"Scanning packages for speaker tag '{speakerTag}'...";
-            var scanResult = await Task.Run(() =>
-            {
-                var supportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                while (!TLKLoader.TlkFirstLoadDone && !ct.IsCancellationRequested && !isWindowClosing)
                 {
-                    ".pcc",
-                    ".upk",
-                    ".u",
-                    ".sfm"
-                };
-                var sections = new List<(string ConversationName, List<string> Lines)>();
-                var processedConversationNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                int failedPackageCount = 0;
-                var packagePaths = Directory.EnumerateFiles(folderPath, "*.*", SearchOption.AllDirectories)
-                    .Where(path => supportedExtensions.Contains(Path.GetExtension(path)))
-                    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase);
-
-                foreach (string packagePath in packagePaths)
-                {
-                    try
-                    {
-                        using IMEPackage package = MEPackageHandler.OpenMEPackage(packagePath, forceLoadFromDisk: true);
-                        foreach (ExportEntry conversationExport in package.Exports
-                                     .Where(export => export.ClassName == "BioConversation")
-                                     .OrderBy(export => export.ObjectName.Instanced, StringComparer.OrdinalIgnoreCase))
-                        {
-                            if (!processedConversationNames.Add(conversationExport.ObjectName.Instanced))
-                            {
-                                continue;
-                            }
-
-                            var conversation = new ConversationExtended(conversationExport);
-                            conversation.ParseSpeakers();
-                            var speakerIds = conversation.Speakers
-                                .Where(speaker => string.Equals(speaker.SpeakerName, speakerTag, StringComparison.OrdinalIgnoreCase))
-                                .Select(speaker => speaker.SpeakerID)
-                                .ToHashSet();
-                            if (speakerIds.Count == 0)
-                            {
-                                continue;
-                            }
-
-                            conversation.ParseEntryList(TLKLookup);
-                            conversation.ParseReplyList(TLKLookup);
-                            var lines = conversation.EntryList
-                                .Concat(conversation.ReplyList)
-                                .Where(node => speakerIds.Contains(node.SpeakerIndex))
-                                .Select(node => NormalizeTlkLineForClipboard(node.Line))
-                                .ToList();
-                            if (lines.Count > 0)
-                            {
-                                sections.Add((conversationExport.ObjectName.Instanced, lines));
-                            }
-                        }
-                    }
-                    catch (Exception e) when (!App.IsDebug)
-                    {
-                        failedPackageCount++;
-                        Debug.WriteLine($"Failed to scan package '{packagePath}' for speaker lines: {e.Message}");
-                    }
+                    await Task.Delay(100, ct);
                 }
 
-                return (Sections: sections, FailedPackageCount: failedPackageCount);
-            });
+                if (ct.IsCancellationRequested || isWindowClosing)
+                {
+                    return;
+                }
 
-            if (scanResult.Sections.Count == 0)
-            {
-                StatusText = "No matching speaker lines found";
+                StatusText = $"Scanning packages for speaker tag '{speakerTag}'...";
+                var scanResult = await Task.Run(() =>
+                {
+                    var supportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ".pcc",
+                        ".upk",
+                        ".u",
+                        ".sfm"
+                    };
+                    var sections = new List<(string ConversationName, List<string> Lines)>();
+                    var processedConversationNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    int failedPackageCount = 0;
+                    var packagePaths = Directory.EnumerateFiles(folderPath, "*.*", SearchOption.AllDirectories)
+                        .Where(path => supportedExtensions.Contains(Path.GetExtension(path)))
+                        .OrderBy(path => path, StringComparer.OrdinalIgnoreCase);
+
+                    foreach (string packagePath in packagePaths)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        try
+                        {
+                            using IMEPackage package = MEPackageHandler.OpenMEPackage(packagePath, forceLoadFromDisk: true);
+                            foreach (ExportEntry conversationExport in package.Exports
+                                         .Where(export => export.ClassName == "BioConversation")
+                                         .OrderBy(export => export.ObjectName.Instanced, StringComparer.OrdinalIgnoreCase))
+                            {
+                                if (!processedConversationNames.Add(conversationExport.ObjectName.Instanced))
+                                {
+                                    continue;
+                                }
+
+                                var conversation = new ConversationExtended(conversationExport);
+                                conversation.ParseSpeakers();
+                                var speakerIds = conversation.Speakers
+                                    .Where(speaker => string.Equals(speaker.SpeakerName, speakerTag, StringComparison.OrdinalIgnoreCase))
+                                    .Select(speaker => speaker.SpeakerID)
+                                    .ToHashSet();
+                                if (speakerIds.Count == 0)
+                                {
+                                    continue;
+                                }
+
+                                conversation.ParseEntryList(TLKLookup);
+                                conversation.ParseReplyList(TLKLookup);
+                                var lines = conversation.EntryList
+                                    .Concat(conversation.ReplyList)
+                                    .Where(node => speakerIds.Contains(node.SpeakerIndex))
+                                    .Select(node => NormalizeTlkLineForClipboard(node.Line))
+                                    .ToList();
+                                if (lines.Count > 0)
+                                {
+                                    sections.Add((conversationExport.ObjectName.Instanced, lines));
+                                }
+                            }
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception e)
+                        {
+                            failedPackageCount++;
+                            Debug.WriteLine($"Failed to scan package '{packagePath}' for speaker lines: {e.Message}");
+                        }
+                    }
+
+                    return (Sections: sections, FailedPackageCount: failedPackageCount);
+                }, ct);
+
+                if (ct.IsCancellationRequested || isWindowClosing)
+                {
+                    return;
+                }
+
+                if (scanResult.Sections.Count == 0)
+                {
+                    StatusText = "No matching speaker lines found";
+                    MessageBox.Show(this,
+                        $"No dialogue lines using speaker tag '{speakerTag}' were found in the selected folder.",
+                        "Copy Speaker Lines from Folder",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    return;
+                }
+
+                string clipboardText = string.Join(
+                    Environment.NewLine + Environment.NewLine,
+                    scanResult.Sections.Select(section =>
+                        $"=== {section.ConversationName} ==={Environment.NewLine}{string.Join(Environment.NewLine, section.Lines)}"));
+                Clipboard.SetText(clipboardText);
+                int lineCount = scanResult.Sections.Sum(section => section.Lines.Count);
+                StatusText = $"Copied {lineCount} speaker lines from {scanResult.Sections.Count} conversations";
+
+                string skippedPackageMessage = scanResult.FailedPackageCount > 0
+                    ? $" {scanResult.FailedPackageCount} unreadable package file{(scanResult.FailedPackageCount == 1 ? " was" : "s were")} skipped."
+                    : string.Empty;
                 MessageBox.Show(this,
-                    $"No dialogue lines using speaker tag '{speakerTag}' were found in the selected folder.",
+                    $"Copied {lineCount} line{(lineCount == 1 ? string.Empty : "s")} from {scanResult.Sections.Count} BioConversation section{(scanResult.Sections.Count == 1 ? string.Empty : "s")} to the clipboard.{skippedPackageMessage}",
                     "Copy Speaker Lines from Folder",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
-                return;
             }
-
-            string clipboardText = string.Join(
-                Environment.NewLine + Environment.NewLine,
-                scanResult.Sections.Select(section =>
-                    $"=== {section.ConversationName} ==={Environment.NewLine}{string.Join(Environment.NewLine, section.Lines)}"));
-            Clipboard.SetText(clipboardText);
-            int lineCount = scanResult.Sections.Sum(section => section.Lines.Count);
-            StatusText = $"Copied {lineCount} speaker lines from {scanResult.Sections.Count} conversations";
-
-            string skippedPackageMessage = scanResult.FailedPackageCount > 0
-                ? $" {scanResult.FailedPackageCount} unreadable package file{(scanResult.FailedPackageCount == 1 ? " was" : "s were")} skipped."
-                : string.Empty;
-            MessageBox.Show(this,
-                $"Copied {lineCount} line{(lineCount == 1 ? string.Empty : "s")} from {scanResult.Sections.Count} BioConversation section{(scanResult.Sections.Count == 1 ? string.Empty : "s")} to the clipboard.{skippedPackageMessage}",
-                "Copy Speaker Lines from Folder",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            catch (OperationCanceledException)
+            {
+                // Window closed while scanning
+            }
+            catch (Exception ex)
+            {
+                if (!isWindowClosing)
+                {
+                    StatusText = "Speaker line scan failed";
+                    MessageBox.Show(this,
+                        $"Failed to copy speaker lines: {ex.Message}",
+                        "Copy Speaker Lines from Folder",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+                }
+            }
         }
 
         private static string NormalizeTlkLineForClipboard(string line)
@@ -3731,17 +4042,28 @@ namespace LegendaryExplorer.DialogueEditor
         #region Handling-updates
         public override void HandleUpdate(List<PackageUpdate> updates)
         {
-            if (Pcc == null || IsLocalUpdate || suppressedPackageUpdateDepth > 0)
+            if (Pcc == null)
             {
-                if (IsLocalUpdate || suppressedPackageUpdateDepth > 0) //If local load just refresh interpreter
+                IsLocalUpdate = false;
+                return;
+            }
+
+            if (updates.Any(update => update.Change != PackageChange.ExportData))
+            {
+                InvalidateInterpChildrenCache();
+            }
+
+            if (IsLocalUpdate || suppressedPackageUpdateDepth > 0)
+            {
+                if (SelectedConv?.Export != null)
                 {
                     Properties_InterpreterWPF.LoadExport(SelectedConv.Export);
-                    if (suppressedPackageUpdateDepth == 0)
-                    {
-                        IsLocalUpdate = false;
-                    }
                 }
-                return; //nothing is loaded
+                if (suppressedPackageUpdateDepth == 0)
+                {
+                    IsLocalUpdate = false;
+                }
+                return;
             }
 
             List<PackageUpdate> relevantUpdates = updates.Where(x => x.Change.HasFlag(PackageChange.Export)).ToList();
@@ -3780,12 +4102,17 @@ namespace LegendaryExplorer.DialogueEditor
                 }
             }
 
-            if (SelectedConv != null && CurrentLoadedExport.ClassName != "BioConversation")
+            if (SelectedConv != null && CurrentLoadedExport?.ClassName != "BioConversation")
             {
                 //loaded convo is no longer a convo
+                SelectedDialogueNode = null;
+                MirrorDialogueNode = null;
                 SelectedConv = null;
                 SelectedSpeakerList.ClearEx();
                 Conversations_ListBox.SelectedIndex = -1;
+                ClearConversationGraphCache(disposeAll: true);
+                DisposeGraphObjects(CurrentObjects);
+                CurrentObjects.Clear();
                 graphEditor.nodeLayer.RemoveAllChildren();
                 graphEditor.edgeLayer.RemoveAllChildren();
                 Properties_InterpreterWPF.UnloadExport();
@@ -3799,7 +4126,22 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
-            List<int> updatedConvos = relevantUpdates.Select(x => x.Index).Where(update => Pcc.GetEntry(update)?.ClassName == "BioConversation").ToList();
+            List<int> updatedConvos = relevantUpdates
+                .Select(x => x.Index)
+                .Where(update => Pcc.GetEntry(update)?.ClassName == "BioConversation")
+                .Distinct()
+                .ToList();
+
+            // Remove any previously listed conversations whose export was deleted or trashed
+            for (int i = Conversations.Count - 1; i >= 0; i--)
+            {
+                int uIndex = Conversations[i].UIndex;
+                if (updatedExportIndexes.Contains(uIndex) && Pcc.GetEntry(uIndex)?.ClassName != "BioConversation")
+                {
+                    RemoveConversationGraphCache([uIndex]);
+                    Conversations.RemoveAt(i);
+                }
+            }
 
             if (relevantUpdates.Select(x => x.Index).Any(update => Pcc.GetEntry(update)?.ClassName == "FaceFXAnimSet"))
             {
@@ -3809,7 +4151,10 @@ namespace LegendaryExplorer.DialogueEditor
                     FFXAnimsets.Add(exp);
                 }
 
-                if (SelectedConv != null) updatedConvos.Add(SelectedConv.Export.UIndex);
+                if (SelectedConv != null && !updatedConvos.Contains(SelectedConv.Export.UIndex))
+                {
+                    updatedConvos.Add(SelectedConv.Export.UIndex);
+                }
             }
 
             RemoveConversationGraphCache(updatedConvos);
@@ -3823,6 +4168,10 @@ namespace LegendaryExplorer.DialogueEditor
                         var lengthprop = SelectedDialogueNode.InterpData.GetProperty<FloatProperty>("InterpLength");
                         if (lengthprop != null)
                         {
+                            if (MirrorDialogueNode != null)
+                            {
+                                MirrorDialogueNode.InterpLength = lengthprop.Value;
+                            }
                             SelectedDialogueNode.InterpLength = lengthprop.Value;
                         }
                     }
@@ -3837,16 +4186,29 @@ namespace LegendaryExplorer.DialogueEditor
             foreach (var uxp in updatedConvos)
             {
                 int index = Conversations.FindIndex(i => i.UIndex == uxp);
-                Conversations.RemoveAt(index);
-                if (Pcc.GetEntry(uxp) is ExportEntry exp)
+                if (index >= 0)
                 {
-                    Conversations.Insert(index, new ConversationExtended(exp));
+                    Conversations.RemoveAt(index);
+                    if (Pcc.GetEntry(uxp) is ExportEntry exp)
+                    {
+                        Conversations.Insert(index, new ConversationExtended(exp));
+                    }
+                }
+                else if (Pcc.GetEntry(uxp) is ExportEntry newExp)
+                {
+                    Conversations.Add(new ConversationExtended(newExp));
                 }
             }
 
             FirstParse();
-            Conversations_ListBox.SelectedIndex = cSelectedIdx;
-            Speakers_ListBox.SelectedIndex = sSelectedIdx;
+            if (cSelectedIdx >= 0 && cSelectedIdx < Conversations.Count)
+            {
+                Conversations_ListBox.SelectedIndex = cSelectedIdx;
+            }
+            if (sSelectedIdx >= 0 && sSelectedIdx < SelectedSpeakerList.Count)
+            {
+                Speakers_ListBox.SelectedIndex = sSelectedIdx;
+            }
             if (!NoUIRefresh)
             {
                 RefreshView();
@@ -3858,7 +4220,8 @@ namespace LegendaryExplorer.DialogueEditor
 
         public void NodePropertyChanged(object sender, PropertyChangedEventArgs e) //update handler for selecteddiagnode.
         {
-            if (sender == null || SelectedConv == null || SelectedDialogueNode == null)
+            if (sender == null || SelectedConv == null || SelectedDialogueNode == null || MirrorDialogueNode == null
+                || !ReferenceEquals(sender, SelectedDialogueNode))
                 return;
 
             // DialogueNodeExtended also contains parsed references, display-only values, and graph UI state.
@@ -3959,7 +4322,8 @@ namespace LegendaryExplorer.DialogueEditor
                     {
                         node.InterpData.WriteProperty(new FloatProperty(node.InterpLength, "InterpLength"));
                     }
-                    break;
+                    RefreshNodePlotSectionsInGraph(node);
+                    return;
                 case "CameraIntimacy":
                     var CameraIntimacy = new IntProperty(node.CameraIntimacy, "nCameraIntimacy");
                     prop.Properties.AddOrReplaceProp(CameraIntimacy);
@@ -3985,7 +4349,8 @@ namespace LegendaryExplorer.DialogueEditor
                     prop.Properties.AddOrReplaceProp(bIgnoreBodyGestures);
                     break;
                 case "Script":
-                    var scriptidx = SelectedConv.ScriptList.FindIndex(s => s == node.Script) - 1;
+                    int foundScriptIdx = SelectedConv.ScriptList.FindIndex(s => s == node.Script);
+                    var scriptidx = foundScriptIdx >= 0 ? foundScriptIdx - 1 : -1;
                     var nScriptIndex = new IntProperty(scriptidx, "nScriptIndex");
                     prop.Properties.AddOrReplaceProp(nScriptIndex);
                     break;
@@ -4059,7 +4424,14 @@ namespace LegendaryExplorer.DialogueEditor
             }
             else if (File.Exists(JSONpath) && SaveViewMode != ESaveViewMode.AutoGenerate)
             {
-                SavedPositions = JsonConvert.DeserializeObject<List<SaveData>>(File.ReadAllText(JSONpath));
+                try
+                {
+                    SavedPositions = JsonConvert.DeserializeObject<List<SaveData>>(File.ReadAllText(JSONpath)) ?? [];
+                }
+                catch
+                {
+                    SavedPositions = [];
+                }
             }
             else
             {
@@ -4067,6 +4439,14 @@ namespace LegendaryExplorer.DialogueEditor
             }
             extraSaveData.Clear();
 
+            // Dispose replaced graph objects if they are not still retained in conversationGraphCache for another conversation
+            if (SelectedConv != null)
+            {
+                conversationGraphCache.Remove(SelectedConv.UIndex);
+                conversationGraphViewStates.Remove(SelectedConv.UIndex);
+            }
+            DisposeUncachedGraphObjects(CurrentObjects);
+            SelectedObjects.ClearEx();
             CurrentObjects.ClearEx();
             graphEditor.nodeLayer.RemoveAllChildren();
             graphEditor.edgeLayer.RemoveAllChildren();
@@ -4077,7 +4457,7 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
 
             LoadDialogueObjects();
-            Layout();
+            Layout(useTransientSavedPositions: regenerate);
             graphEditor.Enabled = true;
             graphEditor.UseWaitCursor = false;
             foreach (DObj o in CurrentObjects)
@@ -4099,6 +4479,64 @@ namespace LegendaryExplorer.DialogueEditor
             CacheCurrentConversationGraphState();
         }
 
+        private void DisposeGraphObjects(IEnumerable<DObj> objects)
+        {
+            if (objects == null)
+            {
+                return;
+            }
+            foreach (DObj obj in objects.ToList())
+            {
+                obj.MouseDown -= node_MouseDown;
+                obj.Click -= node_Click;
+                obj.Dispose();
+            }
+        }
+
+        private void DisposeUncachedGraphObjects(IEnumerable<DObj> objects)
+        {
+            if (objects == null)
+            {
+                return;
+            }
+            HashSet<DObj> retained = null;
+            if (conversationGraphCache.Count > 0)
+            {
+                retained = new HashSet<DObj>(ReferenceEqualityComparer.Instance);
+                foreach (var list in conversationGraphCache.Values)
+                {
+                    foreach (DObj obj in list)
+                    {
+                        retained.Add(obj);
+                    }
+                }
+            }
+
+            foreach (DObj obj in objects.ToList())
+            {
+                if (retained != null && retained.Contains(obj))
+                {
+                    continue;
+                }
+                obj.MouseDown -= node_MouseDown;
+                obj.Click -= node_Click;
+                obj.Dispose();
+            }
+        }
+
+        private Dictionary<int, DiagNode> BuildDiagNodeLookup()
+        {
+            var lookup = new Dictionary<int, DiagNode>(CurrentObjects.Count);
+            for (int i = 0; i < CurrentObjects.Count; i++)
+            {
+                if (CurrentObjects[i] is DiagNode diagNode)
+                {
+                    lookup.TryAdd(diagNode.NodeID, diagNode);
+                }
+            }
+            return lookup;
+        }
+
         private void CacheCurrentConversationGraphState()
         {
             if (SelectedConv == null || CurrentObjects.Count == 0 || graphEditor == null)
@@ -4110,17 +4548,46 @@ namespace LegendaryExplorer.DialogueEditor
             conversationGraphViewStates[SelectedConv.UIndex] = (graphEditor.Camera.X, graphEditor.Camera.Y, graphEditor.Camera.ViewScale);
         }
 
-        private void ClearConversationGraphCache()
+        private void ClearConversationGraphCache(bool disposeAll = false)
         {
+            if (conversationGraphCache.Count > 0)
+            {
+                HashSet<DObj> activeObjects = disposeAll ? null : new HashSet<DObj>(CurrentObjects, ReferenceEqualityComparer.Instance);
+                foreach (var list in conversationGraphCache.Values)
+                {
+                    foreach (DObj obj in list)
+                    {
+                        if (activeObjects != null && activeObjects.Contains(obj))
+                        {
+                            continue;
+                        }
+                        obj.MouseDown -= node_MouseDown;
+                        obj.Click -= node_Click;
+                        obj.Dispose();
+                    }
+                }
+            }
             conversationGraphCache.Clear();
             conversationGraphViewStates.Clear();
         }
 
         private void RemoveConversationGraphCache(IEnumerable<int> conversationUIndexes)
         {
+            HashSet<DObj> activeObjects = new(CurrentObjects, ReferenceEqualityComparer.Instance);
             foreach (int conversationUIndex in conversationUIndexes.Distinct())
             {
-                conversationGraphCache.Remove(conversationUIndex);
+                if (conversationGraphCache.Remove(conversationUIndex, out var cachedList))
+                {
+                    foreach (DObj obj in cachedList)
+                    {
+                        if (!activeObjects.Contains(obj))
+                        {
+                            obj.MouseDown -= node_MouseDown;
+                            obj.Click -= node_Click;
+                            obj.Dispose();
+                        }
+                    }
+                }
                 conversationGraphViewStates.Remove(conversationUIndex);
             }
         }
@@ -4159,9 +4626,10 @@ namespace LegendaryExplorer.DialogueEditor
                 diagNode.InputEdges.Clear();
             }
 
+            var nodesById = BuildDiagNodeLookup();
             foreach (var graphObject in CurrentObjects.OfType<DBox>())
             {
-                graphObject.RecreateConnections(CurrentObjects);
+                graphObject.RecreateConnections(nodesById);
             }
 
             foreach (DiagEdEdge edge in graphEditor.edgeLayer)
@@ -4190,16 +4658,15 @@ namespace LegendaryExplorer.DialogueEditor
             int ecnt = SelectedConv.EntryList.Count;
             int rcnt = SelectedConv.ReplyList.Count;
             int max = Math.Max(ecnt, rcnt);
-            var startlist = new Dictionary<int, int>(SelectedConv.StartingList); //Dictionary (Key = position on list, value = outlink)
+
+            foreach (var startLink in SelectedConv.StartingList.OrderBy(kvp => kvp.Key))
+            {
+                var newstart = new DStart(this, startLink.Key, startLink.Value, x, y, graphEditor);
+                CurrentObjects.Add(newstart);
+            }
+
             for (int n = 0; n < max; n++)
             {
-                bool isInList = startlist.Values.IndexOf(n) != -1;
-                if (isInList)
-                {
-                    var startOrder = startlist.FirstOrDefault(k => k.Value == n).Key;
-                    var newstart = new DStart(this, startOrder, n, x, y, graphEditor);
-                    CurrentObjects.Add(newstart);
-                }
                 if (n < ecnt)
                 {
                     CurrentObjects.Add(new DiagNodeEntry(this, SelectedConv.EntryList[n], x, y, graphEditor));
@@ -4217,6 +4684,7 @@ namespace LegendaryExplorer.DialogueEditor
         {
             if (CurrentObjects != null && CurrentObjects.Any())
             {
+                var nodesById = BuildDiagNodeLookup();
                 foreach (DObj obj in CurrentObjects)
                 {
                     graphEditor.addNode(obj);
@@ -4224,21 +4692,22 @@ namespace LegendaryExplorer.DialogueEditor
 
                 foreach (DObj obj in CurrentObjects)
                 {
-                    obj.CreateConnections(CurrentObjects);
+                    obj.CreateConnections(nodesById);
+                }
+
+                Dictionary<int, SaveData> savedPositionsByUid = null;
+                if (SavedPositions != null && SavedPositions.Count > 0 && (SaveViewMode != ESaveViewMode.AutoGenerate || useTransientSavedPositions))
+                {
+                    savedPositionsByUid = new Dictionary<int, SaveData>(SavedPositions.Count);
+                    foreach (var pos in SavedPositions)
+                    {
+                        savedPositionsByUid.TryAdd(pos.index, pos);
+                    }
                 }
 
                 foreach (DObj obj in CurrentObjects)
                 {
-                    //SAVED DATA
-                    SaveData savedInfo = new(-1);
-                    if (SavedPositions.Any() && (SaveViewMode != ESaveViewMode.AutoGenerate || useTransientSavedPositions))
-                    {
-                        DObj obj1 = obj;
-                        savedInfo = SavedPositions.FirstOrDefault(p => obj1.NodeUID == p.index);
-                    }
-
-                    bool hasSavedPosition = savedInfo.index == obj.NodeUID;
-                    if (hasSavedPosition)
+                    if (savedPositionsByUid != null && savedPositionsByUid.TryGetValue(obj.NodeUID, out SaveData savedInfo))
                     {
                         obj.Layout(savedInfo.X, savedInfo.Y);
                     }
@@ -4247,9 +4716,8 @@ namespace LegendaryExplorer.DialogueEditor
                         switch (obj)
                         {
                             case DStart dStart:
-                                float ystart = dStart.StartNumber * 127;
+                                float ystart = Math.Max(0, dStart.StartNumber) * 127;
                                 obj.Layout(0, ystart);
-                                //StartPoDStarts += obj.Height + 20;
                                 break;
                             case DiagNodeReply _:
                                 obj.Layout(500, StartPoDReplyNodes);
@@ -4337,13 +4805,13 @@ namespace LegendaryExplorer.DialogueEditor
 
                 var layoutEntries = new Queue<DiagNodeEntry>();
                 var layoutReplies = new Queue<DiagNodeReply>();
-                var layoutStarts = new ObservableCollectionExtended<DStart>();
+                var layoutStartsList = new List<DStart>();
                 foreach (var obj in CurrentObjects)
                 {
                     switch (obj)
                     {
                         case DStart dStart:
-                            layoutStarts.Add(dStart);
+                            layoutStartsList.Add(dStart);
                             break;
                         case DiagNodeReply diagNodeReply:
                             layoutReplies.Enqueue(diagNodeReply);
@@ -4353,21 +4821,26 @@ namespace LegendaryExplorer.DialogueEditor
                             break;
                     }
                 }
+                layoutStartsList.Sort((a, b) =>
+                {
+                    int cmp = a.StartNumber.CompareTo(b.StartNumber);
+                    return cmp != 0 ? cmp : a.Order.CompareTo(b.Order);
+                });
+                var layoutStarts = new Queue<DStart>(layoutStartsList);
 
                 StartPoDStarts = 0;
                 float addheight = 0;
                 int currentrow = 0;
                 while (layoutEntries.Count > 0 || layoutReplies.Count > 0 || layoutStarts.Count > 0)
                 {
-                    DStart start = layoutStarts.FirstOrDefault(n => n.StartNumber == currentrow);
-                    if (start != null)
+                    if (layoutStarts.Count > 0 && (layoutStarts.Peek().StartNumber <= currentrow || (layoutEntries.Count == 0 && layoutReplies.Count == 0)))
                     {
+                        DStart start = layoutStarts.Dequeue();
                         start.SetOffset(0, StartPoDStarts);
                         if (start.Height > addheight)
                         {
                             addheight = start.Height;
                         }
-                        layoutStarts.Remove(start);
                     }
 
                     if (layoutEntries.Count > 0)
@@ -4421,15 +4894,20 @@ namespace LegendaryExplorer.DialogueEditor
             float ROW_SPACING = float.TryParse(RowSpace.ToString(), out float rowSp) ? rowSp : 200;
             var visitedNodes = new HashSet<int>();
             var queuedBranchNodeIds = new HashSet<int>();
-            List<DStart> startNodes = CurrentObjects.OfType<DStart>().ToList();
-            List<DiagNode> allNodes = CurrentObjects.OfType<DiagNode>().OrderBy(n => n.NodeUID).ToList();
+            Queue<DStart> startNodes = new(CurrentObjects.OfType<DStart>().OrderBy(s => s.Order));
+            Dictionary<int, DiagNode> remainingNodesByUid = new();
+            List<DiagNode> orderedNodes = CurrentObjects.OfType<DiagNode>().OrderBy(n => n.NodeUID).ToList();
+            foreach (var n in orderedNodes)
+            {
+                remainingNodesByUid.TryAdd(n.NodeUID, n);
+            }
             var BranchQueue = new Queue<DiagNode>();
 
-            while (allNodes.Count > 0)
+            while (remainingNodesByUid.Count > 0)
             {
-                DStart firstNode = startNodes.FirstOrDefault();
-                if (firstNode != null)
+                if (startNodes.Count > 0)
                 {
+                    DStart firstNode = startNodes.Dequeue();
                     if (maxEntryRow <= maxReplyRow) // means finished on reply
                     {
                         maxStartrow = maxReplyRow + 1; //start next row.
@@ -4440,9 +4918,8 @@ namespace LegendaryExplorer.DialogueEditor
                     }
 
                     firstNode.SetOffset(0, maxStartrow * ROW_SPACING + rowShift);
-                    startNodes.Remove(firstNode);
                     visitedNodes.Add(firstNode.NodeUID);
-                    DiagNode nextNode = allNodes.FirstOrDefault(x => x.NodeUID == firstNode.StartNumber);
+                    remainingNodesByUid.TryGetValue(firstNode.StartNumber, out DiagNode nextNode);
                     if (nextNode != null && !visitedNodes.Contains(nextNode.NodeUID))
                     {
                         while (!(nextNode == null && BranchQueue.IsEmpty()))
@@ -4481,13 +4958,14 @@ namespace LegendaryExplorer.DialogueEditor
                                     }
                                 }
                                 visitedNodes.Add(thisNode.NodeUID);
-                                allNodes.Remove(thisNode);
+                                remainingNodesByUid.Remove(thisNode.NodeUID);
                                 if (thisNode.Links.Count != 0)
                                 {
                                     for (int i = 0; i < thisNode.Links.Count; i++)
                                     {
-                                        var targetNode = allNodes.FirstOrDefault(x => x.NodeUID == thisNode.Links[i].Index + r);
-                                        if (targetNode == null || visitedNodes.Contains(targetNode.NodeUID) || queuedBranchNodeIds.Contains(targetNode.NodeUID))
+                                        if (!remainingNodesByUid.TryGetValue(thisNode.Links[i].Index + r, out var targetNode)
+                                            || visitedNodes.Contains(targetNode.NodeUID)
+                                            || queuedBranchNodeIds.Contains(targetNode.NodeUID))
                                         {
                                             continue;
                                         }
@@ -4521,18 +4999,23 @@ namespace LegendaryExplorer.DialogueEditor
                 }
                 else //everything else is orphan.
                 {
-                    int orphanrowEntry = maxStartrow;
-                    int orphanrowReply = maxStartrow;
-                    foreach (var obj in allNodes)
+                    int orphanStartRow = Math.Max(0, Math.Max(maxEntryRow, maxReplyRow) + 1);
+                    int orphanrowEntry = orphanStartRow;
+                    int orphanrowReply = orphanStartRow;
+                    foreach (var obj in orderedNodes)
                     {
+                        if (!remainingNodesByUid.ContainsKey(obj.NodeUID))
+                        {
+                            continue;
+                        }
                         if (obj.Node.IsReply)
                         {
-                            obj.SetOffset(2 * COLUMN_SPACING, orphanrowReply * ROW_SPACING + WATERFALL_SPACING);
+                            obj.SetOffset(2 * COLUMN_SPACING, orphanrowReply * ROW_SPACING + rowShift + WATERFALL_SPACING);
                             orphanrowReply++;
                         }
                         else
                         {
-                            obj.SetOffset(1 * COLUMN_SPACING, orphanrowEntry * ROW_SPACING);
+                            obj.SetOffset(1 * COLUMN_SPACING, orphanrowEntry * ROW_SPACING + rowShift);
                             orphanrowEntry++;
                         }
                     }
@@ -4744,8 +5227,8 @@ namespace LegendaryExplorer.DialogueEditor
             const float overlapPadding = 8f;
             var positionedNodes = CurrentObjects
                 .Where(o => o is DiagNode or DStart)
-                .OrderBy(o => o.X)
-                .ThenBy(o => o.Y)
+                .OrderBy(o => o.GlobalFullBounds.Left)
+                .ThenBy(o => o.GlobalFullBounds.Top)
                 .ToList();
 
             var settledNodes = new List<DObj>(positionedNodes.Count);
@@ -4854,11 +5337,6 @@ namespace LegendaryExplorer.DialogueEditor
             SelectedObjects.ClearEx();
             Start_ListBox.SelectedIndex = -1;
 
-            if (SelectedDialogueNode != null)
-            {
-                SelectedDialogueNode.PropertyChanged -= NodePropertyChanged;
-            }
-
             SelectedDialogueNode = null;
             MirrorDialogueNode = null;
             UpdateEmbeddedSequenceEditor();
@@ -4936,6 +5414,10 @@ namespace LegendaryExplorer.DialogueEditor
 
             if (SelectedDialogueNode.InterpData?.GetProperty<FloatProperty>("InterpLength") is FloatProperty lengthprop)
             {
+                if (MirrorDialogueNode != null)
+                {
+                    MirrorDialogueNode.InterpLength = lengthprop.Value;
+                }
                 SelectedDialogueNode.InterpLength = lengthprop.Value;
             }
 
@@ -4946,6 +5428,35 @@ namespace LegendaryExplorer.DialogueEditor
 
             RefreshInterpDataTreePreserveState(preferredInterpSelectionUIndex ?? GetSelectedInterpDataTreeExport()?.UIndex ?? SelectedDialogueNode.InterpData?.UIndex);
             LoadInlineLinkEditor(SelectedObjects.FirstOrDefault() as DiagNode);
+        }
+
+        private void InvalidateInterpChildrenCache()
+        {
+            cachedInterpChildrenByParent = null;
+            cachedInterpChildrenPcc = null;
+        }
+
+        private Dictionary<int, List<ExportEntry>> GetOrBuildInterpChildrenByParent()
+        {
+            if (cachedInterpChildrenByParent != null && ReferenceEquals(cachedInterpChildrenPcc, Pcc))
+            {
+                return cachedInterpChildrenByParent;
+            }
+
+            var map = new Dictionary<int, List<ExportEntry>>();
+            foreach (ExportEntry export in Pcc.Exports)
+            {
+                if (!map.TryGetValue(export.idxLink, out var children))
+                {
+                    children = [];
+                    map[export.idxLink] = children;
+                }
+                children.Add(export);
+            }
+
+            cachedInterpChildrenByParent = map;
+            cachedInterpChildrenPcc = Pcc;
+            return map;
         }
 
         private void BuildInterpDataTree(bool selectRoot = true)
@@ -4960,9 +5471,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             InterpData_MetadataEditor.LoadPccData(Pcc);
 
-            var childrenByParent = Pcc.Exports
-                .GroupBy(x => x.idxLink)
-                .ToDictionary(g => g.Key, g => g.OrderBy(x => x.UIndex).ToList());
+            var childrenByParent = GetOrBuildInterpChildrenByParent();
 
             var root = BuildInterpDataTreeNode(interpDataExport, null, new HashSet<int>(), childrenByParent);
             if (root == null)
@@ -5007,6 +5516,7 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void ClearInterpDataTree()
         {
+            _interpDataContextExport = null;
             foreach (var root in InterpDataTreeNodes.ToList())
             {
                 foreach (var node in root.FlattenTree())
@@ -5028,6 +5538,7 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void InterpDataTreeView_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
+            _interpDataContextExport = null;
             if (e.NewValue is TreeViewEntry { Entry: ExportEntry export })
             {
                 if (!ReferenceEquals(export, loadedInterpDataEditorExport))
@@ -5172,6 +5683,10 @@ namespace LegendaryExplorer.DialogueEditor
                 item.IsSelected = true;
                 item.Focus();
                 _interpDataContextExport = item.DataContext is TreeViewEntry { Entry: ExportEntry export } ? export : null;
+            }
+            else
+            {
+                _interpDataContextExport = null;
             }
         }
 
@@ -5458,7 +5973,7 @@ namespace LegendaryExplorer.DialogueEditor
                 IEntry oldEntry = snapshot.Entry;
                 IEntry sourceEntry = null;
 
-                if (!string.IsNullOrWhiteSpace(snapshot.RelativePath))
+                if (snapshot.RelativePath != null)
                 {
                     sourceEntriesByRelativePath.TryGetValue(snapshot.RelativePath, out sourceEntry);
                 }
@@ -5553,19 +6068,6 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
-            int originalIndex = -1;
-            bool hadChanges = false;
-            bool hadHeaderChanges = false;
-            if (portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingular
-                && portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingularWithRelink
-                && Pcc.FindEntry(sourceEntry.InstancedFullPath) != null)
-            {
-                originalIndex = sourceEntry.indexValue;
-                hadChanges = sourceEntry.EntryHasPendingChanges;
-                hadHeaderChanges = sourceEntry.HeaderChanged;
-                sourceEntry.indexValue = Pcc.GetNextIndexedName(sourceEntry.ObjectName).Number;
-            }
-
             string objectDBPath = AppDirectories.GetObjectDatabasePath(Pcc.Game);
             bool shouldUseDonors = portingOption.PortUsingDonors && sourceEntry.Game != Pcc.Game && sourceEntry.Game != MEGame.UDK;
             ObjectInstanceDB objectDB = null;
@@ -5587,26 +6089,47 @@ namespace LegendaryExplorer.DialogueEditor
                 }
             }
 
-            var rop = new RelinkerOptionsPackage
+            int originalIndex = -1;
+            bool hadChanges = false;
+            bool hadHeaderChanges = false;
+            if (portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingular
+                && portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingularWithRelink
+                && Pcc.FindEntry(sourceEntry.InstancedFullPath) != null)
             {
-                IsCrossGame = sourceEntry.Game != Pcc.Game && sourceEntry.Game != MEGame.UDK,
-                Cache = new PackageCache(),
-                TargetGameDonorDB = objectDB,
-                ImportExportDependencies = portingOption.PortingOptionChosen is EntryImporter.PortingOption.CloneAllDependencies
-                    or EntryImporter.PortingOption.ReplaceSingularWithRelink,
-                GenerateImportsForGlobalFiles = portingOption.PortGlobalsAsImports,
-                PortImportsMemorySafe = portingOption.PortExportsMemorySafe,
-                PortExportsAsImportsWhenPossible = portingOption.PortExportsAsImportsWhenPossible,
-            };
+                originalIndex = sourceEntry.indexValue;
+                hadChanges = sourceEntry.EntryHasPendingChanges;
+                hadHeaderChanges = sourceEntry.HeaderChanged;
+                sourceEntry.indexValue = Pcc.GetNextIndexedName(sourceEntry.ObjectName).Number;
+            }
 
-            var relinkResults = EntryImporter.ImportAndRelinkEntries(portingOption.PortingOptionChosen, sourceEntry, Pcc,
-                targetEntry, true, rop, out IEntry newEntry);
-
-            if (originalIndex >= 0)
+            List<EntryStringPair> relinkResults;
+            IEntry newEntry;
+            try
             {
-                sourceEntry.indexValue = originalIndex;
-                sourceEntry.HeaderChanged = hadHeaderChanges;
-                sourceEntry.EntryHasPendingChanges = hadChanges;
+                using var packageCache = new PackageCache();
+                var rop = new RelinkerOptionsPackage
+                {
+                    IsCrossGame = sourceEntry.Game != Pcc.Game && sourceEntry.Game != MEGame.UDK,
+                    Cache = packageCache,
+                    TargetGameDonorDB = objectDB,
+                    ImportExportDependencies = portingOption.PortingOptionChosen is EntryImporter.PortingOption.CloneAllDependencies
+                        or EntryImporter.PortingOption.ReplaceSingularWithRelink,
+                    GenerateImportsForGlobalFiles = portingOption.PortGlobalsAsImports,
+                    PortImportsMemorySafe = portingOption.PortExportsMemorySafe,
+                    PortExportsAsImportsWhenPossible = portingOption.PortExportsAsImportsWhenPossible,
+                };
+
+                relinkResults = EntryImporter.ImportAndRelinkEntries(portingOption.PortingOptionChosen, sourceEntry, Pcc,
+                    targetEntry, true, rop, out newEntry);
+            }
+            finally
+            {
+                if (originalIndex >= 0)
+                {
+                    sourceEntry.indexValue = originalIndex;
+                    sourceEntry.HeaderChanged = hadHeaderChanges;
+                    sourceEntry.EntryHasPendingChanges = hadChanges;
+                }
             }
 
             RefreshConversationsAfterStructureChange(GetPreferredConversationSelectionUIndex(newEntry, targetConversation?.UIndex));
@@ -5645,20 +6168,23 @@ namespace LegendaryExplorer.DialogueEditor
             }
         }
 
-        private List<ConversationReplacementCandidate> GetReplacementConversationCandidates(ConversationExtended conversation)
+        private static List<ConversationReplacementCandidate> GetReplacementConversationCandidates(
+            string currentPccFilePath,
+            MEGame expectedGame,
+            string selectedConversationName,
+            CancellationToken ct)
         {
-            if (conversation?.Export == null || Pcc == null)
+            if (string.IsNullOrWhiteSpace(currentPccFilePath) || string.IsNullOrWhiteSpace(selectedConversationName))
             {
                 return [];
             }
 
-            string currentDirectory = Path.GetDirectoryName(Pcc.FilePath);
+            string currentDirectory = Path.GetDirectoryName(currentPccFilePath);
             if (string.IsNullOrWhiteSpace(currentDirectory) || !Directory.Exists(currentDirectory))
             {
                 return [];
             }
 
-            string selectedConversationName = conversation.Export.ObjectName.Instanced;
             var supportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 ".pcc",
@@ -5669,14 +6195,16 @@ namespace LegendaryExplorer.DialogueEditor
 
             var candidates = new List<ConversationReplacementCandidate>();
             foreach (string filePath in Directory.EnumerateFiles(currentDirectory)
-                         .Where(path => !path.Equals(Pcc.FilePath, StringComparison.OrdinalIgnoreCase)
+                         .Where(path => !path.Equals(currentPccFilePath, StringComparison.OrdinalIgnoreCase)
                                         && supportedExtensions.Contains(Path.GetExtension(path)))
                          .OrderBy(path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase))
             {
+                ct.ThrowIfCancellationRequested();
                 try
                 {
-                    using IMEPackage package = MEPackageHandler.OpenMEPackage(filePath, forceLoadFromDisk: true);
-                    if (package.Game != Pcc.Game)
+                    using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.SequentialScan);
+                    using IMEPackage package = MEPackageHandler.UnsafeLazyLoadForScan(fs, filePath);
+                    if (package == null || package.Game != expectedGame)
                     {
                         continue;
                     }
@@ -5688,7 +6216,11 @@ namespace LegendaryExplorer.DialogueEditor
                         candidates.Add(new ConversationReplacementCandidate(filePath, export.UIndex, topLevelEntry?.InstancedFullPath ?? export.InstancedFullPath));
                     }
                 }
-                catch (Exception e) when (!App.IsDebug)
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception e)
                 {
                     Debug.WriteLine($"Failed to scan package '{filePath}' for replacement conversations: {e.Message}");
                 }
@@ -5965,10 +6497,11 @@ namespace LegendaryExplorer.DialogueEditor
                 return null;
             }
 
+            using var packageCache = new PackageCache();
             var rop = new RelinkerOptionsPackage
             {
                 IsCrossGame = sourceEntry.Game != Pcc.Game && sourceEntry.Game != MEGame.UDK,
-                Cache = new PackageCache(),
+                Cache = packageCache,
                 ImportExportDependencies = true,
                 GenerateImportsForGlobalFiles = true,
                 PortImportsMemorySafe = true,
@@ -6018,10 +6551,21 @@ namespace LegendaryExplorer.DialogueEditor
                     return;
                 }
 
+                if (sourceTopLevelEntry.Game.IsLEGame() != Pcc.Game.IsLEGame() && !App.IsDebug && sourceTopLevelEntry.Game != MEGame.UDK)
+                {
+                    MessageBox.Show(
+                        "Cannot port assets between Original Trilogy (OT) games and Legendary Edition (LE) games in release builds of Legendary Explorer.",
+                        "Cannot port asset",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+                    return;
+                }
+
+                using var packageCache = new PackageCache();
                 var relinkOptions = new RelinkerOptionsPackage
                 {
                     IsCrossGame = sourceTopLevelEntry.Game != Pcc.Game && sourceTopLevelEntry.Game != MEGame.UDK,
-                    Cache = new PackageCache(),
+                    Cache = packageCache,
                     ImportExportDependencies = true,
                     GenerateImportsForGlobalFiles = true,
                     PortImportsMemorySafe = true,
@@ -6230,17 +6774,52 @@ namespace LegendaryExplorer.DialogueEditor
             }
         }
 
-        private void Conversations_ReplaceTopLevelPackage_Click(object sender, RoutedEventArgs e)
+        private async void Conversations_ReplaceTopLevelPackage_Click(object sender, RoutedEventArgs e)
         {
-            if (Conversations_ListBox.SelectedItem is not ConversationExtended conversation)
+            if (Conversations_ListBox.SelectedItem is not ConversationExtended conversation || Pcc == null || conversation.Export == null)
             {
                 return;
             }
 
-            var candidates = GetReplacementConversationCandidates(conversation);
+            string currentPccPath = Pcc.FilePath;
+            MEGame expectedGame = Pcc.Game;
+            string conversationName = conversation.Export.ObjectName.Instanced;
+            IMEPackage expectedPcc = Pcc;
+
+            List<ConversationReplacementCandidate> candidates;
+            BusyText = $"Scanning folder for '{conversationName}'...";
+            IsBusy = true;
+            try
+            {
+                candidates = await Task.Run(() =>
+                    GetReplacementConversationCandidates(currentPccPath, expectedGame, conversationName, windowClosedCts.Token),
+                    windowClosedCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (!isWindowClosing)
+                {
+                    MessageBox.Show($"Failed to scan folder for replacement conversations:\n{ex.Message}", "Dialogue Editor", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                return;
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+
+            if (isWindowClosing || !ReferenceEquals(Pcc, expectedPcc))
+            {
+                return;
+            }
+
             if (candidates.Count == 0)
             {
-                MessageBox.Show($"No same-named BioConversation named '{conversation.Export.ObjectName.Instanced}' was found in another file in this folder.", "Dialogue Editor");
+                MessageBox.Show($"No same-named BioConversation named '{conversationName}' was found in another file in this folder.", "Dialogue Editor");
                 return;
             }
 
@@ -6291,12 +6870,21 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
-            if (dropInfo.TargetItem is TreeViewEntry && dropInfo.Data is TreeViewEntry { Parent: not null } sourceItem)
+            if (dropInfo.TargetItem is TreeViewEntry targetItem && dropInfo.Data is TreeViewEntry { Parent: not null } sourceItem)
             {
                 dropInfo.DropTargetAdorner = DropTargetAdorners.Highlight;
                 bool isSamePackageDrop = sourceItem.Entry?.FileRef == Pcc;
                 bool isShiftHeld = Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift);
-                dropInfo.Effects = isSamePackageDrop && isShiftHeld ? DragDropEffects.Move : DragDropEffects.Copy;
+                if (isSamePackageDrop && isShiftHeld)
+                {
+                    dropInfo.Effects = IsEntryDescendantOrSame(targetItem.Entry, sourceItem.Entry)
+                        ? DragDropEffects.None
+                        : DragDropEffects.Move;
+                }
+                else
+                {
+                    dropInfo.Effects = DragDropEffects.Copy;
+                }
             }
         }
 
@@ -6329,6 +6917,11 @@ namespace LegendaryExplorer.DialogueEditor
 
             if (isSamePackageDrop && isShiftHeld)
             {
+                if (IsEntryDescendantOrSame(targetEntry, sourceEntry))
+                {
+                    return;
+                }
+
                 var oldParent = sourceEntry.Parent as ExportEntry;
                 sourceEntry.idxLink = targetEntry.UIndex;
                 if (oldParent != sourceEntry.Parent)
@@ -6373,19 +6966,6 @@ namespace LegendaryExplorer.DialogueEditor
 
             IEntry targetLinkEntry = targetEntry;
 
-            int originalIndex = -1;
-            bool hadChanges = false;
-            bool hadHeaderChanges = false;
-            if (portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingular
-                && portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingularWithRelink
-                && targetEntry.FileRef.FindEntry(sourceEntry.InstancedFullPath) != null)
-            {
-                originalIndex = sourceEntry.indexValue;
-                hadChanges = sourceEntry.EntryHasPendingChanges;
-                hadHeaderChanges = sourceEntry.HeaderChanged;
-                sourceEntry.indexValue = targetEntry.FileRef.GetNextIndexedName(sourceEntry.ObjectName).Number;
-            }
-
             string objectDBPath = AppDirectories.GetObjectDatabasePath(targetEntry.Game);
             bool shouldUseDonors = portingOption.PortUsingDonors && sourceEntry.Game != targetEntry.Game && sourceEntry.Game != MEGame.UDK;
             ObjectInstanceDB objectDB = null;
@@ -6407,26 +6987,47 @@ namespace LegendaryExplorer.DialogueEditor
                 }
             }
 
-            var rop = new RelinkerOptionsPackage
+            int originalIndex = -1;
+            bool hadChanges = false;
+            bool hadHeaderChanges = false;
+            if (portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingular
+                && portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingularWithRelink
+                && targetEntry.FileRef.FindEntry(sourceEntry.InstancedFullPath) != null)
             {
-                IsCrossGame = sourceEntry.Game != targetEntry.Game && sourceEntry.Game != MEGame.UDK,
-                Cache = new PackageCache(),
-                TargetGameDonorDB = objectDB,
-                ImportExportDependencies = portingOption.PortingOptionChosen is EntryImporter.PortingOption.CloneAllDependencies
-                    or EntryImporter.PortingOption.ReplaceSingularWithRelink,
-                GenerateImportsForGlobalFiles = portingOption.PortGlobalsAsImports,
-                PortImportsMemorySafe = portingOption.PortExportsMemorySafe,
-                PortExportsAsImportsWhenPossible = portingOption.PortExportsAsImportsWhenPossible,
-            };
+                originalIndex = sourceEntry.indexValue;
+                hadChanges = sourceEntry.EntryHasPendingChanges;
+                hadHeaderChanges = sourceEntry.HeaderChanged;
+                sourceEntry.indexValue = targetEntry.FileRef.GetNextIndexedName(sourceEntry.ObjectName).Number;
+            }
 
-            var relinkResults = EntryImporter.ImportAndRelinkEntries(portingOption.PortingOptionChosen, sourceEntry, Pcc,
-                targetLinkEntry, true, rop, out IEntry newEntry);
-
-            if (originalIndex >= 0)
+            List<EntryStringPair> relinkResults;
+            IEntry newEntry;
+            try
             {
-                sourceEntry.indexValue = originalIndex;
-                sourceEntry.HeaderChanged = hadHeaderChanges;
-                sourceEntry.EntryHasPendingChanges = hadChanges;
+                using var packageCache = new PackageCache();
+                var rop = new RelinkerOptionsPackage
+                {
+                    IsCrossGame = sourceEntry.Game != targetEntry.Game && sourceEntry.Game != MEGame.UDK,
+                    Cache = packageCache,
+                    TargetGameDonorDB = objectDB,
+                    ImportExportDependencies = portingOption.PortingOptionChosen is EntryImporter.PortingOption.CloneAllDependencies
+                        or EntryImporter.PortingOption.ReplaceSingularWithRelink,
+                    GenerateImportsForGlobalFiles = portingOption.PortGlobalsAsImports,
+                    PortImportsMemorySafe = portingOption.PortExportsMemorySafe,
+                    PortExportsAsImportsWhenPossible = portingOption.PortExportsAsImportsWhenPossible,
+                };
+
+                relinkResults = EntryImporter.ImportAndRelinkEntries(portingOption.PortingOptionChosen, sourceEntry, Pcc,
+                    targetLinkEntry, true, rop, out newEntry);
+            }
+            finally
+            {
+                if (originalIndex >= 0)
+                {
+                    sourceEntry.indexValue = originalIndex;
+                    sourceEntry.HeaderChanged = hadHeaderChanges;
+                    sourceEntry.EntryHasPendingChanges = hadChanges;
+                }
             }
 
             if (portingOption.PortingOptionChosen is not EntryImporter.PortingOption.ReplaceSingular
@@ -6578,11 +7179,24 @@ namespace LegendaryExplorer.DialogueEditor
                     }
                     break;
                 case "FindReferences":
+                {
+                    IMEPackage expectedPcc = Pcc;
                     BusyText = "Finding references...";
                     IsBusy = true;
                     Task.Run(() => export.GetEntriesThatReferenceThisOne()).ContinueWithOnUIThread(prevTask =>
                     {
                         IsBusy = false;
+                        if (isWindowClosing || !ReferenceEquals(Pcc, expectedPcc))
+                        {
+                            return;
+                        }
+                        if (prevTask.IsFaulted)
+                        {
+                            MessageBox.Show(this, $"Failed to find references: {prevTask.Exception?.GetBaseException().Message}",
+                                "Find References", MessageBoxButton.OK, MessageBoxImage.Error);
+                            return;
+                        }
+
                         var dlg = new ListDialog(
                             prevTask.Result.SelectMany(kvp => kvp.Value.Select(refName =>
                                 new EntryStringPair(kvp.Key, $"#{kvp.Key.UIndex} {kvp.Key.ObjectName.Instanced}: {refName}"))).ToList(),
@@ -6592,6 +7206,7 @@ namespace LegendaryExplorer.DialogueEditor
                         dlg.Show();
                     });
                     break;
+                }
                 case "Reindex":
                     if (export.FullPath.StartsWith(UnrealPackageFile.TrashPackageName))
                     {
@@ -6680,36 +7295,116 @@ namespace LegendaryExplorer.DialogueEditor
                     break;
                 }
                 case "RestoreExport":
+                {
+                    IMEPackage expectedPcc = Pcc;
+                    BusyText = "Searching for unmodified package candidates...";
+                    IsBusy = true;
                     Task.Run(() => SharedPackageTools.GetUnmoddedCandidatesForPackage(this)).ContinueWithOnUIThread(foundCandidates =>
                     {
-                        if (!foundCandidates.Result.Any())
+                        IsBusy = false;
+                        if (foundCandidates.IsFaulted)
                         {
-                            MessageBox.Show(this, "Cannot find any candidates for this file!");
+                            if (!isWindowClosing)
+                            {
+                                MessageBox.Show(this, $"Failed to search for unmodded candidates: {foundCandidates.Exception?.GetBaseException().Message}",
+                                    "Restore Export", MessageBoxButton.OK, MessageBoxImage.Error);
+                            }
                             return;
                         }
 
-                        var choices = foundCandidates.Result.DiskFiles.ToList();
-                        choices.AddRange(foundCandidates.Result.SFARPackageStreams.Select(x => x.Key));
-                        var choice = InputComboBoxDialog.GetValue(this, "Choose file to compare to:", "Unmodified file comparison", choices, choices.Last());
-                        if (string.IsNullOrEmpty(choice))
+                        var candidates = foundCandidates.Result;
+                        try
                         {
-                            return;
-                        }
+                            if (isWindowClosing || !ReferenceEquals(Pcc, expectedPcc) || !ReferenceEquals(export.FileRef, Pcc))
+                            {
+                                return;
+                            }
 
-                        using var restorePackage = MEPackageHandler.OpenMEPackage(choice, forceLoadFromDisk: true);
-                        export.Data = restorePackage.GetUExport(export.UIndex).Data;
-                        RefreshInterpDataTreePreserveState(export.UIndex);
+                            if (!candidates.Any())
+                            {
+                                MessageBox.Show(this, "Cannot find any candidates for this file!");
+                                return;
+                            }
+
+                            var choices = candidates.DiskFiles.ToList();
+                            choices.AddRange(candidates.SFARPackageStreams.Select(x => x.Key));
+                            var choice = InputComboBoxDialog.GetValue(this, "Choose file to compare to:", "Unmodified file comparison", choices, choices.Last());
+                            if (string.IsNullOrEmpty(choice))
+                            {
+                                return;
+                            }
+
+                            using IMEPackage restorePackage = candidates.SFARPackageStreams.TryGetValue(choice, out var sfarStream)
+                                ? MEPackageHandler.OpenMEPackageFromStream(sfarStream)
+                                : MEPackageHandler.OpenMEPackage(choice, forceLoadFromDisk: true);
+
+                            if (!restorePackage.TryGetUExport(export.UIndex, out ExportEntry sourceExport))
+                            {
+                                MessageBox.Show(this, $"Export #{export.UIndex} does not exist in the selected unmodified package.",
+                                    "Restore Export", MessageBoxButton.OK, MessageBoxImage.Warning);
+                                return;
+                            }
+
+                            if (sourceExport.ClassName != export.ClassName)
+                            {
+                                MessageBox.Show(this,
+                                    $"Export #{export.UIndex} class mismatch: expected '{export.ClassName}' but found '{sourceExport.ClassName}'.",
+                                    "Restore Export", MessageBoxButton.OK, MessageBoxImage.Warning);
+                                return;
+                            }
+
+                            export.Data = sourceExport.Data;
+                            RefreshInterpDataTreePreserveState(export.UIndex);
+                        }
+                        catch (Exception ex)
+                        {
+                            if (!isWindowClosing)
+                            {
+                                MessageBox.Show(this, $"Failed to restore export: {ex.Message}",
+                                    "Restore Export", MessageBoxButton.OK, MessageBoxImage.Error);
+                            }
+                        }
+                        finally
+                        {
+                            if (candidates?.SFARPackageStreams != null)
+                            {
+                                foreach (var sfarStream in candidates.SFARPackageStreams.Values)
+                                {
+                                    sfarStream?.Dispose();
+                                }
+                            }
+                        }
                     });
                     break;
+                }
                 case "Trash":
-                    if (InterpDataTreeView?.SelectedItem is TreeViewEntry selected)
+                {
+                    TreeViewEntry targetNode = InterpDataTreeNodes
+                        .SelectMany(root => root.FlattenTree())
+                        .FirstOrDefault(node => ReferenceEquals(node.Entry, export))
+                        ?? InterpDataTreeView?.SelectedItem as TreeViewEntry;
+                    if (targetNode != null)
                     {
-                        int fallbackUIndex = selected.Parent?.UIndex ?? export.UIndex;
-                        var itemsToTrash = selected.FlattenTree().Select(tv => tv.Entry).Where(x => x is not null).ToList();
+                        int fallbackUIndex = targetNode.Parent?.UIndex ?? export.UIndex;
+                        if (targetNode.Parent?.Entry is ExportEntry parentExport && targetNode.Entry != null)
+                        {
+                            MatineeHelper.RemoveFromParentInterpList(targetNode.Entry, parentExport);
+                        }
+                        bool trashingRootInterpData = SelectedDialogueNode != null && ReferenceEquals(targetNode.Entry, SelectedDialogueNode.InterpData);
+                        var itemsToTrash = targetNode.FlattenTree().Select(tv => tv.Entry).Where(x => x is not null).ToList();
                         EntryPruner.TrashEntries(export.FileRef, itemsToTrash);
-                        RefreshInterpDataTreePreserveState(fallbackUIndex);
+                        if (trashingRootInterpData)
+                        {
+                            SelectedDialogueNode.InterpData = null;
+                            ClearInterpDataTree();
+                        }
+                        else
+                        {
+                            RefreshInterpDataTreePreserveState(fallbackUIndex);
+                        }
                     }
                     break;
+                }
                 case "SetIndicesInTreeToZero":
                     if (InterpDataTreeView?.SelectedItem is TreeViewEntry selectedForZero)
                     {
@@ -6910,6 +7605,9 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void ConversationList_SelectedItemChanged(object sender, SelectionChangedEventArgs e)
         {
+            EndInlineLineStrRefEdit(false);
+            EndInlinePlotFieldEdit(false);
+
             if (AutoSaveView_MenuItem.IsChecked)
             {
                 saveView();
@@ -6924,6 +7622,7 @@ namespace LegendaryExplorer.DialogueEditor
                 speakerNodeFilterSpeakerId = null;
                 SelectedConv = null;
                 SelectedDialogueNode = null;
+                MirrorDialogueNode = null;
                 SelectedSpeakerList.ClearEx();
                 RebuildSpeakerNodeFilterMenu();
                 Properties_InterpreterWPF.UnloadExport();
@@ -6938,6 +7637,7 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 speakerNodeFilterSpeakerId = null;
                 SelectedDialogueNode = null; //Before convos change make sure no properties fire.
+                MirrorDialogueNode = null;
                 graphEditor.Enabled = false;
                 graphEditor.UseWaitCursor = true;
                 var nconv = Conversations[Conversations_ListBox.SelectedIndex];
@@ -6946,7 +7646,7 @@ namespace LegendaryExplorer.DialogueEditor
 
                 CurrentLoadedExport = SelectedConv.Export;
                 SetupConvJSON(CurrentLoadedExport);
-                if (Pcc.Game == MEGame.ME1)
+                if (Pcc.Game.IsGame1())
                 {
                     LevelHeader.Text = "Audio/Matinee File:";
                     LevelHeader.ToolTip = "File that contains the audio and cutscene data for the conversation";
@@ -6984,12 +7684,19 @@ namespace LegendaryExplorer.DialogueEditor
         }
         private void Convo_NSFFX_DropDownClosed(object sender, EventArgs e)
         {
-            if (FFXAnimsets.Count < 1 || Conversations_ListBox.SelectedIndex is -1 || Conversations[Conversations_ListBox.SelectedIndex].NonSpkrFFX == null)
+            if (SelectedConv == null || Pcc == null || FFXAnimsets.Count < 1
+                || Conversations_ListBox.SelectedIndex < 0 || Conversations_ListBox.SelectedIndex >= Conversations.Count
+                || ComboBox_Conv_NSFFX.SelectedIndex < 0 || ComboBox_Conv_NSFFX.SelectedIndex >= FFXAnimsets.Count)
                 return;
 
-            if (Conversations[Conversations_ListBox.SelectedIndex].NonSpkrFFX.UIndex != FFXAnimsets[ComboBox_Conv_NSFFX.SelectedIndex].UIndex)
+            string propName = Pcc.Game.IsGame1() ? "m_pConvFaceFXSet" : "m_pNonSpeakerFaceFXSet";
+            IEntry selectedAnimset = FFXAnimsets[ComboBox_Conv_NSFFX.SelectedIndex];
+            int currentValue = SelectedConv.BioConvo.GetProp<ObjectProperty>(propName)?.Value ?? 0;
+            if (currentValue != selectedAnimset.UIndex)
             {
-                SelectedConv.BioConvo.AddOrReplaceProp(new ObjectProperty(SelectedConv.NonSpkrFFX, "m_pNonSpeakerFaceFXSet"));
+                SelectedConv.NonSpkrFFX = selectedAnimset;
+                Conversations[Conversations_ListBox.SelectedIndex].NonSpkrFFX = selectedAnimset;
+                SelectedConv.BioConvo.AddOrReplaceProp(new ObjectProperty(selectedAnimset, propName));
                 PushConvoToFile(SelectedConv);
             }
         }
@@ -7050,38 +7757,108 @@ namespace LegendaryExplorer.DialogueEditor
                 graphEditor?.Refresh();
             }
         }
+        private void RemapConversationSpeakerIndices(IReadOnlyDictionary<int, int> oldToNewSpeakerId)
+        {
+            if (SelectedConv == null || oldToNewSpeakerId == null || oldToNewSpeakerId.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var node in SelectedConv.EntryList)
+            {
+                if (oldToNewSpeakerId.TryGetValue(node.SpeakerIndex, out int newSpeakerId) && newSpeakerId != node.SpeakerIndex)
+                {
+                    if (ReferenceEquals(node, SelectedDialogueNode) && MirrorDialogueNode != null)
+                    {
+                        MirrorDialogueNode.SpeakerIndex = newSpeakerId;
+                    }
+                    node.SpeakerIndex = newSpeakerId;
+                    node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newSpeakerId, "nSpeakerIndex"));
+                }
+
+                if (oldToNewSpeakerId.TryGetValue(node.Listener, out int newListenerId) && newListenerId != node.Listener)
+                {
+                    if (ReferenceEquals(node, SelectedDialogueNode) && MirrorDialogueNode != null)
+                    {
+                        MirrorDialogueNode.Listener = newListenerId;
+                    }
+                    node.Listener = newListenerId;
+                    node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newListenerId, "nListenerIndex"));
+                }
+            }
+
+            foreach (var node in SelectedConv.ReplyList)
+            {
+                if (oldToNewSpeakerId.TryGetValue(node.Listener, out int newListenerId) && newListenerId != node.Listener)
+                {
+                    if (ReferenceEquals(node, SelectedDialogueNode) && MirrorDialogueNode != null)
+                    {
+                        MirrorDialogueNode.Listener = newListenerId;
+                    }
+                    node.Listener = newListenerId;
+                    node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newListenerId, "nListenerIndex"));
+                }
+            }
+        }
+
         private void SpeakerMoveAction(object obj)
         {
+            if (SelectedConv == null)
+            {
+                return;
+            }
+
             SpkrUpButton.IsEnabled = false;
             SpkrDownButton.IsEnabled = false;
-            string direction = obj as string;
-            int n = 1; //Movement default is down the list (higher n)
-            if (direction == "Up")
+            try
             {
-                n = -1;
+                string direction = obj as string;
+                int n = direction == "Up" ? -1 : 1; // Movement default is down the list (higher n)
+
+                int selectedIndex = Speakers_ListBox.SelectedIndex;
+                int targetIndex = selectedIndex + n;
+                if (selectedIndex < 2 || selectedIndex >= SelectedSpeakerList.Count
+                    || targetIndex < 2 || targetIndex >= SelectedSpeakerList.Count)
+                {
+                    return;
+                }
+
+                int oldSelectedSpeakerId = SelectedSpeakerList[selectedIndex].SpeakerID;
+                int oldTargetSpeakerId = SelectedSpeakerList[targetIndex].SpeakerID;
+
+                Speakers_ListBox.SelectedIndex = -1;
+
+                var OldSpkrList = new ObservableCollectionExtended<SpeakerExtended>(SelectedSpeakerList);
+                SelectedSpeakerList.ClearEx();
+
+                var itemToMove = OldSpkrList[selectedIndex];
+                itemToMove.SpeakerID = targetIndex - 2;
+                OldSpkrList[targetIndex].SpeakerID = selectedIndex - 2;
+                OldSpkrList.RemoveAt(selectedIndex);
+                OldSpkrList.Insert(targetIndex, itemToMove);
+
+                foreach (var spkr in OldSpkrList)
+                {
+                    SelectedSpeakerList.Add(spkr);
+                }
+                SelectedConv.Speakers = new ObservableCollectionExtended<SpeakerExtended>(SelectedSpeakerList);
+
+                var speakerRemap = new Dictionary<int, int>
+                {
+                    [oldSelectedSpeakerId] = targetIndex - 2,
+                    [oldTargetSpeakerId] = selectedIndex - 2
+                };
+                RemapConversationSpeakerIndices(speakerRemap);
+
+                Speakers_ListBox.SelectedIndex = targetIndex;
+                RecreateNodesToProperties(SelectedConv, pushtofile: false);
+                SaveSpeakerChangesInPlace(rebuildGraphInPlace: true, reindexSpeakerIds: true);
             }
-
-            int selectedIndex = Speakers_ListBox.SelectedIndex;
-            Speakers_ListBox.SelectedIndex = -1;
-
-            var OldSpkrList = new ObservableCollectionExtended<SpeakerExtended>(SelectedSpeakerList);
-            SelectedSpeakerList.ClearEx();
-
-            var itemToMove = OldSpkrList[selectedIndex];
-            itemToMove.SpeakerID = selectedIndex + n - 2;
-            OldSpkrList[selectedIndex + n].SpeakerID = selectedIndex - 2;
-            OldSpkrList.RemoveAt(selectedIndex);
-            OldSpkrList.Insert(selectedIndex + n, itemToMove);
-
-            foreach (var spkr in OldSpkrList)
+            finally
             {
-                SelectedSpeakerList.Add(spkr);
+                SpkrUpButton.IsEnabled = true;
+                SpkrDownButton.IsEnabled = true;
             }
-            SelectedConv.Speakers = new ObservableCollectionExtended<SpeakerExtended>(SelectedSpeakerList);
-            Speakers_ListBox.SelectedIndex = selectedIndex + n;
-            SpkrUpButton.IsEnabled = true;
-            SpkrDownButton.IsEnabled = true;
-            SaveSpeakerChangesInPlace(rebuildGraphInPlace: true, reindexSpeakerIds: true);
         }
         private void PickSpeakerFaceFX(bool isMale)
         {
@@ -7177,13 +7954,19 @@ namespace LegendaryExplorer.DialogueEditor
         {
             if (e.Key == Key.Enter)
             {
+                int selectedIndex = Speakers_ListBox.SelectedIndex;
+                if (SelectedSpeaker == null || selectedIndex < 0 || selectedIndex >= SelectedSpeakerList.Count)
+                {
+                    return;
+                }
+
                 var dlg = MessageBox.Show("Do you want to change this actor's tag?", "Confirm", MessageBoxButton.YesNo);
-                if (dlg != MessageBoxResult.No)
+                if (dlg == MessageBoxResult.Yes)
                 {
                     Keyboard.ClearFocus();
-                    SelectedSpeakerList[Speakers_ListBox.SelectedIndex].SpeakerNameRef = SelectedSpeaker.SpeakerNameRef;
+                    SelectedSpeakerList[selectedIndex].SpeakerNameRef = SelectedSpeaker.SpeakerNameRef;
                     SelectedSpeaker.StrRefID = LookupTagRef(SelectedSpeaker.SpeakerName);
-                    SelectedSpeaker.FriendlyName = GlobalFindStrRefbyID(SelectedSpeakerList[Speakers_ListBox.SelectedIndex].StrRefID, Pcc);
+                    SelectedSpeaker.FriendlyName = GlobalFindStrRefbyID(SelectedSpeakerList[selectedIndex].StrRefID, Pcc);
 
                     SaveSpeakerChangesInPlace(rebuildGraphInPlace: true);
                 }
@@ -7839,7 +8622,10 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void SpeakerAdd()
         {
-            int maxID = SelectedSpeakerList.Max(x => x.SpeakerID);
+            if (SelectedConv == null || Pcc == null)
+                return;
+
+            int maxID = SelectedSpeakerList.Select(x => x.SpeakerID).DefaultIfEmpty(-1).Max();
             var newSpeaker = PromptForNewSpeaker();
             if (!newSpeaker.HasValue)
                 return;
@@ -7875,8 +8661,11 @@ namespace LegendaryExplorer.DialogueEditor
         }
         private void SpeakerDelete()
         {
+            if (SelectedConv == null)
+                return;
+
             var deleteTarget = Speakers_ListBox.SelectedIndex;
-            if (deleteTarget < 2)
+            if (deleteTarget < 2 || deleteTarget >= SelectedSpeakerList.Count)
             {
                 MessageBox.Show("Owner and Player speakers cannot be deleted.", "Dialogue Editor");
                 return;
@@ -7886,20 +8675,43 @@ namespace LegendaryExplorer.DialogueEditor
             int delID = SelectedSpeakerList[deleteTarget].SpeakerID;
             var dlg = MessageBox.Show($"Are you sure you want to delete {delID} : {delName}? ", "Warning: Speaker Deletion", MessageBoxButton.OKCancel);
 
-            if (dlg == MessageBoxResult.Cancel)
+            if (dlg != MessageBoxResult.OK)
                 return;
 
             foreach (var node in SelectedConv.EntryList)
             {
-                if (node.SpeakerIndex == delID)
+                if (node.SpeakerIndex == delID || node.Listener == delID)
                 {
-                    MessageBox.Show("Deletion Aborted.\r\nSpeakers with active dialogue nodes cannot be deleted.", "Dialogue Editor", MessageBoxButton.OK);
+                    MessageBox.Show("Deletion Aborted.\r\nSpeakers referenced as speaker or listener by active dialogue nodes cannot be deleted.", "Dialogue Editor", MessageBoxButton.OK);
                     return;
+                }
+            }
+
+            foreach (var node in SelectedConv.ReplyList)
+            {
+                if (node.SpeakerIndex == delID || node.Listener == delID)
+                {
+                    MessageBox.Show("Deletion Aborted.\r\nSpeakers referenced as speaker or listener by active dialogue nodes cannot be deleted.", "Dialogue Editor", MessageBoxButton.OK);
+                    return;
+                }
+            }
+
+            // Build speaker ID remap for all speakers shifted down by deletion
+            var speakerRemap = new Dictionary<int, int>();
+            for (int i = deleteTarget + 1; i < SelectedSpeakerList.Count; i++)
+            {
+                int oldId = SelectedSpeakerList[i].SpeakerID;
+                int newId = i - 1 - 2; // new list position minus Owner/Player
+                if (oldId != newId)
+                {
+                    speakerRemap[oldId] = newId;
                 }
             }
 
             SelectedConv.Speakers.RemoveAt(deleteTarget);
             SelectedSpeakerList.RemoveAt(deleteTarget);
+            RemapConversationSpeakerIndices(speakerRemap);
+            RecreateNodesToProperties(SelectedConv, pushtofile: false);
             SaveSpeakerChangesInPlace(rebuildGraphInPlace: true, reindexSpeakerIds: true);
             Speakers_ListBox.SelectedIndex = Math.Min(deleteTarget, SelectedSpeakerList.Count - 1);
         }
@@ -7966,11 +8778,11 @@ namespace LegendaryExplorer.DialogueEditor
 
             var sourceSpeaker = SelectedSpeaker;
             var sourceNodes = SelectedConv.EntryList
-                .Where(node => node.SpeakerIndex == sourceSpeaker.SpeakerID)
+                .Where(node => node.SpeakerIndex == sourceSpeaker.SpeakerID && node.InterpData != null)
                 .ToList();
             if (sourceNodes.Count == 0)
             {
-                MessageBox.Show($"No entry nodes use the speaker tag '{sourceSpeaker.DisplayName}'.", "Clone Speaker Nodes", MessageBoxButton.OK);
+                MessageBox.Show($"No entry nodes with InterpData use the speaker tag '{sourceSpeaker.DisplayName}'.", "Clone Speaker Nodes", MessageBoxButton.OK);
                 return;
             }
 
@@ -8496,22 +9308,25 @@ namespace LegendaryExplorer.DialogueEditor
                 Margin = new Thickness(0, 0, 0, 6)
             });
 
+            int expectedConvUIndex = SelectedConv?.UIndex ?? 0;
+            IMEPackage expectedPcc = Pcc;
             var nodePanel = new StackPanel();
             foreach (DialogueNodeExtended node in faceOnlyVoNodes)
             {
+                int nodeCount = node.NodeCount;
+                bool isReply = node.IsReply;
                 var nodeButton = new Button
                 {
-                    Content = $"E{node.NodeCount}: {node.LineStrRef} {node.Line}",
+                    Content = $"E{nodeCount}: {node.LineStrRef} {node.Line}",
                     HorizontalContentAlignment = HorizontalAlignment.Left,
                     Margin = new Thickness(0, 2, 0, 2),
-                    Padding = new Thickness(8, 4, 8, 4),
-                    Tag = node
+                    Padding = new Thickness(8, 4, 8, 4)
                 };
                 nodeButton.Click += (_, _) =>
                 {
-                    if (nodeButton.Tag is DialogueNodeExtended targetNode)
+                    if (!isWindowClosing && ReferenceEquals(Pcc, expectedPcc) && SelectedConv?.UIndex == expectedConvUIndex)
                     {
-                        SelectDialogueNodeByIndex(targetNode.NodeCount, targetNode.IsReply, centerView: true);
+                        SelectDialogueNodeByIndex(nodeCount, isReply, centerView: true);
                     }
                 };
                 nodePanel.Children.Add(nodeButton);
@@ -8545,19 +9360,30 @@ namespace LegendaryExplorer.DialogueEditor
         {
             if (!TagDBLoaded)
             {
+                Dictionary<string, int> loaded = null;
                 if (File.Exists(ActorDatabasePath))
                 {
-                    ActorStrRefs = JsonConvert.DeserializeObject<Dictionary<string, int>>(File.ReadAllText(ActorDatabasePath));
-                    TagDBLoaded = true;
+                    try
+                    {
+                        loaded = JsonConvert.DeserializeObject<Dictionary<string, int>>(File.ReadAllText(ActorDatabasePath));
+                    }
+                    catch
+                    {
+                        loaded = null;
+                    }
                 }
-            }
-            var strref = ActorStrRefs.FirstOrDefault(a => string.Equals(a.Key, actortag, StringComparison.CurrentCultureIgnoreCase));
-            if (strref.Key != null)
-            {
-                return strref.Value;
+                ActorStrRefs = loaded != null
+                    ? new Dictionary<string, int>(loaded, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                TagDBLoaded = true;
             }
 
-            return 0;
+            if (string.IsNullOrEmpty(actortag) || ActorStrRefs == null)
+            {
+                return 0;
+            }
+
+            return ActorStrRefs.TryGetValue(actortag, out int strRef) ? strRef : 0;
         }
 
         private void EditBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -8601,10 +9427,11 @@ namespace LegendaryExplorer.DialogueEditor
                 }
             }
         }
+        private static readonly Regex NonNumericEditRegex = new("[^0-9-]", RegexOptions.Compiled);
+
         private void NumberValidationEditBox(object sender, TextCompositionEventArgs e)
         {
-            var regex = new Regex("[^-]+[^0-9]+");
-            e.Handled = regex.IsMatch(e.Text);
+            e.Handled = NonNumericEditRegex.IsMatch(e.Text);
         }
 
         private void Start_ListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -8687,7 +9514,10 @@ namespace LegendaryExplorer.DialogueEditor
                     continue;
                 }
 
-                preferredPositions[i] = existingStartPositions[existingPositionIndex++];
+                if (existingPositionIndex < existingStartPositions.Count)
+                {
+                    preferredPositions[i] = existingStartPositions[existingPositionIndex++];
+                }
             }
 
             ApplyStartMutationInPlace(preferredPositions);
@@ -8720,13 +9550,24 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void StartAddEdit(object param)
         {
+            if (SelectedConv == null || SelectedConv.EntryList.Count == 0)
+            {
+                return;
+            }
+
             var p = param as string;
             int newKey = SelectedConv.StartingList.Count;
             int f = 0;
             if (p == "Edit")
             {
-                newKey = Start_ListBox.SelectedIndex;
-                f = SelectedConv.StartingList[newKey];
+                int selectedIndex = Start_ListBox.SelectedIndex;
+                var orderedStarts = SelectedConv.StartingList.OrderBy(kvp => kvp.Key).ToList();
+                if (selectedIndex < 0 || selectedIndex >= orderedStarts.Count)
+                {
+                    return;
+                }
+                newKey = orderedStarts[selectedIndex].Key;
+                f = orderedStarts[selectedIndex].Value;
             }
 
             var links = new List<string>();
@@ -8734,12 +9575,15 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 links.Add($"{entry.NodeCount}: {entry.LineStrRef} {entry.Line}");
             }
-            var sdlg = InputComboBoxDialog.GetValue(this, "Pick an entry node to link to", "Entry selector", links, links[f], false);
+            string defaultSelection = f >= 0 && f < links.Count ? links[f] : links[0];
+            var sdlg = InputComboBoxDialog.GetValue(this, "Pick an entry node to link to", "Entry selector", links, defaultSelection, false);
 
-            if (sdlg == "")
+            if (string.IsNullOrEmpty(sdlg))
                 return;
 
             var newVal = links.FindIndex(sdlg.Equals);
+            if (newVal < 0)
+                return;
 
             if (p == "Edit")
             {
@@ -8756,7 +9600,27 @@ namespace LegendaryExplorer.DialogueEditor
         }
         private void StartDelete()
         {
-            SelectedConv.StartingList.Remove(Start_ListBox.SelectedIndex);
+            if (SelectedConv == null)
+            {
+                return;
+            }
+
+            int selectedIndex = Start_ListBox.SelectedIndex;
+            var orderedStarts = SelectedConv.StartingList
+                .OrderBy(kvp => kvp.Key)
+                .Select(kvp => kvp.Value)
+                .ToList();
+            if (selectedIndex < 0 || selectedIndex >= orderedStarts.Count)
+            {
+                return;
+            }
+
+            orderedStarts.RemoveAt(selectedIndex);
+            SelectedConv.StartingList.Clear();
+            for (int i = 0; i < orderedStarts.Count; i++)
+            {
+                SelectedConv.StartingList.Add(i, orderedStarts[i]);
+            }
             ApplyStartMutationInPlace();
         }
         private void StartMoveAction(object obj)
@@ -8850,16 +9714,21 @@ namespace LegendaryExplorer.DialogueEditor
         }
         private void Script_Delete()
         {
-            var cdlg = MessageBox.Show("Are you sure you want to delete this script reference?", "Confirm", MessageBoxButton.OKCancel);
-            if (cdlg == MessageBoxResult.Cancel)
+            if (SelectedConv == null || Script_ListBox.SelectedItem is not NameReference script2remove)
                 return;
-            var script2remove = (NameReference)Script_ListBox.SelectedItem;
-            //CHECK IF ANY LINES REFERENCE THIS SCRIPT.
-            bool hasreferences = SelectedConv.EntryList.Any(e => e.Script == script2remove);
-            if (!hasreferences)
-            {
-                hasreferences = SelectedConv.ReplyList.Any(r => r.Script == script2remove);
-            }
+
+            int selectedListIndex = Script_ListBox.SelectedIndex;
+            if (selectedListIndex <= 0 || selectedListIndex >= SelectedConv.ScriptList.Count)
+                return;
+
+            var cdlg = MessageBox.Show("Are you sure you want to delete this script reference?", "Confirm", MessageBoxButton.OKCancel);
+            if (cdlg != MessageBoxResult.OK)
+                return;
+
+            // CHECK IF ANY LINES REFERENCE THIS SCRIPT.
+            int removedScriptIndex = selectedListIndex - 1;
+            bool hasreferences = SelectedConv.EntryList.Any(e => e.Script == script2remove || (e.NodeProp.GetProp<IntProperty>("nScriptIndex")?.Value ?? -1) == removedScriptIndex)
+                              || SelectedConv.ReplyList.Any(r => r.Script == script2remove || (r.NodeProp.GetProp<IntProperty>("nScriptIndex")?.Value ?? -1) == removedScriptIndex);
 
             if (hasreferences)
             {
@@ -8867,7 +9736,17 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
-            SelectedConv.ScriptList.Remove(script2remove);
+            SelectedConv.ScriptList.RemoveAt(selectedListIndex);
+
+            // Shift nScriptIndex down by 1 for all nodes referencing scripts after the deleted index
+            foreach (var node in SelectedConv.EntryList.Concat(SelectedConv.ReplyList))
+            {
+                var scriptProp = node.NodeProp.GetProp<IntProperty>("nScriptIndex");
+                if (scriptProp != null && scriptProp.Value > removedScriptIndex)
+                {
+                    scriptProp.Value--;
+                }
+            }
 
             SaveScriptsToProperties(SelectedConv, false);
             RecreateNodesToProperties(SelectedConv);
@@ -9097,10 +9976,24 @@ namespace LegendaryExplorer.DialogueEditor
             obj.IsSelected = true;
             SelectedObjects.Add(obj);
 
-            ParseNodeData(obj.Node);
-            SelectedDialogueNode = obj.Node;
-            SelectedDialogueNode.PropertyChanged += NodePropertyChanged;
-            MirrorDialogueNode = new DialogueNodeExtended(SelectedDialogueNode);  //Setup gate
+            bool wasSubscribed = ReferenceEquals(_SelectedDialogueNode, obj.Node);
+            if (wasSubscribed)
+            {
+                obj.Node.PropertyChanged -= NodePropertyChanged;
+            }
+            try
+            {
+                ParseNodeData(obj.Node);
+                MirrorDialogueNode = new DialogueNodeExtended(obj.Node);  //Setup gate before subscribing
+                SelectedDialogueNode = obj.Node;
+            }
+            finally
+            {
+                if (wasSubscribed && ReferenceEquals(_SelectedDialogueNode, obj.Node))
+                {
+                    obj.Node.PropertyChanged += NodePropertyChanged;
+                }
+            }
 
             Node_Combo_Spkr.IsEnabled = true; //Enable/disable boxes
 
@@ -9341,7 +10234,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             node.Line = GetDisplayTlkText(node.LineStrRef, Pcc);
 
-            if (node.Line != "No data" && !string.IsNullOrWhiteSpace(node.Line))
+            if (!string.Equals(node.Line, "No data", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(node.Line))
             {
                 node.FaceFX_Female = $"FXA_{node.LineStrRef}_F";
                 node.FaceFX_Male = $"FXA_{node.LineStrRef}_M";
@@ -9352,19 +10245,59 @@ namespace LegendaryExplorer.DialogueEditor
                 node.FaceFX_Male = "None";
             }
 
-            if (Pcc.Game is MEGame.LE1 or MEGame.ME1)
+            if (Pcc.Game is MEGame.LE1 or MEGame.ME1 || node.LineStrRef <= 0)
             {
                 node.WwiseStream_Female = null;
                 node.WwiseStream_Male = null;
                 return;
             }
 
-            string femaleSearch = $"{node.LineStrRef}_f";
-            string maleSearch = $"{node.LineStrRef}_m";
-            node.WwiseStream_Female = Pcc.Exports.FirstOrDefault(x => x.ClassName == "WwiseStream"
-                && x.ObjectName.Name.Contains(femaleSearch, StringComparison.OrdinalIgnoreCase));
-            node.WwiseStream_Male = Pcc.Exports.FirstOrDefault(x => x.ClassName == "WwiseStream"
-                && x.ObjectName.Name.Contains(maleSearch, StringComparison.OrdinalIgnoreCase));
+            ExportEntry femaleStream = null;
+            ExportEntry maleStream = null;
+            foreach (ExportEntry exp in Pcc.Exports)
+            {
+                if (exp.ClassName != "WwiseStream")
+                {
+                    continue;
+                }
+
+                if (femaleStream == null && MatchesWwiseStreamStrRef(exp.ObjectName.Name, node.LineStrRef, isMale: false))
+                {
+                    femaleStream = exp;
+                }
+                else if (maleStream == null && MatchesWwiseStreamStrRef(exp.ObjectName.Name, node.LineStrRef, isMale: true))
+                {
+                    maleStream = exp;
+                }
+
+                if (femaleStream != null && maleStream != null)
+                {
+                    break;
+                }
+            }
+            node.WwiseStream_Female = femaleStream;
+            node.WwiseStream_Male = maleStream;
+        }
+
+        private static bool MatchesWwiseStreamStrRef(string objectName, int strRef, bool isMale)
+        {
+            if (string.IsNullOrEmpty(objectName) || strRef <= 0)
+            {
+                return false;
+            }
+
+            string genderToken = isMale ? "m" : "f";
+            string[] parts = objectName.Split('_');
+            for (int i = 1; i < parts.Length; i++)
+            {
+                if (parts[i].Equals(genderToken, StringComparison.OrdinalIgnoreCase)
+                    && int.TryParse(parts[i - 1], NumberStyles.None, CultureInfo.InvariantCulture, out int parsedId)
+                    && parsedId == strRef)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void InitializeDialogueNodeDerivedData(DialogueNodeExtended node)
@@ -9484,7 +10417,11 @@ namespace LegendaryExplorer.DialogueEditor
             float fontSize = Math.Max(AppTypography.GraphFontSize * viewScale, 1f);
             if (inlineLineStrRefEditor.Font.Size != fontSize || inlineLineStrRefEditor.Font.Unit != System.Drawing.GraphicsUnit.Pixel)
             {
-                inlineLineStrRefEditor.Font = AppTypography.CreateGraphDrawingFont(fontSize);
+                var newFont = AppTypography.CreateGraphDrawingFont(fontSize);
+                var oldFont = inlineLineStrRefEditorFont;
+                inlineLineStrRefEditor.Font = newFont;
+                inlineLineStrRefEditorFont = newFont;
+                oldFont?.Dispose();
             }
         }
 
@@ -9502,47 +10439,54 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             inlineLineStrRefEditClosing = true;
-
-            string text = editor.Text;
-            var node = inlineLineStrRefNode;
-
-            if (graphEditor?.Controls.Contains(editor) == true)
+            try
             {
-                graphEditor.Controls.Remove(editor);
-            }
-            editor.Dispose();
-            inlineLineStrRefEditor = null;
-            inlineLineStrRefNode = null;
-            inlineLineStrRefEditClosing = false;
+                string text = editor.Text;
+                var node = inlineLineStrRefNode;
 
-            if (!commit || node == null)
-            {
-                if (node != null)
+                if (graphEditor?.Controls.Contains(editor) == true)
                 {
-                    graphEditor?.Refresh();
-                    DialogueNode_SelectByIndex(node.Node.NodeCount, node.Node.IsReply);
+                    graphEditor.Controls.Remove(editor);
+                }
+                editor.Dispose();
+                inlineLineStrRefEditorFont?.Dispose();
+                inlineLineStrRefEditorFont = null;
+                inlineLineStrRefEditor = null;
+                inlineLineStrRefNode = null;
+
+                if (!commit || node == null)
+                {
+                    if (node != null && !isWindowClosing)
+                    {
+                        graphEditor?.Refresh();
+                        DialogueNode_SelectByIndex(node.Node.NodeCount, node.Node.IsReply);
+                    }
+                    else if (!isWindowClosing)
+                    {
+                        graphEditor?.Refresh();
+                    }
+                    return;
+                }
+
+                if (int.TryParse(text, out int newRef))
+                {
+                    bool valueChanged = node.Node.LineStrRef != newRef;
+                    UpdateNodeLineStrRefFromGraph(node.Node, newRef);
+                    if (!valueChanged)
+                    {
+                        graphEditor?.Refresh();
+                        DialogueNode_SelectByIndex(node.Node.NodeCount, node.Node.IsReply);
+                    }
                 }
                 else
                 {
                     graphEditor?.Refresh();
-                }
-                return;
-            }
-
-            if (int.TryParse(text, out int newRef))
-            {
-                bool valueChanged = node.Node.LineStrRef != newRef;
-                UpdateNodeLineStrRefFromGraph(node.Node, newRef);
-                if (!valueChanged)
-                {
-                    graphEditor?.Refresh();
                     DialogueNode_SelectByIndex(node.Node.NodeCount, node.Node.IsReply);
                 }
             }
-            else
+            finally
             {
-                graphEditor?.Refresh();
-                DialogueNode_SelectByIndex(node.Node.NodeCount, node.Node.IsReply);
+                inlineLineStrRefEditClosing = false;
             }
         }
 
@@ -9580,7 +10524,11 @@ namespace LegendaryExplorer.DialogueEditor
                 }
 
                 // Commit on selection change — deferred to avoid re-entrancy during ComboBox event handling
-                combo.SelectedIndexChanged += (_, _) => combo.BeginInvoke(() => EndInlinePlotFieldEdit(true));
+                combo.SelectedIndexChanged += (_, _) =>
+                {
+                    if (combo.IsHandleCreated && !combo.IsDisposed)
+                        combo.BeginInvoke(() => EndInlinePlotFieldEdit(true));
+                };
                 combo.KeyDown += (_, e) =>
                 {
                     if (e.KeyCode == System.Windows.Forms.Keys.Escape)
@@ -9591,7 +10539,7 @@ namespace LegendaryExplorer.DialogueEditor
                 };
                 combo.LostFocus += (_, _) =>
                 {
-                    if (!combo.IsDisposed)
+                    if (combo.IsHandleCreated && !combo.IsDisposed)
                         combo.BeginInvoke(() => EndInlinePlotFieldEdit(true));
                 };
                 editor = combo;
@@ -9676,7 +10624,19 @@ namespace LegendaryExplorer.DialogueEditor
             float fontSize = Math.Max(AppTypography.GraphFontSize * viewScale, 1f);
             if (inlinePlotFieldEditor.Font.Size != fontSize || inlinePlotFieldEditor.Font.Unit != System.Drawing.GraphicsUnit.Pixel)
             {
-                inlinePlotFieldEditor.Font = AppTypography.CreateGraphDrawingFont(fontSize);
+                var newFont = AppTypography.CreateGraphDrawingFont(fontSize);
+                var oldFont = inlinePlotFieldEditorFont;
+                inlinePlotFieldEditor.Font = newFont;
+                inlinePlotFieldEditorFont = newFont;
+                oldFont?.Dispose();
+            }
+        }
+
+        internal void CancelInlinePlotFieldEditForNode(DiagNode node)
+        {
+            if (node != null && ReferenceEquals(inlinePlotFieldNode, node))
+            {
+                EndInlinePlotFieldEdit(false);
             }
         }
 
@@ -9690,139 +10650,153 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
 
             inlinePlotFieldEditClosing = true;
-
-            var node = inlinePlotFieldNode;
-            var fieldInfo = inlinePlotFieldInfo;
-
-            // Read value before disposing
-            string text = null;
-            int comboIndex = -1;
-            if (editor is System.Windows.Forms.TextBox tb)
-                text = tb.Text;
-            else if (editor is System.Windows.Forms.ComboBox cb)
-                comboIndex = cb.SelectedIndex;
-
-            if (graphEditor?.Controls.Contains(editor) == true)
-                graphEditor.Controls.Remove(editor);
-            editor.Dispose();
-            inlinePlotFieldEditor = null;
-            inlinePlotFieldNode = null;
-            inlinePlotFieldInfo = null;
-
-            if (!commit || node == null || fieldInfo == null)
+            try
             {
-                inlinePlotFieldEditClosing = false;
-                if (node != null)
+                var node = inlinePlotFieldNode;
+                var fieldInfo = inlinePlotFieldInfo;
+
+                // Read value before disposing
+                string text = null;
+                int comboIndex = -1;
+                if (editor is System.Windows.Forms.TextBox tb)
+                    text = tb.Text;
+                else if (editor is System.Windows.Forms.ComboBox cb)
+                    comboIndex = cb.SelectedIndex;
+
+                if (graphEditor?.Controls.Contains(editor) == true)
+                    graphEditor.Controls.Remove(editor);
+                editor.Dispose();
+                inlinePlotFieldEditorFont?.Dispose();
+                inlinePlotFieldEditorFont = null;
+                inlinePlotFieldEditor = null;
+                inlinePlotFieldNode = null;
+                inlinePlotFieldInfo = null;
+
+                if (!commit || node == null || fieldInfo == null)
+                {
+                    if (node != null && !isWindowClosing)
+                    {
+                        graphEditor?.Refresh();
+                        DialogueNode_SelectByIndex(node.Node.NodeCount, node.Node.IsReply);
+                    }
+                    return;
+                }
+
+                bool changed = false;
+                bool requiresConversationRewrite = true;
+
+                if (fieldInfo.FieldTag == "FiresConditional")
+                {
+                    if (comboIndex >= 0)
+                    {
+                        bool newFiresConditional = comboIndex == 1;
+                        if (node.Node.FiresConditional != newFiresConditional)
+                        {
+                            node.Node.FiresConditional = newFiresConditional;
+                            node.Node.NodeProp.Properties.AddOrReplaceProp(new BoolProperty(newFiresConditional, "bFireConditional"));
+                            // Refresh the plot path with the new type
+                            if (newFiresConditional)
+                                node.Node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalPathByID(node.Node.ConditionalOrBool, Pcc.Game);
+                            else
+                                node.Node.ConditionalPlotPath = PlotDatabases.FindPlotBoolPathByID(node.Node.ConditionalOrBool, Pcc.Game);
+                            changed = true;
+                        }
+                    }
+                }
+                else if (fieldInfo.FieldTag == "InterpLength")
+                {
+                    bool parsedFloat = float.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out float newFloat)
+                                       || float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out newFloat);
+                    if (parsedFloat && node.Node.InterpData != null && Math.Abs(node.Node.InterpLength - newFloat) > 0.0001f)
+                    {
+                        if (ReferenceEquals(node.Node, SelectedDialogueNode) && MirrorDialogueNode != null)
+                        {
+                            MirrorDialogueNode.InterpLength = newFloat;
+                        }
+                        node.Node.InterpLength = newFloat;
+                        node.Node.InterpData.WriteProperty(new FloatProperty(newFloat, "InterpLength"));
+                        changed = true;
+                        requiresConversationRewrite = false;
+                    }
+                }
+                else if (int.TryParse(text, out int newValue))
+                {
+                    switch (fieldInfo.FieldTag)
+                    {
+                        case "ConditionalOrBool":
+                            if (node.Node.ConditionalOrBool != newValue)
+                            {
+                                node.Node.ConditionalOrBool = newValue;
+                                node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nConditionalFunc"));
+                                if (node.Node.FiresConditional)
+                                    node.Node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalPathByID(newValue, Pcc.Game);
+                                else
+                                    node.Node.ConditionalPlotPath = PlotDatabases.FindPlotBoolPathByID(newValue, Pcc.Game);
+                                changed = true;
+                            }
+                            break;
+                        case "ConditionalParam":
+                            if (node.Node.ConditionalParam != newValue)
+                            {
+                                node.Node.ConditionalParam = newValue;
+                                node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nConditionalParam"));
+                                changed = true;
+                            }
+                            break;
+                        case "Transition":
+                            if (node.Node.Transition != newValue)
+                            {
+                                node.Node.Transition = newValue;
+                                node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nStateTransition"));
+                                node.Node.TransitionPlotPath = PlotDatabases.FindPlotTransitionPathByID(newValue, Pcc.Game);
+                                changed = true;
+                            }
+                            break;
+                        case "TransitionParam":
+                            if (node.Node.TransitionParam != newValue)
+                            {
+                                node.Node.TransitionParam = newValue;
+                                node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nStateTransitionParam"));
+                                changed = true;
+                            }
+                            break;
+                        case "CameraIntimacy":
+                            if (node.Node.CameraIntimacy != newValue)
+                            {
+                                node.Node.CameraIntimacy = newValue;
+                                node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nCameraIntimacy"));
+                                changed = true;
+                            }
+                            break;
+                        case "ExportID":
+                            if (node.Node.ExportID != newValue)
+                            {
+                                UpdateNodeExportIdFromGraph(node.Node, newValue);
+                                return;
+                            }
+                            break;
+                    }
+                }
+
+                if (changed)
+                {
+                    if (requiresConversationRewrite)
+                    {
+                        IsLocalUpdate = true;
+                        RecreateNodesToProperties(SelectedConv);
+                    }
+                    RefreshNodePlotSectionsInGraph(node.Node);
+                }
+                else
                 {
                     graphEditor?.Refresh();
                     DialogueNode_SelectByIndex(node.Node.NodeCount, node.Node.IsReply);
                 }
-                return;
             }
-
-            bool changed = false;
-
-            if (fieldInfo.FieldTag == "FiresConditional")
+            finally
             {
-                if (comboIndex >= 0)
-                {
-                    bool newFiresConditional = comboIndex == 1;
-                    if (node.Node.FiresConditional != newFiresConditional)
-                    {
-                        node.Node.FiresConditional = newFiresConditional;
-                        node.Node.NodeProp.Properties.AddOrReplaceProp(new BoolProperty(newFiresConditional, "bFireConditional"));
-                        // Refresh the plot path with the new type
-                        if (newFiresConditional)
-                            node.Node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalPathByID(node.Node.ConditionalOrBool, Pcc.Game);
-                        else
-                            node.Node.ConditionalPlotPath = PlotDatabases.FindPlotBoolPathByID(node.Node.ConditionalOrBool, Pcc.Game);
-                        changed = true;
-                    }
-                }
+                inlinePlotFieldEditClosing = false;
             }
-            else if (fieldInfo.FieldTag == "InterpLength")
-            {
-                bool parsedFloat = float.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out float newFloat)
-                                   || float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out newFloat);
-                if (parsedFloat && node.Node.InterpData != null && Math.Abs(node.Node.InterpLength - newFloat) > 0.0001f)
-                {
-                    node.Node.InterpLength = newFloat;
-                    node.Node.InterpData.WriteProperty(new FloatProperty(newFloat, "InterpLength"));
-                    changed = true;
-                }
-            }
-            else if (int.TryParse(text, out int newValue))
-            {
-                switch (fieldInfo.FieldTag)
-                {
-                    case "ConditionalOrBool":
-                        if (node.Node.ConditionalOrBool != newValue)
-                        {
-                            node.Node.ConditionalOrBool = newValue;
-                            node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nConditionalFunc"));
-                            if (node.Node.FiresConditional)
-                                node.Node.ConditionalPlotPath = PlotDatabases.FindPlotConditionalPathByID(newValue, Pcc.Game);
-                            else
-                                node.Node.ConditionalPlotPath = PlotDatabases.FindPlotBoolPathByID(newValue, Pcc.Game);
-                            changed = true;
-                        }
-                        break;
-                    case "ConditionalParam":
-                        if (node.Node.ConditionalParam != newValue)
-                        {
-                            node.Node.ConditionalParam = newValue;
-                            node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nConditionalParam"));
-                            changed = true;
-                        }
-                        break;
-                    case "Transition":
-                        if (node.Node.Transition != newValue)
-                        {
-                            node.Node.Transition = newValue;
-                            node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nStateTransition"));
-                            node.Node.TransitionPlotPath = PlotDatabases.FindPlotTransitionPathByID(newValue, Pcc.Game);
-                            changed = true;
-                        }
-                        break;
-                    case "TransitionParam":
-                        if (node.Node.TransitionParam != newValue)
-                        {
-                            node.Node.TransitionParam = newValue;
-                            node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nStateTransitionParam"));
-                            changed = true;
-                        }
-                        break;
-                    case "CameraIntimacy":
-                        if (node.Node.CameraIntimacy != newValue)
-                        {
-                            node.Node.CameraIntimacy = newValue;
-                            node.Node.NodeProp.Properties.AddOrReplaceProp(new IntProperty(newValue, "nCameraIntimacy"));
-                            changed = true;
-                        }
-                        break;
-                    case "ExportID":
-                        if (node.Node.ExportID != newValue)
-                        {
-                            UpdateNodeExportIdFromGraph(node.Node, newValue);
-                            inlinePlotFieldEditClosing = false;
-                            return;
-                        }
-                        break;
-                }
-            }
-
-            if (changed)
-            {
-                IsLocalUpdate = true;
-                RecreateNodesToProperties(SelectedConv);
-                RefreshNodePlotSectionsInGraph(node.Node);
-            }
-            else
-            {
-                graphEditor?.Refresh();
-                DialogueNode_SelectByIndex(node.Node.NodeCount, node.Node.IsReply);
-            }
-            inlinePlotFieldEditClosing = false;
         }
 
         public void PickNodePlotFromGraph(DiagNode node, bool isTransition)
@@ -9926,6 +10900,7 @@ namespace LegendaryExplorer.DialogueEditor
                 SaveInlineLinkEditorChanges(false);
             }
 
+            CacheInlineLinkEditorColumnWidths();
             inlineLinkEditorNode = node;
             inlineLinkEditorIsReply = node.Node.IsReply;
             inlineLinkEditorNeedsSave = false;
@@ -9937,12 +10912,11 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void BuildInlineLinkEditorColumns()
         {
-            CacheInlineLinkEditorColumnWidths();
-
             while (InlineLinkEditor_DataGrid.Columns.Count > 5)
             {
                 InlineLinkEditor_DataGrid.Columns.RemoveAt(5);
             }
+            inlineLinkEditorColumnsAreReply = inlineLinkEditorIsReply;
 
             var readOnlyBrush = (System.Windows.Media.Brush)FindResource("ReadOnlyColumnTextBrush");
 
@@ -10103,22 +11077,22 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 if (column.Header is string header)
                 {
-                    inlineLinkEditorColumnWidths[GetInlineLinkEditorColumnWidthKey(header)] = column.Width;
+                    inlineLinkEditorColumnWidths[GetInlineLinkEditorColumnWidthKey(header, inlineLinkEditorColumnsAreReply)] = column.Width;
                 }
             }
         }
 
         private void ApplyInlineLinkEditorColumnWidth(DataGridColumn column)
         {
-            if (column.Header is string header && inlineLinkEditorColumnWidths.TryGetValue(GetInlineLinkEditorColumnWidthKey(header), out DataGridLength width))
+            if (column.Header is string header && inlineLinkEditorColumnWidths.TryGetValue(GetInlineLinkEditorColumnWidthKey(header, inlineLinkEditorIsReply), out DataGridLength width))
             {
                 column.Width = width;
             }
         }
 
-        private string GetInlineLinkEditorColumnWidthKey(string header)
+        private static string GetInlineLinkEditorColumnWidthKey(string header, bool isReply)
         {
-            return $"{(inlineLinkEditorIsReply ? "Reply" : "Entry")}::{header}";
+            return $"{(isReply ? "Reply" : "Entry")}::{header}";
         }
 
         private static ReplyChoiceNode CreateLinkSectionDivider(string label)
@@ -10818,10 +11792,12 @@ namespace LegendaryExplorer.DialogueEditor
             }
         }
 
-        private void ParseInlineLink(ReplyChoiceNode link)
+        private void ParseInlineLink(ReplyChoiceNode link) => ParseInlineLink(link, inlineLinkEditorIsReply);
+
+        private void ParseInlineLink(ReplyChoiceNode link, bool sourceNodeIsReply)
         {
-            string nodePrefix = inlineLinkEditorIsReply ? "E" : "R";
-            int targetUID = inlineLinkEditorIsReply ? link.Index : link.Index + 1000;
+            string nodePrefix = sourceNodeIsReply ? "E" : "R";
+            int targetUID = sourceNodeIsReply ? link.Index : link.Index + 1000;
             link.IsIncomingConnection = false;
             link.IsDividerRow = false;
             link.NavigationNodeUid = targetUID;
@@ -10879,8 +11855,7 @@ namespace LegendaryExplorer.DialogueEditor
             if ((sender as FrameworkElement)?.DataContext is ReplyChoiceNode { IsEditableLink: true } link)
             {
                 InlineLinkEditor_DataGrid.SelectedItem = link;
-                var editableLinks = GetInlineEditableLinks();
-                editableLinks.Remove(link);
+                InlineLinkEditorLinks.Remove(link);
                 ReOrderInlineLinkEditorLinks();
                 inlineLinkEditorNeedsSave = true;
             }
@@ -10894,7 +11869,7 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             var editableLinks = GetInlineEditableLinks();
-            editableLinks.Add(new ReplyChoiceNode(selectedLink) { Order = editableLinks.Count + 1 });
+            editableLinks.Add(new ReplyChoiceNode(selectedLink) { Order = editableLinks.Count });
             RebuildInlineLinkEditorRows(editableLinks, selectedLink);
             inlineLinkEditorNeedsSave = true;
         }
@@ -11021,7 +11996,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             foreach (var link in editableLinks)
             {
-                ParseInlineLink(link);
+                ParseInlineLink(link, sourceNodeIsReply);
             }
 
             var links = new List<string>();
@@ -11204,8 +12179,19 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void InlineLinkEditor_DataGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
         {
+            if (e.EditAction == DataGridEditAction.Cancel)
+            {
+                return;
+            }
+
+            DiagNode expectedNode = inlineLinkEditorNode;
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                if (isWindowClosing || Pcc == null || expectedNode == null || !ReferenceEquals(inlineLinkEditorNode, expectedNode))
+                {
+                    return;
+                }
+
                 if (e.Row.Item is ReplyChoiceNode link)
                 {
                     if (!link.IsEditableLink)
@@ -11304,7 +12290,7 @@ namespace LegendaryExplorer.DialogueEditor
                 return SelectedDialogueNode;
             }
 
-            if (SelectedObjects.Count is 0 || SelectedObjects[0] is not DiagNode diagNode)
+            if (SelectedConv == null || SelectedDialogueNode == null || SelectedObjects.Count is 0 || SelectedObjects[0] is not DiagNode diagNode)
             {
                 return null;
             }
@@ -11315,6 +12301,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             DiagNode node = null;
             bool isReply = false;
+            bool insertedMidList = false;
             bool cloneLinks = false;
             int clonedLinkInsertionIndex = 0;
             bool cloneStartNode = false;
@@ -11343,120 +12330,221 @@ namespace LegendaryExplorer.DialogueEditor
                 nodeInsertionIndex = cloneOptions.NodeInsertionIndex;
             }
 
+            // Snapshot incoming edge source link indices before any mutation or graph rebuild.
+            var incomingLinksBySource = new Dictionary<DiagNode, List<int>>();
+            if (cloneLinks)
+            {
+                foreach (var inputEdge in inputEdges)
+                {
+                    if (inputEdge?.originator is DiagNode sourceNode)
+                    {
+                        int sourceLinkIndex = sourceNode.Outlinks.FindIndex(outlink => outlink.Edges.Contains(inputEdge));
+                        if (sourceLinkIndex >= 0)
+                        {
+                            if (!incomingLinksBySource.TryGetValue(sourceNode, out var linkIndices))
+                            {
+                                linkIndices = [];
+                                incomingLinksBySource[sourceNode] = linkIndices;
+                            }
+                            linkIndices.Add(sourceLinkIndex);
+                        }
+                    }
+                }
+            }
+
             IsLocalUpdate = true;
             panToSelection = false;
             graphEditor.Enabled = false;
             graphEditor.UseWaitCursor = true;
-
-            if (command == "CloneReply")
+            try
             {
-                isReply = true;
-                int originalReplyCount = SelectedConv.ReplyList.Count;
-                newIndex = GetCloneInsertionIndex(originalReplyCount, nodeInsertionIndex ?? originalReplyCount);
-                var replyprop = SelectedConv.BioConvo.GetProp<ArrayProperty<StructProperty>>("m_ReplyList");
-                string typeName = "BioDialogReplyNode";
-                PropertyCollection props = new();
-                foreach (var op in SelectedDialogueNode.NodeProp.Properties)
+                if (command == "CloneReply")
                 {
-                    if (!cloneLinks && op.Name.Name == "EntryList")
+                    isReply = true;
+                    int originalReplyCount = SelectedConv.ReplyList.Count;
+                    newIndex = GetCloneInsertionIndex(originalReplyCount, nodeInsertionIndex ?? originalReplyCount);
+                    insertedMidList = newIndex < originalReplyCount;
+                    var replyprop = SelectedConv.BioConvo.GetProp<ArrayProperty<StructProperty>>("m_ReplyList")
+                                    ?? new ArrayProperty<StructProperty>("m_ReplyList");
+                    string typeName = "BioDialogReplyNode";
+                    PropertyCollection props = new();
+                    foreach (var op in SelectedDialogueNode.NodeProp.Properties)
                     {
-                        props.AddOrReplaceProp(new ArrayProperty<IntProperty>(op.Name));
-                        continue;
+                        if (!cloneLinks && op.Name.Name == "EntryList")
+                        {
+                            props.AddOrReplaceProp(new ArrayProperty<IntProperty>(op.Name));
+                            continue;
+                        }
+                        props.AddOrReplaceProp(op.DeepClone());
                     }
-                    props.AddOrReplaceProp(op.DeepClone());
-                }
-                props.AddOrReplaceProp(new NoneProperty());
-                replyprop.Insert(newIndex, new StructProperty(typeName, props));
-                var nodeExtended = SelectedConv.ParseSingleLine(replyprop[newIndex], newIndex, isReply, TLKLookup);
-                nodeExtended.InterpData = SelectedDialogueNode.InterpData;
-                nodeExtended.InterpLength = SelectedDialogueNode.InterpLength;
-                nodeExtended.Line = SelectedDialogueNode.Line;
-                nodeExtended.SpeakerIndex = replacementSpeaker?.SpeakerID ?? SelectedDialogueNode.SpeakerIndex;
-                nodeExtended.SpeakerTag = replacementSpeaker ?? SelectedDialogueNode.SpeakerTag;
-                nodeExtended.WwiseStream_Female = SelectedDialogueNode.WwiseStream_Female;
-                nodeExtended.WwiseStream_Male = SelectedDialogueNode.WwiseStream_Male;
-                nodeExtended.FaceFX_Female = SelectedDialogueNode.FaceFX_Female;
-                nodeExtended.FaceFX_Male = SelectedDialogueNode.FaceFX_Male;
-                SelectedConv.ReplyList.Insert(newIndex, nodeExtended);
-                if (newIndex < originalReplyCount)
-                {
-                    ShiftConversationLinksForInsertedNode(insertedNodeIsReply: true, newIndex);
-                }
-                ReindexConversationNodeCounts();
-                RecreateNodesToProperties(SelectedConv);
-                node = new DiagNodeReply(this, SelectedConv.ReplyList[newIndex], newX, newY, graphEditor);
-            }
-            else if (command == "CloneEntry")
-            {
-                int originalEntryCount = SelectedConv.EntryList.Count;
-                newIndex = GetCloneInsertionIndex(originalEntryCount, nodeInsertionIndex ?? originalEntryCount);
-                var entryprop = SelectedConv.BioConvo.GetProp<ArrayProperty<StructProperty>>("m_EntryList");
-                string typeName = "BioDialogEntryNode";
-                PropertyCollection props = new();
-                foreach (var op in SelectedDialogueNode.NodeProp.Properties)
-                {
-                    if (!cloneLinks && op.Name.Name == "ReplyListNew")
+                    props.AddOrReplaceProp(new NoneProperty());
+                    replyprop.Insert(newIndex, new StructProperty(typeName, props));
+                    var nodeExtended = SelectedConv.ParseSingleLine(replyprop[newIndex], newIndex, isReply, TLKLookup);
+                    nodeExtended.InterpData = SelectedDialogueNode.InterpData;
+                    nodeExtended.InterpLength = SelectedDialogueNode.InterpLength;
+                    nodeExtended.Line = SelectedDialogueNode.Line;
+                    nodeExtended.SpeakerIndex = replacementSpeaker?.SpeakerID ?? SelectedDialogueNode.SpeakerIndex;
+                    nodeExtended.SpeakerTag = replacementSpeaker ?? SelectedDialogueNode.SpeakerTag;
+                    nodeExtended.WwiseStream_Female = SelectedDialogueNode.WwiseStream_Female;
+                    nodeExtended.WwiseStream_Male = SelectedDialogueNode.WwiseStream_Male;
+                    nodeExtended.FaceFX_Female = SelectedDialogueNode.FaceFX_Female;
+                    nodeExtended.FaceFX_Male = SelectedDialogueNode.FaceFX_Male;
+                    SelectedConv.ReplyList.Insert(newIndex, nodeExtended);
+                    if (insertedMidList)
                     {
-                        props.AddOrReplaceProp(new ArrayProperty<StructProperty>(op.Name));
-                        continue;
+                        ShiftConversationLinksForInsertedNode(insertedNodeIsReply: true, newIndex);
                     }
-                    props.AddOrReplaceProp(op.DeepClone());
+                    ReindexConversationNodeCounts();
+                    RecreateNodesToProperties(SelectedConv, pushtofile: false);
+                    node = new DiagNodeReply(this, SelectedConv.ReplyList[newIndex], newX, newY, graphEditor);
                 }
-                if (replacementSpeaker != null)
+                else if (command == "CloneEntry")
                 {
-                    props.AddOrReplaceProp(new IntProperty(replacementSpeaker.SpeakerID, "nSpeakerIndex"));
-                }
-                props.AddOrReplaceProp(new NoneProperty());
-                entryprop.Insert(newIndex, new StructProperty(typeName, props));
-                var nodeExtended = SelectedConv.ParseSingleLine(entryprop[newIndex], newIndex, isReply, TLKLookup);
-                nodeExtended.InterpData = SelectedDialogueNode.InterpData;
-                nodeExtended.InterpLength = SelectedDialogueNode.InterpLength;
-                nodeExtended.Line = SelectedDialogueNode.Line;
-                nodeExtended.SpeakerIndex = replacementSpeaker?.SpeakerID ?? SelectedDialogueNode.SpeakerIndex;
-                nodeExtended.SpeakerTag = replacementSpeaker ?? SelectedDialogueNode.SpeakerTag;
-                nodeExtended.WwiseStream_Female = SelectedDialogueNode.WwiseStream_Female;
-                nodeExtended.WwiseStream_Male = SelectedDialogueNode.WwiseStream_Male;
-                nodeExtended.FaceFX_Female = SelectedDialogueNode.FaceFX_Female;
-                nodeExtended.FaceFX_Male = SelectedDialogueNode.FaceFX_Male;
-                SelectedConv.EntryList.Insert(newIndex, nodeExtended);
-                if (newIndex < originalEntryCount)
-                {
-                    ShiftConversationLinksForInsertedNode(insertedNodeIsReply: false, newIndex);
-                }
-                ReindexConversationNodeCounts();
-                RecreateNodesToProperties(SelectedConv);
-                node = new DiagNodeEntry(this, SelectedConv.EntryList[newIndex], newX, newY, graphEditor);
-            }
-            AddDialogueNodeToGraphInPlace(node, new PointF(newX, newY), centerView: false);
-            DialogueNode_SelectByIndex(newIndex, isReply);
-            graphEditor.Enabled = true;
-            graphEditor.UseWaitCursor = false;
-            graphEditor.Camera.AnimateViewToCenterBounds(node.GlobalFullBounds, false, 500);
-            if (cloneLinks)
-            {
-                using var suppressedPackageUpdates = SuppressPackageUpdates();
-                foreach (var inputEdge in inputEdges)
-                {
-                    CloneIncomingLinkToNode(inputEdge, node, clonedLinkInsertionIndex);
-                    if (inputEdge.originator is DiagNode inputNode)
+                    int originalEntryCount = SelectedConv.EntryList.Count;
+                    newIndex = GetCloneInsertionIndex(originalEntryCount, nodeInsertionIndex ?? originalEntryCount);
+                    insertedMidList = newIndex < originalEntryCount;
+                    var entryprop = SelectedConv.BioConvo.GetProp<ArrayProperty<StructProperty>>("m_EntryList")
+                                    ?? new ArrayProperty<StructProperty>("m_EntryList");
+                    string typeName = "BioDialogEntryNode";
+                    PropertyCollection props = new();
+                    foreach (var op in SelectedDialogueNode.NodeProp.Properties)
                     {
-                        PushLocalGraphChanges(inputNode, persistConversation: false);
+                        if (!cloneLinks && op.Name.Name == "ReplyListNew")
+                        {
+                            props.AddOrReplaceProp(new ArrayProperty<StructProperty>(op.Name));
+                            continue;
+                        }
+                        props.AddOrReplaceProp(op.DeepClone());
                     }
+                    if (replacementSpeaker != null)
+                    {
+                        props.AddOrReplaceProp(new IntProperty(replacementSpeaker.SpeakerID, "nSpeakerIndex"));
+                    }
+                    props.AddOrReplaceProp(new NoneProperty());
+                    entryprop.Insert(newIndex, new StructProperty(typeName, props));
+                    var nodeExtended = SelectedConv.ParseSingleLine(entryprop[newIndex], newIndex, isReply, TLKLookup);
+                    nodeExtended.InterpData = SelectedDialogueNode.InterpData;
+                    nodeExtended.InterpLength = SelectedDialogueNode.InterpLength;
+                    nodeExtended.Line = SelectedDialogueNode.Line;
+                    nodeExtended.SpeakerIndex = replacementSpeaker?.SpeakerID ?? SelectedDialogueNode.SpeakerIndex;
+                    nodeExtended.SpeakerTag = replacementSpeaker ?? SelectedDialogueNode.SpeakerTag;
+                    nodeExtended.WwiseStream_Female = SelectedDialogueNode.WwiseStream_Female;
+                    nodeExtended.WwiseStream_Male = SelectedDialogueNode.WwiseStream_Male;
+                    nodeExtended.FaceFX_Female = SelectedDialogueNode.FaceFX_Female;
+                    nodeExtended.FaceFX_Male = SelectedDialogueNode.FaceFX_Male;
+                    SelectedConv.EntryList.Insert(newIndex, nodeExtended);
+                    if (insertedMidList)
+                    {
+                        ShiftConversationLinksForInsertedNode(insertedNodeIsReply: false, newIndex);
+                    }
+                    ReindexConversationNodeCounts();
+                    RecreateNodesToProperties(SelectedConv, pushtofile: false);
+                    node = new DiagNodeEntry(this, SelectedConv.EntryList[newIndex], newX, newY, graphEditor);
+                }
+                if (node == null)
+                {
+                    return null;
                 }
 
-                RecreateNodesToProperties(SelectedConv);
-                PushConvoToFile(SelectedConv);
+                AddDialogueNodeToGraphInPlace(node, new PointF(newX, newY), centerView: false);
 
-                if (cloneStartNode)
+                if (cloneLinks)
                 {
-                    AddStartNodeForEntry(newIndex, clonedStartInsertionIndex);
-                    DialogueNode_SelectByIndex(newIndex, isReply);
-                    graphEditor.Camera.AnimateViewToCenterBounds(node.GlobalFullBounds, false, 500);
+                    using var suppressedPackageUpdates = SuppressPackageUpdates();
+                    foreach ((DiagNode sourceNode, List<int> sourceLinkIndices) in incomingLinksBySource)
+                    {
+                        if (sourceNode.Node.IsReply)
+                        {
+                            var entryList = sourceNode.NodeProp.GetProp<ArrayProperty<IntProperty>>("EntryList")
+                                            ?? new ArrayProperty<IntProperty>("EntryList");
+                            var clonedItems = new List<IntProperty>(sourceLinkIndices.Count);
+                            foreach (int sourceLinkIndex in sourceLinkIndices)
+                            {
+                                var clonedLink = sourceLinkIndex < entryList.Count
+                                    ? (IntProperty)entryList[sourceLinkIndex].DeepClone()
+                                    : new IntProperty(node.NodeID);
+                                clonedLink.Value = node.NodeID;
+                                clonedItems.Add(clonedLink);
+                            }
+                            int baseInsertIdx = GetCloneInsertionIndex(entryList.Count, clonedLinkInsertionIndex);
+                            for (int i = 0; i < clonedItems.Count; i++)
+                            {
+                                entryList.Insert(baseInsertIdx + i, clonedItems[i]);
+                            }
+                            sourceNode.NodeProp.Properties.AddOrReplaceProp(entryList);
+                        }
+                        else
+                        {
+                            var replyList = sourceNode.NodeProp.GetProp<ArrayProperty<StructProperty>>("ReplyListNew")
+                                            ?? new ArrayProperty<StructProperty>("ReplyListNew");
+                            var clonedItems = new List<StructProperty>(sourceLinkIndices.Count);
+                            foreach (int sourceLinkIndex in sourceLinkIndices)
+                            {
+                                StructProperty clonedLink;
+                                if (sourceLinkIndex < replyList.Count)
+                                {
+                                    clonedLink = (StructProperty)replyList[sourceLinkIndex].DeepClone();
+                                    clonedLink.Properties.AddOrReplaceProp(new IntProperty(node.NodeID - 1000, "nIndex"));
+                                }
+                                else
+                                {
+                                    clonedLink = new StructProperty("BioDialogReplyListDetails", new PropertyCollection
+                                    {
+                                        new IntProperty(node.NodeID - 1000, "nIndex"),
+                                        new StringRefProperty(663399, "srParaphrase"),
+                                        new StrProperty(string.Empty, "sParaphrase"),
+                                        new EnumProperty("REPLY_CATEGORY_DEFAULT", "EReplyCategory", Pcc.Game, "Category"),
+                                        new NoneProperty()
+                                    });
+                                }
+                                clonedItems.Add(clonedLink);
+                            }
+                            int baseInsertIdx = GetCloneInsertionIndex(replyList.Count, clonedLinkInsertionIndex);
+                            for (int i = 0; i < clonedItems.Count; i++)
+                            {
+                                replyList.Insert(baseInsertIdx + i, clonedItems[i]);
+                            }
+                            sourceNode.NodeProp.Properties.AddOrReplaceProp(replyList);
+                        }
+
+                        if (!insertedMidList)
+                        {
+                            PushLocalGraphChanges(sourceNode, persistConversation: false);
+                        }
+                    }
+
+                    if (insertedMidList)
+                    {
+                        RebuildGraphInPlace(rebuildStarts: !isReply);
+                    }
+
+                    RecreateNodesToProperties(SelectedConv);
+
+                    if (cloneStartNode)
+                    {
+                        AddStartNodeForEntry(newIndex, clonedStartInsertionIndex);
+                    }
                 }
+                else
+                {
+                    if (insertedMidList)
+                    {
+                        RebuildGraphInPlace(rebuildStarts: !isReply);
+                    }
+                    PushConvoToFile(SelectedConv);
+                }
+
+                DialogueNode_SelectByIndex(newIndex, isReply);
             }
-            else
+            finally
             {
-                PushConvoToFile(SelectedConv);
+                graphEditor.Enabled = true;
+                graphEditor.UseWaitCursor = false;
+            }
+
+            if (node != null)
+            {
+                graphEditor.Camera.AnimateViewToCenterBounds(node.GlobalFullBounds, false, 500);
             }
 
             return node?.Node;
@@ -11547,7 +12635,7 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void PasteOutgoingConnections_Click(object sender, RoutedEventArgs e)
         {
-            if (SelectedObjects.FirstOrDefault() is not DiagNode selectedNode)
+            if (SelectedConv == null || Pcc == null || SelectedObjects.FirstOrDefault() is not DiagNode selectedNode)
             {
                 return;
             }
@@ -11564,13 +12652,24 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
+            int targetListCount = selectedNode.Node.IsReply ? SelectedConv.EntryList.Count : SelectedConv.ReplyList.Count;
+            var validLinks = copiedOutgoingConnections
+                .Where(link => link.Index >= 0 && link.Index < targetListCount)
+                .ToList();
+            int skippedCount = copiedOutgoingConnections.Count - validLinks.Count;
+            if (copiedOutgoingConnections.Count > 0 && validLinks.Count == 0)
+            {
+                MessageBox.Show("None of the copied outgoing connections point to a valid node in this conversation.", "Dialogue Editor");
+                return;
+            }
+
             if (selectedNode.Node.IsReply)
             {
-                selectedNode.NodeProp.Properties.AddOrReplaceProp(new ArrayProperty<IntProperty>(copiedOutgoingConnections.Select(link => new IntProperty(link.Index)), "EntryList"));
+                selectedNode.NodeProp.Properties.AddOrReplaceProp(new ArrayProperty<IntProperty>(validLinks.Select(link => new IntProperty(link.Index)), "EntryList"));
             }
             else
             {
-                selectedNode.NodeProp.Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>(copiedOutgoingConnections.Select(link =>
+                selectedNode.NodeProp.Properties.AddOrReplaceProp(new ArrayProperty<StructProperty>(validLinks.Select(link =>
                     new StructProperty("BioDialogReplyListDetails", new PropertyCollection
                     {
                         new IntProperty(link.Index, "nIndex"),
@@ -11580,15 +12679,29 @@ namespace LegendaryExplorer.DialogueEditor
                         new NoneProperty()
                     })
                 ), "ReplyListNew"));
+
+                var interruptLink = validLinks.FirstOrDefault(link => link.RCategory is EReplyCategory.REPLY_CATEGORY_PARAGON_INTERRUPT
+                    or EReplyCategory.REPLY_CATEGORY_RENEGADE_INTERRUPT);
+                if (interruptLink != null)
+                {
+                    EnsureInterruptTrackForReplyCategory(selectedNode.Node, interruptLink.RCategory.ToString());
+                }
             }
 
             PushLocalGraphChanges(selectedNode);
             LoadInlineLinkEditor(selectedNode);
             BottomViewportTabControl.SelectedItem = LinkEditorTab;
-            StatusBar_OtherText.Text = $"Pasted {copiedOutgoingConnections.Count} outgoing connection(s).";
+            StatusBar_OtherText.Text = skippedCount > 0
+                ? $"Pasted {validLinks.Count} outgoing connection(s) ({skippedCount} out-of-range skipped)."
+                : $"Pasted {validLinks.Count} outgoing connection(s).";
         }
         private void DialogueNode_Delete(object obj)
         {
+            if (SelectedDialogueNode == null || SelectedConv == null)
+            {
+                return;
+            }
+
             //Warn
             var wdlg = MessageBox.Show("Do you want to remove this dialogue node?", "Warning", MessageBoxButton.OKCancel);
             if (wdlg == MessageBoxResult.Cancel)
@@ -11615,7 +12728,12 @@ namespace LegendaryExplorer.DialogueEditor
                     {
                         foreach (var link in oldReplyLinksProp)
                         {
-                            var linkval = link.GetProp<IntProperty>("nIndex").Value;
+                            var linkIndexProp = link.GetProp<IntProperty>("nIndex");
+                            if (linkIndexProp == null)
+                            {
+                                continue;
+                            }
+                            var linkval = linkIndexProp.Value;
                             if (linkval != deleteID)
                             {
                                 if (linkval > deleteID)
@@ -11631,7 +12749,10 @@ namespace LegendaryExplorer.DialogueEditor
 
                     entry.NodeProp.Properties.AddOrReplaceProp(newReplyLinksProp);
                 }
-                SelectedConv.ReplyList.RemoveAt(deleteID);
+                if (deleteID >= 0 && deleteID < SelectedConv.ReplyList.Count)
+                {
+                    SelectedConv.ReplyList.RemoveAt(deleteID);
+                }
             }
             else
             {
@@ -11657,24 +12778,31 @@ namespace LegendaryExplorer.DialogueEditor
                 }
 
                 var newStartList = new SortedDictionary<int, int>();
-                foreach ((int key, int val) in SelectedConv.StartingList)
+                int nextStartKey = 0;
+                foreach ((_, int val) in SelectedConv.StartingList.OrderBy(kvp => kvp.Key))
                 {
                     if (val > deleteID)
                     {
-                        newStartList.Add(key, val - 1);
+                        newStartList.Add(nextStartKey++, val - 1);
                     }
                     else if (val < deleteID)
                     {
-                        newStartList.Add(key, val);
+                        newStartList.Add(nextStartKey++, val);
                     }
+                }
+                if (deleteID >= 0 && deleteID < SelectedConv.EntryList.Count)
+                {
+                    SelectedConv.EntryList.RemoveAt(deleteID);
+                }
+                if (newStartList.Count == 0 && SelectedConv.EntryList.Count > 0)
+                {
+                    newStartList.Add(0, 0);
                 }
                 SelectedConv.StartingList.Clear();
                 foreach (var ns in newStartList)
                 {
                     SelectedConv.StartingList.Add(ns.Key, ns.Value);
                 }
-
-                SelectedConv.EntryList.RemoveAt(deleteID);
             }
 
             ReindexConversationNodeCounts();
@@ -11687,6 +12815,14 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             RebuildGraphInPlace(rebuildStarts: !deleteNode.IsReply);
+            if (ReferenceEquals(inlineLinkEditorNode, deleteGraphNode))
+            {
+                ClearInlineLinkEditor();
+            }
+            else if (inlineLinkEditorNode != null)
+            {
+                LoadInlineLinkEditor(inlineLinkEditorNode);
+            }
             Start_ListBoxUpdate();
         }
 
@@ -11711,12 +12847,17 @@ namespace LegendaryExplorer.DialogueEditor
         }
         private void StageDirections_Modify(object obj)
         {
+            if (SelectedConv == null)
+            {
+                return;
+            }
+
             string command = obj as string;
             if (command == "Add")
             {
                 int strRef = 0;
                 bool isNumber = false;
-                while (!isNumber)
+                while (!isNumber || strRef <= 0)
                 {
                     var sdlg = new PromptDialog("Enter the TLK String Reference for the direction:", "Add a Stage Direction", "0");
                     sdlg.ShowDialog();
@@ -11734,12 +12875,12 @@ namespace LegendaryExplorer.DialogueEditor
                 SelectedConv.StageDirections.Add(new StageDirection(strRef, GetDisplayTlkText(strRef, Pcc), "Add direction"));
                 SaveStageDirectionsToProperties(SelectedConv);
             }
-            else if (command == "Delete" && StageDirs_ListBox.SelectedIndex >= 0)
+            else if (command == "Delete" && StageDirs_ListBox.SelectedIndex >= 0 && StageDirs_ListBox.SelectedIndex < SelectedConv.StageDirections.Count)
             {
                 SelectedConv.StageDirections.RemoveAt(StageDirs_ListBox.SelectedIndex);
                 SaveStageDirectionsToProperties(SelectedConv);
             }
-            else if (command == "Goto" && StageDirs_ListBox.SelectedIndex >= 0)
+            else if (command == "Goto" && StageDirs_ListBox.SelectedIndex >= 0 && StageDirs_ListBox.SelectedIndex < SelectedConv.StageDirections.Count)
             {
                 GoToSelectedStageDirection();
             }
@@ -11769,7 +12910,10 @@ namespace LegendaryExplorer.DialogueEditor
             if (e.Shift && e.PickedNode is DObj dObj)
             {
                 dObj.IsSelected = true;
-                SelectedObjects.Add(dObj);
+                if (!SelectedObjects.Contains(dObj))
+                {
+                    SelectedObjects.Add(dObj);
+                }
                 UpdateSelectedConnectionHighlighting();
                 graphEditor?.Refresh();
             }
@@ -11892,7 +13036,7 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void CopyDialogueNodeFromEditor(DialogueNodeDragData nodeDragData)
         {
-            if (nodeDragData?.SourceEditor == null || nodeDragData.SourceEditor == this || nodeDragData.SourceNode == null || SelectedConv == null)
+            if (nodeDragData?.SourceEditor?.Pcc == null || Pcc == null || nodeDragData.SourceEditor == this || nodeDragData.SourceNode == null || SelectedConv == null)
             {
                 return;
             }
@@ -12093,7 +13237,7 @@ namespace LegendaryExplorer.DialogueEditor
                 }
 
                 DialogueNodeExtended copiedNode = AddCrossEditorDialogueNode(sourceNode, destinationSpeaker,
-                    destinationListener, importResult?.InterpData, newExportId);
+                    destinationListener, importResult?.InterpData, newExportId, persistConversation: false);
                 if (copiedNode == null)
                 {
                     throw new InvalidOperationException("The saved node could not be added to the destination conversation.");
@@ -12118,7 +13262,11 @@ namespace LegendaryExplorer.DialogueEditor
                 }
                 UpdateNodeLineDerivedData(copiedNode);
                 CopyRetainedParticipantFaceFx(importSelection.Speaker, destinationSpeaker);
-                CopyRetainedParticipantFaceFx(importSelection.Listener, destinationListener);
+                if (!ReferenceEquals(destinationListener, destinationSpeaker))
+                {
+                    CopyRetainedParticipantFaceFx(importSelection.Listener, destinationListener);
+                }
+                SaveSpeakersToProperties(SelectedSpeakerList);
                 RecreateNodesToProperties(SelectedConv);
 
                 PointF position = GetNewDialogueNodePosition(copiedNode.IsReply);
@@ -12283,7 +13431,8 @@ namespace LegendaryExplorer.DialogueEditor
             SpeakerExtended destinationSpeaker,
             SpeakerExtended destinationListener,
             ExportEntry importedInterpData,
-            int newExportId)
+            int newExportId,
+            bool persistConversation = true)
         {
             PropertyCollection properties = new();
             foreach (Property property in sourceNode.NodeProp.Properties)
@@ -12341,8 +13490,11 @@ namespace LegendaryExplorer.DialogueEditor
                 SelectedConv.EntryList.Add(copiedNode);
             }
 
-            SaveSpeakersToProperties(SelectedSpeakerList);
-            RecreateNodesToProperties(SelectedConv);
+            if (persistConversation)
+            {
+                SaveSpeakersToProperties(SelectedSpeakerList);
+                RecreateNodesToProperties(SelectedConv);
+            }
             return copiedNode;
         }
 
@@ -13471,7 +14623,7 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void DialogueEditorWPF_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
-            if (GotoPopup.IsOpen && !GotoButton.IsMouseOver)
+            if (GotoPopup.IsOpen && !GotoButton.IsMouseOver && GotoPopup.Child?.IsMouseOver != true)
             {
                 GotoPopup.IsOpen = false;
             }
@@ -13480,7 +14632,15 @@ namespace LegendaryExplorer.DialogueEditor
         private void GotoPopup_Opened(object sender, EventArgs e)
         {
             GotoSearchBox.Clear();
-            GotoList.SelectedItem = null;
+            suppressGotoSelectionNavigate = true;
+            try
+            {
+                GotoList.SelectedItem = null;
+            }
+            finally
+            {
+                suppressGotoSelectionNavigate = false;
+            }
             GotoSearchBox.Focus();
         }
 
@@ -13502,8 +14662,20 @@ namespace LegendaryExplorer.DialogueEditor
             }
             else if (e.Key == Key.Down && GotoList.Items.Count > 0)
             {
-                GotoList.SelectedIndex = 0;
-                GotoList.Focus();
+                suppressGotoSelectionNavigate = true;
+                try
+                {
+                    GotoList.SelectedIndex = 0;
+                    GotoList.Focus();
+                    if (GotoList.ItemContainerGenerator.ContainerFromIndex(0) is ListBoxItem firstItem)
+                    {
+                        firstItem.Focus();
+                    }
+                }
+                finally
+                {
+                    suppressGotoSelectionNavigate = false;
+                }
                 e.Handled = true;
             }
             else if (e.Key == Key.Enter && GotoList.Items.Count > 0)
@@ -13529,7 +14701,12 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void GotoList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (GotoList.SelectedItem != null)
+            if (suppressGotoSelectionNavigate || GotoList.SelectedItem == null)
+            {
+                return;
+            }
+
+            if (Mouse.LeftButton == MouseButtonState.Pressed)
             {
                 GoToObject(GotoList.SelectedItem);
             }
@@ -13686,31 +14863,37 @@ namespace LegendaryExplorer.DialogueEditor
                     }
                     break;
                 case "PackEdConv":
-                    OpenInToolkit("PackageEditor", SelectedConv.UIndex);
+                    if (SelectedConv != null)
+                    {
+                        OpenInToolkit("PackageEditor", SelectedConv.UIndex);
+                    }
                     break;
                 case "PackEdLine":
-                    OpenInToolkit("PackageEditor", SelectedDialogueNode.InterpData.UIndex, SelectedDialogueNode.InterpData.FileRef.FilePath);
+                    if (SelectedDialogueNode?.InterpData != null)
+                    {
+                        OpenInToolkit("PackageEditor", SelectedDialogueNode.InterpData.UIndex, SelectedDialogueNode.InterpData.FileRef.FilePath);
+                    }
                     break;
                 case "PackEd_StreamM":
-                    if (SelectedDialogueNode.WwiseStream_Male != null)
+                    if (SelectedDialogueNode?.WwiseStream_Male != null)
                     {
                         OpenInToolkit("PackageEditor", SelectedDialogueNode.WwiseStream_Male.UIndex);
                     }
                     break;
                 case "PackEd_StreamF":
-                    if (SelectedDialogueNode.WwiseStream_Female != null)
+                    if (SelectedDialogueNode?.WwiseStream_Female != null)
                     {
                         OpenInToolkit("PackageEditor", SelectedDialogueNode.WwiseStream_Female.UIndex);
                     }
                     break;
                 case "PackEdFaceFXSpkrM":
-                    if (SelectedSpeaker.FaceFX_Male != null)
+                    if (SelectedSpeaker?.FaceFX_Male != null)
                     {
                         OpenInToolkit("PackageEditor", SelectedSpeaker.FaceFX_Male.UIndex);
                     }
                     break;
                 case "PackEdFaceFXSpkrF":
-                    if (SelectedSpeaker.FaceFX_Female != null)
+                    if (SelectedSpeaker?.FaceFX_Female != null)
                     {
                         OpenInToolkit("PackageEditor", SelectedSpeaker.FaceFX_Female.UIndex);
                     }
@@ -13726,20 +14909,29 @@ namespace LegendaryExplorer.DialogueEditor
                     }
                     break;
                 case "SeqEdNode":
-                    if (SelectedConv.Sequence.UIndex < 0)
+                    if (SelectedConv?.Sequence != null)
                     {
-                        OpenInToolkit("SequenceEditor", 0, Level);
-                    }
-                    else
-                    {
-                        OpenInToolkit("SequenceEditor", SelectedConv.Sequence.UIndex);
+                        if (SelectedConv.Sequence.UIndex < 0)
+                        {
+                            OpenInToolkit("SequenceEditor", 0, Level);
+                        }
+                        else
+                        {
+                            OpenInToolkit("SequenceEditor", SelectedConv.Sequence.UIndex);
+                        }
                     }
                     break;
                 case "SeqEdLine":
-                    OpenInToolkit("SequenceEditor", SelectedDialogueNode.InterpData.UIndex, SelectedDialogueNode.InterpData.FileRef.FilePath);
+                    if (SelectedDialogueNode?.InterpData != null)
+                    {
+                        OpenInToolkit("SequenceEditor", SelectedDialogueNode.InterpData.UIndex, SelectedDialogueNode.InterpData.FileRef.FilePath);
+                    }
                     break;
                 case "FaceFXNS":
-                    OpenInToolkit("FaceFXEditor", SelectedConv.NonSpkrFFX.UIndex);
+                    if (SelectedConv?.NonSpkrFFX != null)
+                    {
+                        OpenInToolkit("FaceFXEditor", SelectedConv.NonSpkrFFX.UIndex);
+                    }
                     break;
                 case "FaceFXSpkrM":
                     if (SelectedSpeaker.FaceFX_Male != null)
@@ -13881,6 +15073,16 @@ namespace LegendaryExplorer.DialogueEditor
                                     .Where(File.Exists),
                                 MEGame.LE1 => MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
                                     .OrderByDescending(dir => MELoadedDLC.GetMountPriority(dir, Pcc.Game))
+                                    .SelectMany(dir =>
+                                    {
+                                        string cookedDir = Path.Combine(dir, Pcc.Game.CookedDirName());
+                                        string dlcName = MELoadedDLC.GetDLCNameFromDir(dir);
+                                        return new[]
+                                        {
+                                            Path.Combine(cookedDir, $"Startup_{dlcName}_INT.pcc"),
+                                            Path.Combine(cookedDir, $"Startup_{dlcName}.pcc")
+                                        };
+                                    })
                                     .Append(Path.Combine(MEDirectories.GetCookedPath(Pcc.Game), "BIOC_Materials.pcc"))
                                     .Where(File.Exists),
                                 MEGame.ME1 => MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
@@ -13901,6 +15103,7 @@ namespace LegendaryExplorer.DialogueEditor
                                     if (stateEventMap.StateEvents.ContainsKey(transId))
                                     {
                                         matchedFile = plotFile;
+                                        break;
                                     }
                                 }
                             }
@@ -13930,9 +15133,15 @@ namespace LegendaryExplorer.DialogueEditor
             string tool = obj as string;
             return tool switch
             {
+                "PackEdLvl" => Pcc != null && !string.IsNullOrWhiteSpace(Level),
+                "PackEdConv" => Pcc != null && SelectedConv != null,
                 "PackEdLine" => SelectedDialogueNode?.InterpData != null,
                 "PackEd_StreamM" => SelectedDialogueNode?.WwiseStream_Male != null,
                 "PackEd_StreamF" => SelectedDialogueNode?.WwiseStream_Female != null,
+                "PackEdFaceFXSpkrM" => SelectedSpeaker?.FaceFX_Male != null,
+                "PackEdFaceFXSpkrF" => SelectedSpeaker?.FaceFX_Female != null,
+                "SeqEdLvl" => Pcc != null && !string.IsNullOrWhiteSpace(Level),
+                "SeqEdNode" => Pcc != null && SelectedConv?.Sequence != null,
                 "SeqEdLine" => SelectedDialogueNode?.InterpData != null,
                 "FaceFXNS" => SelectedConv?.NonSpkrFFX != null,
                 "FaceFXSpkrM" => SelectedSpeaker?.FaceFX_Male != null,
@@ -13943,9 +15152,9 @@ namespace LegendaryExplorer.DialogueEditor
                 "SoundP_StreamM" => SelectedDialogueNode?.WwiseStream_Male != null,
                 "SoundP_StreamF" => SelectedDialogueNode?.WwiseStream_Female != null,
                 "InterpEdLine" => SelectedDialogueNode?.InterpData != null,
-                "PlotDbCnd" => SelectedDialogueNode != null && SelectedDialogueNode.ConditionalOrBool > 0,
-                "PlotDbTrans" => SelectedDialogueNode != null && SelectedDialogueNode.Transition > 0,
-                _ => true
+                "PlotDbCnd" => Pcc != null && SelectedDialogueNode != null && SelectedDialogueNode.ConditionalOrBool > 0,
+                "PlotDbTrans" => Pcc != null && SelectedDialogueNode != null && SelectedDialogueNode.Transition > 0,
+                _ => Pcc != null
             };
         }
 
@@ -14117,10 +15326,14 @@ namespace LegendaryExplorer.DialogueEditor
                 return true;
             }
 
-            filePath = Path.Combine(Path.GetDirectoryName(Pcc.FilePath), filename);
-            if (File.Exists(filePath))
+            string pccDir = Path.GetDirectoryName(Pcc?.FilePath);
+            if (!string.IsNullOrEmpty(pccDir))
             {
-                return true;
+                filePath = Path.Combine(pccDir, filename);
+                if (File.Exists(filePath))
+                {
+                    return true;
+                }
             }
 
             string rootPath = Pcc.Game switch
@@ -14136,7 +15349,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             if (!string.IsNullOrWhiteSpace(rootPath) && Directory.Exists(rootPath))
             {
-                filePath = Directory.GetFiles(rootPath, filename, SearchOption.AllDirectories).FirstOrDefault();
+                filePath = Directory.EnumerateFiles(rootPath, filename, SearchOption.AllDirectories).FirstOrDefault();
                 if (filePath != null)
                 {
                     var dlg = MessageBox.Show($"Opening level at {filePath}", "Dialogue Editor", MessageBoxButton.OKCancel);
@@ -14164,7 +15377,7 @@ namespace LegendaryExplorer.DialogueEditor
             }
             else if (suppressErrorMessageBox == false)
             {
-                MessageBox.Show($"\"{searchtext}\" not found");
+                MessageBox.Show($"StringRef \"{strRef}\" not found");
             }
         }
 
@@ -14178,7 +15391,7 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 var selectedObj = SelectedObjects.FirstOrDefault();
                 DiagNode tgt = CurrentObjects.AfterThenBefore(selectedObj).OfType<DiagNode>().FirstOrDefault(d => d.Node.LineStrRef.ToString().Contains(searchtext)
-                                                                                                               || d.Node.Line.Contains(searchtext, StringComparison.InvariantCultureIgnoreCase));
+                                                                                                               || (d.Node.Line?.Contains(searchtext, StringComparison.InvariantCultureIgnoreCase) ?? false));
                 if (tgt != null)
                 {
                     DialogueNode_Selected(tgt);
@@ -14323,13 +15536,11 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
-            var referencedObjects = referencer.GetProperties()?.GetProp<ArrayProperty<ObjectProperty>>("ReferencedObjects");
-            if (referencedObjects != null)
-            {
-                referencedObjects.Clear();
-                referencedObjects.AddRange(exportsToReference.Select(x => new ObjectProperty(x)));
-                referencer.WriteProperty(referencedObjects);
-            }
+            var referencedObjects = referencer.GetProperties()?.GetProp<ArrayProperty<ObjectProperty>>("ReferencedObjects")
+                                    ?? new ArrayProperty<ObjectProperty>("ReferencedObjects");
+            referencedObjects.Clear();
+            referencedObjects.AddRange(exportsToReference.Select(x => new ObjectProperty(x)));
+            referencer.WriteProperty(referencedObjects);
         }
 
         private ExportEntry CreateNamedObjectReferencer()
@@ -14343,6 +15554,21 @@ namespace LegendaryExplorer.DialogueEditor
             return Pcc.CreateObjectReferencer(objectReferencerName: customName.Trim());
         }
 
+        private static readonly HashSet<string> SeekfreeReferencerClasses = new(StringComparer.Ordinal)
+        {
+            "BioConversation",
+            "FaceFXAnimSet",
+            "Material",
+            "MaterialInstanceConstant",
+            "Sequence",
+            "SkeletalMesh",
+            "SkeletalMeshSocket",
+            "Texture2D",
+            "WwiseBank",
+            "WwiseStream",
+            "WwiseEvent"
+        };
+
         private List<ExportEntry> GetExportsForObjectReferencer(ExportEntry referencer)
         {
             if (Pcc == null)
@@ -14350,32 +15576,12 @@ namespace LegendaryExplorer.DialogueEditor
                 return [];
             }
 
-            var seekfreeClasses = new List<string>
-            {
-                "BioConversation",
-                "FaceFXAnimSet",
-                "Material",
-                "MaterialInstanceConstant",
-                "ObjectReferencer",
-                "Sequence",
-                "SkeletalMesh",
-                "SkeletalMeshSocket",
-                "Texture2D",
-                "WwiseBank",
-                "WwiseStream",
-                "WwiseEvent"
-            };
-
             var exportsToReference = new List<ExportEntry>();
             foreach (var export in Pcc.Exports)
             {
-                foreach (var className in seekfreeClasses)
+                if (!export.IsTrash() && export.UIndex != referencer?.UIndex && SeekfreeReferencerClasses.Contains(export.ClassName))
                 {
-                    if (export.ClassName == className)
-                    {
-                        exportsToReference.Add(export);
-                        break;
-                    }
+                    exportsToReference.Add(export);
                 }
             }
 
@@ -14384,7 +15590,7 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void SaveImage()
         {
-            if (CurrentObjects.Count == 0)
+            if (CurrentObjects.Count == 0 || CurrentLoadedExport == null)
                 return;
             string objectName = Regex.Replace(CurrentLoadedExport.ObjectName.Name, @"[<>:""/\\|?*]", "");
             var d = new SaveFileDialog
@@ -14400,26 +15606,57 @@ namespace LegendaryExplorer.DialogueEditor
                 p.Brush = Brushes.White;
                 graphEditor.addBack(p);
                 graphEditor.Camera.Visible = false;
-                System.Drawing.Image image = graphEditor.Root.ToImage();
-                graphEditor.Camera.Visible = true;
-                image.Save(d.FileName, ImageFormat.Png);
-                graphEditor.backLayer.RemoveAllChildren();
+                try
+                {
+                    using System.Drawing.Image image = graphEditor.Root.ToImage();
+                    image.Save(d.FileName, ImageFormat.Png);
+                }
+                finally
+                {
+                    graphEditor.Camera.Visible = true;
+                    graphEditor.backLayer.RemoveAllChildren();
+                }
                 MessageBox.Show("Done.");
             }
         }
         private void ChangeLineSize(object obj)
         {
-            if (!(obj is string cmd))
+            string cmd;
+            if (obj is string strCmd)
             {
-                var options = JsonConvert.DeserializeObject<Dictionary<string, object>>(File.ReadAllText(OptionsPath));
-                cmd = ((double)options["LineTextSize"] * 10).ToString();
+                cmd = strCmd;
             }
+            else if (obj is double or float or int or long or decimal)
+            {
+                int scaled = (int)Math.Round(Convert.ToDouble(obj, CultureInfo.InvariantCulture) * 10);
+                cmd = scaled.ToString("00", CultureInfo.InvariantCulture);
+            }
+            else if (File.Exists(OptionsPath))
+            {
+                try
+                {
+                    var options = JsonConvert.DeserializeObject<Dictionary<string, object>>(File.ReadAllText(OptionsPath));
+                    cmd = options != null && options.TryGetValue("LineTextSize", out var val) && val != null
+                        ? ((int)Math.Round(Convert.ToDouble(val, CultureInfo.InvariantCulture) * 10)).ToString("00", CultureInfo.InvariantCulture)
+                        : "10";
+                }
+                catch
+                {
+                    cmd = "10";
+                }
+            }
+            else
+            {
+                cmd = "10";
+            }
+
             Menu_LineSize_00.IsChecked = false;
             Menu_LineSize_15.IsChecked = false;
             Menu_LineSize_20.IsChecked = false;
             Menu_LineSize_10.IsChecked = false;
             switch (cmd)
             {
+                case "0":
                 case "00":
                     Menu_LineSize_00.IsChecked = true;
                     DBox.LineScaleOption = 0f;
@@ -14437,10 +15674,17 @@ namespace LegendaryExplorer.DialogueEditor
                     Menu_LineSize_10.IsChecked = true;
                     break;
             }
-            RefreshView();
+            if (!suppressColorPickerRefresh)
+            {
+                RefreshView();
+            }
         }
         private void ChangeLineColor(object sender, RoutedPropertyChangedEventArgs<System.Windows.Media.Color?> e)
         {
+            if (suppressColorPickerRefresh)
+            {
+                return;
+            }
             var source = (LegendaryExplorer.SharedUI.Controls.ColorPicker)sender;
             if (e.NewValue is not null)
             {
@@ -14518,23 +15762,31 @@ namespace LegendaryExplorer.DialogueEditor
             // Update node brush
             UpdateNodeBrush();
 
-            // Update color pickers to reflect the new colors
-            ClrPcker_Line.SelectedColor = DBox.lineColor.ToWPFColor();
-            ClrPcker_LinkText.SelectedColor = DObj.linkTextColor.ToWPFColor();
-            ClrPcker_ParaInt.SelectedColor = DObj.paraintColor.ToWPFColor();
-            ClrPcker_RenInt.SelectedColor = DObj.renintColor.ToWPFColor();
-            ClrPcker_Agree.SelectedColor = DObj.agreeColor.ToWPFColor();
-            ClrPcker_Disagree.SelectedColor = DObj.disagreeColor.ToWPFColor();
-            ClrPcker_Friendly.SelectedColor = DObj.friendlyColor.ToWPFColor();
-            ClrPcker_Hostile.SelectedColor = DObj.hostileColor.ToWPFColor();
-            ClrPcker_Connection.SelectedColor = DObj.connectionColor.ToWPFColor();
-            ClrPcker_Entry.SelectedColor = DObj.entryColor.ToWPFColor();
-            ClrPcker_EntryPen.SelectedColor = DObj.entryPenColor.ToWPFColor();
-            ClrPcker_Reply.SelectedColor = DObj.replyColor.ToWPFColor();
-            ClrPcker_ReplyPen.SelectedColor = DObj.replyPenColor.ToWPFColor();
-            ClrPcker_GraphBackground.SelectedColor = GraphBackgroundColor.ToWPFColor();
-            ClrPcker_BoxColor.SelectedColor = BoxColor.ToWPFColor();
-            ClrPcker_BoxText.SelectedColor = DObj.boxTextColor.ToWPFColor();
+            // Update color pickers to reflect the new colors without triggering 16 redundant refreshes
+            suppressColorPickerRefresh = true;
+            try
+            {
+                ClrPcker_Line.SelectedColor = DBox.lineColor.ToWPFColor();
+                ClrPcker_LinkText.SelectedColor = DObj.linkTextColor.ToWPFColor();
+                ClrPcker_ParaInt.SelectedColor = DObj.paraintColor.ToWPFColor();
+                ClrPcker_RenInt.SelectedColor = DObj.renintColor.ToWPFColor();
+                ClrPcker_Agree.SelectedColor = DObj.agreeColor.ToWPFColor();
+                ClrPcker_Disagree.SelectedColor = DObj.disagreeColor.ToWPFColor();
+                ClrPcker_Friendly.SelectedColor = DObj.friendlyColor.ToWPFColor();
+                ClrPcker_Hostile.SelectedColor = DObj.hostileColor.ToWPFColor();
+                ClrPcker_Connection.SelectedColor = DObj.connectionColor.ToWPFColor();
+                ClrPcker_Entry.SelectedColor = DObj.entryColor.ToWPFColor();
+                ClrPcker_EntryPen.SelectedColor = DObj.entryPenColor.ToWPFColor();
+                ClrPcker_Reply.SelectedColor = DObj.replyColor.ToWPFColor();
+                ClrPcker_ReplyPen.SelectedColor = DObj.replyPenColor.ToWPFColor();
+                ClrPcker_GraphBackground.SelectedColor = GraphBackgroundColor.ToWPFColor();
+                ClrPcker_BoxColor.SelectedColor = BoxColor.ToWPFColor();
+                ClrPcker_BoxText.SelectedColor = DObj.boxTextColor.ToWPFColor();
+            }
+            finally
+            {
+                suppressColorPickerRefresh = false;
+            }
             RefreshView();
         }
         private void Spacing_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
@@ -14558,9 +15810,8 @@ namespace LegendaryExplorer.DialogueEditor
         }
         private async void CopyStringToClipboard(object obj)
         {
-            if (!(obj is string cmd))
+            if (obj is not string cmd || SelectedDialogueNode == null)
                 return;
-            Clipboard.Clear();
             string copytext = null;
             switch (cmd)
             {
@@ -14571,18 +15822,38 @@ namespace LegendaryExplorer.DialogueEditor
                     copytext = RemoveWrappingQuotes(SelectedDialogueNode.Line);
                     break;
                 case "ItpDta":
-                    copytext = SelectedDialogueNode.InterpData.UIndex.ToString();
+                    copytext = SelectedDialogueNode.InterpData?.UIndex.ToString();
                     break;
             }
 
             if (copytext == null)
                 return;
 
-            Clipboard.SetText(copytext);
-            var otext = StatusBar_OtherText.Text;
+            try
+            {
+                Clipboard.SetText(copytext);
+            }
+            catch (Exception ex)
+            {
+                StatusBar_OtherText.Text = $"Could not access clipboard: {ex.Message}";
+                return;
+            }
+
+            int version = ++clipboardStatusVersion;
+            var otext = StatusBar_OtherText.Text == "Copied to Clipboard." ? string.Empty : StatusBar_OtherText.Text;
             StatusBar_OtherText.Text = "Copied to Clipboard.";
-            await Task.Delay(4000);
-            StatusBar_OtherText.Text = otext;
+            try
+            {
+                await Task.Delay(4000, windowClosedCts.Token);
+                if (!isWindowClosing && clipboardStatusVersion == version)
+                {
+                    StatusBar_OtherText.Text = otext;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Window closed
+            }
         }
 
         private static string RemoveWrappingQuotes(string text)
@@ -14602,6 +15873,16 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void ForceRefreshCore(bool preserveLayout)
         {
+            if (Pcc == null)
+            {
+                return;
+            }
+
+            EndInlineLineStrRefEdit(false);
+            EndInlinePlotFieldEdit(false);
+            ClearConversationGraphCache();
+            InvalidateInterpChildrenCache();
+
             SelectedSpeakerList.ClearEx();
             SelectedObjects.ClearEx();
             var reselectedNodeID = SelectedDialogueNode?.NodeCount ?? -1;
@@ -14651,11 +15932,13 @@ namespace LegendaryExplorer.DialogueEditor
             if (SelectedSpeaker == null || SelectedSpeaker.SpeakerID < -2 || SelectedConv == null)
                 return;
 
-            // Get all entry nodes for this speaker
+            // Get all dialogue nodes for this speaker (Player/-2 can speak on both Reply and Entry nodes)
             List<DialogueNodeExtended> speakerEntries;
             if (SelectedSpeaker.SpeakerID == -2)
             {
-                speakerEntries = SelectedConv.ReplyList.Where(e => e.SpeakerIndex == SelectedSpeaker.SpeakerID).ToList();
+                speakerEntries = SelectedConv.ReplyList.Where(e => e.SpeakerIndex == SelectedSpeaker.SpeakerID)
+                    .Concat(SelectedConv.EntryList.Where(e => e.SpeakerIndex == SelectedSpeaker.SpeakerID))
+                    .ToList();
             }
             else
             {
@@ -14668,9 +15951,17 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
+            IMEPackage audioPackage = SelectedConv?.Export?.FileRef ?? Pcc;
+            bool isGame1 = audioPackage?.Game.IsGame1() == true;
+            Game1LineAudioExtractor game1Extractor = isGame1 ? new Game1LineAudioExtractor() : null;
+
             // Count available audio files
-            var maleAudioCount = speakerEntries.Count(e => e.WwiseStream_Male != null);
-            var femaleAudioCount = speakerEntries.Count(e => e.WwiseStream_Female != null);
+            int maleAudioCount = isGame1
+                ? speakerEntries.Count(e => e.WwiseStream_Male != null || game1Extractor.FindSoundNodeWave(audioPackage, e.LineStrRef, true) != null)
+                : speakerEntries.Count(e => e.WwiseStream_Male != null);
+            int femaleAudioCount = isGame1
+                ? speakerEntries.Count(e => e.WwiseStream_Female != null || game1Extractor.FindSoundNodeWave(audioPackage, e.LineStrRef, false) != null)
+                : speakerEntries.Count(e => e.WwiseStream_Female != null);
 
             if (maleAudioCount == 0 && femaleAudioCount == 0)
             {
@@ -14761,7 +16052,7 @@ namespace LegendaryExplorer.DialogueEditor
             try
             {
                 var extractedCount = ExtractAudioFilesForSpeaker(speakerEntries, SelectedSpeaker.SpeakerName, includeDialogueText, extractMale, extractFemale, folderDialog.SelectedPath,
-                    audioPackage: SelectedConv?.Export?.FileRef ?? Pcc);
+                    audioPackage: audioPackage, game1Extractor: game1Extractor);
 
                 MessageBox.Show($"Successfully extracted {extractedCount} audio file(s) for speaker '{SelectedSpeaker.SpeakerName}'.", "Dialogue Editor");
 
@@ -14812,7 +16103,8 @@ namespace LegendaryExplorer.DialogueEditor
 
             foreach (var entry in speakerEntries)
             {
-                string baseFileName = $"{fileNamePrefix}{speakerName}_E{entry.NodeCount}_SR{entry.LineStrRef}";
+                string nodePrefix = entry.IsReply ? "R" : "E";
+                string baseFileName = $"{fileNamePrefix}{speakerName}_{nodePrefix}{entry.NodeCount}_SR{entry.LineStrRef}";
 
                 // Add dialogue text if requested
                 if (includeDialogueText && !string.IsNullOrWhiteSpace(entry.Line))

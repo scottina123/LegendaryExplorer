@@ -5,12 +5,14 @@ using LegendaryExplorerCore.Kismet;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.ObjectInfo;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Controls;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.DialogueEditor
@@ -52,7 +54,6 @@ namespace LegendaryExplorer.DialogueEditor
                 if (_groupName != value)
                 {
                     _groupName = value;
-                    IsModified = true;
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(IsModified));
                 }
@@ -63,7 +64,14 @@ namespace LegendaryExplorer.DialogueEditor
         public string OriginalGroupName
         {
             get => _originalGroupName;
-            set => _originalGroupName = value;
+            set
+            {
+                if (_originalGroupName != value)
+                {
+                    _originalGroupName = value;
+                    OnPropertyChanged(nameof(IsModified));
+                }
+            }
         }
 
         private string _sfxFindActor;
@@ -75,7 +83,6 @@ namespace LegendaryExplorer.DialogueEditor
                 if (_sfxFindActor != value)
                 {
                     _sfxFindActor = value;
-                    IsModified = true;
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(IsModified));
                 }
@@ -86,7 +93,14 @@ namespace LegendaryExplorer.DialogueEditor
         public string OriginalSFXFindActor
         {
             get => _originalSFXFindActor;
-            set => _originalSFXFindActor = value;
+            set
+            {
+                if (_originalSFXFindActor != value)
+                {
+                    _originalSFXFindActor = value;
+                    OnPropertyChanged(nameof(IsModified));
+                }
+            }
         }
 
         private string _trackFindActor;
@@ -98,7 +112,6 @@ namespace LegendaryExplorer.DialogueEditor
                 if (_trackFindActor != value)
                 {
                     _trackFindActor = value;
-                    IsModified = true;
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(IsModified));
                 }
@@ -109,10 +122,31 @@ namespace LegendaryExplorer.DialogueEditor
         public string OriginalTrackFindActor
         {
             get => _originalTrackFindActor;
-            set => _originalTrackFindActor = value;
+            set
+            {
+                if (_originalTrackFindActor != value)
+                {
+                    _originalTrackFindActor = value;
+                    OnPropertyChanged(nameof(IsModified));
+                }
+            }
         }
 
-        public bool IsModified { get; set; }
+        public bool IsModified => Type switch
+        {
+            ItemType.InterpGroup => !string.Equals(_groupName ?? string.Empty, _originalGroupName ?? string.Empty, StringComparison.Ordinal)
+                                    || !string.Equals(_sfxFindActor ?? string.Empty, _originalSFXFindActor ?? string.Empty, StringComparison.Ordinal),
+            ItemType.Track => !string.Equals(_trackFindActor ?? string.Empty, _originalTrackFindActor ?? string.Empty, StringComparison.Ordinal),
+            _ => false
+        };
+
+        public void MarkCommitted()
+        {
+            _originalGroupName = _groupName;
+            _originalSFXFindActor = _sfxFindActor;
+            _originalTrackFindActor = _trackFindActor;
+            OnPropertyChanged(nameof(IsModified));
+        }
 
         public event PropertyChangedEventHandler PropertyChanged;
         protected void OnPropertyChanged([CallerMemberName] string propertyName = null)
@@ -213,6 +247,27 @@ namespace LegendaryExplorer.DialogueEditor
             }
         }
 
+        private void InterpGroupsGrid_BeginningEdit(object sender, DataGridBeginningEditEventArgs e)
+        {
+            if (e.Row.Item is not InterpGroupItem item)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            string header = e.Column.Header as string;
+            bool editable = item.Type switch
+            {
+                InterpGroupItem.ItemType.InterpGroup => header is "Group Name" or "m_nmSFXFindActor",
+                InterpGroupItem.ItemType.Track => header is "m_nmFindActor",
+                _ => false
+            };
+            if (!editable)
+            {
+                e.Cancel = true;
+            }
+        }
+
         private void BulkInterpEditorDialog_Closing(object sender, CancelEventArgs e)
         {
             PersistNameReplacements();
@@ -262,7 +317,7 @@ namespace LegendaryExplorer.DialogueEditor
                 groupItem.OriginalSFXFindActor = groupItem.SFXFindActor;
 
                 // Reset the modified flag after initial load
-                groupItem.IsModified = false;
+                groupItem.MarkCommitted();
                 InterpGroupItems.Add(groupItem);
 
                 // Now look for ALL tracks with m_nmFindActor
@@ -284,9 +339,9 @@ namespace LegendaryExplorer.DialogueEditor
                                 ParentInterpGroup = interpGroup,
                                 SeqActInterp = seqActInterp,
                                 TrackFindActor = findActorProp.Value.Instanced,
-                                OriginalTrackFindActor = findActorProp.Value.Instanced,
-                                IsModified = false
+                                OriginalTrackFindActor = findActorProp.Value.Instanced
                             };
+                            trackItem.MarkCommitted();
                             InterpGroupItems.Add(trackItem);
                         }
                     }
@@ -326,7 +381,27 @@ namespace LegendaryExplorer.DialogueEditor
             return null;
         }
 
-        public static int ApplyNameReplacementsToInterpData(ExportEntry interpData, IReadOnlyDictionary<string, string> replacements)
+        private static readonly HashSet<string> ActorBindingPropertyNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "GroupName",
+            "m_nmSFXFindActor",
+            "m_nmFindActor",
+            "m_nmActor",
+            "m_nmTargetActor",
+            "m_nmLookAtActor",
+            "m_nmTargetTag",
+            "m_nmAttachActor",
+            "m_nmSpawnTag",
+            "m_nmTarget",
+            "ActorTag",
+            "TargetActorTag",
+            "FindActorName"
+        };
+
+        public static int ApplyNameReplacementsToInterpData(
+            ExportEntry interpData,
+            IReadOnlyDictionary<string, string> replacements,
+            ExportEntry seqActInterp = null)
         {
             if (interpData == null || replacements == null || replacements.Count == 0)
             {
@@ -348,11 +423,37 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             int changesApplied = 0;
-            ExportEntry seqActInterp = FindSeqActInterpForInterpData(interpData);
-            foreach (ExportEntry export in pcc.Exports.Where(exp => exp == interpData || exp.IsDescendantOf(interpData)))
+            bool seqActLookupDone = seqActInterp != null;
+            var visited = new HashSet<int> { interpData.UIndex };
+            var exportsToProcess = new List<ExportEntry> { interpData };
+
+            // Collect InterpGroups and InterpTracks directly via object references without scanning the whole package
+            if (interpData.GetProperty<ArrayProperty<ObjectProperty>>("InterpGroups") is { } interpGroups)
+            {
+                foreach (var groupRef in interpGroups)
+                {
+                    if (!pcc.TryGetUExport(groupRef.Value, out ExportEntry group) || !visited.Add(group.UIndex))
+                        continue;
+
+                    exportsToProcess.Add(group);
+                    if (group.GetProperty<ArrayProperty<ObjectProperty>>("InterpTracks") is { } interpTracks)
+                    {
+                        foreach (var trackRef in interpTracks)
+                        {
+                            if (pcc.TryGetUExport(trackRef.Value, out ExportEntry track) && visited.Add(track.UIndex))
+                            {
+                                exportsToProcess.Add(track);
+                            }
+                        }
+                    }
+                }
+            }
+
+            foreach (ExportEntry export in exportsToProcess)
             {
                 var props = export.GetProperties();
-                string originalGroupName = export.ClassName == "InterpGroup"
+                bool isInterpGroup = export.ClassName == "InterpGroup" || export.IsA("InterpGroup");
+                string originalGroupName = isInterpGroup
                     ? props.GetProp<NameProperty>("GroupName")?.Value.Instanced
                     : null;
 
@@ -367,6 +468,11 @@ namespace LegendaryExplorer.DialogueEditor
                     string groupName = props.GetProp<NameProperty>("GroupName")?.Value.Instanced;
                     if (groupName != originalGroupName)
                     {
+                        if (!seqActLookupDone)
+                        {
+                            seqActInterp = FindSeqActInterpForInterpData(interpData);
+                            seqActLookupDone = true;
+                        }
                         UpdateSeqActInterpVariableLink(seqActInterp, originalGroupName, groupName);
                     }
                 }
@@ -408,6 +514,10 @@ namespace LegendaryExplorer.DialogueEditor
             switch (property)
             {
                 case NameProperty nameProperty:
+                    if (!string.IsNullOrEmpty(nameProperty.Name.Name) && !ActorBindingPropertyNames.Contains(nameProperty.Name.Name))
+                    {
+                        return 0;
+                    }
                     string originalValue = nameProperty.Value.Instanced;
                     if (TryApplyNameReplacement(originalValue, replacements, out string newValue))
                     {
@@ -531,6 +641,7 @@ namespace LegendaryExplorer.DialogueEditor
                 if (item.Type == InterpGroupItem.ItemType.InterpGroup)
                 {
                     var groupProps = item.Export.GetProperties();
+                    bool groupModified = false;
 
                     // Update GroupName
                     if (item.GroupName != item.OriginalGroupName)
@@ -548,6 +659,7 @@ namespace LegendaryExplorer.DialogueEditor
                         UpdateSeqActInterpVariableLink(item);
 
                         changesApplied++;
+                        groupModified = true;
                     }
 
                     // Update m_nmSFXFindActor
@@ -562,9 +674,14 @@ namespace LegendaryExplorer.DialogueEditor
                             groupProps.RemoveNamedProperty("m_nmSFXFindActor");
                         }
                         changesApplied++;
+                        groupModified = true;
                     }
 
-                    item.Export.WriteProperties(groupProps);
+                    if (groupModified)
+                    {
+                        item.Export.WriteProperties(groupProps);
+                    }
+                    item.MarkCommitted();
                 }
                 else if (item.Type == InterpGroupItem.ItemType.Track)
                 {
@@ -583,6 +700,7 @@ namespace LegendaryExplorer.DialogueEditor
                         item.Export.WriteProperties(trackProps);
                         changesApplied++;
                     }
+                    item.MarkCommitted();
                 }
             }
 

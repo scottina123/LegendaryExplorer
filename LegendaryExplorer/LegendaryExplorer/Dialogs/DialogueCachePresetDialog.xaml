@@ -65,7 +65,6 @@
         </Border>
 
         <DockPanel Grid.Row="3" Margin="0,10,0,0">
-            <TextBlock x:Name="StatusTextBlock" VerticalAlignment="Center" Opacity="0.75"/>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="SaveCurrentButton" Content="Save Current Cache..." Click="SaveCurrentButton_Click"
                         MinWidth="140" Margin="4" Padding="8,4"/>
@@ -75,6 +74,8 @@
                         IsDefault="True" IsEnabled="False" MinWidth="100" Margin="4" Padding="8,4"/>
                 <Button x:Name="CloseButton" Content="Close" IsCancel="True" MinWidth="80" Margin="4" Padding="8,4"/>
             </StackPanel>
+            <TextBlock x:Name="StatusTextBlock" VerticalAlignment="Center" Margin="0,0,8,0"
+                       TextTrimming="CharacterEllipsis" Opacity="0.75"/>
         </DockPanel>
     </Grid>
 </Window>

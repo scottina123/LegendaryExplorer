@@ -50,6 +50,10 @@ namespace LegendaryExplorer.DialogueEditor
         public DBox originator;
         public int inputIndex;
         public Color BaseColor;
+        private bool hasVisualState;
+        private int lastAppliedColorArgb;
+        private bool lastAppliedHighlighted;
+        private bool lastAppliedDimmed;
 
         public DObj GetEndOwner()
         {
@@ -66,6 +70,19 @@ namespace LegendaryExplorer.DialogueEditor
 
         public void ApplyVisualState(bool isHighlighted, bool isDimmed)
         {
+            int argb = BaseColor.ToArgb();
+            if (hasVisualState
+                && lastAppliedColorArgb == argb
+                && lastAppliedHighlighted == isHighlighted
+                && lastAppliedDimmed == isDimmed)
+            {
+                return;
+            }
+
+            hasVisualState = true;
+            lastAppliedColorArgb = argb;
+            lastAppliedHighlighted = isHighlighted;
+            lastAppliedDimmed = isDimmed;
             Pen = DObj.CreateConnectionPen(BaseColor, isHighlighted, isDimmed);
         }
     }
@@ -112,9 +129,45 @@ namespace LegendaryExplorer.DialogueEditor
         private const float HighlightedConnectionWidth = 2.5f;
         private const int DefaultConnectionAlpha = 255;
         private const int DimmedConnectionAlpha = 72;
+        private static readonly Dictionary<int, SolidBrush> CachedSolidBrushes = new();
+        private static readonly Dictionary<(int Argb, int WidthKey), Pen> CachedPens = new();
+        private static readonly Dictionary<(int Argb, bool Highlighted, bool Dimmed), Pen> CachedConnectionPens = new();
+        private static readonly object GdiCacheLock = new();
+
+        internal static SolidBrush GetCachedSolidBrush(Color color)
+        {
+            int argb = color.ToArgb();
+            lock (GdiCacheLock)
+            {
+                if (!CachedSolidBrushes.TryGetValue(argb, out var brush))
+                {
+                    brush = new SolidBrush(color);
+                    CachedSolidBrushes[argb] = brush;
+                }
+                return brush;
+            }
+        }
+
+        internal static Pen GetCachedPen(Color color, float width = 1f)
+        {
+            int argb = color.ToArgb();
+            int widthKey = (int)MathF.Round(width * 100f);
+            var key = (argb, widthKey);
+            lock (GdiCacheLock)
+            {
+                if (!CachedPens.TryGetValue(key, out var pen))
+                {
+                    pen = new Pen(color, width);
+                    CachedPens[key] = pen;
+                }
+                return pen;
+            }
+        }
+
         public static bool draggingOutlink;
         public static bool draggingInputlink;
         public static int draggedInputIndex = -1;
+        public static DiagNode draggedInputOwner;
         public static PNode dragTarget;
         public static bool OutputNumbers;
         public const float BreakLinkButtonSize = 12;
@@ -139,8 +192,10 @@ namespace LegendaryExplorer.DialogueEditor
         }
 
         public virtual void CreateConnections(IList<DObj> objects) { }
+        public virtual void CreateConnections(IReadOnlyDictionary<int, DiagNode> nodesById) { }
         public virtual void Layout(float x, float y) => SetOffset(x, y);
         public virtual IEnumerable<DiagEdEdge> Edges => Enumerable.Empty<DiagEdEdge>();
+        internal virtual void CollectEdges(HashSet<DiagEdEdge> target) { }
 
         protected PPath CreateBreakLinkButton(
             DialogueBreakConnectionRequest request,
@@ -148,9 +203,9 @@ namespace LegendaryExplorer.DialogueEditor
             float y,
             Action<DialogueBreakConnectionRequest> onBreak)
         {
-            var normalPen = new Pen(Color.FromArgb(150, boxTextColor));
+            var normalPen = GetCachedPen(Color.FromArgb(150, boxTextColor));
             var button = PPath.CreateRectangle(0, 0, BreakLinkButtonSize, BreakLinkButtonSize);
-            button.Brush = new SolidBrush(Color.FromArgb(30, boxTextColor));
+            button.Brush = GetCachedSolidBrush(Color.FromArgb(30, boxTextColor));
             button.Pen = normalPen;
             button.Tag = ConvGraphEditor.NonDraggableNodeTag;
             button.SetOffset(x, y);
@@ -227,27 +282,34 @@ namespace LegendaryExplorer.DialogueEditor
 
         public static Pen CreateConnectionPen(Color baseColor, bool isHighlighted = false, bool isDimmed = false)
         {
-            int alpha = isDimmed ? DimmedConnectionAlpha : DefaultConnectionAlpha;
-            float width = isHighlighted ? HighlightedConnectionWidth : DefaultConnectionWidth;
-
-            var pen = new Pen(Color.FromArgb(alpha, baseColor), width)
+            var key = (baseColor.ToArgb(), isHighlighted, isDimmed);
+            lock (GdiCacheLock)
             {
-                StartCap = System.Drawing.Drawing2D.LineCap.Round,
-                EndCap = System.Drawing.Drawing2D.LineCap.Round,
-                LineJoin = System.Drawing.Drawing2D.LineJoin.Round
-            };
+                if (!CachedConnectionPens.TryGetValue(key, out var pen))
+                {
+                    int alpha = isDimmed ? DimmedConnectionAlpha : DefaultConnectionAlpha;
+                    float width = isHighlighted ? HighlightedConnectionWidth : DefaultConnectionWidth;
 
-            return pen;
+                    pen = new Pen(Color.FromArgb(alpha, baseColor), width)
+                    {
+                        StartCap = System.Drawing.Drawing2D.LineCap.Round,
+                        EndCap = System.Drawing.Drawing2D.LineCap.Round,
+                        LineJoin = System.Drawing.Drawing2D.LineJoin.Round
+                    };
+                    CachedConnectionPens[key] = pen;
+                }
+                return pen;
+            }
         }
 
         protected static Brush CreateTitleBoxBrush()
         {
-            return titleBoxBrush is not null ? (Brush)titleBoxBrush.Clone() : new SolidBrush(boxColor);
+            return titleBoxBrush is SolidBrush sb ? GetCachedSolidBrush(sb.Color) : GetCachedSolidBrush(boxColor);
         }
 
         protected static Brush CreateNodeBrush()
         {
-            return _nodeBrush is not null ? (Brush)_nodeBrush.Clone() : new SolidBrush(boxColor);
+            return _nodeBrush is SolidBrush sb ? GetCachedSolidBrush(sb.Color) : GetCachedSolidBrush(boxColor);
         }
 
         internal static T FindAncestor<T>(PNode node) where T : class
@@ -276,6 +338,18 @@ namespace LegendaryExplorer.DialogueEditor
     public abstract class DBox : DObj
     {
         public override IEnumerable<DiagEdEdge> Edges => Outlinks.SelectMany(l => l.Edges);
+        internal override void CollectEdges(HashSet<DiagEdEdge> target)
+        {
+            for (int i = 0; i < Outlinks.Count; i++)
+            {
+                var edges = Outlinks[i].Edges;
+                if (edges == null) continue;
+                for (int j = 0; j < edges.Count; j++)
+                {
+                    target.Add(edges[j]);
+                }
+            }
+        }
         protected static readonly Brush outputBrush = new SolidBrush(Color.Black);
         public static Color lineColor = Color.FromArgb(74, 63, 190);
         public static float LineScaleOption = 1.0f;
@@ -328,29 +402,39 @@ namespace LegendaryExplorer.DialogueEditor
 
         public override void CreateConnections(IList<DObj> objects)
         {
+            var nodesById = new Dictionary<int, DiagNode>(objects.Count);
+            for (int i = 0; i < objects.Count; i++)
+            {
+                if (objects[i] is DiagNode diagNode)
+                {
+                    nodesById.TryAdd(diagNode.NodeID, diagNode);
+                }
+            }
+            CreateConnections(nodesById);
+        }
+
+        public override void CreateConnections(IReadOnlyDictionary<int, DiagNode> nodesById)
+        {
             foreach (OutputLink outLink in Outlinks)
             {
                 foreach (int link in outLink.Links)
                 {
-                    foreach (DiagNode destAction in objects.OfType<DiagNode>())
+                    if (nodesById.TryGetValue(link, out DiagNode destAction))
                     {
-                        if (destAction.NodeID == link)
-                        {
-                            PPath p1 = outLink.node;
-                            var edge = new DiagEdEdge();
-                            if (p1.Tag == null)
-                                p1.Tag = new List<DiagEdEdge>();
-                            ((List<DiagEdEdge>)p1.Tag).Add(edge);
-                            destAction.InputEdges.Add(edge);
-                            edge.BaseColor = getColor(outLink.RCat);
-                            edge.ApplyVisualState(isHighlighted: false, isDimmed: false);
-                            edge.start = p1;
-                            edge.end = destAction;
-                            edge.originator = this;
-                            edge.inputIndex = outLink.InputIndices;
-                            g.addEdge(edge);
-                            outLink.Edges.Add(edge);
-                        }
+                        PPath p1 = outLink.node;
+                        var edge = new DiagEdEdge();
+                        if (p1.Tag == null)
+                            p1.Tag = new List<DiagEdEdge>();
+                        ((List<DiagEdEdge>)p1.Tag).Add(edge);
+                        destAction.InputEdges.Add(edge);
+                        edge.BaseColor = getColor(outLink.RCat);
+                        edge.ApplyVisualState(isHighlighted: false, isDimmed: false);
+                        edge.start = p1;
+                        edge.end = destAction;
+                        edge.originator = this;
+                        edge.inputIndex = outLink.InputIndices;
+                        g.addEdge(edge);
+                        outLink.Edges.Add(edge);
                     }
                 }
             }
@@ -358,31 +442,64 @@ namespace LegendaryExplorer.DialogueEditor
 
         public void RecreateConnections(IList<DObj> objects)
         {
+            var nodesById = new Dictionary<int, DiagNode>(objects.Count);
+            for (int i = 0; i < objects.Count; i++)
+            {
+                if (objects[i] is DiagNode diagNode)
+                {
+                    nodesById.TryAdd(diagNode.NodeID, diagNode);
+                }
+            }
+            RecreateConnections(nodesById);
+        }
+
+        public void RecreateConnections(IReadOnlyDictionary<int, DiagNode> nodesById)
+        {
+            HashSet<DiagNode> affectedDestinations = null;
+            List<DiagEdEdge> createdEdges = null;
             foreach (OutputLink outLink in Outlinks)
             {
                 foreach (int link in outLink.Links)
                 {
-                    foreach (DiagNode destAction in objects.OfType<DiagNode>())
+                    if (nodesById.TryGetValue(link, out DiagNode destAction))
                     {
-                        if (destAction.NodeID == link)
-                        {
-                            PPath p1 = outLink.node;
-                            var edge = new DiagEdEdge();
-                            if (p1.Tag == null)
-                                p1.Tag = new List<DiagEdEdge>();
-                            ((List<DiagEdEdge>)p1.Tag).Add(edge);
-                            destAction.InputEdges.Add(edge);
-                            edge.BaseColor = getColor(outLink.RCat);
-                            edge.ApplyVisualState(isHighlighted: false, isDimmed: false);
-                            edge.start = p1;
-                            edge.end = destAction;
-                            edge.originator = this;
-                            edge.inputIndex = outLink.InputIndices;
-                            g.addEdge(edge);
-                            outLink.Edges.Add(edge);
-                            destAction.RefreshInputLinks();
-                        }
+                        PPath p1 = outLink.node;
+                        var edge = new DiagEdEdge();
+                        if (p1.Tag == null)
+                            p1.Tag = new List<DiagEdEdge>();
+                        ((List<DiagEdEdge>)p1.Tag).Add(edge);
+                        destAction.InputEdges.Add(edge);
+                        edge.BaseColor = getColor(outLink.RCat);
+                        edge.ApplyVisualState(isHighlighted: false, isDimmed: false);
+                        edge.start = p1;
+                        edge.end = destAction.InLinks != null && outLink.InputIndices >= 0 && outLink.InputIndices < destAction.InLinks.Count
+                            ? destAction.InLinks[outLink.InputIndices].node
+                            : destAction;
+                        edge.originator = this;
+                        edge.inputIndex = outLink.InputIndices;
+                        g.edgeLayer.AddChild(edge);
+                        outLink.Edges.Add(edge);
+                        affectedDestinations ??= [];
+                        affectedDestinations.Add(destAction);
+                        createdEdges ??= [];
+                        createdEdges.Add(edge);
                     }
+                }
+            }
+
+            if (affectedDestinations != null)
+            {
+                foreach (DiagNode dest in affectedDestinations)
+                {
+                    dest.RefreshInputLinks();
+                }
+            }
+
+            if (createdEdges != null)
+            {
+                foreach (DiagEdEdge edge in createdEdges)
+                {
+                    ConvGraphEditor.UpdateEdge(edge);
                 }
             }
         }
@@ -495,14 +612,14 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             titleBox = PPath.CreateRectangle(0, 0, w, title.Height + 5);
-            titleBox.Pen = new Pen(entryPenColor);
+            titleBox.Pen = GetCachedPen(entryPenColor);
             if (NodeUID < 1000)
             {
-                titleBox.Brush = new SolidBrush(entryColor); ;
+                titleBox.Brush = GetCachedSolidBrush(entryColor);
             }
             else if (NodeUID < 2000)
             {
-                titleBox.Brush = new SolidBrush(replyColor); ;
+                titleBox.Brush = GetCachedSolidBrush(replyColor);
             }
             else
             {
@@ -527,6 +644,7 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 ConvGraphEditor = graph;
                 DObj = obj;
+                MinDragStartDistance = 4f;
             }
 
             private static PNode ResolveDropTarget(PInputEventArgs e)
@@ -557,7 +675,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             public override bool DoesAcceptEvent(PInputEventArgs e)
             {
-                return e.IsMouseEvent && (e.Button != MouseButtons.None || e.IsMouseEnterOrMouseLeave) && !e.Handled;
+                return (e.IsMouseEnterOrMouseLeave || (e.IsMouseEvent && e.Button == MouseButtons.Left)) && !e.Handled;
             }
 
             protected override void OnStartDrag(object sender, PInputEventArgs e)
@@ -614,12 +732,16 @@ namespace LegendaryExplorer.DialogueEditor
                 draggingOutlink = false;
 
                 PNode resolvedDropTarget = ResolveDropTarget(e);
+                if (dragTarget is PPath highlightedInputPin)
+                {
+                    highlightedInputPin.Pen = GetCachedPen(connectionColor);
+                }
+                dragTarget = null;
+
                 if (resolvedDropTarget != null)
                 {
                     DObj.CreateOutlink(((PPath)sender).Parent, resolvedDropTarget);
                 }
-
-                dragTarget = null;
             }
         }
 
@@ -663,11 +785,29 @@ namespace LegendaryExplorer.DialogueEditor
             dragger.MouseLeave += (sender, e) => ReverseOutputLinkTarget_MouseLeave(sender, e, normalColor);
         }
 
+        private static bool IsValidReverseDragSource(DBox candidateOwner)
+        {
+            if (draggedInputOwner is DiagNodeEntry)
+            {
+                if (draggedInputIndex == 0)
+                    return candidateOwner is DStart;
+                if (draggedInputIndex == 1)
+                    return candidateOwner is DiagNodeReply;
+            }
+            else if (draggedInputOwner is DiagNodeReply)
+            {
+                if (draggedInputIndex == 0)
+                    return candidateOwner is DiagNodeEntry;
+            }
+            return false;
+        }
+
         private static void ReverseOutputLinkTarget_MouseEnter(object sender, PInputEventArgs e)
         {
             if (draggingInputlink
                 && sender is PNode { Parent: PPath linkNode }
                 && FindAncestor<DBox>(linkNode) is DBox owner
+                && IsValidReverseDragSource(owner)
                 && owner.Outlinks.Any(link => ReferenceEquals(link.node, linkNode) && link.InputIndices == draggedInputIndex))
             {
                 linkNode.Pen = selectedPen;
@@ -679,7 +819,7 @@ namespace LegendaryExplorer.DialogueEditor
         {
             if (draggingInputlink && sender is PNode { Parent: PPath linkNode })
             {
-                linkNode.Pen = new Pen(normalColor);
+                linkNode.Pen = GetCachedPen(normalColor);
                 if (ReferenceEquals(dragTarget, linkNode))
                 {
                     dragTarget = null;
@@ -694,10 +834,10 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
-            OutputLink? outputLink = owner.Outlinks.FirstOrDefault(link => ReferenceEquals(link.node, linkNode));
-            if (outputLink.HasValue)
+            int idx = owner.Outlinks.FindIndex(link => ReferenceEquals(link.node, linkNode));
+            if (idx >= 0)
             {
-                linkNode.Pen = new Pen(owner.getColor(outputLink.Value.RCat));
+                linkNode.Pen = GetCachedPen(owner.getColor(owner.Outlinks[idx].RCat));
             }
         }
 
@@ -706,7 +846,13 @@ namespace LegendaryExplorer.DialogueEditor
             base.Dispose();
             if (outputDragHandler != null)
             {
-                foreach (var x in Outlinks) x.node[0].RemoveInputEventListener(outputDragHandler);
+                foreach (var x in Outlinks)
+                {
+                    if (x.node is { ChildrenCount: > 0 })
+                    {
+                        x.node[0].RemoveInputEventListener(outputDragHandler);
+                    }
+                }
             }
         }
     }
@@ -726,8 +872,8 @@ namespace LegendaryExplorer.DialogueEditor
             Order = orderKey;
             string ordinal = DialogueEditorWindow.AddOrdinal(orderKey + 1);
             StartNumber = StartNbr;
-            outlinePen = new Pen(EventColor);
-            listname = $"{ordinal} Start Node: {StartNbr}"; ;
+            outlinePen = GetCachedPen(EventColor);
+            listname = $"{ordinal} Start Node: {StartNbr}";
 
             float starty = 0;
             float w = 15;
@@ -737,23 +883,20 @@ namespace LegendaryExplorer.DialogueEditor
             w += titleBox.Width;
             OutputLink l = new OutputLink
             {
-                Links = new List<int>(StartNbr),
-                InputIndices = new int(),
+                Links = new List<int>(1) { StartNbr },
+                InputIndices = 0,
                 Edges = new List<DiagEdEdge>(),
                 Desc = $"Out {StartNbr}",
                 RCat = EReplyCategory.REPLY_CATEGORY_DEFAULT
             };
-            int linkedOp = StartNbr;
-            l.Links.Add(linkedOp);
-            l.InputIndices = 0;
             l.node = CreateActionLinkBox();
-            l.node.Brush = new SolidBrush(connectionColor);
-            l.node.Pen = new Pen(connectionColor);
+            l.node.Brush = GetCachedSolidBrush(connectionColor);
+            l.node.Pen = GetCachedPen(connectionColor);
             l.node.Pickable = false;
 
             PPath dragger = CreateActionLinkBox();
             dragger.Brush = mostlyTransparentBrush;
-            dragger.Pen = new Pen(connectionColor);
+            dragger.Pen = GetCachedPen(connectionColor);
             dragger.X = l.node.X;
             dragger.Y = l.node.Y;
             AttachOutputDragHandler(l.node, dragger);
@@ -853,6 +996,19 @@ namespace LegendaryExplorer.DialogueEditor
             if (outLinkBox != null && outLinkBox.Count() > 0 && outLinkBox[0] is DText linkText)
             {
                 linkText.Text = $"{StartNumber} :";
+                linkText.X = -linkText.Width;
+                if (BreakLinkButtons.Count > 0)
+                {
+                    var (oldRequest, breakButton) = BreakLinkButtons[0];
+                    BreakLinkButtons[0] = (oldRequest with { PinDesc = outLink.Desc }, breakButton);
+                    breakButton.SetOffset(linkText.X - BreakLinkButtonSpacing - BreakLinkButtonSize,
+                        linkText.Y + (linkText.Height - BreakLinkButtonSize) / 2f);
+                }
+            }
+
+            if (end.InLinks == null || end.InLinks.Count == 0)
+            {
+                return;
             }
 
             foreach (DiagEdEdge edge in outLink.Edges.Distinct())
@@ -909,7 +1065,21 @@ namespace LegendaryExplorer.DialogueEditor
     public abstract class DiagNode : DBox
     {
         private static readonly Color SpeakerHighlightOutlineColor = Color.DarkOrange;
-        public override IEnumerable<DiagEdEdge> Edges => InLinks.SelectMany(l => l.Edges).Union(base.Edges);
+        public override IEnumerable<DiagEdEdge> Edges => (InLinks?.SelectMany(l => l.Edges) ?? Enumerable.Empty<DiagEdEdge>()).Union(base.Edges);
+        internal override void CollectEdges(HashSet<DiagEdEdge> target)
+        {
+            base.CollectEdges(target);
+            if (InLinks == null) return;
+            for (int i = 0; i < InLinks.Count; i++)
+            {
+                var edges = InLinks[i].Edges;
+                if (edges == null) continue;
+                for (int j = 0; j < edges.Count; j++)
+                {
+                    target.Add(edges[j]);
+                }
+            }
+        }
         public List<DiagEdEdge> InputEdges = new List<DiagEdEdge>();
         public List<InputLink> InLinks;
         protected PNode inputLinkBox;
@@ -925,8 +1095,7 @@ namespace LegendaryExplorer.DialogueEditor
         protected DialogueEditorWindow Editor;
         private RectangleF lineStrRefEditorBounds;
         private readonly List<PlotFieldEditorInfo> plotFieldEditors = [];
-        private static readonly Dictionary<string, (bool checksExpanded, bool transitionsExpanded, bool matineeExpanded)> plotSectionStates = [];
-        private readonly string plotSectionStateKey;
+        private string plotSectionStateKey;
         private PNode plotChecksSection;
         private PNode plotTransitionsSection;
         private PNode matineeSection;
@@ -948,18 +1117,22 @@ namespace LegendaryExplorer.DialogueEditor
             originalY = y;
             inputDragHandler = new InputDragHandler(ConvGraphEditor, this);
 
-            plotSectionStateKey = $"{editor.SelectedConv?.Export?.UIndex}:{node.IsReply}:{node.NodeCount}";
-            if (plotSectionStates.TryGetValue(plotSectionStateKey, out var savedState))
+            plotSectionStateKey = BuildPlotSectionStateKey();
+            var sectionStates = Editor?.PlotSectionStates;
+            if (sectionStates != null && sectionStates.TryGetValue(plotSectionStateKey, out var savedState))
             {
                 Node.PlotChecksExpanded = savedState.checksExpanded;
                 Node.PlotTransitionsExpanded = savedState.transitionsExpanded;
                 Node.MatineeExpanded = savedState.matineeExpanded;
             }
-            else
+            else if (sectionStates != null)
             {
-                plotSectionStates[plotSectionStateKey] = (Node.PlotChecksExpanded, Node.PlotTransitionsExpanded, Node.MatineeExpanded);
+                sectionStates[plotSectionStateKey] = (Node.PlotChecksExpanded, Node.PlotTransitionsExpanded, Node.MatineeExpanded);
             }
         }
+
+        private string BuildPlotSectionStateKey() =>
+            $"{pcc?.FilePath}|{Editor?.SelectedConv?.Export?.UIndex}:{Node.IsReply}:{Node.NodeCount}";
 
         public void EditOutgoingLink(int linkIndex)
         {
@@ -987,13 +1160,15 @@ namespace LegendaryExplorer.DialogueEditor
             NodeID = Node.IsReply ? Node.NodeCount + 1000 : Node.NodeCount;
             NodeUID = NodeID;
             listname = $"{(Node.IsReply ? "R" : "E")}{Node.NodeCount} {Node.Line}";
+            plotSectionStateKey = BuildPlotSectionStateKey();
         }
 
         private void SavePlotSectionState()
         {
-            if (!string.IsNullOrEmpty(plotSectionStateKey))
+            var sectionStates = Editor?.PlotSectionStates;
+            if (sectionStates != null && !string.IsNullOrEmpty(plotSectionStateKey))
             {
-                plotSectionStates[plotSectionStateKey] = (Node.PlotChecksExpanded, Node.PlotTransitionsExpanded, Node.MatineeExpanded);
+                sectionStates[plotSectionStateKey] = (Node.PlotChecksExpanded, Node.PlotTransitionsExpanded, Node.MatineeExpanded);
             }
         }
 
@@ -1013,7 +1188,7 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             var outlineColor = IsSpeakerHighlighted ? SpeakerHighlightOutlineColor : GetDefaultOutlineColor();
-            var outline = new Pen(outlineColor);
+            var outline = GetCachedPen(outlineColor);
             titleBox.Pen = outline;
             box.Pen = outline;
         }
@@ -1062,7 +1237,7 @@ namespace LegendaryExplorer.DialogueEditor
 
         private void ShowNodeParticipantSelectorMenu(bool isSpeaker)
         {
-            if (Editor?.SelectedConv == null)
+            if (Editor?.SelectedConv == null || (isSpeaker && Node.IsReply))
             {
                 return;
             }
@@ -1221,20 +1396,25 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 TextAlignment = StringAlignment.Near,
                 ConstrainWidthToTextWidth = false,
-                Pickable = true
+                Pickable = !Node.IsReply
             };
-            speaker.Click += (_, e) =>
+            if (!Node.IsReply)
             {
-                if (e.Button != MouseButtons.Left) return;
-                e.Handled = true;
-                ShowNodeParticipantSelectorMenu(true);
-            };
+                speaker.Tag = ConvGraphEditor.NonDraggableNodeTag;
+                speaker.Click += (_, e) =>
+                {
+                    if (e.Button != MouseButtons.Left) return;
+                    e.Handled = true;
+                    ShowNodeParticipantSelectorMenu(true);
+                };
+            }
 
             var listener = new DText(listenerText, boxTextColor)
             {
                 TextAlignment = StringAlignment.Near,
                 ConstrainWidthToTextWidth = false,
-                Pickable = true
+                Pickable = true,
+                Tag = ConvGraphEditor.NonDraggableNodeTag
             };
             listener.Click += (_, e) =>
             {
@@ -1264,14 +1444,14 @@ namespace LegendaryExplorer.DialogueEditor
             float titleHeight = rowHeight;
 
             titleBox = PPath.CreateRectangle(0, 0, titleWidth, titleHeight);
-            titleBox.Pen = new Pen(entryPenColor);
+            titleBox.Pen = GetCachedPen(entryPenColor);
             if (NodeUID < 1000)
             {
-                titleBox.Brush = new SolidBrush(entryColor);
+                titleBox.Brush = GetCachedSolidBrush(entryColor);
             }
             else if (NodeUID < 2000)
             {
-                titleBox.Brush = new SolidBrush(replyColor);
+                titleBox.Brush = GetCachedSolidBrush(replyColor);
             }
             else
             {
@@ -1279,11 +1459,11 @@ namespace LegendaryExplorer.DialogueEditor
             }
 
             var divider1 = PPath.CreateLine(divider1X, 2, divider1X, titleHeight - 2);
-            divider1.Pen = new Pen(Color.FromArgb(150, boxTextColor));
+            divider1.Pen = GetCachedPen(Color.FromArgb(150, boxTextColor));
             divider1.Pickable = false;
 
             var divider2 = PPath.CreateLine(divider2X, 2, divider2X, titleHeight - 2);
-            divider2.Pen = new Pen(Color.FromArgb(150, boxTextColor));
+            divider2.Pen = GetCachedPen(Color.FromArgb(150, boxTextColor));
             divider2.Pickable = false;
 
             titleBox.AddChild(nodeId);
@@ -1317,7 +1497,8 @@ namespace LegendaryExplorer.DialogueEditor
 
             var editorBox = PPath.CreateRectangle(editorX, y, valueEditorWidth, editorHeight);
             editorBox.Brush = CreateNodeBrush();
-            editorBox.Pen = new Pen(Color.FromArgb(120, boxTextColor));
+            editorBox.Pen = GetCachedPen(Color.FromArgb(120, boxTextColor));
+            editorBox.Tag = ConvGraphEditor.NonDraggableNodeTag;
 
             editorBox.MouseDown += (_, e) =>
             {
@@ -1335,8 +1516,9 @@ namespace LegendaryExplorer.DialogueEditor
             };
 
             var searchButton = PPath.CreateRectangle(editorX + valueEditorWidth, y, searchButtonWidth, editorHeight);
-            searchButton.Brush = new SolidBrush(Color.FromArgb(30, boxTextColor));
-            searchButton.Pen = new Pen(Color.FromArgb(150, boxTextColor));
+            searchButton.Brush = GetCachedSolidBrush(Color.FromArgb(30, boxTextColor));
+            searchButton.Pen = GetCachedPen(Color.FromArgb(150, boxTextColor));
+            searchButton.Tag = ConvGraphEditor.NonDraggableNodeTag;
             searchButton.Click += (_, e) =>
             {
                 if (e.Button != MouseButtons.Left)
@@ -1370,8 +1552,9 @@ namespace LegendaryExplorer.DialogueEditor
         private PNode CreateReplyStringRefPicker(int linkIndex, float x, float y, float width, float height)
         {
             var searchButton = PPath.CreateRectangle(x, y, width, height);
-            searchButton.Brush = new SolidBrush(Color.FromArgb(30, boxTextColor));
-            searchButton.Pen = new Pen(Color.FromArgb(150, boxTextColor));
+            searchButton.Brush = GetCachedSolidBrush(Color.FromArgb(30, boxTextColor));
+            searchButton.Pen = GetCachedPen(Color.FromArgb(150, boxTextColor));
+            searchButton.Tag = ConvGraphEditor.NonDraggableNodeTag;
             searchButton.MouseDown += (_, e) =>
             {
                 if (e.Button == MouseButtons.Left)
@@ -1419,7 +1602,7 @@ namespace LegendaryExplorer.DialogueEditor
             float innerY = y;
 
             var divider = PPath.CreateLine(4, innerY, width - 4, innerY);
-            divider.Pen = new Pen(Color.FromArgb(120, boxTextColor));
+            divider.Pen = GetCachedPen(Color.FromArgb(120, boxTextColor));
             divider.Pickable = false;
             container.AddChild(divider);
             innerY += 3;
@@ -1447,6 +1630,7 @@ namespace LegendaryExplorer.DialogueEditor
             headerHitBox.Brush = mostlyTransparentBrush;
             headerHitBox.Pen = null;
             headerHitBox.Pickable = true;
+            headerHitBox.Tag = ConvGraphEditor.NonDraggableNodeTag;
             headerHitBox.MouseDown += (_, e) =>
             {
                 if (e.Button != MouseButtons.Left) return;
@@ -1462,15 +1646,15 @@ namespace LegendaryExplorer.DialogueEditor
             container.AddChild(headerHitBox);
             innerY += Math.Max(arrowText.Height, headerLabel.Height);
 
-            Node.ExportID = Node.NodeProp.GetProp<IntProperty>("nExportID")?.Value ?? 0;
-            Node.CameraIntimacy = Node.NodeProp.GetProp<IntProperty>("nCameraIntimacy")?.Value ?? 0;
-            Node.InterpLength = Node.InterpData?.GetProperty<FloatProperty>("InterpLength")?.Value ?? 0f;
-
             if (Node.MatineeExpanded)
             {
+                int exportId = Node.NodeProp.GetProp<IntProperty>("nExportID")?.Value ?? 0;
+                int cameraIntimacy = Node.NodeProp.GetProp<IntProperty>("nCameraIntimacy")?.Value ?? 0;
+                float interpLength = Node.InterpData?.GetProperty<FloatProperty>("InterpLength")?.Value ?? 0f;
+
                 container.AddChild(CreatePlotFieldEditor(
                     "Interp Length:",
-                    Node.InterpData != null ? Node.InterpLength.ToString("0.###", CultureInfo.InvariantCulture) : "No data",
+                    Node.InterpData != null ? interpLength.ToString("0.###", CultureInfo.InvariantCulture) : "No data",
                     "InterpLength",
                     ref innerY,
                     width,
@@ -1480,7 +1664,7 @@ namespace LegendaryExplorer.DialogueEditor
 
                 container.AddChild(CreatePlotFieldEditor(
                     "Export ID:",
-                    Node.ExportID.ToString(),
+                    exportId.ToString(),
                     "ExportID",
                     ref innerY,
                     width,
@@ -1489,7 +1673,7 @@ namespace LegendaryExplorer.DialogueEditor
 
                 container.AddChild(CreatePlotFieldEditor(
                     "Cam Intimacy:",
-                    Node.CameraIntimacy.ToString(),
+                    cameraIntimacy.ToString(),
                     "CameraIntimacy",
                     ref innerY,
                     width,
@@ -1519,18 +1703,9 @@ namespace LegendaryExplorer.DialogueEditor
             Editor?.UpdateInlineLineStrRefEditorPosition(this);
         }
 
-        private float GetLineStringRefEditorHeight(float width)
-        {
-            float editorWidth = MathF.Max(width - 8, 80);
-            var text = new DText(Node.LineStrRef.ToString(), boxTextColor)
-            {
-                ConstrainWidthToTextWidth = false,
-                Width = editorWidth - 8,
-                Pickable = false
-            };
+        private static readonly float DefaultLineStrRefEditorHeight = MathF.Max(18f, DText.SingleLineHeight + 4f);
 
-            return MathF.Max(18, text.Height + 4);
-        }
+        private static float GetLineStringRefEditorHeight() => DefaultLineStrRefEditorHeight;
 
         private static readonly Color PlotHeaderColor = Color.FromArgb(218, 165, 32);
         private static readonly Color PlotLabelColor = Color.FromArgb(180, 180, 180);
@@ -1555,7 +1730,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             // Divider line
             var divider = PPath.CreateLine(4, innerY, width - 4, innerY);
-            divider.Pen = new Pen(Color.FromArgb(120, boxTextColor));
+            divider.Pen = GetCachedPen(Color.FromArgb(120, boxTextColor));
             divider.Pickable = false;
             container.AddChild(divider);
             innerY += 3;
@@ -1584,6 +1759,7 @@ namespace LegendaryExplorer.DialogueEditor
             headerHitBox.Brush = mostlyTransparentBrush;
             headerHitBox.Pen = null;
             headerHitBox.Pickable = true;
+            headerHitBox.Tag = ConvGraphEditor.NonDraggableNodeTag;
             headerHitBox.MouseDown += (_, e) =>
             {
                 if (e.Button != MouseButtons.Left) return;
@@ -1683,6 +1859,7 @@ namespace LegendaryExplorer.DialogueEditor
                         overlay.Brush = mostlyTransparentBrush;
                         overlay.Pen = null;
                         overlay.Pickable = true;
+                        overlay.Tag = ConvGraphEditor.NonDraggableNodeTag;
                         overlay.MouseEnter += (_, _) => g?.ShowPlotTooltip(displayPath, Cursor.Position);
                         overlay.MouseLeave += (_, _) => g?.HidePlotTooltip();
                         overlay.MouseDown += (_, e) =>
@@ -1709,7 +1886,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             // Divider line
             var divider = PPath.CreateLine(4, innerY, width - 4, innerY);
-            divider.Pen = new Pen(Color.FromArgb(120, boxTextColor));
+            divider.Pen = GetCachedPen(Color.FromArgb(120, boxTextColor));
             divider.Pickable = false;
             container.AddChild(divider);
             innerY += 3;
@@ -1738,6 +1915,7 @@ namespace LegendaryExplorer.DialogueEditor
             headerHitBox.Brush = mostlyTransparentBrush;
             headerHitBox.Pen = null;
             headerHitBox.Pickable = true;
+            headerHitBox.Tag = ConvGraphEditor.NonDraggableNodeTag;
             headerHitBox.MouseDown += (_, e) =>
             {
                 if (e.Button != MouseButtons.Left) return;
@@ -1826,6 +2004,7 @@ namespace LegendaryExplorer.DialogueEditor
                         overlay.Brush = mostlyTransparentBrush;
                         overlay.Pen = null;
                         overlay.Pickable = true;
+                        overlay.Tag = ConvGraphEditor.NonDraggableNodeTag;
                         overlay.MouseEnter += (_, _) => g?.ShowPlotTooltip(displayPath, Cursor.Position);
                         overlay.MouseLeave += (_, _) => g?.HidePlotTooltip();
                         overlay.MouseDown += (_, e) =>
@@ -1894,7 +2073,11 @@ namespace LegendaryExplorer.DialogueEditor
 
             var editorBox = PPath.CreateRectangle(editorX, y, valueEditorWidth, editorHeight);
             editorBox.Brush = CreateNodeBrush();
-            editorBox.Pen = new Pen(Color.FromArgb(80, boxTextColor));
+            editorBox.Pen = GetCachedPen(Color.FromArgb(80, boxTextColor));
+            if (isEditable)
+            {
+                editorBox.Tag = ConvGraphEditor.NonDraggableNodeTag;
+            }
 
             if (fieldTag == "FiresConditional")
             {
@@ -1946,18 +2129,22 @@ namespace LegendaryExplorer.DialogueEditor
                     ? Color.FromArgb(245, 230, 248, 255)
                     : Color.FromArgb(100, 180, 215, 235);
 
+                string conditionalTargetName = pcc?.Game.IsGame3() == true ? "Conditionals Editor" : "Plot Database";
                 string openTooltip = isTransitionField
                     ? (canOpen ? $"Open Transition {plotId} in Plot Editor" : "No transition set")
-                    : (canOpen ? $"Open Conditional {plotId} in Conditionals Editor" : "No conditional set");
+                    : (canOpen ? $"Open Conditional {plotId} in {conditionalTargetName}" : "No conditional set");
 
+                var baseFillBrush = GetCachedSolidBrush(baseFillColor);
+                var hoverFillBrush = GetCachedSolidBrush(hoverFillColor);
                 var openButton = PPath.CreateRectangle(openX, y, openButtonWidth, editorHeight);
-                openButton.Brush = new SolidBrush(baseFillColor);
-                openButton.Pen = new Pen(borderColor);
+                openButton.Brush = baseFillBrush;
+                openButton.Pen = GetCachedPen(borderColor);
+                openButton.Tag = ConvGraphEditor.NonDraggableNodeTag;
                 openButton.MouseEnter += (_, _) =>
                 {
                     if (canOpen)
                     {
-                        openButton.Brush = new SolidBrush(hoverFillColor);
+                        openButton.Brush = hoverFillBrush;
                         g?.Refresh();
                     }
                     g?.ShowPlotTooltip(openTooltip, Cursor.Position);
@@ -1966,7 +2153,7 @@ namespace LegendaryExplorer.DialogueEditor
                 {
                     if (canOpen)
                     {
-                        openButton.Brush = new SolidBrush(baseFillColor);
+                        openButton.Brush = baseFillBrush;
                         g?.Refresh();
                     }
                     g?.HidePlotTooltip();
@@ -2000,7 +2187,7 @@ namespace LegendaryExplorer.DialogueEditor
                 float top = cy - 4.5f;
                 float bottom = cy + 4.5f;
 
-                var iconPen = new Pen(iconColor, 1.35f);
+                var iconPen = GetCachedPen(iconColor, 1.35f);
                 PPath MakeIconLine(float x1, float y1, float x2, float y2)
                 {
                     var line = PPath.CreateLine(x1, y1, x2, y2);
@@ -2029,8 +2216,9 @@ namespace LegendaryExplorer.DialogueEditor
                     : (Node.FiresConditional ? "Search Plot Conditionals..." : "Search Plot Bools...");
 
                 var searchButton = PPath.CreateRectangle(searchX, y, searchButtonWidth, editorHeight);
-                searchButton.Brush = new SolidBrush(Color.FromArgb(30, boxTextColor));
-                searchButton.Pen = new Pen(Color.FromArgb(150, boxTextColor));
+                searchButton.Brush = GetCachedSolidBrush(Color.FromArgb(30, boxTextColor));
+                searchButton.Pen = GetCachedPen(Color.FromArgb(150, boxTextColor));
+                searchButton.Tag = ConvGraphEditor.NonDraggableNodeTag;
                 searchButton.MouseEnter += (_, _) => g?.ShowPlotTooltip(searchTooltip, Cursor.Position);
                 searchButton.MouseLeave += (_, _) => g?.HidePlotTooltip();
                 searchButton.MouseDown += (_, e) =>
@@ -2092,6 +2280,7 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
+            Editor?.CancelInlinePlotFieldEditForNode(this);
             plotFieldEditors.Clear();
 
             if (plotChecksSection != null)
@@ -2153,15 +2342,15 @@ namespace LegendaryExplorer.DialogueEditor
             inputBreakButtons.Clear();
             if (NodeUID < 1000)
             {
-                outlinePen = new Pen(entryPenColor);
+                outlinePen = GetCachedPen(entryPenColor);
             }
             else if (NodeUID < 2000)
             {
-                outlinePen = new Pen(replyPenColor);
+                outlinePen = GetCachedPen(replyPenColor);
             }
             else
             {
-                outlinePen = new Pen(Color.Black);
+                outlinePen = GetCachedPen(Color.Black);
             }
             float starty = 8;
             float w = 160;
@@ -2217,7 +2406,7 @@ namespace LegendaryExplorer.DialogueEditor
                     rightControlsSpace = pickerMargin + breakWidth + pickerMargin;
                 }
                 float rowWidth = t2.Width + rightControlsSpace;
-                float pickerHeight = MathF.Max(18, GetLineStringRefEditorHeight(w));
+                float pickerHeight = MathF.Max(18, GetLineStringRefEditorHeight());
                 float rowHeight = showTlkPicker
                     ? MathF.Max(t2.Height, pickerHeight)
                     : MathF.Max(t2.Height, showBreakButton ? BreakLinkButtonSize : 0);
@@ -2254,7 +2443,7 @@ namespace LegendaryExplorer.DialogueEditor
                 {
                     float dividerY = starty + 1;
                     PPath divider = PPath.CreateLine(-rowWidth, dividerY, 0, dividerY);
-                    divider.Pen = new Pen(Color.FromArgb(120, boxTextColor));
+                    divider.Pen = GetCachedPen(Color.FromArgb(120, boxTextColor));
                     divider.Pickable = false;
                     outLinkBox.AddChild(divider);
                     starty += 3;
@@ -2336,20 +2525,20 @@ namespace LegendaryExplorer.DialogueEditor
 
             // String ref editor (placed before plot sections)
             float nextSectionY = insidetext.Y + insidetext.Height;
-            float lineStrRefEditorHeight = GetLineStringRefEditorHeight(w);
+            float lineStrRefEditorHeight = GetLineStringRefEditorHeight();
             h += lineStrRefEditorHeight;
             float lineStrRefY = nextSectionY + 3;
             nextSectionY += lineStrRefEditorHeight + 3;
 
             bool hasTlkSection = !string.IsNullOrWhiteSpace(Node.Line) || Node.LineStrRef >= 0;
-            float connectionSectionY = hasTlkSection ? nextSectionY + 5 : bodyTopY;
+            float connectionSectionY = nextSectionY + 5;
             inputLinkBox.TranslateBy(0, connectionSectionY);
             float connectionsBottomY = connectionSectionY + starty + 8;
             h = connectionsBottomY;
 
             // Plot conditional/bool and transition sections
             plotSectionsStartY = connectionsBottomY;
-            baseBoxHeightWithoutPlotSections = connectionsBottomY;
+            baseBoxHeightWithoutPlotSections = connectionsBottomY - bodyTopY;
 
             // Always show plot checks section (matches Plot Control tab)
             plotChecksSection = CreatePlotChecksSection(connectionsBottomY, w, out float checksSectionHeight);
@@ -2377,7 +2566,7 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 float dividerY = connectionSectionY;
                 PPath tlkDivider = PPath.CreateLine(4, dividerY, w - 4, dividerY);
-                tlkDivider.Pen = new Pen(Color.FromArgb(120, boxTextColor));
+                tlkDivider.Pen = GetCachedPen(Color.FromArgb(120, boxTextColor));
                 tlkDivider.Pickable = false;
                 box.AddChild(tlkDivider);
             }
@@ -2411,8 +2600,8 @@ namespace LegendaryExplorer.DialogueEditor
                     node = CreateActionLinkBox(),
                     Edges = new List<DiagEdEdge>()
                 };
-                l.node.Brush = new SolidBrush(connectionColor);
-                l.node.Pen = new Pen(connectionColor);
+                l.node.Brush = GetCachedSolidBrush(connectionColor);
+                l.node.Pen = GetCachedPen(connectionColor);
                 l.node.MouseEnter += OnMouseEnter;
                 l.node.MouseLeave += OnMouseLeave;
                 l.node.AddInputEventListener(inputDragHandler);
@@ -2508,6 +2697,7 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 this.graphEditor = graphEditor;
                 this.owner = owner;
+                MinDragStartDistance = 4f;
             }
 
             public override bool DoesAcceptEvent(PInputEventArgs e)
@@ -2521,8 +2711,14 @@ namespace LegendaryExplorer.DialogueEditor
                 e.Handled = true;
                 dragTarget = null;
                 var inputNode = (PPath)sender;
-                activeInputLink = owner.InLinks.First(link => ReferenceEquals(link.node, inputNode));
-                draggedInputIndex = owner.InLinks.FindIndex(link => ReferenceEquals(link.node, inputNode));
+                int inputIdx = owner.InLinks.FindIndex(link => ReferenceEquals(link.node, inputNode));
+                if (inputIdx < 0)
+                {
+                    return;
+                }
+                activeInputLink = owner.InLinks[inputIdx];
+                draggedInputIndex = inputIdx;
+                draggedInputOwner = owner;
                 fixedAnchor = new PNode { Pickable = false };
                 fixedAnchor.SetBounds(inputNode.X, inputNode.Y, inputNode.Width, inputNode.Height);
                 inputNode.Parent.AddChild(fixedAnchor);
@@ -2544,10 +2740,16 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 base.OnDrag(sender, e);
                 e.Handled = true;
-                ConvGraphEditor.UpdateEdge(activeEdge);
-                foreach (DiagEdEdge edge in activeInputLink.Edges.Distinct())
+                if (activeEdge != null)
                 {
-                    ConvGraphEditor.UpdateEdge(edge);
+                    ConvGraphEditor.UpdateEdge(activeEdge);
+                }
+                if (activeInputLink.Edges != null)
+                {
+                    for (int i = 0; i < activeInputLink.Edges.Count; i++)
+                    {
+                        ConvGraphEditor.UpdateEdge(activeInputLink.Edges[i]);
+                    }
                 }
             }
 
@@ -2555,12 +2757,18 @@ namespace LegendaryExplorer.DialogueEditor
             {
                 var inputNode = (PPath)sender;
                 inputNode.SetOffset(0, 0);
-                foreach (DiagEdEdge edge in activeInputLink.Edges.Distinct())
+                if (activeInputLink.Edges != null)
                 {
-                    ConvGraphEditor.UpdateEdge(edge);
+                    for (int i = 0; i < activeInputLink.Edges.Count; i++)
+                    {
+                        ConvGraphEditor.UpdateEdge(activeInputLink.Edges[i]);
+                    }
                 }
-                graphEditor.edgeLayer.RemoveChild(activeEdge);
-                fixedAnchor.Parent.RemoveChild(fixedAnchor);
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                }
+                fixedAnchor?.Parent?.RemoveChild(fixedAnchor);
                 activeEdge = null;
                 activeInputLink = default;
                 fixedAnchor = null;
@@ -2568,6 +2776,7 @@ namespace LegendaryExplorer.DialogueEditor
                 e.Handled = true;
                 draggingInputlink = false;
                 draggedInputIndex = -1;
+                draggedInputOwner = null;
 
                 if (dragTarget != null)
                 {
@@ -2590,7 +2799,12 @@ namespace LegendaryExplorer.DialogueEditor
 
         public void OnMouseLeave(object sender, PInputEventArgs e)
         {
-            ((PPath)sender).Pen = new Pen(connectionColor);
+            if (!draggingOutlink && !ReferenceEquals(dragTarget, sender))
+            {
+                return;
+            }
+
+            ((PPath)sender).Pen = GetCachedPen(connectionColor);
             if (ReferenceEquals(dragTarget, sender))
             {
                 dragTarget = null;
@@ -2601,9 +2815,12 @@ namespace LegendaryExplorer.DialogueEditor
         {
             inputBreakButtons.Clear();
             base.Dispose();
-            if (inputDragHandler != null)
+            if (inputDragHandler != null && InLinks != null)
             {
-                InLinks.ForEach(x => x.node.RemoveInputEventListener(inputDragHandler));
+                foreach (var x in InLinks)
+                {
+                    x.node?.RemoveInputEventListener(inputDragHandler);
+                }
             }
         }
 
@@ -2706,13 +2923,13 @@ namespace LegendaryExplorer.DialogueEditor
                             }
                         l.node = CreateActionLinkBox();
                         var linkcolor = getColor(reply.RCategory);
-                        l.node.Brush = new SolidBrush(linkcolor);
-                        l.node.Pen = new Pen(getColor(reply.RCategory));
+                        l.node.Brush = GetCachedSolidBrush(linkcolor);
+                        l.node.Pen = GetCachedPen(linkcolor);
                         l.node.Pickable = false;
 
                         PPath dragger = CreateActionLinkBox();
                         dragger.Brush = mostlyTransparentBrush;
-                        dragger.Pen = new Pen(getColor(reply.RCategory));
+                        dragger.Pen = GetCachedPen(linkcolor);
                         dragger.X = l.node.X;
                         dragger.Y = l.node.Y;
                         AttachOutputDragHandler(l.node, dragger);
@@ -2726,19 +2943,19 @@ namespace LegendaryExplorer.DialogueEditor
                     OutputLink l = new OutputLink
                     {
                         Links = new List<int>(),
-                        InputIndices = new int(),
+                        InputIndices = 0,
                         Edges = new List<DiagEdEdge>(),
                         Desc = "Out:",
                         RCat = EReplyCategory.REPLY_CATEGORY_DEFAULT,
                         node = CreateActionLinkBox()
                     };
 
-                    l.node.Brush = new SolidBrush(connectionColor);
-                    l.node.Pen = new Pen(connectionColor);
+                    l.node.Brush = GetCachedSolidBrush(connectionColor);
+                    l.node.Pen = GetCachedPen(connectionColor);
                     l.node.Pickable = false;
                     PPath dragger = CreateActionLinkBox();
                     dragger.Brush = mostlyTransparentBrush;
-                    dragger.Pen = new Pen(connectionColor);
+                    dragger.Pen = GetCachedPen(connectionColor);
                     dragger.X = l.node.X;
                     dragger.Y = l.node.Y;
                     AttachOutputDragHandler(l.node, dragger);
@@ -2860,73 +3077,69 @@ namespace LegendaryExplorer.DialogueEditor
                 Outlinks.Clear();
                 Links.Clear();
                 var replytoEntryList = node.NodeProp.GetProp<ArrayProperty<IntProperty>>("EntryList");
-                if (replytoEntryList != null)
+                if (replytoEntryList != null && replytoEntryList.Count > 0)
                 {
-                    if (replytoEntryList.Count > 0)
-                    {
-                        int n = 0;
-                        foreach (var prop in replytoEntryList)
-                        {
-                            OutputLink l = new OutputLink
-                            {
-                                Links = new List<int>(),
-                                InputIndices = new int(),
-                                Edges = new List<DiagEdEdge>(),
-                                Desc = n.ToString(),
-                                RCat = EReplyCategory.REPLY_CATEGORY_DEFAULT
-                            };
-
-                            int linkedOp = prop.Value;
-                            l.Links.Add(linkedOp);
-                            l.InputIndices = 1;
-
-                            l.Desc = "E" + linkedOp;
-                            l.node = CreateActionLinkBox();
-                            l.node.Brush = new SolidBrush(connectionColor);
-                            l.node.Pen = new Pen(connectionColor);
-                            l.node.Pickable = false;
-                            PPath dragger = CreateActionLinkBox();
-                            dragger.Brush = mostlyTransparentBrush;
-                            dragger.Pen = new Pen(connectionColor);
-                            dragger.X = l.node.X;
-                            dragger.Y = l.node.Y;
-                            AttachOutputDragHandler(l.node, dragger);
-                            l.node.AddChild(dragger);
-                            Outlinks.Add(l);
-                            n++;
-
-                            //Add to links package
-                            var replychoice = new ReplyChoiceNode(linkedOp, "", -1, EReplyCategory.REPLY_CATEGORY_DEFAULT, "No data")
-                            {
-                                Order = n
-                            };
-                            Links.Add(replychoice);
-                        }
-                    }
-                    else //Create default node.
+                    int n = 0;
+                    foreach (var prop in replytoEntryList)
                     {
                         OutputLink l = new OutputLink
                         {
                             Links = new List<int>(),
-                            InputIndices = new int(),
+                            InputIndices = 1,
                             Edges = new List<DiagEdEdge>(),
-                            Desc = "Out:",
-                            RCat = EReplyCategory.REPLY_CATEGORY_DEFAULT,
-                            node = CreateActionLinkBox()
+                            Desc = n.ToString(),
+                            RCat = EReplyCategory.REPLY_CATEGORY_DEFAULT
                         };
 
-                        l.node.Brush = new SolidBrush(connectionColor);
-                        l.node.Pen = new Pen(connectionColor);
+                        int linkedOp = prop.Value;
+                        l.Links.Add(linkedOp);
+
+                        l.Desc = "E" + linkedOp;
+                        l.node = CreateActionLinkBox();
+                        l.node.Brush = GetCachedSolidBrush(connectionColor);
+                        l.node.Pen = GetCachedPen(connectionColor);
                         l.node.Pickable = false;
                         PPath dragger = CreateActionLinkBox();
                         dragger.Brush = mostlyTransparentBrush;
-                        dragger.Pen = new Pen(connectionColor);
+                        dragger.Pen = GetCachedPen(connectionColor);
                         dragger.X = l.node.X;
                         dragger.Y = l.node.Y;
                         AttachOutputDragHandler(l.node, dragger);
                         l.node.AddChild(dragger);
                         Outlinks.Add(l);
+
+                        //Add to links package (0-based Order matching DiagNodeEntry)
+                        var replychoice = new ReplyChoiceNode(linkedOp, "", -1, EReplyCategory.REPLY_CATEGORY_DEFAULT, "No data")
+                        {
+                            Order = n
+                        };
+                        Links.Add(replychoice);
+                        n++;
                     }
+                }
+                else //Create default node.
+                {
+                    OutputLink l = new OutputLink
+                    {
+                        Links = new List<int>(),
+                        InputIndices = 1,
+                        Edges = new List<DiagEdEdge>(),
+                        Desc = "Out:",
+                        RCat = EReplyCategory.REPLY_CATEGORY_DEFAULT,
+                        node = CreateActionLinkBox()
+                    };
+
+                    l.node.Brush = GetCachedSolidBrush(connectionColor);
+                    l.node.Pen = GetCachedPen(connectionColor);
+                    l.node.Pickable = false;
+                    PPath dragger = CreateActionLinkBox();
+                    dragger.Brush = mostlyTransparentBrush;
+                    dragger.Pen = GetCachedPen(connectionColor);
+                    dragger.X = l.node.X;
+                    dragger.Y = l.node.Y;
+                    AttachOutputDragHandler(l.node, dragger);
+                    l.node.AddChild(dragger);
+                    Outlinks.Add(l);
                 }
             }
         }
@@ -3007,22 +3220,32 @@ namespace LegendaryExplorer.DialogueEditor
     {
         private static readonly Font GraphFont = AppTypography.CreateGraphDrawingFont();
         private static readonly float GraphFontSizeInPoints = GraphFont.SizeInPoints;
-        private readonly Brush black = new SolidBrush(Color.Black);
+        internal static readonly float SingleLineHeight = GraphFont.GetHeight();
+        private static readonly StringFormat NearStringFormat = new() { Alignment = StringAlignment.Near };
+        private static readonly StringFormat CenterStringFormat = new() { Alignment = StringAlignment.Center };
+        private static readonly StringFormat FarStringFormat = new() { Alignment = StringAlignment.Far };
         public bool shadowRendering { get; set; }
 
         public DText(string s, bool shadows = true, float scale = 1)
-            : base(s, new SolidBrush(DObj.boxTextColor), GraphFont, GraphFontSizeInPoints, 0, 0)
+            : base(s, DObj.GetCachedSolidBrush(DObj.boxTextColor), GraphFont, GraphFontSizeInPoints, 0, 0)
         {
             base.GlobalScale = scale;
             shadowRendering = shadows;
         }
 
         public DText(string s, Color c, bool shadows = true, float scale = 1)
-            : base(s, new SolidBrush(c), GraphFont, GraphFontSizeInPoints, 0, 0)
+            : base(s, DObj.GetCachedSolidBrush(c), GraphFont, GraphFontSizeInPoints, 0, 0)
         {
             base.GlobalScale = scale;
             shadowRendering = shadows;
         }
+
+        private static StringFormat GetStringFormat(StringAlignment alignment) => alignment switch
+        {
+            StringAlignment.Center => CenterStringFormat,
+            StringAlignment.Far => FarStringFormat,
+            _ => NearStringFormat
+        };
 
         protected override void Paint(PPaintContext paintContext)
         {
@@ -3036,8 +3259,7 @@ namespace LegendaryExplorer.DialogueEditor
                 {
                     RectangleF shadowbounds = Bounds;
                     shadowbounds.Offset(1, 1);
-                    var stringformat = new StringFormat { Alignment = base.TextAlignment };
-                    g.DrawString(base.Text, base.Font, black, shadowbounds, stringformat);
+                    g.DrawString(base.Text, base.Font, Brushes.Black, shadowbounds, GetStringFormat(base.TextAlignment));
                 }
             }
             base.Paint(paintContext);

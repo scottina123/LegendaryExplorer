@@ -24,13 +24,14 @@
             </ListBox.ItemTemplate>
         </ListBox>
         <DockPanel Grid.Row="2" Margin="0,10,0,0">
-            <TextBlock x:Name="StatusTextBlock" VerticalAlignment="Center" Opacity="0.75"/>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="RenameButton" Content="Rename" Click="RenameButton_Click" IsEnabled="False" MinWidth="80" Margin="4" Padding="8,4"/>
                 <Button x:Name="DeleteButton" Content="Delete" Click="DeleteButton_Click" IsEnabled="False" MinWidth="80" Margin="4" Padding="8,4"/>
                 <Button x:Name="ApplyButton" Content="Apply Node" Click="ApplyButton_Click" IsDefault="True" IsEnabled="False" MinWidth="100" Margin="4" Padding="8,4"/>
                 <Button Content="Cancel" IsCancel="True" MinWidth="80" Margin="4" Padding="8,4"/>
             </StackPanel>
+            <TextBlock x:Name="StatusTextBlock" VerticalAlignment="Center" Margin="0,0,8,0"
+                       TextTrimming="CharacterEllipsis" Opacity="0.75"/>
         </DockPanel>
     </Grid>
 </Window>

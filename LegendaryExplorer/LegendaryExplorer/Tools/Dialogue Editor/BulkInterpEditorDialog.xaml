@@ -67,6 +67,7 @@
                   CanUserAddRows="False"
                   CanUserDeleteRows="False"
                   CanUserReorderColumns="False"
+                  BeginningEdit="InterpGroupsGrid_BeginningEdit"
                   SelectionMode="Single"
                   SelectionUnit="Cell"
                   GridLinesVisibility="All"

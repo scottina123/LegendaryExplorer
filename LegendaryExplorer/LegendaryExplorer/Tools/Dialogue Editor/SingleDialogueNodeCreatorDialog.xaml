@@ -38,11 +38,14 @@
                     Content="..."
                     ToolTip="Find a StringRef by text in the loaded TLKs" />
         </Grid>
-        <TextBlock x:Name="TlkPreviewTextBlock"
-                   Grid.Row="2"
-                   Margin="120,0,0,8"
-                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
-                   TextWrapping="Wrap" />
+        <ScrollViewer Grid.Row="2"
+                      Margin="120,0,0,8"
+                      MaxHeight="72"
+                      VerticalScrollBarVisibility="Auto">
+            <TextBlock x:Name="TlkPreviewTextBlock"
+                       Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                       TextWrapping="Wrap" />
+        </ScrollViewer>
         <TextBlock Grid.Row="3"
                    Margin="0,0,8,0"
                    VerticalAlignment="Center"

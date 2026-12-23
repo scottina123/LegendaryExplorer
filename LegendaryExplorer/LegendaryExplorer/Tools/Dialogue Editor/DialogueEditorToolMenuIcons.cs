@@ -21,7 +21,11 @@ namespace LegendaryExplorer.DialogueEditor
                 string iconKey = SelectedDialogueNode?.FiresConditional == true && Pcc?.Game.IsGame3() == true
                     ? "ConditionalsEditorMenuIcon"
                     : "PlotDatabaseMenuIcon";
-                conditionalItem.Icon = FindResource(iconKey);
+                if (!string.Equals(conditionalItem.Tag as string, iconKey, System.StringComparison.Ordinal))
+                {
+                    conditionalItem.Icon = TryFindResource(iconKey);
+                    conditionalItem.Tag = iconKey;
+                }
             }
         }
     }

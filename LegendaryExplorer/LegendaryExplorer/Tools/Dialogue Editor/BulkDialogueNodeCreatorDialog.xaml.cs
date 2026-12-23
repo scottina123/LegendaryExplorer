@@ -1,4 +1,5 @@
 using LegendaryExplorer.SharedUI;
+using LegendaryExplorerCore.Misc;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -6,6 +7,8 @@ using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.DialogueEditor
@@ -51,7 +54,7 @@ namespace LegendaryExplorer.DialogueEditor
     {
         private const int MaximumRangeSize = 1000;
 
-        public ObservableCollection<BulkDialogueNodeRow> Rows { get; } = new();
+        public ObservableCollectionExtended<BulkDialogueNodeRow> Rows { get; } = new();
         public ObservableCollection<BulkInterpGroupDefinition> CustomGroups { get; } = new();
         public IReadOnlyList<BulkDialogueNodeRow> NodesToCreate { get; private set; }
         public IReadOnlyList<BulkInterpGroupDefinition> CustomGroupsToCreate { get; private set; }
@@ -79,16 +82,17 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
-            Rows.Clear();
             int rowCount = Math.Max(entryTlks.Count, replyTlks.Count);
+            var generatedRows = new List<BulkDialogueNodeRow>(rowCount);
             for (int i = 0; i < rowCount; i++)
             {
-                Rows.Add(new BulkDialogueNodeRow
+                generatedRows.Add(new BulkDialogueNodeRow
                 {
                     EntryTlk = i < entryTlks.Count ? entryTlks[i] : null,
                     ReplyTlk = i < replyTlks.Count ? replyTlks[i] : null
                 });
             }
+            Rows.ReplaceAll(generatedRows);
         }
 
         private bool TryParseRange(string firstText, string lastText, string rangeName, out List<int> tlks)
@@ -156,12 +160,38 @@ namespace LegendaryExplorer.DialogueEditor
             }
         }
 
+        private static bool HasValidationError(DependencyObject root)
+        {
+            if (root == null)
+            {
+                return false;
+            }
+            if (Validation.GetHasError(root))
+            {
+                return true;
+            }
+            int childCount = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < childCount; i++)
+            {
+                if (HasValidationError(VisualTreeHelper.GetChild(root, i)))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void Create_Click(object sender, RoutedEventArgs e)
         {
-            TlkGrid.CommitEdit();
-            TlkGrid.CommitEdit();
-            CustomGroupsGrid.CommitEdit();
-            CustomGroupsGrid.CommitEdit();
+            if (!TlkGrid.CommitEdit(DataGridEditingUnit.Cell, true)
+                || !TlkGrid.CommitEdit(DataGridEditingUnit.Row, true)
+                || HasValidationError(TlkGrid))
+            {
+                MessageBox.Show(this, "One or more TLK cells contain invalid non-numeric values. Fix or clear them before creating nodes.", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            CustomGroupsGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+            CustomGroupsGrid.CommitEdit(DataGridEditingUnit.Row, true);
 
             List<BulkDialogueNodeRow> populatedRows = Rows
                 .Where(row => row.EntryTlk.HasValue || row.ReplyTlk.HasValue)
@@ -195,6 +225,7 @@ namespace LegendaryExplorer.DialogueEditor
                     GroupName = string.IsNullOrWhiteSpace(group.GroupName) ? null : group.GroupName.Trim(),
                     SFXFindActor = string.IsNullOrWhiteSpace(group.SFXFindActor) ? null : group.SFXFindActor.Trim()
                 })
+                .Where(group => group.GroupName != null || group.SFXFindActor != null)
                 .ToList();
             DialogResult = true;
         }

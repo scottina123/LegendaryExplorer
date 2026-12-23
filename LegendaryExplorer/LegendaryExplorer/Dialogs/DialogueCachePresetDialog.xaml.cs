@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.InterpEditor;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
@@ -19,6 +20,7 @@ public partial class DialogueCachePresetDialog : Window
     private readonly Dictionary<Guid, DialogueCachePreset> loadedPresets = [];
     private readonly Dictionary<Guid, Task<DialogueCachePreset>> presetLoadTasks = [];
     private int selectionLoadVersion;
+    private bool isClosed;
 
     public DialogueCachePreset SelectedPreset { get; private set; }
 
@@ -30,9 +32,32 @@ public partial class DialogueCachePresetDialog : Window
         this.saveCurrent = saveCurrent;
         this.canLoad = canLoad;
         SaveCurrentButton.IsEnabled = saveCurrent is not null;
-        presets = SavedDialogueCachePresetManager.LoadHeaders().ToList();
-        RefreshItems();
-        SearchTextBox.Focus();
+        presets = [];
+        Loaded += DialogueCachePresetDialog_Loaded;
+        Closed += (_, _) => isClosed = true;
+    }
+
+    private async void DialogueCachePresetDialog_Loaded(object sender, RoutedEventArgs e)
+    {
+        StatusTextBlock.Text = "Loading saved cache presets...";
+        try
+        {
+            List<DialogueCachePreset> loaded = await Task.Run(() => SavedDialogueCachePresetManager.LoadHeaders().ToList());
+            if (isClosed)
+            {
+                return;
+            }
+            presets = loaded;
+            RefreshItems();
+            SearchTextBox.Focus();
+        }
+        catch (Exception ex)
+        {
+            if (!isClosed)
+            {
+                StatusTextBlock.Text = $"Unable to load cache presets: {ex.Message}";
+            }
+        }
     }
 
     private void SearchTextBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshItems();
@@ -47,7 +72,7 @@ public partial class DialogueCachePresetDialog : Window
         string search = SearchTextBox?.Text.Trim() ?? string.Empty;
         List<DialogueCachePreset> filtered = presets
             .Where(preset => search.Length == 0
-                || preset.Label.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+                || (preset.Label?.Contains(search, StringComparison.CurrentCultureIgnoreCase) ?? false)
                 || (preset.PccName?.Contains(search, StringComparison.CurrentCultureIgnoreCase) ?? false)
                 || (preset.DialogueName?.Contains(search, StringComparison.CurrentCultureIgnoreCase) ?? false)
                 || (preset.SourceFilePath?.Contains(search, StringComparison.CurrentCultureIgnoreCase) ?? false)
@@ -86,30 +111,53 @@ public partial class DialogueCachePresetDialog : Window
         }
 
         StatusTextBlock.Text = $"Loading '{preset.Label}' details...";
-        DialogueCachePreset loaded = loadedPresets.GetValueOrDefault(preset.Id);
-        if (loaded is null)
+        DialogueCachePreset loaded;
+        try
         {
-            if (!presetLoadTasks.TryGetValue(preset.Id, out Task<DialogueCachePreset> loadTask))
+            loaded = loadedPresets.GetValueOrDefault(preset.Id);
+            if (loaded is null)
             {
-                loadTask = Task.Run(() => SavedDialogueCachePresetManager.Load(preset));
-                presetLoadTasks[preset.Id] = loadTask;
+                if (!presetLoadTasks.TryGetValue(preset.Id, out Task<DialogueCachePreset> loadTask))
+                {
+                    loadTask = Task.Run(() => SavedDialogueCachePresetManager.Load(preset));
+                    presetLoadTasks[preset.Id] = loadTask;
+                }
+                loaded = await loadTask;
             }
-            loaded = await loadTask;
         }
-        if (!IsVisible || loadVersion != selectionLoadVersion
-                       || !ReferenceEquals(PresetListBox.SelectedItem, preset))
+        catch (Exception ex)
+        {
+            presetLoadTasks.Remove(preset.Id);
+            if (!isClosed && loadVersion == selectionLoadVersion && ReferenceEquals(PresetListBox.SelectedItem, preset))
+            {
+                StatusTextBlock.Text = $"Unable to read cache preset: {ex.Message}";
+            }
+            return;
+        }
+        if (isClosed || loadVersion != selectionLoadVersion
+                     || !ReferenceEquals(PresetListBox.SelectedItem, preset))
         {
             return;
         }
         if (loaded is null)
         {
+            presetLoadTasks.Remove(preset.Id);
             StatusTextBlock.Text = "This cache file could not be read.";
             return;
         }
 
         loadedPresets[preset.Id] = loaded;
         DialogueTextBlock.Text = $"{loaded.DialogueName} ({loaded.NodeCount} cached node(s))";
-        LoadButton.IsEnabled = canLoad?.Invoke(loaded) ?? false;
+        try
+        {
+            LoadButton.IsEnabled = canLoad?.Invoke(loaded) ?? false;
+        }
+        catch (Exception ex)
+        {
+            LoadButton.IsEnabled = false;
+            StatusTextBlock.Text = $"Unable to validate cache preset: {ex.Message}";
+            return;
+        }
         if (!LoadButton.IsEnabled)
         {
             StatusTextBlock.Text = "This preset belongs to a different PCC, dialogue, or starting node.";
@@ -192,9 +240,26 @@ public partial class DialogueCachePresetDialog : Window
 
     private void PresetListBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        if (FindVisualAncestor<ListBoxItem>(e.OriginalSource as DependencyObject) == null)
+        {
+            return;
+        }
         if (LoadButton.IsEnabled)
         {
             LoadButton_Click(sender, e);
         }
+    }
+
+    private static T FindVisualAncestor<T>(DependencyObject current) where T : DependencyObject
+    {
+        while (current != null)
+        {
+            if (current is T match)
+            {
+                return match;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
     }
 }
