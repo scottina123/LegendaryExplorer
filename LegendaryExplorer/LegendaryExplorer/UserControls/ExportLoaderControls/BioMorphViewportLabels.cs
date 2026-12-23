@@ -34,8 +34,10 @@ public partial class MeshRenderer
     private bool showMorphRegionLabels = Settings.MorphEditor_ShowRegionLabels;
     private object morphRegionHeadSource, morphRegionHairSource;
     private int morphRegionLod = -1;
-    private string morphRegionFeatureNames;
     private bool morphRegionsDirty = true;
+    private bool morphRegionCollectionsWired;
+    private long morphRegionLastNameRevision = -1;
+    private int morphRegionSurfaceRevision;
     private readonly Dictionary<(MorphViewportPickMode Mode, bool Hair, string Name), Color> morphRegionColors = [];
     private readonly List<MorphRegionSurface> morphRegionSurfaces = [];
     private GenericEffect<MeshRenderContext.WorldConstants> morphRegionEffect;
@@ -72,6 +74,7 @@ public partial class MeshRenderer
         internal int SourceVertexCount;
         internal List<Triangle> SourceTriangles;
         internal string[] MaterialKeys;
+        internal long GeometryRevision = -1;
         public void Dispose() => Overlay?.Dispose();
     }
 
@@ -89,19 +92,25 @@ public partial class MeshRenderer
     private void UpdateMorphRegionLabels()
     {
         if (!ShowMorphEditorPanel || !HasMorphEditorData || MeshContext?.Device == null) return;
+        if (!morphRegionCollectionsWired)
+        {
+            morphRegionCollectionsWired = true;
+            MorphFeatureItems.CollectionChanged += (_, _) => morphRegionsDirty = true;
+            MorphSkeletonItems.CollectionChanged += (_, _) => morphRegionsDirty = true;
+        }
         object head = RenderGameShader && GameShaderPreview != null ? GameShaderPreview : LEXPreview;
         object hair = HideMorphHair ? null : RenderGameShader && MorphHairGameShaderPreview != null
             ? MorphHairGameShaderPreview : MorphHairLEXPreview;
-        string featureNames = string.Join("\n", MorphFeatureItems.Select(item => item.Name)) + "\0"
-            + string.Join("\n", MorphSkeletonItems.Select(item => item.Name));
-        if (!morphRegionsDirty && ReferenceEquals(head, morphRegionHeadSource)
-            && ReferenceEquals(hair, morphRegionHairSource) && morphRegionLod == CurrentLOD && morphRegionFeatureNames == featureNames) return;
+        long nameRevision = System.Threading.Volatile.Read(ref MorphRegionEditorItem.NameChangeRevision);
+        if (!morphRegionsDirty && nameRevision == morphRegionLastNameRevision && ReferenceEquals(head, morphRegionHeadSource)
+            && ReferenceEquals(hair, morphRegionHairSource) && morphRegionLod == CurrentLOD) return;
         ClearMorphRegionSurfaces();
         morphRegionsDirty = false;
+        morphRegionLastNameRevision = nameRevision;
         morphRegionHeadSource = head;
         morphRegionHairSource = hair;
         morphRegionLod = CurrentLOD;
-        morphRegionFeatureNames = featureNames;
+        morphRegionSurfaceRevision++;
         AddSurface(head, false);
         AddSurface(hair, true);
         UpdateMorphEditorRegionAccents();
@@ -343,12 +352,16 @@ public partial class MeshRenderer
             morphRegionEffect.PrepDraw(context, morphRegionBlendState, MeshContext.GetWorldConstants(Matrix4x4.Identity));
             foreach (var surface in morphRegionSurfaces)
             {
-                for (int vertex = 0; vertex < surface.Vertices.Length; vertex++)
+                if (surface.GeometryRevision != _morphGeometryRevision)
                 {
-                    var color = surface.OverviewColors[vertex];
-                    surface.Vertices[vertex] = new WorldVertex(surface.Position(vertex), color, Vector3.Zero);
+                    for (int vertex = 0; vertex < surface.Vertices.Length; vertex++)
+                    {
+                        var color = surface.OverviewColors[vertex];
+                        surface.Vertices[vertex] = new WorldVertex(surface.Position(vertex), color, Vector3.Zero);
+                    }
+                    context.UpdateSubresource(surface.Vertices, surface.Overlay.VertexBuffer);
+                    surface.GeometryRevision = _morphGeometryRevision;
                 }
-                context.UpdateSubresource(surface.Vertices, surface.Overlay.VertexBuffer);
                 morphRegionEffect.RenderObject(context, surface.Overlay);
             }
         }

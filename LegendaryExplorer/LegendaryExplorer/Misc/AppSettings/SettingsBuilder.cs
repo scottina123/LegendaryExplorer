@@ -242,6 +242,11 @@ namespace LegendaryExplorer.Misc.AppSettings
             get => _morpheditor_showregionlabels;
             set => SetProperty(ref _morpheditor_showregionlabels, value);
         }
+        private static string _morpheditor_lightingpreset = "Studio";
+        public static string MorphEditor_LightingPreset {
+            get => _morpheditor_lightingpreset;
+            set => SetProperty(ref _morpheditor_lightingpreset, value);
+        }
         private static bool _pathfindingeditor_shownodesizes = false;
         public static bool PathfindingEditor_ShowNodeSizes {
             get => _pathfindingeditor_shownodesizes;
@@ -780,6 +785,7 @@ namespace LegendaryExplorer.Misc.AppSettings
             Meshplorer_ViewWireframeEnabled = TryGetSetting(settingsJson, "meshplorer_viewwireframeenabled", false);
             ActorPreview_BackgroundColor = TryGetSetting(settingsJson, "actorpreview_backgroundcolor", "#999999");
             MorphEditor_ShowRegionLabels = TryGetSetting(settingsJson, "morpheditor_showregionlabels", true);
+            MorphEditor_LightingPreset = TryGetSetting(settingsJson, "morpheditor_lightingpreset", "Studio");
             PathfindingEditor_ShowNodeSizes = TryGetSetting(settingsJson, "pathfindingeditor_shownodesizes", false);
             PathfindingEditor_ShowPathfindingNodesLayer = TryGetSetting(settingsJson, "pathfindingeditor_showpathfindingnodeslayer", true);
             PathfindingEditor_ShowActorsLayer = TryGetSetting(settingsJson, "pathfindingeditor_showactorslayer", false);
@@ -931,6 +937,7 @@ namespace LegendaryExplorer.Misc.AppSettings
                     settingsJson["meshplorer_viewwireframeenabled"] = Meshplorer_ViewWireframeEnabled.ToString();
                     settingsJson["actorpreview_backgroundcolor"] = ActorPreview_BackgroundColor.ToString();
                     settingsJson["morpheditor_showregionlabels"] = MorphEditor_ShowRegionLabels.ToString();
+                    settingsJson["morpheditor_lightingpreset"] = MorphEditor_LightingPreset.ToString();
                     settingsJson["pathfindingeditor_shownodesizes"] = PathfindingEditor_ShowNodeSizes.ToString();
                     settingsJson["pathfindingeditor_showpathfindingnodeslayer"] = PathfindingEditor_ShowPathfindingNodesLayer.ToString();
                     settingsJson["pathfindingeditor_showactorslayer"] = PathfindingEditor_ShowActorsLayer.ToString();

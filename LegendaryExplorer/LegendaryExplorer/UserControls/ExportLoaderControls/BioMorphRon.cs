@@ -67,6 +67,35 @@ public partial class MeshRenderer
         // Library skin paths stay identical across drafts, even when the outer PCC name changes.
         var skin = IsDrellMorph && DrellTint != null || IsProtheanMorph && MorphSkin.Parse(SkinPath) != null
             ? SkinOverride : null;
+        // Sum duplicate feature weights (matching BioMorphHair and randomization) and keep
+        // the last entry for duplicate bones and material overrides (matching live preview).
+        var morphFeatures = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        foreach (MorphFeatureEditorItem feature in MorphFeatureItems)
+        {
+            morphFeatures[feature.Name] = morphFeatures.GetValueOrDefault(feature.Name) + feature.Value;
+        }
+        var offsetBones = new Dictionary<string, Vector3>(StringComparer.OrdinalIgnoreCase);
+        foreach (MorphBoneEditorItem bone in MorphSkeletonItems)
+        {
+            offsetBones[bone.Name] = bone.Position;
+        }
+        var scalarParameters = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        foreach (MorphScalarOverrideItem scalar in MorphScalarOverrides)
+        {
+            scalarParameters[scalar.Name] = scalar.Value;
+        }
+        var vectorParameters = new Dictionary<string, LinearColor>(StringComparer.OrdinalIgnoreCase);
+        foreach (MorphColorOverrideItem color in MorphColorOverrides)
+        {
+            vectorParameters[color.Name] = color.Value;
+        }
+        var textureParameters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (MorphTextureOverrideItem texture in MorphTextureOverrides)
+        {
+            textureParameters[texture.Name] = texture == skin
+                ? SkinPath
+                : texture.ImportedAssetPath ?? MorphRonAssetPath(texture.EntryIndex);
+        }
         return new HeadMorph
         {
             HairMesh = RemoveMorphHairMesh ? "None" : MorphRonAssetPath(IsMorphDraft
@@ -74,13 +103,12 @@ public partial class MeshRenderer
             AccessoryMeshes = ImportedMorphAccessoryPaths?.ToList() ?? (IsMorphDraft
                 ? draft.GetProp<ArrayProperty<ObjectProperty>>("m_oOtherMeshes")?.Select(mesh => MorphRonAssetPath(mesh.Value)).ToList()
                 : loadedMorphGear?.Select(MorphRonAssetPath).ToList()) ?? [],
-            MorphFeatures = MorphFeatureItems.ToDictionary(feature => feature.Name, feature => feature.Value),
-            OffsetBones = MorphSkeletonItems.ToDictionary(bone => bone.Name, bone => bone.Position),
+            MorphFeatures = morphFeatures,
+            OffsetBones = offsetBones,
             Lod0Vertices = Lod(0), Lod1Vertices = Lod(1), Lod2Vertices = Lod(2), Lod3Vertices = Lod(3),
-            ScalarParameters = MorphScalarOverrides.ToDictionary(scalar => scalar.Name, scalar => scalar.Value),
-            VectorParameters = MorphColorOverrides.ToDictionary(color => color.Name, color => color.Value),
-            TextureParameters = MorphTextureOverrides.ToDictionary(texture => texture.Name,
-                texture => texture == skin ? SkinPath : texture.ImportedAssetPath ?? MorphRonAssetPath(texture.EntryIndex))
+            ScalarParameters = scalarParameters,
+            VectorParameters = vectorParameters,
+            TextureParameters = textureParameters
         };
 
         List<Vector3> Lod(int index) => index < WorkingMorphLods.Length ? [.. WorkingMorphLods[index] ?? []] : [];

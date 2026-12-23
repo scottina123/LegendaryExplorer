@@ -144,6 +144,20 @@
                                           Visibility="{Binding ShowMorphEditorPanel, Converter={StaticResource BoolToVisibilityConverter}}"
                                           VerticalAlignment="Center" Margin="8,0,2,0"
                                           ToolTip="Show persistent colored labels and matching affected areas on the morph"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,2,0"
+                                            Visibility="{Binding IsMorphEditorMode, Converter={StaticResource BoolToVisibilityConverter}}"
+                                            ToolTip="Choose the preview lighting preset (from LE BioMorphFace Editor). Only affects the viewport.">
+                                    <TextBlock Text="Lighting:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                    <ComboBox x:Name="MorphLightingPresetComboBox" Width="116" FontSize="11"
+                                              ItemsSource="{Binding MorphLightingPresets}"
+                                              SelectedItem="{Binding SelectedMorphLightingPreset, Mode=TwoWay}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Name}" ToolTip="{Binding Description}"/>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </StackPanel>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,2">
                                 <ComboBox Name="LODPicker_ComboBox" VerticalAlignment="Center" HorizontalAlignment="Left" FontSize="11" Width="55" ItemsSource="{Binding LODPicker}"
@@ -835,6 +849,74 @@
                     <Canvas x:Name="MorphRegionCalloutCanvas" ClipToBounds="True"
                             Visibility="{Binding ShowMorphRegionLabels, Converter={StaticResource BoolToVisibilityConverter}}"/>
                 </Grid>
+                <Border x:Name="MorphAlignmentScarPanel" Panel.ZIndex="5"
+                        VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="10" Padding="8,6"
+                        Width="256" CornerRadius="4" BorderThickness="1"
+                        Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                        Visibility="{Binding CanPreviewMorphAlignmentScars, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <Button DockPanel.Dock="Right" Content="Reset" Padding="5,1" FontSize="11"
+                                    Click="ResetMorphAlignmentScars_Click"
+                                    Visibility="{Binding MorphAlignmentScarsEnabled, Converter={StaticResource BoolToVisibilityConverter}}"
+                                    ToolTip="Disable alignment scar preview and restore the morph's authored textures."/>
+                            <CheckBox x:Name="MorphAlignmentScarsCheckbox" Content="Alignment scars" FontWeight="SemiBold"
+                                      IsChecked="{Binding MorphAlignmentScarsEnabled, Mode=TwoWay}"
+                                      VerticalAlignment="Center"
+                                      ToolTip="Preview Mass Effect 2/3 Paragon and Renegade facial scars and glowing eyes. Preview only; does not modify the morph."/>
+                        </DockPanel>
+                        <TextBlock x:Name="MorphAlignmentScarStageLabel" Text="{Binding MorphAlignmentScarLabel}"
+                                   FontSize="11" Opacity="0.82" Margin="0,0,0,4"/>
+                        <Grid Margin="0,0,0,2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0" Content="Paragon" Padding="5,1" FontSize="11" Margin="0,0,5,0"
+                                    Click="SetMorphAlignmentParagon_Click"
+                                    BorderBrush="#FF2B7DE9"
+                                    ToolTip="Preview Stage 1 (Paragon / healed scars)"/>
+                            <Grid Grid.Column="1" VerticalAlignment="Center">
+                                <Border Height="5" CornerRadius="2.5" VerticalAlignment="Center" IsHitTestVisible="False">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                            <GradientStop Color="#FF2B7DE9" Offset="0"/>
+                                            <GradientStop Color="#FF7B5EA7" Offset="0.5"/>
+                                            <GradientStop Color="#FFD92B2B" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+                                <Slider x:Name="MorphAlignmentScarsSlider" Minimum="0" Maximum="100"
+                                        TickFrequency="25" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                        Value="{Binding MorphAlignmentRenegadePercent, Mode=TwoWay}"
+                                        VerticalAlignment="Center"
+                                        ToolTip="Drag left for Paragon (healed) or right for Renegade (glowing scars and eyes)."/>
+                            </Grid>
+                            <Button Grid.Column="2" Content="Renegade" Padding="5,1" FontSize="11" Margin="5,0,0,0"
+                                    Click="SetMorphAlignmentRenegade_Click"
+                                    BorderBrush="#FFD92B2B"
+                                    ToolTip="Preview Stage 5 (Full Renegade scars and glowing eyes)"/>
+                        </Grid>
+                        <TextBlock Text="{Binding MorphAlignmentScarStatus}" FontSize="11" Foreground="DarkOrange"
+                                   TextWrapping="Wrap" Margin="0,3,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding MorphAlignmentScarStatus}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding MorphAlignmentScarStatus}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
                 <TextBlock Panel.ZIndex="5" Text="{Binding ModelPreviewStatus}" Margin="8,42,8,0"
                            Foreground="White" Background="#B320242A" Padding="5"
                            VerticalAlignment="Top" HorizontalAlignment="Left" TextWrapping="Wrap" IsHitTestVisible="False"

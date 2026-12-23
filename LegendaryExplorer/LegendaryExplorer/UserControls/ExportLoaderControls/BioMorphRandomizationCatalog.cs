@@ -54,8 +54,25 @@ internal static class BioMorphRandomizationCatalog
         }
 
         long databaseStamp = File.GetLastWriteTimeUtc(databasePath).Ticks;
-        string cacheKey = $"{game}|{databasePath}|{databaseStamp}";
-        AssetDB database = await DatabaseTasks.GetOrAdd(cacheKey, _ => LoadDatabaseAsync(databasePath, game));
+        string gamePrefix = $"{game}|";
+        string cacheKey = $"{gamePrefix}{databasePath}|{databaseStamp}";
+        foreach (string staleKey in DatabaseTasks.Keys.Where(key =>
+                     key.StartsWith(gamePrefix, StringComparison.OrdinalIgnoreCase)
+                     && !key.Equals(cacheKey, StringComparison.OrdinalIgnoreCase)).ToArray())
+        {
+            DatabaseTasks.TryRemove(staleKey, out _);
+        }
+        Task<AssetDB> databaseTask = DatabaseTasks.GetOrAdd(cacheKey, _ => LoadDatabaseAsync(databasePath, game));
+        AssetDB database;
+        try
+        {
+            database = await databaseTask;
+        }
+        catch
+        {
+            DatabaseTasks.TryRemove(new KeyValuePair<string, Task<AssetDB>>(cacheKey, databaseTask));
+            throw;
+        }
         if (!string.Equals(database.DatabaseVersion, AssetDatabaseWindow.dbCurrentBuild, StringComparison.Ordinal))
         {
             return new BioMorphReferenceCatalog(species, [],
@@ -79,12 +96,9 @@ internal static class BioMorphRandomizationCatalog
             .Select(face => new BioMorphReferenceFace(
                 GetSourceName(database, face),
                 face.BaseHeadName,
-                (face.Features ?? []).ToDictionary(feature => feature.Name, feature => feature.Value, StringComparer.OrdinalIgnoreCase),
-                (face.ScalarOverrides ?? []).ToDictionary(scalar => scalar.Name, scalar => scalar.Value, StringComparer.OrdinalIgnoreCase),
-                (face.ColorOverrides ?? []).ToDictionary(
-                    color => color.Name,
-                    color => new BioMorphReferenceColor(color.R, color.G, color.B, color.A),
-                    StringComparer.OrdinalIgnoreCase)))
+                BuildFeatureDictionary(face.Features),
+                BuildScalarDictionary(face.ScalarOverrides),
+                BuildColorDictionary(face.ColorOverrides)))
             .Where(face => (face.Features.Count > 0 || face.ScalarOverrides.Count > 0 || face.ColorOverrides.Count > 0)
                            && face.Features.Values.All(value => float.IsFinite(value) && Math.Abs(value) <= 2f)
                            && face.ScalarOverrides.Values.All(float.IsFinite)
@@ -98,6 +112,42 @@ internal static class BioMorphRandomizationCatalog
             ? new BioMorphReferenceCatalog(species, faces)
             : new BioMorphReferenceCatalog(species, [],
                 $"The {game} Asset Database contains no official {species.ToDisplayName()} morph profiles.");
+    }
+
+    private static Dictionary<string, float> BuildFeatureDictionary(BioMorphFeatureRecord[] features)
+    {
+        var result = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        if (features is null) return result;
+        foreach (BioMorphFeatureRecord feature in features)
+        {
+            if (string.IsNullOrWhiteSpace(feature.Name)) continue;
+            result[feature.Name] = result.GetValueOrDefault(feature.Name) + feature.Value;
+        }
+        return result;
+    }
+
+    private static Dictionary<string, float> BuildScalarDictionary(BioMorphScalarRecord[] scalars)
+    {
+        var result = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        if (scalars is null) return result;
+        foreach (BioMorphScalarRecord scalar in scalars)
+        {
+            if (string.IsNullOrWhiteSpace(scalar.Name)) continue;
+            result[scalar.Name] = scalar.Value;
+        }
+        return result;
+    }
+
+    private static Dictionary<string, BioMorphReferenceColor> BuildColorDictionary(BioMorphColorRecord[] colors)
+    {
+        var result = new Dictionary<string, BioMorphReferenceColor>(StringComparer.OrdinalIgnoreCase);
+        if (colors is null) return result;
+        foreach (BioMorphColorRecord color in colors)
+        {
+            if (string.IsNullOrWhiteSpace(color.Name)) continue;
+            result[color.Name] = new BioMorphReferenceColor(color.R, color.G, color.B, color.A);
+        }
+        return result;
     }
 
     private static async Task<AssetDB> LoadDatabaseAsync(string databasePath, MEGame game)

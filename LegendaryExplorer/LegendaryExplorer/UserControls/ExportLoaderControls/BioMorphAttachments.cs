@@ -27,6 +27,8 @@ public partial class MeshRenderer
         public ModelPreview<WorldVertex> StandardPreview;
         public ModelPreview<LEVertex> GamePreview;
         public MorphFaceFxPlayer Player;
+        public bool[] GameLodDirty = [];
+        public bool[] StandardLodDirty = [];
 
         public void Dispose()
         {
@@ -79,14 +81,44 @@ public partial class MeshRenderer
         return string.Join(" ", load.AttachmentErrors);
     }
 
+    private void FlushDirtyMorphAttachmentGeometry()
+    {
+        if (morphAttachments.Count == 0) return;
+        bool needUpdate = false;
+        foreach (var item in morphAttachments)
+        {
+            if (item.Positions.Length == 0) continue;
+            int lod = Math.Clamp(CurrentLOD, 0, item.Positions.Length - 1);
+            bool needGame = RenderGameShader && item.GamePreview is not null && lod < item.GameLodDirty.Length && item.GameLodDirty[lod];
+            bool needStandard = (RenderSolid || RenderWireframe) && item.StandardPreview is not null && lod < item.StandardLodDirty.Length && item.StandardLodDirty[lod];
+            if (needGame || needStandard)
+            {
+                needUpdate = true;
+                break;
+            }
+        }
+        if (needUpdate) UpdateMorphAttachmentGeometry(currentLodOnly: true);
+    }
+
     private void UpdateMorphAttachmentGeometry(bool currentLodOnly = false)
     {
         if (morphAttachments.Count == 0) return;
-        var positions = MorphSkeletonItems.GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Last().Position, StringComparer.OrdinalIgnoreCase);
+        var positions = new Dictionary<string, Vector3>(StringComparer.OrdinalIgnoreCase);
+        foreach (MorphBoneEditorItem item in MorphSkeletonItems)
+        {
+            positions[item.Name] = item.Position;
+        }
         foreach (var item in morphAttachments)
         {
             if (item.Bind.Length == 0) continue;
+            if (item.GameLodDirty.Length != item.Positions.Length)
+            {
+                item.GameLodDirty = new bool[item.Positions.Length];
+                item.StandardLodDirty = new bool[item.Positions.Length];
+            }
+            Array.Fill(item.GameLodDirty, true);
+            Array.Fill(item.StandardLodDirty, true);
+
             for (int i = 0; i < item.Edited.Length; i++)
                 item.Edited[i].Position = positions.GetValueOrDefault(item.Bind[i].Name.Instanced, item.Bind[i].Position);
 
@@ -98,19 +130,31 @@ public partial class MeshRenderer
             }
             else matrices = ComputeSkinningMatrices(item.Bind, item.Edited);
 
+            bool updateGame = RenderGameShader && item.GamePreview is not null;
+            bool updateStandard = (RenderSolid || RenderWireframe || !updateGame) && item.StandardPreview is not null;
+            int targetLod = Math.Clamp(CurrentLOD, 0, Math.Max(0, item.Positions.Length - 1));
             for (int lod = 0; lod < item.Positions.Length; lod++)
             {
-                if (currentLodOnly && lod != Math.Min(CurrentLOD, item.Positions.Length - 1)) continue;
-                var game = item.GamePreview?.LODs.ElementAtOrDefault(lod)?.Mesh;
-                var standard = item.StandardPreview?.LODs.ElementAtOrDefault(lod)?.Mesh;
+                if (lod != targetLod) continue;
+                var game = updateGame ? item.GamePreview?.LODs.ElementAtOrDefault(lod)?.Mesh : null;
+                var standard = updateStandard ? item.StandardPreview?.LODs.ElementAtOrDefault(lod)?.Mesh : null;
+                if (game is null && standard is null) continue;
                 for (int i = 0; i < item.Positions[lod].Length; i++)
                 {
                     var position = SkinPosition(item.Positions[lod][i], lod, i, matrices, item.Influences);
-                    if (i < game?.Vertices.Count) game.Vertices[i] = game.Vertices[i].WithPosition(position);
-                    if (i < standard?.Vertices.Count) standard.Vertices[i] = standard.Vertices[i].WithPosition(position);
+                    if (game is not null && i < game.Vertices.Count) game.Vertices[i] = game.Vertices[i].WithPosition(position);
+                    if (standard is not null && i < standard.Vertices.Count) standard.Vertices[i] = standard.Vertices[i].WithPosition(position);
                 }
-                game?.RebuildBuffer(MeshContext.Device);
-                standard?.RebuildBuffer(MeshContext.Device);
+                if (game is not null)
+                {
+                    UploadMorphMeshVertices(game);
+                    item.GameLodDirty[lod] = false;
+                }
+                if (standard is not null)
+                {
+                    UploadMorphMeshVertices(standard);
+                    item.StandardLodDirty[lod] = false;
+                }
             }
         }
     }

@@ -59,6 +59,7 @@ public class Mesh<TVertex> : IDisposable, IShaderPrimitive, ISharedGeometry wher
     private int disposed;
 
     private bool _isDynamic;
+    public bool IsDynamic => _isDynamic;
 
     public BoxSphereBounds BaseBounds;
 

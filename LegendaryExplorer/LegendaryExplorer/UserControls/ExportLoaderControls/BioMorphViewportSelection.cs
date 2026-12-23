@@ -32,6 +32,7 @@ public partial class MeshRenderer
     private sealed record MorphViewportHit(bool Hair, int Lod, int A, int B, int C, Vector3 Barycentric,
         float Distance, string MaterialName, ExportEntry MaterialExport, MaterialRenderProxy MaterialProxy, int TriangleIndex = -1);
 
+    private readonly Dictionary<ExportEntry, MaterialRenderProxy> morphFallbackMaterialProxies = [];
     private MorphViewportHit morphViewportHit;
     private MorphViewportPickMode morphViewportPickMode;
     private MorphViewportMatch selectedMorphViewportMatch;
@@ -41,8 +42,8 @@ public partial class MeshRenderer
     public bool HasMorphViewportMatches => MorphViewportMatches.Count > 0;
     public bool HasMorphViewportSelection => morphViewportHit != null;
     public bool CanAddMorphViewportSelection => CanEditMorph && SelectedMorphViewportMatch is { } match
-        && (match.Mode == MorphViewportPickMode.Features && !MorphFeatureItems.Any(item => item.Name == match.Name)
-            || match.Mode == MorphViewportPickMode.Skeleton && !MorphSkeletonItems.Any(item => item.Name == match.Name));
+        && (match.Mode == MorphViewportPickMode.Features && !MorphFeatureItems.Any(item => item.Name.Equals(match.Name, StringComparison.OrdinalIgnoreCase))
+            || match.Mode == MorphViewportPickMode.Skeleton && !MorphSkeletonItems.Any(item => item.Name.Equals(match.Name, StringComparison.OrdinalIgnoreCase)));
     public string AddMorphViewportSelectionText => MorphViewportPickMode == MorphViewportPickMode.Skeleton
         ? "Add selected bone override" : "Add selected feature";
     public string MorphViewportPickHelp => MorphViewportPickMode switch
@@ -300,7 +301,11 @@ public partial class MeshRenderer
                 material = shaderMaterial.RenderMaterial as MaterialRenderProxy;
             if (material == null && hit.MaterialExport is { } export)
             {
-                material = new MaterialRenderProxy(MeshContext, export);
+                if (!morphFallbackMaterialProxies.TryGetValue(export, out material))
+                {
+                    material = new MaterialRenderProxy(MeshContext, export);
+                    morphFallbackMaterialProxies[export] = material;
+                }
             }
             matches.Add(new MorphViewportMatch
             {
@@ -358,12 +363,24 @@ public partial class MeshRenderer
         MorphViewportMarker.Visibility = Visibility.Collapsed;
         if (morphViewportHit is not { } hit || !ShowMorphEditorPanel || SceneViewer.ActualWidth <= 0
             || SceneViewer.ActualHeight <= 0 || hit.Hair && HideMorphHair) return;
-        var preview = hit.Hair ? MorphHairLEXPreview : LEXPreview;
-        if (preview == null || hit.Lod >= preview.LODs.Count) return;
-        var vertices = preview.LODs[hit.Lod].Mesh.Vertices;
-        if (hit.A >= vertices.Count || hit.B >= vertices.Count || hit.C >= vertices.Count) return;
-        Vector3 position = vertices[hit.A].Position * hit.Barycentric.X + vertices[hit.B].Position * hit.Barycentric.Y
-                           + vertices[hit.C].Position * hit.Barycentric.Z;
+        Vector3 position;
+        if (RenderGameShader && (hit.Hair ? MorphHairGameShaderPreview : GameShaderPreview) is { } gamePreview
+            && hit.Lod < gamePreview.LODs.Count)
+        {
+            var vertices = gamePreview.LODs[hit.Lod].Mesh.Vertices;
+            if (hit.A >= vertices.Count || hit.B >= vertices.Count || hit.C >= vertices.Count) return;
+            position = vertices[hit.A].Position * hit.Barycentric.X + vertices[hit.B].Position * hit.Barycentric.Y
+                       + vertices[hit.C].Position * hit.Barycentric.Z;
+        }
+        else
+        {
+            var preview = hit.Hair ? MorphHairLEXPreview : LEXPreview;
+            if (preview == null || hit.Lod >= preview.LODs.Count) return;
+            var vertices = preview.LODs[hit.Lod].Mesh.Vertices;
+            if (hit.A >= vertices.Count || hit.B >= vertices.Count || hit.C >= vertices.Count) return;
+            position = vertices[hit.A].Position * hit.Barycentric.X + vertices[hit.B].Position * hit.Barycentric.Y
+                       + vertices[hit.C].Position * hit.Barycentric.Z;
+        }
         Vector4 clip = Vector4.Transform(new Vector4(position, 1), MeshContext.Camera.ViewMatrix * MeshContext.Camera.ProjectionMatrix);
         if (clip.W <= 0 || clip.Z < 0 || clip.Z > clip.W || Math.Abs(clip.X) > clip.W || Math.Abs(clip.Y) > clip.W) return;
         double x = (clip.X / clip.W + 1) * SceneViewer.ActualWidth / 2;

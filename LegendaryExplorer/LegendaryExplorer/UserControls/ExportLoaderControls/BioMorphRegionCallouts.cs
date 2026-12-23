@@ -14,6 +14,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls;
 
 public abstract class MorphRegionEditorItem : NotifyPropertyChangedBase
 {
+    internal static long NameChangeRevision;
     private IReadOnlyList<MorphViewportRegion> regionSwatches = [];
     private bool isViewportSelected;
     public IReadOnlyList<MorphViewportRegion> RegionSwatches
@@ -44,6 +45,12 @@ public partial class MeshRenderer
 
     private readonly Dictionary<MorphViewportRegion, MorphRegionCallout> morphRegionCallouts = [];
     private long morphRegionVisibilityCheck;
+    private Matrix4x4 morphCalloutLastViewProjection;
+    private Size morphCalloutLastViewport;
+    private long morphCalloutLastGeometryRevision = -1;
+    private int morphCalloutLastSurfaceRevision = -1;
+    private MorphViewportRegion morphCalloutLastSelectedRegion;
+    private bool morphCalloutAnchorsDirty = true;
 
     private MorphViewportRegion GetPaintedMorphRegion(MorphViewportHit hit)
     {
@@ -130,14 +137,18 @@ public partial class MeshRenderer
         morphRegionCallouts.Clear();
         MorphRegionCalloutCanvas?.Children.Clear();
         morphRegionVisibilityCheck = 0;
+        morphCalloutLastGeometryRevision = -1;
+        morphCalloutLastSurfaceRevision = -1;
+        morphCalloutLastSelectedRegion = null;
+        morphCalloutAnchorsDirty = true;
     }
 
-    private bool ProjectMorphRegionPoint(Vector3 position, out Point point)
+    private bool ProjectMorphRegionPoint(Vector3 position, Matrix4x4 viewProjection, double width, double height, out Point point)
     {
-        var clip = Vector4.Transform(new Vector4(position, 1), MeshContext.Camera.ViewMatrix * MeshContext.Camera.ProjectionMatrix);
+        var clip = Vector4.Transform(new Vector4(position, 1), viewProjection);
         point = default;
         if (!float.IsFinite(clip.W) || clip.W <= 0 || clip.Z < 0 || clip.Z > clip.W) return false;
-        point = new Point((clip.X / clip.W + 1) * SceneViewer.ActualWidth / 2, (1 - clip.Y / clip.W) * SceneViewer.ActualHeight / 2);
+        point = new Point((clip.X / clip.W + 1) * width / 2, (1 - clip.Y / clip.W) * height / 2);
         return double.IsFinite(point.X) && double.IsFinite(point.Y);
     }
 
@@ -146,22 +157,45 @@ public partial class MeshRenderer
         if (MorphRegionCalloutCanvas == null || !ShowMorphEditorPanel || !ShowMorphRegionLabels || SceneViewer == null
             || SceneViewer.ActualWidth <= 0 || SceneViewer.ActualHeight <= 0) return;
         var viewport = new Size(SceneViewer.ActualWidth, SceneViewer.ActualHeight);
-        if (Environment.TickCount64 >= morphRegionVisibilityCheck)
+        Matrix4x4 viewProjection = MeshContext.Camera.ViewMatrix * MeshContext.Camera.ProjectionMatrix;
+        MorphViewportRegion selected = FindSelectedMorphRegion();
+        bool viewOrGeometryChanged = viewProjection != morphCalloutLastViewProjection
+            || viewport != morphCalloutLastViewport
+            || _morphGeometryRevision != morphCalloutLastGeometryRevision
+            || morphRegionSurfaceRevision != morphCalloutLastSurfaceRevision;
+        if (viewOrGeometryChanged)
         {
-            RefreshVisibleMorphRegionAnchors(viewport);
-            morphRegionVisibilityCheck = Environment.TickCount64 + 150;
+            morphCalloutAnchorsDirty = true;
         }
-        var visible = new List<(MorphRegionCallout Callout, Point Anchor)>();
+        bool selectionChanged = !ReferenceEquals(selected, morphCalloutLastSelectedRegion);
+        if (!viewOrGeometryChanged && !selectionChanged && !morphCalloutAnchorsDirty)
+        {
+            return;
+        }
+        if (morphCalloutAnchorsDirty && Environment.TickCount64 >= morphRegionVisibilityCheck)
+        {
+            RefreshVisibleMorphRegionAnchors(viewport, viewProjection);
+            morphRegionVisibilityCheck = Environment.TickCount64 + 150;
+            morphCalloutAnchorsDirty = false;
+        }
+        morphCalloutLastViewProjection = viewProjection;
+        morphCalloutLastViewport = viewport;
+        morphCalloutLastGeometryRevision = _morphGeometryRevision;
+        morphCalloutLastSurfaceRevision = morphRegionSurfaceRevision;
+        morphCalloutLastSelectedRegion = selected;
+
+        var visible = new List<(MorphRegionCallout Callout, Point Anchor)>(morphRegionCallouts.Count);
+        var viewportRect = new Rect(viewport);
         foreach (var callout in morphRegionCallouts.Values)
         {
             int corner = callout.Triangle * 3;
             var center = callout.Surface.Position(corner) * callout.Barycentric.X
                 + callout.Surface.Position(corner + 1) * callout.Barycentric.Y + callout.Surface.Position(corner + 2) * callout.Barycentric.Z;
-            if (ProjectMorphRegionPoint(center, out var anchor) && new Rect(viewport).Contains(anchor)) visible.Add((callout, anchor));
+            if (ProjectMorphRegionPoint(center, viewProjection, viewport.Width, viewport.Height, out var anchor) && viewportRect.Contains(anchor))
+                visible.Add((callout, anchor));
             else SetVisible(callout, false);
         }
         var positions = MorphRegionCalloutLayout.Place(viewport, visible.Select(item => item.Anchor).ToArray());
-        var selected = FindSelectedMorphRegion();
         for (int index = 0; index < visible.Count; index++)
         {
             var (callout, anchor) = visible[index];
@@ -173,10 +207,9 @@ public partial class MeshRenderer
             Canvas.SetLeft(callout.Caption, bounds.X);
             Canvas.SetTop(callout.Caption, bounds.Y);
             double x = anchor.X < bounds.X + bounds.Width / 2 ? bounds.Left : bounds.Right;
-            foreach (var line in new[] { callout.Shadow, callout.Leader })
-            {
-                line.X1 = anchor.X; line.Y1 = anchor.Y; line.X2 = x; line.Y2 = bounds.Y + bounds.Height / 2;
-            }
+            double midY = bounds.Y + bounds.Height / 2;
+            callout.Shadow.X1 = anchor.X; callout.Shadow.Y1 = anchor.Y; callout.Shadow.X2 = x; callout.Shadow.Y2 = midY;
+            callout.Leader.X1 = anchor.X; callout.Leader.Y1 = anchor.Y; callout.Leader.X2 = x; callout.Leader.Y2 = midY;
             Canvas.SetLeft(callout.Dot, anchor.X - 3);
             Canvas.SetTop(callout.Dot, anchor.Y - 3);
         }
@@ -188,20 +221,21 @@ public partial class MeshRenderer
         }
     }
 
-    private void RefreshVisibleMorphRegionAnchors(Size viewport)
+    private void RefreshVisibleMorphRegionAnchors(Size viewport, Matrix4x4 viewProjection)
     {
         var candidates = new Dictionary<MorphViewportRegion, List<(MorphRegionSurface Surface, int Triangle, Point Point, double Area)>>();
+        var viewportRect = new Rect(viewport);
         foreach (var surface in morphRegionSurfaces)
             for (int triangle = 0; triangle < surface.TriangleOwners.Length; triangle++)
             {
                 int owner = surface.TriangleOwners[triangle];
                 if (owner < 0) continue;
                 int corner = triangle * 3;
-                if (!ProjectMorphRegionPoint(surface.Position(corner), out var a)
-                    || !ProjectMorphRegionPoint(surface.Position(corner + 1), out var b)
-                    || !ProjectMorphRegionPoint(surface.Position(corner + 2), out var c)) continue;
+                if (!ProjectMorphRegionPoint(surface.Position(corner), viewProjection, viewport.Width, viewport.Height, out var a)
+                    || !ProjectMorphRegionPoint(surface.Position(corner + 1), viewProjection, viewport.Width, viewport.Height, out var b)
+                    || !ProjectMorphRegionPoint(surface.Position(corner + 2), viewProjection, viewport.Width, viewport.Height, out var c)) continue;
                 var point = new Point((a.X + b.X + c.X) / 3, (a.Y + b.Y + c.Y) / 3);
-                if (!new Rect(viewport).Contains(point)) continue;
+                if (!viewportRect.Contains(point)) continue;
                 double area = Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X));
                 if (area < 0.5) continue;
                 var region = surface.Regions[owner];

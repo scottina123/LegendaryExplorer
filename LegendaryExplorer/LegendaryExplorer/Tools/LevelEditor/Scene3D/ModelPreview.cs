@@ -226,6 +226,13 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
                                           || (context.UsesLevelLighting && lod.LightEnvironment.Settings.CinematicLightRig is not null));
         LightEnvironmentLighting lightEnvironment = canUseLightEnvironment
             ? lod.LightEnvironment.GetLighting() : null;
+        PreviewRigEvaluation previewRig = null;
+        if (lightEnvironment is null && !usesLevelLighting && lod.LightEnvironment is null
+            && !material.IsUnlit && !context.IsUnlit && context.Lighting.HasMultiLightRig)
+        {
+            previewRig = context.Lighting.EvaluateRig(context.Camera);
+            lightEnvironment = previewRig?.BasePassLighting;
+        }
         if (lightEnvironment is not null && DrawsInTranslucentPass)
             lightEnvironment = lightEnvironment.ForTranslucentPass();
         if (lightEnvironment is not null && lod.LightEnvironmentPrimitive is { } primitive && lod.LightEnvironment.LevelPackage is { } level)
@@ -285,6 +292,15 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
         {
             context.QueuePostModulatedShadowPass(() => DrawSHLightPass(lod, s, context, material, shLightPassShaders.vertexShader, shLightPassShaders.pixelShader,
                 shIncidentLighting));
+        }
+        if (previewRig is not null && DrawsInTranslucentPass && mesh.Decal is null && previewRig.AdditionalLights.Length > 0
+            && material.GetLightShaders(SceneLightType.Directional, StaticShadowingType.None) is ({ } translucentVs, { } translucentPs))
+        {
+            foreach (SceneLight light in previewRig.AdditionalLights)
+            {
+                DrawLightPass(lod, s, context, material, new LightInteraction(light, StaticShadowingType.None, null, null),
+                    translucentVs, translucentPs, lightAttenuation: null, translucentPreviewLight: true);
+            }
         }
         return true;
     }
@@ -347,11 +363,22 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
     public override void RenderLighting(ModelPreviewLOD<LEVertex> lod, ModelPreviewSection s, MeshRenderContext context)
     {
         var material = (MaterialRenderProxy)Material;
+        bool usesMultiLightPreview = !UsesLevelLighting(lod, material, context) && lod.LightEnvironment is null
+            && !context.IsUnlit && context.Lighting.HasMultiLightRig;
         //UE3 renders lit translucency differently, and unlit materials have no light shaders
         bool hasCinematicRig = context.UsesLevelLighting && lod.LightEnvironment?.Settings.CinematicLightRig is not null;
-        if (!context.UseGameShaders || (!context.IsLevelLightingActive && !hasCinematicRig) || context.Wireframe || DrawsInTranslucentPass && lod.Mesh.Decal is null
-            || material.IsUnlit || !material.CanRenderWithGameShaders)
+        if (!context.UseGameShaders || (!context.IsLevelLightingActive && !hasCinematicRig && !usesMultiLightPreview) || context.Wireframe
+            || DrawsInTranslucentPass && lod.Mesh.Decal is null || material.IsUnlit || !material.CanRenderWithGameShaders)
         {
+            return;
+        }
+        if (usesMultiLightPreview)
+        {
+            if (context.Lighting.EvaluateRig(context.Camera) is { } previewRig)
+            {
+                foreach (SceneLight light in previewRig.AdditionalLights)
+                    Queue(new LightInteraction(light, StaticShadowingType.None, null, null));
+            }
             return;
         }
         if (lod.LightEnvironment?.GetLighting() is { } environment && !UsesLevelLighting(lod, material, context))
@@ -394,7 +421,7 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
     }
 
     private static void DrawLightPass(ModelPreviewLOD<LEVertex> lod, ModelPreviewSection s, MeshRenderContext context, MaterialRenderProxy material, LightInteraction interaction,
-        Shader vertexShader, Shader pixelShader, ShaderResourceView lightAttenuation)
+        Shader vertexShader, Shader pixelShader, ShaderResourceView lightAttenuation, bool translucentPreviewLight = false)
     {
         if (!material.CanRenderWithGameShaders)
         {
@@ -406,15 +433,15 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
         {
             context.ImmediateContext.InputAssembler.SetVertexBuffers(MeshStaticLighting.VertexStreamSlot,
                 new VertexBufferBinding(lod.StaticLighting?.VertexStream, MeshStaticLighting.VertexStreamStride, 0));
-            context.ImmediateContext.OutputMerger.SetDepthStencilState(context.LightPassDepthState);
+            context.ImmediateContext.OutputMerger.SetDepthStencilState(translucentPreviewLight ? context.TranslucentDepthState : context.LightPassDepthState);
             context.SetMeshRasterizerState(material.IsTwoSided, mesh.LocalToWorld.GetDeterminant() < 0);
             PixelShader ps = context.GetCachedPixelShader(pixelShader.Guid, pixelShader.ShaderByteCode);
             (VertexShader vs, InputLayout inputLayout) = context.GetCachedVertexShader(vertexShader.Guid, vertexShader.ShaderByteCode, material.VertexInputElements);
             if (mesh.Decal is { } decal) context.SetDecalRasterizerState(decal, material.IsTwoSided, mesh.LocalToWorld.GetDeterminant() < 0);
-            // The base pass already applied (1 - opacity) to the receiver. Extra translucent decal passes
+            // The base pass already applied (1 - opacity) to the receiver. Extra translucent passes
             // multiply only the light contribution by opacity, preserving destination color and alpha.
             var blend = AdditiveBlendDescription;
-            if (mesh.Decal is not null && material.BlendMode is EBlendMode.BLEND_Translucent or EBlendMode.BLEND_AlphaComposite)
+            if ((translucentPreviewLight || mesh.Decal is not null) && material.BlendMode is EBlendMode.BLEND_Translucent or EBlendMode.BLEND_AlphaComposite)
                 blend.SourceBlend = BlendOption.SourceAlpha;
             effect.PrepDraw(context.ImmediateContext, vs, ps, inputLayout, context.GetCachedBlendState(blend));
             context.ImmediateContext.InputAssembler.SetVertexBuffers(MeshStaticLighting.ShadowVertexStreamSlot,

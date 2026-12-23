@@ -79,6 +79,7 @@
 
   <!-- Morph Editor specific settings -->
   <setting name="MorphEditor_ShowRegionLabels" type="bool" defaultvalue="true"/>
+  <setting name="MorphEditor_LightingPreset" type="string" defaultvalue="Studio"/>
     
   <!-- Pathfinding Editor specific settings-->
   <setting name="PathfindingEditor_ShowNodeSizes" type="bool" defaultvalue="false"/>

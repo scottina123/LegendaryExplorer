@@ -85,7 +85,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public bool RenderWireframe
         {
             get => _renderWireframe;
-            set => SetProperty(ref _renderWireframe, value);
+            set
+            {
+                if (SetProperty(ref _renderWireframe, value) && value)
+                {
+                    FlushDirtyMorphGeometry();
+                }
+            }
         }
 
         private bool _canUseGameShaders;
@@ -105,12 +111,20 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     OnPropertyChanged(nameof(ShowLiveMaterialEditor));
                     if (_renderGameShader)
                     {
-                        //require reload so that the game shader feature is (relatively) costless when not used
                         if (GameShaderPreview is null)
                         {
-                            LoadExport(CurrentLoadedExport);
+                            if (IsMorphEditorMode && MorphPreviewSkeletalMesh is not null && MeshContext.IsReady)
+                            {
+                                EnsureMorphGameShaderPreviewCreated();
+                            }
+                            else if (!IsMorphEditorMode || MorphPreviewSkeletalMesh is null)
+                            {
+                                //require reload so that the game shader feature is (relatively) costless when not used
+                                LoadExport(CurrentLoadedExport);
+                            }
                         }
                         RenderSolid = false;
+                        FlushDirtyMorphGeometry();
                     }
                     else
                     {
@@ -118,6 +132,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         // Enabling the game shader turns RenderSolid off above, so this must be
                         // restored for both Meshplorer and Morph Editor.
                         RenderSolid = true;
+                        FlushDirtyMorphGeometry();
+                    }
+                    if (IsMorphEditorMode)
+                    {
+                        ApplyMorphMaterialOverridePreview();
                     }
                 }
             }
@@ -131,6 +150,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 if (SetProperty(ref _renderSolid, value) && _renderSolid)
                 {
                     RenderGameShader = false;
+                    FlushDirtyMorphGeometry();
                 }
             }
         }
@@ -158,6 +178,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     if (morphViewportHit != null) ClearMorphViewportSelection();
                     _animationPoseDirty = true;
                     if (morphFaceFxPoseActive) ApplyMorphFaceFxPose();
+                    else FlushDirtyMorphGeometry();
                 }
             }
         }
@@ -739,6 +760,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     _animationPoseDirty = true;
                     if (morphFaceFxPoseActive) ApplyMorphFaceFxPose();
+                    else if (value && IsMorphEditorMode && MorphPreviewSkeletalMesh != null && MeshContext.IsReady)
+                    {
+                        BuildSkeletonLineBuffer(MorphPreviewSkeletalMesh);
+                    }
                 }
             }
         }
@@ -843,7 +868,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             };
             if (IsMorphEditorMode)
             {
-                MorphPreviewSettings.Apply(MeshContext);
+                ApplyMorphLightingPreset();
             }
             if (ColorConverter.ConvertFromString(Settings.Meshplorer_BackgroundColor) is System.Windows.Media.Color color)
             {
@@ -877,11 +902,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void OnThemeChanged(object sender, bool isDarkMode)
         {
+            if (_disposed) return;
             BackgroundColor = GetThemeDefaultBackgroundColor();
         }
 
         private void OnScottinaPresetApplied(object sender, EventArgs e)
         {
+            if (_disposed) return;
             if (!Dispatcher.CheckAccess())
             {
                 Dispatcher.Invoke(() => OnScottinaPresetApplied(sender, e));
@@ -982,7 +1009,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 BusyText = "Preparing morph preview…";
                 IsBusy = true;
                 ExportEntry morphBaseHead = MorphBaseHeadExport;
-                loadMesh = () => CreateMorphPreviewLoad(assetCache, morphBaseHead, exportEntry);
+                Vector3[][] initialMorphLods = CloneLods(WorkingMorphLods);
+                var initialMorphBones = new Dictionary<string, Vector3>(StringComparer.OrdinalIgnoreCase);
+                foreach (MorphBoneEditorItem item in MorphSkeletonItems)
+                {
+                    initialMorphBones[item.Name] = item.Position;
+                }
+                loadMesh = () => CreateMorphPreviewLoad(morphBaseHead, exportEntry, initialMorphLods, initialMorphBones);
             }
 
             ExportEntry targetExport = CurrentLoadedExport;
@@ -1171,6 +1204,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             }
                             if (IsMorphEditorMode)
                             {
+                                ApplyMorphPreviewData(load.MorphData);
                                 ClearLiveMaterialEditor();
                                 attachmentWarning = LoadMorphAttachments(load);
                                 try
@@ -1196,7 +1230,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 MorphEditorStatus = $"Rendered m_oBaseHead with {previewLodCount} {previewMode} LOD(s)."
                                                     + (string.IsNullOrWhiteSpace(attachmentWarning) ? string.Empty : $" {attachmentWarning}")
                                                     + (morphPreviewWarning is null ? string.Empty : $" {morphPreviewWarning}");
-                                BeginMorphTargetCatalogLoad(requestedExport, MorphBaseHeadExport);
+                                BeginMorphTargetCatalogLoad(requestedExport, MorphBaseHeadExport, loadGeneration);
                                 morphTargetLoadStarted = true;
                             }
                             else
@@ -1222,7 +1256,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 MorphEditorStatus = $"Rendered m_oBaseHead, but editor setup was incomplete: {exception.Message}";
                                 if (!morphTargetLoadStarted)
                                 {
-                                    BeginMorphTargetCatalogLoad(requestedExport, MorphBaseHeadExport);
+                                    BeginMorphTargetCatalogLoad(requestedExport, MorphBaseHeadExport, loadGeneration);
                                 }
                                 CenterView();
                                 LoadGameShaders();
@@ -1274,6 +1308,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             public List<IEntry> Materials = [];
             public List<(ExportEntry Export, SkeletalMesh Mesh, bool Hair)> Attachments = [];
             public List<string> AttachmentErrors = [];
+            internal MorphPreviewData MorphData;
         }
 
         /// <summary>

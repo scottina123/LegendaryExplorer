@@ -35,10 +35,47 @@ public class PreviewLighting
     public LinearColor LowerSkyColor { get; set; } = new(0.08f, 0.07f, 0.06f, 1);
 
     /// <summary>
+    /// Optional multi-light preview preset (Studio, High Contrast, Warm Interior, Cool Night, Cinematic).
+    /// <see cref="MorphPreviewLightingPreset.Neutral"/> keeps the classic single directional + sky light.
+    /// </summary>
+    public MorphPreviewLightingPreset Preset { get; set; } = MorphPreviewLightingPreset.Neutral;
+
+    public bool HasMultiLightRig => MorphPreviewLightingPresets.HasMultiLightRig(Preset);
+
+    private MorphPreviewLightingPreset cachedPreset = MorphPreviewLightingPreset.Neutral;
+    private Vector3 cachedRight, cachedUp, cachedForward;
+    private PreviewRigEvaluation cachedEvaluation;
+
+    internal PreviewRigEvaluation EvaluateRig(SceneCamera camera)
+    {
+        if (!HasMultiLightRig) return null;
+        Vector3 right = camera.CameraRight;
+        Vector3 up = camera.CameraUp;
+        Vector3 forward = camera.CameraForward;
+        if (cachedEvaluation is not null
+            && cachedPreset == Preset
+            && cachedRight == right
+            && cachedUp == up
+            && cachedForward == forward)
+        {
+            return cachedEvaluation;
+        }
+        cachedPreset = Preset;
+        cachedRight = right;
+        cachedUp = up;
+        cachedForward = forward;
+        return cachedEvaluation = MorphPreviewLightingPresets.Evaluate(Preset, camera);
+    }
+
+    /// <summary>
     /// Gets the world-space direction pointing towards the directional light
     /// </summary>
     public Vector3 GetLightDirection(SceneCamera camera)
     {
+        if (HasMultiLightRig && EvaluateRig(camera) is { } rig)
+        {
+            return rig.BasePassLighting.DirectionToLight;
+        }
         if (!LightFollowsCamera)
         {
             return WorldLightDirection;

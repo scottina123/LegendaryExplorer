@@ -50,7 +50,8 @@ public sealed class BioMorphFaceEditor : MeshRenderer
 
         var window = new ExportLoaderHostedWindow(new BioMorphFaceEditor
         {
-            IsMorphEditorReadOnly = IsMorphEditorReadOnly
+            IsMorphEditorReadOnly = IsMorphEditorReadOnly,
+            MorphLightingPreset = MorphLightingPreset
         }, CurrentLoadedExport)
         {
             Title = $"{CurrentLoadedExport.UIndex} {CurrentLoadedExport.InstancedFullPath} - {CurrentLoadedExport.FileRef.FilePath}"
@@ -65,9 +66,15 @@ public partial class MeshRenderer
     private sealed record MorphTargetSnapshot(MorphTarget.MorphLODModel[] Lods, MorphTarget.BoneOffset[] BoneOffsets);
     private sealed record MorphTexturePreviewResolution(
         ExportEntry TextureExport, PreviewTextureCache.TextureEntry CachedTexture, string DisplayPath);
-    private readonly record struct MorphSkinInfluences(
+    internal readonly record struct MorphSkinInfluences(
         int Bone0, int Bone1, int Bone2, int Bone3,
         float Weight0, float Weight1, float Weight2, float Weight3);
+
+    internal sealed record MorphPreviewData(
+        SkeletalMesh SkeletalMesh,
+        MeshBone[] BindSkeleton,
+        MorphSkinInfluences[][] SkinningInfluences,
+        Dictionary<string, Vector3> BaseSkeletonPositions);
 
     private ExportEntry MorphBaseHeadExport;
     private SkeletalMesh MorphPreviewSkeletalMesh;
@@ -77,8 +84,18 @@ public partial class MeshRenderer
     private bool _hideMorphGear;
     private bool RemoveMorphHairMesh;
     private Vector3[][] StoredMorphLods = [];
+    private Vector3[][] NeutralMorphLods = [];
+    private Dictionary<string, Vector3> NeutralMorphBoneDeltas = new(StringComparer.OrdinalIgnoreCase);
+    private object _neutralBaselineLodsRef;
+    private object _neutralBaselineOriginalRef;
+    private object _neutralBaselineTargetsRef;
+    private int _neutralBaselineTargetsCount = -1;
     private Vector3[][] WorkingMorphLods = [];
     private Vector3[][] WorkingMorphNormalDeltas = [];
+    private readonly Dictionary<string, Vector3> _morphScratchBoneDeltas = new(StringComparer.OrdinalIgnoreCase);
+    private bool[] _morphGameLodDirty = [];
+    private bool[] _morphStandardLodDirty = [];
+    private long _morphGeometryRevision;
     private List<MorphFeatureSnapshot> OriginalMorphFeatures = [];
     private Dictionary<string, MorphTargetSnapshot> MorphTargets = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, Vector3> BaseSkeletonPositions = new(StringComparer.OrdinalIgnoreCase);
@@ -139,8 +156,10 @@ public partial class MeshRenderer
         MorphFeatureItems.Where(feature => feature.HasMorphTarget && MatchesMorphViewportFeature(feature) && MatchesMorphEditorSearch(feature.Name)).ToArray();
     public IEnumerable<MorphFeatureEditorItem> UnmatchedMorphFeatureItems =>
         MorphFeatureItems.Where(feature => !feature.HasMorphTarget && MatchesMorphViewportFeature(feature) && MatchesMorphEditorSearch(feature.Name)).ToArray();
-    public int UnmatchedMorphFeatureCount => UnmatchedMorphFeatureItems.Count();
-    public bool HasUnmatchedMorphFeatures => UnmatchedMorphFeatureCount > 0;
+    public int UnmatchedMorphFeatureCount =>
+        MorphFeatureItems.Count(feature => !feature.HasMorphTarget && MatchesMorphViewportFeature(feature) && MatchesMorphEditorSearch(feature.Name));
+    public bool HasUnmatchedMorphFeatures =>
+        MorphFeatureItems.Any(feature => !feature.HasMorphTarget && MatchesMorphViewportFeature(feature) && MatchesMorphEditorSearch(feature.Name));
     public ObservableCollectionExtended<MorphBoneEditorItem> MorphSkeletonItems { get; } = [];
     public IEnumerable<MorphBoneEditorItem> FilteredMorphSkeletonItems =>
         MorphSkeletonItems.Where(bone => MatchesMorphViewportBone(bone) && MatchesMorphEditorSearch(bone.Name)).ToArray();
@@ -241,6 +260,7 @@ public partial class MeshRenderer
                 OnPropertyChanged(nameof(CanOverrideMorph));
                 OnPropertyChanged(nameof(CanEditMorph));
                 OnPropertyChanged(nameof(CanLoadMorphFaceFx));
+                RefreshMorphAlignmentScarAvailability();
             }
         }
     }
@@ -301,6 +321,7 @@ public partial class MeshRenderer
             if (baseHead.Game == MEGame.LE2 && VorchaMorph.IsHead(baseHead))
                 StoredMorphLods = VorchaMorph.MatchLods(baseHead, StoredMorphLods);
             WorkingMorphLods = CloneLods(StoredMorphLods);
+            InvalidateMorphNeutralBaseline();
 
             ArrayProperty<StructProperty> featureProperties = properties.GetProp<ArrayProperty<StructProperty>>("m_aMorphFeatures");
             OriginalMorphFeatures = featureProperties?.Select(feature => new MorphFeatureSnapshot(
@@ -339,6 +360,7 @@ public partial class MeshRenderer
             MorphTargetStatus = "Locating the MorphTargetSet for m_oBaseHead…";
             HasMorphEditorData = true;
             HasUnsavedMorphChanges = false;
+            RefreshMorphAlignmentScarAvailability();
             SetInitialMorphState();
             return true;
         }
@@ -385,20 +407,19 @@ public partial class MeshRenderer
         }
     }
 
-    private MeshPreviewLoad CreateMorphPreviewLoad(PackageCache assetCache, ExportEntry baseHead, ExportEntry morph)
+    private static MeshPreviewLoad CreateMorphPreviewLoad(
+        ExportEntry baseHead, ExportEntry morph, Vector3[][] initialLods, IReadOnlyDictionary<string, Vector3> editedBones)
     {
         var skeletalMesh = ObjectBinary.From<SkeletalMesh>(baseHead);
-        MorphPreviewSkeletalMesh = skeletalMesh;
-        MorphBindSkeleton = CloneSkeleton(skeletalMesh.RefSkeleton);
-        MorphSkinningInfluences = BuildMorphSkinningInfluences(skeletalMesh);
-        BaseSkeletonPositions = MorphBindSkeleton
-            .GroupBy(bone => bone.Name.Instanced, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.First().Position, StringComparer.OrdinalIgnoreCase);
+        MeshBone[] bindSkeleton = CloneSkeleton(skeletalMesh.RefSkeleton);
+        MorphSkinInfluences[][] skinningInfluences = BuildMorphSkinningInfluences(skeletalMesh);
+        var baseSkeletonPositions = new Dictionary<string, Vector3>(StringComparer.OrdinalIgnoreCase);
+        foreach (MeshBone bone in bindSkeleton)
+        {
+            baseSkeletonPositions.TryAdd(bone.Name.Instanced, bone.Position);
+        }
 
-        ApplyWorkingLodsToSkeletalMesh(skeletalMesh);
-        Dictionary<string, Vector3> editedBones = MorphSkeletonItems
-            .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Last().Position, StringComparer.OrdinalIgnoreCase);
+        ApplyLodsToSkeletalMesh(skeletalMesh, initialLods);
         for (int i = 0; i < skeletalMesh.RefSkeleton.Length; i++)
         {
             if (editedBones.TryGetValue(skeletalMesh.RefSkeleton[i].Name.Instanced, out Vector3 position))
@@ -407,8 +428,14 @@ public partial class MeshRenderer
             }
         }
 
-        // The renderer resolves the meshes' materials (and LODMaterialMaps) itself
-        var preloaded = new MeshPreviewLoad { MeshObject = skeletalMesh };
+        // The renderer resolves the meshes' materials (and LODMaterialMaps) itself.
+        // Use a task-local PackageCache so background loading never races the UI thread's cache.
+        using var localCache = new PackageCache();
+        var preloaded = new MeshPreviewLoad
+        {
+            MeshObject = skeletalMesh,
+            MorphData = new MorphPreviewData(skeletalMesh, bindSkeleton, skinningInfluences, baseSkeletonPositions)
+        };
         var props = morph.GetProperties();
         if (props.GetProp<ObjectProperty>("m_oHairMesh") is { Value: not 0 } hair) Add(hair, true);
         if (props.GetProp<ArrayProperty<ObjectProperty>>("m_oOtherMeshes") is { } gear)
@@ -419,7 +446,7 @@ public partial class MeshRenderer
         {
             try
             {
-                if (property.ResolveToExport(morph.FileRef, assetCache) is not { ClassName: "SkeletalMesh" } export)
+                if (property.ResolveToExport(morph.FileRef, localCache) is not { ClassName: "SkeletalMesh" } export)
                     throw new InvalidDataException("Cannot resolve skeletal mesh.");
                 preloaded.Attachments.Add((export, ObjectBinary.From<SkeletalMesh>(export), isHair));
             }
@@ -430,15 +457,25 @@ public partial class MeshRenderer
         }
     }
 
+    private void ApplyMorphPreviewData(MorphPreviewData data)
+    {
+        if (data is null) return;
+        MorphPreviewSkeletalMesh = data.SkeletalMesh;
+        MorphBindSkeleton = data.BindSkeleton;
+        MorphSkinningInfluences = data.SkinningInfluences;
+        BaseSkeletonPositions = data.BaseSkeletonPositions;
+        InvalidateMorphGeometryDirtyFlags();
+    }
+
     /// <summary>
     /// Discovers feature targets after the base head has been installed in the viewport. Target lookup
     /// enriches editing, but it must never delay or prevent rendering m_oBaseHead.
     /// </summary>
-    private void BeginMorphTargetCatalogLoad(ExportEntry morphSource, ExportEntry baseHead)
+    private void BeginMorphTargetCatalogLoad(ExportEntry morphSource, ExportEntry baseHead, int loadGeneration)
     {
         Task.Run(() => LoadMorphTargetCatalog(morphSource, baseHead)).ContinueWithOnUIThread(task =>
         {
-            if (!ReferenceEquals(CurrentLoadedExport, morphSource))
+            if (_disposed || loadGeneration != _loadGeneration || !ReferenceEquals(CurrentLoadedExport, morphSource))
             {
                 return;
             }
@@ -450,6 +487,7 @@ public partial class MeshRenderer
                 return;
             }
             (MorphTargets, PendingMorphTargetStatus) = task.Result;
+            InvalidateMorphNeutralBaseline();
             CompleteMorphEditorPreviewLoad();
         });
     }
@@ -514,7 +552,8 @@ public partial class MeshRenderer
                                         && name.Contains("PROMorph", StringComparison.OrdinalIgnoreCase);
                     if (visitedPaths.Contains(path) || (!morphPackage && !name.Equals(level, StringComparison.OrdinalIgnoreCase)))
                         continue;
-                    using IMEPackage package = MEPackageHandler.OpenMEPackage(path);
+                    using IMEPackage package = MEPackageHandler.UnsafePartialLoad(path,
+                        e => e.ClassName is "MorphTargetSet" or "MorphTarget");
                     ReadPackage(package, morphPackage);
                 }
             }
@@ -631,28 +670,84 @@ public partial class MeshRenderer
         RecalculateMorphFromFeatures();
     }
 
-    private void RecalculateMorphFromFeatures()
+    private void InvalidateMorphNeutralBaseline()
     {
-        WorkingMorphLods = CloneLods(StoredMorphLods);
-        WorkingMorphNormalDeltas = CreateZeroLods(WorkingMorphLods);
+        _neutralBaselineLodsRef = null;
+        _neutralBaselineOriginalRef = null;
+        _neutralBaselineTargetsRef = null;
+        _neutralBaselineTargetsCount = -1;
+    }
+
+    private void EnsureMorphNeutralBaseline()
+    {
+        if (ReferenceEquals(_neutralBaselineLodsRef, StoredMorphLods)
+            && ReferenceEquals(_neutralBaselineOriginalRef, OriginalMorphFeatures)
+            && ReferenceEquals(_neutralBaselineTargetsRef, MorphTargets)
+            && _neutralBaselineTargetsCount == MorphTargets.Count)
+        {
+            return;
+        }
+        NeutralMorphLods = CloneLods(StoredMorphLods);
+        NeutralMorphBoneDeltas.Clear();
         foreach (MorphFeatureSnapshot original in OriginalMorphFeatures)
         {
-            ApplyMorphTargetToWorkingLods(original.Name, -original.Value);
+            ApplyMorphTargetToLods(NeutralMorphLods, original.Name, -original.Value);
+            AccumulateBoneDeltas(original.Name, -original.Value, NeutralMorphBoneDeltas);
         }
+        _neutralBaselineLodsRef = StoredMorphLods;
+        _neutralBaselineOriginalRef = OriginalMorphFeatures;
+        _neutralBaselineTargetsRef = MorphTargets;
+        _neutralBaselineTargetsCount = MorphTargets.Count;
+    }
+
+    private static void EnsureLodBuffersMatch(Vector3[][] template, ref Vector3[][] destination, bool copyContents)
+    {
+        if (destination is null || destination.Length != template.Length)
+        {
+            destination = new Vector3[template.Length][];
+        }
+        for (int i = 0; i < template.Length; i++)
+        {
+            Vector3[] src = template[i];
+            if (src is null)
+            {
+                destination[i] = null;
+                continue;
+            }
+            if (destination[i] is null || destination[i].Length != src.Length)
+            {
+                destination[i] = new Vector3[src.Length];
+            }
+            if (copyContents)
+            {
+                Array.Copy(src, destination[i], src.Length);
+            }
+            else
+            {
+                Array.Clear(destination[i]);
+            }
+        }
+    }
+
+    private void RecalculateMorphFromFeatures()
+    {
+        EnsureMorphNeutralBaseline();
+        EnsureLodBuffersMatch(NeutralMorphLods, ref WorkingMorphLods, copyContents: true);
+        EnsureLodBuffersMatch(WorkingMorphLods, ref WorkingMorphNormalDeltas, copyContents: false);
         foreach (MorphFeatureEditorItem current in MorphFeatureItems)
         {
-            ApplyMorphTargetToWorkingLods(current.Name, current.Value);
+            ApplyMorphTargetToLods(WorkingMorphLods, current.Name, current.Value);
             AccumulateMorphNormalDeltas(current.Name, current.Value);
         }
 
-        var boneDeltas = new Dictionary<string, Vector3>(StringComparer.OrdinalIgnoreCase);
-        foreach (MorphFeatureSnapshot original in OriginalMorphFeatures)
+        _morphScratchBoneDeltas.Clear();
+        foreach ((string boneName, Vector3 delta) in NeutralMorphBoneDeltas)
         {
-            AccumulateBoneDeltas(original.Name, -original.Value, boneDeltas);
+            _morphScratchBoneDeltas[boneName] = delta;
         }
         foreach (MorphFeatureEditorItem current in MorphFeatureItems)
         {
-            AccumulateBoneDeltas(current.Name, current.Value, boneDeltas);
+            AccumulateBoneDeltas(current.Name, current.Value, _morphScratchBoneDeltas);
         }
 
         bool suppressed = SuppressMorphEditorChanges;
@@ -661,9 +756,9 @@ public partial class MeshRenderer
         {
             foreach (MorphBoneEditorItem bone in MorphSkeletonItems)
             {
-                bone.SetComputedPosition(bone.BasePosition + boneDeltas.GetValueOrDefault(bone.Name));
+                bone.SetComputedPosition(bone.BasePosition + _morphScratchBoneDeltas.GetValueOrDefault(bone.Name));
             }
-            foreach ((string boneName, Vector3 delta) in boneDeltas)
+            foreach ((string boneName, Vector3 delta) in _morphScratchBoneDeltas)
             {
                 if (delta.LengthSquared() <= float.Epsilon
                     || RemovedMorphBones.Contains(boneName)
@@ -682,16 +777,16 @@ public partial class MeshRenderer
         UpdateMorphSkeletonPreview();
     }
 
-    private void ApplyMorphTargetToWorkingLods(string name, float weight)
+    private void ApplyMorphTargetToLods(Vector3[][] lods, string name, float weight)
     {
         if (weight == 0 || !MorphTargets.TryGetValue(name ?? string.Empty, out MorphTargetSnapshot target))
         {
             return;
         }
-        int lodCount = Math.Min(WorkingMorphLods.Length, target.Lods.Length);
+        int lodCount = Math.Min(lods.Length, target.Lods.Length);
         for (int lodIndex = 0; lodIndex < lodCount; lodIndex++)
         {
-            if (WorkingMorphLods[lodIndex] is not { } positions || target.Lods[lodIndex]?.Vertices is not { } vertices)
+            if (lods[lodIndex] is not { } positions || target.Lods[lodIndex]?.Vertices is not { } vertices)
             {
                 continue;
             }
@@ -742,19 +837,95 @@ public partial class MeshRenderer
         }
     }
 
+    private void InvalidateMorphGeometryDirtyFlags()
+    {
+        int count = WorkingMorphLods.Length;
+        _morphGameLodDirty = new bool[count];
+        _morphStandardLodDirty = new bool[count];
+        Array.Fill(_morphGameLodDirty, true);
+        Array.Fill(_morphStandardLodDirty, true);
+    }
+
+    private void UploadMorphMeshVertices<T>(Mesh<T> mesh) where T : IVertexBase
+    {
+        if (MeshContext?.ImmediateContext is { } immediateContext && mesh.IsDynamic && mesh.VertexBuffer is not null)
+        {
+            mesh.UpdateVertices(immediateContext);
+        }
+        else if (MeshContext?.Device is { } device)
+        {
+            mesh.RebuildBuffer(device);
+        }
+    }
+
+    private void FlushDirtyMorphGeometry()
+    {
+        if (!IsMorphEditorMode || !HasMorphEditorData || WorkingMorphLods.Length == 0 || !MeshContext.IsReady)
+        {
+            return;
+        }
+        int lod = Math.Clamp(CurrentLOD, 0, WorkingMorphLods.Length - 1);
+        bool needGame = RenderGameShader && GameShaderPreview?.LODs.Count > lod && lod < _morphGameLodDirty.Length && _morphGameLodDirty[lod];
+        bool needStandard = (RenderSolid || RenderWireframe) && LEXPreview?.LODs.Count > lod && lod < _morphStandardLodDirty.Length && _morphStandardLodDirty[lod];
+        if (needGame || needStandard)
+        {
+            UpdateMorphGeometryPreview(currentLodOnly: true);
+        }
+        else
+        {
+            FlushDirtyMorphAttachmentGeometry();
+        }
+    }
+
+    private void EnsureMorphGameShaderPreviewCreated()
+    {
+        if (!IsMorphEditorMode || !CanUseGameShaders || GameShaderPreview is not null
+            || MorphPreviewSkeletalMesh is null || !MeshContext.IsReady)
+        {
+            return;
+        }
+        ApplyLodsToSkeletalMesh(MorphPreviewSkeletalMesh, WorkingMorphLods);
+        GameShaderPreview = new ModelPreview<LEVertex>(MeshContext, MorphPreviewSkeletalMesh);
+        foreach (var attachment in morphAttachments)
+        {
+            if (attachment.GamePreview is null)
+            {
+                attachment.GamePreview = new ModelPreview<LEVertex>(MeshContext, ObjectBinary.From<SkeletalMesh>(attachment.Export));
+            }
+        }
+        InvalidateMorphGeometryDirtyFlags();
+        UpdateMorphGeometryPreview(currentLodOnly: true);
+        ApplyMorphMaterialOverridePreview();
+        InvalidateMorphRegions();
+        LoadGameShaders();
+    }
+
     private void UpdateMorphGeometryPreview(bool currentLodOnly = false)
     {
-        if (!currentLodOnly) ApplyWorkingLodsToSkeletalMesh(MorphPreviewSkeletalMesh);
+        _morphGeometryRevision++;
+        if (_morphGameLodDirty.Length != WorkingMorphLods.Length)
+        {
+            _morphGameLodDirty = new bool[WorkingMorphLods.Length];
+            _morphStandardLodDirty = new bool[WorkingMorphLods.Length];
+        }
+        Array.Fill(_morphGameLodDirty, true);
+        Array.Fill(_morphStandardLodDirty, true);
+
+        bool updateGame = RenderGameShader && GameShaderPreview is not null;
+        bool updateStandard = (RenderSolid || RenderWireframe || !updateGame) && LEXPreview is not null;
         Matrix4x4[] skinningMatrices = ComputeMorphSkinningMatrices();
+        int targetLod = Math.Clamp(CurrentLOD, 0, Math.Max(0, WorkingMorphLods.Length - 1));
         for (int lodIndex = 0; lodIndex < WorkingMorphLods.Length; lodIndex++)
         {
-            if (currentLodOnly && lodIndex != CurrentLOD) continue;
+            if (currentLodOnly && lodIndex != targetLod) continue;
+            // Defer non-current LOD GPU uploads until the user actually switches to that LOD.
+            if (lodIndex != targetLod) continue;
             Vector3[] positions = WorkingMorphLods[lodIndex];
             if (positions is null)
             {
                 continue;
             }
-            if (GameShaderPreview?.LODs.Count > lodIndex)
+            if (updateGame && GameShaderPreview.LODs.Count > lodIndex)
             {
                 Mesh<LEVertex> mesh = GameShaderPreview.LODs[lodIndex].Mesh;
                 GPUSkinVertex[] sourceVertices = MorphPreviewSkeletalMesh?.LODModels is { } sourceLods
@@ -783,9 +954,10 @@ public partial class MeshRenderer
                         normal = new Vector4(SkinMorphNormal(new Vector3(normal.X, normal.Y, normal.Z), lodIndex, i, skinningMatrices), normal.W);
                     mesh.Vertices[i] = mesh.Vertices[i].WithPositionAndNormal(skinnedPosition, normal);
                 }
-                mesh.RebuildBuffer(MeshContext.Device);
+                UploadMorphMeshVertices(mesh);
+                _morphGameLodDirty[lodIndex] = false;
             }
-            if (LEXPreview?.LODs.Count > lodIndex)
+            if (updateStandard && LEXPreview.LODs.Count > lodIndex)
             {
                 Mesh<WorldVertex> mesh = LEXPreview.LODs[lodIndex].Mesh;
                 for (int i = 0; i < positions.Length && i < mesh.Vertices.Count; i++)
@@ -793,18 +965,22 @@ public partial class MeshRenderer
                     Vector3 skinnedPosition = SkinMorphPosition(positions[i], lodIndex, i, skinningMatrices);
                     mesh.Vertices[i] = mesh.Vertices[i].WithPosition(skinnedPosition);
                 }
-                mesh.RebuildBuffer(MeshContext.Device);
+                UploadMorphMeshVertices(mesh);
+                _morphStandardLodDirty[lodIndex] = false;
             }
         }
-        UpdateMorphAttachmentGeometry(currentLodOnly);
-        if (ShowSkeleton && morphFaceFxPoseActive && morphFaceFxPlayer != null)
+        UpdateMorphAttachmentGeometry(currentLodOnly: true);
+        if (ShowSkeleton && MeshContext.IsReady)
         {
-            BuildSkeletonLineBuffer(MorphPreviewSkeletalMesh, morphFaceFxPlayer.BoneComponentSpaceTransforms
-                .Select(transform => transform.Translation).ToArray());
-        }
-        else if (ShowSkeleton && !currentLodOnly && MorphPreviewSkeletalMesh != null)
-        {
-            BuildSkeletonLineBuffer(MorphPreviewSkeletalMesh);
+            if (morphFaceFxPoseActive && morphFaceFxPlayer != null)
+            {
+                BuildSkeletonLineBuffer(MorphPreviewSkeletalMesh, morphFaceFxPlayer.BoneComponentSpaceTransforms
+                    .Select(transform => transform.Translation).ToArray());
+            }
+            else if (MorphPreviewSkeletalMesh != null)
+            {
+                BuildSkeletonLineBuffer(MorphPreviewSkeletalMesh);
+            }
         }
     }
 
@@ -859,10 +1035,25 @@ public partial class MeshRenderer
         {
             StaticLODModel lod = skeletalMesh.LODModels[lodIndex];
             GPUSkinVertex[] vertices = lod.VertexBufferGPUSkin.VertexData;
-            result[lodIndex] = new MorphSkinInfluences[vertices.Length];
+            var lodInfluences = new MorphSkinInfluences[vertices.Length];
+            result[lodIndex] = lodInfluences;
+
+            // Map each vertex to its owning chunk in a single linear pass rather than rescanning Chunks per vertex.
+            SkelMeshChunk fallbackChunk = lod.Chunks.Length > 0 ? lod.Chunks[0] : null;
+            var chunkByVertex = new SkelMeshChunk[vertices.Length];
+            foreach (SkelMeshChunk chunk in lod.Chunks)
+            {
+                int start = (int)chunk.BaseVertexIndex;
+                int end = Math.Min(vertices.Length, start + chunk.NumRigidVertices + chunk.NumSoftVertices);
+                for (int i = Math.Max(0, start); i < end; i++)
+                {
+                    chunkByVertex[i] ??= chunk;
+                }
+            }
+
             for (int vertexIndex = 0; vertexIndex < vertices.Length; vertexIndex++)
             {
-                SkelMeshChunk chunk = FindMorphVertexChunk(lod, vertexIndex);
+                SkelMeshChunk chunk = chunkByVertex[vertexIndex] ?? fallbackChunk;
                 GPUSkinVertex vertex = vertices[vertexIndex];
                 float weight0 = vertex.InfluenceWeights[0] / 255f;
                 float weight1 = vertex.InfluenceWeights[1] / 255f;
@@ -880,7 +1071,7 @@ public partial class MeshRenderer
                 {
                     weight0 = 1;
                 }
-                result[lodIndex][vertexIndex] = new MorphSkinInfluences(
+                lodInfluences[vertexIndex] = new MorphSkinInfluences(
                     ResolveMorphBoneIndex(vertex.InfluenceBones[0], chunk),
                     ResolveMorphBoneIndex(vertex.InfluenceBones[1], chunk),
                     ResolveMorphBoneIndex(vertex.InfluenceBones[2], chunk),
@@ -889,20 +1080,6 @@ public partial class MeshRenderer
             }
         }
         return result;
-    }
-
-    private static SkelMeshChunk FindMorphVertexChunk(StaticLODModel lod, int vertexIndex)
-    {
-        foreach (SkelMeshChunk chunk in lod.Chunks)
-        {
-            int start = (int)chunk.BaseVertexIndex;
-            int end = start + chunk.NumRigidVertices + chunk.NumSoftVertices;
-            if (vertexIndex >= start && vertexIndex < end)
-            {
-                return chunk;
-            }
-        }
-        return lod.Chunks.FirstOrDefault();
     }
 
     private static int ResolveMorphBoneIndex(byte influenceBone, SkelMeshChunk chunk) =>
@@ -919,16 +1096,16 @@ public partial class MeshRenderer
         BoneColor = bone.BoneColor
     }).ToArray() ?? [];
 
-    private void ApplyWorkingLodsToSkeletalMesh(SkeletalMesh skeletalMesh)
+    private static void ApplyLodsToSkeletalMesh(SkeletalMesh skeletalMesh, Vector3[][] lods)
     {
-        if (skeletalMesh?.LODModels is null)
+        if (skeletalMesh?.LODModels is null || lods is null)
         {
             return;
         }
-        int lodCount = Math.Min(skeletalMesh.LODModels.Length, WorkingMorphLods.Length);
+        int lodCount = Math.Min(skeletalMesh.LODModels.Length, lods.Length);
         for (int lodIndex = 0; lodIndex < lodCount; lodIndex++)
         {
-            Vector3[] positions = WorkingMorphLods[lodIndex];
+            Vector3[] positions = lods[lodIndex];
             GPUSkinVertex[] vertices = skeletalMesh.LODModels[lodIndex].VertexBufferGPUSkin.VertexData;
             for (int i = 0; positions is not null && i < positions.Length && i < vertices.Length; i++)
             {
@@ -955,9 +1132,11 @@ public partial class MeshRenderer
         {
             return;
         }
-        Dictionary<string, Vector3> positions = MorphSkeletonItems
-            .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Last().Position, StringComparer.OrdinalIgnoreCase);
+        var positions = new Dictionary<string, Vector3>(StringComparer.OrdinalIgnoreCase);
+        foreach (MorphBoneEditorItem item in MorphSkeletonItems)
+        {
+            positions[item.Name] = item.Position;
+        }
         for (int i = 0; i < MorphPreviewSkeletalMesh.RefSkeleton.Length; i++)
         {
             string boneName = MorphPreviewSkeletalMesh.RefSkeleton[i].Name.Instanced;
@@ -971,10 +1150,6 @@ public partial class MeshRenderer
             }
         }
         UpdateMorphGeometryPreview();
-        if (MeshContext.IsReady && !morphFaceFxPoseActive)
-        {
-            BuildSkeletonLineBuffer(MorphPreviewSkeletalMesh);
-        }
     }
 
     private (float First, float Second) previousTattooStrengths = (1, 0);
@@ -1096,6 +1271,7 @@ public partial class MeshRenderer
         if (facePreview != null) facePreview.DiffuseOverride = null;
         if (materials.Count == 0 && facePreview == null)
         {
+            ApplyMorphAlignmentScarPreview();
             return;
         }
         foreach (MaterialRenderProxy material in materials)
@@ -1172,6 +1348,7 @@ public partial class MeshRenderer
                     texture.Name, resolution.TextureExport?.InstancedFullPath, resolution.CachedTexture);
             }
         }
+        ApplyMorphAlignmentScarPreview();
     }
 
     private List<MaterialRenderProxy> GetMorphMaterialPreviewTargets()
@@ -1388,6 +1565,12 @@ public partial class MeshRenderer
 
     private void ApplyBaldMorph(BioMorphHair.Result result)
     {
+        bool hasHairMesh = MorphHair is not null || (!IsMorphDraft && loadedMorphHair != 0 && !RemoveMorphHairMesh);
+        if (!result.RemovedHairMorphs && !hasHairMesh)
+        {
+            MorphEditorStatus = "This morph already has no hair mesh or hairstyle morphs.";
+            return;
+        }
         SuppressMorphEditorChanges = true;
         try
         {
@@ -1400,6 +1583,7 @@ public partial class MeshRenderer
                 // or apply existing feature/bone edits a second time.
                 StoredMorphLods = CloneLods(result.Lods);
                 OriginalMorphFeatures = MorphFeatureItems.Select(feature => new MorphFeatureSnapshot(feature.Name, feature.Value)).ToList();
+                InvalidateMorphNeutralBaseline();
                 var bones = MorphSkeletonItems.Select(bone => new MorphBoneEditorItem(bone.Name,
                     bone.Position + result.BoneDeltas.GetValueOrDefault(bone.Name), OnMorphBoneChanged)).ToList();
                 foreach ((string name, Vector3 delta) in result.BoneDeltas)
@@ -1464,6 +1648,10 @@ public partial class MeshRenderer
 
     private async void RandomizeMorphFeatures_Click(object sender, RoutedEventArgs e)
     {
+        if (!CanEditMorph || IsBusy)
+        {
+            return;
+        }
         if (MorphBaseHeadExport is null)
         {
             MorphEditorStatus = "m_oBaseHead must finish loading before the face can be randomized.";
@@ -1496,6 +1684,10 @@ public partial class MeshRenderer
         }
 
         ExportEntry sourceMorph = CurrentLoadedExport;
+        if (sourceMorph is null)
+        {
+            return;
+        }
         IsBusy = true;
         MEGame game = sourceMorph.Game;
         bool vorcha = species == BioMorphSpecies.Vorcha && game.IsLEGame();
@@ -1515,10 +1707,12 @@ public partial class MeshRenderer
             IsBusy = false;
         }
 
-        if (!ReferenceEquals(CurrentLoadedExport, sourceMorph))
+        if (_disposed || !ReferenceEquals(CurrentLoadedExport, sourceMorph) || !CanEditMorph)
         {
             return;
         }
+        try
+        {
         if (!string.IsNullOrWhiteSpace(catalog.Error))
         {
             MorphEditorStatus = catalog.Error;
@@ -1563,8 +1757,11 @@ public partial class MeshRenderer
         {
             // The selector chooses one stripe mask. Blending it would paint multiple patterns.
             tattooSelector = VorchaMorph.TattooSelector(game);
-            var selector = firstMaterialFace.ColorOverrides[tattooSelector];
-            randomizedColors[tattooSelector] = new LinearColor(selector.R, selector.G, selector.B, selector.A);
+            if (firstMaterialFace.ColorOverrides.TryGetValue(tattooSelector, out BioMorphReferenceColor selector)
+                || secondMaterialFace.ColorOverrides.TryGetValue(tattooSelector, out selector))
+            {
+                randomizedColors[tattooSelector] = new LinearColor(selector.R, selector.G, selector.B, selector.A);
+            }
             materialStrength = Math.Min(strength, 1f);
         }
         if (TurianFemaleMorph.IsHead(MorphBaseHeadExport))
@@ -1714,6 +1911,11 @@ public partial class MeshRenderer
             : $"Randomized {randomizedValues.Count(value => value.Value != 0)} morph features.";
         string profileSource = vorcha ? "bundled" : "Asset Database";
         MorphEditorStatus = $"Randomized at {strength:P0} strength: {randomizedScalars.Count} {species.ToDisplayName()} scalar overrides and {randomizedColors.Count} color overrides from {materialFaces.Count} {profileSource} material profiles. {geometryStatus} Texture overrides were left unchanged.";
+        }
+        catch (Exception exception)
+        {
+            MorphEditorStatus = $"Could not randomize morph: {exception.Message}";
+        }
     }
 
     private static float ApplyMorphRandomizationStrength(float currentValue, float randomizedValue, float strength) =>
@@ -1944,6 +2146,7 @@ public partial class MeshRenderer
         ResetMorphHistory();
         ClearMorphViewportSelection();
         UnloadMorphFaceFx();
+        ResetMorphAlignmentScarPreview();
         DisposeMorphAttachments();
         DisposeSkinPreview();
         MorphPreviewReady = false;
@@ -1964,8 +2167,15 @@ public partial class MeshRenderer
             BaseSkeletonPositions.Clear();
             OriginalMorphFeatures.Clear();
             StoredMorphLods = [];
+            NeutralMorphLods = [];
+            NeutralMorphBoneDeltas.Clear();
+            InvalidateMorphNeutralBaseline();
             WorkingMorphLods = [];
             WorkingMorphNormalDeltas = [];
+            _morphScratchBoneDeltas.Clear();
+            _morphGameLodDirty = [];
+            _morphStandardLodDirty = [];
+            morphFallbackMaterialProxies.Clear();
             MorphBindSkeleton = [];
             MorphSkinningInfluences = [];
             MorphBaseHeadExport = null;
@@ -1999,19 +2209,38 @@ public sealed class MorphFeatureEditorItem : MorphRegionEditorItem
     private readonly Action Changed;
     private string _name;
     private float _value;
+    private float _minimum;
+    private float _maximum;
     private bool _hasMorphTarget;
 
-    public string Name { get => _name; set { if (SetProperty(ref _name, value ?? string.Empty)) Changed(); } }
-    public float Value { get => _value; set { if (float.IsFinite(value) && SetProperty(ref _value, value)) Changed(); } }
-    public float Minimum => Math.Min(-1f, Value - 1f);
-    public float Maximum => Math.Max(1f, Value + 1f);
+    public string Name { get => _name; set { if (SetProperty(ref _name, value ?? string.Empty)) { System.Threading.Interlocked.Increment(ref NameChangeRevision); Changed(); } } }
+    public float Value
+    {
+        get => _value;
+        set
+        {
+            if (!float.IsFinite(value)) return;
+            EnsureRange(value);
+            if (SetProperty(ref _value, value)) Changed();
+        }
+    }
+    public float Minimum => _minimum;
+    public float Maximum => _maximum;
     public bool HasMorphTarget { get => _hasMorphTarget; internal set => SetProperty(ref _hasMorphTarget, value); }
 
     public MorphFeatureEditorItem(string name, float value, Action changed)
     {
         _name = name;
-        _value = value;
+        _value = float.IsFinite(value) ? value : 0f;
+        _minimum = Math.Min(-1f, _value - 1f);
+        _maximum = Math.Max(1f, _value + 1f);
         Changed = changed;
+    }
+
+    private void EnsureRange(float value)
+    {
+        if (value < _minimum) SetProperty(ref _minimum, value - 1f, nameof(Minimum));
+        if (value > _maximum) SetProperty(ref _maximum, value + 1f, nameof(Maximum));
     }
 }
 
@@ -2024,12 +2253,14 @@ public sealed class MorphBoneEditorItem : MorphRegionEditorItem
     private float _x;
     private float _y;
     private float _z;
+    private float _minimum;
+    private float _maximum;
 
-    public string Name { get => _name; set { if (SetProperty(ref _name, value ?? string.Empty)) Changed(); } }
+    public string Name { get => _name; set { if (SetProperty(ref _name, value ?? string.Empty)) { System.Threading.Interlocked.Increment(ref NameChangeRevision); Changed(); } } }
     public Vector3 BasePosition { get; }
     public Vector3 Position => new(X, Y, Z);
-    public float Minimum => Math.Min(-25f, Math.Min(X, Math.Min(Y, Z)) - 10f);
-    public float Maximum => Math.Max(25f, Math.Max(X, Math.Max(Y, Z)) + 10f);
+    public float Minimum => _minimum;
+    public float Maximum => _maximum;
     public float X { get => _x; set => SetComponent(ref _x, value, 0); }
     public float Y { get => _y; set => SetComponent(ref _y, value, 1); }
     public float Z { get => _z; set => SetComponent(ref _z, value, 2); }
@@ -2042,6 +2273,8 @@ public sealed class MorphBoneEditorItem : MorphRegionEditorItem
         _x = position.X;
         _y = position.Y;
         _z = position.Z;
+        _minimum = Math.Min(-25f, Math.Min(_x, Math.Min(_y, _z)) - 10f);
+        _maximum = Math.Max(25f, Math.Max(_x, Math.Max(_y, _z)) + 10f);
         Changed = changed;
     }
 
@@ -2049,6 +2282,9 @@ public sealed class MorphBoneEditorItem : MorphRegionEditorItem
     {
         ComputedPosition = position;
         Vector3 displayed = position + ManualOffset;
+        EnsureRange(displayed.X);
+        EnsureRange(displayed.Y);
+        EnsureRange(displayed.Z);
         SetProperty(ref _x, displayed.X, nameof(X));
         SetProperty(ref _y, displayed.Y, nameof(Y));
         SetProperty(ref _z, displayed.Z, nameof(Z));
@@ -2056,7 +2292,12 @@ public sealed class MorphBoneEditorItem : MorphRegionEditorItem
 
     private void SetComponent(ref float field, float value, int component)
     {
-        if (!float.IsFinite(value) || !SetProperty(ref field, value))
+        if (!float.IsFinite(value))
+        {
+            return;
+        }
+        EnsureRange(value);
+        if (!SetProperty(ref field, value))
         {
             return;
         }
@@ -2068,6 +2309,12 @@ public sealed class MorphBoneEditorItem : MorphRegionEditorItem
         };
         Changed();
     }
+
+    private void EnsureRange(float value)
+    {
+        if (value < _minimum) SetProperty(ref _minimum, value - 10f, nameof(Minimum));
+        if (value > _maximum) SetProperty(ref _maximum, value + 10f, nameof(Maximum));
+    }
 }
 
 public sealed class MorphScalarOverrideItem : MorphRegionEditorItem
@@ -2075,16 +2322,35 @@ public sealed class MorphScalarOverrideItem : MorphRegionEditorItem
     private readonly Action Changed;
     private string _name;
     private float _value;
-    public string Name { get => _name; set { if (SetProperty(ref _name, value ?? string.Empty)) Changed(); } }
-    public float Value { get => _value; set { if (float.IsFinite(value) && SetProperty(ref _value, value)) Changed(); } }
-    public float Minimum => Math.Min(-1f, Value - 1f);
-    public float Maximum => Math.Max(1f, Value + 1f);
+    private float _minimum;
+    private float _maximum;
+    public string Name { get => _name; set { if (SetProperty(ref _name, value ?? string.Empty)) { System.Threading.Interlocked.Increment(ref NameChangeRevision); Changed(); } } }
+    public float Value
+    {
+        get => _value;
+        set
+        {
+            if (!float.IsFinite(value)) return;
+            EnsureRange(value);
+            if (SetProperty(ref _value, value)) Changed();
+        }
+    }
+    public float Minimum => _minimum;
+    public float Maximum => _maximum;
 
     public MorphScalarOverrideItem(string name, float value, Action changed)
     {
         _name = name;
-        _value = value;
+        _value = float.IsFinite(value) ? value : 0f;
+        _minimum = Math.Min(-1f, _value - 1f);
+        _maximum = Math.Max(1f, _value + 1f);
         Changed = changed;
+    }
+
+    private void EnsureRange(float value)
+    {
+        if (value < _minimum) SetProperty(ref _minimum, value - 1f, nameof(Minimum));
+        if (value > _maximum) SetProperty(ref _maximum, value + 1f, nameof(Maximum));
     }
 }
 
@@ -2096,7 +2362,7 @@ public sealed class MorphColorOverrideItem : MorphRegionEditorItem
     private float _g;
     private float _b;
     private float _a;
-    public string Name { get => _name; set { if (SetProperty(ref _name, value ?? string.Empty)) Changed(); } }
+    public string Name { get => _name; set { if (SetProperty(ref _name, value ?? string.Empty)) { System.Threading.Interlocked.Increment(ref NameChangeRevision); Changed(); } } }
     public float R { get => _r; set => SetComponent(ref _r, value); }
     public float G { get => _g; set => SetComponent(ref _g, value); }
     public float B { get => _b; set => SetComponent(ref _b, value); }
@@ -2151,7 +2417,7 @@ public sealed class MorphTextureOverrideItem : MorphRegionEditorItem
     private string _name;
     private int _entryIndex;
     private string _resolvedPath;
-    public string Name { get => _name; set { if (SetProperty(ref _name, value ?? string.Empty)) Changed(); } }
+    public string Name { get => _name; set { if (SetProperty(ref _name, value ?? string.Empty)) { System.Threading.Interlocked.Increment(ref NameChangeRevision); Changed(); } } }
     public int EntryIndex
     {
         get => _entryIndex;

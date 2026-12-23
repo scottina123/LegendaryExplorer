@@ -32,10 +32,11 @@ public partial class MeshRenderer
     private bool selectingMorphFaceFx;
     private int morphFaceFxLoadVersion;
 
+    private IReadOnlyList<MorphFaceFxLine> filteredMorphFaceFxLines = [];
     public ObservableCollectionExtended<MorphFaceFxLine> MorphFaceFxLines { get; } = [];
     public ObservableCollectionExtended<MorphFaceFxRig> MorphFaceFxRigs { get; } = [];
-    public IEnumerable<MorphFaceFxLine> FilteredMorphFaceFxLines => MorphFaceFxLines.Where(line => line.Matches(MorphFaceFxSearchText));
-    public string MorphFaceFxLineCount => $"{FilteredMorphFaceFxLines.Count()} / {MorphFaceFxLines.Count} lines";
+    public IEnumerable<MorphFaceFxLine> FilteredMorphFaceFxLines => filteredMorphFaceFxLines;
+    public string MorphFaceFxLineCount => $"{filteredMorphFaceFxLines.Count} / {MorphFaceFxLines.Count} lines";
     public bool CanLoadMorphFaceFx => HasMorphEditorData && !morphFaceFxLoading;
     public bool CanPlayMorphFaceFx => morphFaceFxPlayer != null && !morphFaceFxLoading;
     public string MorphFaceFxPlayText => morphFaceFxPlaying ? "Pause" : "Play";
@@ -64,8 +65,7 @@ public partial class MeshRenderer
         set
         {
             if (!SetProperty(ref morphFaceFxSearchText, value)) return;
-            OnPropertyChanged(nameof(FilteredMorphFaceFxLines));
-            OnPropertyChanged(nameof(MorphFaceFxLineCount));
+            RefreshFilteredMorphFaceFxLines();
         }
     }
 
@@ -113,7 +113,7 @@ public partial class MeshRenderer
         if (!CanLoadMorphFaceFx) return;
         var dialog = AppDirectories.GetOpenPackageDialog();
         dialog.Title = "Load FaceFX lines from a PCC";
-        if (DirectoryMemory.ShowDialog(dialog) != true) return;
+        if (DirectoryMemory.ShowDialog(dialog) != true || CurrentLoadedExport is null || !CanLoadMorphFaceFx) return;
         int version = ++morphFaceFxLoadVersion;
         MEGame game = CurrentLoadedExport.Game;
         morphFaceFxLoading = true;
@@ -158,11 +158,11 @@ public partial class MeshRenderer
                 SelectedMorphFaceFxRig = ChooseMorphFaceFxRig(result.rigs);
                 SelectedMorphFaceFxLine = null;
                 MorphFaceFxSource = dialog.FileName;
-                MorphFaceFxSearchText = null;
+                morphFaceFxSearchText = null;
+                OnPropertyChanged(nameof(MorphFaceFxSearchText));
             }
             finally { selectingMorphFaceFx = false; }
-            OnPropertyChanged(nameof(FilteredMorphFaceFxLines));
-            OnPropertyChanged(nameof(MorphFaceFxLineCount));
+            RefreshFilteredMorphFaceFxLines();
             MorphFaceFxStatus = $"Loaded {result.lines.Count} lines from {result.lines.Select(line => line.SourceExport).Distinct().Count()} FaceFX exports."
                                 + (result.errors.Count > 0 ? $"\nSkipped/unavailable: {string.Join("\n", result.errors)}" : "")
                                 + (result.lines.Count > 0 ? "\nSelect a line to preview." : "");
@@ -208,26 +208,54 @@ public partial class MeshRenderer
             .FirstOrDefault();
     }
 
-    private void LoadMorphFaceFxRig_Click(object sender, RoutedEventArgs e)
+    private async void LoadMorphFaceFxRig_Click(object sender, RoutedEventArgs e)
     {
-        if (!CanLoadMorphFaceFx) return;
+        if (!CanLoadMorphFaceFx || CurrentLoadedExport is null) return;
         var dialog = AppDirectories.GetOpenPackageDialog();
         dialog.Title = "Load FaceFX rigs";
-        if (DirectoryMemory.ShowDialog(dialog) != true) return;
+        if (DirectoryMemory.ShowDialog(dialog) != true || CurrentLoadedExport is null || !CanLoadMorphFaceFx) return;
+        int version = ++morphFaceFxLoadVersion;
+        MEGame game = CurrentLoadedExport.Game;
+        morphFaceFxLoading = true;
+        NotifyMorphFaceFxPlayback();
+        MorphFaceFxStatus = "Loading FaceFX rigs…";
         try
         {
-            using var package = MEPackageHandler.OpenMEPackage(dialog.FileName);
-            if (package.Game != CurrentLoadedExport.Game)
-                throw new InvalidOperationException("Choose a rig package from the same game as the morph.");
-            var rigs = new List<MorphFaceFxRig>();
-            var errors = new List<string>();
-            ReadMorphFaceFxRigs(package, rigs, errors);
+            var (rigs, errors) = await Task.Run(() =>
+            {
+                using var package = MEPackageHandler.OpenMEPackage(dialog.FileName);
+                if (package.Game != game)
+                    throw new InvalidOperationException("Choose a rig package from the same game as the morph.");
+                var loadedRigs = new List<MorphFaceFxRig>();
+                var loadedErrors = new List<string>();
+                ReadMorphFaceFxRigs(package, loadedRigs, loadedErrors);
+                return (loadedRigs, loadedErrors);
+            });
+            if (version != morphFaceFxLoadVersion || _disposed || CurrentLoadedExport is null) return;
             foreach (var rig in rigs)
                 MorphFaceFxRigs.Add(rig);
-            if (rigs.Count > 0) SelectedMorphFaceFxRig = ChooseMorphFaceFxRig(rigs);
-            else MorphFaceFxStatus = "No playable FaceFX rigs found. " + string.Join("\n", errors);
+            if (rigs.Count > 0)
+            {
+                SelectedMorphFaceFxRig = ChooseMorphFaceFxRig(rigs);
+                MorphFaceFxStatus = $"Loaded {rigs.Count} FaceFX rig(s).";
+            }
+            else
+            {
+                MorphFaceFxStatus = "No playable FaceFX rigs found. " + string.Join("\n", errors);
+            }
         }
-        catch (Exception ex) { MorphFaceFxStatus = $"Could not load rigs: {ex.Message}"; }
+        catch (Exception ex)
+        {
+            if (version == morphFaceFxLoadVersion) MorphFaceFxStatus = $"Could not load rigs: {ex.Message}";
+        }
+        finally
+        {
+            if (version == morphFaceFxLoadVersion)
+            {
+                morphFaceFxLoading = false;
+                NotifyMorphFaceFxPlayback();
+            }
+        }
     }
 
     private void PrepareMorphFaceFxLine()
@@ -318,11 +346,14 @@ public partial class MeshRenderer
     private void SeekMorphVoice()
     {
         if (morphVoiceReader == null || morphVoiceOutput == null) return;
+        int bytesPerSecond = morphVoiceReader.WaveFormat.AverageBytesPerSecond;
         // Stop flushes buffered samples so seeking does not replay audio from the old position.
         morphVoiceOutput.Stop();
         double position = Math.Clamp(morphFaceFxPosition, 0, morphVoiceReader.TotalTime.TotalSeconds);
         morphVoiceReader.CurrentTime = TimeSpan.FromSeconds(position);
-        morphVoiceClockOffset = position - (double)morphVoiceOutput.GetPosition() / morphVoiceReader.WaveFormat.AverageBytesPerSecond;
+        morphVoiceClockOffset = bytesPerSecond > 0
+            ? position - (double)morphVoiceOutput.GetPosition() / bytesPerSecond
+            : position;
         if (morphFaceFxPlaying && morphFaceFxPosition >= 0 && position < morphVoiceReader.TotalTime.TotalSeconds)
             morphVoiceOutput.Play();
     }
@@ -331,11 +362,13 @@ public partial class MeshRenderer
     {
         if (!morphFaceFxPlaying || morphFaceFxPlayer == null) return;
         double previous = morphFaceFxPosition;
-        morphFaceFxPosition = morphVoiceOutput?.PlaybackState == PlaybackState.Playing
-            ? morphVoiceClockOffset + (double)morphVoiceOutput.GetPosition() / morphVoiceReader.WaveFormat.AverageBytesPerSecond
-            : morphFaceFxPosition + timeStep;
+        int bytesPerSecond = morphVoiceReader?.WaveFormat.AverageBytesPerSecond ?? 0;
+        double clampedStep = double.IsFinite(timeStep) && timeStep > 0 ? Math.Min(timeStep, 0.25) : 0;
+        morphFaceFxPosition = morphVoiceOutput?.PlaybackState == PlaybackState.Playing && bytesPerSecond > 0
+            ? morphVoiceClockOffset + (double)morphVoiceOutput.GetPosition() / bytesPerSecond
+            : morphFaceFxPosition + clampedStep;
         if (previous < 0 && morphFaceFxPosition >= 0) SeekMorphVoice();
-        morphFaceFxPosition = Math.Min(morphFaceFxPosition, MorphFaceFxEnd);
+        morphFaceFxPosition = Math.Clamp(morphFaceFxPosition, MorphFaceFxStart, MorphFaceFxEnd);
         ApplyMorphFaceFxPose();
         if (morphFaceFxPosition >= MorphFaceFxEnd) PauseMorphFaceFx();
         OnPropertyChanged(nameof(MorphFaceFxPosition));
@@ -400,8 +433,17 @@ public partial class MeshRenderer
         morphFaceFxPackage?.Dispose();
         morphFaceFxPackage = null;
         MorphFaceFxSource = null;
-        MorphFaceFxSearchText = null;
+        morphFaceFxSearchText = null;
+        OnPropertyChanged(nameof(MorphFaceFxSearchText));
         MorphFaceFxStatus = "Load a PCC to browse all FaceFX lines. Text uses the game's loaded TLKs.";
+        RefreshFilteredMorphFaceFxLines();
+    }
+
+    private void RefreshFilteredMorphFaceFxLines()
+    {
+        filteredMorphFaceFxLines = string.IsNullOrWhiteSpace(morphFaceFxSearchText)
+            ? MorphFaceFxLines.ToList()
+            : MorphFaceFxLines.Where(line => line.Matches(morphFaceFxSearchText)).ToList();
         OnPropertyChanged(nameof(FilteredMorphFaceFxLines));
         OnPropertyChanged(nameof(MorphFaceFxLineCount));
     }
