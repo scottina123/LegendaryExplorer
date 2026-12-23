@@ -13,6 +13,7 @@
         DragOver="Window_DragOver"
         Drop="Window_Drop"
         AllowDrop="True"
+        Closing="Root_Closing"
         Closed="Root_Closed">
     <Window.Resources>
         <local:IndentedPathDisplayConverter x:Key="IndentedPathDisplayConverter" />
@@ -37,6 +38,8 @@
             </MenuItem>
             <MenuItem Header="_Edit">
                 <MenuItem Header="_Find / Replace..." Command="{Binding ShowFindReplaceCommand}" InputGestureText="Ctrl+F" />
+                <MenuItem Header="Find _Next" Command="{Binding FindNextCommand}" InputGestureText="F3" />
+                <MenuItem Header="Find _Previous" Command="{Binding FindPreviousCommand}" InputGestureText="Shift+F3" />
             </MenuItem>
             <MenuItem Header="_TLK Boxes"
                       IsCheckable="True"
@@ -126,7 +129,7 @@
                     <TextBlock x:Name="SelectedFileHeader" DockPanel.Dock="Top"
                                Text="(no file selected)" FontWeight="Bold" Margin="4" />
                     <Border DockPanel.Dock="Top" Margin="4,0,4,4" Padding="8"
-                            BorderBrush="Gray" BorderThickness="1"
+                            BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="1"
                             Visibility="{Binding IsFindReplaceVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
                         <StackPanel>
                             <Grid>
@@ -185,6 +188,7 @@
                                             FontFamily="{DynamicResource AudemusDataFont}" FontSize="13"
                                             ShowLineNumbers="True"
                                             WordWrap="False"
+                                            PreviewKeyDown="TextEditor_PreviewKeyDown"
                                             ContextMenu="{StaticResource EditorContextMenu}" />
                 </DockPanel>
             </Grid>
@@ -199,5 +203,8 @@
         <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SaveAsCommand}" />
         <KeyBinding Key="W" Modifiers="Control" Command="{Binding CloseTabCommand}" />
         <KeyBinding Key="F" Modifiers="Control" Command="{Binding ShowFindReplaceCommand}" />
+        <KeyBinding Key="H" Modifiers="Control" Command="{Binding ShowReplaceCommand}" />
+        <KeyBinding Key="F3" Command="{Binding FindNextCommand}" />
+        <KeyBinding Key="F3" Modifiers="Shift" Command="{Binding FindPreviousCommand}" />
     </Window.InputBindings>
 </bases:TrackingNotifyPropertyChangedWindowBase>

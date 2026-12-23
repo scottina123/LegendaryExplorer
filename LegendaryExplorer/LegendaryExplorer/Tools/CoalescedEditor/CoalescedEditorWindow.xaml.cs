@@ -1,46 +1,52 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
+using System.Xml;
+using System.Xml.Linq;
+using ICSharpCode.AvalonEdit.Document;
+using ICSharpCode.AvalonEdit.Editing;
+using ICSharpCode.AvalonEdit.Highlighting;
+using ICSharpCode.AvalonEdit.Highlighting.Xshd;
+using ICSharpCode.AvalonEdit.Rendering;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.SharedUI.Bases;
 using LegendaryExplorer.SharedUI.Interfaces;
-using LegendaryExplorer.UserControls.SharedToolControls;
-using LegendaryExplorerCore.Coalesced;
-using LegendaryExplorerCore.Misc;
-using LegendaryExplorerCore.Packages;
-using ICSharpCode.AvalonEdit.Document;
-using Microsoft.Win32;
-using Microsoft.WindowsAPICodePack.Dialogs;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Xml;
-using System.Xml.Linq;
 using LegendaryExplorer.Tools.ConditionalsEditor;
 using LegendaryExplorer.Tools.PlotDatabase;
 using LegendaryExplorer.Tools.TlkManagerNS;
+using LegendaryExplorer.UserControls.SharedToolControls;
+using LegendaryExplorerCore.Coalesced;
 using LegendaryExplorerCore.GameFilesystem;
-using ICSharpCode.AvalonEdit.Highlighting;
-using ICSharpCode.AvalonEdit.Highlighting.Xshd;
-using ICSharpCode.AvalonEdit.Editing;
+using LegendaryExplorerCore.Misc;
+using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.PlotDatabase;
 using LegendaryExplorerCore.PlotDatabase.PlotElements;
-using ICSharpCode.AvalonEdit.Rendering;
 using LegendaryExplorerCore.TLK;
 using LegendaryExplorerCore.Unreal;
+using Microsoft.Win32;
+using Microsoft.WindowsAPICodePack.Dialogs;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Tools.CoalescedEditor
 {
@@ -52,9 +58,11 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         private readonly string StateFilePath;
         public string Toolname { get; }
         private const string DefaultGame3ManifestBaseName = "Coalesced";
+        private static readonly TimeSpan SearchRegexTimeout = TimeSpan.FromMilliseconds(500);
         private static readonly Regex TlkReferenceRegex = new(@"\b\d{5,10}\b", RegexOptions.Compiled);
         private static readonly Regex PlotAssignmentRegex = new(@"(?<key>\b[A-Za-z_][A-Za-z0-9_]*\b)\s*=\s*(?<id>\d+)", RegexOptions.Compiled);
         private static readonly Regex PlotXmlPropertyRegex = new(@"<Property\s+name=\""(?<key>[^\""]+)\""[^>]*>\s*(?<id>\d+)\s*</Property>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly ConcurrentDictionary<string, PlotElementType[]> PlotKeyTypesCache = new(StringComparer.OrdinalIgnoreCase);
 
         public ObservableCollection<OpenCoalescedFile> OpenFiles { get; } = new();
 
@@ -64,9 +72,19 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             get => _selectedFile;
             set
             {
-                if (SetProperty(ref _selectedFile, value))
+                if (!ReferenceEquals(_selectedFile, value))
                 {
-                    OnSelectedFileChanged();
+                    if (!_isRestoringState && _selectedFile != null)
+                    {
+                        CaptureCurrentEditorViewState();
+                        _selectedFile.SyncDirtyDocuments();
+                    }
+
+                    if (SetProperty(ref _selectedFile, value))
+                    {
+                        OnSelectedFileChanged();
+                        CommandManager.InvalidateRequerySuggested();
+                    }
                 }
             }
         }
@@ -82,7 +100,13 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         public bool IsFindReplaceVisible
         {
             get => _isFindReplaceVisible;
-            set => SetProperty(ref _isFindReplaceVisible, value);
+            set
+            {
+                if (SetProperty(ref _isFindReplaceVisible, value) && value)
+                {
+                    UpdateSearchStatus();
+                }
+            }
         }
 
         private string _findText;
@@ -92,7 +116,11 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             set
             {
                 if (SetProperty(ref _findText, value))
-                    UpdateSearchStatus();
+                {
+                    ResetSearchState();
+                    if (IsFindReplaceVisible)
+                        UpdateSearchStatus();
+                }
             }
         }
 
@@ -110,7 +138,11 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             set
             {
                 if (SetProperty(ref _findMatchCase, value))
-                    UpdateSearchStatus();
+                {
+                    ResetSearchState();
+                    if (IsFindReplaceVisible)
+                        UpdateSearchStatus();
+                }
             }
         }
 
@@ -121,7 +153,11 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             set
             {
                 if (SetProperty(ref _findWholeWord, value))
-                    UpdateSearchStatus();
+                {
+                    ResetSearchState();
+                    if (IsFindReplaceVisible)
+                        UpdateSearchStatus();
+                }
             }
         }
 
@@ -132,7 +168,11 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             set
             {
                 if (SetProperty(ref _findUseRegex, value))
-                    UpdateSearchStatus();
+                {
+                    ResetSearchState();
+                    if (IsFindReplaceVisible)
+                        UpdateSearchStatus();
+                }
             }
         }
 
@@ -159,10 +199,15 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 if (!SetProperty(ref _showTlkBoxes, value))
                     return;
 
-                UpdateTlkInlineAnnotations();
-                ResetSearchState();
-                UpdateSearchStatus();
-                SaveOpenFilesList();
+                InvalidateAnnotationCache();
+                if (!_isRestoringState)
+                {
+                    UpdateTlkInlineAnnotations();
+                    ResetSearchState();
+                    if (IsFindReplaceVisible)
+                        UpdateSearchStatus();
+                    SaveOpenFilesList();
+                }
             }
         }
 
@@ -172,6 +217,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         public ICommand ExportToFolderCommand { get; set; }
         public ICommand CloseTabCommand { get; set; }
         public ICommand ShowFindReplaceCommand { get; set; }
+        public ICommand ShowReplaceCommand { get; set; }
         public ICommand FindNextCommand { get; set; }
         public ICommand FindPreviousCommand { get; set; }
         public ICommand ReplaceCommand { get; set; }
@@ -180,14 +226,31 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         private bool _suppressEditorEvents;
         private bool _isRestoringState;
+        private bool _isApplyingSearchMatch;
         private readonly XmlTagMatchRenderer _xmlTagMatchRenderer = new();
         private readonly SelectionMatchRenderer _selectionMatchRenderer = new();
         private readonly TlkInlineAnnotationGenerator _tlkInlineAnnotationGenerator;
+        private readonly DispatcherTimer _editDebounceTimer;
+        private TextDocument _subscribedDocument;
         private CoalescedSearchMatch? _currentSearchMatch;
         private Point _tabDragStartPoint;
         private OpenCoalescedFile _tabDragSource;
         private bool _pendingSessionRestore;
         private bool _isWindowClosed;
+        private int _viewStateRestoreVersion;
+        private bool _preserveSearchStatusOnNextDebounce;
+
+        // Cached XML comment/CDATA presence for fast tag matching
+        private TextDocument _cachedXmlTriviaDocument;
+        private ITextSourceVersion _cachedXmlTriviaVersion;
+        private bool _cachedXmlHasCommentsOrCData;
+
+        // Cached TLK/plot annotations for the current document snapshot
+        private TextDocument _cachedAnnotationsDocument;
+        private ITextSourceVersion _cachedAnnotationsVersion;
+        private MEGame _cachedAnnotationsGame;
+        private bool _cachedAnnotationsShowTlkBoxes;
+        private List<ResolvedTlkAnnotation> _cachedAnnotations;
 
         public CoalescedEditorWindow() : this("CoalescedEditor",
             Path.Combine(AppDirectories.AppDataFolder, "CoalescedEditorState.json"), restoreSession: true)
@@ -200,26 +263,33 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             Toolname = recentsToolName;
             StateFilePath = stateFilePath;
             _tlkInlineAnnotationGenerator = new TlkInlineAnnotationGenerator(SelectTlkStringRef);
+            _editDebounceTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(180)
+            };
+            _editDebounceTimer.Tick += EditDebounceTimer_Tick;
             LoadCommands();
             InitializeComponent();
             DataContext = this;
             RecentsController.ConfigureGameTabs(new[] { MEGame.ME3, MEGame.LE3 }, MEGame.LE3);
             RecentsController.InitRecentControl(Toolname, Recents_MenuItem, LoadCoalescedFile,
                 "Coalesced files (*.bin)|*.bin");
+            TextEditor.PreviewMouseRightButtonDown += TextEditor_PreviewMouseRightButtonDown;
             TextEditor.TextArea.TextView.BackgroundRenderers.Add(_xmlTagMatchRenderer);
             TextEditor.TextArea.TextView.BackgroundRenderers.Add(_selectionMatchRenderer);
             TextEditor.TextArea.TextView.ElementGenerators.Add(_tlkInlineAnnotationGenerator);
             TextEditor.TextChanged += TextEditor_TextChanged;
             TextEditor.TextArea.Caret.PositionChanged += TextArea_Caret_PositionChanged;
             TextEditor.TextArea.SelectionChanged += TextArea_SelectionChanged;
+            AttachDocumentChangedHandler(TextEditor.Document);
             if (restoreSession)
             {
                 _pendingSessionRestore = true;
                 Loaded += CoalescedEditorWindow_Loaded;
-                Closed += (_, _) => _isWindowClosed = true;
             }
             UpdateWelcomeVisibility();
             ScottinaPreset.Applied += OnScottinaPresetApplied;
+            ThemeManager.ThemeChanged += OnThemeChanged;
         }
 
         private void CoalescedEditorWindow_Loaded(object sender, RoutedEventArgs e)
@@ -259,7 +329,8 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             SaveAsCommand = new GenericCommand(SaveCurrentFileAs, () => SelectedFile != null);
             ExportToFolderCommand = new GenericCommand(ExportToFolder, () => SelectedFile != null);
             CloseTabCommand = new GenericCommand(CloseCurrentTab, () => SelectedFile != null);
-            ShowFindReplaceCommand = new GenericCommand(ShowFindReplace, () => SelectedFile != null);
+            ShowFindReplaceCommand = new GenericCommand(() => ShowFindReplace(focusReplace: false), () => SelectedFile != null);
+            ShowReplaceCommand = new GenericCommand(() => ShowFindReplace(focusReplace: true), () => SelectedFile != null);
             FindNextCommand = new GenericCommand(FindNext, () => SelectedFile != null);
             FindPreviousCommand = new GenericCommand(FindPrevious, () => SelectedFile != null);
             ReplaceCommand = new GenericCommand(ReplaceCurrent, () => SelectedFile != null);
@@ -279,20 +350,41 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         private void EditorContextMenu_Cut_Click(object sender, RoutedEventArgs e)
         {
-            TextEditor?.Focus();
-            TextEditor?.Cut();
+            try
+            {
+                TextEditor?.Focus();
+                TextEditor?.Cut();
+            }
+            catch (ExternalException)
+            {
+                StatusText = "Unable to access clipboard.";
+            }
         }
 
         private void EditorContextMenu_Copy_Click(object sender, RoutedEventArgs e)
         {
-            TextEditor?.Focus();
-            TextEditor?.Copy();
+            try
+            {
+                TextEditor?.Focus();
+                TextEditor?.Copy();
+            }
+            catch (ExternalException)
+            {
+                StatusText = "Unable to access clipboard.";
+            }
         }
 
         private void EditorContextMenu_Paste_Click(object sender, RoutedEventArgs e)
         {
-            TextEditor?.Focus();
-            TextEditor?.Paste();
+            try
+            {
+                TextEditor?.Focus();
+                TextEditor?.Paste();
+            }
+            catch (ExternalException)
+            {
+                StatusText = "Unable to access clipboard.";
+            }
         }
 
         private void EditorContextMenu_Opened(object sender, RoutedEventArgs e)
@@ -323,7 +415,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             var (resolvedType, plotElement) = TryResolvePlotElement(inferredTypes, plotId, game);
 
             // If nothing was inferred from the key and nothing resolved from the database, nothing to show
-            if (inferredTypes.Count == 0 && resolvedType == null)
+            if (inferredTypes.Length == 0 && resolvedType == null)
                 return;
 
             bool addedSeparator = false;
@@ -337,7 +429,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             }
 
             // Offer CND editor if the key name suggests a conditional OR the database resolved it as one
-            bool isConditional = inferredTypes.Contains(PlotElementType.Conditional) || resolvedType == PlotElementType.Conditional;
+            bool isConditional = Array.IndexOf(inferredTypes, PlotElementType.Conditional) >= 0 || resolvedType == PlotElementType.Conditional;
             if (isConditional && game.IsGame3())
             {
                 EnsureSeparator();
@@ -346,7 +438,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 var cndItem = new MenuItem
                 {
                     Header = $"Open Conditional {plotId} in Conditionals Editor",
-                    Icon = FindResource("ConditionalsEditorMenuIcon"),
+                    Icon = TryFindResource("ConditionalsEditorMenuIcon"),
                     Tag = "PlotNav"
                 };
                 cndItem.Click += (_, _) => OpenConditionalInEditor(capturedId, capturedGame);
@@ -362,7 +454,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 var dbItem = new MenuItem
                 {
                     Header = $"Open {displayType} {plotId} in Plot Database",
-                    Icon = FindResource("PlotDatabaseMenuIcon"),
+                    Icon = TryFindResource("PlotDatabaseMenuIcon"),
                     Tag = "PlotNav"
                 };
                 dbItem.Click += (_, _) => OpenPlotElementInDatabase(capturedElement, capturedGame);
@@ -376,7 +468,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (document == null)
                 return null;
 
-            int caretOffset = TextEditor.CaretOffset;
+            int caretOffset = Math.Clamp(TextEditor.CaretOffset, 0, document.TextLength);
             var line = document.GetLineByOffset(caretOffset);
             string lineText = document.GetText(line.Offset, line.Length);
             int lineRelativeOffset = caretOffset - line.Offset;
@@ -404,7 +496,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             return null;
         }
 
-        private static (PlotElementType? resolvedType, PlotElement plotElement) TryResolvePlotElement(List<PlotElementType> inferredTypes, int plotId, MEGame game)
+        private static (PlotElementType? resolvedType, PlotElement plotElement) TryResolvePlotElement(IReadOnlyList<PlotElementType> inferredTypes, int plotId, MEGame game)
         {
             // First try types inferred from key name
             foreach (var plotType in inferredTypes)
@@ -418,6 +510,9 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             PlotElementType[] fallbackTypes = [PlotElementType.Conditional, PlotElementType.Integer, PlotElementType.State, PlotElementType.Float, PlotElementType.Transition];
             foreach (var plotType in fallbackTypes)
             {
+                if (inferredTypes.Contains(plotType))
+                    continue;
+
                 var element = PlotDatabases.FindPlotElementFromID(plotId, plotType, game);
                 if (element != null)
                     return (plotType, element);
@@ -426,37 +521,90 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             return (null, null);
         }
 
-        private void OpenConditionalInEditor(int conditionalId, MEGame game)
+        private async void OpenConditionalInEditor(int conditionalId, MEGame game)
         {
-            var cookedDirs = MELoadedDLC.GetEnabledDLCFolders(game)
-                .OrderByDescending(dir => MELoadedDLC.GetMountPriority(dir, game))
-                .Select(dir => Path.Combine(dir, game.CookedDirName()))
-                .Append(MEDirectories.GetCookedPath(game))
-                .Where(Directory.Exists);
-
-            var cndFiles = cookedDirs.SelectMany(dir => Directory.EnumerateFiles(dir, "*.cnd"));
-
+            StatusText = $"Searching mounted .cnd files for conditional {conditionalId}...";
             string matchedFile = null;
-            foreach (var cndFile in cndFiles)
+            try
             {
-                var cnd = CNDFile.FromFile(cndFile);
-                if (cnd.ConditionalEntries.Any(c => c.ID == conditionalId))
-                {
-                    matchedFile = cndFile;
-                    break;
-                }
+                matchedFile = await Task.Run(() => FindMountedConditionalFile(conditionalId, game));
             }
+            catch (Exception ex)
+            {
+                if (!_isWindowClosed)
+                {
+                    StatusText = $"Error searching conditionals: {ex.Message}";
+                    MessageBox.Show(this, $"Failed to search mounted .cnd files:\n{ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                return;
+            }
+
+            if (_isWindowClosed)
+                return;
 
             if (matchedFile != null)
             {
+                StatusText = $"Opened conditional {conditionalId} from {Path.GetFileName(matchedFile)}.";
                 var cndEd = new ConditionalsEditorWindow();
                 cndEd.Show();
                 cndEd.LoadFile(matchedFile, conditionalId);
             }
             else
             {
+                StatusText = $"Conditional {conditionalId} not found in mounted .cnd files.";
                 MessageBox.Show(this, $"Could not find conditional {conditionalId} in any mounted .cnd file.");
             }
+        }
+
+        private static string FindMountedConditionalFile(int conditionalId, MEGame game)
+        {
+            var cookedDirs = new List<string>();
+            var dlcFolders = MELoadedDLC.GetEnabledDLCFolders(game);
+            if (dlcFolders != null)
+            {
+                foreach (var dir in dlcFolders.OrderByDescending(dir => MELoadedDLC.GetMountPriority(dir, game)))
+                {
+                    if (string.IsNullOrWhiteSpace(dir))
+                        continue;
+
+                    var cooked = Path.Combine(dir, game.CookedDirName());
+                    if (Directory.Exists(cooked))
+                        cookedDirs.Add(cooked);
+                }
+            }
+
+            var baseCooked = MEDirectories.GetCookedPath(game);
+            if (!string.IsNullOrWhiteSpace(baseCooked) && Directory.Exists(baseCooked))
+                cookedDirs.Add(baseCooked);
+
+            foreach (var dir in cookedDirs)
+            {
+                IEnumerable<string> cndFiles;
+                try
+                {
+                    cndFiles = Directory.EnumerateFiles(dir, "*.cnd");
+                }
+                catch
+                {
+                    continue;
+                }
+
+                foreach (var cndFile in cndFiles)
+                {
+                    try
+                    {
+                        var cnd = CNDFile.FromFile(cndFile);
+                        if (cnd?.ConditionalEntries?.Any(c => c.ID == conditionalId) == true)
+                            return cndFile;
+                    }
+                    catch
+                    {
+                        // Skip unreadable or malformed .cnd files and keep searching.
+                    }
+                }
+            }
+
+            return null;
         }
 
         private static void OpenPlotElementInDatabase(PlotElement element, MEGame game)
@@ -472,37 +620,45 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 RestoreSessionIfPending();
             }
 
+            LoadCoalescedFileInternal(filePath, selectAfterLoad: true, showErrors: true);
+        }
+
+        private OpenCoalescedFile LoadCoalescedFileInternal(string filePath, bool selectAfterLoad, bool showErrors)
+        {
             try
             {
-                if (!File.Exists(filePath))
+                if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
                 {
                     StatusText = $"File not found: {filePath}";
-                    return;
+                    return null;
                 }
 
                 // Check if already open
                 var existing = OpenFiles.FirstOrDefault(f => f.FilePath.Equals(filePath, StringComparison.OrdinalIgnoreCase));
                 if (existing != null)
                 {
-                    SelectedFile = existing;
-                    if (!_isRestoringState) AddRecentFile(filePath);
-                    StatusText = $"Switched to already-open file: {Path.GetFileName(filePath)}";
-                    return;
+                    if (selectAfterLoad)
+                    {
+                        SelectedFile = existing;
+                        if (!_isRestoringState) AddRecentFile(filePath);
+                        StatusText = $"Switched to already-open file: {Path.GetFileName(filePath)}";
+                    }
+                    return existing;
                 }
 
-                bool isGame3 = CoalescedConverter.IsGame3Coalesced(filePath);
-                var coalFile = new OpenCoalescedFile { FilePath = filePath, IsGame3 = isGame3 };
-
                 using var fs = File.OpenRead(filePath);
+                bool isGame3 = CoalescedConverter.IsGame3Coalesced(fs);
+                var coalFile = new OpenCoalescedFile { FilePath = filePath, IsGame3 = isGame3 };
 
                 if (isGame3)
                 {
                     var xmlMap = CoalescedConverter.DecompileGame3ToMemory(fs);
-                    var manifestName = GetGame3ManifestFileName(filePath);
+                    var manifestName = GetUniqueGame3ManifestFileName(filePath, xmlMap);
+                    coalFile.ManifestFileName = manifestName;
                     coalFile.FileNames.Add(manifestName);
                     coalFile.FileContents[manifestName] = BuildGame3ManifestXml(filePath, xmlMap.Keys);
 
-                    foreach (var kvp in xmlMap.OrderBy(k => k.Key))
+                    foreach (var kvp in xmlMap.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
                     {
                         coalFile.FileNames.Add(kvp.Key);
                         coalFile.FileContents[kvp.Key] = kvp.Value;
@@ -512,7 +668,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 {
                     var name = Path.GetFileName(filePath);
                     var iniMap = CoalescedConverter.DecompileLE1LE2ToMemory(fs, name);
-                    foreach (var kvp in iniMap.OrderBy(k => k.Key))
+                    foreach (var kvp in iniMap.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
                     {
                         coalFile.FileNames.Add(kvp.Key);
                         coalFile.FileContents[kvp.Key] = IniToDisplayString(kvp.Value);
@@ -526,15 +682,24 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 coalFile.HasUnsavedChanges = false;
 
                 OpenFiles.Add(coalFile);
-                SelectedFile = coalFile;
-                UpdateWelcomeVisibility();
-                StatusText = $"Opened: {Path.GetFileName(filePath)} ({coalFile.FileNames.Count} files)";
-                if (!_isRestoringState) AddRecentFile(filePath);
+                if (selectAfterLoad)
+                {
+                    SelectedFile = coalFile;
+                    UpdateWelcomeVisibility();
+                    StatusText = $"Opened: {Path.GetFileName(filePath)} ({coalFile.FileNames.Count} files)";
+                    if (!_isRestoringState) AddRecentFile(filePath);
+                }
+
+                return coalFile;
             }
             catch (Exception ex)
             {
                 StatusText = $"Error opening file: {ex.Message}";
-                MessageBox.Show($"Failed to open coalesced file:\n{ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                if (showErrors)
+                {
+                    MessageBox.Show(this, $"Failed to open coalesced file:\n{ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                return null;
             }
         }
 
@@ -549,17 +714,20 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             }
 
             SelectedFile = openFile;
+            bool hasSearchText = !string.IsNullOrWhiteSpace(searchText);
             if (!string.IsNullOrWhiteSpace(innerFileName))
             {
                 var matchingInnerFile = openFile.FileNames.FirstOrDefault(name => name.Equals(innerFileName, StringComparison.OrdinalIgnoreCase));
                 if (matchingInnerFile != null)
                 {
+                    CaptureCurrentEditorViewState();
+                    openFile.SyncDirtyDocuments();
                     _suppressEditorEvents = true;
                     try
                     {
                         openFile.SelectedFileName = matchingInnerFile;
                         FileListBox.SelectedItem = matchingInnerFile;
-                        UpdateEditorContent();
+                        UpdateEditorContent(restoreViewState: !hasSearchText);
                     }
                     finally
                     {
@@ -568,22 +736,52 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 }
             }
 
-            if (string.IsNullOrWhiteSpace(searchText) || string.IsNullOrWhiteSpace(TextEditor.Text))
+            if (!hasSearchText || TextEditor?.Document == null || TextEditor.Document.TextLength == 0)
             {
                 return;
             }
 
-            int matchIndex = TextEditor.Text.IndexOf(searchText, StringComparison.OrdinalIgnoreCase);
+            string text = TextEditor.Document.Text;
+            int matchIndex = FindReferenceMatchIndex(text, searchText);
             if (matchIndex < 0)
             {
                 return;
             }
 
+            // Cancel any pending async scroll restore so it cannot override this navigation target.
+            _viewStateRestoreVersion++;
             TextEditor.Select(matchIndex, searchText.Length);
-            TextEditor.CaretOffset = matchIndex + searchText.Length;
             var location = TextEditor.Document.GetLocation(matchIndex);
             TextEditor.ScrollToLine(location.Line);
             TextEditor.Focus();
+        }
+
+        private static int FindReferenceMatchIndex(string text, string searchText)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(searchText))
+                return -1;
+
+            // For purely numeric references (such as TLK IDs), prefer a whole-number boundary match.
+            if (searchText.All(char.IsDigit))
+            {
+                int searchFrom = 0;
+                while (searchFrom < text.Length)
+                {
+                    int idx = text.IndexOf(searchText, searchFrom, StringComparison.Ordinal);
+                    if (idx < 0)
+                        break;
+
+                    bool leftOk = idx == 0 || !char.IsDigit(text[idx - 1]);
+                    int endIdx = idx + searchText.Length;
+                    bool rightOk = endIdx >= text.Length || !char.IsDigit(text[endIdx]);
+                    if (leftOk && rightOk)
+                        return idx;
+
+                    searchFrom = idx + 1;
+                }
+            }
+
+            return text.IndexOf(searchText, StringComparison.OrdinalIgnoreCase);
         }
 
         private void SaveCurrentFile()
@@ -603,50 +801,107 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 InitialDirectory = Path.GetDirectoryName(SelectedFile.FilePath)
             };
 
-            if (DirectoryMemory.ShowDialog(dlg) == true)
+            if (DirectoryMemory.ShowDialog(dlg) != true)
+                return;
+
+            var existingOther = OpenFiles.FirstOrDefault(f =>
+                !ReferenceEquals(f, SelectedFile) &&
+                f.FilePath.Equals(dlg.FileName, StringComparison.OrdinalIgnoreCase));
+            if (existingOther != null)
             {
-                SaveCoalescedFile(SelectedFile, dlg.FileName);
+                MessageBox.Show(this,
+                    $"'{Path.GetFileName(dlg.FileName)}' is already open in another tab. Close that tab first before overwriting it.",
+                    "File Already Open", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (SaveCoalescedFile(SelectedFile, dlg.FileName))
+            {
                 SelectedFile.FilePath = dlg.FileName;
+                InvalidateAnnotationCache();
+                UpdateTlkInlineAnnotations();
             }
         }
 
-        private void SaveCoalescedFile(OpenCoalescedFile coalFile, string destinationPath)
+        private bool SaveCoalescedFile(OpenCoalescedFile coalFile, string destinationPath)
         {
+            string tempFilePath = null;
             try
             {
-                MemoryStream ms;
-                if (coalFile.IsGame3)
+                coalFile.SyncDirtyDocuments();
+
+                using MemoryStream ms = coalFile.IsGame3
+                    ? CompileGame3CoalescedFromMemory(coalFile, destinationPath)
+                    : CompileLE1LE2CoalescedFromMemory(coalFile, destinationPath);
+
+                string destDir = Path.GetDirectoryName(Path.GetFullPath(destinationPath));
+                if (!string.IsNullOrEmpty(destDir))
+                    Directory.CreateDirectory(destDir);
+
+                // Write to a sibling temp file first so I/O failures never truncate/corrupt the existing .bin.
+                tempFilePath = Path.Combine(destDir ?? string.Empty, $".{Path.GetFileName(destinationPath)}.{Guid.NewGuid():N}.tmp");
+                using (var outFs = File.Create(tempFilePath))
                 {
-                    ms = CompileGame3CoalescedFromMemory(coalFile, destinationPath);
-                }
-                else
-                {
-                    var iniMap = new Dictionary<string, DuplicatingIni>();
-                    foreach (var kvp in coalFile.FileContents)
-                    {
-                        iniMap[kvp.Key] = DisplayStringToIni(kvp.Value);
-                    }
-
-                    var loc = destinationPath.GetUnrealLocalization();
-                    if (loc == MELocalization.None)
-                        loc = MELocalization.INT;
-
-                    ms = CoalescedConverter.CompileLE1LE2FromMemory(iniMap, loc);
+                    ms.Position = 0;
+                    ms.CopyTo(outFs);
+                    outFs.Flush(true);
                 }
 
-                using var outFs = File.Create(destinationPath);
-                ms.CopyTo(outFs);
-                ms.Dispose();
+                File.Move(tempFilePath, destinationPath, overwrite: true);
+                tempFilePath = null;
 
                 coalFile.LastSaved = File.GetLastWriteTime(destinationPath);
                 coalFile.HasUnsavedChanges = false;
                 StatusText = $"Saved: {Path.GetFileName(destinationPath)}";
                 AddRecentFile(destinationPath);
+                return true;
             }
             catch (Exception ex)
             {
                 StatusText = $"Error saving: {ex.Message}";
-                MessageBox.Show($"Failed to save coalesced file:\n{ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, $"Failed to save coalesced file:\n{ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+            finally
+            {
+                if (tempFilePath != null)
+                {
+                    try { File.Delete(tempFilePath); } catch { }
+                }
+            }
+        }
+
+        private static MemoryStream CompileLE1LE2CoalescedFromMemory(OpenCoalescedFile coalFile, string destinationPath)
+        {
+            var iniMap = new Dictionary<string, DuplicatingIni>(StringComparer.OrdinalIgnoreCase);
+            foreach (var fileName in GetOrderedInnerFileNames(coalFile))
+            {
+                if (coalFile.FileContents.TryGetValue(fileName, out var text))
+                {
+                    iniMap[fileName] = DisplayStringToIni(text, fileName);
+                }
+            }
+
+            var loc = destinationPath.GetUnrealLocalization();
+            if (loc == MELocalization.None)
+                loc = MELocalization.INT;
+
+            return CoalescedConverter.CompileLE1LE2FromMemory(iniMap, loc);
+        }
+
+        private static IEnumerable<string> GetOrderedInnerFileNames(OpenCoalescedFile coalFile)
+        {
+            var yielded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var fileName in coalFile.FileNames)
+            {
+                if (yielded.Add(fileName))
+                    yield return fileName;
+            }
+
+            foreach (var fileName in coalFile.FileContents.Keys)
+            {
+                if (yielded.Add(fileName))
+                    yield return fileName;
             }
         }
 
@@ -664,6 +919,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
             try
             {
+                SelectedFile.SyncDirtyDocuments();
                 var destPath = dlg.FileName;
 
                 if (SelectedFile.IsGame3)
@@ -671,33 +927,32 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                     Directory.CreateDirectory(destPath);
                     if (!TryGetGame3ManifestFileName(SelectedFile, out var manifestName))
                     {
-                        manifestName = GetGame3ManifestFileName(SelectedFile.FilePath);
+                        manifestName = GetUniqueGame3ManifestFileName(SelectedFile.FilePath, SelectedFile.FileContents);
                     }
 
                     if (!SelectedFile.FileContents.ContainsKey(manifestName))
                     {
                         var assetNames = SelectedFile.FileContents.Keys.Where(name => !name.Equals(manifestName, StringComparison.OrdinalIgnoreCase));
-                        File.WriteAllText(Path.Combine(destPath, manifestName), BuildGame3ManifestXml(SelectedFile.FilePath, assetNames));
+                        WriteFileWithinDirectory(destPath, manifestName, BuildGame3ManifestXml(SelectedFile.FilePath, assetNames));
                     }
 
-                    foreach (var kvp in SelectedFile.FileContents)
+                    foreach (var fileName in GetOrderedInnerFileNames(SelectedFile))
                     {
-                        var outPath = Path.Combine(destPath, kvp.Key);
-                        File.WriteAllText(outPath, kvp.Value);
+                        if (SelectedFile.FileContents.TryGetValue(fileName, out var content))
+                        {
+                            WriteFileWithinDirectory(destPath, fileName, content);
+                        }
                     }
                 }
                 else
                 {
-                    var iniMap = new CaseInsensitiveDictionary<DuplicatingIni>();
-                    foreach (var kvp in SelectedFile.FileContents)
-                    {
-                        iniMap[kvp.Key] = DisplayStringToIni(kvp.Value);
-                    }
-
                     var bundle = new LECoalescedBundle(Path.GetFileName(SelectedFile.FilePath));
-                    foreach (var kvp in iniMap)
+                    foreach (var fileName in GetOrderedInnerFileNames(SelectedFile))
                     {
-                        bundle.Files[kvp.Key] = kvp.Value;
+                        if (SelectedFile.FileContents.TryGetValue(fileName, out var text))
+                        {
+                            bundle.Files[fileName] = DisplayStringToIni(text, fileName);
+                        }
                     }
                     bundle.WriteToDirectory(destPath);
                 }
@@ -707,7 +962,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             catch (Exception ex)
             {
                 StatusText = $"Error exporting: {ex.Message}";
-                MessageBox.Show($"Failed to export:\n{ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, $"Failed to export:\n{ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -719,23 +974,39 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         private void CloseTab(OpenCoalescedFile file)
         {
+            if (file == null) return;
+
+            if (ReferenceEquals(SelectedFile, file))
+            {
+                CaptureCurrentEditorViewState();
+                file.SyncDirtyDocuments();
+            }
+
             if (file.HasUnsavedChanges)
             {
-                var result = MessageBox.Show($"'{file.DisplayName}' has unsaved changes. Save before closing?",
+                var result = MessageBox.Show(this, $"'{file.DisplayName}' has unsaved changes. Save before closing?",
                     "Unsaved Changes", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
 
                 if (result == MessageBoxResult.Cancel) return;
-                if (result == MessageBoxResult.Yes)
+                if (result == MessageBoxResult.Yes && !SaveCoalescedFile(file, file.FilePath))
                 {
-                    SaveCoalescedFile(file, file.FilePath);
+                    return;
                 }
             }
 
             int idx = OpenFiles.IndexOf(file);
-            OpenFiles.Remove(file);
+            if (idx < 0) return;
 
-            if (OpenFiles.Count > 0)
-                SelectedFile = OpenFiles[Math.Min(idx, OpenFiles.Count - 1)];
+            bool wasSelected = ReferenceEquals(SelectedFile, file);
+            OpenFiles.RemoveAt(idx);
+            file.ClearDocuments();
+
+            if (wasSelected)
+            {
+                SelectedFile = OpenFiles.Count > 0
+                    ? OpenFiles[Math.Min(idx, OpenFiles.Count - 1)]
+                    : null;
+            }
 
             UpdateWelcomeVisibility();
             StatusText = "Ready";
@@ -766,7 +1037,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         private void TabHeader_PreviewMouseMove(object sender, MouseEventArgs e)
         {
-            if (e.LeftButton != MouseButtonState.Pressed || _tabDragSource == null || sender is not FrameworkElement fe)
+            if (e.LeftButton != MouseButtonState.Pressed || _tabDragSource == null || sender is not FrameworkElement fe || !ReferenceEquals(fe.Tag, _tabDragSource))
                 return;
 
             Point currentPosition = e.GetPosition(this);
@@ -776,8 +1047,16 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 return;
             }
 
-            DragDrop.DoDragDrop(fe, new DataObject(typeof(OpenCoalescedFile), _tabDragSource), DragDropEffects.Move);
+            var dragSource = _tabDragSource;
             _tabDragSource = null;
+            try
+            {
+                DragDrop.DoDragDrop(fe, new DataObject(typeof(OpenCoalescedFile), dragSource), DragDropEffects.Move);
+            }
+            finally
+            {
+                _tabDragSource = null;
+            }
         }
 
         private void TabHeader_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -842,10 +1121,57 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         #region Editor Content Management
 
+        private void AttachDocumentChangedHandler(TextDocument document)
+        {
+            if (ReferenceEquals(_subscribedDocument, document))
+                return;
+
+            if (_subscribedDocument != null)
+                _subscribedDocument.Changed -= Document_Changed;
+
+            _subscribedDocument = document;
+
+            if (_subscribedDocument != null)
+                _subscribedDocument.Changed += Document_Changed;
+        }
+
+        private void Document_Changed(object sender, DocumentChangeEventArgs e)
+        {
+            if (_suppressEditorEvents)
+                return;
+
+            InvalidateAnnotationCache();
+            _tlkInlineAnnotationGenerator.ApplyDocumentChange(e);
+
+            if (SelectedFile?.SelectedFileName != null)
+            {
+                SelectedFile.MarkDocumentDirty(SelectedFile.SelectedFileName);
+            }
+        }
+
+        private void EditDebounceTimer_Tick(object sender, EventArgs e)
+        {
+            _editDebounceTimer.Stop();
+            if (_isWindowClosed)
+                return;
+
+            SelectedFile?.SyncDirtyDocuments();
+            UpdateTlkInlineAnnotations();
+            if (IsFindReplaceVisible)
+            {
+                if (_preserveSearchStatusOnNextDebounce)
+                    _preserveSearchStatusOnNextDebounce = false;
+                else
+                    UpdateSearchStatus();
+            }
+        }
+
         private void OnSelectedFileChanged()
         {
             if (FileListBox == null || TextEditor == null) return;
 
+            _editDebounceTimer.Stop();
+            InvalidateAnnotationCache();
             _suppressEditorEvents = true;
             try
             {
@@ -872,7 +1198,9 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (_suppressEditorEvents) return;
             if (SelectedFile != null && FileListBox.SelectedItem is string selectedFile)
             {
+                _editDebounceTimer.Stop();
                 CaptureCurrentEditorViewState();
+                SelectedFile.SyncDirtyDocuments();
                 SelectedFile.SelectedFileName = selectedFile;
                 _suppressEditorEvents = true;
                 try { UpdateEditorContent(); }
@@ -880,16 +1208,20 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             }
         }
 
-        private void UpdateEditorContent()
+        private void UpdateEditorContent(bool restoreViewState = true)
         {
             bool wasSuppressed = _suppressEditorEvents;
             _suppressEditorEvents = true;
+            _editDebounceTimer.Stop();
+            InvalidateAnnotationCache();
             try
             {
                 if (SelectedFile?.SelectedFileName != null &&
-                    SelectedFile.FileContents.TryGetValue(SelectedFile.SelectedFileName, out var content))
+                    SelectedFile.FileContents.ContainsKey(SelectedFile.SelectedFileName))
                 {
-                    TextEditor.Text = content;
+                    var doc = SelectedFile.GetOrCreateDocument(SelectedFile.SelectedFileName);
+                    TextEditor.Document = doc;
+                    AttachDocumentChangedHandler(doc);
                     TextEditor.SyntaxHighlighting = SelectedFile.IsGame3
                         ? GetXmlHighlighting()
                         : GetIniHighlighting();
@@ -897,17 +1229,29 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 }
                 else
                 {
-                    TextEditor.Text = "";
+                    var emptyDoc = new TextDocument();
+                    TextEditor.Document = emptyDoc;
+                    AttachDocumentChangedHandler(emptyDoc);
                     TextEditor.SyntaxHighlighting = null;
                     SelectedFileHeader.Text = "(no file selected)";
                 }
 
+                _xmlTagMatchRenderer.Clear();
+                _selectionMatchRenderer.Clear();
+                UpdateTlkInlineAnnotations();
+                if (restoreViewState)
+                {
+                    RestoreCurrentEditorViewState();
+                }
+                else
+                {
+                    _viewStateRestoreVersion++;
+                }
                 UpdateXmlTagMatchHighlight();
                 UpdateSelectionMatchHighlight();
-                UpdateTlkInlineAnnotations();
-                RestoreCurrentEditorViewState();
                 ResetSearchState();
-                UpdateSearchStatus();
+                if (IsFindReplaceVisible)
+                    UpdateSearchStatus();
             }
             finally
             {
@@ -920,22 +1264,56 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (_suppressEditorEvents) return;
             if (SelectedFile?.SelectedFileName != null)
             {
-                SelectedFile.FileContents[SelectedFile.SelectedFileName] = TextEditor.Text;
-                if (!SelectedFile.HasUnsavedChanges)
-                    SelectedFile.HasUnsavedChanges = true;
+                SelectedFile.MarkDocumentDirty(SelectedFile.SelectedFileName);
             }
 
+            InvalidateAnnotationCache();
+            _preserveSearchStatusOnNextDebounce = false;
+            _xmlTagMatchRenderer.Clear();
+            _selectionMatchRenderer.Clear();
             UpdateXmlTagMatchHighlight();
             UpdateSelectionMatchHighlight();
-            UpdateTlkInlineAnnotations();
             ResetSearchState();
-            UpdateSearchStatus();
+
+            _editDebounceTimer.Stop();
+            _editDebounceTimer.Start();
+        }
+
+        private void TextEditor_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (TextEditor?.Document == null)
+                return;
+
+            var position = TextEditor.GetPositionFromPoint(e.GetPosition(TextEditor));
+            if (!position.HasValue)
+                return;
+
+            int offset = TextEditor.Document.GetOffset(position.Value.Location);
+            bool insideSelection = TextEditor.SelectionLength > 0 &&
+                                   offset >= TextEditor.SelectionStart &&
+                                   offset <= TextEditor.SelectionStart + TextEditor.SelectionLength;
+            if (!insideSelection)
+            {
+                TextEditor.CaretOffset = offset;
+            }
+        }
+
+        private void TextEditor_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape && IsFindReplaceVisible)
+            {
+                CloseFindReplace();
+                e.Handled = true;
+            }
         }
 
         private void TextArea_Caret_PositionChanged(object sender, EventArgs e)
         {
             if (_suppressEditorEvents)
                 return;
+
+            if (!_isApplyingSearchMatch)
+                ResetSearchState();
 
             UpdateXmlTagMatchHighlight();
         }
@@ -945,20 +1323,23 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (_suppressEditorEvents)
                 return;
 
+            if (!_isApplyingSearchMatch)
+                ResetSearchState();
+
             UpdateSelectionMatchHighlight();
         }
 
         private void UpdateXmlTagMatchHighlight()
         {
-            if (TextEditor?.Document is null || SelectedFile?.IsGame3 != true)
+            var document = TextEditor?.Document;
+            if (document is null || SelectedFile?.IsGame3 != true)
             {
                 _xmlTagMatchRenderer.Clear();
                 return;
             }
 
-            var text = TextEditor.Text;
             var caretOffset = TextEditor.CaretOffset;
-            var match = FindMatchingXmlTagPair(text, caretOffset);
+            var match = FindMatchingXmlTagPair(document, caretOffset, () => DocumentHasXmlCommentsOrCData(document));
             if (match is null)
             {
                 _xmlTagMatchRenderer.Clear();
@@ -968,23 +1349,35 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             _xmlTagMatchRenderer.SetMatches(match.Value.openIndex, match.Value.openLength, match.Value.closeIndex, match.Value.closeLength);
         }
 
+        private bool DocumentHasXmlCommentsOrCData(TextDocument document)
+        {
+            var version = document.Version;
+            if (ReferenceEquals(_cachedXmlTriviaDocument, document) &&
+                _cachedXmlTriviaVersion != null &&
+                version != null &&
+                _cachedXmlTriviaVersion.CompareAge(version) == 0)
+            {
+                return _cachedXmlHasCommentsOrCData;
+            }
+
+            bool hasTrivia = IndexOfString(document, "<!--", 0) >= 0 || IndexOfString(document, "<![CDATA[", 0) >= 0;
+            _cachedXmlTriviaDocument = document;
+            _cachedXmlTriviaVersion = version;
+            _cachedXmlHasCommentsOrCData = hasTrivia;
+            return hasTrivia;
+        }
+
         private void UpdateSelectionMatchHighlight()
         {
-            if (TextEditor?.Document is null)
+            var document = TextEditor?.Document;
+            if (document is null)
             {
                 _selectionMatchRenderer.Clear();
                 return;
             }
 
             var selection = TextEditor.TextArea.Selection;
-            if (selection is null || selection.IsEmpty)
-            {
-                _selectionMatchRenderer.Clear();
-                return;
-            }
-
-            string selectedText = selection.GetText();
-            if (string.IsNullOrWhiteSpace(selectedText) || selectedText.Contains('\r') || selectedText.Contains('\n'))
+            if (selection is null || selection.IsEmpty || selection is RectangleSelection)
             {
                 _selectionMatchRenderer.Clear();
                 return;
@@ -992,93 +1385,376 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
             int selectionStart = TextEditor.SelectionStart;
             int selectionLength = TextEditor.SelectionLength;
-            if (selectionLength <= 0)
+            if (selectionLength <= 0 || selectionStart < 0 || selectionStart + selectionLength > document.TextLength)
+            {
+                _selectionMatchRenderer.Clear();
+                return;
+            }
+
+            string selectedText = document.GetText(selectionStart, selectionLength);
+            if (string.IsNullOrWhiteSpace(selectedText) || selectedText.Contains('\r') || selectedText.Contains('\n'))
             {
                 _selectionMatchRenderer.Clear();
                 return;
             }
 
             var segments = new List<(int Offset, int Length)>();
-            string text = TextEditor.Text;
+            int docLength = document.TextLength;
             int startIndex = 0;
 
-            while (startIndex < text.Length)
+            while (startIndex <= docLength - selectedText.Length)
             {
-                int matchIndex = text.IndexOf(selectedText, startIndex, StringComparison.Ordinal);
+                int matchIndex = document.IndexOf(selectedText, startIndex, docLength - startIndex, StringComparison.Ordinal);
                 if (matchIndex < 0)
                     break;
 
-                if (matchIndex != selectionStart || selectedText.Length != selectionLength)
+                if (matchIndex != selectionStart)
                 {
                     segments.Add((matchIndex, selectedText.Length));
                 }
 
-                startIndex = matchIndex + Math.Max(selectedText.Length, 1);
+                startIndex = matchIndex + selectedText.Length;
             }
 
             _selectionMatchRenderer.SetMatches(segments);
         }
 
-        private static (int openIndex, int openLength, int closeIndex, int closeLength)? FindMatchingXmlTagPair(string text, int caretOffset)
+        internal static (int openIndex, int openLength, int closeIndex, int closeLength)? FindMatchingXmlTagPair(string text, int caretOffset)
         {
             if (string.IsNullOrEmpty(text))
                 return null;
 
-            var tagRegex = new Regex(@"<(?<close>/)?(?<name>[A-Za-z_][A-Za-z0-9_:\-.]*)(?<attributes>[^<>]*?)(?<selfclose>/)?>", RegexOptions.Compiled);
-            var stack = new Stack<(string name, Match match)>();
-            var pairs = new Dictionary<int, (Match openMatch, Match closeMatch)>();
-            Match containingMatch = null;
+            return FindMatchingXmlTagPair(new StringTextSource(text), caretOffset, null);
+        }
 
-            foreach (Match tagMatch in tagRegex.Matches(text))
+        private static (int openIndex, int openLength, int closeIndex, int closeLength)? FindMatchingXmlTagPair(ITextSource source, int caretOffset, Func<bool> hasCommentsOrCData)
+        {
+            if (source == null || source.TextLength == 0)
+                return null;
+
+            int len = source.TextLength;
+            caretOffset = Math.Clamp(caretOffset, 0, len);
+
+            // Fast check: determine if the caret is inside or adjacent to a valid XML element tag.
+            int tagStart = -1;
+            int tagEnd = -1;
+            string tagName = null;
+            bool isClosing = false;
+            bool isSelfClosing = false;
+
+            if (caretOffset < len && source.GetCharAt(caretOffset) == '<' &&
+                TryParseXmlTag(source, caretOffset, out tagEnd, out tagName, out isClosing, out isSelfClosing))
             {
-                if (caretOffset >= tagMatch.Index && caretOffset <= tagMatch.Index + tagMatch.Length)
+                tagStart = caretOffset;
+            }
+            else
+            {
+                const int maxBackwardTagScan = 16384;
+                int scanMin = Math.Max(0, caretOffset - maxBackwardTagScan);
+                for (int i = Math.Min(caretOffset - 1, len - 1); i >= scanMin; i--)
                 {
-                    containingMatch = tagMatch;
-                }
-
-                var tagName = tagMatch.Groups["name"].Value;
-                var isClosing = tagMatch.Groups["close"].Success;
-                var isSelfClosing = tagMatch.Groups["selfclose"].Success || tagMatch.Value.EndsWith("/>", StringComparison.Ordinal);
-
-                if (string.IsNullOrEmpty(tagName) || isSelfClosing)
-                    continue;
-
-                if (!isClosing)
-                {
-                    stack.Push((tagName, tagMatch));
-                    continue;
-                }
-
-                while (stack.Count > 0)
-                {
-                    var openTag = stack.Pop();
-                    if (!openTag.name.Equals(tagName, StringComparison.Ordinal))
-                        continue;
-
-                    pairs[openTag.match.Index] = (openTag.match, tagMatch);
-                    break;
+                    if (source.GetCharAt(i) == '<')
+                    {
+                        if (TryParseXmlTag(source, i, out int parsedEnd, out string parsedName, out bool parsedClosing, out bool parsedSelfClosing) &&
+                            caretOffset >= i && caretOffset <= parsedEnd)
+                        {
+                            tagStart = i;
+                            tagEnd = parsedEnd;
+                            tagName = parsedName;
+                            isClosing = parsedClosing;
+                            isSelfClosing = parsedSelfClosing;
+                        }
+                        break;
+                    }
                 }
             }
 
-            if (containingMatch is null)
+            if (tagStart < 0 || isSelfClosing || string.IsNullOrEmpty(tagName))
                 return null;
 
-            if (containingMatch.Groups["close"].Success)
+            if ((hasCommentsOrCData == null || hasCommentsOrCData()) && IsInsideXmlCommentOrCData(source, tagStart))
+                return null;
+
+            if (!isClosing)
             {
-                foreach (var pair in pairs.Values)
+                int depth = 1;
+                int pos = tagEnd;
+                while (pos < len)
                 {
-                    if (pair.closeMatch.Index == containingMatch.Index)
+                    int lt = IndexOfChar(source, '<', pos);
+                    if (lt < 0)
+                        return null;
+
+                    if (StartsWithAt(source, lt, "<!--"))
                     {
-                        return (pair.openMatch.Index, pair.openMatch.Length, pair.closeMatch.Index, pair.closeMatch.Length);
+                        int closeComment = IndexOfString(source, "-->", lt + 4);
+                        if (closeComment < 0)
+                            return null;
+                        pos = closeComment + 3;
+                        continue;
+                    }
+
+                    if (StartsWithAt(source, lt, "<![CDATA["))
+                    {
+                        int closeCData = IndexOfString(source, "]]>", lt + 9);
+                        if (closeCData < 0)
+                            return null;
+                        pos = closeCData + 3;
+                        continue;
+                    }
+
+                    if (StartsWithAt(source, lt, "<?"))
+                    {
+                        int closePi = IndexOfString(source, "?>", lt + 2);
+                        if (closePi < 0)
+                            return null;
+                        pos = closePi + 2;
+                        continue;
+                    }
+
+                    if (TryParseXmlTag(source, lt, out int nextEnd, out string nextName, out bool nextIsClosing, out bool nextSelfClosing))
+                    {
+                        pos = nextEnd;
+                        if (!nextSelfClosing && nextName.Equals(tagName, StringComparison.Ordinal))
+                        {
+                            if (!nextIsClosing)
+                            {
+                                depth++;
+                            }
+                            else
+                            {
+                                depth--;
+                                if (depth == 0)
+                                    return (tagStart, tagEnd - tagStart, lt, nextEnd - lt);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        pos = lt + 1;
                     }
                 }
 
                 return null;
             }
+            else
+            {
+                int depth = 1;
+                int pos = tagStart - 1;
+                while (pos >= 0)
+                {
+                    int gt = LastIndexOfChar(source, '>', pos);
+                    if (gt < 0)
+                        return null;
 
-            return pairs.TryGetValue(containingMatch.Index, out var openingPair)
-                ? (openingPair.openMatch.Index, openingPair.openMatch.Length, openingPair.closeMatch.Index, openingPair.closeMatch.Length)
-                : null;
+                    if (EndsWithAt(source, gt, "-->"))
+                    {
+                        int openComment = LastIndexOfString(source, "<!--", gt - 3);
+                        if (openComment < 0)
+                            return null;
+                        pos = openComment - 1;
+                        continue;
+                    }
+
+                    if (EndsWithAt(source, gt, "]]>"))
+                    {
+                        int openCData = LastIndexOfString(source, "<![CDATA[", gt - 3);
+                        if (openCData < 0)
+                            return null;
+                        pos = openCData - 1;
+                        continue;
+                    }
+
+                    if (EndsWithAt(source, gt, "?>"))
+                    {
+                        int openPi = LastIndexOfString(source, "<?", gt - 2);
+                        if (openPi < 0)
+                            return null;
+                        pos = openPi - 1;
+                        continue;
+                    }
+
+                    int lt = LastIndexOfChar(source, '<', gt - 1);
+                    if (lt < 0)
+                        return null;
+
+                    if (TryParseXmlTag(source, lt, out int parsedEnd, out string prevName, out bool prevIsClosing, out bool prevSelfClosing) &&
+                        parsedEnd == gt + 1)
+                    {
+                        pos = lt - 1;
+                        if (!prevSelfClosing && prevName.Equals(tagName, StringComparison.Ordinal))
+                        {
+                            if (prevIsClosing)
+                            {
+                                depth++;
+                            }
+                            else
+                            {
+                                depth--;
+                                if (depth == 0)
+                                    return (lt, parsedEnd - lt, tagStart, tagEnd - tagStart);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        pos = gt - 1;
+                    }
+                }
+
+                return null;
+            }
+        }
+
+        private static bool TryParseXmlTag(ITextSource source, int ltIndex, out int endIndex, out string name, out bool isClosing, out bool isSelfClosing)
+        {
+            endIndex = -1;
+            name = null;
+            isClosing = false;
+            isSelfClosing = false;
+
+            int len = source.TextLength;
+            if (ltIndex < 0 || ltIndex >= len || source.GetCharAt(ltIndex) != '<')
+                return false;
+
+            int pos = ltIndex + 1;
+            if (pos >= len)
+                return false;
+
+            char first = source.GetCharAt(pos);
+            if (first == '!' || first == '?')
+                return false;
+
+            if (first == '/')
+            {
+                isClosing = true;
+                pos++;
+                if (pos >= len)
+                    return false;
+            }
+
+            int nameStart = pos;
+            char c = source.GetCharAt(pos);
+            if (!IsXmlNameStartChar(c))
+                return false;
+
+            pos++;
+            while (pos < len && IsXmlNameChar(source.GetCharAt(pos)))
+                pos++;
+
+            int nameEnd = pos;
+            if (pos >= len)
+                return false;
+
+            char afterName = source.GetCharAt(pos);
+            if (afterName != '>' && afterName != '/' && !char.IsWhiteSpace(afterName))
+                return false;
+
+            char quote = '\0';
+            while (pos < len)
+            {
+                char ch = source.GetCharAt(pos);
+                if (quote != '\0')
+                {
+                    if (ch == quote)
+                        quote = '\0';
+                }
+                else if (ch == '"' || ch == '\'')
+                {
+                    quote = ch;
+                }
+                else if (ch == '<')
+                {
+                    return false;
+                }
+                else if (ch == '>')
+                {
+                    endIndex = pos + 1;
+                    if (!isClosing)
+                    {
+                        int back = pos - 1;
+                        while (back >= nameEnd && char.IsWhiteSpace(source.GetCharAt(back)))
+                            back--;
+                        isSelfClosing = back >= nameEnd && source.GetCharAt(back) == '/';
+                    }
+                    name = source.GetText(nameStart, nameEnd - nameStart);
+                    return true;
+                }
+
+                pos++;
+            }
+
+            return false;
+        }
+
+        private static bool IsInsideXmlCommentOrCData(ITextSource source, int offset)
+        {
+            int lastCommentOpen = LastIndexOfString(source, "<!--", offset - 1);
+            if (lastCommentOpen >= 0)
+            {
+                int lastCommentClose = LastIndexOfString(source, "-->", offset - 1);
+                if (lastCommentClose < lastCommentOpen)
+                    return true;
+            }
+
+            int lastCDataOpen = LastIndexOfString(source, "<![CDATA[", offset - 1);
+            if (lastCDataOpen >= 0)
+            {
+                int lastCDataClose = LastIndexOfString(source, "]]>", offset - 1);
+                if (lastCDataClose < lastCDataOpen)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsXmlNameStartChar(char c) => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+
+        private static bool IsXmlNameChar(char c) =>
+            (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == ':' || c == '-' || c == '.';
+
+        private static int IndexOfChar(ITextSource source, char target, int startIndex)
+        {
+            if (startIndex < 0) startIndex = 0;
+            int count = source.TextLength - startIndex;
+            return count > 0 ? source.IndexOf(target, startIndex, count) : -1;
+        }
+
+        private static int LastIndexOfChar(ITextSource source, char target, int fromIndex)
+        {
+            int count = Math.Min(fromIndex + 1, source.TextLength);
+            return count > 0 ? source.LastIndexOf(target, 0, count) : -1;
+        }
+
+        private static bool StartsWithAt(ITextSource source, int index, string value)
+        {
+            if (index < 0 || index + value.Length > source.TextLength)
+                return false;
+            for (int i = 0; i < value.Length; i++)
+            {
+                if (source.GetCharAt(index + i) != value[i])
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool EndsWithAt(ITextSource source, int endInclusive, string value)
+        {
+            int start = endInclusive - value.Length + 1;
+            return StartsWithAt(source, start, value);
+        }
+
+        private static int IndexOfString(ITextSource source, string value, int startIndex)
+        {
+            if (startIndex < 0) startIndex = 0;
+            int count = source.TextLength - startIndex;
+            return count >= value.Length ? source.IndexOf(value, startIndex, count, StringComparison.Ordinal) : -1;
+        }
+
+        private static int LastIndexOfString(ITextSource source, string value, int fromIndex)
+        {
+            int endExclusive = Math.Min(fromIndex + value.Length, source.TextLength);
+            return endExclusive >= value.Length ? source.LastIndexOf(value, 0, endExclusive, StringComparison.Ordinal) : -1;
         }
 
         #endregion
@@ -1089,21 +1765,25 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         private readonly record struct ResolvedTlkAnnotation(int AnchorOffset, int AnchorLength, string Text, bool IsTlkReference = false);
         private readonly record struct CoalescedSearchMatch(int AnchorOffset, int AnchorLength, int SortOffset, int SortSubOffset, int MatchLength, bool IsFriendly);
 
-        private void ShowFindReplace()
+        private void ShowFindReplace(bool focusReplace = false)
         {
             if (SelectedFile == null || TextEditor == null)
                 return;
 
             IsFindReplaceVisible = true;
-            if (!string.IsNullOrEmpty(TextEditor.SelectedText))
+            if (!string.IsNullOrEmpty(TextEditor.SelectedText) && !TextEditor.SelectedText.Contains('\n') && !TextEditor.SelectedText.Contains('\r'))
                 FindText = TextEditor.SelectedText;
             else
                 UpdateSearchStatus();
 
+            var targetBox = focusReplace && !string.IsNullOrEmpty(FindText) ? ReplaceTextBox : FindTextBox;
             Dispatcher.InvokeAsync(() =>
             {
-                FindTextBox.Focus();
-                FindTextBox.SelectAll();
+                if (!_isWindowClosed && IsFindReplaceVisible)
+                {
+                    targetBox.Focus();
+                    targetBox.SelectAll();
+                }
             });
         }
 
@@ -1123,27 +1803,44 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             FindNextInternal(searchBackward: true);
         }
 
-        private bool FindNextInternal(bool searchBackward)
+        private bool FindNextInternal(bool searchBackward, bool updateStatusOnNotFound = true)
         {
             if (TextEditor?.Document == null)
                 return false;
 
-            if (!TryCreateSearchRegex(out var regex))
+            if (!TryCreateSearchRegex(out var regex, updateStatusOnError: true))
                 return false;
 
-            var text = TextEditor.Text;
+            var text = TextEditor.Document.Text;
             if (string.IsNullOrEmpty(text))
             {
-                SearchStatusText = "Current document is empty.";
+                if (updateStatusOnNotFound)
+                {
+                    SearchStatusText = "Current document is empty.";
+                    StatusText = SearchStatusText;
+                }
+                return false;
+            }
+
+            List<CoalescedSearchMatch> matches;
+            try
+            {
+                matches = GetSearchMatches(regex, text);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                SearchStatusText = "Search timed out (pattern too complex).";
                 StatusText = SearchStatusText;
                 return false;
             }
 
-            var matches = GetSearchMatches(regex, text);
             if (matches.Count == 0)
             {
-                SearchStatusText = "Text not found in current document.";
-                StatusText = SearchStatusText;
+                if (updateStatusOnNotFound)
+                {
+                    SearchStatusText = "Text not found in current document.";
+                    StatusText = SearchStatusText;
+                }
                 return false;
             }
 
@@ -1153,8 +1850,11 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
             if (match is null)
             {
-                SearchStatusText = "Text not found in current document.";
-                StatusText = SearchStatusText;
+                if (updateStatusOnNotFound)
+                {
+                    SearchStatusText = "Text not found in current document.";
+                    StatusText = SearchStatusText;
+                }
                 return false;
             }
 
@@ -1172,7 +1872,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (TextEditor?.Document == null)
                 return;
 
-            if (!TryCreateSearchRegex(out var regex))
+            if (!TryCreateSearchRegex(out var regex, updateStatusOnError: true))
                 return;
 
             if (_currentSearchMatch is { IsFriendly: true })
@@ -1182,22 +1882,57 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 return;
             }
 
-            if (!TryGetSelectedMatch(regex, out var selectedMatch))
+            Match selectedMatch;
+            try
             {
-                if (!FindNextInternal(searchBackward: false) || !TryGetSelectedMatch(regex, out selectedMatch))
-                    return;
+                if (!TryGetSelectedMatch(regex, out selectedMatch))
+                {
+                    if (!FindNextInternal(searchBackward: false))
+                        return;
+
+                    if (_currentSearchMatch is { IsFriendly: true })
+                    {
+                        SearchStatusText = "Resolved reference text is read-only.";
+                        StatusText = SearchStatusText;
+                        return;
+                    }
+
+                    if (!TryGetSelectedMatch(regex, out selectedMatch))
+                        return;
+                }
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                SearchStatusText = "Search timed out (pattern too complex).";
+                StatusText = SearchStatusText;
+                return;
             }
 
             if (!TryGetReplacementText(selectedMatch, out var replacementText))
                 return;
 
-            TextEditor.Document.Replace(selectedMatch.Index, selectedMatch.Length, replacementText);
-            TextEditor.Select(selectedMatch.Index, replacementText.Length);
-            TextEditor.CaretOffset = selectedMatch.Index + replacementText.Length;
+            _isApplyingSearchMatch = true;
+            try
+            {
+                TextEditor.Document.Replace(selectedMatch.Index, selectedMatch.Length, replacementText);
+                TextEditor.Select(selectedMatch.Index, replacementText.Length);
+            }
+            finally
+            {
+                _isApplyingSearchMatch = false;
+            }
+
             ResetSearchState();
-            StatusText = "Replaced current match.";
-            UpdateSearchStatus();
-            FindNextInternal(searchBackward: false);
+            if (!FindNextInternal(searchBackward: false, updateStatusOnNotFound: false))
+            {
+                _preserveSearchStatusOnNextDebounce = true;
+                StatusText = "Replaced current match. No more matches.";
+                SearchStatusText = "Replaced current match. No more matches.";
+            }
+            else
+            {
+                StatusText = "Replaced current match.";
+            }
         }
 
         private void ReplaceAll()
@@ -1205,24 +1940,35 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (TextEditor?.Document == null)
                 return;
 
-            if (!TryCreateSearchRegex(out var regex))
+            if (!TryCreateSearchRegex(out var regex, updateStatusOnError: true))
                 return;
 
-            var text = TextEditor.Text;
+            var text = TextEditor.Document.Text;
             var replacements = new List<TextReplacement>();
-            int startIndex = 0;
+            var budget = Stopwatch.StartNew();
 
-            while (startIndex <= text.Length)
+            try
             {
-                var match = FindNextMatch(regex, text, startIndex);
-                if (match == null)
-                    break;
+                int iterations = 0;
+                for (var match = regex.Match(text); match.Success; match = match.NextMatch())
+                {
+                    if ((++iterations & 1023) == 0 && budget.Elapsed > SearchRegexTimeout)
+                        throw new RegexMatchTimeoutException(text, regex.ToString(), SearchRegexTimeout);
 
-                if (!TryGetReplacementText(match, out var replacementText))
-                    return;
+                    if (match.Length == 0)
+                        continue;
 
-                replacements.Add(new TextReplacement(match.Index, match.Length, replacementText));
-                startIndex = match.Index + Math.Max(match.Length, 1);
+                    if (!TryGetReplacementText(match, out var replacementText))
+                        return;
+
+                    replacements.Add(new TextReplacement(match.Index, match.Length, replacementText));
+                }
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                SearchStatusText = "Replace timed out (pattern too complex).";
+                StatusText = SearchStatusText;
+                return;
             }
 
             if (replacements.Count == 0)
@@ -1232,6 +1978,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 return;
             }
 
+            int previousCaret = TextEditor.CaretOffset;
             TextEditor.Document.BeginUpdate();
             try
             {
@@ -1246,12 +1993,15 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 TextEditor.Document.EndUpdate();
             }
 
-            TextEditor.Select(0, 0);
-            TextEditor.CaretOffset = 0;
+            int newCaret = Math.Clamp(previousCaret, 0, TextEditor.Document.TextLength);
+            TextEditor.Select(newCaret, 0);
+            TextEditor.CaretOffset = newCaret;
             TextEditor.Focus();
             ResetSearchState();
-            StatusText = $"Replaced {replacements.Count} match{(replacements.Count == 1 ? string.Empty : "es")}.";
-            UpdateSearchStatus();
+            _preserveSearchStatusOnNextDebounce = true;
+            string message = $"Replaced {replacements.Count} match{(replacements.Count == 1 ? string.Empty : "es")}.";
+            StatusText = message;
+            SearchStatusText = message;
         }
 
         private void FindReplaceTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -1289,8 +2039,13 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             {
                 Dispatcher.InvokeAsync(() =>
                 {
-                    returnFocusTextBox.Focus();
-                    returnFocusTextBox.Select(selectionStart, selectionLength);
+                    if (!_isWindowClosed && IsFindReplaceVisible && returnFocusTextBox.IsVisible)
+                    {
+                        returnFocusTextBox.Focus();
+                        int maxStart = Math.Min(selectionStart, returnFocusTextBox.Text.Length);
+                        int maxLength = Math.Min(selectionLength, returnFocusTextBox.Text.Length - maxStart);
+                        returnFocusTextBox.Select(maxStart, maxLength);
+                    }
                 });
             }
 
@@ -1314,7 +2069,15 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (!TryCreateSearchRegex(out var regex, updateStatusOnError: true))
                 return;
 
-            SearchStatusText = BuildMatchCountText(GetSearchMatches(regex, TextEditor.Text).Count);
+            try
+            {
+                SearchStatusText = BuildMatchCountText(GetSearchMatches(regex, TextEditor.Document.Text).Count);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                SearchStatusText = "Search timed out (pattern too complex).";
+                StatusText = SearchStatusText;
+            }
         }
 
         private bool TryCreateSearchRegex(out Regex regex, bool updateStatusOnError = false)
@@ -1337,7 +2100,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 if (!FindMatchCase)
                     options |= RegexOptions.IgnoreCase;
 
-                regex = new Regex(pattern, options);
+                regex = new Regex(pattern, options, SearchRegexTimeout);
                 return true;
             }
             catch (ArgumentException ex)
@@ -1364,36 +2127,43 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         private List<CoalescedSearchMatch> GetSearchMatches(Regex regex, string text)
         {
             var matches = new List<CoalescedSearchMatch>();
+            var budget = Stopwatch.StartNew();
+            int iterations = 0;
 
-            int startIndex = 0;
-            while (startIndex <= text.Length)
+            for (var match = regex.Match(text); match.Success; match = match.NextMatch())
             {
-                var match = FindNextMatch(regex, text, startIndex);
-                if (match == null)
-                    break;
+                if ((++iterations & 1023) == 0 && budget.Elapsed > SearchRegexTimeout)
+                    throw new RegexMatchTimeoutException(text, regex.ToString(), SearchRegexTimeout);
+
+                if (match.Length == 0)
+                    continue;
 
                 matches.Add(new CoalescedSearchMatch(match.Index, match.Length, match.Index, match.Index, match.Length, false));
-                startIndex = match.Index + Math.Max(match.Length, 1);
             }
 
             foreach (var annotation in GetResolvedTlkAnnotations(text))
             {
-                startIndex = 0;
-                while (startIndex <= annotation.Text.Length)
+                for (var match = regex.Match(annotation.Text); match.Success; match = match.NextMatch())
                 {
-                    var match = FindNextMatch(regex, annotation.Text, startIndex);
-                    if (match == null)
-                        break;
+                    if ((++iterations & 1023) == 0 && budget.Elapsed > SearchRegexTimeout)
+                        throw new RegexMatchTimeoutException(annotation.Text, regex.ToString(), SearchRegexTimeout);
+
+                    if (match.Length == 0)
+                        continue;
 
                     matches.Add(new CoalescedSearchMatch(annotation.AnchorOffset, annotation.AnchorLength, annotation.AnchorOffset, match.Index, match.Length, true));
-                    startIndex = match.Index + Math.Max(match.Length, 1);
                 }
             }
 
-            return matches.OrderBy(m => m.SortOffset)
-                         .ThenBy(m => m.IsFriendly ? 1 : 0)
-                         .ThenBy(m => m.SortSubOffset)
-                         .ToList();
+            matches.Sort(static (a, b) =>
+            {
+                int cmp = a.SortOffset.CompareTo(b.SortOffset);
+                if (cmp != 0) return cmp;
+                cmp = (a.IsFriendly ? 1 : 0).CompareTo(b.IsFriendly ? 1 : 0);
+                if (cmp != 0) return cmp;
+                return a.SortSubOffset.CompareTo(b.SortSubOffset);
+            });
+            return matches;
         }
 
         private CoalescedSearchMatch? FindNextSearchMatch(List<CoalescedSearchMatch> matches)
@@ -1446,12 +2216,19 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         private void ApplySearchMatch(CoalescedSearchMatch match)
         {
-            _currentSearchMatch = match;
-            TextEditor.Focus();
-            TextEditor.Select(match.AnchorOffset, match.AnchorLength);
-            TextEditor.CaretOffset = match.AnchorOffset + match.AnchorLength;
-            var location = TextEditor.Document.GetLocation(match.AnchorOffset);
-            TextEditor.ScrollToLine(location.Line);
+            _isApplyingSearchMatch = true;
+            try
+            {
+                _currentSearchMatch = match;
+                TextEditor.Focus();
+                TextEditor.Select(match.AnchorOffset, match.AnchorLength);
+                var location = TextEditor.Document.GetLocation(match.AnchorOffset);
+                TextEditor.ScrollToLine(location.Line);
+            }
+            finally
+            {
+                _isApplyingSearchMatch = false;
+            }
         }
 
         private int GetForwardSearchStart()
@@ -1468,22 +2245,13 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 : TextEditor.CaretOffset;
         }
 
-        private void SelectMatch(Match match)
-        {
-            TextEditor.Focus();
-            TextEditor.Select(match.Index, match.Length);
-            TextEditor.CaretOffset = match.Index + match.Length;
-            var location = TextEditor.Document.GetLocation(match.Index);
-            TextEditor.ScrollToLine(location.Line);
-        }
-
         private bool TryGetSelectedMatch(Regex regex, out Match selectedMatch)
         {
             selectedMatch = null;
             if (TextEditor.SelectionLength == 0)
                 return false;
 
-            var match = regex.Match(TextEditor.Text, TextEditor.SelectionStart);
+            var match = regex.Match(TextEditor.Document.Text, TextEditor.SelectionStart);
             if (!match.Success || match.Length == 0)
                 return false;
 
@@ -1513,56 +2281,31 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             }
         }
 
-        private static Match FindNextMatch(Regex regex, string text, int startIndex)
-        {
-            startIndex = Math.Clamp(startIndex, 0, text.Length);
-            var match = regex.Match(text, startIndex);
-
-            while (match.Success && match.Length == 0)
-            {
-                if (match.Index >= text.Length)
-                    return null;
-
-                match = regex.Match(text, match.Index + 1);
-            }
-
-            return match.Success ? match : null;
-        }
-
-        private static Match FindPreviousMatch(Regex regex, string text, int startIndex)
-        {
-            startIndex = Math.Clamp(startIndex, 0, text.Length);
-            Match previousMatch = null;
-            int currentIndex = 0;
-
-            while (currentIndex <= text.Length)
-            {
-                var match = FindNextMatch(regex, text, currentIndex);
-                if (match == null || match.Index >= startIndex)
-                    break;
-
-                previousMatch = match;
-                currentIndex = match.Index + Math.Max(match.Length, 1);
-            }
-
-            return previousMatch;
-        }
-
         #endregion
 
         #region TLK Reference Resolution
 
+        private void InvalidateAnnotationCache()
+        {
+            _cachedAnnotationsDocument = null;
+            _cachedAnnotationsVersion = null;
+            _cachedAnnotations = null;
+        }
+
         private void UpdateTlkInlineAnnotations()
         {
-            var text = TextEditor?.Text;
+            var document = TextEditor?.Document;
             var game = GetSelectedFileGame();
-            if (string.IsNullOrWhiteSpace(text) || game == MEGame.Unknown)
+            if (!ShowTlkBoxes || document == null || document.TextLength == 0 || game == MEGame.Unknown)
             {
+                bool hadAny = _tlkInlineAnnotationGenerator.HasAnnotations;
                 _tlkInlineAnnotationGenerator.SetAnnotations([]);
-                TextEditor?.TextArea.TextView.Redraw();
+                if (hadAny)
+                    TextEditor?.TextArea.TextView.Redraw();
                 return;
             }
 
+            var text = document.Text;
             var annotations = GetResolvedTlkAnnotations(text)
                 .Select(annotation => new TlkInlineAnnotation(
                     annotation.AnchorOffset + annotation.AnchorLength,
@@ -1582,78 +2325,133 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (!ShowTlkBoxes || string.IsNullOrWhiteSpace(text) || game == MEGame.Unknown)
                 return [];
 
+            var currentDoc = TextEditor?.Document;
+            var currentVersion = currentDoc?.Version;
+            if (_cachedAnnotations != null &&
+                ReferenceEquals(_cachedAnnotationsDocument, currentDoc) &&
+                _cachedAnnotationsVersion != null &&
+                currentVersion != null &&
+                _cachedAnnotationsVersion.CompareAge(currentVersion) == 0 &&
+                _cachedAnnotationsGame == game &&
+                _cachedAnnotationsShowTlkBoxes == ShowTlkBoxes)
+            {
+                return _cachedAnnotations;
+            }
+
+            bool isGame3 = SelectedFile?.IsGame3 == true;
             var annotations = new Dictionary<int, ResolvedTlkAnnotation>();
 
-            foreach (var plotAnnotation in GetResolvedPlotAnnotations(text, game))
+            foreach (var plotAnnotation in GetResolvedPlotAnnotations(text, game, isGame3))
             {
                 annotations[plotAnnotation.AnchorOffset] = plotAnnotation;
             }
 
-            var seenOffsets = new HashSet<int>();
+            var tlkLookupCache = new Dictionary<int, string>();
             foreach (Match match in TlkReferenceRegex.Matches(text))
             {
-                if (!int.TryParse(match.Value, out int tlkId) || !seenOffsets.Add(match.Index))
+                if (annotations.ContainsKey(match.Index) || !int.TryParse(match.Value, out int tlkId))
                     continue;
 
-                if (annotations.ContainsKey(match.Index))
-                    continue;
+                if (!tlkLookupCache.TryGetValue(tlkId, out string resolved))
+                {
+                    var friendly = TLKManagerWPF.GlobalFindStrRefbyID(tlkId, game);
+                    resolved = string.IsNullOrWhiteSpace(friendly) || friendly == "No Data" || friendly == "UDK String Refs Not Supported"
+                        ? null
+                        : StripWrappingQuotes(friendly);
+                    tlkLookupCache[tlkId] = resolved;
+                }
 
-                var friendly = TLKManagerWPF.GlobalFindStrRefbyID(tlkId, game);
-                if (string.IsNullOrWhiteSpace(friendly) || friendly == "No Data" || friendly == "UDK String Refs Not Supported")
-                    continue;
-
-                annotations[match.Index] = new ResolvedTlkAnnotation(match.Index, match.Length, StripWrappingQuotes(friendly), true);
+                if (resolved != null)
+                {
+                    annotations[match.Index] = new ResolvedTlkAnnotation(match.Index, match.Length, resolved, true);
+                }
             }
 
-            return annotations.Values.OrderBy(annotation => annotation.AnchorOffset).ToList();
+            var result = annotations.Values.OrderBy(annotation => annotation.AnchorOffset).ToList();
+
+            if (currentDoc != null && currentVersion != null)
+            {
+                _cachedAnnotationsDocument = currentDoc;
+                _cachedAnnotationsVersion = currentVersion;
+                _cachedAnnotationsGame = game;
+                _cachedAnnotationsShowTlkBoxes = ShowTlkBoxes;
+                _cachedAnnotations = result;
+            }
+
+            return result;
         }
 
         private void SelectTlkStringRef(int anchorOffset, int anchorLength)
         {
             var game = GetSelectedFileGame();
-            if (game == MEGame.Unknown || TextEditor?.Document == null || anchorOffset < 0 || anchorLength <= 0 || anchorOffset + anchorLength > TextEditor.Document.TextLength)
+            var document = TextEditor?.Document;
+            if (game == MEGame.Unknown || document == null || anchorOffset < 0 || anchorLength <= 0 || anchorOffset + anchorLength > document.TextLength)
+                return;
+
+            // Verify the target span still contains digits before replacing.
+            string currentToken = document.GetText(anchorOffset, anchorLength);
+            if (!int.TryParse(currentToken, out _))
                 return;
 
             int? selectedStringRef = TlkStringRefSelector.SelectStringRef(this, game);
             if (selectedStringRef is not int stringRef)
                 return;
 
-            TextEditor.Document.Replace(anchorOffset, anchorLength, stringRef.ToString(CultureInfo.InvariantCulture));
+            if (anchorOffset + anchorLength <= document.TextLength &&
+                string.Equals(document.GetText(anchorOffset, anchorLength), currentToken, StringComparison.Ordinal))
+            {
+                document.Replace(anchorOffset, anchorLength, stringRef.ToString(CultureInfo.InvariantCulture));
+            }
         }
 
-        private List<ResolvedTlkAnnotation> GetResolvedPlotAnnotations(string text, MEGame game)
+        private static List<ResolvedTlkAnnotation> GetResolvedPlotAnnotations(string text, MEGame game, bool isXml)
         {
             var annotations = new Dictionary<int, ResolvedTlkAnnotation>();
+            var plotLookupCache = new Dictionary<(PlotElementType Type, int Id), string>();
 
-            foreach (Match match in PlotXmlPropertyRegex.Matches(text))
+            if (isXml)
             {
-                if (TryCreatePlotAnnotation(match.Groups["key"].Value, match.Groups["id"].Value, match.Groups["id"].Index, match.Groups["id"].Length, game, out var annotation))
+                foreach (Match match in PlotXmlPropertyRegex.Matches(text))
                 {
-                    annotations[annotation.AnchorOffset] = annotation;
+                    if (TryCreatePlotAnnotation(match.Groups["key"].Value, match.Groups["id"].Value, match.Groups["id"].Index, match.Groups["id"].Length, game, plotLookupCache, out var annotation))
+                    {
+                        annotations[annotation.AnchorOffset] = annotation;
+                    }
                 }
             }
 
             foreach (Match match in PlotAssignmentRegex.Matches(text))
             {
-                if (TryCreatePlotAnnotation(match.Groups["key"].Value, match.Groups["id"].Value, match.Groups["id"].Index, match.Groups["id"].Length, game, out var annotation))
+                int idIndex = match.Groups["id"].Index;
+                if (annotations.ContainsKey(idIndex))
+                    continue;
+
+                if (TryCreatePlotAnnotation(match.Groups["key"].Value, match.Groups["id"].Value, idIndex, match.Groups["id"].Length, game, plotLookupCache, out var annotation))
                 {
-                    annotations.TryAdd(annotation.AnchorOffset, annotation);
+                    annotations[annotation.AnchorOffset] = annotation;
                 }
             }
 
             return annotations.Values.OrderBy(annotation => annotation.AnchorOffset).ToList();
         }
 
-        private static bool TryCreatePlotAnnotation(string key, string idText, int anchorOffset, int anchorLength, MEGame game, out ResolvedTlkAnnotation annotation)
+        private static bool TryCreatePlotAnnotation(string key, string idText, int anchorOffset, int anchorLength, MEGame game, Dictionary<(PlotElementType Type, int Id), string> cache, out ResolvedTlkAnnotation annotation)
         {
             annotation = default;
 
-            if (!int.TryParse(idText, out int plotId))
+            var plotTypes = GetPlotElementTypesForKey(key);
+            if (plotTypes.Length == 0 || !int.TryParse(idText, out int plotId))
                 return false;
 
-            foreach (var plotType in GetPlotElementTypesForKey(key))
+            foreach (var plotType in plotTypes)
             {
-                string plotPath = PlotDatabases.FindPlotPathFromID(plotId, plotType, game);
+                var cacheKey = (plotType, plotId);
+                if (!cache.TryGetValue(cacheKey, out string plotPath))
+                {
+                    plotPath = PlotDatabases.FindPlotPathFromID(plotId, plotType, game);
+                    cache[cacheKey] = plotPath;
+                }
+
                 if (string.IsNullOrWhiteSpace(plotPath))
                     continue;
 
@@ -1664,64 +2462,60 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             return false;
         }
 
-        private static List<PlotElementType> GetPlotElementTypesForKey(string key)
+        internal static PlotElementType[] GetPlotElementTypesForKey(string key)
         {
             if (string.IsNullOrWhiteSpace(key))
                 return [];
 
-            var normalizedKey = new string(key.Where(char.IsLetter).ToArray()).ToLowerInvariant();
-            if (string.IsNullOrEmpty(normalizedKey))
-                return [];
-
-            var plotTypes = new List<PlotElementType>();
-
-            void AddPlotType(PlotElementType plotType)
+            return PlotKeyTypesCache.GetOrAdd(key, static rawKey =>
             {
-                if (!plotTypes.Contains(plotType))
-                    plotTypes.Add(plotType);
-            }
+                Span<char> buffer = rawKey.Length <= 128 ? stackalloc char[rawKey.Length] : new char[rawKey.Length];
+                int count = 0;
+                for (int i = 0; i < rawKey.Length; i++)
+                {
+                    char ch = rawKey[i];
+                    if (char.IsLetter(ch))
+                        buffer[count++] = char.ToLowerInvariant(ch);
+                }
 
-            if (normalizedKey.Contains("conditional"))
-            {
-                AddPlotType(PlotElementType.Conditional);
-            }
+                if (count == 0)
+                    return [];
 
-            if (normalizedKey.Contains("consequence"))
-            {
-                AddPlotType(PlotElementType.Consequence);
-            }
+                var normalizedKey = new string(buffer[..count]);
+                var plotTypes = new List<PlotElementType>();
 
-            if (normalizedKey.Contains("transition"))
-            {
-                AddPlotType(PlotElementType.Transition);
-            }
+                void AddPlotType(PlotElementType plotType)
+                {
+                    if (!plotTypes.Contains(plotType))
+                        plotTypes.Add(plotType);
+                }
 
-            if (normalizedKey.Contains("substate"))
-            {
-                AddPlotType(PlotElementType.SubState);
-            }
+                if (normalizedKey.Contains("conditional", StringComparison.Ordinal))
+                    AddPlotType(PlotElementType.Conditional);
 
-            if (normalizedKey.Contains("integer") || normalizedKey.EndsWith("int", StringComparison.Ordinal))
-            {
-                AddPlotType(PlotElementType.Integer);
-            }
+                if (normalizedKey.Contains("consequence", StringComparison.Ordinal))
+                    AddPlotType(PlotElementType.Consequence);
 
-            if (normalizedKey.EndsWith("plot", StringComparison.Ordinal))
-            {
-                AddPlotType(PlotElementType.Integer);
-            }
+                if (normalizedKey.Contains("transition", StringComparison.Ordinal))
+                    AddPlotType(PlotElementType.Transition);
 
-            if (normalizedKey.Contains("float"))
-            {
-                AddPlotType(PlotElementType.Float);
-            }
+                if (normalizedKey.Contains("substate", StringComparison.Ordinal))
+                    AddPlotType(PlotElementType.SubState);
 
-            if (normalizedKey.Contains("state") || normalizedKey.Contains("flag") || normalizedKey.Contains("bool"))
-            {
-                AddPlotType(PlotElementType.State);
-            }
+                if (normalizedKey.Contains("integer", StringComparison.Ordinal) || normalizedKey.EndsWith("int", StringComparison.Ordinal))
+                    AddPlotType(PlotElementType.Integer);
 
-            return plotTypes;
+                if (normalizedKey.EndsWith("plot", StringComparison.Ordinal))
+                    AddPlotType(PlotElementType.Integer);
+
+                if (normalizedKey.Contains("float", StringComparison.Ordinal))
+                    AddPlotType(PlotElementType.Float);
+
+                if (normalizedKey.Contains("state", StringComparison.Ordinal) || normalizedKey.Contains("flag", StringComparison.Ordinal) || normalizedKey.Contains("bool", StringComparison.Ordinal))
+                    AddPlotType(PlotElementType.State);
+
+                return plotTypes.Count == 0 ? [] : plotTypes.ToArray();
+            });
         }
 
         private static string StripWrappingQuotes(string text)
@@ -1753,13 +2547,20 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (string.IsNullOrWhiteSpace(filePath))
                 return MEGame.Unknown;
 
-            string fullPath = Path.GetFullPath(filePath);
-            if (IsUnderDirectory(fullPath, ME1Directory.BioGamePath)) return MEGame.ME1;
-            if (IsUnderDirectory(fullPath, ME2Directory.BioGamePath)) return MEGame.ME2;
-            if (IsUnderDirectory(fullPath, ME3Directory.BioGamePath)) return MEGame.ME3;
-            if (IsUnderDirectory(fullPath, LE1Directory.BioGamePath)) return MEGame.LE1;
-            if (IsUnderDirectory(fullPath, LE2Directory.BioGamePath)) return MEGame.LE2;
-            if (IsUnderDirectory(fullPath, LE3Directory.BioGamePath)) return MEGame.LE3;
+            try
+            {
+                string fullPath = Path.GetFullPath(filePath);
+                if (IsUnderDirectory(fullPath, ME1Directory.BioGamePath)) return MEGame.ME1;
+                if (IsUnderDirectory(fullPath, ME2Directory.BioGamePath)) return MEGame.ME2;
+                if (IsUnderDirectory(fullPath, ME3Directory.BioGamePath)) return MEGame.ME3;
+                if (IsUnderDirectory(fullPath, LE1Directory.BioGamePath)) return MEGame.LE1;
+                if (IsUnderDirectory(fullPath, LE2Directory.BioGamePath)) return MEGame.LE2;
+                if (IsUnderDirectory(fullPath, LE3Directory.BioGamePath)) return MEGame.LE3;
+            }
+            catch
+            {
+                // Ignore malformed paths.
+            }
 
             return MEGame.Unknown;
         }
@@ -1769,10 +2570,17 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(directory))
                 return false;
 
-            string normalizedPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            string normalizedDirectory = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            return normalizedPath.StartsWith(normalizedDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(normalizedPath, normalizedDirectory, StringComparison.OrdinalIgnoreCase);
+            try
+            {
+                string normalizedPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string normalizedDirectory = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                return normalizedPath.StartsWith(normalizedDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                       || string.Equals(normalizedPath, normalizedDirectory, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         #endregion
@@ -1781,30 +2589,47 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         private void Window_DragOver(object sender, DragEventArgs e)
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
-            {
-                var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                string ext = Path.GetExtension(files[0]).ToLower();
-                if (ext != ".bin")
-                {
-                    e.Effects = DragDropEffects.None;
-                    e.Handled = true;
-                }
-            }
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+                return;
+
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            bool hasBinFile = files is { Length: > 0 } && files.Any(IsDroppableBinFile);
+            e.Effects = hasBinFile ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
         }
 
         private void Window_Drop(object sender, DragEventArgs e)
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+                return;
+
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files is not { Length: > 0 })
+                return;
+
+            foreach (var file in files)
             {
-                string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                foreach (var file in files)
+                if (IsDroppableBinFile(file))
                 {
-                    if (Path.GetExtension(file).Equals(".bin", StringComparison.OrdinalIgnoreCase))
-                    {
-                        LoadCoalescedFile(file);
-                    }
+                    LoadCoalescedFile(file);
                 }
+            }
+
+            e.Handled = true;
+        }
+
+        private static bool IsDroppableBinFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return false;
+
+            try
+            {
+                return Path.GetExtension(path).Equals(".bin", StringComparison.OrdinalIgnoreCase) && File.Exists(path);
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -1812,10 +2637,63 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         #region Session Persistence
 
+        private void Root_Closing(object sender, CancelEventArgs e)
+        {
+            if (SelectedFile != null)
+            {
+                CaptureCurrentEditorViewState();
+                SelectedFile.SyncDirtyDocuments();
+            }
+
+            foreach (var file in OpenFiles.Where(f => f.HasUnsavedChanges).ToList())
+            {
+                SelectedFile = file;
+                var result = MessageBox.Show(this,
+                    $"'{file.DisplayName}' has unsaved changes. Save before closing?",
+                    "Unsaved Changes", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+
+                if (result == MessageBoxResult.Cancel)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
+                if (result == MessageBoxResult.Yes && !SaveCoalescedFile(file, file.FilePath))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
+        }
+
         private void Root_Closed(object sender, EventArgs e)
         {
+            _isWindowClosed = true;
+            _editDebounceTimer.Stop();
+            _editDebounceTimer.Tick -= EditDebounceTimer_Tick;
+            Loaded -= CoalescedEditorWindow_Loaded;
             ScottinaPreset.Applied -= OnScottinaPresetApplied;
+            ThemeManager.ThemeChanged -= OnThemeChanged;
+
+            if (TextEditor != null)
+            {
+                TextEditor.PreviewMouseRightButtonDown -= TextEditor_PreviewMouseRightButtonDown;
+                TextEditor.TextChanged -= TextEditor_TextChanged;
+                TextEditor.TextArea.Caret.PositionChanged -= TextArea_Caret_PositionChanged;
+                TextEditor.TextArea.SelectionChanged -= TextArea_SelectionChanged;
+            }
+
+            AttachDocumentChangedHandler(null);
             SaveOpenFilesList();
+
+            _xmlTagMatchRenderer.Detach();
+            _selectionMatchRenderer.Detach();
+            _tlkInlineAnnotationGenerator.SetAnnotations([]);
+            foreach (var openFile in OpenFiles)
+            {
+                openFile.ClearDocuments();
+            }
+
             RecentsController.Dispose();
         }
 
@@ -1824,28 +2702,59 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (propogationToolSource == Toolname) RecentsController.PropogateRecentsChange(false, newRecents);
         }
 
+        private void OnThemeChanged(object sender, bool isDark)
+        {
+            if (_isWindowClosed)
+                return;
+
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(() => OnThemeChanged(sender, isDark));
+                return;
+            }
+
+            if (TextEditor != null && SelectedFile != null)
+            {
+                TextEditor.SyntaxHighlighting = SelectedFile.IsGame3
+                    ? GetXmlHighlighting()
+                    : GetIniHighlighting();
+            }
+
+            TextEditor?.TextArea.TextView.Redraw();
+        }
+
         private void OnScottinaPresetApplied(object sender, EventArgs e)
         {
+            if (_isWindowClosed)
+                return;
+
             if (!Dispatcher.CheckAccess())
             {
                 Dispatcher.Invoke(() => OnScottinaPresetApplied(sender, e));
                 return;
             }
 
-            if (!File.Exists(StateFilePath))
+            if (_isWindowClosed || !File.Exists(StateFilePath))
                 return;
 
-            using var state = JsonDocument.Parse(File.ReadAllText(StateFilePath));
-            if (state.RootElement.TryGetProperty(nameof(ShowTlkBoxes), out var showTlkBoxes)
-                && showTlkBoxes.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            try
             {
-                ShowTlkBoxes = showTlkBoxes.GetBoolean();
+                using var state = JsonDocument.Parse(File.ReadAllText(StateFilePath));
+                if (state.RootElement.TryGetProperty(nameof(ShowTlkBoxes), out var showTlkBoxes)
+                    && showTlkBoxes.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    ShowTlkBoxes = showTlkBoxes.GetBoolean();
+                }
+            }
+            catch
+            {
+                // Ignore corrupt or transiently unavailable state files.
             }
         }
 
         private void SaveOpenFilesList()
         {
-            if (_pendingSessionRestore)
+            if (_pendingSessionRestore || _isRestoringState)
             {
                 return;
             }
@@ -1874,7 +2783,9 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 };
 
                 var json = JsonSerializer.Serialize(state);
-                Directory.CreateDirectory(Path.GetDirectoryName(StateFilePath));
+                string dir = Path.GetDirectoryName(StateFilePath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
                 File.WriteAllText(StateFilePath, json);
             }
             catch
@@ -1897,33 +2808,49 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                     ShowTlkBoxes = state.ShowTlkBoxes;
                     foreach (var fileState in state.OpenFiles)
                     {
-                        if (File.Exists(fileState.FilePath))
+                        if (string.IsNullOrWhiteSpace(fileState?.FilePath) || !File.Exists(fileState.FilePath))
+                            continue;
+
+                        var openFile = LoadCoalescedFileInternal(fileState.FilePath, selectAfterLoad: false, showErrors: false);
+                        if (openFile == null)
+                            continue;
+
+                        foreach (var viewState in fileState.DocumentViews ?? [])
                         {
-                            LoadCoalescedFile(fileState.FilePath);
-                            var openFile = OpenFiles.FirstOrDefault(f => f.FilePath.Equals(fileState.FilePath, StringComparison.OrdinalIgnoreCase));
-                            if (openFile == null)
+                            if (string.IsNullOrWhiteSpace(viewState?.FileName))
                                 continue;
 
-                            foreach (var viewState in fileState.DocumentViews ?? [])
-                            {
-                                if (string.IsNullOrWhiteSpace(viewState.FileName))
-                                    continue;
+                            openFile.DocumentViewStates[viewState.FileName] = viewState;
+                        }
 
-                                openFile.DocumentViewStates[viewState.FileName] = viewState;
-                            }
-
-                            if (!string.IsNullOrWhiteSpace(fileState.SelectedInnerFileName) && openFile.FileContents.ContainsKey(fileState.SelectedInnerFileName))
+                        if (!string.IsNullOrWhiteSpace(fileState.SelectedInnerFileName))
+                        {
+                            var matchingInner = openFile.FileNames.FirstOrDefault(n =>
+                                n.Equals(fileState.SelectedInnerFileName, StringComparison.OrdinalIgnoreCase));
+                            if (matchingInner != null)
                             {
-                                openFile.SelectedFileName = fileState.SelectedInnerFileName;
+                                openFile.SelectedFileName = matchingInner;
                             }
                         }
                     }
 
+                    OpenCoalescedFile targetTab = null;
                     if (!string.IsNullOrWhiteSpace(state.SelectedOpenFilePath))
                     {
-                        SelectedFile = OpenFiles.FirstOrDefault(f => f.FilePath.Equals(state.SelectedOpenFilePath, StringComparison.OrdinalIgnoreCase)) ?? SelectedFile;
+                        targetTab = OpenFiles.FirstOrDefault(f =>
+                            f.FilePath.Equals(state.SelectedOpenFilePath, StringComparison.OrdinalIgnoreCase));
                     }
 
+                    targetTab ??= OpenFiles.LastOrDefault();
+                    if (targetTab != null)
+                    {
+                        if (ReferenceEquals(_selectedFile, targetTab))
+                            OnSelectedFileChanged();
+                        else
+                            SelectedFile = targetTab;
+                    }
+
+                    UpdateWelcomeVisibility();
                     return;
                 }
 
@@ -1932,11 +2859,17 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
                 foreach (var path in paths)
                 {
-                    if (File.Exists(path))
+                    if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
                     {
-                        LoadCoalescedFile(path);
+                        LoadCoalescedFileInternal(path, selectAfterLoad: false, showErrors: false);
                     }
                 }
+
+                if (OpenFiles.Count > 0)
+                {
+                    SelectedFile = OpenFiles[^1];
+                }
+                UpdateWelcomeVisibility();
             }
             catch
             {
@@ -1964,21 +2897,32 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         private void RestoreCurrentEditorViewState()
         {
+            int restoreVersion = ++_viewStateRestoreVersion;
             if (SelectedFile?.SelectedFileName == null || TextEditor?.Document == null)
                 return;
 
             if (!SelectedFile.DocumentViewStates.TryGetValue(SelectedFile.SelectedFileName, out var state))
+            {
+                TextEditor.Select(0, 0);
+                TextEditor.CaretOffset = 0;
+                TextEditor.ScrollToHome();
                 return;
+            }
 
             int caretOffset = Math.Clamp(state.CaretOffset, 0, TextEditor.Document.TextLength);
             TextEditor.Select(0, 0);
             TextEditor.CaretOffset = caretOffset;
 
+            double targetVertical = Math.Max(0, state.VerticalOffset);
+            double targetHorizontal = Math.Max(0, state.HorizontalOffset);
             Dispatcher.InvokeAsync(() =>
             {
-                TextEditor.ScrollToVerticalOffset(Math.Max(0, state.VerticalOffset));
-                TextEditor.ScrollToHorizontalOffset(Math.Max(0, state.HorizontalOffset));
-            }, System.Windows.Threading.DispatcherPriority.Loaded);
+                if (_isWindowClosed || _viewStateRestoreVersion != restoreVersion || TextEditor == null)
+                    return;
+
+                TextEditor.ScrollToVerticalOffset(targetVertical);
+                TextEditor.ScrollToHorizontalOffset(targetHorizontal);
+            }, DispatcherPriority.Loaded);
         }
 
         #endregion
@@ -1994,28 +2938,91 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             return $"{baseName}.xml";
         }
 
+        private static string GetUniqueGame3ManifestFileName(string filePath, IDictionary<string, string> existingFiles)
+        {
+            string candidate = GetGame3ManifestFileName(filePath);
+            if (existingFiles == null || !existingFiles.ContainsKey(candidate))
+                return candidate;
+
+            string baseName = Path.GetFileNameWithoutExtension(candidate);
+            string manifestCandidate = $"{baseName}_Manifest.xml";
+            int suffix = 1;
+            while (existingFiles.ContainsKey(manifestCandidate))
+            {
+                manifestCandidate = $"{baseName}_Manifest_{suffix++}.xml";
+            }
+
+            return manifestCandidate;
+        }
+
         private static bool TryGetGame3ManifestFileName(OpenCoalescedFile coalFile, out string manifestName)
         {
+            if (!string.IsNullOrWhiteSpace(coalFile.ManifestFileName) &&
+                coalFile.FileContents.ContainsKey(coalFile.ManifestFileName))
+            {
+                manifestName = coalFile.ManifestFileName;
+                return true;
+            }
+
             foreach (var fileName in coalFile.FileNames)
             {
                 if (!coalFile.FileContents.TryGetValue(fileName, out var content) || string.IsNullOrWhiteSpace(content))
                     continue;
 
-                try
+                if (IsXmlRootElement(content, "CoalesceFile"))
                 {
-                    if (XDocument.Parse(content).Root?.Name.LocalName == "CoalesceFile")
-                    {
-                        manifestName = fileName;
-                        return true;
-                    }
-                }
-                catch
-                {
+                    manifestName = fileName;
+                    return true;
                 }
             }
 
             manifestName = null;
             return false;
+        }
+
+        private static bool IsXmlRootElement(string xmlContent, string expectedLocalName)
+        {
+            try
+            {
+                using var sr = new StringReader(xmlContent);
+                using var reader = XmlReader.Create(sr, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+                while (reader.Read())
+                {
+                    if (reader.NodeType == XmlNodeType.Element)
+                        return string.Equals(reader.LocalName, expectedLocalName, StringComparison.Ordinal);
+                }
+            }
+            catch
+            {
+            }
+
+            return false;
+        }
+
+        internal static string ResolveSafeSubPath(string baseDirectory, string relativePath)
+        {
+            if (string.IsNullOrWhiteSpace(relativePath))
+                throw new InvalidOperationException("Inner file name cannot be empty.");
+
+            if (Path.IsPathRooted(relativePath))
+                throw new InvalidOperationException($"Inner file name '{relativePath}' cannot be an absolute path.");
+
+            string fullBase = Path.GetFullPath(baseDirectory)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string fullTarget = Path.GetFullPath(Path.Combine(fullBase, relativePath));
+            if (!fullTarget.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Inner file name '{relativePath}' escapes the target directory.");
+
+            return fullTarget;
+        }
+
+        private static void WriteFileWithinDirectory(string baseDirectory, string relativePath, string content)
+        {
+            string targetPath = ResolveSafeSubPath(baseDirectory, relativePath);
+            string targetDir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(targetDir))
+                Directory.CreateDirectory(targetDir);
+            File.WriteAllText(targetPath, content);
         }
 
         private static string BuildGame3ManifestXml(string filePath, IEnumerable<string> assetFileNames)
@@ -2051,20 +3058,20 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             {
                 if (!TryGetGame3ManifestFileName(coalFile, out var manifestName))
                 {
-                    manifestName = GetGame3ManifestFileName(destinationPath);
+                    manifestName = GetUniqueGame3ManifestFileName(destinationPath, coalFile.FileContents);
                 }
 
                 var assetFileNames = coalFile.FileContents.Keys.Where(name => !name.Equals(manifestName, StringComparison.OrdinalIgnoreCase)).ToList();
 
                 foreach (var kvp in coalFile.FileContents)
                 {
-                    File.WriteAllText(Path.Combine(tempDirectory, kvp.Key), kvp.Value);
+                    WriteFileWithinDirectory(tempDirectory, kvp.Key, kvp.Value);
                 }
 
-                var manifestPath = Path.Combine(tempDirectory, manifestName);
+                var manifestPath = ResolveSafeSubPath(tempDirectory, manifestName);
                 if (!File.Exists(manifestPath))
                 {
-                    File.WriteAllText(manifestPath, BuildGame3ManifestXml(destinationPath, assetFileNames));
+                    WriteFileWithinDirectory(tempDirectory, manifestName, BuildGame3ManifestXml(destinationPath, assetFileNames));
                 }
 
                 var output = new MemoryStream();
@@ -2092,7 +3099,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         /// <summary>
         /// Converts a DuplicatingIni to an editable display string using the ||= multiline format.
         /// </summary>
-        private static string IniToDisplayString(DuplicatingIni ini)
+        internal static string IniToDisplayString(DuplicatingIni ini)
         {
             var sb = new StringBuilder();
             bool isFirst = true;
@@ -2134,47 +3141,57 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         /// <summary>
         /// Parses a display string back into a DuplicatingIni, handling ||= multiline format.
         /// </summary>
-        private static DuplicatingIni DisplayStringToIni(string text)
+        internal static DuplicatingIni DisplayStringToIni(string text, string fileName = null)
         {
             var ini = new DuplicatingIni();
             if (string.IsNullOrEmpty(text)) return ini;
 
+            string filePrefix = string.IsNullOrWhiteSpace(fileName) ? string.Empty : $"{fileName}: ";
             DuplicatingIni.Section currentSection = null;
+            bool previousWasMultiline = false;
 
             using var reader = new StringReader(text);
             string line;
+            int lineNumber = 0;
             while ((line = reader.ReadLine()) != null)
             {
+                lineNumber++;
                 if (string.IsNullOrWhiteSpace(line)) continue;
 
+                string trimmedEnd = line.TrimEnd();
+
                 // Section header
-                if (line.StartsWith('[') && line.TrimEnd().EndsWith(']'))
+                if (trimmedEnd.StartsWith('[') && trimmedEnd.EndsWith(']'))
                 {
-                    var header = line.Trim().TrimStart('[').TrimEnd(']');
+                    string header = trimmedEnd.Substring(1, trimmedEnd.Length - 2);
+                    if (string.IsNullOrWhiteSpace(header))
+                        throw new FormatException($"{filePrefix}Line {lineNumber}: Section header cannot be empty.");
+
                     if (currentSection != null)
                         ini.Sections.Add(currentSection);
                     currentSection = new DuplicatingIni.Section { Header = header };
+                    previousWasMultiline = false;
                     continue;
                 }
 
-                if (currentSection == null) continue;
+                if (currentSection == null)
+                    throw new FormatException($"{filePrefix}Line {lineNumber}: Entry found before any [Section] header.");
 
                 // Key=Value pair
-                var eqIdx = line.IndexOf('=');
+                int eqIdx = line.IndexOf('=');
                 if (eqIdx <= 0)
-                {
-                    currentSection.Entries.Add(new DuplicatingIni.IniEntry(line));
-                    continue;
-                }
+                    throw new FormatException($"{filePrefix}Line {lineNumber}: Expected 'Key=Value' entry in section '[{currentSection.Header}]'.");
 
                 var rawKey = line.Substring(0, eqIdx);
                 var value = line.Substring(eqIdx + 1);
 
-                if (rawKey.EndsWith("||"))
+                if (rawKey.EndsWith("||", StringComparison.Ordinal))
                 {
                     var strippedKey = rawKey.Substring(0, rawKey.Length - 2);
+                    if (string.IsNullOrWhiteSpace(strippedKey))
+                        throw new FormatException($"{filePrefix}Line {lineNumber}: Multiline key cannot be empty.");
 
-                    if (currentSection.Entries.Count > 0 && currentSection.Entries[^1].Key == strippedKey)
+                    if (previousWasMultiline && currentSection.Entries.Count > 0 && currentSection.Entries[^1].Key == strippedKey)
                     {
                         var last = currentSection.Entries[^1];
                         currentSection.Entries[^1] = new DuplicatingIni.IniEntry(last.Key, last.Value + "\r\n" + value);
@@ -2183,10 +3200,16 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                     {
                         currentSection.Entries.Add(new DuplicatingIni.IniEntry(strippedKey, value));
                     }
+
+                    previousWasMultiline = true;
                 }
                 else
                 {
+                    if (string.IsNullOrWhiteSpace(rawKey))
+                        throw new FormatException($"{filePrefix}Line {lineNumber}: Key cannot be empty.");
+
                     currentSection.Entries.Add(new DuplicatingIni.IniEntry(rawKey, value));
+                    previousWasMultiline = false;
                 }
             }
 
@@ -2198,35 +3221,47 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         private static List<string> SplitMultilineValue(string val)
         {
-            if (val.Contains("\r\n"))
-                return val.Split("\r\n").ToList();
-            if (val.Contains('\r') && !val.Contains('\n'))
-                return val.Split('\r').ToList();
-            if (!val.Contains('\r') && val.Contains('\n'))
-                return val.Split('\n').ToList();
-            return null;
+            if (string.IsNullOrEmpty(val))
+                return null;
+
+            if (!val.Contains('\r') && !val.Contains('\n'))
+                return null;
+
+            return val.Split(["\r\n", "\r", "\n"], StringSplitOptions.None).ToList();
         }
 
         #endregion
 
         #region Syntax Highlighting
 
-        private static IHighlightingDefinition _iniHighlighting;
-        private static IHighlightingDefinition _xmlHighlighting;
+        private static IHighlightingDefinition _iniHighlightingDark;
+        private static IHighlightingDefinition _iniHighlightingLight;
+        private static IHighlightingDefinition _xmlHighlightingDark;
+        private static IHighlightingDefinition _xmlHighlightingLight;
 
         private static IHighlightingDefinition GetXmlHighlighting()
         {
-            if (_xmlHighlighting != null) return _xmlHighlighting;
+            bool isDark = ThemeManager.IsDarkTheme;
+            if (isDark && _xmlHighlightingDark != null) return _xmlHighlightingDark;
+            if (!isDark && _xmlHighlightingLight != null) return _xmlHighlightingLight;
 
-            var xshd = @"<?xml version=""1.0""?>
+            string xmlTag = isDark ? "#C586C0" : "#800080";
+            string xmlElementName = isDark ? "#4FC1FF" : "#800000";
+            string xmlAttributeName = isDark ? "#9CDCFE" : "#C00000";
+            string xmlAttributeValue = isDark ? "#CE9178" : "#0000FF";
+            string xmlComment = isDark ? "#6A9955" : "#008000";
+            string xmlCData = isDark ? "#DCDCAA" : "#795E26";
+            string xmlText = isDark ? "#D4D4D4" : "#1E1E1E";
+
+            var xshd = $@"<?xml version=""1.0""?>
 <SyntaxDefinition name=""CoalescedXml"" xmlns=""http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008"">
-    <Color name=""XmlTag"" foreground=""#C586C0"" />
-    <Color name=""XmlElementName"" foreground=""#4FC1FF"" fontWeight=""bold"" />
-    <Color name=""XmlAttributeName"" foreground=""#9CDCFE"" />
-    <Color name=""XmlAttributeValue"" foreground=""#CE9178"" />
-    <Color name=""XmlComment"" foreground=""#6A9955"" />
-    <Color name=""XmlCData"" foreground=""#DCDCAA"" />
-    <Color name=""XmlText"" foreground=""#D4D4D4"" />
+    <Color name=""XmlTag"" foreground=""{xmlTag}"" />
+    <Color name=""XmlElementName"" foreground=""{xmlElementName}"" fontWeight=""bold"" />
+    <Color name=""XmlAttributeName"" foreground=""{xmlAttributeName}"" />
+    <Color name=""XmlAttributeValue"" foreground=""{xmlAttributeValue}"" />
+    <Color name=""XmlComment"" foreground=""{xmlComment}"" />
+    <Color name=""XmlCData"" foreground=""{xmlCData}"" />
+    <Color name=""XmlText"" foreground=""{xmlText}"" />
     <RuleSet>
         <Span color=""XmlComment"">
             <Begin>&lt;!--</Begin>
@@ -2256,8 +3291,8 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             <Begin>&lt;</Begin>
             <End>&gt;</End>
             <RuleSet>
+                <Rule color=""XmlElementName"">(?&lt;=&lt;/?)[A-Za-z_][A-Za-z0-9_:\-\.]*</Rule>
                 <Rule color=""XmlTag"">[&lt;&gt;/=]</Rule>
-                <Rule color=""XmlElementName"">/?[A-Za-z_][A-Za-z0-9_:\-\.]*</Rule>
                 <Rule color=""XmlAttributeName"">[A-Za-z_:@][A-Za-z0-9_:\-\.]*</Rule>
                 <Span color=""XmlAttributeValue"">
                     <Begin>""</Begin>
@@ -2274,45 +3309,57 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 </SyntaxDefinition>";
 
             using var reader = XmlReader.Create(new StringReader(xshd));
-            _xmlHighlighting = HighlightingLoader.Load(reader, HighlightingManager.Instance);
-            return _xmlHighlighting;
+            var definition = HighlightingLoader.Load(reader, HighlightingManager.Instance);
+            if (isDark) _xmlHighlightingDark = definition;
+            else _xmlHighlightingLight = definition;
+            return definition;
         }
 
         private static IHighlightingDefinition GetIniHighlighting()
         {
-            if (_iniHighlighting != null) return _iniHighlighting;
+            bool isDark = ThemeManager.IsDarkTheme;
+            if (isDark && _iniHighlightingDark != null) return _iniHighlightingDark;
+            if (!isDark && _iniHighlightingLight != null) return _iniHighlightingLight;
 
-            var xshd = @"<?xml version=""1.0""?>
+            string section = isDark ? "#4EC9B0" : "#008080";
+            string comment = isDark ? "#6A9955" : "#008000";
+            string multilineMarker = isDark ? "#CE9178" : "#C85A00";
+
+            var xshd = $@"<?xml version=""1.0""?>
 <SyntaxDefinition name=""CoalescedIni"" xmlns=""http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008"">
-    <Color name=""Section"" foreground=""Teal"" fontWeight=""bold"" />
-    <Color name=""Comment"" foreground=""Green"" fontStyle=""italic"" />
-    <Color name=""MultilineMarker"" foreground=""DarkOrange"" fontWeight=""bold"" />
+    <Color name=""Section"" foreground=""{section}"" fontWeight=""bold"" />
+    <Color name=""Comment"" foreground=""{comment}"" fontStyle=""italic"" />
+    <Color name=""MultilineMarker"" foreground=""{multilineMarker}"" fontWeight=""bold"" />
     <RuleSet>
-        <Span color=""Comment""><Begin>;</Begin></Span>
-        <Span color=""Section""><Begin>\[</Begin><End>\]</End></Span>
+        <Span color=""Comment""><Begin>^\s*;</Begin></Span>
+        <Span color=""Section""><Begin>^\s*\[</Begin><End>\]</End></Span>
         <Rule color=""MultilineMarker"">\|\|=</Rule>
     </RuleSet>
 </SyntaxDefinition>";
 
             using var reader = XmlReader.Create(new StringReader(xshd));
-            _iniHighlighting = HighlightingLoader.Load(reader, HighlightingManager.Instance);
-            return _iniHighlighting;
+            var definition = HighlightingLoader.Load(reader, HighlightingManager.Instance);
+            if (isDark) _iniHighlightingDark = definition;
+            else _iniHighlightingLight = definition;
+            return definition;
         }
 
         #endregion
 
         /// <summary>
         /// Returns true if the given file path looks like a coalesced .bin file based on its name.
-        /// Matches: Coalesced.bin, Default_DLC_MOD_*.bin, Default_DLC_*.bin
+        /// Matches: Coalesced.bin, Coalesced_*.bin (LE1/LE2), Default_DLC_*.bin
         /// </summary>
         public static bool IsCoalescedBinFileName(string filePath)
         {
             var fileName = Path.GetFileName(filePath);
-            if (fileName == null) return false;
+            if (string.IsNullOrEmpty(fileName) || !fileName.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+                return false;
             if (fileName.Equals("Coalesced.bin", StringComparison.OrdinalIgnoreCase))
                 return true;
-            if (fileName.StartsWith("Default_DLC_", StringComparison.OrdinalIgnoreCase) &&
-                fileName.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+            if (fileName.StartsWith("Coalesced_", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (fileName.StartsWith("Default_DLC_", StringComparison.OrdinalIgnoreCase))
                 return true;
             return false;
         }
@@ -2329,6 +3376,8 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
     public class OpenCoalescedFile : INotifyPropertyChanged
     {
         private bool _isLoadingContent;
+        private readonly Dictionary<string, TextDocument> _documents = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _dirtyDocuments = new(StringComparer.OrdinalIgnoreCase);
 
         private string _filePath;
         public string FilePath
@@ -2360,7 +3409,9 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         public bool IsGame3 { get; set; }
 
-        public Dictionary<string, string> FileContents { get; set; } = new();
+        internal string ManifestFileName { get; set; }
+
+        public Dictionary<string, string> FileContents { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, CoalescedEditorDocumentViewState> DocumentViewStates { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public ObservableCollection<string> FileNames { get; } = new();
@@ -2381,16 +3432,82 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
         public string CurrentContent
         {
-            get => SelectedFileName != null && FileContents.TryGetValue(SelectedFileName, out var c) ? c : "";
+            get
+            {
+                if (SelectedFileName == null)
+                    return "";
+                if (_dirtyDocuments.Contains(SelectedFileName) && _documents.TryGetValue(SelectedFileName, out var doc))
+                    return doc.Text;
+                return FileContents.TryGetValue(SelectedFileName, out var c) ? c : "";
+            }
             set
             {
                 if (SelectedFileName != null && FileContents.ContainsKey(SelectedFileName))
                 {
                     FileContents[SelectedFileName] = value;
+                    if (_documents.TryGetValue(SelectedFileName, out var doc))
+                    {
+                        doc.Text = value ?? "";
+                        doc.UndoStack.ClearAll();
+                    }
+                    _dirtyDocuments.Remove(SelectedFileName);
                     if (!_isLoadingContent && !HasUnsavedChanges)
                         HasUnsavedChanges = true;
                 }
             }
+        }
+
+        internal TextDocument GetOrCreateDocument(string fileName)
+        {
+            if (_documents.TryGetValue(fileName, out var existing))
+            {
+                if (!_dirtyDocuments.Contains(fileName) &&
+                    FileContents.TryGetValue(fileName, out var externalContent) &&
+                    (existing.TextLength != externalContent.Length || !string.Equals(existing.Text, externalContent, StringComparison.Ordinal)))
+                {
+                    existing = new TextDocument(externalContent);
+                    _documents[fileName] = existing;
+                }
+                return existing;
+            }
+
+            string content = FileContents.TryGetValue(fileName, out var text) ? text : string.Empty;
+            var doc = new TextDocument(content);
+            _documents[fileName] = doc;
+            return doc;
+        }
+
+        internal void MarkDocumentDirty(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName))
+                return;
+
+            _dirtyDocuments.Add(fileName);
+            if (!HasUnsavedChanges)
+                HasUnsavedChanges = true;
+        }
+
+        internal void SyncDirtyDocuments()
+        {
+            if (_dirtyDocuments.Count == 0)
+                return;
+
+            foreach (var fileName in _dirtyDocuments)
+            {
+                if (_documents.TryGetValue(fileName, out var doc))
+                {
+                    FileContents[fileName] = doc.Text;
+                }
+            }
+
+            _dirtyDocuments.Clear();
+        }
+
+        internal void ClearDocuments()
+        {
+            SyncDirtyDocuments();
+            _documents.Clear();
+            _dirtyDocuments.Clear();
         }
 
         private bool _hasUnsavedChanges;
@@ -2466,15 +3583,21 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         public void Draw(TextView textView, DrawingContext drawingContext)
         {
             _textView = textView;
-            if (_segments.Count == 0 || !textView.VisualLinesValid)
+            if (_segments.Count == 0 || !textView.VisualLinesValid || textView.VisualLines.Count == 0 || textView.Document == null)
                 return;
 
-            foreach (var segment in _segments)
+            int docLength = textView.Document.TextLength;
+            int viewStart = textView.VisualLines[0].FirstDocumentLine.Offset;
+            int viewEnd = textView.VisualLines[^1].LastDocumentLine.EndOffset;
+
+            foreach (var segment in _segments.FindOverlappingSegments(viewStart, Math.Max(0, viewEnd - viewStart)))
             {
+                if (segment.StartOffset < 0 || segment.EndOffset > docLength)
+                    continue;
+
                 foreach (var rect in BackgroundGeometryBuilder.GetRectsForSegment(textView, segment))
                 {
-                    var geometry = new RectangleGeometry(new Rect(rect.Location, new Size(rect.Width, rect.Height)));
-                    drawingContext.DrawGeometry(_backgroundBrush, _borderPen, geometry);
+                    drawingContext.DrawRectangle(_backgroundBrush, _borderPen, rect);
                 }
             }
         }
@@ -2482,8 +3605,10 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         public void SetMatches(int firstOffset, int firstLength, int secondOffset, int secondLength)
         {
             _segments.Clear();
-            _segments.Add(new TextSegment { StartOffset = firstOffset, Length = firstLength });
-            _segments.Add(new TextSegment { StartOffset = secondOffset, Length = secondLength });
+            if (firstOffset >= 0 && firstLength > 0)
+                _segments.Add(new TextSegment { StartOffset = firstOffset, Length = firstLength });
+            if (secondOffset >= 0 && secondLength > 0)
+                _segments.Add(new TextSegment { StartOffset = secondOffset, Length = secondLength });
             _textView?.InvalidateLayer(Layer);
         }
 
@@ -2494,6 +3619,12 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
             _segments.Clear();
             _textView?.InvalidateLayer(Layer);
+        }
+
+        internal void Detach()
+        {
+            _segments.Clear();
+            _textView = null;
         }
     }
 
@@ -2516,15 +3647,21 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         public void Draw(TextView textView, DrawingContext drawingContext)
         {
             _textView = textView;
-            if (_segments.Count == 0 || !textView.VisualLinesValid)
+            if (_segments.Count == 0 || !textView.VisualLinesValid || textView.VisualLines.Count == 0 || textView.Document == null)
                 return;
 
-            foreach (var segment in _segments)
+            int docLength = textView.Document.TextLength;
+            int viewStart = textView.VisualLines[0].FirstDocumentLine.Offset;
+            int viewEnd = textView.VisualLines[^1].LastDocumentLine.EndOffset;
+
+            foreach (var segment in _segments.FindOverlappingSegments(viewStart, Math.Max(0, viewEnd - viewStart)))
             {
+                if (segment.StartOffset < 0 || segment.EndOffset > docLength)
+                    continue;
+
                 foreach (var rect in BackgroundGeometryBuilder.GetRectsForSegment(textView, segment))
                 {
-                    var geometry = new RectangleGeometry(new Rect(rect.Location, new Size(rect.Width, rect.Height)));
-                    drawingContext.DrawGeometry(_backgroundBrush, _borderPen, geometry);
+                    drawingContext.DrawRectangle(_backgroundBrush, _borderPen, rect);
                 }
             }
         }
@@ -2535,7 +3672,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
 
             foreach (var match in matches)
             {
-                if (match.Length <= 0)
+                if (match.Offset < 0 || match.Length <= 0)
                     continue;
 
                 _segments.Add(new TextSegment { StartOffset = match.Offset, Length = match.Length });
@@ -2552,6 +3689,12 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             _segments.Clear();
             _textView?.InvalidateLayer(Layer);
         }
+
+        internal void Detach()
+        {
+            _segments.Clear();
+            _textView = null;
+        }
     }
 
     internal readonly record struct TlkInlineAnnotation(int Offset, int AnchorOffset, int AnchorLength, string Text, bool HasTlkLookup);
@@ -2562,6 +3705,14 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         private const double CollapsedHeight = 24;
         private const double ExpandedWidth = 364;
         private const double ExpandedHeight = 96;
+
+        private static readonly SolidColorBrush DarkBoxBackground = CreateFrozenBrush(45, 45, 48);
+        private static readonly SolidColorBrush DarkBoxBorder = CreateFrozenBrush(122, 122, 122);
+        private static readonly SolidColorBrush DarkBoxForeground = CreateFrozenBrush(241, 241, 241);
+        private static readonly SolidColorBrush LightBoxBackground = CreateFrozenBrush(243, 243, 243);
+        private static readonly SolidColorBrush LightBoxBorder = CreateFrozenBrush(160, 160, 160);
+        private static readonly SolidColorBrush LightBoxForeground = CreateFrozenBrush(30, 30, 30);
+
         private readonly Dictionary<int, TlkInlineAnnotation> _annotations = new();
         private readonly List<int> _offsets = new();
         private readonly Action<int, int> _selectTlkStringRef;
@@ -2570,6 +3721,20 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
         {
             _selectTlkStringRef = selectTlkStringRef;
         }
+
+        internal bool HasAnnotations => _offsets.Count > 0;
+
+        private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
+        private static (Brush Background, Brush Border, Brush Foreground) GetThemeBrushes() =>
+            ThemeManager.IsDarkTheme
+                ? (DarkBoxBackground, DarkBoxBorder, DarkBoxForeground)
+                : (LightBoxBackground, LightBoxBorder, LightBoxForeground);
 
         internal void SetAnnotations(IEnumerable<TlkInlineAnnotation> annotations)
         {
@@ -2581,11 +3746,56 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 if (annotation.Offset < 0 || string.IsNullOrWhiteSpace(annotation.Text))
                     continue;
 
-                _annotations[annotation.Offset] = annotation;
-                _offsets.Add(annotation.Offset);
+                if (_annotations.TryAdd(annotation.Offset, annotation))
+                {
+                    _offsets.Add(annotation.Offset);
+                }
+                else
+                {
+                    _annotations[annotation.Offset] = annotation;
+                }
             }
 
             _offsets.Sort();
+        }
+
+        internal void ApplyDocumentChange(DocumentChangeEventArgs e)
+        {
+            if (_offsets.Count == 0)
+                return;
+
+            int changeStart = e.Offset;
+            int changeEnd = e.Offset + e.RemovalLength;
+            int delta = e.InsertionLength - e.RemovalLength;
+
+            var updated = new List<TlkInlineAnnotation>(_offsets.Count);
+            foreach (int offset in _offsets)
+            {
+                if (!_annotations.TryGetValue(offset, out var ann))
+                    continue;
+
+                int annStart = ann.AnchorOffset;
+                int annEnd = ann.AnchorOffset + ann.AnchorLength;
+
+                // Drop any annotation whose anchor token was touched by the edit.
+                if (changeStart <= annEnd && changeEnd >= annStart)
+                    continue;
+
+                if (annStart > changeEnd)
+                {
+                    updated.Add(ann with
+                    {
+                        Offset = ann.Offset + delta,
+                        AnchorOffset = ann.AnchorOffset + delta
+                    });
+                }
+                else
+                {
+                    updated.Add(ann);
+                }
+            }
+
+            SetAnnotations(updated);
         }
 
         public override int GetFirstInterestedOffset(int startOffset)
@@ -2610,6 +3820,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             if (!_annotations.TryGetValue(offset, out var annotation))
                 return null;
 
+            var (background, border, foreground) = GetThemeBrushes();
             var textBox = new TextBox
             {
                 Text = annotation.Text,
@@ -2619,9 +3830,9 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 Margin = new Thickness(0),
                 Padding = new Thickness(6, 1, 6, 1),
                 BorderThickness = new Thickness(1),
-                Background = new SolidColorBrush(Color.FromRgb(45, 45, 48)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(122, 122, 122)),
-                Foreground = new SolidColorBrush(Color.FromRgb(241, 241, 241)),
+                Background = background,
+                BorderBrush = border,
+                Foreground = foreground,
                 VerticalContentAlignment = VerticalAlignment.Top,
                 Width = annotation.HasTlkLookup ? CollapsedWidth - 34 : CollapsedWidth,
                 Height = CollapsedHeight,
@@ -2640,10 +3851,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             copyMenuItem.Click += (_, _) =>
             {
                 string textToCopy = string.IsNullOrEmpty(textBox.SelectedText) ? textBox.Text : textBox.SelectedText;
-                if (!string.IsNullOrEmpty(textToCopy))
-                {
-                    Clipboard.SetText(textToCopy);
-                }
+                TrySetClipboardText(textToCopy);
             };
             contextMenu.Items.Add(copyMenuItem);
             var expandMenuItem = new MenuItem { Header = "Expand" };
@@ -2679,8 +3887,24 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             return new InlineObjectElement(0, panel);
         }
 
+        private static void TrySetClipboardText(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return;
+
+            try
+            {
+                Clipboard.SetText(text);
+            }
+            catch (ExternalException)
+            {
+                // Clipboard may be transiently locked by another process.
+            }
+        }
+
         private static void ShowExpandedPopup(TextBox placementTarget, string annotation)
         {
+            var (background, border, foreground) = GetThemeBrushes();
             var expandedTextBox = new TextBox
             {
                 Text = annotation,
@@ -2694,9 +3918,9 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 MaxHeight = ExpandedHeight,
                 Padding = new Thickness(6, 4, 6, 4),
                 BorderThickness = new Thickness(1),
-                Background = new SolidColorBrush(Color.FromRgb(45, 45, 48)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(122, 122, 122)),
-                Foreground = new SolidColorBrush(Color.FromRgb(241, 241, 241)),
+                Background = background,
+                BorderBrush = border,
+                Foreground = foreground,
                 TextWrapping = TextWrapping.Wrap,
                 AcceptsReturn = true,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -2708,10 +3932,7 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
             copyMenuItem.Click += (_, _) =>
             {
                 string textToCopy = string.IsNullOrEmpty(expandedTextBox.SelectedText) ? expandedTextBox.Text : expandedTextBox.SelectedText;
-                if (!string.IsNullOrEmpty(textToCopy))
-                {
-                    Clipboard.SetText(textToCopy);
-                }
+                TrySetClipboardText(textToCopy);
             };
             contextMenu.Items.Add(copyMenuItem);
             expandedTextBox.ContextMenu = contextMenu;
@@ -2734,7 +3955,19 @@ namespace LegendaryExplorer.Tools.CoalescedEditor
                 IsOpen = true
             };
 
-            expandedTextBox.LostKeyboardFocus += (_, _) => popup.IsOpen = false;
+            expandedTextBox.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape)
+                {
+                    popup.IsOpen = false;
+                    e.Handled = true;
+                }
+            };
+            expandedTextBox.LostKeyboardFocus += (_, _) =>
+            {
+                if (!contextMenu.IsOpen)
+                    popup.IsOpen = false;
+            };
             popup.Closed += (_, _) =>
             {
                 if (expandedTextBox.IsKeyboardFocusWithin)
