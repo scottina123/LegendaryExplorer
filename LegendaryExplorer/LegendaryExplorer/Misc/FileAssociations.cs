@@ -130,18 +130,18 @@ namespace LegendaryExplorer.Misc
         public static void AssociateOthers()
         {
             // Icons start at 40001 in the exe - but are defined as 1 2 3 4... (0 being default icon) and are defined in iconlist.txt in the build folder.
-            // DO NOT CHANGE THE ORDER WITHOUT CHANGING THESE
-            EnsureAssociationsSet("tlk", "Talk Table File", 4);
-            EnsureAssociationsSet("afc", "Audio File Cache File", 2);
-            EnsureAssociationsSet("isb", "ISACT Bank File", 2);
-            EnsureAssociationsSet("dlc", "Mass Effect DLC Mount File", 1);
-            EnsureAssociationsSet("cnd", "Mass Effect Conditionals File", 4);
+            // Prefer the bundled multi-resolution .ico files beside the executable, falling back to exe icon indices if absent.
+            EnsureAssociationsSet("tlk", "Talk Table File", 4, GetBundledIconPath("TLK_file_icon.ico"));
+            EnsureAssociationsSet("afc", "Audio File Cache File", 2, GetBundledIconPath("AFC_file_icon.ico"));
+            EnsureAssociationsSet("isb", "ISACT Bank File", 2, GetBundledIconPath("AFC_file_icon.ico"));
+            EnsureAssociationsSet("dlc", "Mass Effect DLC Mount File", 1, GetBundledIconPath("Mount_file_icon.ico"));
+            EnsureAssociationsSet("cnd", "Mass Effect Conditionals File", 4, GetBundledIconPath("CND_file_icon.ico"));
             EnsureAssociationsSet("tfc", "Mass Effect Texture File Cache", 0, GetBundledIconPath("TFC_file_icon.ico"));
         }
 
         public static void AssociateCoalescedBin()
         {
-            EnsureAssociationsSet("bin", "Mass Effect Coalesced File", 3);
+            EnsureAssociationsSet("bin", "Mass Effect Coalesced File", 3, GetBundledIconPath("Coalesced_file_icon.ico"));
         }
     }
 }

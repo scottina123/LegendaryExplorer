@@ -250,6 +250,11 @@
 		<!-- Windows uses this explicit icon when creating a pinned taskbar shortcut. -->
 		<None Update="Resources\Images\LEX_icon.ico" Link="LEX_Taskbar_FullSize.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
 		<None Update="Resources\Images\TFC_file_icon.ico" Link="TFC_file_icon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+		<None Update="Resources\Images\TLK_file_icon.ico" Link="TLK_file_icon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+		<None Update="Resources\Images\CND_file_icon.ico" Link="CND_file_icon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+		<None Update="Resources\Images\AFC_file_icon.ico" Link="AFC_file_icon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+		<None Update="Resources\Images\Coalesced_file_icon.ico" Link="Coalesced_file_icon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+		<None Update="Resources\Images\Mount_file_icon.ico" Link="Mount_file_icon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
 		<Resource Include="Resources\Images\*.gif" />
 		<!-- Is there a fontawesome excel icon?-->
 		<Resource Include="Resources\Images\*.png" />
