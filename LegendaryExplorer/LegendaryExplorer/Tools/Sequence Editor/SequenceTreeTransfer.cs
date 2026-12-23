@@ -35,6 +35,7 @@ internal static class SequenceTreeTransfer
         }
 
         var package = destination.FileRef;
+        int initialExportCount = package.ExportCount;
         var name = source.ObjectName;
         if (destination.GetChildren().Any(entry => entry.ObjectName == name))
         {
@@ -43,7 +44,10 @@ internal static class SequenceTreeTransfer
 
         // Import the root explicitly so an existing source path cannot cause an unrelated sequence
         // in the destination to be reused. Only the new copy's name changes on a collision.
-        var imported = (ExportEntry)EntryImporter.ImportExport(package, source, destination.UIndex, rop);
+        if (EntryImporter.ImportExport(package, source, destination.UIndex, rop) is not ExportEntry imported)
+        {
+            throw new InvalidOperationException($"Failed to import sequence '{source.InstancedFullPath}' as an export.");
+        }
         imported.ObjectName = name;
         EntryImporter.ImportAndRelinkEntries(EntryImporter.PortingOption.MergeTreeChildren,
             source, package, imported, true, rop, out _);
@@ -51,17 +55,20 @@ internal static class SequenceTreeTransfer
         KismetHelper.AddObjectToSequence(imported, destination, keepPositioning: true);
 
         // Dependencies linked outside the copied sequence can include siblings of the source.
-        // They also need membership in their new owning sequence, as in Package Editor.
+        // Only add newly imported siblings — never hijack pre-existing destination exports matched by CrossPackageMap.
         if (sourceParent != null)
         {
             var importedSiblings = rop.CrossPackageMap
-                .Where(pair => pair.Key is ExportEntry sourceObject
+                .Where(pair => pair.Value is ExportEntry destExport
+                               && destExport.UIndex > initialExportCount
+                               && destExport != destination
+                               && destExport != imported
+                               && pair.Key is ExportEntry sourceObject
                                && sourceObject != source
+                               && !rop.RelinkMapEntriesToSkip.Contains(sourceObject)
                                && sourceObject.IsA("SequenceObject")
-                               && KismetHelper.GetParentSequence(sourceObject) == sourceParent
-                               && pair.Value is ExportEntry)
+                               && (sourceObject.Parent == sourceParent || KismetHelper.GetParentSequence(sourceObject) == sourceParent))
                 .Select(pair => (ExportEntry)pair.Value)
-                .Where(export => export != destination)
                 .Distinct()
                 .ToList();
             foreach (var sibling in importedSiblings)

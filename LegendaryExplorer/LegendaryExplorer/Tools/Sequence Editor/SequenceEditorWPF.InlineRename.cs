@@ -94,8 +94,9 @@ public partial class SequenceEditorWPF
     {
         if (sender == inlineSequenceNameEditor && !inlineSequenceNameEditor.IsKeyboardFocusWithin)
         {
-            // Commit before a selection change can rebuild the tree and discard the editor.
-            EndInlineSequenceNameEdit(commit: true);
+            // Cancel cleanly if empty on focus loss (e.g., Alt-Tab) instead of hijacking focus with a warning dialog.
+            bool hasName = !string.IsNullOrWhiteSpace(inlineSequenceNameEditor.Text);
+            EndInlineSequenceNameEdit(commit: hasName);
         }
     }
 

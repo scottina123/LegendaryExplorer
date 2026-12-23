@@ -47,7 +47,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             backLayer = new PLayer();
             Root.AddChild(backLayer);
             backLayer.MoveToBack();
-            this.Camera.AddLayer(1, backLayer);
+            this.Camera.AddLayer(0, backLayer);
             dragHandler = new NodeDragHandler();
             nodeLayer.AddInputEventListener(dragHandler);
             zoomController = new ZoomController(this);
@@ -69,10 +69,13 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             backLayer.AddChild(p);
         }
 
-        public void addEdge(SeqEdEdge p)
+        public void addEdge(SeqEdEdge p, bool updateGeometry = true)
         {
             edgeLayer.AddChild(p);
-            UpdateEdge(p);
+            if (updateGeometry)
+            {
+                UpdateEdge(p);
+            }
         }
 
         public void addNode(PNode p)
@@ -208,11 +211,15 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         /// </summary>
         private class NodeDragHandler : PDragEventHandler
         {
+            private readonly HashSet<SeqEdEdge> edgesToUpdate = new();
+            private readonly List<SObj> draggedSelectedNodes = new();
+
             public override bool DoesAcceptEvent(PInputEventArgs e)
             {
-                return !ReferenceEquals(e.PickedNode?.Tag, NonDraggableNodeTag)
+                return !e.Handled
+                       && !ReferenceEquals(e.PickedNode?.Tag, NonDraggableNodeTag)
                        && e.IsMouseEvent
-                       && (e.Button != MouseButtons.None || e.IsMouseEnterOrMouseLeave);
+                       && (e.Button == MouseButtons.Left || e.IsMouseEnterOrMouseLeave);
             }
 
             protected override void OnStartDrag(object sender, PInputEventArgs e)
@@ -224,22 +231,42 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                         : [draggedObject.Export];
 
                     e.Handled = true;
-                    graph.DoDragDrop(new SequenceObjectDragData(exports), DragDropEffects.Copy);
+                    try
+                    {
+                        graph.DoDragDrop(new SequenceObjectDragData(exports), DragDropEffects.Copy);
+                    }
+                    finally
+                    {
+                        // DoDragDrop consumes WM_LBUTTONUP; reset PDragSequenceEventHandler's initiated button.
+                        base.OnMouseUp(sender, e);
+                    }
                     return;
                 }
 
                 base.OnStartDrag(sender, e);
                 e.Handled = true;
-                e.PickedNode.MoveToFront();
+                DraggedNode?.MoveToFront();
+
+                draggedSelectedNodes.Clear();
+                if (DraggedNode is SObj dragged && dragged.IsSelected && e.Canvas is SequenceGraphEditor g)
+                {
+                    foreach (PNode node in g.nodeLayer)
+                    {
+                        if (node is SObj obj && obj.IsSelected && obj != dragged)
+                        {
+                            draggedSelectedNodes.Add(obj);
+                        }
+                    }
+                }
             }
 
             protected override void OnDrag(object sender, PInputEventArgs e)
             {
                 if (!e.Handled)
                 {
-                    var edgesToUpdate = new HashSet<SeqEdEdge>();
+                    edgesToUpdate.Clear();
                     base.OnDrag(sender, e);
-                    if (e.PickedNode is SObj sObj)
+                    if (DraggedNode is SObj sObj)
                     {
                         foreach (SeqEdEdge edge in sObj.Edges)
                         {
@@ -247,20 +274,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                         }
                     }
 
-                    if (e.Canvas is SequenceGraphEditor g)
+                    foreach (SObj obj in draggedSelectedNodes)
                     {
-                        foreach (PNode node in g.nodeLayer)
+                        SizeF s = e.GetDeltaRelativeTo(obj);
+                        s = obj.LocalToParent(s);
+                        obj.OffsetBy(s.Width, s.Height);
+                        foreach (SeqEdEdge edge in obj.Edges)
                         {
-                            if (node is SObj obj && obj.IsSelected && obj != e.PickedNode)
-                            {
-                                SizeF s = e.GetDeltaRelativeTo(obj);
-                                s = obj.LocalToParent(s);
-                                obj.OffsetBy(s.Width, s.Height);
-                                foreach (SeqEdEdge edge in obj.Edges)
-                                {
-                                    edgesToUpdate.Add(edge);
-                                }
-                            }
+                            edgesToUpdate.Add(edge);
                         }
                     }
 
@@ -269,6 +290,13 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                         UpdateEdge(edge);
                     }
                 }
+            }
+
+            protected override void OnEndDrag(object sender, PInputEventArgs e)
+            {
+                draggedSelectedNodes.Clear();
+                edgesToUpdate.Clear();
+                base.OnEndDrag(sender, e);
             }
         }
 
@@ -279,6 +307,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             if (disposing)
             {
+                nodeLayer.RemoveInputEventListener(dragHandler);
                 components?.Dispose();
                 nodeLayer.RemoveAllChildren();
                 edgeLayer.RemoveAllChildren();
@@ -333,10 +362,10 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 switch (e.KeyCode)
                 {
                     case Keys.OemMinus:
-                        ScaleView(0.8f, new PointF(camera.ViewBounds.X + (camera.ViewBounds.Height / 2), camera.ViewBounds.Y + (camera.ViewBounds.Width / 2)));
+                        ScaleView(0.8f, new PointF(camera.ViewBounds.X + (camera.ViewBounds.Width / 2), camera.ViewBounds.Y + (camera.ViewBounds.Height / 2)));
                         break;
                     case Keys.Oemplus:
-                        ScaleView(1.2f, new PointF(camera.ViewBounds.X + (camera.ViewBounds.Height / 2), camera.ViewBounds.Y + (camera.ViewBounds.Width / 2)));
+                        ScaleView(1.2f, new PointF(camera.ViewBounds.X + (camera.ViewBounds.Width / 2), camera.ViewBounds.Y + (camera.ViewBounds.Height / 2)));
                         break;
                 }
             }
@@ -344,7 +373,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         public void OnMouseWheel(object o, PInputEventArgs ea)
         {
-            ScaleView(1.0f + (0.001f * ea.WheelDelta), ea.Position);
+            ScaleView(MathF.Pow(1.001f, ea.WheelDelta), ea.Position);
         }
 
         private void ScaleView(float scaleDelta, PointF p)
@@ -352,18 +381,16 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             const float MIN_SCALE = .005f;
             const float MAX_SCALE = 15;
             float currentScale = camera.ViewScale;
-            float newScale = currentScale * scaleDelta;
-            if (newScale < MIN_SCALE)
+            if (currentScale <= 0 || scaleDelta <= 0)
             {
-                camera.ViewScale = MIN_SCALE;
                 return;
             }
-            if ((MAX_SCALE > 0) && (newScale > MAX_SCALE))
+            float clampedScale = Math.Clamp(currentScale * scaleDelta, MIN_SCALE, MAX_SCALE);
+            float appliedDelta = clampedScale / currentScale;
+            if (MathF.Abs(appliedDelta - 1f) > 1e-6f)
             {
-                camera.ViewScale = MAX_SCALE;
-                return;
+                camera.ScaleViewBy(appliedDelta, p.X, p.Y);
             }
-            camera.ScaleViewBy(scaleDelta, p.X, p.Y);
         }
     }
 }

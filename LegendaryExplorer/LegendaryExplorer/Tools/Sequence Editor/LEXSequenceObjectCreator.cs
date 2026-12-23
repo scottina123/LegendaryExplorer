@@ -20,12 +20,12 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         /// </summary>
         /// <param name="pcc"></param>
         /// <param name="className"></param>
-        /// <param name="str"></param>
         /// <param name="cache"></param>
         /// <returns></returns>
         public static ExportEntry CreateSequenceObject(IMEPackage pcc, string className, PackageCache cache = null)
         {
-            return SequenceObjectCreator.CreateSequenceObject(pcc, className, cache, x => EntryImporterExtended.ShowRelinkResultsIfAny(x.RelinkReport));
+            using var localCache = cache == null ? new PackageCache() : null;
+            return SequenceObjectCreator.CreateSequenceObject(pcc, className, cache ?? localCache, x => EntryImporterExtended.ShowRelinkResultsIfAny(x.RelinkReport));
         }
     }
 }

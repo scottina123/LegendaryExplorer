@@ -26,7 +26,7 @@ public partial class SequenceEditorWPF
 
     private void SequencesTree_Clone_Click(object sender, RoutedEventArgs e)
     {
-        if (GetEditableContextSequence(sender) is not { } sequence)
+        if (!EndInlineSequenceNameEdit(commit: true) || GetEditableContextSequence(sender) is not { } sequence)
         {
             return;
         }
@@ -39,20 +39,20 @@ public partial class SequenceEditorWPF
 
     private void SequencesTree_Trash_Click(object sender, RoutedEventArgs e)
     {
-        if (GetEditableContextSequence(sender) is not { } sequence)
+        if (!EndInlineSequenceNameEdit(commit: true) || GetEditableContextSequence(sender) is not { } sequence)
         {
             return;
         }
 
         var parent = KismetHelper.GetParentSequence(GetSequenceTreeActionExport(sequence));
-        saveView(false);
         TrashSequenceTreeExport(sequence);
 
         // The selected sequence and its displayed nodes may now be trash (or removed exports).
         SelectedSequence = null;
         _selectedItem = null;
+        OnPropertyChanged(nameof(SelectedItem));
         ClearSelectionHistory();
-        CurrentObjects.ClearEx();
+        ClearCurrentObjects();
         SelectedObjects.ClearEx();
         graphEditor.nodeLayer.RemoveAllChildren();
         graphEditor.edgeLayer.RemoveAllChildren();
@@ -94,7 +94,6 @@ public partial class SequenceEditorWPF
 
         // Top-level sequences have no ParentSequence; clone their export tree in place.
         var clone = EntryCloner.CloneTree(source);
-        KismetHelper.RemoveAllLinks(clone);
         if (parent?.IsA("Sequence") == true)
         {
             KismetHelper.AddObjectToSequence(clone, parent);
@@ -114,7 +113,16 @@ public partial class SequenceEditorWPF
     internal static void TrashSequenceTreeExport(ExportEntry sequence)
     {
         var source = GetSequenceTreeActionExport(sequence);
-        ClearAllIncomingConnections(source.FileRef, source.UIndex, isAction: true, isVariable: false, isEvent: false);
+        var trashedUIndexes = new System.Collections.Generic.HashSet<int> { source.UIndex };
+        foreach (var descendant in source.GetAllDescendants())
+        {
+            if (descendant is ExportEntry)
+            {
+                trashedUIndexes.Add(descendant.UIndex);
+            }
+        }
+
+        ClearAllIncomingConnections(source.FileRef, trashedUIndexes);
         KismetHelper.RemoveAllLinks(source);
         var parent = KismetHelper.GetParentSequence(source);
         KismetHelper.SynchronizeSequenceObjectMembership(source, parent, null);

@@ -75,11 +75,43 @@ namespace LegendaryExplorer.Tools.SequenceObjects
           private static readonly Color RotatorColor = Color.FromArgb(176, 97, 63);//burnt sienna
           protected static readonly Color EventColor = Color.FromArgb(214, 30, 28);
           protected static readonly Color TitleColor = Color.FromArgb(255, 255, 128);
+          private static readonly Dictionary<int, SolidBrush> CachedBrushes = new();
+          private static readonly Dictionary<int, Pen> CachedPens = new();
+          private static readonly object GdiCacheLock = new();
+
+          internal static SolidBrush GetCachedBrush(Color color)
+          {
+              int key = color.ToArgb();
+              lock (GdiCacheLock)
+              {
+                  if (!CachedBrushes.TryGetValue(key, out SolidBrush brush))
+                  {
+                      brush = new SolidBrush(color);
+                      CachedBrushes[key] = brush;
+                  }
+                  return brush;
+              }
+          }
+
+          internal static Pen GetCachedPen(Color color)
+          {
+              int key = color.ToArgb();
+              lock (GdiCacheLock)
+              {
+                  if (!CachedPens.TryGetValue(key, out Pen pen))
+                  {
+                      pen = new Pen(color);
+                      CachedPens[key] = pen;
+                  }
+                  return pen;
+              }
+          }
+
           private static Color _titleBoxColor = Color.FromArgb(112, 112, 112);
-          protected static Brush TitleBoxBrush => new SolidBrush(_titleBoxColor);
+          protected static Brush TitleBoxBrush => GetCachedBrush(_titleBoxColor);
           protected static readonly Brush MostlyTransparentBrush = new SolidBrush(Color.FromArgb(1, 255, 255, 255));
           private static Color _nodeBrushColor = Color.FromArgb(140, 140, 140);
-          protected static Brush NodeBrush => new SolidBrush(_nodeBrushColor);
+          protected static Brush NodeBrush => GetCachedBrush(_nodeBrushColor);
           protected static readonly Pen SelectedPen = new(Color.FromArgb(255, 255, 0));
           private static Color _boxTextColor = Color.FromArgb(0, 0, 0); // Black text
           private static Color _connectionColor = Color.Black; // Base connection line color (black for light mode, white for dark mode)
@@ -154,6 +186,9 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         protected Pen OutlinePen;
         protected readonly SText comment;
+        protected PropertyCollection initialProperties;
+        internal int? ObjPosX { get; }
+        internal int? ObjPosY { get; }
 
         public string Comment => comment.Text;
 
@@ -162,7 +197,10 @@ namespace LegendaryExplorer.Tools.SequenceObjects
              Pcc = entry.FileRef;
              export = entry;
              g = grapheditor;
-             comment = new SText(GetComment(), _commentColor, false)
+             initialProperties = entry.GetProperties();
+             ObjPosX = initialProperties.GetProp<IntProperty>("ObjPosX")?.Value;
+             ObjPosY = initialProperties.GetProp<IntProperty>("ObjPosY")?.Value;
+             comment = new SText(GetComment(initialProperties), _commentColor, false)
              {
                  Pickable = false,
              };
@@ -172,6 +210,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         }
 
         public virtual void CreateConnections(List<SAction> actions, List<SVar> vars, List<SEvent> events) { }
+        public virtual void CreateConnections(Dictionary<int, SAction> actions, Dictionary<int, SVar> vars, Dictionary<int, SEvent> events) { }
         public virtual void Layout(float x, float y) => SetOffset(x, y);
 
         public virtual IEnumerable<SeqEdEdge> Edges => Enumerable.Empty<SeqEdEdge>();
@@ -240,10 +279,9 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             }
         }
 
-        private string GetComment()
+        private string GetComment(PropertyCollection properties)
         {
             string res = "";
-            PropertyCollection properties = export.GetProperties();
 
             void AppendParsedLine(string text)
             {
@@ -300,7 +338,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                         string newText = "";
                         if (newMap != null)
                         {
-                            newText += $"Map: :{newMap.Value.Instanced}\n";
+                            newText += $"Map: {newMap.Value.Instanced}\n";
                         }
                         if (startPoint != null)
                         {
@@ -536,6 +574,11 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         {
             BreakConnectionRequested = null;
             BreakLinkButtons.Clear();
+            if (ReferenceEquals(DragTarget, this))
+            {
+                DragTarget = null;
+            }
+            initialProperties = null;
             g = null;
             Pcc = null;
             export = null;
@@ -549,7 +592,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         public readonly List<VarEdge> Connections = new();
         public override IEnumerable<SeqEdEdge> Edges => Connections;
-        private VarTypes Type { get; }
+        internal VarTypes Type { get; }
         private readonly SText val;
         private readonly PPath shape;
         private readonly PPath connectionHandle;
@@ -565,7 +608,8 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             : base(entry, grapheditor)
         {
             variableConnectionDragHandler = new VariableConnectionDragHandler(grapheditor, this);
-            PropertyCollection properties = export.GetProperties();
+            PropertyCollection properties = initialProperties ?? export.GetProperties();
+            initialProperties = null;
             string s = export.ObjectName;
             s = s.Replace("BioSeqVar_", "");
             s = s.Replace("SFXSeqVar_", "");
@@ -579,7 +623,8 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             }
             const float w = RADIUS * 2;
             const float h = RADIUS * 2;
-            OutlinePen = new Pen(GetColor(Type));
+            Color typeColor = GetColor(Type);
+            OutlinePen = GetCachedPen(typeColor);
             shape = PPath.CreateEllipse(0, 0, w, h, OutlinePen);
             shape.Brush = NodeBrush;
             shape.Pickable = false;
@@ -608,7 +653,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             }
 
             connectionHandle = PPath.CreateRectangle(w / 2 - 5, -5, 10, 10, OutlinePen);
-            connectionHandle.Brush = new SolidBrush(GetColor(Type));
+            connectionHandle.Brush = GetCachedBrush(typeColor);
             connectionHandle.Tag = SequenceGraphEditor.NonDraggableNodeTag;
             connectionHandle.AddInputEventListener(variableConnectionDragHandler);
             connectionHandle.MouseEnter += ConnectionHandle_MouseEnter;
@@ -627,20 +672,27 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 this.graphEditor = graphEditor;
                 this.variable = variable;
+                MinDragStartDistance = 4;
             }
 
             public override bool DoesAcceptEvent(PInputEventArgs e) =>
-                e.IsMouseEvent && (e.Button != MouseButtons.None || e.IsMouseEnterOrMouseLeave) && !e.Handled;
+                e.IsMouseEvent && (e.Button == MouseButtons.Left || e.IsMouseEnterOrMouseLeave) && !e.Handled;
 
             protected override void OnStartDrag(object sender, PInputEventArgs e)
             {
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
                 variable.MoveToBack();
                 e.Handled = true;
                 DragTarget = null;
                 var dragger = (PNode)sender;
                 activeEdge = new VarEdge
                 {
-                    Pen = new Pen(GetColor(variable.Type)),
+                    Pen = GetCachedPen(GetColor(variable.Type)),
                     Start = dragger,
                     End = variable
                 };
@@ -653,15 +705,22 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 base.OnDrag(sender, e);
                 e.Handled = true;
-                SequenceGraphEditor.UpdateEdge(activeEdge);
+                if (activeEdge != null)
+                {
+                    SequenceGraphEditor.UpdateEdge(activeEdge);
+                }
             }
 
             protected override void OnEndDrag(object sender, PInputEventArgs e)
             {
                 var dragger = (PNode)sender;
                 dragger.SetOffset(0, 0);
-                graphEditor.edgeLayer.RemoveChild(activeEdge);
-                activeEdge = null;
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
                 base.OnEndDrag(sender, e);
                 draggingVarlinkFromVariable = false;
                 if (DragTarget != null)
@@ -720,7 +779,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
                         if (export.ClassName == "SeqVar_FloatList")
                         {
-                            var floatList = export.GetProperty<ArrayProperty<FloatProperty>>("FloatList") ?? new ArrayProperty<FloatProperty>("FloatList");
+                            var floatList = props.GetProp<ArrayProperty<FloatProperty>>("FloatList") ?? new ArrayProperty<FloatProperty>("FloatList");
                             string text = $"FloatList: {floatList.Count} item (s)";
                             if (floatList.Count > 0)
                                 text += $"\n0: {floatList[0].Value}";
@@ -862,16 +921,8 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         private void AppendToComment(string s)
         {
-            if (comment.Text.Length > 0)
-            {
-                comment.TranslateBy(0, -1 * comment.Height);
-                comment.Text += s + "\n";
-            }
-            else
-            {
-                comment.Text += s + "\n";
-                comment.TranslateBy(0, -1 * comment.Height);
-            }
+            comment.Text += s + "\n";
+            comment.Y = -comment.Height;
         }
 
         private bool _isSelected;
@@ -895,16 +946,19 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         public override bool Intersects(RectangleF bounds)
         {
-            var ellipseRegion = new Region(shape.PathReference);
-            return ellipseRegion.IsVisible(bounds);
+            float cx = Math.Clamp(RADIUS, bounds.Left, bounds.Right);
+            float cy = Math.Clamp(RADIUS, bounds.Top, bounds.Bottom);
+            float dx = cx - RADIUS;
+            float dy = cy - RADIUS;
+            return dx * dx + dy * dy <= RADIUS * RADIUS;
         }
 
-        private static void OnMouseEnter(object sender, PInputEventArgs e)
+        private void OnMouseEnter(object sender, PInputEventArgs e)
         {
             if (draggingVarlink)
             {
-                ((PPath)((SVar)sender)[1]).Pen = SelectedPen;
-                DragTarget = (PNode)sender;
+                shape.Pen = SelectedPen;
+                DragTarget = this;
             }
         }
 
@@ -921,8 +975,11 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         {
             if (draggingVarlink)
             {
-                ((PPath)((SVar)sender)[1]).Pen = OutlinePen;
-                DragTarget = null;
+                shape.Pen = IsSelected ? SelectedPen : OutlinePen;
+                if (ReferenceEquals(DragTarget, this))
+                {
+                    DragTarget = null;
+                }
             }
         }
 
@@ -940,6 +997,8 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         public override void Dispose()
         {
+            MouseEnter -= OnMouseEnter;
+            MouseLeave -= OnMouseLeave;
             if (variableConnectionDragHandler != null)
             {
                 connectionHandle.RemoveInputEventListener(variableConnectionDragHandler);
@@ -957,7 +1016,8 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         {
             float w = 0;
             float h = 0;
-            PropertyCollection props = export.GetProperties();
+            PropertyCollection props = initialProperties ?? export.GetProperties();
+            initialProperties = null;
             foreach (Property prop in props)
             {
                 if (prop.Name == "SizeX")
@@ -969,10 +1029,10 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                     h = prop as IntProperty;
                 }
             }
+            OutlinePen = GetCachedPen(Color.Black);
             PPath titleBox = MakeTitleBox(export.ObjectName.Instanced);
-            OutlinePen = new Pen(Color.Black);
             var shape = PPath.CreateRectangle(0, -titleBox.Height, w, h + titleBox.Height, OutlinePen);
-            shape.Brush = new SolidBrush(Color.Transparent);
+            shape.Brush = null;
             shape.Pickable = false;
             AddChild(shape);
             titleBox.TranslateBy(0, -titleBox.Height);
@@ -983,9 +1043,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         public override void Dispose()
         {
-            g = null;
-            Pcc = null;
-            export = null;
+            base.Dispose();
         }
 
         private PPath MakeTitleBox(string s)
@@ -1009,19 +1067,30 @@ namespace LegendaryExplorer.Tools.SequenceObjects
     [DebuggerDisplay("SBox | #{UIndex}: {export.ObjectName.Instanced}")]
     public abstract class SBox : SObj
     {
-        public override IEnumerable<SeqEdEdge> Edges => Outlinks.SelectMany(l => l.Edges).Cast<SeqEdEdge>()
-                                                                .Union(Varlinks.SelectMany(l => l.Edges))
-                                                                .Union(EventLinks.SelectMany(l => l.Edges));
+        public override IEnumerable<SeqEdEdge> Edges
+        {
+            get
+            {
+                foreach (OutputLink l in Outlinks)
+                    foreach (ActionEdge e in l.Edges) yield return e;
+                foreach (VarLink l in Varlinks)
+                    foreach (VarEdge e in l.Edges) yield return e;
+                foreach (EventLink l in EventLinks)
+                    foreach (EventEdge e in l.Edges) yield return e;
+            }
+        }
 
-        protected static Brush OutputBrush => new SolidBrush(ConnectionColor);
+        protected static Brush OutputBrush => GetCachedBrush(ConnectionColor);
 
         public struct OutputLink
         {
             public PPath Node;
             public List<int> Links;
             public List<int> InputIndices;
+            public List<int> RawLinkIndices;
             public string Desc;
             public List<ActionEdge> Edges;
+            public int PropertyIndex;
         }
 
         public struct VarLink
@@ -1031,6 +1100,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             public string Desc;
             public List<VarEdge> Edges;
             public VarTypes Type;
+            public int PropertyIndex;
         }
 
         public struct EventLink
@@ -1039,6 +1109,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             public List<int> Links;
             public string Desc;
             public List<EventEdge> Edges;
+            public int PropertyIndex;
         }
 
         public struct InputLink
@@ -1078,28 +1149,41 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         public override void CreateConnections(List<SAction> actions, List<SVar> vars, List<SEvent> events)
         {
+            var actionMap = new Dictionary<int, SAction>(actions.Count);
+            foreach (SAction a in actions) actionMap.TryAdd(a.UIndex, a);
+            var varMap = new Dictionary<int, SVar>(vars.Count);
+            foreach (SVar v in vars) varMap.TryAdd(v.UIndex, v);
+            var eventMap = new Dictionary<int, SEvent>(events.Count);
+            foreach (SEvent ev in events) eventMap.TryAdd(ev.UIndex, ev);
+            CreateConnections(actionMap, varMap, eventMap);
+        }
+
+        public override void CreateConnections(Dictionary<int, SAction> actions, Dictionary<int, SVar> vars, Dictionary<int, SEvent> events)
+        {
+            Pen connectionPen = GetCachedPen(ConnectionColor);
+            Pen eventPen = GetCachedPen(EventColor);
+
             foreach (OutputLink outLink in Outlinks)
             {
                 for (int j = 0; j < outLink.Links.Count; j++)
                 {
-                    foreach (SAction destAction in actions)
+                    if (actions.TryGetValue(outLink.Links[j], out SAction destAction))
                     {
-                        if (destAction.UIndex == outLink.Links[j])
+                        PPath p1 = outLink.Node;
+                        var edge = new ActionEdge
                         {
-                            PPath p1 = outLink.Node;
-                            var edge = new ActionEdge();
-                            edge.Pen = new Pen(ConnectionColor);
-                            p1.Tag ??= new List<ActionEdge>();
-                            ((List<ActionEdge>)p1.Tag).Add(edge);
-                            destAction.InputEdges.Add(edge);
-                            edge.Start = p1;
-                            edge.End = destAction;
-                            edge.Originator = this;
-                            edge.InputIndex = outLink.InputIndices[j];
-                            edge.SourceConnectionIndex = j;
-                            g.addEdge(edge);
-                            outLink.Edges.Add(edge);
-                        }
+                            Pen = connectionPen,
+                            Start = p1,
+                            End = destAction,
+                            Originator = this,
+                            InputIndex = outLink.InputIndices[j],
+                            SourceConnectionIndex = outLink.RawLinkIndices != null ? outLink.RawLinkIndices[j] : j
+                        };
+                        p1.Tag ??= new List<ActionEdge>();
+                        ((List<ActionEdge>)p1.Tag).Add(edge);
+                        destAction.InputEdges.Add(edge);
+                        g.addEdge(edge, updateGeometry: false);
+                        outLink.Edges.Add(edge);
                     }
                 }
             }
@@ -1108,30 +1192,22 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 for (int linkIndex = 0; linkIndex < varLink.Links.Count; linkIndex++)
                 {
                     int link = varLink.Links[linkIndex];
-                    foreach (SVar destVar in vars)
+                    if (vars.TryGetValue(link, out SVar destVar))
                     {
-                        if (destVar.UIndex == link)
+                        PPath p1 = varLink.Node;
+                        var edge = new VarEdge
                         {
-                            PPath p1 = varLink.Node;
-                            var edge = new VarEdge();
-                            if (destVar.ChildrenCount > 1)
-                            {
-                                edge.Pen = ((PPath)destVar[1]).Pen;
-                            }
-                            else
-                            {
-                                edge.Pen = new Pen(VarLinkColor);
-                            }
-                            p1.Tag ??= new List<VarEdge>();
-                            ((List<VarEdge>)p1.Tag).Add(edge);
-                            destVar.Connections.Add(edge);
-                            edge.Start = p1;
-                            edge.End = destVar.ConnectionHandle;
-                            edge.Originator = this;
-                            edge.SourceConnectionIndex = linkIndex;
-                            g.addEdge(edge);
-                            varLink.Edges.Add(edge);
-                        }
+                            Pen = GetCachedPen(GetColor(destVar.Type)),
+                            Start = p1,
+                            End = destVar.ConnectionHandle,
+                            Originator = this,
+                            SourceConnectionIndex = linkIndex
+                        };
+                        p1.Tag ??= new List<VarEdge>();
+                        ((List<VarEdge>)p1.Tag).Add(edge);
+                        destVar.Connections.Add(edge);
+                        g.addEdge(edge, updateGeometry: false);
+                        varLink.Edges.Add(edge);
                     }
                 }
             }
@@ -1140,25 +1216,22 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 for (int linkIndex = 0; linkIndex < eventLink.Links.Count; linkIndex++)
                 {
                     int link = eventLink.Links[linkIndex];
-                    foreach (SEvent destEvent in events)
+                    if (events.TryGetValue(link, out SEvent destEvent))
                     {
-                        if (destEvent.UIndex == link)
+                        PPath p1 = eventLink.Node;
+                        var edge = new EventEdge
                         {
-                            PPath p1 = eventLink.Node;
-                            var edge = new EventEdge
-                            {
-                                Pen = new Pen(EventColor),
-                                Start = p1,
-                                End = destEvent,
-                                Originator = this,
-                                SourceConnectionIndex = linkIndex
-                            };
-                            p1.Tag ??= new List<EventEdge>();
-                            ((List<EventEdge>)p1.Tag).Add(edge);
-                            destEvent.Connections.Add(edge);
-                            g.addEdge(edge);
-                            eventLink.Edges.Add(edge);
-                        }
+                            Pen = eventPen,
+                            Start = p1,
+                            End = destEvent,
+                            Originator = this,
+                            SourceConnectionIndex = linkIndex
+                        };
+                        p1.Tag ??= new List<EventEdge>();
+                        ((List<EventEdge>)p1.Tag).Add(edge);
+                        destEvent.Connections.Add(edge);
+                        g.addEdge(edge, updateGeometry: false);
+                        eventLink.Edges.Add(edge);
                     }
                 }
             }
@@ -1233,35 +1306,31 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             var varLinksProp = properties.GetProp<ArrayProperty<StructProperty>>("VariableLinks");
             if (varLinksProp != null)
             {
-                foreach (StructProperty prop in varLinksProp)
+                for (int propIdx = 0; propIdx < varLinksProp.Count; propIdx++)
                 {
+                    StructProperty prop = varLinksProp[propIdx];
                     PropertyCollection props = prop.Properties;
                     var linkedVars = props.GetProp<ArrayProperty<ObjectProperty>>("LinkedVariables");
                     if (linkedVars != null)
                     {
+                        int expectedTypeIdx = props.GetProp<ObjectProperty>("ExpectedType")?.Value ?? 0;
                         var l = new VarLink
                         {
-                            Links = new List<int>(),
+                            Links = new List<int>(linkedVars.Count),
                             Edges = new List<VarEdge>(),
-                            Desc = props.GetProp<StrProperty>("LinkDesc"),
-                            Type = GetVarType(Pcc.getObjectName(props.GetProp<ObjectProperty>("ExpectedType").Value))
+                            Desc = props.GetProp<StrProperty>("LinkDesc")?.Value ?? string.Empty,
+                            Type = GetVarType(Pcc.getObjectName(expectedTypeIdx)),
+                            PropertyIndex = propIdx
                         };
-
-                        // CROSSGEN - TRYING TO FIGURE OUT WHATS UP
-                        //if (props.GetProp<NameProperty>("PropertyName").Value.Instanced is string str && str != l.Desc)
-                        //{
-                        //    l.Desc += $" (PN: {str})";
-                        //}
-
-                        // ENDCROSSGEN
 
                         foreach (ObjectProperty objProp in linkedVars)
                         {
                             l.Links.Add(objProp.Value);
                         }
                         PPath dragger;
-                        var varPen = new Pen(GetColor(l.Type));
-                        if (props.GetProp<BoolProperty>("bWriteable").Value)
+                        Color typeColor = GetColor(l.Type);
+                        Pen varPen = GetCachedPen(typeColor);
+                        if (props.GetProp<BoolProperty>("bWriteable")?.Value == true)
                         {
                             l.Node = PPath.CreatePolygon(DownwardTrianglePoly, varPen);
                             dragger = PPath.CreatePolygon(DownwardTrianglePoly, varPen);
@@ -1271,15 +1340,15 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                             l.Node = CreateVarLinkBox(varPen);
                             dragger = CreateVarLinkBox(varPen);
                         }
-                        l.Node.Brush = new SolidBrush(GetColor(l.Type));
+                        l.Node.Brush = GetCachedBrush(typeColor);
                         l.Node.Pickable = false;
                         dragger.Brush = MostlyTransparentBrush;
                         dragger.SetBounds(l.Node.X, l.Node.Y, dragger.Width, dragger.Height);
                         dragger.AddInputEventListener(varDragHandler);
                         dragger.MouseEnter += ReverseVarLinkTarget_MouseEnter;
                         dragger.MouseLeave += (sender, e) => ReverseLinkTarget_MouseLeave(sender, e, varPen);
-                        AttachEditLinkHandler(dragger, "VariableLinks", Varlinks.Count);
-                        AttachRemoveLinkHandler(dragger, "VariableLinks", Varlinks.Count);
+                        AttachEditLinkHandler(dragger, "VariableLinks", propIdx);
+                        AttachRemoveLinkHandler(dragger, "VariableLinks", propIdx);
                         l.Node.AddChild(dragger);
                         Varlinks.Add(l);
                     }
@@ -1311,16 +1380,20 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 Links = linkedUIndex != 0 ? new List<int> { linkedUIndex } : new List<int>(),
                 Edges = new List<VarEdge>(),
                 Desc = desc,
-                Type = type
+                Type = type,
+                PropertyIndex = Varlinks.Count
             };
-            var varPen = new Pen(GetColor(l.Type));
+            Color typeColor = GetColor(l.Type);
+            Pen varPen = GetCachedPen(typeColor);
             l.Node = CreateVarLinkBox(varPen);
-            l.Node.Brush = new SolidBrush(GetColor(l.Type));
+            l.Node.Brush = GetCachedBrush(typeColor);
             l.Node.Pickable = false;
             PPath dragger = CreateVarLinkBox(varPen);
             dragger.Brush = MostlyTransparentBrush;
             dragger.SetBounds(l.Node.X, l.Node.Y, dragger.Width, dragger.Height);
             dragger.AddInputEventListener(varDragHandler);
+            dragger.MouseEnter += ReverseVarLinkTarget_MouseEnter;
+            dragger.MouseLeave += (sender, e) => ReverseLinkTarget_MouseLeave(sender, e, varPen);
             l.Node.AddChild(dragger);
             Varlinks.Add(l);
         }
@@ -1330,21 +1403,24 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             var eventLinksProp = properties.GetProp<ArrayProperty<StructProperty>>("EventLinks");
             if (eventLinksProp != null)
             {
-                foreach (StructProperty prop in eventLinksProp)
+                Pen eventPen = GetCachedPen(EventColor);
+                SolidBrush eventBrush = GetCachedBrush(EventColor);
+                for (int propIdx = 0; propIdx < eventLinksProp.Count; propIdx++)
                 {
+                    StructProperty prop = eventLinksProp[propIdx];
                     PropertyCollection props = prop.Properties;
                     var linkedEvents = props.GetProp<ArrayProperty<ObjectProperty>>("LinkedEvents");
                     if (linkedEvents != null)
                     {
-                        var eventPen = new Pen(EventColor);
                         var l = new EventLink
                         {
-                            Links = new List<int>(),
+                            Links = new List<int>(linkedEvents.Count),
                             Edges = new List<EventEdge>(),
-                            Desc = props.GetProp<StrProperty>("LinkDesc"),
-                            Node = CreateVarLinkBox(eventPen)
+                            Desc = props.GetProp<StrProperty>("LinkDesc")?.Value ?? string.Empty,
+                            Node = CreateVarLinkBox(eventPen),
+                            PropertyIndex = propIdx
                         };
-                        l.Node.Brush = new SolidBrush(EventColor);
+                        l.Node.Brush = eventBrush;
                         l.Node.Pickable = false;
                         foreach (ObjectProperty objProp in linkedEvents)
                         {
@@ -1368,23 +1444,25 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             var outLinksProp = properties.GetProp<ArrayProperty<StructProperty>>("OutputLinks");
             if (outLinksProp != null)
             {
-                foreach (StructProperty prop in outLinksProp)
+                for (int propIdx = 0; propIdx < outLinksProp.Count; propIdx++)
                 {
+                    StructProperty prop = outLinksProp[propIdx];
                     PropertyCollection props = prop.Properties;
                     var linksProp = props.GetProp<ArrayProperty<StructProperty>>("Links");
                     if (linksProp != null)
                     {
                         var l = new OutputLink
                         {
-                            Links = new List<int>(),
-                            InputIndices = new List<int>(),
+                            Links = new List<int>(linksProp.Count),
+                            InputIndices = new List<int>(linksProp.Count),
                             Edges = new List<ActionEdge>(),
-                            Desc = props.GetProp<StrProperty>("LinkDesc")
+                            Desc = props.GetProp<StrProperty>("LinkDesc")?.Value ?? string.Empty,
+                            PropertyIndex = propIdx
                         };
                         foreach (StructProperty outputInputLink in linksProp)
                         {
-                            l.Links.Add(outputInputLink.GetProp<ObjectProperty>("LinkedOp").Value);
-                            l.InputIndices.Add(outputInputLink.GetProp<IntProperty>("InputLinkIdx"));
+                            l.Links.Add(outputInputLink.GetProp<ObjectProperty>("LinkedOp")?.Value ?? 0);
+                            l.InputIndices.Add(outputInputLink.GetProp<IntProperty>("InputLinkIdx")?.Value ?? 0);
                         }
                         l.Node = CreateActionLinkBox();
                         l.Node.Brush = OutputBrush;
@@ -1394,10 +1472,10 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                         dragger.SetBounds(l.Node.X, l.Node.Y, dragger.Width, dragger.Height);
                         dragger.AddInputEventListener(outputDragHandler);
                         dragger.MouseEnter += ReverseOutputLinkTarget_MouseEnter;
-                        var normalPen = (Pen)l.Node.Pen.Clone();
+                        Pen normalPen = l.Node.Pen ?? Pens.Black;
                         dragger.MouseLeave += (sender, e) => ReverseLinkTarget_MouseLeave(sender, e, normalPen);
-                        AttachEditLinkHandler(dragger, "OutputLinks", Outlinks.Count);
-                        AttachRemoveLinkHandler(dragger, "OutputLinks", Outlinks.Count);
+                        AttachEditLinkHandler(dragger, "OutputLinks", propIdx);
+                        AttachRemoveLinkHandler(dragger, "OutputLinks", propIdx);
                         l.Node.AddChild(dragger);
                         Outlinks.Add(l);
                     }
@@ -1409,26 +1487,31 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 var outputPins = properties.GetProp<ArrayProperty<StructProperty>>("m_aOutputPins");
                 if (outputPins != null)
                 {
-                    foreach (StructProperty pin in outputPins)
+                    for (int pinIdx = 0; pinIdx < outputPins.Count; pinIdx++)
                     {
+                        StructProperty pin = outputPins[pinIdx];
                         var l = new OutputLink
                         {
                             Links = new List<int>(),
                             InputIndices = new List<int>(),
+                            RawLinkIndices = new List<int>(),
                             Edges = new List<ActionEdge>(),
-                            Desc = pin.GetProp<StrProperty>("sLinkName")?.Value ?? "Pin"
+                            Desc = pin.GetProp<StrProperty>("sLinkName")?.Value ?? "Pin",
+                            PropertyIndex = pinIdx
                         };
                         var pinLinks = pin.GetProp<ArrayProperty<StructProperty>>("aLinks");
                         if (pinLinks != null)
                         {
-                            foreach (StructProperty pinLink in pinLinks)
+                            for (int rawLinkIdx = 0; rawLinkIdx < pinLinks.Count; rawLinkIdx++)
                             {
+                                StructProperty pinLink = pinLinks[rawLinkIdx];
                                 var linkedNode = pinLink.GetProp<ObjectProperty>("pLinkedNode");
                                 var linkedIndex = pinLink.GetProp<IntProperty>("nLinkedIndex");
                                 if (linkedNode != null)
                                 {
                                     l.Links.Add(linkedNode.Value);
                                     l.InputIndices.Add(linkedIndex?.Value ?? 0);
+                                    l.RawLinkIndices.Add(rawLinkIdx);
                                 }
                             }
                         }
@@ -1440,10 +1523,10 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                         dragger.SetBounds(l.Node.X, l.Node.Y, dragger.Width, dragger.Height);
                         dragger.AddInputEventListener(outputDragHandler);
                         dragger.MouseEnter += ReverseOutputLinkTarget_MouseEnter;
-                        var normalPen = (Pen)l.Node.Pen.Clone();
+                        Pen normalPen = l.Node.Pen ?? Pens.Black;
                         dragger.MouseLeave += (sender, e) => ReverseLinkTarget_MouseLeave(sender, e, normalPen);
-                        AttachEditLinkHandler(dragger, "OutputLinks", Outlinks.Count);
-                        AttachRemoveLinkHandler(dragger, "OutputLinks", Outlinks.Count);
+                        AttachEditLinkHandler(dragger, "OutputLinks", pinIdx);
+                        AttachRemoveLinkHandler(dragger, "OutputLinks", pinIdx);
                         l.Node.AddChild(dragger);
                         Outlinks.Add(l);
                     }
@@ -1455,33 +1538,40 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         {
             private readonly SequenceGraphEditor graphEditor;
             private readonly SBox sObj;
+            private ActionEdge activeEdge;
+
             public OutputDragHandler(SequenceGraphEditor graph, SBox obj)
             {
                 graphEditor = graph;
                 sObj = obj;
+                MinDragStartDistance = 4;
             }
             public override bool DoesAcceptEvent(PInputEventArgs e)
             {
-                return e.IsMouseEvent && (e.Button != MouseButtons.None || e.IsMouseEnterOrMouseLeave) && !e.Handled;
+                return e.IsMouseEvent && (e.Button == MouseButtons.Left || e.IsMouseEnterOrMouseLeave) && !e.Handled;
             }
 
             protected override void OnStartDrag(object sender, PInputEventArgs e)
             {
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
                 sObj.MoveToBack();
                 e.Handled = true;
                 DragTarget = null;
                 PNode p1 = ((PNode)sender).Parent;
                 PNode p2 = (PNode)sender;
-                var edge = new ActionEdge();
-                edge.Pen = new Pen(ConnectionColor);
-                p1.Tag ??= new List<ActionEdge>();
-                p2.Tag ??= new List<ActionEdge>();
-                ((List<ActionEdge>)p1.Tag).Add(edge);
-                ((List<ActionEdge>)p2.Tag).Add(edge);
-                edge.Start = p1;
-                edge.End = p2;
-                edge.Originator = sObj;
-                graphEditor.addEdge(edge);
+                activeEdge = new ActionEdge
+                {
+                    Pen = GetCachedPen(ConnectionColor),
+                    Start = p1,
+                    End = p2,
+                    Originator = sObj
+                };
+                graphEditor.addEdge(activeEdge);
                 base.OnStartDrag(sender, e);
                 draggingOutlink = true;
             }
@@ -1490,16 +1580,21 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 base.OnDrag(sender, e);
                 e.Handled = true;
-                SequenceGraphEditor.UpdateEdge(((List<ActionEdge>)((PNode)sender).Tag)[0]);
+                if (activeEdge != null)
+                {
+                    SequenceGraphEditor.UpdateEdge(activeEdge);
+                }
             }
 
             protected override void OnEndDrag(object sender, PInputEventArgs e)
             {
-                ActionEdge edge = ((List<ActionEdge>)((PNode)sender).Tag)[0];
                 ((PNode)sender).SetOffset(0, 0);
-                ((List<ActionEdge>)((PNode)sender).Parent.Tag).Remove(edge);
-                graphEditor.edgeLayer.RemoveChild(edge);
-                ((List<ActionEdge>)((PNode)sender).Tag).RemoveAt(0);
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
                 base.OnEndDrag(sender, e);
                 draggingOutlink = false;
                 if (DragTarget != null)
@@ -1560,37 +1655,41 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         {
             private readonly SequenceGraphEditor graphEditor;
             private readonly SBox sObj;
+            private VarEdge activeEdge;
+
             public VarDragHandler(SequenceGraphEditor graph, SBox obj)
             {
                 graphEditor = graph;
                 sObj = obj;
+                MinDragStartDistance = 4;
             }
 
             public override bool DoesAcceptEvent(PInputEventArgs e)
             {
-                return e.IsMouseEvent && (e.Button != MouseButtons.None || e.IsMouseEnterOrMouseLeave) && !e.Handled;
+                return e.IsMouseEvent && (e.Button == MouseButtons.Left || e.IsMouseEnterOrMouseLeave) && !e.Handled;
             }
 
             protected override void OnStartDrag(object sender, PInputEventArgs e)
             {
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
                 sObj.MoveToBack();
                 e.Handled = true;
                 DragTarget = null;
                 PNode p1 = ((PNode)sender).Parent;
                 PNode p2 = (PNode)sender;
-                var edge = new VarEdge();
-                if (p1 is PPath parentPath)
+                activeEdge = new VarEdge
                 {
-                    edge.Pen = (Pen)parentPath.Pen.Clone();
-                }
-                p1.Tag ??= new List<VarEdge>();
-                p2.Tag ??= new List<VarEdge>();
-                ((List<VarEdge>)p1.Tag).Add(edge);
-                ((List<VarEdge>)p2.Tag).Add(edge);
-                edge.Start = p1;
-                edge.End = p2;
-                edge.Originator = sObj;
-                graphEditor.addEdge(edge);
+                    Pen = p1 is PPath parentPath ? parentPath.Pen : GetCachedPen(VarLinkColor),
+                    Start = p1,
+                    End = p2,
+                    Originator = sObj
+                };
+                graphEditor.addEdge(activeEdge);
                 base.OnStartDrag(sender, e);
                 draggingVarlink = true;
             }
@@ -1599,21 +1698,26 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 base.OnDrag(sender, e);
                 e.Handled = true;
-                SequenceGraphEditor.UpdateEdge(((List<VarEdge>)((PNode)sender).Tag)[0]);
+                if (activeEdge != null)
+                {
+                    SequenceGraphEditor.UpdateEdge(activeEdge);
+                }
             }
 
             protected override void OnEndDrag(object sender, PInputEventArgs e)
             {
-                VarEdge edge = ((List<VarEdge>)((PNode)sender).Tag)[0];
                 ((PNode)sender).SetOffset(0, 0);
-                ((List<VarEdge>)((PNode)sender).Parent.Tag).Remove(edge);
-                graphEditor.edgeLayer.RemoveChild(edge);
-                ((List<VarEdge>)((PNode)sender).Tag).RemoveAt(0);
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
                 base.OnEndDrag(sender, e);
                 draggingVarlink = false;
-                if (DragTarget != null)
+                if (DragTarget is SVar targetVar)
                 {
-                    CreateVarlink(((PPath)sender).Parent, (SVar)DragTarget);
+                    CreateVarlink(((PPath)sender).Parent, targetVar);
                     DragTarget = null;
                 }
             }
@@ -1623,34 +1727,41 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         {
             private readonly SequenceGraphEditor graphEditor;
             private readonly SBox sObj;
+            private EventEdge activeEdge;
+
             public EventDragHandler(SequenceGraphEditor graph, SBox obj)
             {
                 graphEditor = graph;
                 sObj = obj;
+                MinDragStartDistance = 4;
             }
 
             public override bool DoesAcceptEvent(PInputEventArgs e)
             {
-                return e.IsMouseEvent && (e.Button != MouseButtons.None || e.IsMouseEnterOrMouseLeave) && !e.Handled;
+                return e.IsMouseEvent && (e.Button == MouseButtons.Left || e.IsMouseEnterOrMouseLeave) && !e.Handled;
             }
 
             protected override void OnStartDrag(object sender, PInputEventArgs e)
             {
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
                 sObj.MoveToBack();
                 e.Handled = true;
                 DragTarget = null;
                 PNode p1 = ((PNode)sender).Parent;
                 PNode p2 = (PNode)sender;
-                var edge = new EventEdge();
-                edge.Pen = new Pen(EventColor);
-                p1.Tag ??= new List<EventEdge>();
-                p2.Tag ??= new List<EventEdge>();
-                ((List<EventEdge>)p1.Tag).Add(edge);
-                ((List<EventEdge>)p2.Tag).Add(edge);
-                edge.Start = p1;
-                edge.End = p2;
-                edge.Originator = sObj;
-                graphEditor.addEdge(edge);
+                activeEdge = new EventEdge
+                {
+                    Pen = GetCachedPen(EventColor),
+                    Start = p1,
+                    End = p2,
+                    Originator = sObj
+                };
+                graphEditor.addEdge(activeEdge);
                 base.OnStartDrag(sender, e);
                 draggingEventlink = true;
             }
@@ -1659,21 +1770,27 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 base.OnDrag(sender, e);
                 e.Handled = true;
-                SequenceGraphEditor.UpdateEdge(((List<EventEdge>)((PNode)sender).Tag)[0]);
+                if (activeEdge != null)
+                {
+                    SequenceGraphEditor.UpdateEdge(activeEdge);
+                }
             }
 
             protected override void OnEndDrag(object sender, PInputEventArgs e)
             {
-                EventEdge edge = ((List<EventEdge>)((PNode)sender).Tag)[0];
                 ((PNode)sender).SetOffset(0, 0);
-                ((List<EventEdge>)((PNode)sender).Parent.Tag).Remove(edge);
-                graphEditor.edgeLayer.RemoveChild(edge);
-                ((List<EventEdge>)((PNode)sender).Tag).RemoveAt(0);
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
                 base.OnEndDrag(sender, e);
                 draggingEventlink = false;
-                if (DragTarget != null)
+                if (DragTarget is SEvent targetEvent)
                 {
-                    CreateEventlink(((PPath)sender).Parent, (SEvent)DragTarget);
+                    targetEvent.SetHoverHighlight(false);
+                    CreateEventlink(((PPath)sender).Parent, targetEvent);
                     DragTarget = null;
                 }
             }
@@ -1757,7 +1874,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 if (ReferenceEquals(link.Node, target))
                 {
-                    ((PPath)target).Pen = new Pen(GetColor(link.Type));
+                    ((PPath)target).Pen = GetCachedPen(GetColor(link.Type));
                     return;
                 }
             }
@@ -1795,17 +1912,20 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 if (outputLink.Links[i] == end.UIndex && outputLink.InputIndices[i] == inputIndex)
                     return;
             }
+            int propIndex = outputLink.PropertyIndex;
             if (start.export.IsA("SFXSceneShopNode"))
             {
-                CreateSFXSceneShopOutlink(start.export, outputIndex, end.export, inputIndex);
+                CreateSFXSceneShopOutlink(start.export, propIndex, end.export, inputIndex);
             }
             else if (start.export.GetProperty<ArrayProperty<StructProperty>>("OutputLinks") is { } outputLinks
-                     && outputIndex < outputLinks.Count)
+                     && propIndex >= 0 && propIndex < outputLinks.Count)
             {
-                var links = outputLinks[outputIndex].GetProp<ArrayProperty<StructProperty>>("Links");
-                links?.Add(new StructProperty("SeqOpOutputInputLink", false,
+                var links = outputLinks[propIndex].GetProp<ArrayProperty<StructProperty>>("Links")
+                            ?? new ArrayProperty<StructProperty>("Links");
+                links.Add(new StructProperty("SeqOpOutputInputLink", false,
                     new ObjectProperty(end.export, "LinkedOp"),
                     new IntProperty(inputIndex, "InputLinkIdx")));
+                outputLinks[propIndex].Properties.AddOrReplaceProp(links);
                 start.export.WriteProperty(outputLinks);
             }
         }
@@ -1843,19 +1963,22 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             }
             if (variableIndex < 0)
                 return;
+            VarLink varLink = start.Varlinks[variableIndex];
             if (start.export.IsA("SFXSceneShopNode"))
             {
                 // SFXSceneShopNode var links are direct object properties
-                if (start.Varlinks[variableIndex].Desc == "Scene")
+                if (varLink.Desc == "Scene")
                 {
                     start.export.WriteProperty(new ObjectProperty(end.UIndex, "m_pLinkedScene"));
                 }
             }
             else if (start.export.GetProperty<ArrayProperty<StructProperty>>("VariableLinks") is { } variableLinks
-                     && variableIndex < variableLinks.Count)
+                     && varLink.PropertyIndex >= 0 && varLink.PropertyIndex < variableLinks.Count)
             {
-                variableLinks[variableIndex].GetProp<ArrayProperty<ObjectProperty>>("LinkedVariables")
-                    ?.Add(new ObjectProperty(end.Export));
+                var linkedVars = variableLinks[varLink.PropertyIndex].GetProp<ArrayProperty<ObjectProperty>>("LinkedVariables")
+                                 ?? new ArrayProperty<ObjectProperty>("LinkedVariables");
+                linkedVars.Add(new ObjectProperty(end.Export));
+                variableLinks[varLink.PropertyIndex].Properties.AddOrReplaceProp(linkedVars);
                 start.export.WriteProperty(variableLinks);
             }
         }
@@ -1877,11 +2000,14 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             }
             if (eventIndex < 0)
                 return;
+            EventLink eventLink = start.EventLinks[eventIndex];
             if (start.export.GetProperty<ArrayProperty<StructProperty>>("EventLinks") is { } eventLinks
-                && eventIndex < eventLinks.Count)
+                && eventLink.PropertyIndex >= 0 && eventLink.PropertyIndex < eventLinks.Count)
             {
-                eventLinks[eventIndex].GetProp<ArrayProperty<ObjectProperty>>("LinkedEvents")
-                    ?.Add(new ObjectProperty(end.export));
+                var linkedEvents = eventLinks[eventLink.PropertyIndex].GetProp<ArrayProperty<ObjectProperty>>("LinkedEvents")
+                                   ?? new ArrayProperty<ObjectProperty>("LinkedEvents");
+                linkedEvents.Add(new ObjectProperty(end.export));
+                eventLinks[eventLink.PropertyIndex].Properties.AddOrReplaceProp(linkedEvents);
                 start.export.WriteProperty(eventLinks);
             }
         }
@@ -1895,7 +2021,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                     ActionEdge actionEdge = outLink.Edges[j];
                     if (actionEdge == edge)
                     {
-                        RemoveOutlink(i, actionEdge.SourceConnectionIndex);
+                        RemoveOutlink(outLink.PropertyIndex, actionEdge.SourceConnectionIndex);
                         return;
                     }
                 }
@@ -1942,7 +2068,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                     VarEdge varEdge = varlink.Edges[j];
                     if (varEdge == edge)
                     {
-                        RemoveVarlink(i, varEdge.SourceConnectionIndex);
+                        RemoveVarlink(varlink.PropertyIndex, varEdge.SourceConnectionIndex);
                         return;
                     }
                 }
@@ -1983,7 +2109,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                     EventEdge eventEdge = eventLink.Edges[j];
                     if (eventEdge == edge)
                     {
-                        RemoveEventlink(i, eventEdge.SourceConnectionIndex);
+                        RemoveEventlink(eventLink.PropertyIndex, eventEdge.SourceConnectionIndex);
                         return;
                     }
                 }
@@ -2007,7 +2133,9 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         public override void Dispose()
         {
-            base.Dispose();
+            AddLinkEntryRequested = null;
+            EditLinkEntryRequested = null;
+            RemoveLinkEntryRequested = null;
             if (outputDragHandler != null)
             {
                 foreach (OutputLink x in Outlinks) x.Node[0].RemoveInputEventListener(outputDragHandler);
@@ -2021,6 +2149,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 foreach (EventLink x in EventLinks) x.Node[0].RemoveInputEventListener(eventDragHandler);
             }
+            base.Dispose();
         }
     }
 
@@ -2028,7 +2157,14 @@ namespace LegendaryExplorer.Tools.SequenceObjects
     public sealed class SEvent : SBox
     {
         public readonly List<EventEdge> Connections = new();
-        public override IEnumerable<SeqEdEdge> Edges => Connections.Union(base.Edges);
+        public override IEnumerable<SeqEdEdge> Edges
+        {
+            get
+            {
+                foreach (EventEdge e in Connections) yield return e;
+                foreach (SeqEdEdge e in base.Edges) yield return e;
+            }
+        }
         private PPath connectionHandle;
         private readonly EventConnectionDragHandler eventConnectionDragHandler;
 
@@ -2036,8 +2172,8 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             : base(entry, grapheditor)
         {
             eventConnectionDragHandler = new EventConnectionDragHandler(grapheditor, this);
-            OutlinePen = new Pen(EventColor);
-            PropertyCollection props = export.GetProperties();
+            OutlinePen = GetCachedPen(EventColor);
+            PropertyCollection props = initialProperties ?? export.GetProperties();
             GetVarLinks(props);
             GetOutputLinks(props);
             MouseEnter += OnMouseEnter;
@@ -2055,7 +2191,8 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             float w = 15;
             float midW = 0;
             VarLinkBox = new PPath(OutlinePen);
-            PropertyCollection props = export.GetProperties();
+            PropertyCollection props = initialProperties ?? export.GetProperties();
+            initialProperties = null;
             for (int i = 0; i < Varlinks.Count; i++)
             {
                 VarLink varLink = Varlinks[i];
@@ -2099,8 +2236,6 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                     Pickable = false
                 };
                 float rowWidth = t2.Width + 10;
-                //t2.TextAlignment = StringAlignment.Far;
-                //t2.ConstrainWidthToTextWidth = false;
                 t2.SetBounds(0 - t2.Width, starty + 3, t2.Width, t2.Height);
                 Outlinks[i].Node.TranslateBy(0, t2.Y + t2.Height / 2);
                 t2.AddChild(Outlinks[i].Node);
@@ -2118,7 +2253,10 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 if (rowWidth > midW) midW = rowWidth;
                 starty += t2.Height + 6;
             }
-            OutLinkBox.AddPolygon(new[] { new PointF(0, 0), new PointF(0, starty), new PointF(-0.5f * midW, starty + 30), new PointF(0 - midW, starty), new PointF(0 - midW, 0), new PointF(midW / -2, -30) });
+            if (midW > 0)
+            {
+                OutLinkBox.AddPolygon(new[] { new PointF(0, 0), new PointF(0, starty), new PointF(-0.5f * midW, starty + 30), new PointF(0 - midW, starty), new PointF(0 - midW, 0), new PointF(midW / -2, -30) });
+            }
             OutLinkBox.Pickable = false;
             OutLinkBox.Brush = NodeBrush;
             foreach (Property prop in props)
@@ -2126,20 +2264,12 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 if (prop.Name.Name.Contains("EventName") || prop.Name == "sScriptName")
                     s += "\n\"" + (prop as NameProperty)?.Value.Instanced + "\"";
                 else if (prop.Name == "InputLabel" || prop.Name == "sEvent")
-                    s += "\n\"" + (prop as StrProperty) + "\"";
+                    s += "\n\"" + (prop as StrProperty)?.Value + "\"";
             }
-            float tW = GetTitleBox(s, w);
-            if (tW > w || midW > w)
+            float tW = GetTitleBox(s, Math.Max(w, midW));
+            w = tW;
+            if (Varlinks.Count != 0)
             {
-                if (midW > tW)
-                {
-                    w = midW;
-                    TitleBox.Width = w;
-                }
-                else
-                {
-                    w = tW;
-                }
                 VarLinkBox.Width = w;
             }
             float h = TitleBox.Height + 1;
@@ -2151,8 +2281,8 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             AddChild(TitleBox);
             AddChild(VarLinkBox);
             AddChild(OutLinkBox);
-            connectionHandle = PPath.CreateRectangle(TitleBox.Width / 2 - 5, -5, 10, 10, new Pen(EventColor));
-            connectionHandle.Brush = new SolidBrush(EventColor);
+            connectionHandle = PPath.CreateRectangle(TitleBox.Width / 2 - 5, -5, 10, 10, OutlinePen);
+            connectionHandle.Brush = GetCachedBrush(EventColor);
             connectionHandle.Tag = SequenceGraphEditor.NonDraggableNodeTag;
             connectionHandle.AddInputEventListener(eventConnectionDragHandler);
             AddChild(connectionHandle);
@@ -2176,19 +2306,26 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 this.graphEditor = graphEditor;
                 this.sequenceEvent = sequenceEvent;
+                MinDragStartDistance = 4;
             }
 
             public override bool DoesAcceptEvent(PInputEventArgs e) =>
-                e.IsMouseEvent && (e.Button != MouseButtons.None || e.IsMouseEnterOrMouseLeave) && !e.Handled;
+                e.IsMouseEvent && (e.Button == MouseButtons.Left || e.IsMouseEnterOrMouseLeave) && !e.Handled;
 
             protected override void OnStartDrag(object sender, PInputEventArgs e)
             {
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
                 e.Handled = true;
                 DragTarget = null;
                 var dragger = (PNode)sender;
                 activeEdge = new EventEdge
                 {
-                    Pen = new Pen(EventColor),
+                    Pen = GetCachedPen(EventColor),
                     Start = dragger,
                     End = sequenceEvent
                 };
@@ -2201,21 +2338,28 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 base.OnDrag(sender, e);
                 e.Handled = true;
-                SequenceGraphEditor.UpdateEdge(activeEdge);
+                if (activeEdge != null)
+                {
+                    SequenceGraphEditor.UpdateEdge(activeEdge);
+                }
             }
 
             protected override void OnEndDrag(object sender, PInputEventArgs e)
             {
                 var dragger = (PNode)sender;
                 dragger.SetOffset(0, 0);
-                graphEditor.edgeLayer.RemoveChild(activeEdge);
-                activeEdge = null;
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
                 base.OnEndDrag(sender, e);
                 draggingEventlinkFromEvent = false;
                 if (DragTarget != null)
                 {
                     PNode target = DragTarget;
-                    ((PPath)target).Pen = new Pen(EventColor);
+                    ((PPath)target).Pen = GetCachedPen(EventColor);
                     DragTarget = null;
                     SBox.CreateEventlink(target, sequenceEvent);
                 }
@@ -2250,26 +2394,43 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             }
         }
 
-        private static void OnMouseEnter(object sender, PInputEventArgs e)
+        internal void SetHoverHighlight(bool highlighted)
+        {
+            if (TitleBox == null || VarLinkBox == null || OutLinkBox == null)
+            {
+                return;
+            }
+            Pen pen = (highlighted || _isSelected) ? SelectedPen : OutlinePen;
+            TitleBox.Pen = pen;
+            VarLinkBox.Pen = pen;
+            OutLinkBox.Pen = pen;
+        }
+
+        private void OnMouseEnter(object sender, PInputEventArgs e)
         {
             if (draggingEventlink)
             {
-                ((SEvent)sender).IsSelected = true;
-                DragTarget = (PNode)sender;
+                SetHoverHighlight(true);
+                DragTarget = this;
             }
         }
 
-        private static void OnMouseLeave(object sender, PInputEventArgs e)
+        private void OnMouseLeave(object sender, PInputEventArgs e)
         {
             if (draggingEventlink)
             {
-                ((SEvent)sender).IsSelected = false;
-                DragTarget = null;
+                SetHoverHighlight(false);
+                if (ReferenceEquals(DragTarget, this))
+                {
+                    DragTarget = null;
+                }
             }
         }
 
         public override void Dispose()
         {
+            MouseEnter -= OnMouseEnter;
+            MouseLeave -= OnMouseLeave;
             connectionHandle?.RemoveInputEventListener(eventConnectionDragHandler);
             base.Dispose();
         }
@@ -2286,9 +2447,20 @@ namespace LegendaryExplorer.Tools.SequenceObjects
     [DebuggerDisplay("SAction | #{UIndex}: {export.ObjectName.Instanced}")]
     public sealed class SAction : SBox
     {
-        public override IEnumerable<SeqEdEdge> Edges => InLinks.SelectMany(l => l.Edges).Union(base.Edges);
+        public override IEnumerable<SeqEdEdge> Edges
+        {
+            get
+            {
+                if (InLinks != null)
+                {
+                    foreach (InputLink l in InLinks)
+                        foreach (ActionEdge e in l.Edges) yield return e;
+                }
+                foreach (SeqEdEdge e in base.Edges) yield return e;
+            }
+        }
         public readonly List<ActionEdge> InputEdges = new();
-        public List<InputLink> InLinks;
+        public List<InputLink> InLinks = new();
         private PNode inputLinkBox;
         private PPath box;
 
@@ -2298,7 +2470,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             : base(entry, grapheditor)
         {
             inputDragHandler = new InputDragHandler(grapheditor, this);
-            PropertyCollection properties = export.GetProperties();
+            PropertyCollection properties = initialProperties ?? export.GetProperties();
             GetVarLinks(properties);
             GetEventLinks(properties);
             GetOutputLinks(properties);
@@ -2311,24 +2483,29 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             set
             {
                 _isSelected = value;
+                if (TitleBox == null || box == null)
+                {
+                    return;
+                }
                 if (value)
                 {
                     TitleBox.Pen = SelectedPen;
-                    ((PPath)this[1]).Pen = SelectedPen;
+                    box.Pen = SelectedPen;
                     MoveToFront();
                 }
                 else
                 {
                     TitleBox.Pen = OutlinePen;
-                    ((PPath)this[1]).Pen = OutlinePen;
+                    box.Pen = OutlinePen;
                 }
             }
         }
 
         public override void Layout(float x, float y)
         {
-            PropertyCollection properties = export.GetProperties();
-            OutlinePen = new Pen(Color.Black);
+            PropertyCollection properties = initialProperties ?? export.GetProperties();
+            initialProperties = null;
+            OutlinePen = GetCachedPen(Color.Black);
             string s = export.ObjectName.Instanced;
             s = s.Replace("BioSeqAct_", "").Replace("SFXSeqAct_", "")
                  .Replace("SeqAct_", "").Replace("SeqCond_", "");
@@ -2366,6 +2543,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
              {
                  var addVariableButton = CreateAddLinkButton("VariableLinks", w, 0);
                  VarLinkBox.AddChild(addVariableButton);
+                 if (addVariableButton.Height > varLinkHeight) varLinkHeight = addVariableButton.Height;
                  w += addVariableButton.Width + 20;
              }
              for (int i = 0; i < EventLinks.Count; i++)
@@ -2394,7 +2572,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                      w += t2.Width + 20;
                  }
              }
-            if (Varlinks.Any() || EventLinks.Any())
+            if (varLinkHeight > 0)
                 VarLinkBox.Height = varLinkHeight;
             VarLinkBox.Width = w;
             VarLinkBox.Pickable = false;
@@ -2469,7 +2647,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                  var addInputButton = CreateAddLinkButton("InputLinks", 3, inY + AddLinkButtonSpacing);
                  inputLinkBox.AddChild(addInputButton);
                  inY += addInputButton.Height + AddLinkButtonSpacing;
-                 inW = Math.Max(inW, addInputButton.X + addInputButton.Width);
+                 inW = Math.Max(inW, 3 + addInputButton.Width);
              }
             inputLinkBox.Pickable = false;
             if (inY > starty) starty = inY;
@@ -2542,8 +2720,8 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                     }
                     else
                     {
-                        var referencedFullPath = Pcc.GetEntry(referencedIndex).InstancedFullPath;
-                        Debug.WriteLine($"Can't get input links of {referencedFullPath} because it is an import.");
+                        var referencedFullPath = Pcc.GetEntry(referencedIndex)?.InstancedFullPath ?? $"#{referencedIndex}";
+                        Debug.WriteLine($"Can't get input links of {referencedFullPath} because it is not an export.");
                     }
                 }
             }
@@ -2572,7 +2750,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 for (int i = 0; i < inputLinksProp.Count; i++)
                 {
-                    CreateInputLink(inputLinksProp[i].GetProp<StrProperty>("LinkDesc"), i);
+                    CreateInputLink(inputLinksProp[i].GetProp<StrProperty>("LinkDesc")?.Value ?? string.Empty, i);
                 }
             }
             else if (export.IsA("SFXSceneShopNode"))
@@ -2644,6 +2822,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 this.graphEditor = graphEditor;
                 this.action = action;
+                MinDragStartDistance = 4;
             }
 
             public override bool DoesAcceptEvent(PInputEventArgs e)
@@ -2653,6 +2832,17 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
             protected override void OnStartDrag(object sender, PInputEventArgs e)
             {
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
+                if (fixedAnchor?.Parent != null)
+                {
+                    fixedAnchor.Parent.RemoveChild(fixedAnchor);
+                    fixedAnchor = null;
+                }
                 action.MoveToBack();
                 e.Handled = true;
                 DragTarget = null;
@@ -2664,7 +2854,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 fixedAnchor.MoveToBack();
                 activeEdge = new ActionEdge
                 {
-                    Pen = new Pen(ConnectionColor),
+                    Pen = GetCachedPen(ConnectionColor),
                     Start = inputNode,
                     End = fixedAnchor,
                     InputIndex = activeInputLink.Index
@@ -2678,10 +2868,16 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 base.OnDrag(sender, e);
                 e.Handled = true;
-                SequenceGraphEditor.UpdateEdge(activeEdge);
-                foreach (ActionEdge edge in activeInputLink.Edges)
+                if (activeEdge != null)
                 {
-                    SequenceGraphEditor.UpdateEdge(edge);
+                    SequenceGraphEditor.UpdateEdge(activeEdge);
+                }
+                if (activeInputLink.Edges != null)
+                {
+                    foreach (ActionEdge edge in activeInputLink.Edges)
+                    {
+                        SequenceGraphEditor.UpdateEdge(edge);
+                    }
                 }
             }
 
@@ -2689,13 +2885,23 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             {
                 var inputNode = (PPath)sender;
                 inputNode.SetOffset(0, 0);
-                foreach (ActionEdge edge in activeInputLink.Edges)
+                if (activeInputLink.Edges != null)
                 {
-                    SequenceGraphEditor.UpdateEdge(edge);
+                    foreach (ActionEdge edge in activeInputLink.Edges)
+                    {
+                        SequenceGraphEditor.UpdateEdge(edge);
+                    }
                 }
-                graphEditor.edgeLayer.RemoveChild(activeEdge);
-                fixedAnchor.Parent.RemoveChild(fixedAnchor);
-                activeEdge = null;
+                if (activeEdge != null)
+                {
+                    graphEditor.edgeLayer.RemoveChild(activeEdge);
+                    activeEdge.PathReference?.Dispose();
+                    activeEdge = null;
+                }
+                if (fixedAnchor?.Parent != null)
+                {
+                    fixedAnchor.Parent.RemoveChild(fixedAnchor);
+                }
                 activeInputLink = default;
                 fixedAnchor = null;
                 base.OnEndDrag(sender, e);
@@ -2704,7 +2910,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 if (DragTarget != null)
                 {
                     PNode target = DragTarget;
-                    ((PPath)target).Pen = new Pen(Color.Black);
+                    ((PPath)target).Pen = Pens.Black;
                     DragTarget = null;
                     SBox.CreateOutlink(target, inputNode);
                 }
@@ -2722,7 +2928,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         private void InputLinkTarget_MouseLeave(object sender, PInputEventArgs e)
         {
-            if (sender is PPath inputNode)
+            if (draggingOutlink && sender is PPath inputNode)
             {
                 inputNode.Pen = OutlinePen;
                 if (ReferenceEquals(DragTarget, inputNode))
@@ -2734,31 +2940,41 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         public override void Dispose()
         {
-            base.Dispose();
-            if (inputDragHandler != null)
+            if (InLinks != null)
             {
-                InLinks.ForEach(x => x.Node.RemoveInputEventListener(inputDragHandler));
+                foreach (InputLink x in InLinks)
+                {
+                    x.Node.MouseEnter -= InputLinkTarget_MouseEnter;
+                    x.Node.MouseLeave -= InputLinkTarget_MouseLeave;
+                    if (inputDragHandler != null)
+                    {
+                        x.Node.RemoveInputEventListener(inputDragHandler);
+                    }
+                }
             }
+            base.Dispose();
         }
     }
 
     public sealed class SText : PText
     {
-        private readonly Brush black = new SolidBrush(Color.Black);
+        private static readonly StringFormat NearStringFormat = new() { Alignment = StringAlignment.Near };
+        private static readonly StringFormat CenterStringFormat = new() { Alignment = StringAlignment.Center };
+        private static readonly StringFormat FarStringFormat = new() { Alignment = StringAlignment.Far };
 
         private readonly bool ShadowRendering;
         private static readonly Font GraphFont = AppTypography.CreateGraphDrawingFont();
         private static readonly float GraphFontSizeInPoints = GraphFont.SizeInPoints;
 
         public SText(string s, bool shadows = true, float scale = 1, float x = 0, float y = 0)
-            : base(s, new SolidBrush(Color.FromArgb(255, 255, 255)), GraphFont, GraphFontSizeInPoints, x, y)
+            : base(s, SObj.GetCachedBrush(Color.White), GraphFont, GraphFontSizeInPoints, x, y)
         {
             GlobalScale = scale;
             ShadowRendering = shadows;
         }
 
         public SText(string s, Color c, bool shadows = true, float scale = 1, float x = 0, float y = 0)
-            : base(s, new SolidBrush(c), GraphFont, GraphFontSizeInPoints, x, y)
+            : base(s, SObj.GetCachedBrush(c), GraphFont, GraphFontSizeInPoints, x, y)
         {
             GlobalScale = scale;
             ShadowRendering = shadows;
@@ -2776,8 +2992,13 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                 {
                     RectangleF shadowbounds = Bounds;
                     shadowbounds.Offset(1, 1);
-                    var stringformat = new StringFormat { Alignment = TextAlignment };
-                    g.DrawString(Text, Font, black, shadowbounds, stringformat);
+                    StringFormat stringformat = TextAlignment switch
+                    {
+                        StringAlignment.Center => CenterStringFormat,
+                        StringAlignment.Far => FarStringFormat,
+                        _ => NearStringFormat
+                    };
+                    g.DrawString(Text, Font, Brushes.Black, shadowbounds, stringformat);
                 }
             }
             base.Paint(paintContext);

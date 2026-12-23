@@ -390,6 +390,13 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         /// </summary>
         private void OnThemeChanged(object sender, bool isDarkMode)
         {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.Invoke(() => OnThemeChanged(sender, isDarkMode));
+                return;
+            }
+            if (isDisposed) return;
+
             // Apply theme defaults (overrides any user customizations)
             ApplyThemeDefaults();
 
@@ -399,14 +406,25 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 graphEditor.BackColor = GraphEditorBackColor;
             }
 
-            // Update color pickers to reflect the new theme colors
-            ClrPcker_Background.SelectedColor = GraphEditorBackColor.ToWPFColor();
-            ClrPcker_BoxFill.SelectedColor = BoxFillColor.ToWPFColor();
-            ClrPcker_TitleBox.SelectedColor = TitleBoxColor.ToWPFColor();
-            ClrPcker_CommentText.SelectedColor = CommentTextColor.ToWPFColor();
-            ClrPcker_BoxText.SelectedColor = BoxTextColor.ToWPFColor();
-            ClrPcker_Connection.SelectedColor = ConnectionColor.ToWPFColor();
-            ClrPcker_VarLink.SelectedColor = VarLinkColor.ToWPFColor();
+            // Update color pickers without triggering redundant Settings.Save() or RefreshView() calls
+            if (!isReadOnlyPreview)
+            {
+                loadingSavedPreferences = true;
+                try
+                {
+                    ClrPcker_Background.SelectedColor = GraphEditorBackColor.ToWPFColor();
+                    ClrPcker_BoxFill.SelectedColor = BoxFillColor.ToWPFColor();
+                    ClrPcker_TitleBox.SelectedColor = TitleBoxColor.ToWPFColor();
+                    ClrPcker_CommentText.SelectedColor = CommentTextColor.ToWPFColor();
+                    ClrPcker_BoxText.SelectedColor = BoxTextColor.ToWPFColor();
+                    ClrPcker_Connection.SelectedColor = ConnectionColor.ToWPFColor();
+                    ClrPcker_VarLink.SelectedColor = VarLinkColor.ToWPFColor();
+                }
+                finally
+                {
+                    loadingSavedPreferences = false;
+                }
+            }
 
             // Refresh the view if there are objects loaded
             if (CurrentObjects.Any())
@@ -473,7 +491,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private void CreateCustomSequence(object obj)
         {
-            var customInfo = customSequencesToolBox.SelectedItem as CustomAsset;
+            var customInfo = obj as CustomAsset ?? customSequencesToolBox.SelectedItem as CustomAsset;
             if (customInfo == null || !File.Exists(customInfo.PackageFilePath) || SelectedSequence == null)
                 return;
 
@@ -502,6 +520,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             QueuePackageForLoad(package);
         }
 
+        private FrameworkElement embeddedContentElement;
+
         public FrameworkElement TakeContentForEmbedding()
         {
             if (Content is not FrameworkElement content)
@@ -514,6 +534,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             content.DataContext = this;
             content.Loaded += EmbeddedContent_Loaded;
             content.Unloaded += EmbeddedContent_Unloaded;
+            embeddedContentElement = content;
             return content;
         }
 
@@ -583,6 +604,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             preview.Children.Add(CurrentObjectsPanel);
             preview.Loaded += EmbeddedContent_Loaded;
             preview.Unloaded += EmbeddedContent_Unloaded;
+            embeddedContentElement = preview;
             return preview;
         }
 
@@ -624,11 +646,22 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private void EmbeddedContent_Loaded(object sender, RoutedEventArgs e)
         {
+            if (isDisposed)
+            {
+                return;
+            }
+
             isEmbeddedContentLoaded = true;
             if (ExportQueuedForFocusing is ExportEntry export)
             {
                 ExportQueuedForFocusing = null;
-                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => GoToExport(export)));
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    if (!isDisposed && Pcc != null)
+                    {
+                        GoToExport(export);
+                    }
+                }));
             }
         }
 
@@ -737,14 +770,24 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             };
         }
 
+        private MEGame? cachedKismetLoggerGame;
+        private bool? cachedCanInstallKismetLogger;
+
+        private void InvalidateKismetLoggerInstallCache()
+        {
+            cachedKismetLoggerGame = null;
+            cachedCanInstallKismetLogger = null;
+        }
+
         private void InstallKismetLogger()
         {
-            if (ModManagerIntegration.GetModManagerBuildNumber() >= 126)
+            if (Pcc != null && ModManagerIntegration.GetModManagerBuildNumber() >= 126)
             {
                 int modId = GetKismetLoggerASIId(Pcc.Game);
                 if (modId != 0)
                 {
                     ModManagerIntegration.RequestASIInstallation(Pcc.Game, modId);
+                    InvalidateKismetLoggerInstallCache();
                 }
             }
         }
@@ -847,32 +890,38 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private bool CanInstallKismetLogger()
         {
-            if (Pcc == null || Pcc.Game == MEGame.ME1)
+            if (Pcc == null || !Pcc.Game.IsLEGame())
             {
                 return false;
             }
 
-            // Detecting OT ASIs is difficult due to versioning info not being available.
-            if (Pcc.Game.IsOTGame())
+            if (cachedKismetLoggerGame == Pcc.Game && cachedCanInstallKismetLogger.HasValue)
             {
+                return cachedCanInstallKismetLogger.Value;
+            }
+
+            string exeFolder = MEDirectories.GetExecutableFolderPath(Pcc.Game);
+            if (string.IsNullOrEmpty(exeFolder))
+            {
+                cachedKismetLoggerGame = Pcc.Game;
+                cachedCanInstallKismetLogger = false;
                 return false;
             }
 
-            var kismetLoggerAsiId = GetKismetLoggerASIId(Pcc.Game);
-
-            // We use enumerator so once we find the one we care about we don't do anything
-            // with the rest.
-            foreach(var asi in ASIModIDs.GetInstalledASIModIds(MEDirectories.GetExecutableFolderPath(Pcc.Game)))
+            int kismetLoggerAsiId = GetKismetLoggerASIId(Pcc.Game);
+            bool canInstall = true;
+            foreach (var asi in ASIModIDs.GetInstalledASIModIds(exeFolder))
             {
                 if (asi.id == kismetLoggerAsiId)
                 {
-                    // Already installed.
-                    return false;
+                    canInstall = false;
+                    break;
                 }
             }
 
-            // Not installed
-            return true;
+            cachedKismetLoggerGame = Pcc.Game;
+            cachedCanInstallKismetLogger = canInstall;
+            return canInstall;
         }
 
         private void CreateOutput()
@@ -882,43 +931,36 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             if (string.IsNullOrWhiteSpace(outputLabel))
                 return;
 
-            // Create an add activation to sequence
-            var finished = SequenceObjectCreator.CreateSequenceObject(Pcc, "SeqAct_FinishSequence");
+            PropertyInfo p = GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, "OutputLinks", "Sequence");
+            if (p == null)
+            {
+                MessageBox.Show(this, "Unable to locate Sequence.OutputLinks property metadata for this game.",
+                    "Cannot create output", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            // Create and add activation to sequence
+            var finished = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqAct_FinishSequence");
             finished.WriteProperty(new StrProperty(outputLabel, "OutputLabel"));
             finished.idxLink = SelectedSequence.UIndex;
             // Reindex if necessary
-            var expCount = Pcc.Exports.Count(x => x.InstancedFullPath == finished.InstancedFullPath);
-            if (expCount > 1)
+            if (Pcc.Exports.Any(x => x != finished && x.idxLink == finished.idxLink && x.ObjectName == finished.ObjectName))
             {
-                // update the index
                 finished.ObjectName = Pcc.GetNextIndexedName(finished.ObjectName.Name);
             }
 
             KismetHelper.AddObjectToSequence(finished, SelectedSequence);
 
             // Add output link to sequence
-            var outputLinks = SelectedSequence.GetProperty<ArrayProperty<StructProperty>>("OutputLinks");
-            if (outputLinks == null)
-            {
-                outputLinks = new ArrayProperty<StructProperty>("OutputLinks");
-            }
+            var outputLinks = SelectedSequence.GetProperty<ArrayProperty<StructProperty>>("OutputLinks")
+                              ?? new ArrayProperty<StructProperty>("OutputLinks");
 
-            // Add struct
-            PropertyInfo p = GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, "OutputLinks", "Sequence");
-            if (p == null)
-            {
-                Debugger.Break();
-            }
-
-            if (p != null)
-            {
-                string typeName = p.Reference;
-                PropertyCollection props = GlobalUnrealObjectInfo.getDefaultStructValue(Pcc.Game, typeName, true, Pcc);
-                props.AddOrReplaceProp(new NameProperty(finished.ObjectName, "LinkAction"));
-                props.AddOrReplaceProp(new StrProperty(outputLabel, "LinkDesc"));
-                props.AddOrReplaceProp(new ObjectProperty(finished, "LinkedOp"));
-                outputLinks.Add(new StructProperty(typeName, props, isImmutable: false));
-            }
+            string typeName = p.Reference;
+            PropertyCollection props = GlobalUnrealObjectInfo.getDefaultStructValue(Pcc.Game, typeName, true, Pcc);
+            props.AddOrReplaceProp(new NameProperty(finished.ObjectName, "LinkAction"));
+            props.AddOrReplaceProp(new StrProperty(outputLabel, "LinkDesc"));
+            props.AddOrReplaceProp(new ObjectProperty(finished, "LinkedOp"));
+            outputLinks.Add(new StructProperty(typeName, props, isImmutable: false));
 
             SelectedSequence.WriteProperty(outputLinks);
         }
@@ -930,44 +972,37 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             if (string.IsNullOrWhiteSpace(inputLabel))
                 return;
 
-            // Create an add activation to sequence
-            var activation = SequenceObjectCreator.CreateSequenceObject(Pcc, "SeqEvent_SequenceActivated");
+            PropertyInfo p = GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, "InputLinks", "Sequence");
+            if (p == null)
+            {
+                MessageBox.Show(this, "Unable to locate Sequence.InputLinks property metadata for this game.",
+                    "Cannot create input", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            // Create and add activation to sequence
+            var activation = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqEvent_SequenceActivated");
             activation.idxLink = SelectedSequence.UIndex;
             activation.WriteProperty(new StrProperty(inputLabel, "InputLabel"));
 
             // Reindex if necessary
-            var expCount = Pcc.Exports.Count(x => x.InstancedFullPath == activation.InstancedFullPath);
-            if (expCount > 1)
+            if (Pcc.Exports.Any(x => x != activation && x.idxLink == activation.idxLink && x.ObjectName == activation.ObjectName))
             {
-                // update the index
                 activation.ObjectName = Pcc.GetNextIndexedName(activation.ObjectName.Name);
             }
 
             KismetHelper.AddObjectToSequence(activation, SelectedSequence);
 
             // Add input link to sequence
-            var inputLinks = SelectedSequence.GetProperty<ArrayProperty<StructProperty>>("InputLinks");
-            if (inputLinks == null)
-            {
-                inputLinks = new ArrayProperty<StructProperty>("InputLinks");
-            }
+            var inputLinks = SelectedSequence.GetProperty<ArrayProperty<StructProperty>>("InputLinks")
+                             ?? new ArrayProperty<StructProperty>("InputLinks");
 
-            // Add struct
-            PropertyInfo p = GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, "InputLinks", "Sequence");
-            if (p == null)
-            {
-                Debugger.Break();
-            }
-
-            if (p != null)
-            {
-                string typeName = p.Reference;
-                PropertyCollection props = GlobalUnrealObjectInfo.getDefaultStructValue(Pcc.Game, typeName, true, Pcc);
-                props.AddOrReplaceProp(new NameProperty(activation.ObjectName, "LinkAction"));
-                props.AddOrReplaceProp(new StrProperty(inputLabel, "LinkDesc"));
-                props.AddOrReplaceProp(new ObjectProperty(activation, "LinkedOp"));
-                inputLinks.Add(new StructProperty(typeName, props, isImmutable: false));
-            }
+            string typeName = p.Reference;
+            PropertyCollection props = GlobalUnrealObjectInfo.getDefaultStructValue(Pcc.Game, typeName, true, Pcc);
+            props.AddOrReplaceProp(new NameProperty(activation.ObjectName, "LinkAction"));
+            props.AddOrReplaceProp(new StrProperty(inputLabel, "LinkDesc"));
+            props.AddOrReplaceProp(new ObjectProperty(activation, "LinkedOp"));
+            inputLinks.Add(new StructProperty(typeName, props, isImmutable: false));
 
             SelectedSequence.WriteProperty(inputLinks);
         }
@@ -990,47 +1025,48 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 return;
             }
 
-            // Create a new extern
-            var externalVar = SequenceObjectCreator.CreateSequenceObject(Pcc, "SeqVar_External");
-            externalVar.idxLink = SelectedSequence.UIndex;
+            PropertyInfo p = GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, "VariableLinks", "Sequence");
+            if (p == null)
+            {
+                MessageBox.Show(this, "Unable to locate Sequence.VariableLinks property metadata for this game.",
+                    "Cannot create external variable", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
 
+            using var cache = new PackageCache();
             var expectedDataTypeClass =
-                EntryImporter.EnsureClassIsInFile(Pcc, externDataType, new RelinkerOptionsPackage());
+                EntryImporter.EnsureClassIsInFile(Pcc, externDataType, new RelinkerOptionsPackage(cache));
+            if (expectedDataTypeClass == null)
+            {
+                MessageBox.Show(this,
+                    $"Could not import class '{externDataType}' into this package. It may be defined in a DLC you don't have.",
+                    "Cannot create external variable", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            // Create a new extern
+            var externalVar = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqVar_External", cache);
+            externalVar.idxLink = SelectedSequence.UIndex;
             externalVar.WriteProperty(new StrProperty(externName, "VariableLabel"));
             externalVar.WriteProperty(new ObjectProperty(expectedDataTypeClass, "ExpectedType"));
             // Reindex if necessary
-            var expCount = Pcc.Exports.Count(x => x.InstancedFullPath == externalVar.InstancedFullPath);
-            if (expCount > 1)
+            if (Pcc.Exports.Any(x => x != externalVar && x.idxLink == externalVar.idxLink && x.ObjectName == externalVar.ObjectName))
             {
-                // update the index
                 externalVar.ObjectName = Pcc.GetNextIndexedName(externalVar.ObjectName.Name);
             }
 
             KismetHelper.AddObjectToSequence(externalVar, SelectedSequence);
 
-            // Add input link to sequence
-            var variableLinks = SelectedSequence.GetProperty<ArrayProperty<StructProperty>>("VariableLinks");
-            if (variableLinks == null)
-            {
-                variableLinks = new ArrayProperty<StructProperty>("VariableLinks");
-            }
+            // Add variable link to sequence
+            var variableLinks = SelectedSequence.GetProperty<ArrayProperty<StructProperty>>("VariableLinks")
+                                ?? new ArrayProperty<StructProperty>("VariableLinks");
 
-            // Add struct to VariableLinks
-            PropertyInfo p = GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, "VariableLinks", "Sequence");
-            if (p == null)
-            {
-                Debugger.Break();
-            }
-
-            if (p != null)
-            {
-                string typeName = p.Reference;
-                PropertyCollection props = GlobalUnrealObjectInfo.getDefaultStructValue(Pcc.Game, typeName, true, Pcc);
-                props.AddOrReplaceProp(new NameProperty(externalVar.ObjectName, "LinkVar"));
-                props.AddOrReplaceProp(new StrProperty(externName, "LinkDesc"));
-                props.AddOrReplaceProp(new ObjectProperty(expectedDataTypeClass, "ExpectedType"));
-                variableLinks.Add(new StructProperty(typeName, props, isImmutable: false));
-            }
+            string typeName = p.Reference;
+            PropertyCollection props = GlobalUnrealObjectInfo.getDefaultStructValue(Pcc.Game, typeName, true, Pcc);
+            props.AddOrReplaceProp(new NameProperty(externalVar.ObjectName, "LinkVar"));
+            props.AddOrReplaceProp(new StrProperty(externName, "LinkDesc"));
+            props.AddOrReplaceProp(new ObjectProperty(expectedDataTypeClass, "ExpectedType"));
+            variableLinks.Add(new StructProperty(typeName, props, isImmutable: false));
 
             SelectedSequence.WriteProperty(variableLinks);
         }
@@ -1214,35 +1250,33 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 foreach (var file in packageFiles)
                 {
                     Debug.WriteLine("Opening package " + file);
-                    using var p = MEPackageHandler.OpenMEPackage(file);
-                    //find sequence objects
-                    var sequences = p.Exports.Where(x => !x.IsDefaultObject && x.ClassName == "Sequence");
-                    foreach (var sequence in sequences)
+                    try
                     {
-                        //get list of items in the sequence
-                        var seqObjectsList = sequence.GetProperty<ArrayProperty<ObjectProperty>>("SequenceObjects");
-                        if (seqObjectsList != null)
+                        using var p = MEPackageHandler.OpenMEPackage(file);
+                        //find sequence objects
+                        var sequences = p.Exports.Where(x => !x.IsDefaultObject && x.ClassName == "Sequence");
+                        foreach (var sequence in sequences)
                         {
-                            foreach (var seqObjectRef in seqObjectsList)
+                            //get list of items in the sequence
+                            var seqObjectsList = sequence.GetProperty<ArrayProperty<ObjectProperty>>("SequenceObjects");
+                            if (seqObjectsList != null)
                             {
-                                var seqObj = p.GetUExport(seqObjectRef.Value);
-                                if (seqObj.ClassName is "SeqAct_Gate") continue;
-                                ; //skip gates
-                                var outputLinks = seqObj.GetProperty<ArrayProperty<StructProperty>>("OutputLinks");
-                                if (outputLinks != null)
+                                foreach (var seqObjectRef in seqObjectsList)
                                 {
-                                    foreach (var outlink in outputLinks)
+                                    if (!p.TryGetUExport(seqObjectRef.Value, out var seqObj)) continue;
+                                    if (seqObj.ClassName is "SeqAct_Gate") continue; //skip gates
+                                    var outputLinks = seqObj.GetProperty<ArrayProperty<StructProperty>>("OutputLinks");
+                                    if (outputLinks != null)
                                     {
-                                        var links = outlink.GetProp<ArrayProperty<StructProperty>>("Links");
-                                        if (links != null)
+                                        foreach (var outlink in outputLinks)
                                         {
-                                            foreach (var link in links)
+                                            var links = outlink.GetProp<ArrayProperty<StructProperty>>("Links");
+                                            if (links != null)
                                             {
-                                                var linkedOp = link.GetProp<ObjectProperty>("LinkedOp");
-                                                if (linkedOp != null)
+                                                foreach (var link in links)
                                                 {
-                                                    //this is what we are looking for. See if reference to self
-                                                    if (linkedOp.Value == seqObj.UIndex)
+                                                    var linkedOp = link.GetProp<ObjectProperty>("LinkedOp");
+                                                    if (linkedOp != null && linkedOp.Value == seqObj.UIndex)
                                                     {
                                                         //!! Self reference
                                                         tightLoops.Add(
@@ -1255,6 +1289,10 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                                 }
                             }
                         }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"Skipping {file}: {ex.Message}");
                     }
                 }
 
@@ -1276,7 +1314,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private async void CreateNewObject(ClassInfo info, PointF creationPosition)
         {
-            if (SelectedSequence == null)
+            if (isDisposed || Pcc == null || SelectedSequence == null || info == null)
             {
                 return;
             }
@@ -1294,72 +1332,126 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 }
             }
 
-            IEntry classEntry;
-            if (Pcc.Exports.Any(exp => exp.ObjectName == info.ClassName) ||
-                Pcc.Imports.Any(imp => imp.ObjectName == info.ClassName) ||
-                GlobalUnrealObjectInfo.GetClassOrStructInfo(Pcc.Game, info.ClassName) is { } classInfo &&
-                EntryImporter.IsSafeToImportFrom(classInfo.pccPath, Pcc.Game, Pcc.FilePath))
+            bool setBusy = false;
+            try
             {
-                var rop = new RelinkerOptionsPackage();
-                classEntry = EntryImporter.EnsureClassIsInFile(Pcc, info.ClassName, rop);
-                EntryImporterExtended.ShowRelinkResultsIfAny(rop);
-            }
-            else
-            {
-                SetBusy($"Adding {info.ClassName}");
-                classEntry = await Task.Run(() =>
+                IEntry classEntry;
+                if (Pcc.Exports.Any(exp => exp.ObjectName == info.ClassName) ||
+                    Pcc.Imports.Any(imp => imp.ObjectName == info.ClassName) ||
+                    GlobalUnrealObjectInfo.GetClassOrStructInfo(Pcc.Game, info.ClassName) is { } classInfo &&
+                    EntryImporter.IsSafeToImportFrom(classInfo.pccPath, Pcc.Game, Pcc.FilePath))
                 {
-                    var rop = new RelinkerOptionsPackage();
-                    var result = EntryImporter.EnsureClassIsInFile(Pcc, info.ClassName, rop);
+                    using var ropCache = new PackageCache();
+                    var rop = new RelinkerOptionsPackage(ropCache);
+                    classEntry = EntryImporter.EnsureClassIsInFile(Pcc, info.ClassName, rop);
                     EntryImporterExtended.ShowRelinkResultsIfAny(rop);
-                    return result;
-                }).ConfigureAwait(true);
+                }
+                else
+                {
+                    SetBusy($"Adding {info.ClassName}");
+                    setBusy = true;
+                    IMEPackage targetPcc = Pcc;
+                    classEntry = await Task.Run(() =>
+                    {
+                        using var ropCache = new PackageCache();
+                        var rop = new RelinkerOptionsPackage(ropCache);
+                        var result = EntryImporter.EnsureClassIsInFile(targetPcc, info.ClassName, rop);
+                        return (result, rop);
+                    }).ConfigureAwait(true) switch
+                    {
+                        var (res, rop) => ShowRelinkAndReturn(res, rop)
+                    };
+                }
+
+                if (isDisposed || Pcc == null || SelectedSequence == null)
+                {
+                    return;
+                }
+
+                if (classEntry is null)
+                {
+                    if (setBusy)
+                    {
+                        EndBusy();
+                        setBusy = false;
+                    }
+                    MessageBox.Show(this,
+                        $"Could not import {info.ClassName}'s class definition! It may be defined in a DLC you don't have.");
+                    return;
+                }
+
+                ExportEntry newSeqObj;
+                using (var packageCache = new PackageCache { AlwaysOpenFromDisk = false })
+                {
+                    packageCache.InsertIntoCache(Pcc);
+                    try
+                    {
+                        if (randomSwitchLinkCount.HasValue)
+                        {
+                            var randomSwitch = SequenceObjectCreator.CreateRandSwitch(SelectedSequence, randomSwitchLinkCount.Value,
+                                packageCache);
+                            customSaveData[randomSwitch.UIndex] = creationPosition;
+                            return;
+                        }
+
+                        var defaultProperties = SequenceObjectCreator.GetSequenceObjectDefaults(Pcc, info, packageCache);
+                        ApplyEditorCreationDefaults(info, defaultProperties);
+                        newSeqObj = new ExportEntry(Pcc, SelectedSequence, Pcc.GetNextIndexedName(info.ClassName),
+                            properties: defaultProperties)
+                        {
+                            Class = classEntry,
+                        };
+                    }
+                    finally
+                    {
+                        packageCache.RemoveFromCache(Pcc); // Prevent ref decrementing when cache is disposed
+                    }
+                }
+
+                newSeqObj.ObjectFlags |= UnrealFlags.EObjectFlags.Transactional;
+                Pcc.AddExport(newSeqObj);
+
+                if (setBusy)
+                {
+                    EndBusy();
+                    setBusy = false;
+                }
+
+                if (info.ClassName == "SFXSeqAct_SetAmbientPerformance" &&
+                    MessageBox.Show(this,
+                        "Would you like to create a blank BioDynamicAnimSet and assign it to m_pDefaultPoseSet?",
+                        "Create BioDynamicAnimSet",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question) == MessageBoxResult.Yes)
+                {
+                    CreateBlankBioDynamicAnimSet(newSeqObj);
+                }
+
+                addObject(newSeqObj, preferredPosition: creationPosition);
+            }
+            catch (Exception ex) when (!App.IsDebug)
+            {
+                if (setBusy)
+                {
+                    EndBusy();
+                    setBusy = false;
+                }
+                MessageBox.Show(this, $"Could not create {info.ClassName}:\n{ex.Message}",
+                    "Create sequence object failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                if (setBusy)
+                {
+                    EndBusy();
+                }
             }
 
-            if (classEntry is null)
+            static IEntry ShowRelinkAndReturn(IEntry result, RelinkerOptionsPackage rop)
             {
-                EndBusy();
-                MessageBox.Show(this,
-                    $"Could not import {info.ClassName}'s class definition! It may be defined in a DLC you don't have.");
-                return;
+                EntryImporterExtended.ShowRelinkResultsIfAny(rop);
+                return result;
             }
-
-            using var packageCache = new PackageCache { AlwaysOpenFromDisk = false };
-            packageCache.InsertIntoCache(Pcc);
-
-            if (randomSwitchLinkCount.HasValue)
-            {
-                var randomSwitch = SequenceObjectCreator.CreateRandSwitch(SelectedSequence, randomSwitchLinkCount.Value,
-                    packageCache);
-                packageCache.RemoveFromCache(Pcc); // This prevents ref decrementing when cache is disposed
-                customSaveData[randomSwitch.UIndex] = creationPosition;
-                EndBusy();
-                return;
-            }
-
-            var defaultProperties = SequenceObjectCreator.GetSequenceObjectDefaults(Pcc, info, packageCache);
-            ApplyEditorCreationDefaults(info, defaultProperties);
-            var newSeqObj = new ExportEntry(Pcc, SelectedSequence, Pcc.GetNextIndexedName(info.ClassName),
-                properties: defaultProperties)
-            {
-                Class = classEntry,
-            };
-            packageCache.RemoveFromCache(Pcc); // This prevents ref decrementing when cache is disposed
-            newSeqObj.ObjectFlags |= UnrealFlags.EObjectFlags.Transactional;
-            Pcc.AddExport(newSeqObj);
-
-            if (info.ClassName == "SFXSeqAct_SetAmbientPerformance" &&
-                MessageBox.Show(this,
-                    "Would you like to create a blank BioDynamicAnimSet and assign it to m_pDefaultPoseSet?",
-                    "Create BioDynamicAnimSet",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question) == MessageBoxResult.Yes)
-            {
-                CreateBlankBioDynamicAnimSet(newSeqObj);
-            }
-
-            addObject(newSeqObj, preferredPosition: creationPosition);
-            EndBusy();
         }
 
         private void ApplyEditorCreationDefaults(ClassInfo info, PropertyCollection properties)
@@ -1515,8 +1607,15 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 kismetLogParserRow.Height = new GridLength(150);
                 kismetLogParser.ExportFound = (filePath, uIndex) =>
                 {
-                    if (Pcc == null || Pcc.FilePath != filePath) LoadFile(filePath);
-                    GoToExport(Pcc.GetUExport(uIndex), goIntoSequences: false);
+                    if (Pcc == null || !string.Equals(Pcc.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LoadFile(filePath);
+                    }
+
+                    if (Pcc != null && Pcc.TryGetUExport(uIndex, out ExportEntry foundExport))
+                    {
+                        GoToExport(foundExport, goIntoSequences: false);
+                    }
                 };
             }
             else
@@ -1537,9 +1636,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         public override void SetBusy(string text = null)
         {
-            Image graphImage = graphEditor.Camera.ToImage((int)graphEditor.Camera.GlobalFullWidth,
-                (int)graphEditor.Camera.GlobalFullHeight, new SolidBrush(GraphEditorBackColor));
-            graphImageSub.Source = graphImage.ToBitmapImage();
+            int graphWidth = (int)graphEditor.Camera.GlobalFullWidth;
+            int graphHeight = (int)graphEditor.Camera.GlobalFullHeight;
+            if (graphWidth > 0 && graphHeight > 0)
+            {
+                using var backBrush = new SolidBrush(GraphEditorBackColor);
+                using Image graphImage = graphEditor.Camera.ToImage(graphWidth, graphHeight, backBrush);
+                graphImageSub.Source = graphImage.ToBitmapImage();
+            }
             graphImageSub.Width = graphGrid.ActualWidth;
             graphImageSub.Height = graphGrid.ActualHeight;
             if (toolBoxExpander.ActualHeight > 0 && toolBoxExpander.ActualWidth > 0)
@@ -1560,6 +1664,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             IsBusy = false;
             graphImageSub.Visibility = expanderImageSub.Visibility = Visibility.Collapsed;
+            graphImageSub.Source = null;
+            expanderImageSub.Source = null;
         }
 
         #endregion
@@ -1579,6 +1685,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             get => _selectedItem;
             set
             {
+                if (Equals(_selectedItem, value))
+                {
+                    return;
+                }
+
                 if (!isReadOnlyPreview && AutoSaveView_MenuItem.IsChecked)
                 {
                     saveView();
@@ -1643,17 +1754,37 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             return Pcc != null;
         }
 
+        private void ClearCurrentObjects()
+        {
+            foreach (SObj x in CurrentObjects)
+            {
+                x.MouseDown -= node_MouseDown;
+                x.Click -= node_Click;
+                x.DoubleClick -= node_DoubleClick;
+                x.MouseDown -= ReadOnlyPreviewNode_MouseDown;
+                x.DoubleClick -= ReadOnlyPreviewNode_DoubleClick;
+                x.Dispose();
+            }
+            CurrentObjects.ClearEx();
+        }
+
         private void preloadPackage(string filePath, long packageSize)
         {
             try
             {
+                InvalidateKismetLoggerInstallCache();
+                lastMetadataLoadedPcc = null;
                 ClearSelectionHistory();
                 SequencesSearchBox.Clear();
                 CurrentObjectsSearchBox.Clear();
                 SelectedSequence = null;
-                CurrentObjects.ClearEx();
+                ClearCurrentObjects();
                 SequenceExports.ClearEx();
                 SelectedObjects.ClearEx();
+                ClearInterpDataTree();
+                InterpData_InterpreterWPF.UnloadExport();
+                InterpData_MetadataEditor.UnloadExport();
+                InterpDataTab.Visibility = Visibility.Collapsed;
             }
             catch (Exception ex) when (!App.IsDebug)
             {
@@ -1873,7 +2004,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 LoadMEPackage(stream, associatedFilePath);
                 CurrentFile = currentFile;
                 postloadPackage(associatedFilePath);
-                if (goToIndex != 0 && Pcc.TryGetUExport(goToIndex, out var exp))
+                if (goToIndex != 0 && Pcc != null && Pcc.TryGetUExport(goToIndex, out var exp))
                 {
                     GoToExport(exp);
                 }
@@ -1891,6 +2022,10 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             Action loadPackageDelegate = null)
         {
             LoadFile(fileName, loadPackageDelegate);
+            if (Pcc == null)
+            {
+                return;
+            }
             if (uIndex > 0)
             {
                 GoToExport(uIndex);
@@ -1957,40 +2092,43 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         private void LoadSequences()
         {
             ResetTreeView();
-            var prefabs = new Dictionary<string, TreeViewEntry>();
+            SequenceExports.ClearEx();
+            var visitedSequences = new HashSet<int>();
+            var prefabs = new Dictionary<int, TreeViewEntry>();
+            var prefabSequences = new List<ExportEntry>();
+            var sceneShopData = new List<ExportEntry>();
+
             foreach (var export in Pcc.Exports)
             {
                 switch (export.ClassName)
                 {
                     case "Sequence" when !(export.HasParent && export.Parent.IsSequence()):
-                        TreeViewRootNodes.Add(FindSequences(export));
+                        TreeViewRootNodes.Add(FindSequences(export, visited: visitedSequences));
                         SequenceExports.Add(export);
                         break;
                     case "Prefab":
-                        try
+                        prefabs.TryAdd(export.UIndex, new TreeViewEntry(export, export.InstancedFullPath));
+                        break;
+                    case "PrefabSequence" when export.Parent?.ClassName == "Prefab":
+                        prefabSequences.Add(export);
+                        break;
+                    default:
+                        if (export.IsA("SFXSceneShopGameData"))
                         {
-                            prefabs.Add(export.ObjectName.Name, new TreeViewEntry(export, export.InstancedFullPath));
+                            sceneShopData.Add(export);
                         }
-                        catch
-                        {
-                            // ignored
-                        }
-
                         break;
                 }
             }
 
             if (prefabs.Count > 0)
             {
-                foreach (var export in Pcc.Exports)
+                foreach (var export in prefabSequences)
                 {
-                    if (export.ClassName == "PrefabSequence" && export.Parent?.ClassName == "Prefab")
+                    if (prefabs.TryGetValue(export.idxLink, out TreeViewEntry prefabNode))
                     {
-                        string parentName = Pcc.getObjectName(export.idxLink);
-                        if (prefabs.ContainsKey(parentName))
-                        {
-                            prefabs[parentName].Sublinks.Add(FindSequences(export));
-                        }
+                        prefabNode.Sublinks.Add(FindSequences(export, visited: visitedSequences));
+                        SequenceExports.Add(export);
                     }
                 }
 
@@ -2000,50 +2138,53 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     {
                         TreeViewRootNodes.Add(item);
                     }
+                    else
+                    {
+                        item.Dispose();
+                    }
                 }
             }
 
-            // Find SFXSceneShopGameData exports and nest them under the sequence that contains them
-            foreach (var export in Pcc.Exports)
+            // Nest SFXSceneShopGameData exports under the sequence that contains them
+            if (sceneShopData.Count > 0)
             {
-                if (export.IsA("SFXSceneShopGameData"))
+                var treeNodesByUIndex = new Dictionary<int, TreeViewEntry>();
+                foreach (var node in TreeViewRootNodes.SelectMany(n => n.FlattenTree()))
+                {
+                    treeNodesByUIndex.TryAdd(node.UIndex, node);
+                }
+
+                foreach (var export in sceneShopData)
                 {
                     SequenceExports.Add(export);
 
-                    // Walk up the parent chain to find the containing sequence's tree node
-                    var entry = FindContainingTreeNode(export);
+                    TreeViewEntry entry = null;
+                    var current = export.Parent as ExportEntry;
+                    while (current != null)
+                    {
+                        if (treeNodesByUIndex.TryGetValue(current.UIndex, out entry))
+                        {
+                            break;
+                        }
+                        current = current.Parent as ExportEntry;
+                    }
+
                     if (entry != null)
                     {
-                        entry.Sublinks.Add(FindSequences(export));
+                        var childNode = FindSequences(export, visited: visitedSequences);
+                        entry.Sublinks.Add(childNode);
+                        treeNodesByUIndex.TryAdd(childNode.UIndex, childNode);
                     }
                     else
                     {
-                        // Fallback: add at root if no containing sequence found
-                        TreeViewRootNodes.Add(FindSequences(export, true));
+                        var rootNode = FindSequences(export, wantFullName: true, visited: visitedSequences);
+                        TreeViewRootNodes.Add(rootNode);
+                        treeNodesByUIndex.TryAdd(rootNode.UIndex, rootNode);
                     }
                 }
             }
 
             ApplySequenceTreeFilter();
-        }
-
-        private TreeViewEntry FindContainingTreeNode(ExportEntry export)
-        {
-            // Walk up the export parent chain to find a sequence that's in the tree
-            var current = export.Parent as ExportEntry;
-            while (current != null)
-            {
-                // Look for this export in the existing tree
-                var match = TreeViewRootNodes
-                    .SelectMany(node => node.FlattenTree())
-                    .FirstOrDefault(node => node.UIndex == current.UIndex);
-                if (match != null)
-                {
-                    return match;
-                }
-                current = current.Parent as ExportEntry;
-            }
-            return null;
         }
 
         private void ResetTreeView()
@@ -2058,8 +2199,9 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             TreeViewRootNodes.ClearEx();
         }
 
-        private TreeViewEntry FindSequences(ExportEntry rootSeq, bool wantFullName = false)
+        private TreeViewEntry FindSequences(ExportEntry rootSeq, bool wantFullName = false, HashSet<int> visited = null)
         {
+            visited ??= new HashSet<int>();
             string seqName = (wantFullName && !string.IsNullOrWhiteSpace(rootSeq.ParentFullPath))
                 ? $"{rootSeq.ParentInstancedFullPath}."
                 : "";
@@ -2076,17 +2218,21 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             {
                 IsExpanded = true
             };
+            if (!visited.Add(rootSeq.UIndex))
+            {
+                return root;
+            }
             var pcc = rootSeq.FileRef;
             var seqObjs = rootSeq.GetProperty<ArrayProperty<ObjectProperty>>("SequenceObjects");
             if (seqObjs != null)
             {
                 foreach (ObjectProperty seqObj in seqObjs)
                 {
-                    if (!pcc.IsUExport(seqObj.Value)) continue;
-                    ExportEntry exportEntry = pcc.GetUExport(seqObj.Value);
+                    if (!pcc.TryGetUExport(seqObj.Value, out ExportEntry exportEntry)) continue;
                     if (exportEntry.ClassName == "Sequence" || exportEntry.ClassName.StartsWith("PrefabSequence"))
                     {
-                        TreeViewEntry t = FindSequences(exportEntry);
+                        if (visited.Contains(exportEntry.UIndex)) continue;
+                        TreeViewEntry t = FindSequences(exportEntry, visited: visited);
                         SequenceExports.Add(exportEntry);
                         root.Sublinks.Add(t);
                     }
@@ -2099,7 +2245,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                             if (pcc.TryGetUExport(propSequenceReference.Value, out var exportRef))
                             {
-                                treeViewEntry = FindSequences(exportRef);
+                                if (visited.Contains(exportRef.UIndex)) continue;
+                                treeViewEntry = FindSequences(exportRef, visited: visited);
                                 SequenceExports.Add(exportEntry);
                             }
                             else if (pcc.TryGetImport(propSequenceReference.Value, out var importRef))
@@ -2129,33 +2276,41 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
             graphEditor.Enabled = false;
             graphEditor.UseWaitCursor = true;
-            SelectedSequence = seqExport;
-            SetupJSON(SelectedSequence);
-            var selectedExports = SelectedObjects.Select(o => o.Export).ToList();
-            // Only navigation reloads the layout. Edits refresh the graph using its current positions.
-            bool forceAutoLayout = fromFile && !UseSavedViews;
-            if (fromFile)
-            {
-                if (!isReadOnlyPreview)
-                {
-                    Properties_InterpreterWPF.LoadExport(seqExport);
-                }
-
-                if (UseSavedViews && File.Exists(JSONpath))
-                {
-                    SavedView = JsonConvert.DeserializeObject<SavedViewData>(File.ReadAllText(JSONpath));
-                }
-                else
-                {
-                    SavedView = new(new(), RectangleF.Empty);
-                }
-
-                customSaveData.Clear();
-                selectedExports.Clear();
-            }
-
             try
             {
+                SelectedSequence = seqExport;
+                SetupJSON(SelectedSequence);
+                var selectedExports = SelectedObjects.Select(o => o.Export).ToList();
+                // Only navigation reloads the layout. Edits refresh the graph using its current positions.
+                bool forceAutoLayout = fromFile && !UseSavedViews;
+                if (fromFile)
+                {
+                    if (!isReadOnlyPreview)
+                    {
+                        Properties_InterpreterWPF.LoadExport(seqExport);
+                    }
+
+                    SavedViewData loadedView = null;
+                    if (UseSavedViews && File.Exists(JSONpath))
+                    {
+                        try
+                        {
+                            loadedView = JsonConvert.DeserializeObject<SavedViewData>(File.ReadAllText(JSONpath));
+                        }
+                        catch (Exception ex) when (ex is JsonException or IOException)
+                        {
+                            Debug.WriteLine($"Ignoring corrupt saved view '{JSONpath}': {ex.Message}");
+                        }
+                    }
+
+                    SavedView = loadedView is { Positions: not null }
+                        ? loadedView
+                        : new SavedViewData(new Dictionary<int, PointF>(), loadedView?.ViewBounds ?? RectangleF.Empty);
+
+                    customSaveData.Clear();
+                    selectedExports.Clear();
+                }
+
                 GenerateGraph(forceAutoLayout);
                 if (selectedExports.Count == 1 &&
                     CurrentObjects.FirstOrDefault(obj => obj.Export == selectedExports[0]) is SObj selectedObj)
@@ -2197,9 +2352,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             {
                 MessageBox.Show(this, $"Error loading sequences from file:\n{e.Message}");
             }
-
-            graphEditor.Enabled = true;
-            graphEditor.UseWaitCursor = false;
+            finally
+            {
+                graphEditor.Enabled = true;
+                graphEditor.UseWaitCursor = false;
+            }
         }
 
         private void SetupJSON(ExportEntry export)
@@ -2221,7 +2378,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         public void GetObjects(ExportEntry export)
         {
-            CurrentObjects.ClearEx();
+            ClearCurrentObjects();
             var seqObjs = export.GetProperty<ArrayProperty<ObjectProperty>>("SequenceObjects");
 
             // SFXSceneShopGameData stores children in m_aNodes instead of SequenceObjects
@@ -2357,20 +2514,6 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         public SObj LoadObject(ExportEntry export)
         {
-            float x = float.NaN, y = float.NaN;
-            foreach (var prop in export.GetProperties())
-            {
-                switch (prop)
-                {
-                    case IntProperty intProp when intProp.Name == "ObjPosX":
-                        x = intProp.Value;
-                        break;
-                    case IntProperty intProp when intProp.Name == "ObjPosY":
-                        y = intProp.Value;
-                        break;
-                }
-            }
-
             SObj obj;
             if (export.IsA("SequenceEvent"))
             {
@@ -2470,7 +2613,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             var contextMenu = new ContextMenu
             {
                 Placement = PlacementMode.MousePoint,
-                PlacementTarget = this
+                PlacementTarget = Window.GetWindow(GraphHost) ?? (UIElement)this
             };
             var removeMenuItem = new MenuItem
             {
@@ -2585,8 +2728,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                                 $"#{targetUIndex} {targetName}",
                                 $"To input \"{targetInputDesc}\"",
                                 sBox.Export,
-                                request.PinIndex,
-                                j,
+                                outLink.PropertyIndex,
+                                outLink.RawLinkIndices != null ? outLink.RawLinkIndices[j] : j,
                                 outLink.Desc));
                         }
                         break;
@@ -2614,7 +2757,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                                 $"#{targetUIndex} {targetName}",
                                 formattedValue,
                                 sBox.Export,
-                                request.PinIndex,
+                                varLink.PropertyIndex,
                                 j,
                                 varLink.Desc));
                         }
@@ -2638,7 +2781,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                                 $"#{targetUIndex} {targetName}",
                                 null,
                                 sBox.Export,
-                                request.PinIndex,
+                                eventLink.PropertyIndex,
                                 j,
                                 eventLink.Desc));
                         }
@@ -2666,13 +2809,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                             {
                                 continue;
                             }
-                            string outPinDesc = edge.Originator.Outlinks[outPinIdx].Desc;
+                            SBox.OutputLink originOutLink = edge.Originator.Outlinks[outPinIdx];
+                            string outPinDesc = originOutLink.Desc;
                             string outPinDisplay = string.IsNullOrWhiteSpace(outPinDesc) ? $"Output {outPinIdx}" : outPinDesc;
                             entries.Add(new BreakableConnectionEntry(
                                 $"#{edge.Originator.UIndex} {edge.Originator.Export.ObjectName.Instanced}",
                                 $"From output \"{outPinDisplay}\"",
                                 edge.Originator.Export,
-                                outPinIdx,
+                                originOutLink.PropertyIndex,
                                 edge.SourceConnectionIndex,
                                 outPinDesc));
                         }
@@ -2694,13 +2838,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                             {
                                 continue;
                             }
-                            string varPinDesc = edge.Originator.Varlinks[varPinIdx].Desc;
+                            SBox.VarLink originVarLink = edge.Originator.Varlinks[varPinIdx];
+                            string varPinDesc = originVarLink.Desc;
                             string varPinDisplay = string.IsNullOrWhiteSpace(varPinDesc) ? $"Variable {varPinIdx}" : varPinDesc;
                             entries.Add(new BreakableConnectionEntry(
                                 $"#{edge.Originator.UIndex} {edge.Originator.Export.ObjectName.Instanced}",
                                 $"From variable \"{varPinDisplay}\"",
                                 edge.Originator.Export,
-                                varPinIdx,
+                                originVarLink.PropertyIndex,
                                 edge.SourceConnectionIndex,
                                 varPinDesc));
                         }
@@ -2722,13 +2867,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                             {
                                 continue;
                             }
-                            string eventPinDesc = edge.Originator.EventLinks[eventPinIdx].Desc;
+                            SBox.EventLink originEventLink = edge.Originator.EventLinks[eventPinIdx];
+                            string eventPinDesc = originEventLink.Desc;
                             string eventPinDisplay = string.IsNullOrWhiteSpace(eventPinDesc) ? $"Event {eventPinIdx}" : eventPinDesc;
                             entries.Add(new BreakableConnectionEntry(
                                 $"#{edge.Originator.UIndex} {edge.Originator.Export.ObjectName.Instanced}",
                                 $"From event \"{eventPinDisplay}\"",
                                 edge.Originator.Export,
-                                eventPinIdx,
+                                originEventLink.PropertyIndex,
                                 edge.SourceConnectionIndex,
                                 eventPinDesc));
                         }
@@ -2927,18 +3073,23 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             var objsInNeedOfLayout = new HashSet<SObj>();
             if (CurrentObjects != null && CurrentObjects.Any())
             {
+                var actionMap = new Dictionary<int, SAction>();
+                var varMap = new Dictionary<int, SVar>();
+                var eventMap = new Dictionary<int, SEvent>();
                 foreach (SObj obj in CurrentObjects)
                 {
                     graphEditor.addNode(obj);
+                    switch (obj)
+                    {
+                        case SAction a: actionMap.TryAdd(a.UIndex, a); break;
+                        case SVar v: varMap.TryAdd(v.UIndex, v); break;
+                        case SEvent ev: eventMap.TryAdd(ev.UIndex, ev); break;
+                    }
                 }
-
-                List<SAction> actions = CurrentObjects.OfType<SAction>().ToList();
-                List<SVar> vars = CurrentObjects.OfType<SVar>().ToList();
-                List<SEvent> events = CurrentObjects.OfType<SEvent>().ToList();
 
                 foreach (SObj obj in CurrentObjects)
                 {
-                    obj.CreateConnections(actions, vars, events);
+                    obj.CreateConnections(actionMap, varMap, eventMap);
                 }
 
                 foreach (SObj obj in CurrentObjects)
@@ -2957,33 +3108,15 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                     if (!forceAutoLayout && UseSavedViews)
                     {
-                        var props = obj.Export.GetProperties();
-                        IntProperty xPos = props.GetProp<IntProperty>("ObjPosX");
-                        IntProperty yPos = props.GetProp<IntProperty>("ObjPosY");
-                        if (xPos is not null || yPos is not null)
+                        if (obj.ObjPosX.HasValue || obj.ObjPosY.HasValue)
                         {
-                            obj.Layout(xPos?.Value ?? 0, yPos?.Value ?? 0);
+                            obj.Layout(obj.ObjPosX ?? 0, obj.ObjPosY ?? 0);
                             continue;
                         }
                     }
 
                     objsInNeedOfLayout.Add(obj);
                     obj.Layout(0, 0);
-                    //switch (obj)
-                    //{
-                    //    case SEvent:
-                    //        obj.Layout(StartPosEvents, 0);
-                    //        StartPosEvents += obj.Width + 20;
-                    //        break;
-                    //    case SAction:
-                    //        obj.Layout(StartPosActions, 250);
-                    //        StartPosActions += obj.Width + 20;
-                    //        break;
-                    //    case SVar:
-                    //        obj.Layout(StartPosVars, 500);
-                    //        StartPosVars += obj.Width + 20;
-                    //        break;
-                    //}
                 }
 
                 if (objsInNeedOfLayout.Any())
@@ -3013,7 +3146,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 visitedNodes.AddRange(CurrentObjects.Except(objsToLayout).Select(obj => obj.UIndex));
             }
 
-            foreach (SObj obj in objsToLayout)
+            var layoutTargets = objsToLayout.Where(obj => obj is not SFrame).ToList();
+            foreach (SObj obj in layoutTargets)
             {
                 obj.SetOffset(0, 0); //remove existing positioning
             }
@@ -3021,34 +3155,36 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             const float HORIZONTAL_SPACING = 40;
             const float VERTICAL_SPACING = 20;
             const float VAR_SPACING = 10;
-            var eventNodes = objsToLayout.OfType<SEvent>().ToList();
+            var eventNodes = layoutTargets.OfType<SEvent>().ToList();
             SObj firstNode = eventNodes.FirstOrDefault();
-            var varNodeLookup = objsToLayout.OfType<SVar>().ToDictionary(obj => obj.UIndex);
-            var opNodeLookup = objsToLayout.OfType<SBox>().ToDictionary(obj => obj.UIndex);
+            var varNodeLookup = layoutTargets.OfType<SVar>().ToDictionary(obj => obj.UIndex);
+            var opNodeLookup = layoutTargets.OfType<SBox>().ToDictionary(obj => obj.UIndex);
             var rootTree = new List<SObj>();
-            //SEvents are natural root nodes. ALmost everything will proceed from one of these
+            //SEvents are natural root nodes. Almost everything will proceed from one of these
             foreach (SEvent eventNode in eventNodes)
             {
+                if (visitedNodes.Contains(eventNode.UIndex)) continue;
                 LayoutTree(eventNode, 5 * VERTICAL_SPACING);
             }
 
             //Find SActions with no inputs. These will not have been reached from an SEvent
-            var orphanRoots = objsToLayout.OfType<SAction>().Where(node => node.InputEdges.IsEmpty());
+            var orphanRoots = layoutTargets.OfType<SAction>().Where(node => node.InputEdges.IsEmpty());
             foreach (SAction orphan in orphanRoots)
             {
+                if (visitedNodes.Contains(orphan.UIndex)) continue;
                 LayoutTree(orphan, VERTICAL_SPACING);
             }
 
             //It's possible that there are groups of otherwise unconnected SActions that form cycles.
             //Might be possible to make a better heuristic for choosing a root than sequence order, but this situation is so rare it's not worth the effort
-            var cycleNodes = objsToLayout.OfType<SAction>().Where(node => !visitedNodes.Contains(node.UIndex));
+            var cycleNodes = layoutTargets.OfType<SAction>().Where(node => !visitedNodes.Contains(node.UIndex));
             foreach (SAction cycleNode in cycleNodes)
             {
                 LayoutTree(cycleNode, VERTICAL_SPACING);
             }
 
             //Lonely unconnected variables. Put them in a row below everything else
-            var unusedVars = objsToLayout.OfType<SVar>().Where(obj => !visitedNodes.Contains(obj.UIndex));
+            var unusedVars = layoutTargets.OfType<SVar>().Where(obj => !visitedNodes.Contains(obj.UIndex));
             float varOffset = 0;
             float vertOffset = rootTree.BoundingRect().Bottom + VERTICAL_SPACING;
             foreach (SVar unusedVar in unusedVars)
@@ -3057,7 +3193,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 varOffset += unusedVar.GlobalFullWidth + HORIZONTAL_SPACING;
             }
 
-            if (firstNode != null) objsToLayout.OffsetBy(0, -firstNode.OffsetY);
+            if (firstNode != null) layoutTargets.OffsetBy(0, -firstNode.OffsetY);
 
             foreach (SeqEdEdge edge in graphEditor.edgeLayer)
                 SequenceGraphEditor.UpdateEdge(edge);
@@ -3235,7 +3371,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             return header switch
             {
-                "Actions" => actionsToolBox?.Classes ?? Enumerable.Empty<ClassInfo>(),
+                "Actions" or "Conversation Actions" or "Plot Actions" => actionsToolBox?.Classes ?? Enumerable.Empty<ClassInfo>(),
                 "Conditionals" => conditionsToolBox?.Classes ?? Enumerable.Empty<ClassInfo>(),
                 "Events" => eventsToolBox?.Classes ?? Enumerable.Empty<ClassInfo>(),
                 "Variables" => variablesToolBox?.Classes ?? Enumerable.Empty<ClassInfo>(),
@@ -3669,8 +3805,20 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private void SyncFloatingToolboxItems(bool includeCustomSequences = false)
         {
-            if (floatingToolboxWindow == null || Pcc == null)
+            if (floatingToolboxWindow == null)
             {
+                return;
+            }
+
+            if (Pcc == null)
+            {
+                floatingFavoritesToolBox?.Classes.ClearEx();
+                floatingEventsToolBox?.Classes.ClearEx();
+                floatingActionsToolBox?.Classes.ClearEx();
+                floatingConditionsToolBox?.Classes.ClearEx();
+                floatingVariablesToolBox?.Classes.ClearEx();
+                floatingSceneShopToolBox?.Classes.ClearEx();
+                floatingToolboxSearchResults?.Items.ClearEx();
                 return;
             }
 
@@ -3699,6 +3847,12 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private void SequenceEditor_DragEnter(object sender, System.Windows.Forms.DragEventArgs e)
         {
+            if (isReadOnlyPreview || IsBusy)
+            {
+                e.Effect = System.Windows.Forms.DragDropEffects.None;
+                return;
+            }
+
             if (e.Data.GetData(typeof(SequenceGraphEditor.SequenceObjectDragData)) is SequenceGraphEditor.SequenceObjectDragData dragData)
             {
                 e.Effect = CanAcceptSequenceObjectDrop(dragData)
@@ -3713,6 +3867,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private void SequenceEditor_DragDrop(object sender, System.Windows.Forms.DragEventArgs e)
         {
+            if (isReadOnlyPreview || IsBusy)
+            {
+                return;
+            }
+
             if (e.Data.GetData(typeof(SequenceGraphEditor.SequenceObjectDragData)) is SequenceGraphEditor.SequenceObjectDragData dragData)
             {
                 CloneDroppedSequenceObjects(dragData);
@@ -3728,7 +3887,9 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private bool CanAcceptSequenceObjectDrop(SequenceGraphEditor.SequenceObjectDragData dragData)
         {
-            return Pcc != null
+            return !isReadOnlyPreview
+                   && !IsBusy
+                   && Pcc != null
                    && SelectedSequence != null
                    && dragData.Exports.Count > 0
                    && dragData.Exports.All(export => export.FileRef == dragData.Exports[0].FileRef)
@@ -3767,10 +3928,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             }
 
             bool cloneAllLinks = cloneChoice == MessageBoxResult.Yes;
-            var rop = new RelinkerOptionsPackage
+            int initialExportCount = Pcc.ExportCount;
+            using var packageCache = new PackageCache();
+            var rop = new RelinkerOptionsPackage(packageCache)
             {
                 IsCrossGame = sourceObject.Game != Pcc.Game && sourceObject.Game != MEGame.UDK,
-                Cache = new PackageCache(),
                 ImportExportDependencies = true,
                 GenerateImportsForGlobalFiles = true,
                 PortImportsMemorySafe = Settings.PackageEditor_DefaultMemorySafeImportPorting,
@@ -3803,7 +3965,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 bool hadHeaderChanges = export.HeaderChanged;
                 try
                 {
-                    if (Pcc.FindEntry(export.InstancedFullPath) != null)
+                    if (SelectedSequence.GetChildren().Any(child => child.ObjectName == export.ObjectName)
+                        || Pcc.FindEntry(export.InstancedFullPath) != null)
                     {
                         export.indexValue = Pcc.GetNextIndexedName(export.ObjectName).Number;
                     }
@@ -3828,18 +3991,32 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             Relinker.RelinkAll(rop);
 
             var importedSequenceObjects = rop.CrossPackageMap
-                .Where(pair => pair.Key is ExportEntry sourceExport
-                               && pair.Value is ExportEntry
+                .Where(pair => pair.Value is ExportEntry destExport
+                               && destExport.UIndex > initialExportCount
+                               && destExport != SelectedSequence
+                               && pair.Key is ExportEntry sourceExport
+                               && !rop.RelinkMapEntriesToSkip.Contains(sourceExport)
                                && (dragData.Exports.Contains(sourceExport)
                                    || sourceParentSequences.Contains(sourceExport.GetProperty<ObjectProperty>("ParentSequence")?.ResolveToEntry(sourceExport.FileRef) as ExportEntry)))
                 .Select(pair => (ExportEntry)pair.Value)
-                .Where(export => export != SelectedSequence)
                 .Distinct()
                 .ToList();
 
+            bool isSceneShop = SelectedSequence.IsA("SFXSceneShopGameData");
             foreach (ExportEntry importedObject in importedSequenceObjects)
             {
-                KismetHelper.AddObjectToSequence(importedObject, SelectedSequence, keepPositioning: true);
+                if (isSceneShop)
+                {
+                    if (!TryAddSceneShopGroupToParentInterpData(importedObject))
+                    {
+                        importedObject.Parent = SelectedSequence;
+                        AddObjectToSFXSceneShopGameData(importedObject, SelectedSequence);
+                    }
+                }
+                else
+                {
+                    KismetHelper.AddObjectToSequence(importedObject, SelectedSequence, keepPositioning: true);
+                }
             }
 
             RefreshView();
@@ -3852,6 +4029,12 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         void IDropTarget.DragOver(IDropInfo dropInfo)
         {
+            if (isReadOnlyPreview || IsBusy)
+            {
+                dropInfo.Effects = DragDropEffects.None;
+                return;
+            }
+
             if (dropInfo.VisualTarget == Sequences_TreeView)
             {
                 dropInfo.Effects = DragDropEffects.None;
@@ -3863,17 +4046,52 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 return;
             }
 
-            if (dropInfo.TargetItem is TreeViewEntry && dropInfo.Data is TreeViewEntry { Parent: not null } sourceItem)
+            if (dropInfo.TargetItem is TreeViewEntry targetItem && dropInfo.Data is TreeViewEntry { Parent: not null } sourceItem)
             {
-                dropInfo.DropTargetAdorner = DropTargetAdorners.Highlight;
                 bool isSamePackageDrop = sourceItem.Entry?.FileRef == Pcc;
                 bool isShiftHeld = Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift);
-                dropInfo.Effects = isSamePackageDrop && isShiftHeld ? DragDropEffects.Move : DragDropEffects.Copy;
+                if (isSamePackageDrop && !isShiftHeld)
+                {
+                    dropInfo.Effects = DragDropEffects.None;
+                    return;
+                }
+                if (isSamePackageDrop && IsSelfOrAncestor(sourceItem.Entry, targetItem.Entry))
+                {
+                    dropInfo.Effects = DragDropEffects.None;
+                    return;
+                }
+                dropInfo.DropTargetAdorner = DropTargetAdorners.Highlight;
+                dropInfo.Effects = isSamePackageDrop ? DragDropEffects.Move : DragDropEffects.Copy;
             }
+        }
+
+        private static bool IsSelfOrAncestor(IEntry candidateAncestor, IEntry entry)
+        {
+            if (candidateAncestor == null || entry == null)
+            {
+                return false;
+            }
+
+            var current = entry;
+            var visited = new HashSet<int>();
+            while (current != null && visited.Add(current.UIndex))
+            {
+                if (current == candidateAncestor)
+                {
+                    return true;
+                }
+                current = current.Parent;
+            }
+            return false;
         }
 
         void IDropTarget.Drop(IDropInfo dropInfo)
         {
+            if (isReadOnlyPreview || IsBusy)
+            {
+                return;
+            }
+
             if (dropInfo.VisualTarget == Sequences_TreeView)
             {
                 if (CanAcceptSequenceTreeDrop(dropInfo))
@@ -3905,6 +4123,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
             if (isSamePackageDrop && isShiftHeld)
             {
+                if (IsSelfOrAncestor(sourceEntry, targetEntry))
+                {
+                    return;
+                }
+
                 var oldParent = sourceEntry.Parent as ExportEntry;
                 sourceEntry.idxLink = targetEntry.UIndex;
                 if (oldParent != sourceEntry.Parent)
@@ -3947,21 +4170,6 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 return;
             }
 
-            IEntry targetLinkEntry = targetEntry;
-
-            int originalIndex = -1;
-            bool hadChanges = false;
-            bool hadHeaderChanges = false;
-            if (portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingular
-                && portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingularWithRelink
-                && targetEntry.FileRef.FindEntry(sourceEntry.InstancedFullPath) != null)
-            {
-                originalIndex = sourceEntry.indexValue;
-                hadChanges = sourceEntry.EntryHasPendingChanges;
-                hadHeaderChanges = sourceEntry.HeaderChanged;
-                sourceEntry.indexValue = targetEntry.FileRef.GetNextIndexedName(sourceEntry.ObjectName).Number;
-            }
-
             string objectDBPath = AppDirectories.GetObjectDatabasePath(targetEntry.Game);
             bool shouldUseDonors = portingOption.PortUsingDonors && sourceEntry.Game != targetEntry.Game && sourceEntry.Game != MEGame.UDK;
             ObjectInstanceDB objectDB = null;
@@ -3983,10 +4191,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 }
             }
 
-            var rop = new RelinkerOptionsPackage
+            IEntry targetLinkEntry = targetEntry;
+            using var packageCache = new PackageCache();
+            var rop = new RelinkerOptionsPackage(packageCache)
             {
                 IsCrossGame = sourceEntry.Game != targetEntry.Game && sourceEntry.Game != MEGame.UDK,
-                Cache = new PackageCache(),
                 TargetGameDonorDB = objectDB,
                 ImportExportDependencies = portingOption.PortingOptionChosen is EntryImporter.PortingOption.CloneAllDependencies
                     or EntryImporter.PortingOption.ReplaceSingularWithRelink,
@@ -3995,14 +4204,36 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 PortExportsAsImportsWhenPossible = portingOption.PortExportsAsImportsWhenPossible,
             };
 
-            var relinkResults = EntryImporter.ImportAndRelinkEntries(portingOption.PortingOptionChosen, sourceEntry, Pcc,
-                targetLinkEntry, true, rop, out IEntry newEntry);
-
-            if (originalIndex >= 0)
+            int originalIndex = -1;
+            bool hadChanges = false;
+            bool hadHeaderChanges = false;
+            List<EntryStringPair> relinkResults;
+            IEntry newEntry;
+            try
             {
-                sourceEntry.indexValue = originalIndex;
-                sourceEntry.HeaderChanged = hadHeaderChanges;
-                sourceEntry.EntryHasPendingChanges = hadChanges;
+                bool hasDestinationCollision = targetEntry.GetChildren().Any(c => c.ObjectName == sourceEntry.ObjectName)
+                                               || targetEntry.FileRef.FindEntry(sourceEntry.InstancedFullPath) != null;
+                if (portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingular
+                    && portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingularWithRelink
+                    && hasDestinationCollision)
+                {
+                    originalIndex = sourceEntry.indexValue;
+                    hadChanges = sourceEntry.EntryHasPendingChanges;
+                    hadHeaderChanges = sourceEntry.HeaderChanged;
+                    sourceEntry.indexValue = targetEntry.FileRef.GetNextIndexedName(sourceEntry.ObjectName).Number;
+                }
+
+                relinkResults = EntryImporter.ImportAndRelinkEntries(portingOption.PortingOptionChosen, sourceEntry, Pcc,
+                    targetLinkEntry, true, rop, out newEntry);
+            }
+            finally
+            {
+                if (originalIndex >= 0)
+                {
+                    sourceEntry.indexValue = originalIndex;
+                    sourceEntry.HeaderChanged = hadHeaderChanges;
+                    sourceEntry.EntryHasPendingChanges = hadChanges;
+                }
             }
 
             if (portingOption.PortingOptionChosen is not EntryImporter.PortingOption.ReplaceSingular
@@ -4119,11 +4350,15 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     SelectedSequence = null;
                     graphEditor.nodeLayer.RemoveAllChildren();
                     graphEditor.edgeLayer.RemoveAllChildren();
-                    CurrentObjects.ClearEx();
+                    ClearCurrentObjects();
                     SequenceExports.ClearEx();
                     SelectedObjects.ClearEx();
                     Properties_InterpreterWPF.UnloadExport();
+                    ClearInterpDataTree();
+                    InterpData_InterpreterWPF.UnloadExport();
                     InterpData_MetadataEditor.UnloadExport();
+                    InterpDataTab.Visibility = Visibility.Collapsed;
+                    customSaveData.Clear();
                 }
 
                 RefreshView();
@@ -4136,10 +4371,13 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     RefreshView();
                 }
 
+                var existingSequenceUIndexes = SequenceExports.Select(s => s.UIndex).ToHashSet();
                 foreach (var updatedExportUIndex in updatedExports)
                 {
-                    if (Pcc.TryGetUExport(updatedExportUIndex, out ExportEntry updatedExport) &&
-                        (updatedExport.IsSequence() || updatedExport.IsA("SFXSceneShopGameData")) && updatedExport != SelectedSequence)
+                    if (existingSequenceUIndexes.Contains(updatedExportUIndex)
+                        || (Pcc.TryGetUExport(updatedExportUIndex, out ExportEntry updatedExport)
+                            && (updatedExport.IsSequence() || updatedExport.IsA("SFXSceneShopGameData"))
+                            && updatedExport != SelectedSequence))
                     {
                         LoadSequences();
                         break;
@@ -4638,6 +4876,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             int modifiedExportCount = 0;
             foreach (var export in Pcc.Exports)
             {
+                if (!export.IsA("SequenceOp"))
+                {
+                    continue;
+                }
+
                 var variableLinks = export.GetProperty<ArrayProperty<StructProperty>>("VariableLinks");
                 if (variableLinks == null)
                 {
@@ -4720,7 +4963,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             {
                 variableLink.Properties.AddOrReplaceProp(new StrProperty(result.EntryName, "LinkDesc"));
 
-                var rop = new RelinkerOptionsPackage();
+                using var ropCache = new PackageCache();
+                var rop = new RelinkerOptionsPackage(ropCache);
                 if (EntryImporter.EnsureClassIsInFile(Pcc, result.ExpectedTypeName, rop) is IEntry expectedType)
                 {
                     variableLink.Properties.AddOrReplaceProp(new ObjectProperty(expectedType, "ExpectedType"));
@@ -5101,23 +5345,22 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
             using var packageCache = new PackageCache { AlwaysOpenFromDisk = false };
             packageCache.InsertIntoCache(Pcc);
-            var defaults = SequenceObjectCreator.GetSequenceObjectDefaults(Pcc, export.ClassName, Pcc.Game, packageCache);
-            packageCache.RemoveFromCache(Pcc);
-
-            linkArray = defaults?.GetProp<ArrayProperty<StructProperty>>(propertyName);
-            if (linkArray == null)
+            PropertyCollection defaults;
+            try
             {
-                return null;
+                defaults = SequenceObjectCreator.GetSequenceObjectDefaults(Pcc, export.ClassName, Pcc.Game, packageCache);
+            }
+            finally
+            {
+                packageCache.RemoveFromCache(Pcc);
             }
 
-            props.AddOrReplaceProp(linkArray);
-            export.WriteProperties(props);
-            return export.GetProperty<ArrayProperty<StructProperty>>(propertyName);
+            return defaults?.GetProp<ArrayProperty<StructProperty>>(propertyName);
         }
 
         private void RemoveNamedLinkEntry(ExportEntry export, string propertyName, int linkIndex)
         {
-            var linkArray = export.GetProperty<ArrayProperty<StructProperty>>(propertyName);
+            var linkArray = GetOrCreateEditableNamedLinkArray(export, propertyName);
             if (linkArray == null || linkIndex < 0 || linkIndex >= linkArray.Count)
             {
                 return;
@@ -5139,9 +5382,19 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private void RemoveInputLinkEntry(ExportEntry export, ArrayProperty<StructProperty> inputLinks, int removedIndex)
         {
-            foreach (var sequenceObject in Pcc.Exports.Where(exp => exp.GetProperty<ArrayProperty<StructProperty>>("OutputLinks") != null))
+            foreach (var sequenceObject in Pcc.Exports)
             {
+                if (!sequenceObject.IsA("SequenceOp"))
+                {
+                    continue;
+                }
+
                 var outputLinks = sequenceObject.GetProperty<ArrayProperty<StructProperty>>("OutputLinks");
+                if (outputLinks == null)
+                {
+                    continue;
+                }
+
                 bool modified = false;
                 foreach (var outputLink in outputLinks)
                 {
@@ -5154,20 +5407,29 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     for (int i = links.Count - 1; i >= 0; i--)
                     {
                         var linkedOp = links[i].GetProp<ObjectProperty>("LinkedOp");
-                        var inputLinkIdx = links[i].GetProp<IntProperty>("InputLinkIdx");
-                        if (linkedOp?.Value != export.UIndex || inputLinkIdx == null)
+                        if (linkedOp?.Value != export.UIndex)
                         {
                             continue;
                         }
 
-                        if (inputLinkIdx.Value == removedIndex)
+                        var inputLinkIdx = links[i].GetProp<IntProperty>("InputLinkIdx");
+                        int idx = inputLinkIdx?.Value ?? 0;
+
+                        if (idx == removedIndex)
                         {
                             links.RemoveAt(i);
                             modified = true;
                         }
-                        else if (inputLinkIdx.Value > removedIndex)
+                        else if (idx > removedIndex)
                         {
-                            inputLinkIdx.Value--;
+                            if (inputLinkIdx != null)
+                            {
+                                inputLinkIdx.Value = idx - 1;
+                            }
+                            else
+                            {
+                                links[i].Properties.AddOrReplaceProp(new IntProperty(idx - 1, "InputLinkIdx"));
+                            }
                             modified = true;
                         }
                     }
@@ -5265,6 +5527,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             var props = export.GetProperties();
             var linkArray = props.GetProp<ArrayProperty<StructProperty>>(propertyName)
+                            ?? GetOrCreateEditableNamedLinkArray(export, propertyName)
                             ?? new ArrayProperty<StructProperty>(propertyName);
 
             if (CreateNamedLinkStruct(export, propertyName, entryName, expectedTypeName) is not { } linkStruct)
@@ -5559,7 +5822,10 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                     if (breakLinksMenuItem.GetChild("breakAllLinksMenuItem") is MenuItem breakAllLinksMenuItem)
                     {
-                        hasLinks |= HasIncomingConnections(obj);
+                        if (!hasLinks)
+                        {
+                            hasLinks = HasIncomingConnections(obj);
+                        }
                         breakLinksMenuItem.Visibility = hasLinks ? Visibility.Visible : Visibility.Collapsed;
                         breakAllLinksMenuItem.Visibility = hasLinks ? Visibility.Visible : Visibility.Collapsed;
                         breakAllLinksMenuItem.Tag = obj;
@@ -5569,20 +5835,20 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 // SKIP SEQ OBJECT CODE
                 if (contextMenu.GetChild("skipObjMenuItem") is MenuItem skipObjMenuItem)
                 {
-                    if (obj is SBox sBox && sBox.Outlinks.Any())
+                    skipObjMenuItem.Items.Clear();
+                    if (obj is SAction sAction && !sAction.Export.IsA("SFXSceneShopNode") && sAction.Outlinks.Any())
                     {
                         // TODO: LIMIT TO SINGLE INPUT CAUSE IT DOESN'T REALLY WORK
                         // WITH MULTIPLE 
                         skipObjMenuItem.Visibility = Visibility.Collapsed;
-                        skipObjMenuItem.Items.Clear();
-                        for (int i = 0; i < sBox.Outlinks.Count; i++)
+                        for (int i = 0; i < sAction.Outlinks.Count; i++)
                         {
                             skipObjMenuItem.Visibility = Visibility.Visible;
                             var temp = new MenuItem
                             {
-                                Header = $"Use {sBox.Outlinks[i].Desc} as skipped path"
+                                Header = $"Use {sAction.Outlinks[i].Desc} as skipped path"
                             };
-                            int linkConnection = i;
+                            int linkConnection = sAction.Outlinks[i].PropertyIndex;
                             temp.Click += (o, args) =>
                             {
                                 KismetHelper.SkipSequenceElement(obj.Export, outboundLinkIdx: linkConnection);
@@ -5799,11 +6065,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                 if (contextMenu.GetChild("seqLogLogOutlinkFiringMenuItem") is MenuItem seqLogLogOutlinkFiringMenuItem)
                 {
+                    seqLogLogOutlinkFiringMenuItem.Items.Clear();
                     if (obj is SBox sAction && sAction.Export != null && sAction.Outlinks.Any())
                     {
                         seqLogLogOutlinkFiringMenuItem.Visibility = Visibility.Visible;
 
-                        seqLogLogOutlinkFiringMenuItem.Items.Clear();
                         for (int i = 0; i < sAction.Outlinks.Count; i++)
                         {
                             int tempIdx = i; // Captured
@@ -5943,7 +6209,9 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private bool IsCopiedConnectionsFromCurrentPackage(string sourceFilePath)
         {
-            return string.Equals(sourceFilePath, Pcc?.FilePath, StringComparison.InvariantCultureIgnoreCase);
+            return Pcc != null
+                   && !string.IsNullOrEmpty(sourceFilePath)
+                   && string.Equals(sourceFilePath, Pcc.FilePath, StringComparison.OrdinalIgnoreCase);
         }
 
         private List<CopiedInputConnection> GetCopiedInputConnections(SAction action)
@@ -6011,12 +6279,12 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             return linkStruct != null;
         }
 
-        private bool TryAddOutputConnection(ExportEntry sourceExport, string outputDescription, int outputIndex, ExportEntry targetExport, int inputIndex)
+        private bool TryAddOutputConnectionToArray(ArrayProperty<StructProperty> outputLinks, bool isSceneShop,
+            string outputDescription, int outputIndex, ExportEntry targetExport, int inputIndex)
         {
-            if (sourceExport.IsA("SFXSceneShopNode"))
+            if (isSceneShop)
             {
-                var outputPins = sourceExport.GetProperty<ArrayProperty<StructProperty>>("m_aOutputPins");
-                if (!TryGetNamedLinkStruct(outputPins, outputIndex, outputDescription,
+                if (!TryGetNamedLinkStruct(outputLinks, outputIndex, outputDescription,
                         pin => pin.GetProp<StrProperty>("sLinkName")?.Value ?? "Pin", out var outputPin))
                 {
                     return false;
@@ -6024,15 +6292,19 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                 var pinLinks = outputPin.GetProp<ArrayProperty<StructProperty>>("aLinks")
                                ?? new ArrayProperty<StructProperty>("aLinks");
+                if (pinLinks.Any(link => link.GetProp<ObjectProperty>("pLinkedNode")?.Value == targetExport.UIndex
+                                         && (link.GetProp<IntProperty>("nLinkedIndex")?.Value ?? 0) == inputIndex))
+                {
+                    return true;
+                }
+
                 pinLinks.Add(new StructProperty("SFXSSNodePinLink", false,
                     new ObjectProperty(targetExport, "pLinkedNode"),
                     new IntProperty(inputIndex, "nLinkedIndex")));
                 outputPin.Properties.AddOrReplaceProp(pinLinks);
-                sourceExport.WriteProperty(outputPins);
                 return true;
             }
 
-            var outputLinks = sourceExport.GetProperty<ArrayProperty<StructProperty>>("OutputLinks");
             if (!TryGetNamedLinkStruct(outputLinks, outputIndex, outputDescription,
                     link => link.GetProp<StrProperty>("LinkDesc")?.Value, out var outputLink))
             {
@@ -6041,28 +6313,37 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
             var links = outputLink.GetProp<ArrayProperty<StructProperty>>("Links")
                         ?? new ArrayProperty<StructProperty>("Links");
+            if (links.Any(link => link.GetProp<ObjectProperty>("LinkedOp")?.Value == targetExport.UIndex
+                                  && (link.GetProp<IntProperty>("InputLinkIdx")?.Value ?? 0) == inputIndex))
+            {
+                return true;
+            }
+
             links.Add(new StructProperty("SeqOpOutputInputLink", false,
                 new ObjectProperty(targetExport, "LinkedOp"),
                 new IntProperty(inputIndex, "InputLinkIdx")));
             outputLink.Properties.AddOrReplaceProp(links);
+            return true;
+        }
+
+        private bool TryAddOutputConnection(ExportEntry sourceExport, string outputDescription, int outputIndex, ExportEntry targetExport, int inputIndex)
+        {
+            bool isSceneShop = sourceExport.IsA("SFXSceneShopNode");
+            var outputLinks = isSceneShop
+                ? sourceExport.GetProperty<ArrayProperty<StructProperty>>("m_aOutputPins")
+                : GetOrCreateEditableNamedLinkArray(sourceExport, "OutputLinks");
+            if (outputLinks == null || !TryAddOutputConnectionToArray(outputLinks, isSceneShop, outputDescription, outputIndex, targetExport, inputIndex))
+            {
+                return false;
+            }
+
             sourceExport.WriteProperty(outputLinks);
             return true;
         }
 
-        private bool TryAddVariableConnection(ExportEntry sourceExport, string variableDescription, int variableIndex, ExportEntry targetExport)
+        private bool TryAddVariableConnectionToArray(ArrayProperty<StructProperty> variableLinks,
+            string variableDescription, int variableIndex, ExportEntry targetExport)
         {
-            if (sourceExport.IsA("SFXSceneShopNode"))
-            {
-                if (variableDescription == "Scene")
-                {
-                    sourceExport.WriteProperty(new ObjectProperty(targetExport, "m_pLinkedScene"));
-                    return true;
-                }
-
-                return false;
-            }
-
-            var variableLinks = sourceExport.GetProperty<ArrayProperty<StructProperty>>("VariableLinks");
             if (!TryGetNamedLinkStruct(variableLinks, variableIndex, variableDescription,
                     link => link.GetProp<StrProperty>("LinkDesc")?.Value, out var variableLink))
             {
@@ -6071,9 +6352,13 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
             var links = variableLink.GetProp<ArrayProperty<ObjectProperty>>("LinkedVariables")
                         ?? new ArrayProperty<ObjectProperty>("LinkedVariables");
+            if (links.Any(link => link.Value == targetExport.UIndex))
+            {
+                return true;
+            }
+
             links.Add(new ObjectProperty(targetExport));
             variableLink.Properties.AddOrReplaceProp(links);
-            sourceExport.WriteProperty(variableLinks);
             return true;
         }
 
@@ -6129,11 +6414,15 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             ClearAllIncomingConnections(action);
 
+            int maxInputIdx = action.InLinks?.Count > 0 ? action.InLinks.Max(l => l.Index) : -1;
             int pastedCount = 0;
             int skippedCount = 0;
             foreach (var connection in inputConnections)
             {
-                if (!Pcc.TryGetUExport(connection.SourceUIndex, out var sourceExport)
+                if (connection.InputIndex < 0
+                    || (maxInputIdx >= 0 && connection.InputIndex > maxInputIdx)
+                    || !Pcc.TryGetUExport(connection.SourceUIndex, out var sourceExport)
+                    || sourceExport.IsTrash()
                     || !TryAddOutputConnection(sourceExport, connection.OutputDescription, connection.OutputIndex,
                         action.Export, connection.InputIndex))
                 {
@@ -6151,12 +6440,19 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             ClearAllOutputConnections(box.Export);
 
+            bool isSceneShop = box.Export.IsA("SFXSceneShopNode");
+            var outputLinks = isSceneShop
+                ? box.Export.GetProperty<ArrayProperty<StructProperty>>("m_aOutputPins")
+                : GetOrCreateEditableNamedLinkArray(box.Export, "OutputLinks");
+
             int pastedCount = 0;
             int skippedCount = 0;
             foreach (var connection in outputConnections)
             {
-                if (!Pcc.TryGetUExport(connection.TargetUIndex, out var targetExport)
-                    || !TryAddOutputConnection(box.Export, connection.OutputDescription, connection.OutputIndex,
+                if (outputLinks == null
+                    || !Pcc.TryGetUExport(connection.TargetUIndex, out var targetExport)
+                    || targetExport.IsTrash()
+                    || !TryAddOutputConnectionToArray(outputLinks, isSceneShop, connection.OutputDescription, connection.OutputIndex,
                         targetExport, connection.InputIndex))
                 {
                     skippedCount++;
@@ -6166,6 +6462,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 pastedCount++;
             }
 
+            if (pastedCount > 0 && outputLinks != null)
+            {
+                box.Export.WriteProperty(outputLinks);
+            }
+
             return (pastedCount, skippedCount);
         }
 
@@ -6173,18 +6474,46 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             ClearAllVariableConnections(box.Export);
 
+            bool isSceneShop = box.Export.IsA("SFXSceneShopNode");
+            var variableLinks = isSceneShop ? null : GetOrCreateEditableNamedLinkArray(box.Export, "VariableLinks");
+
             int pastedCount = 0;
             int skippedCount = 0;
             foreach (var connection in variableConnections)
             {
-                if (!Pcc.TryGetUExport(connection.TargetUIndex, out var targetExport)
-                    || !TryAddVariableConnection(box.Export, connection.VariableDescription, connection.VariableIndex, targetExport))
+                if (!Pcc.TryGetUExport(connection.TargetUIndex, out var targetExport) || targetExport.IsTrash())
+                {
+                    skippedCount++;
+                    continue;
+                }
+
+                if (isSceneShop)
+                {
+                    if (connection.VariableDescription == "Scene")
+                    {
+                        box.Export.WriteProperty(new ObjectProperty(targetExport, "m_pLinkedScene"));
+                        pastedCount++;
+                    }
+                    else
+                    {
+                        skippedCount++;
+                    }
+                    continue;
+                }
+
+                if (variableLinks == null
+                    || !TryAddVariableConnectionToArray(variableLinks, connection.VariableDescription, connection.VariableIndex, targetExport))
                 {
                     skippedCount++;
                     continue;
                 }
 
                 pastedCount++;
+            }
+
+            if (pastedCount > 0 && !isSceneShop && variableLinks != null)
+            {
+                box.Export.WriteProperty(variableLinks);
             }
 
             return (pastedCount, skippedCount);
@@ -6195,13 +6524,143 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             ClearAllIncomingConnections(Pcc, obj.UIndex, obj is SAction, obj is SVar, obj is SEvent);
         }
 
+        private static void ClearAllIncomingConnections(IMEPackage package, HashSet<int> targetUIndexes)
+        {
+            if (package == null || targetUIndexes == null || targetUIndexes.Count == 0)
+            {
+                return;
+            }
+
+            foreach (ExportEntry source in package.Exports)
+            {
+                if (targetUIndexes.Contains(source.UIndex))
+                {
+                    continue;
+                }
+
+                if (source.IsA("SFXSceneShopNode"))
+                {
+                    var props = source.GetProperties();
+                    bool changed = false;
+                    if (props.GetProp<ArrayProperty<StructProperty>>("m_aOutputPins") is { } outputPins)
+                    {
+                        foreach (StructProperty pin in outputPins)
+                        {
+                            var links = pin.GetProp<ArrayProperty<StructProperty>>("aLinks");
+                            for (int i = (links?.Count ?? 0) - 1; i >= 0; i--)
+                            {
+                                if (links[i].GetProp<ObjectProperty>("pLinkedNode") is { } linkedNode
+                                    && targetUIndexes.Contains(linkedNode.Value))
+                                {
+                                    links.RemoveAt(i);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (props.GetProp<ObjectProperty>("m_pLinkedScene") is { } linkedScene
+                        && targetUIndexes.Contains(linkedScene.Value))
+                    {
+                        props.AddOrReplaceProp(new ObjectProperty(0, "m_pLinkedScene"));
+                        changed = true;
+                    }
+
+                    if (changed)
+                    {
+                        source.WriteProperties(props);
+                    }
+                }
+                else if (source.IsA("SequenceOp"))
+                {
+                    var props = source.GetProperties();
+                    bool changed = false;
+                    if (props.GetProp<ArrayProperty<StructProperty>>("OutputLinks") is { } outputLinks)
+                    {
+                        foreach (StructProperty outputLink in outputLinks)
+                        {
+                            var links = outputLink.GetProp<ArrayProperty<StructProperty>>("Links");
+                            for (int i = (links?.Count ?? 0) - 1; i >= 0; i--)
+                            {
+                                if (links[i].GetProp<ObjectProperty>("LinkedOp") is { } linkedOp
+                                    && targetUIndexes.Contains(linkedOp.Value))
+                                {
+                                    links.RemoveAt(i);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (props.GetProp<ArrayProperty<StructProperty>>("VariableLinks") is { } variableLinks)
+                    {
+                        foreach (StructProperty variableLink in variableLinks)
+                        {
+                            var linkedVariables = variableLink.GetProp<ArrayProperty<ObjectProperty>>("LinkedVariables");
+                            for (int i = (linkedVariables?.Count ?? 0) - 1; i >= 0; i--)
+                            {
+                                if (targetUIndexes.Contains(linkedVariables[i].Value))
+                                {
+                                    linkedVariables.RemoveAt(i);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (props.GetProp<ArrayProperty<StructProperty>>("EventLinks") is { } eventLinks)
+                    {
+                        foreach (StructProperty eventLink in eventLinks)
+                        {
+                            var linkedEvents = eventLink.GetProp<ArrayProperty<ObjectProperty>>("LinkedEvents");
+                            for (int i = (linkedEvents?.Count ?? 0) - 1; i >= 0; i--)
+                            {
+                                if (targetUIndexes.Contains(linkedEvents[i].Value))
+                                {
+                                    linkedEvents.RemoveAt(i);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (source.ClassName == "SequenceReference"
+                        && props.GetProp<ObjectProperty>("oSequenceReference") is { } seqRef
+                        && targetUIndexes.Contains(seqRef.Value))
+                    {
+                        props.AddOrReplaceProp(new ObjectProperty(0, "oSequenceReference"));
+                        changed = true;
+                    }
+
+                    if (changed)
+                    {
+                        source.WriteProperties(props);
+                    }
+                }
+                else if (source.ClassName == "Prefab")
+                {
+                    if (source.GetProperty<ObjectProperty>("PrefabSequence") is { } prefabSeq
+                        && targetUIndexes.Contains(prefabSeq.Value))
+                    {
+                        source.WriteProperty(new ObjectProperty(0, "PrefabSequence"));
+                    }
+                }
+            }
+        }
+
         private static void ClearAllIncomingConnections(IMEPackage package, int targetUIndex, bool isAction, bool isVariable, bool isEvent)
         {
             foreach (ExportEntry source in package.Exports)
             {
+                bool isSceneShop = source.IsA("SFXSceneShopNode");
+                if (!isSceneShop && !source.IsA("SequenceOp"))
+                {
+                    continue;
+                }
+
                 if (isAction)
                 {
-                    if (source.IsA("SFXSceneShopNode"))
+                    if (isSceneShop)
                     {
                         var outputPins = source.GetProperty<ArrayProperty<StructProperty>>("m_aOutputPins");
                         bool changed = false;
@@ -6250,7 +6709,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 }
                 else if (isVariable)
                 {
-                    if (source.IsA("SFXSceneShopNode"))
+                    if (isSceneShop)
                     {
                         if (source.GetProperty<ObjectProperty>("m_pLinkedScene") is { } linkedScene
                             && linkedScene.Value == targetUIndex)
@@ -6281,6 +6740,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     }
                 }
                 else if (isEvent
+                         && !isSceneShop
                          && source.GetProperty<ArrayProperty<StructProperty>>("EventLinks") is { } eventLinks)
                 {
                     bool changed = false;
@@ -6307,12 +6767,28 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private bool HasIncomingConnections(SObj obj)
         {
+            if (Pcc == null || obj == null)
+            {
+                return false;
+            }
+
+            // Fast O(1) check against already-built graph edges before scanning package SequenceOps
+            if (obj is SAction action && action.InputEdges.Count > 0) return true;
+            if (obj is SVar variable && variable.Connections.Count > 0) return true;
+            if (obj is SEvent seqEvent && seqEvent.Connections.Count > 0) return true;
+
             int targetUIndex = obj.UIndex;
             foreach (ExportEntry source in Pcc.Exports)
             {
+                bool isSceneShop = source.IsA("SFXSceneShopNode");
+                if (!isSceneShop && !source.IsA("SequenceOp"))
+                {
+                    continue;
+                }
+
                 if (obj is SAction)
                 {
-                    if (source.IsA("SFXSceneShopNode"))
+                    if (isSceneShop)
                     {
                         if (source.GetProperty<ArrayProperty<StructProperty>>("m_aOutputPins")?.Any(pin =>
                                 pin.GetProp<ArrayProperty<StructProperty>>("aLinks")?.Any(link =>
@@ -6330,7 +6806,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 }
                 else if (obj is SVar)
                 {
-                    if (source.IsA("SFXSceneShopNode"))
+                    if (isSceneShop)
                     {
                         if (source.GetProperty<ObjectProperty>("m_pLinkedScene")?.Value == targetUIndex)
                         {
@@ -6345,6 +6821,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     }
                 }
                 else if (obj is SEvent
+                         && !isSceneShop
                          && source.GetProperty<ArrayProperty<StructProperty>>("EventLinks")?.Any(eventLink =>
                              eventLink.GetProp<ArrayProperty<ObjectProperty>>("LinkedEvents")?.Any(link =>
                                  link.Value == targetUIndex) == true) == true)
@@ -6663,12 +7140,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 //remove outgoing links
                 if (sObj.Export.IsA("SFXSceneShopNode"))
                 {
-                    removeAllSFXSceneShopPinLinks(sObj.Export, "m_aOutputPins");
-                    removeAllSFXSceneShopPinLinks(sObj.Export, "m_aInputPins");
-                    if (sObj.Export.GetProperty<ObjectProperty>("m_pLinkedScene") != null)
-                    {
-                        sObj.Export.WriteProperty(new ObjectProperty(0, "m_pLinkedScene"));
-                    }
+                    ClearSFXSceneShopNodePinLinks(sObj.Export);
                 }
                 else
                 {
@@ -6678,22 +7150,49 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 //remove from sequence
                 if (SelectedSequence.IsA("SFXSceneShopGameData"))
                 {
-                    var nodes = SelectedSequence.GetProperty<ArrayProperty<ObjectProperty>>("m_aNodes");
-                    var arrayObj = nodes?.FirstOrDefault(x => x.Value == sObj.UIndex);
-                    if (arrayObj != null)
+                    if (sObj.Export.IsA("SFXSceneGroup") && SelectedSequence.Parent is ExportEntry parentInterpData)
                     {
-                        nodes.Remove(arrayObj);
-                        SelectedSequence.WriteProperty(nodes);
+                        MatineeHelper.RemoveFromParentInterpList(sObj.Export, parentInterpData);
+                    }
+                    else
+                    {
+                        var nodes = SelectedSequence.GetProperty<ArrayProperty<ObjectProperty>>("m_aNodes");
+                        if (nodes != null)
+                        {
+                            int removed = 0;
+                            for (int i = nodes.Count - 1; i >= 0; i--)
+                            {
+                                if (nodes[i].Value == sObj.UIndex)
+                                {
+                                    nodes.RemoveAt(i);
+                                    removed++;
+                                }
+                            }
+                            if (removed > 0)
+                            {
+                                SelectedSequence.WriteProperty(nodes);
+                            }
+                        }
                     }
                 }
                 else
                 {
                     var seqObjs = SelectedSequence.GetProperty<ArrayProperty<ObjectProperty>>("SequenceObjects");
-                    var arrayObj = seqObjs?.FirstOrDefault(x => x.Value == sObj.UIndex);
-                    if (arrayObj != null)
+                    if (seqObjs != null)
                     {
-                        seqObjs.Remove(arrayObj);
-                        SelectedSequence.WriteProperty(seqObjs);
+                        int removed = 0;
+                        for (int i = seqObjs.Count - 1; i >= 0; i--)
+                        {
+                            if (seqObjs[i].Value == sObj.UIndex)
+                            {
+                                seqObjs.RemoveAt(i);
+                                removed++;
+                            }
+                        }
+                        if (removed > 0)
+                        {
+                            SelectedSequence.WriteProperty(seqObjs);
+                        }
                     }
                 }
 
@@ -6701,6 +7200,10 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 {
                     //Trash
                     EntryPruner.TrashEntryAndDescendants(sObj.Export);
+                }
+                else
+                {
+                    sObj.Export.RemoveProperty("ParentSequence");
                 }
             }
         }
@@ -6827,7 +7330,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             if (sender is SObj obj)
             {
-                if (e.Button != System.Windows.Forms.MouseButtons.Left && obj.GlobalFullBounds == obj.PosAtDragStart)
+                if (e.Button == System.Windows.Forms.MouseButtons.Left && obj.GlobalFullBounds == obj.PosAtDragStart)
                 {
                     if (!e.Shift && !e.Control)
                     {
@@ -6929,6 +7432,13 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             // Unsubscribe from theme changes to prevent memory leaks
             ThemeManager.ThemeChanged -= OnThemeChanged;
             ScottinaPreset.Applied -= OnScottinaPresetApplied;
+            if (embeddedContentElement != null)
+            {
+                embeddedContentElement.Loaded -= EmbeddedContent_Loaded;
+                embeddedContentElement.Unloaded -= EmbeddedContent_Unloaded;
+                embeddedContentElement = null;
+            }
+            floatingToolboxWindow?.Close();
             //Code here remove these objects from leaking the window memory
             graphEditor.Camera.MouseDown -= backMouseDown_Handler;
             graphEditor.Camera.MouseUp -= back_MouseUp;
@@ -6936,23 +7446,16 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             graphEditor.MouseDown -= SequenceGraph_CommitRenameOnMouseDown;
             graphEditor.DragDrop -= SequenceEditor_DragDrop;
             graphEditor.DragEnter -= SequenceEditor_DragEnter;
-            CurrentObjects.ForEach(x =>
-            {
-                x.MouseDown -= node_MouseDown;
-                x.Click -= node_Click;
-                x.DoubleClick -= node_DoubleClick;
-                x.MouseDown -= ReadOnlyPreviewNode_MouseDown;
-                x.DoubleClick -= ReadOnlyPreviewNode_DoubleClick;
-                x.Dispose();
-            });
+            ClearCurrentObjects();
             CurrentObjects_ListBox.SelectionChanged -= ReadOnlyPreviewList_SelectionChanged;
             CurrentObjects_ListBox.PreviewMouseLeftButtonDown -= ReadOnlyPreviewList_MouseLeftButtonDown;
             CurrentObjects_ListBox.MouseDoubleClick -= ReadOnlyPreviewList_MouseDoubleClick;
             readOnlyPreviewObjectSelected = null;
             readOnlyPreviewObjectDoubleClicked = null;
-            CurrentObjects.Clear();
             ResetTreeView();
             ClearInterpDataTree();
+            _interpDataContextExport = null;
+            lastMetadataLoadedPcc = null;
             graphEditor.Dispose();
             Properties_InterpreterWPF.Dispose();
             InterpData_InterpreterWPF.Dispose();
@@ -7083,31 +7586,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 }
                 else
                 {
-                    // Save the link properties before cloning
-                    var originalProps = obj.Export.GetProperties();
-                    var outputLinks = originalProps.GetProp<ArrayProperty<StructProperty>>("OutputLinks");
-                    var variableLinks = originalProps.GetProp<ArrayProperty<StructProperty>>("VariableLinks");
-                    var eventLinks = originalProps.GetProp<ArrayProperty<StructProperty>>("EventLinks");
-
-                    // Clone the object (this may remove links due to the topLevel parameter)
-                    ExportEntry clonedExport = KismetHelper.CloneObject(obj.Export, SelectedSequence);
-
-                    // Restore the link properties to the cloned object
-                    var clonedProps = clonedExport.GetProperties();
-                    if (outputLinks != null)
-                    {
-                        clonedProps.AddOrReplaceProp(outputLinks);
-                    }
-                    if (variableLinks != null)
-                    {
-                        clonedProps.AddOrReplaceProp(variableLinks);
-                    }
-                    if (eventLinks != null)
-                    {
-                        clonedProps.AddOrReplaceProp(eventLinks);
-                    }
-                    clonedExport.WriteProperties(clonedProps);
-
+                    // Pass topLevel: false so KismetHelper preserves links while still relinking cloned subsequences internally
+                    ExportEntry clonedExport = KismetHelper.CloneObject(obj.Export, SelectedSequence, topLevel: false);
                     customSaveData[clonedExport.UIndex] =
                         new PointF(graphEditor.Camera.ViewCenterX, graphEditor.Camera.ViewCenterY);
                 }
@@ -7176,6 +7656,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private void ContextMenu_Closed(object sender, RoutedEventArgs e)
         {
+            if (sender is ContextMenu menu && menu.GetChild("breakLinksMenuItem") is MenuItem breakLinksMenuItem
+                && breakLinksMenuItem.GetChild("breakAllLinksMenuItem") is MenuItem breakAllLinksMenuItem)
+            {
+                breakAllLinksMenuItem.Tag = null;
+            }
             graphEditor.AllowDragging();
             if (AllowWindowRefocus)
             {
@@ -7228,9 +7713,21 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     }
                 }
             }
-            else if (suppressInterpreterUnloadDepth == 0 && !(Properties_InterpreterWPF.CurrentLoadedExport?.IsSequence() ?? false))
+            else if (suppressInterpreterUnloadDepth == 0)
             {
-                Properties_InterpreterWPF.UnloadExport();
+                if (!(Properties_InterpreterWPF.CurrentLoadedExport?.IsSequence() ?? false))
+                {
+                    Properties_InterpreterWPF.UnloadExport();
+                }
+
+                ClearInterpDataTree();
+                InterpData_InterpreterWPF.UnloadExport();
+                InterpData_MetadataEditor.UnloadExport();
+                InterpDataTab.Visibility = Visibility.Collapsed;
+                if (BottomTabControl.SelectedItem == InterpDataTab)
+                {
+                    BottomTabControl.SelectedIndex = 0;
+                }
             }
 
             if (SelectedObjects.Any())
@@ -7299,10 +7796,16 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 p.Brush = Brushes.White;
                 graphEditor.addBack(p);
                 graphEditor.Camera.Visible = false;
-                Image image = graphEditor.Root.ToImage();
-                graphEditor.Camera.Visible = true;
-                image.Save(d.FileName, ImageFormat.Png);
-                graphEditor.backLayer.RemoveAllChildren();
+                try
+                {
+                    using Image image = graphEditor.Root.ToImage();
+                    image.Save(d.FileName, ImageFormat.Png);
+                }
+                finally
+                {
+                    graphEditor.Camera.Visible = true;
+                    graphEditor.backLayer.RemoveChild(p);
+                }
                 MessageBox.Show(this, "Done.");
             }
         }
@@ -7396,6 +7899,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 {
                     MessageBox.Show(this,
                         $"#{exportToAdd.UIndex}: {exportToAdd.ObjectName.Instanced} is already in the sequence.");
+                    return;
+                }
+
+                if (SelectedSequence != null && (exportToAdd == SelectedSequence || IsSelfOrAncestor(exportToAdd, SelectedSequence)))
+                {
+                    MessageBox.Show(this,
+                        $"Cannot add #{exportToAdd.UIndex}: {exportToAdd.ObjectName.Instanced} to itself or a descendant sequence (would create a cycle).",
+                        "Invalid sequence object", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
 
@@ -7493,9 +8004,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 {
                     uIndex = exportEntry.UIndex;
                 }
-                else if (obj is SAction sAction && sAction.Varlinks.Any() && sAction.Varlinks[0].Links.Any())
+                else if (obj is SAction sAction && sAction.Varlinks.Any() && sAction.Varlinks[0].Links.Any()
+                         && Pcc.TryGetUExport(sAction.Varlinks[0].Links[0], out ExportEntry linkedInterp)
+                         && linkedInterp.IsA("InterpData"))
                 {
-                    uIndex = sAction.Varlinks[0].Links[0];
+                    uIndex = linkedInterp.UIndex;
                 }
                 else
                 {
@@ -7510,7 +8023,10 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 var p = new InterpEditor.InterpEditorWindow();
                 p.Show();
                 p.LoadFile(Pcc.FilePath);
-                p.SelectedInterpData = Pcc.GetUExport(uIndex);
+                if (p.Pcc != null && p.Pcc.TryGetUExport(uIndex, out ExportEntry targetInterpData))
+                {
+                    p.SelectedInterpData = targetInterpData;
+                }
             }
         }
 
@@ -7591,6 +8107,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             ExportEntry[] groups = interpData.GetProperty<ArrayProperty<ObjectProperty>>("InterpGroups")?
                 .Select(reference => interpData.FileRef.TryGetUExport(reference.Value, out ExportEntry group) ? group : null)
                 .Where(group => group?.ClassName == "InterpGroup")
+                .DistinctBy(group => group.UIndex)
                 .ToArray() ?? [];
             if (groups.Length == 0)
             {
@@ -7632,7 +8149,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     if (File.Exists(convFilePath))
                     {
                         using var convFile = MEPackageHandler.OpenMEPackage(convFilePath);
-                        var convExport = convFile.Exports.FirstOrDefault(x => x.ObjectName == convImport.ObjectName);
+                        var convExport = convFile.Exports.FirstOrDefault(x => x.IsA("BioConversation") && x.ObjectName == convImport.ObjectName);
                         if (convExport != null)
                         {
                             AllowWindowRefocus =
@@ -7641,11 +8158,12 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                             return;
                         }
                     }
-                    else if (EntryImporter.ResolveImport(convImport, new PackageCache()) is ExportEntry fauxExport)
+
+                    using var resolveCache = new PackageCache();
+                    if (EntryImporter.ResolveImport(convImport, resolveCache) is ExportEntry fauxExport)
                     {
                         using var convFile = MEPackageHandler.OpenMEPackage(fauxExport.FileRef.FilePath);
-                        var convExport = convFile.GetUExport(fauxExport.UIndex);
-                        if (convExport != null)
+                        if (convFile.TryGetUExport(fauxExport.UIndex, out ExportEntry convExport))
                         {
                             AllowWindowRefocus =
                                 false; //prevents flicker effect when windows try to focus and then package editor activates
@@ -7709,19 +8227,15 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private void GoToExport(int UIndex)
         {
-            if (Pcc != null)
+            if (Pcc != null && Pcc.TryGetUExport(UIndex, out ExportEntry exp))
             {
-                ExportEntry exp = Pcc.GetUExport(UIndex);
-                if (exp != null)
+                if (!IsLoaded && !(isEmbedded && isEmbeddedContentLoaded))
                 {
-                    if (!IsLoaded && !(isEmbedded && isEmbeddedContentLoaded))
-                    {
-                        ExportQueuedForFocusing = exp;
-                    }
-                    else
-                    {
-                        GoToExport(exp);
-                    }
+                    ExportQueuedForFocusing = exp;
+                }
+                else
+                {
+                    GoToExport(exp);
                 }
             }
         }
@@ -7798,7 +8312,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                         //This is our sequence
                         if (TreeViewRootNodes.SelectMany(node => node.FlattenTree()).FirstOrDefault(node => node.UIndex == sequence.UIndex) is not { } sequenceNode)
                         {
-                            return false;
+                            continue;
                         }
                         SelectedItem = sequenceNode;
                         CurrentObjects_ListBox.SelectedItem =
@@ -7841,11 +8355,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                 if (Pcc.Game is MEGame.LE1)
                 {
-                    plotFiles = MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
-                        .OrderByDescending(dir => MELoadedDLC.GetMountPriority(dir, Pcc.Game))
-                        //.Select(dir => Path.Combine(dir, "CookedPCConsole", $"Startup_{MELoadedDLC.GetDLCNameFromDir(dir)}_INT.pcc")) // TODO: implement once ME1 DLC folders work
-                        .Append(Path.Combine(MEDirectories.GetCookedPath(Pcc.Game), "BIOC_Materials.pcc"))
-                        .Where(File.Exists);
+                    string baseMaterials = Path.Combine(MEDirectories.GetCookedPath(Pcc.Game), "BIOC_Materials.pcc");
+                    plotFiles = File.Exists(baseMaterials) ? [baseMaterials] : [];
                 }
 
                 if (Pcc.Game is MEGame.ME1)
@@ -7858,10 +8369,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                         .Where(File.Exists);
                 }
 
-                if (stateEventKey != 0 && plotFiles.Any())
+                var materializedPlotFiles = plotFiles.ToList();
+                if (stateEventKey != 0 && materializedPlotFiles.Count > 0)
                 {
                     string filePath = null;
-                    foreach (var plotFile in plotFiles)
+                    foreach (var plotFile in materializedPlotFiles)
                     {
                         using IMEPackage pcc = MEPackageHandler.OpenMEPackage(plotFile);
                         if (StateEventMapView.TryFindStateEventMap(pcc, out ExportEntry export))
@@ -7870,6 +8382,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                             if (stateEventMap.StateEvents.ContainsKey(stateEventKey))
                             {
                                 filePath = plotFile;
+                                break;
                             }
                         }
                     }
@@ -7932,22 +8445,57 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             if (CurrentObjects_ListBox.SelectedItem is SVar sVar)
             {
-                if (EntrySelector.GetEntry<ExportEntry>(this, Pcc) is ExportEntry export)
+                if (EntrySelector.GetEntry<ExportEntry>(this, Pcc,
+                        "Select a variable in this sequence to repoint references to",
+                        exp => CurrentObjects.Any(x => x is SVar && x.Export == exp)) is ExportEntry export)
                 {
-                    if (CurrentObjects.All(x => x.Export != export))
+                    if (!CurrentObjects.Any(x => x is SVar && x.Export == export))
                     {
-                        MessageBox.Show(
-                            $"#{export.UIndex} {export.ObjectName.Instanced}  is not part of this sequence, and can't be repointed to.");
+                        MessageBox.Show(this,
+                            $"#{export.UIndex} {export.ObjectName.Instanced} is not a variable in this sequence, and can't be repointed to.");
                         return;
                     }
 
-                    var sequence =
-                        sVar.Export.FileRef.GetUExport(sVar.Export.GetProperty<ObjectProperty>("ParentSequence").Value);
+                    ExportEntry sequence = null;
+                    if (sVar.Export.GetProperty<ObjectProperty>("ParentSequence") is { } parentSeqProp)
+                    {
+                        sVar.Export.FileRef.TryGetUExport(parentSeqProp.Value, out sequence);
+                    }
+                    sequence ??= SelectedSequence;
+                    if (sequence == null)
+                    {
+                        return;
+                    }
+
+                    if (sequence.IsA("SFXSceneShopGameData"))
+                    {
+                        var nodes = sequence.GetProperty<ArrayProperty<ObjectProperty>>("m_aNodes");
+                        if (nodes != null)
+                        {
+                            foreach (var nodeRef in nodes)
+                            {
+                                if (!sVar.Export.FileRef.TryGetUExport(nodeRef.Value, out var nodeExp)) continue;
+                                if (nodeExp.GetProperty<ObjectProperty>("m_pLinkedScene") is { } linkedScene
+                                    && linkedScene.Value == sVar.Export.UIndex)
+                                {
+                                    nodeExp.WriteProperty(new ObjectProperty(export.UIndex, "m_pLinkedScene"));
+                                }
+                            }
+                        }
+                        RefreshView();
+                        return;
+                    }
+
                     var sequenceObjects = sequence.GetProperty<ArrayProperty<ObjectProperty>>("SequenceObjects");
+                    if (sequenceObjects == null)
+                    {
+                        return;
+                    }
+
                     foreach (var seqObjRef in sequenceObjects)
                     {
+                        if (!sVar.Export.FileRef.TryGetUExport(seqObjRef.Value, out var seqObj)) continue;
                         var saveProps = false;
-                        var seqObj = sVar.Export.FileRef.GetUExport(seqObjRef.Value);
                         var props = seqObj.GetProperties();
                         var variableLinks = props.GetProp<ArrayProperty<StructProperty>>("VariableLinks");
                         if (variableLinks != null)
@@ -8038,14 +8586,21 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             if (CurrentObjects_ListBox.SelectedItem is SAction sAction &&
                 sAction.Export.ClassName == "SeqAct_Log")
             {
+                var varLinks = KismetHelper.GetVariableLinksOfNode(sAction.Export);
+                var stringVarLink = varLinks.FirstOrDefault(x => x.LinkDesc == "String");
+                if (stringVarLink == null)
+                {
+                    MessageBox.Show(this, "This SeqAct_Log does not have a 'String' variable link.",
+                        "Cannot add log string", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
                 var result = PromptDialog.Prompt(this, "Enter the string to log", "Enter string");
                 if (!string.IsNullOrWhiteSpace(result))
                 {
                     var newSeqObj = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqVar_String");
                     newSeqObj.WriteProperty(new StrProperty(result, "StrValue"));
                     KismetHelper.AddObjectToSequence(newSeqObj, SelectedSequence);
-                    var varLinks = KismetHelper.GetVariableLinksOfNode(sAction.Export);
-                    var stringVarLink = varLinks.First(x => x.LinkDesc == "String");
                     stringVarLink.LinkedNodes.Add(newSeqObj);
                     KismetHelper.WriteVariableLinksToNode(sAction.Export, varLinks);
                 }
@@ -8059,74 +8614,72 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 var result = PromptDialog.Prompt(this, "Enter the string to log alongside this", "Enter string");
                 if (!string.IsNullOrWhiteSpace(result))
                 {
+                    using var cache = new PackageCache();
                     // Create the log object and add it to the sequence
-                    var seqLogObj = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqAct_Log");
+                    var seqLogObj = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqAct_Log", cache);
                     KismetHelper.AddObjectToSequence(seqLogObj, SelectedSequence);
 
                     // Create user string SeqVar
-                    var newSeqObj = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqVar_String");
+                    var newSeqObj = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqVar_String", cache);
                     newSeqObj.WriteProperty(new StrProperty(result, "StrValue"));
                     KismetHelper.AddObjectToSequence(newSeqObj, SelectedSequence);
 
                     // Attach the user string SeqVar and the selected item to the log.
-
-                    // String
                     var varLinks = KismetHelper.GetVariableLinksOfNode(seqLogObj);
-                    var stringVarLink = varLinks.First(x => x.LinkDesc == "String");
-                    stringVarLink.LinkedNodes.Add(newSeqObj);
+                    var stringVarLink = varLinks.FirstOrDefault(x => x.LinkDesc == "String");
+                    stringVarLink?.LinkedNodes.Add(newSeqObj);
 
                     VarLinkInfo linkToAttachTo = null;
                     var typeName = sVar.Export.ClassName;
                     var game = sVar.Export.Game;
 
                     // Use expected type
-                    if (typeName is "SeqVar_External" or "SeqVar_ScopedNamed")
+                    if (typeName is "SeqVar_External" or "SeqVar_ScopedNamed" or "SeqVar_Named")
                     {
                         // Just default to object if we can't find the type
                         typeName = sVar.Export.GetProperty<ObjectProperty>("ExpectedType")?.ResolveToEntry(sVar.Export.FileRef)?.ObjectName.Name ?? "SeqVar_Object";
                     }
 
+                    if (GlobalUnrealObjectInfo.IsA(typeName, "SeqVar_String", game))
+                    {
+                        linkToAttachTo = varLinks.FirstOrDefault(x => x.LinkDesc == "String");
+                    }
+                    else if (GlobalUnrealObjectInfo.IsA(typeName, "SeqVar_Float", game))
+                    {
+                        linkToAttachTo = varLinks.FirstOrDefault(x => x.LinkDesc == "Float");
+                    }
+                    else if (GlobalUnrealObjectInfo.IsA(typeName, "SeqVar_Bool", game))
+                    {
+                        linkToAttachTo = varLinks.FirstOrDefault(x => x.LinkDesc == "Bool");
+                    }
+                    else if (GlobalUnrealObjectInfo.IsA(typeName, "SeqVar_Object", game))
+                    {
+                        linkToAttachTo = varLinks.FirstOrDefault(x => x.LinkDesc == "Object");
+                    }
+                    else if (GlobalUnrealObjectInfo.IsA(typeName, "SeqVar_Int", game))
+                    {
+                        linkToAttachTo = varLinks.FirstOrDefault(x => x.LinkDesc == "Int");
+                    }
+                    else if (GlobalUnrealObjectInfo.IsA(typeName, "SeqVar_Name", game))
+                    {
+                        linkToAttachTo = varLinks.FirstOrDefault(x => x.LinkDesc == "Name");
+                    }
+                    else if (GlobalUnrealObjectInfo.IsA(typeName, "SeqVar_Vector", game))
+                    {
+                        linkToAttachTo = varLinks.FirstOrDefault(x => x.LinkDesc == "Vector");
+                    }
+                    else if (GlobalUnrealObjectInfo.IsA(typeName, "SeqVar_ObjectList", game))
+                    {
+                        linkToAttachTo = varLinks.FirstOrDefault(x => x.LinkDesc == "Obj List");
+                    }
 
-                    if (GlobalUnrealObjectInfo.IsA(typeName,"SeqVar_String", game))
+                    if (linkToAttachTo != null)
                     {
-                        linkToAttachTo = varLinks.First(x => x.LinkDesc == "String");
-                    }
-                    else if (GlobalUnrealObjectInfo.IsA(typeName,"SeqVar_Float", game))
-                    {
-                        linkToAttachTo = varLinks.First(x => x.LinkDesc == "Float");
-                    }
-                    else if (GlobalUnrealObjectInfo.IsA(typeName,"SeqVar_Bool", game))
-                    {
-                        linkToAttachTo = varLinks.First(x => x.LinkDesc == "Bool");
-                    }
-                    else if (GlobalUnrealObjectInfo.IsA(typeName,"SeqVar_Object", game))
-                    {
-                        linkToAttachTo = varLinks.First(x => x.LinkDesc == "Object");
-                    }
-                    else if (GlobalUnrealObjectInfo.IsA(typeName,"SeqVar_Int", game))
-                    {
-                        linkToAttachTo = varLinks.First(x => x.LinkDesc == "Int");
-                    }
-                    else if (GlobalUnrealObjectInfo.IsA(typeName,"SeqVar_Name", game))
-                    {
-                        linkToAttachTo = varLinks.First(x => x.LinkDesc == "Name");
-                    }
-                    else if (GlobalUnrealObjectInfo.IsA(typeName,"SeqVar_Vector", game))
-                    {
-                        linkToAttachTo = varLinks.First(x => x.LinkDesc == "Vector");
-                    }
-                    else if (GlobalUnrealObjectInfo.IsA(typeName,"SeqVar_ObjectList", game))
-                    {
-                        linkToAttachTo = varLinks.First(x => x.LinkDesc == "Obj List");
-                    }
-
-                    if (linkToAttachTo == null)
-                    {
-                        Debugger.Break();
+                        linkToAttachTo.LinkedNodes.Add(sVar.Export);
                     }
                     else
                     {
-                        linkToAttachTo.LinkedNodes.Add(sVar.Export);
+                        Debug.WriteLine($"CreateSeqLogForObject_Click: No matching SeqAct_Log variable link for type '{typeName}'.");
                     }
 
                     // Write the links
@@ -8143,12 +8696,13 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 true);
             if (!string.IsNullOrWhiteSpace(result))
             {
+                using var cache = new PackageCache();
                 // Create the log object and add it to the sequence
-                var seqLogObj = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqAct_Log");
+                var seqLogObj = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqAct_Log", cache);
                 KismetHelper.AddObjectToSequence(seqLogObj, SelectedSequence);
 
                 // Create user string SeqVar
-                var newSeqObj = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqVar_String");
+                var newSeqObj = LEXSequenceObjectCreator.CreateSequenceObject(Pcc, "SeqVar_String", cache);
                 newSeqObj.WriteProperty(new StrProperty(result, "StrValue"));
                 KismetHelper.AddObjectToSequence(newSeqObj, SelectedSequence);
 
@@ -8166,10 +8720,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             {
                 // Get class of the object
                 var objClass = obj.Export.Class;
-                string className = objClass.ClassName;
+                string className = obj.Export.ClassName;
                 if (objClass is ImportEntry imp)
                 {
-                    objClass = EntryImporter.ResolveImport(imp, new PackageCache());
+                    using var cache = new PackageCache();
+                    objClass = EntryImporter.ResolveImport(imp, cache);
                 }
 
                 if (objClass != null)
@@ -8183,7 +8738,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 }
                 else
                 {
-                    MessageBox.Show($"Could not determine where class '{className}' is defined.",
+                    MessageBox.Show(this, $"Could not determine where class '{className}' is defined.",
                         "Cannot locate class");
                 }
             }
@@ -8383,31 +8938,48 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             {
                 var seqExp = sAction.Export;
 
-                // We're going to have to modify the package to get this to work, unfortunately...
-
-                // Remove object reference
+                // Save original state so cancelling or failing extraction restores the sequence cleanly
                 var props = seqExp.GetProperties();
+                var originalIdxLink = seqExp.idxLink;
+                bool hadChanges = seqExp.EntryHasPendingChanges;
+                bool hadHeaderChanges = seqExp.HeaderChanged;
+
+                void RestoreSequence()
+                {
+                    seqExp.WriteProperties(props);
+                    seqExp.idxLink = originalIdxLink;
+                    seqExp.HeaderChanged = hadHeaderChanges;
+                    seqExp.EntryHasPendingChanges = hadChanges;
+                }
+
                 seqExp.RemoveProperty("ParentSequence");
                 KismetHelper.RemoveAllLinks(seqExp);
-                var originalIdxLink = seqExp.idxLink;
-
-                // Set to root
                 seqExp.idxLink = 0;
 
-                SharedPackageTools.ExtractEntryToNewPackage(seqExp, x =>
+                bool extractionStarted = false;
+                try
                 {
-                    if (x)
+                    SharedPackageTools.ExtractEntryToNewPackage(seqExp, x =>
                     {
-                        SetBusy();
-                    }
-                    else
+                        if (x)
+                        {
+                            extractionStarted = true;
+                            SetBusy();
+                        }
+                        else
+                        {
+                            RestoreSequence();
+                            EndBusy();
+                        }
+                    }, x => BusyText = x, entryDoubleClick, this);
+                }
+                finally
+                {
+                    if (!extractionStarted)
                     {
-                        // Restore
-                        seqExp.WriteProperties(props);
-                        seqExp.idxLink = originalIdxLink;
-                        EndBusy();
+                        RestoreSequence();
                     }
-                }, x => BusyText = x, entryDoubleClick, this);
+                }
             }
         }
 
@@ -8428,15 +9000,23 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 if (PromptForPositiveCount("How many outlinks would you like to add?",
                         "Add switch outlinks", "1") is int howManyToAdd)
                 {
-
                     var sw = sAction.Export;
-                    var currentIdx = KismetHelper.GetOutputLinksOfNode(sw).Count;
+                    var props = sw.GetProperties();
+                    var outputLinks = props.GetProp<ArrayProperty<StructProperty>>("OutputLinks")
+                                      ?? GetOrCreateEditableNamedLinkArray(sw, "OutputLinks")
+                                      ?? new ArrayProperty<StructProperty>("OutputLinks");
+                    int currentIdx = outputLinks.Count;
                     for (int i = 0; i < howManyToAdd; i++)
                     {
-                        KismetHelper.CreateNewOutputLink(sw, $"Link {++currentIdx}", null);
+                        string label = $"Link {++currentIdx}";
+                        if (CreateNamedLinkStruct(sw, "OutputLinks", label) is { } linkStruct)
+                        {
+                            outputLinks.Add(linkStruct);
+                        }
                     }
-
-                    sw.WriteProperty(new IntProperty(currentIdx, "LinkCount"));
+                    props.AddOrReplaceProp(outputLinks);
+                    props.AddOrReplaceProp(new IntProperty(currentIdx, "LinkCount"));
+                    sw.WriteProperties(props);
                 }
             }
         }
@@ -8504,6 +9084,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             return null;
         }
 
+        private IMEPackage lastMetadataLoadedPcc;
+
         /// <summary>
         /// Builds the InterpData tree view for the given InterpData export.
         /// </summary>
@@ -8511,18 +9093,34 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             ClearInterpDataTree();
 
-            if (interpDataExport == null || Pcc == null)
+            if (interpDataExport == null || Pcc == null || interpDataExport.IsTrash())
             {
                 InterpData_InterpreterWPF.UnloadExport();
                 InterpData_MetadataEditor.UnloadExport();
                 return;
             }
 
-            InterpData_MetadataEditor.LoadPccData(Pcc);
+            if (lastMetadataLoadedPcc != Pcc)
+            {
+                InterpData_MetadataEditor.LoadPccData(Pcc);
+                lastMetadataLoadedPcc = Pcc;
+            }
 
-            var childrenByParent = Pcc.Exports
-                .GroupBy(x => x.idxLink)
-                .ToDictionary(g => g.Key, g => g.OrderBy(x => x.UIndex).ToList());
+            // Collect only descendants of interpDataExport (Pcc.Exports is already in ascending UIndex order)
+            var childrenByParent = new Dictionary<int, List<ExportEntry>>();
+            int rootUIndex = interpDataExport.UIndex;
+            foreach (ExportEntry exp in Pcc.Exports)
+            {
+                if (exp.UIndex != rootUIndex && (exp.idxLink == rootUIndex || exp.IsDescendantOf(interpDataExport)))
+                {
+                    if (!childrenByParent.TryGetValue(exp.idxLink, out var list))
+                    {
+                        list = new List<ExportEntry>();
+                        childrenByParent[exp.idxLink] = list;
+                    }
+                    list.Add(exp);
+                }
+            }
 
             var root = BuildInterpDataTreeNode(interpDataExport, null, new HashSet<int>(), childrenByParent);
             if (root == null)
@@ -8537,8 +9135,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             if (selectRoot)
             {
                 root.IsSelected = true;
-                InterpData_InterpreterWPF.LoadExport(interpDataExport);
-                InterpData_MetadataEditor.LoadExport(interpDataExport);
+                if (InterpData_InterpreterWPF.CurrentLoadedExport != interpDataExport)
+                {
+                    InterpData_InterpreterWPF.LoadExport(interpDataExport);
+                }
+                if (InterpData_MetadataEditor.CurrentLoadedExport != interpDataExport)
+                {
+                    InterpData_MetadataEditor.LoadExport(interpDataExport);
+                }
             }
         }
 
@@ -8578,7 +9182,10 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             }
 
             InterpDataTreeNodes.ClearEx();
-            InterpData_MetadataEditor.UnloadExport();
+            if (suppressInterpDataInterpreterUnloadDepth == 0)
+            {
+                InterpData_MetadataEditor.UnloadExport();
+            }
         }
 
         private ExportEntry GetSelectedInterpDataTreeExport()
@@ -8588,8 +9195,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
         private ExportEntry _interpDataContextExport;
 
+        private void InterpDataTreeContextMenu_Closed(object sender, RoutedEventArgs e)
+        {
+            _interpDataContextExport = null;
+        }
+
         private void InterpDataTreeView_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
+            _interpDataContextExport = null;
             if (e.NewValue is TreeViewEntry { Entry: ExportEntry export })
             {
                 InterpData_InterpreterWPF.LoadExport(export);
@@ -8661,6 +9274,12 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 {
                     selectedNode.IsSelected = true;
                     selectedNode.ExpandParents();
+                    if (selectedNode.Entry is ExportEntry selectedExport)
+                    {
+                        // Virtualized TreeView may not synchronously raise SelectedItemChanged for newly constructed nodes
+                        InterpData_InterpreterWPF.LoadExport(selectedExport);
+                        InterpData_MetadataEditor.LoadExport(selectedExport);
+                    }
                 }
             }
             finally
@@ -8692,6 +9311,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         private void Sequences_TreeView_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (e.OriginalSource is not DependencyObject source)
+            {
+                return;
+            }
+
+            // Allow right-clicking inside the active inline rename TextBox without stealing focus or aborting the edit
+            if (inlineSequenceNameEditor != null
+                && source is System.Windows.Media.Visual visual
+                && (visual == inlineSequenceNameEditor || inlineSequenceNameEditor.IsAncestorOf(visual)))
             {
                 return;
             }
@@ -8794,7 +9421,10 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     var p = new InterpEditor.InterpEditorWindow();
                     p.Show();
                     p.LoadFile(Pcc.FilePath);
-                    p.SelectedInterpData = interpDataExport;
+                    if (p.Pcc != null && p.Pcc.TryGetUExport(interpDataExport.UIndex, out ExportEntry targetInterpData))
+                    {
+                        p.SelectedInterpData = targetInterpData;
+                    }
                 }
             }
         }
@@ -8857,7 +9487,12 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                         var dialog = new Dialogs.ShiftInterpTrackDialog();
                         if (dialog.ShowDialog() == true)
                         {
-                            var interpTrackMoves = export.FileRef.Exports.Where(x => x.ClassName == "InterpTrackMove" && x.IsDescendantOf(export));
+                            var interpTrackMoves = InterpDataTreeNodes
+                                .SelectMany(root => root.FlattenTree())
+                                .Select(n => n.Entry)
+                                .OfType<ExportEntry>()
+                                .Where(x => x.ClassName == "InterpTrackMove")
+                                .ToList();
                             foreach (var trackMove in interpTrackMoves)
                             {
                                 if (!dialog.Parameters.IncludeAnchorObjectMoves)
@@ -8908,19 +9543,29 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     break;
                 case "FindReferences":
                     SetBusy("Finding references...");
-                    Task.Run(() => export.GetEntriesThatReferenceThisOne()).ContinueWith(prevTask =>
+                    Task.Run(() => export.GetEntriesThatReferenceThisOne()).ContinueWithOnUIThread(prevTask =>
                     {
-                        Dispatcher.Invoke(() =>
+                        if (isDisposed)
                         {
-                            EndBusy();
-                            var dlg = new ListDialog(
-                                prevTask.Result.SelectMany(kvp => kvp.Value.Select(refName =>
-                                    new EntryStringPair(kvp.Key, $"#{kvp.Key.UIndex} {kvp.Key.ObjectName.Instanced}: {refName}"))).ToList(),
-                                $"{prevTask.Result.Count} Objects that reference #{export.UIndex} {export.InstancedFullPath}",
-                                "There may be additional references to this object in the unparsed binary of some objects",
-                                this);
-                            dlg.Show();
-                        });
+                            return;
+                        }
+
+                        EndBusy();
+                        if (prevTask.IsFaulted)
+                        {
+                            MessageBox.Show(this,
+                                $"Error finding references:\n{prevTask.Exception?.GetBaseException().Message}",
+                                "Find references failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                            return;
+                        }
+
+                        var dlg = new ListDialog(
+                            prevTask.Result.SelectMany(kvp => kvp.Value.Select(refName =>
+                                new EntryStringPair(kvp.Key, $"#{kvp.Key.UIndex} {kvp.Key.ObjectName.Instanced}: {refName}"))).ToList(),
+                            $"{prevTask.Result.Count} Objects that reference #{export.UIndex} {export.InstancedFullPath}",
+                            "There may be additional references to this object in the unparsed binary of some objects",
+                            this);
+                        dlg.Show();
                     });
                     break;
                 case "Reindex":
@@ -8932,6 +9577,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                     string prefixToReindex = export.ParentInstancedFullPath;
                     string objectName = export.ObjectName.Name;
+                    int parentIdxLink = export.idxLink;
                     if (MessageBox.Show(
                             $"Confirm reindexing of all exports named {objectName} within:\n{(string.IsNullOrEmpty(prefixToReindex) ? "Package file root" : prefixToReindex)}",
                             "Confirm Reindexing", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
@@ -8939,7 +9585,9 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                         int index = 1;
                         foreach (ExportEntry e in export.FileRef.Exports)
                         {
-                            if (objectName == e.ObjectName.Name && e.ParentInstancedFullPath == prefixToReindex && !e.IsClass)
+                            if (e.idxLink == parentIdxLink
+                                && !e.IsClass
+                                && string.Equals(objectName, e.ObjectName.Name, StringComparison.OrdinalIgnoreCase))
                             {
                                 e.indexValue = index++;
                             }
@@ -9011,8 +9659,23 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     break;
                 }
                 case "RestoreExport":
+                    SetBusy("Finding unmodded candidates...");
                     Task.Run(() => SharedPackageTools.GetUnmoddedCandidatesForPackage(this)).ContinueWithOnUIThread(foundCandidates =>
                     {
+                        if (isDisposed)
+                        {
+                            return;
+                        }
+
+                        EndBusy();
+                        if (foundCandidates.IsFaulted)
+                        {
+                            MessageBox.Show(this,
+                                $"Could not search for unmodded candidates:\n{foundCandidates.Exception?.GetBaseException().Message}",
+                                "Restore export failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                            return;
+                        }
+
                         if (!foundCandidates.Result.Any())
                         {
                             MessageBox.Show(this, "Cannot find any candidates for this file!");
@@ -9027,30 +9690,95 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                             return;
                         }
 
-                        using var restorePackage = MEPackageHandler.OpenMEPackage(choice, forceLoadFromDisk: true);
-                        export.Data = restorePackage.GetUExport(export.UIndex).Data;
-                        RefreshInterpDataTreePreserveState(export.UIndex);
+                        IMEPackage restorePackage = null;
+                        if (foundCandidates.Result.DiskFiles.Contains(choice))
+                        {
+                            restorePackage = MEPackageHandler.OpenMEPackage(choice, forceLoadFromDisk: true);
+                        }
+                        else if (foundCandidates.Result.SFARPackageStreams.TryGetValue(choice, out Stream packageStream))
+                        {
+                            if (packageStream.CanSeek)
+                            {
+                                packageStream.Position = 0;
+                            }
+                            restorePackage = MEPackageHandler.OpenMEPackageFromStream(packageStream, Pcc?.FilePath);
+                        }
+
+                        using (restorePackage)
+                        {
+                            if (restorePackage == null)
+                            {
+                                MessageBox.Show(this, "Could not open the selected unmodded package.");
+                                return;
+                            }
+
+                            if (!restorePackage.TryGetUExport(export.UIndex, out ExportEntry sourceExport))
+                            {
+                                MessageBox.Show(this,
+                                    $"Export #{export.UIndex} does not exist in the selected unmodded package.",
+                                    "Cannot restore export", MessageBoxButton.OK, MessageBoxImage.Warning);
+                                return;
+                            }
+
+                            if (!string.Equals(sourceExport.ClassName, export.ClassName, StringComparison.Ordinal))
+                            {
+                                MessageBox.Show(this,
+                                    $"Export #{export.UIndex} has class '{sourceExport.ClassName}' in the unmodded package, which does not match '{export.ClassName}'.",
+                                    "Cannot restore export", MessageBoxButton.OK, MessageBoxImage.Warning);
+                                return;
+                            }
+
+                            export.Data = sourceExport.Data;
+                            RefreshInterpDataTreePreserveState(export.UIndex);
+                        }
                     });
                     break;
                 case "Trash":
-                    if (InterpDataTreeView?.SelectedItem is TreeViewEntry selected)
+                {
+                    TreeViewEntry targetNode = InterpDataTreeNodes
+                        .SelectMany(root => root.FlattenTree())
+                        .FirstOrDefault(n => n.Entry == export)
+                        ?? InterpDataTreeView?.SelectedItem as TreeViewEntry;
+                    if (targetNode != null)
                     {
-                        int fallbackUIndex = selected.Parent?.UIndex ?? export.UIndex;
-                        var itemsToTrash = selected.FlattenTree().Select(tv => tv.Entry).Where(x => x is not null).ToList();
+                        bool isRootInterpData = targetNode.Parent == null;
+                        int? fallbackUIndex = targetNode.Parent?.UIndex;
+                        if (export.Parent is ExportEntry parentExport)
+                        {
+                            MatineeHelper.RemoveFromParentInterpList(export, parentExport);
+                        }
+                        var itemsToTrash = targetNode.FlattenTree().Select(tv => tv.Entry).Where(x => x is not null).ToList();
                         EntryPruner.TrashEntries(export.FileRef, itemsToTrash);
-                        RefreshInterpDataTreePreserveState(fallbackUIndex);
+                        if (isRootInterpData)
+                        {
+                            ClearInterpDataTree();
+                            InterpData_InterpreterWPF.UnloadExport();
+                            InterpData_MetadataEditor.UnloadExport();
+                            InterpDataTab.Visibility = Visibility.Collapsed;
+                        }
+                        else
+                        {
+                            RefreshInterpDataTreePreserveState(fallbackUIndex);
+                        }
                     }
                     break;
+                }
                 case "SetIndicesInTreeToZero":
-                    if (InterpDataTreeView?.SelectedItem is TreeViewEntry selectedForZero)
+                {
+                    TreeViewEntry targetNode = InterpDataTreeNodes
+                        .SelectMany(root => root.FlattenTree())
+                        .FirstOrDefault(n => n.Entry == export)
+                        ?? InterpDataTreeView?.SelectedItem as TreeViewEntry;
+                    if (targetNode != null)
                     {
-                        foreach (var entry in selectedForZero.FlattenTree().Select(tv => tv.Entry).Where(x => x is not null))
+                        foreach (var entry in targetNode.FlattenTree().Select(tv => tv.Entry).Where(x => x is not null))
                         {
                             entry.indexValue = 0;
                         }
-                        RefreshInterpDataTreePreserveState(selectedForZero.UIndex);
+                        RefreshInterpDataTreePreserveState(targetNode.UIndex);
                     }
                     break;
+                }
                 case "ExportAllData":
                 case "ExportBinaryData":
                 {

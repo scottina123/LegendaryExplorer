@@ -34,20 +34,21 @@ public partial class SequenceEditorWPF
 
     private void ApplySequenceTreeFilter()
     {
+        var parsed = SequencePanelFilter.Parse(sequencesFilterText);
         foreach (var root in TreeViewRootNodes)
         {
-            ApplySequenceTreeFilter(root);
+            ApplySequenceTreeFilter(root, parsed);
         }
 
-        if (sequencesFilterText.Length == 0)
+        if (parsed.IsEmpty)
         {
             sequenceExpansionBeforeFilter.Clear();
         }
     }
 
-    private bool ApplySequenceTreeFilter(TreeViewEntry node)
+    private bool ApplySequenceTreeFilter(TreeViewEntry node, SequencePanelFilter.ParsedFilter filter)
     {
-        bool filtering = sequencesFilterText.Length > 0;
+        bool filtering = !filter.IsEmpty;
         if (filtering)
         {
             sequenceExpansionBeforeFilter.TryAdd(node, node.IsExpanded);
@@ -56,12 +57,22 @@ public partial class SequenceEditorWPF
         bool hasVisibleChild = false;
         foreach (var child in node.Sublinks)
         {
-            hasVisibleChild |= ApplySequenceTreeFilter(child);
+            hasVisibleChild |= ApplySequenceTreeFilter(child, filter);
+        }
+
+        string displayLabel = node.DisplayName;
+        if (!string.IsNullOrEmpty(displayLabel) && displayLabel.StartsWith('#'))
+        {
+            int colonIdx = displayLabel.IndexOf(": ", StringComparison.Ordinal);
+            if (colonIdx >= 0)
+            {
+                displayLabel = displayLabel[(colonIdx + 2)..];
+            }
         }
 
         node.IsVisibleInTree = hasVisibleChild
-            || SequencePanelFilter.Matches(node.DisplayName, node.UIndex, sequencesFilterText)
-            || SequencePanelFilter.Matches(node.Entry?.ObjectName.Instanced, node.UIndex, sequencesFilterText);
+            || filter.Matches(displayLabel, node.UIndex)
+            || filter.Matches(node.Entry?.ObjectName.Instanced, node.UIndex);
 
         if (filtering && hasVisibleChild)
         {
@@ -78,22 +89,59 @@ public partial class SequenceEditorWPF
 
 internal static class SequencePanelFilter
 {
-    internal static bool Matches(string name, int uIndex, string filter)
+    internal readonly struct ParsedFilter
     {
-        if (string.IsNullOrWhiteSpace(filter))
+        public readonly string Text;
+        public readonly bool IsEmpty;
+        public readonly bool HasExportId;
+        public readonly bool IsExplicitIndex;
+        public readonly int ExportId;
+
+        public ParsedFilter(string filter)
         {
-            return true;
+            if (string.IsNullOrWhiteSpace(filter))
+            {
+                Text = string.Empty;
+                IsEmpty = true;
+                HasExportId = false;
+                IsExplicitIndex = false;
+                ExportId = 0;
+                return;
+            }
+
+            Text = filter.Trim();
+            IsEmpty = false;
+            IsExplicitIndex = Text.StartsWith('#');
+            string indexText = IsExplicitIndex ? Text[1..] : Text;
+            HasExportId = int.TryParse(indexText, NumberStyles.Integer, CultureInfo.InvariantCulture, out ExportId);
         }
 
-        filter = filter.Trim();
-        string indexText = filter.StartsWith('#') ? filter[1..] : filter;
-        if (int.TryParse(indexText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int exportId))
+        public bool Matches(string name, int uIndex)
         {
-            return uIndex == exportId;
-        }
+            if (IsEmpty)
+            {
+                return true;
+            }
 
-        return name?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true;
+            if (HasExportId)
+            {
+                if (uIndex == ExportId)
+                {
+                    return true;
+                }
+                if (IsExplicitIndex)
+                {
+                    return false;
+                }
+            }
+
+            return name?.Contains(Text, StringComparison.OrdinalIgnoreCase) == true;
+        }
     }
+
+    internal static ParsedFilter Parse(string filter) => new(filter);
+
+    internal static bool Matches(string name, int uIndex, string filter) => Parse(filter).Matches(name, uIndex);
 }
 
 public sealed class SequencePanelFilterVisibilityConverter : IMultiValueConverter

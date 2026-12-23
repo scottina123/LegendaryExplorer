@@ -25,7 +25,6 @@
         Icon="pack://application:,,,/Tools/Icons/16x16/SequenceEditor_Icon_16.ico"
         Loaded="SequenceEditorWPF_Loaded"
         Closing="SequenceEditorWPF_Closing"
-        PreviewMouseDown="SequenceEditor_CommitRenameOnOutsideClick"
         Title="" Height="750" Width="1300" MinWidth="900" MinHeight="200"
         Style="{DynamicResource AudemusToolWindowStyle}">
     <Window.Resources>
@@ -67,7 +66,40 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <ContextMenu x:Key="interpDataTreeContextMenu" Opened="InterpDataTreeContextMenu_Opened">
+        <Style x:Key="SequenceTreeExpanderStyle" TargetType="{x:Type ToggleButton}">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ToggleButton}">
+                        <Border Background="Transparent" Height="16" Padding="5,5,5,5" Width="16">
+                            <Path x:Name="ExpandPath" Data="M0,0 L0,6 L6,0 z" Fill="Transparent" Stroke="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}">
+                                <Path.RenderTransform>
+                                    <RotateTransform Angle="135" CenterX="3" CenterY="3"/>
+                                </Path.RenderTransform>
+                            </Path>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="ExpandPath" Property="RenderTransform">
+                                    <Setter.Value>
+                                        <RotateTransform Angle="180" CenterX="3" CenterY="3"/>
+                                    </Setter.Value>
+                                </Setter>
+                                <Setter TargetName="ExpandPath" Property="Fill" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                                <Setter TargetName="ExpandPath" Property="Stroke" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ExpandPath" Property="Stroke" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                                <Setter TargetName="ExpandPath" Property="Fill" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <ContextMenu x:Key="interpDataTreeContextMenu" Opened="InterpDataTreeContextMenu_Opened" Closed="InterpDataTreeContextMenu_Closed">
             <MenuItem Header="View reference graph (EXPERIMENTAL)" Tag="ViewReferenceGraph" Click="InterpDataTree_PackageEditorAction_Click" />
             <MenuItem Header="Open in Interp Editor" Icon="{StaticResource InterpEditorMenuIcon}" Click="InterpDataTree_OpenInInterpEditor_Click" />
             <MenuItem Header="Open Gesture Animation Importer" Icon="{StaticResource AnimationImporterMenuIcon}" Tag="OpenGestureAnimationImporter" Click="InterpDataTree_PackageEditorAction_Click" Visibility="Collapsed" />
@@ -208,7 +240,7 @@
         <KeyBinding Key="F" Modifiers="Control" Command="{Binding SearchCommand}"/>
     </Window.InputBindings>
     <!-- This windows has a BusyIndicator, it's just tucked at the bottom, inside the Grid. It needs to be that way to not cause problems with the Piccolo control -->
-    <Grid>
+    <Grid PreviewMouseDown="SequenceEditor_CommitRenameOnOutsideClick">
         <DockPanel>
             <Menu DockPanel.Dock="Top" Style="{DynamicResource AudemusMenuBandStyle}">
                 <MenuItem Header="File" Padding="4">
@@ -355,7 +387,7 @@
 
                     <Separator/>
                     <MenuItem Header="Create new external variable" Command="{Binding DesignerCreateExternCommand}"
-                              ToolTip="Adds a new SequenceActivated event and adds the logic to use it to the sequence" />
+                              ToolTip="Adds a new SeqVar_External variable and adds its VariableLink entry to the sequence" />
                 </MenuItem>
                 <MenuItem x:Name="ExperimentsMenuItem" Header="Experiments" Padding="4">
                     <MenuItem Header="Force reload package*" Command="{Binding ForceReloadPackageCommand}" sharedUi:Bindings.VisibilityToEnabled="True" InputGestureText="Ctrl+Shift+R" ToolTip="Forcibly reloads this package file, if it was loaded from disk.&#10;This operation will drop this package out of the package sharing system across tools, be careful as edits will not sync across tools!"/>
@@ -385,7 +417,8 @@
                     </MenuItem>
                 </MenuItem>
                 <MenuItem Header="Toolbox" Padding="4" IsCheckable="True"
-                          Click="ToolboxMenuItem_Click" />
+                          IsEnabled="{Binding SelectedSequence, Converter={StaticResource NullEnabledConverter}}"
+                          IsChecked="{Binding IsExpanded, ElementName=toolBoxExpander, Mode=TwoWay}" />
                 <MenuItem Header="Open linked" Padding="4" Command="{Binding OpenHighestMountedLinkedFileCommand}" ToolTip="Open the highest mounted linked LOC_INT file when viewing a base package, or the highest mounted base package when viewing a LOC file." />
                 <MenuItem Header="Refresh" Padding="4" Command="{Binding AutoLayoutCommand}" ToolTip="Re-run auto layout for the current sequence." />
                 <MenuItem Style="{StaticResource EmbeddedMenuContentStyle}">
@@ -445,6 +478,7 @@
                                 SelectionChanged="CurrentObjectsList_SelectedItemChanged"
                                 HorizontalContentAlignment="Stretch"
                                 SelectionMode="Extended"
+                                VirtualizingStackPanel.VirtualizationMode="Recycling"
                                 PreviewMouseRightButtonDown="CurrentObjects_ListBox_PreviewMouseRightButtonDown"
                                 ContextMenu="{StaticResource currentObjectsContextMenu}"
                                 Visibility="{Binding Pcc, Converter={StaticResource NullVisibilityConverter}}">
@@ -511,6 +545,13 @@
                                                                   SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
                                             </Border>
                                             <ControlTemplate.Triggers>
+                                                <MultiTrigger>
+                                                    <MultiTrigger.Conditions>
+                                                        <Condition Property="IsMouseOver" Value="True"/>
+                                                        <Condition Property="IsSelected" Value="False"/>
+                                                    </MultiTrigger.Conditions>
+                                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                                                </MultiTrigger>
                                                 <Trigger Property="IsSelected" Value="True">
                                                     <Setter TargetName="Bd" Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
                                                     <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}"/>
@@ -524,9 +565,6 @@
                                                     <Setter TargetName="Bd" Property="Background" Value="{DynamicResource {x:Static SystemColors.InactiveSelectionHighlightBrushKey}}"/>
                                                     <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}}"/>
                                                 </MultiTrigger>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
-                                                </Trigger>
                                                 <Trigger Property="IsEnabled" Value="False">
                                                     <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
                                                 </Trigger>
@@ -550,7 +588,7 @@
                         <ColumnDefinition Width="300" />
                         <ColumnDefinition Width="1*" />
                     </Grid.ColumnDefinitions>
-                    <sharedToolControls:RecentsControl x:Name="RecentsController" Grid.Column="0" Grid.ColumnSpan="4" Visibility="{Binding Pcc, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type bases:WPFBase}},Converter={StaticResource NullVisibilityConverter}, ConverterParameter='Reversed'}"/>
+                    <sharedToolControls:RecentsControl x:Name="RecentsController" Grid.Column="0" Grid.ColumnSpan="4" Visibility="{Binding Pcc, Converter={StaticResource NullVisibilityConverter}, ConverterParameter='Reversed'}"/>
                     <DockPanel Grid.Row="0" Grid.Column="0"
                                Visibility="{Binding Pcc, Converter={StaticResource NullVisibilityConverter}}">
                         <controls:SearchBox x:Name="SequencesSearchBox" DockPanel.Dock="Top" Margin="0,0,0,3"
@@ -635,7 +673,7 @@
                                                         <RowDefinition Height="Auto"/>
                                                         <RowDefinition/>
                                                     </Grid.RowDefinitions>
-                                                    <ToggleButton x:Name="Expander" ClickMode="Press" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}" Style="{DynamicResource TreeViewItemExpanderStyle}"/>
+                                                    <ToggleButton x:Name="Expander" ClickMode="Press" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}" Style="{StaticResource SequenceTreeExpanderStyle}"/>
                                                     <Border x:Name="Bd" Grid.Column="1" Grid.ColumnSpan="2" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="true">
                                                         <ContentPresenter x:Name="PART_Header" ContentSource="Header" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
                                                     </Border>
@@ -652,6 +690,14 @@
                                                         <Setter TargetName="Bd" Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
                                                         <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}"/>
                                                     </Trigger>
+                                                    <MultiTrigger>
+                                                        <MultiTrigger.Conditions>
+                                                            <Condition Property="IsSelected" Value="true"/>
+                                                            <Condition Property="IsSelectionActive" Value="false"/>
+                                                        </MultiTrigger.Conditions>
+                                                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource {x:Static SystemColors.InactiveSelectionHighlightBrushKey}}"/>
+                                                        <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}}"/>
+                                                    </MultiTrigger>
                                                     <Trigger Property="IsEnabled" Value="false">
                                                         <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
                                                     </Trigger>
@@ -669,7 +715,7 @@
                     <GridSplitter Grid.Row="0" Grid.Column="1" Width="5" HorizontalAlignment="Stretch"
                                     Visibility="{Binding Pcc, Converter={StaticResource NullVisibilityConverter}}" />
                     <TabControl x:Name="BottomTabControl" Grid.Row="0" Grid.Column="2" Grid.ColumnSpan="2"
-                                Visibility="{Binding Pcc, Converter={StaticResource NullVisibilityConverter}, RelativeSource={RelativeSource AncestorType=Window}}">
+                                Visibility="{Binding Pcc, Converter={StaticResource NullVisibilityConverter}}">
                         <TabItem Header="Properties">
                             <exportLoaderControls:InterpreterExportLoader x:Name="Properties_InterpreterWPF" HideHexBox="True"
                                                                           FilterLinkedOpSelectionToCurrentSequenceByDefault="True" />
@@ -695,10 +741,20 @@
                                         <HierarchicalDataTemplate DataType="{x:Type sharedUi:TreeViewEntry}"
                                                                   ItemsSource="{Binding Sublinks}">
                                             <DockPanel>
+                                                <DockPanel.Style>
+                                                    <Style TargetType="{x:Type DockPanel}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Path=Entry.EntryHasPendingChanges}" Value="True">
+                                                                <Setter Property="Background" Value="#50D4A020" />
+                                                                <Setter Property="ToolTip" Value="This export has been modified but the file has not yet been saved" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </DockPanel.Style>
                                                 <TextBlock DockPanel.Dock="Bottom"
                                                            Text="{Binding SubText}"
                                                            FontSize="10"
-                                                           Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
+                                                           Opacity="0.8"
                                                            TextWrapping="Wrap"
                                                            Visibility="{Binding SubText, Converter={StaticResource NullVisibilityConverter}}" />
                                                 <TextBlock Text="{Binding DisplayName}" />
@@ -706,17 +762,9 @@
                                         </HierarchicalDataTemplate>
                                     </TreeView.Resources>
                                     <TreeView.ItemContainerStyle>
-                                        <Style TargetType="{x:Type TreeViewItem}">
+                                        <Style TargetType="{x:Type TreeViewItem}" BasedOn="{StaticResource {x:Type TreeViewItem}}">
                                             <Setter Property="IsSelected" Value="{Binding Path=IsSelected, Mode=TwoWay}" />
                                             <Setter Property="IsExpanded" Value="{Binding Path=IsExpanded, Mode=TwoWay}" />
-                                            <Setter Property="Background" Value="Transparent"/>
-                                            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Path=Entry.EntryHasPendingChanges}" Value="True">
-                                                    <Setter Property="Background" Value="#50D4A020" />
-                                                    <Setter Property="ToolTip" Value="This export has been modified but the file has not yet been saved" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
                                         </Style>
                                     </TreeView.ItemContainerStyle>
                                 </TreeView>

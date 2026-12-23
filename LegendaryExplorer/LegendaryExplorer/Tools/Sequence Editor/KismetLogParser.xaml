@@ -8,7 +8,9 @@
              d:DataContext="{Binding RelativeSource={RelativeSource Self}}"
              d:DesignHeight="450" d:DesignWidth="800">
     <Grid>
-        <ListBox ItemsSource="{Binding LogLines, Mode=OneWay}" SelectionChanged="ListBox_SelectionChanged">
+        <ListBox ItemsSource="{Binding LogLines, Mode=OneWay}"
+                 HorizontalContentAlignment="Stretch"
+                 SelectionChanged="ListBox_SelectionChanged">
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <Grid>
@@ -20,16 +22,11 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="{Binding activationTime, Mode=OneTime}"></TextBlock>
                         <TextBlock Grid.Column="1" Text="{Binding packageName, Mode=OneTime}"></TextBlock>
-                        <TextBlock Grid.Column="2" HorizontalAlignment="Center" FontWeight="Bold" Foreground="Red" Text="{Binding inputPin, Mode=OneTime}"></TextBlock>
+                        <TextBlock Grid.Column="2" HorizontalAlignment="Center" FontWeight="Bold" Foreground="{DynamicResource {x:Static SystemColors.HotTrackBrushKey}}" Text="{Binding inputPin, Mode=OneTime}"></TextBlock>
                         <TextBlock Grid.Column="3" Text="{Binding fullInstancedPath, Mode=OneTime}"></TextBlock>
                     </Grid>
                 </DataTemplate>
             </ListBox.ItemTemplate>
-            <ListBox.ItemContainerStyle>
-                <Style TargetType="ListBoxItem">
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch"></Setter>
-                </Style>
-            </ListBox.ItemContainerStyle>
         </ListBox>
     </Grid>
 </misc:NotifyPropertyChangedControlBase>

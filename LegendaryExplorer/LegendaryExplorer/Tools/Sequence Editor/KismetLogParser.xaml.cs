@@ -44,9 +44,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         public ObservableCollectionExtended<LoggerInfo> LogLines { get; } = new();
         public string FilterPccFileName { get; set; }
 
-        private IMEPackage FilterPcc;
+        private WeakReference<IMEPackage> activePackageRef;
         private MEGame Game;
-        private ExportEntry SequenceToFilterTo;
 
         public KismetLogParser()
         {
@@ -57,62 +56,89 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         public void LoadLog(MEGame game, IMEPackage pcc = null, ExportEntry filterToSequence = null)
         {
             Analytics.TrackEvent("Used feature", new Dictionary<string, string>() { { "Feature name", "Kismet Logger for " + game } });
-            FilterPcc = pcc;
-            FilterPccFileName = FilterPcc == null ? null : Path.GetFileNameWithoutExtension(FilterPcc.FilePath);
-            SequenceToFilterTo = filterToSequence;
+            activePackageRef = pcc != null ? new WeakReference<IMEPackage>(pcc) : null;
+            string filterPccFileName = string.IsNullOrEmpty(pcc?.FilePath) ? null : Path.GetFileNameWithoutExtension(pcc.FilePath);
+            FilterPccFileName = filterPccFileName;
             Game = game;
             LogLines.ClearEx();
-            if (File.Exists(KismetLogPath(Game)))
+
+            string logPath = KismetLogPath(Game);
+            if (string.IsNullOrEmpty(logPath) || !File.Exists(logPath))
             {
-                LogLines.AddRange(File.ReadLines(KismetLogPath(Game)).Skip(4).Select(ParseLoggerLine).NonNull().ToList());
+                return;
+            }
+
+            HashSet<string> allowedPaths = null;
+            if (pcc != null && filterToSequence != null)
+            {
+                allowedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                int seqUIndex = filterToSequence.UIndex;
+                foreach (ExportEntry exp in pcc.Exports)
+                {
+                    if (exp.idxLink == seqUIndex)
+                    {
+                        allowedPaths.Add(exp.InstancedFullPath);
+                    }
+                }
+            }
+
+            try
+            {
+                var parsedLines = new List<LoggerInfo>();
+                using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(fs);
+                int lineIndex = 0;
+                while (reader.ReadLine() is { } line)
+                {
+                    if (lineIndex++ < 4)
+                    {
+                        continue;
+                    }
+
+                    if (ParseLoggerLine(line, pcc != null, filterPccFileName, allowedPaths) is { } info)
+                    {
+                        parsedLines.Add(info);
+                    }
+                }
+                LogLines.AddRange(parsedLines);
+            }
+            catch (IOException ex)
+            {
+                MessageBox.Show(Window.GetWindow(this), $"Could not read Kismet log file:\n{ex.Message}", "Error reading log", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
         /// <summary>
         /// Parses a line from Kismet Logger output
         /// </summary>
-        /// <param name="line"></param>
-        /// <returns></returns>
-        private LoggerInfo ParseLoggerLine(string line)
+        private static LoggerInfo ParseLoggerLine(string line, bool filterByPackage, string filterPccFileName, HashSet<string> allowedPaths)
         {
-            string[] args = line.Split(' ');
+            string[] args = line.Split(' ', 4, StringSplitOptions.RemoveEmptyEntries);
             if (args.Length >= 3)
             {
                 // Time / Object Class / Instanced Full Path
-                string[] path = args[2].Split('.');
-                if (path.Length < 2) return null;
-                string packageName = path[0];
-                string fullInstancedPath = args[2].Substring(packageName.Length + 1);
-                if (FilterPcc == null || FilterPccFileName.Equals(packageName, StringComparison.InvariantCultureIgnoreCase))
+                int dotIdx = args[2].IndexOf('.');
+                if (dotIdx <= 0 || dotIdx >= args[2].Length - 1) return null;
+                string packageName = args[2].Substring(0, dotIdx);
+                string fullInstancedPath = args[2].Substring(dotIdx + 1);
+                if (!filterByPackage || string.Equals(filterPccFileName, packageName, StringComparison.OrdinalIgnoreCase))
                 {
-                    var newInfo = new LoggerInfo
+                    // Filter to sequence (if active) before allocating LoggerInfo
+                    if (allowedPaths != null && !allowedPaths.Contains(fullInstancedPath))
                     {
-                        fullLine = line,
-                        activationTime = args[0].Trim('[',']'),
-                        packageName = packageName,
-                        className = args[1],
-                        fullInstancedPath = fullInstancedPath
-                    };
-
-                    if (args.Length >= 4)
-                    {
-                        // Input Pin
-                        newInfo.inputPin = args[3];
-                    }
-
-                    // Filter it (if filters are on)
-                    if (FilterPcc != null && SequenceToFilterTo != null)
-                    {
-                        var referencedEntry = FilterPcc.FindExport(newInfo.fullInstancedPath);
-                        if (referencedEntry != null && referencedEntry.Parent.InstancedFullPath == SequenceToFilterTo.InstancedFullPath)
-                        {
-                            return newInfo;
-                        }
-
                         return null;
                     }
 
-                    // No filters, just return it
+                    var newInfo = new LoggerInfo
+                    {
+                        fullLine = line,
+                        activationTime = args[0].Trim('[', ']'),
+                        packageName = packageName,
+                        className = args[1],
+                        fullInstancedPath = fullInstancedPath,
+                        inputPin = args.Length >= 4 ? args[3].Trim() : null
+                    };
+
                     return newInfo;
                 }
             }
@@ -150,18 +176,31 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             if (e.AddedItems.Count == 1 && e.AddedItems[0] is LoggerInfo info)
             {
+                // Prefer the currently loaded in-memory package if its name matches (handles mod workspaces & unsaved edits without double-opening)
+                if (activePackageRef != null && activePackageRef.TryGetTarget(out IMEPackage openPcc)
+                    && !string.IsNullOrEmpty(openPcc.FilePath)
+                    && string.Equals(Path.GetFileNameWithoutExtension(openPcc.FilePath), info.packageName, StringComparison.OrdinalIgnoreCase))
+                {
+                    var openExport = openPcc.FindExport(info.fullInstancedPath);
+                    if (openExport != null && openExport.ClassName == info.className)
+                    {
+                        ExportFound?.Invoke(openPcc.FilePath, openExport.UIndex);
+                        return;
+                    }
+                }
+
                 var filesLoadedInGame = MELoadedFiles.GetFilesLoadedInGame(Game);
                 string filePath = null;
                 string packageWithExtension = Path.ChangeExtension(info.packageName, "pcc");
-                if (filesLoadedInGame.ContainsKey(packageWithExtension))
+                if (filesLoadedInGame.TryGetValue(packageWithExtension, out string directPath))
                 {
-                    filePath = filesLoadedInGame[packageWithExtension];
+                    filePath = directPath;
                 }
                 else
                 {
-                    var fileName = filesLoadedInGame.Keys.FirstOrDefault((t =>
+                    var fileName = filesLoadedInGame.Keys.FirstOrDefault(t =>
                         Path.GetFileNameWithoutExtension(t)
-                            .Equals(info.packageName, StringComparison.InvariantCultureIgnoreCase)));
+                            .Equals(info.packageName, StringComparison.OrdinalIgnoreCase));
                     if (fileName is not null) filePath = filesLoadedInGame[fileName];
                 }
 
@@ -171,11 +210,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     var export = package.FindExport(info.fullInstancedPath);
                     if (export != null && export.ClassName == info.className)
                     {
-                        ExportFound(filePath, export.UIndex);
+                        ExportFound?.Invoke(filePath, export.UIndex);
                         return;
                     }
                 }
-                MessageBox.Show("Could not find matching export!");
+                MessageBox.Show(Window.GetWindow(this), "Could not find matching export!");
             }
         }
     }
