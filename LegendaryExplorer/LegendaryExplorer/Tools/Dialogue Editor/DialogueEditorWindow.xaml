@@ -142,9 +142,13 @@
                 <MenuItem Icon="{StaticResource SoundplorerMenuIcon}" Header="Open Female Audio in Soundplorer" Command="{Binding OpenInCommand}" CommandParameter="SoundP_StreamF"/>
                 <Separator />
                 <MenuItem Header="Play Male Audio" Click="PlayAudioM_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Male, Converter={StaticResource NullEnabledConverter}}"/>
+                <MenuItem Header="Play Male Audio (with Effects)" Click="PlayAudioWithEffectsM_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Male, Converter={StaticResource NullEnabledConverter}}"/>
                 <MenuItem Header="Play Female Audio" Click="PlayAudioF_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Female, Converter={StaticResource NullEnabledConverter}}"/>
+                <MenuItem Header="Play Female Audio (with Effects)" Click="PlayAudioWithEffectsF_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Female, Converter={StaticResource NullEnabledConverter}}"/>
                 <MenuItem Header="Export Male Audio" Command="{Binding ExportAudioCommand, Source={x:Reference SoundpanelWPF_M}}"/>
+                <MenuItem Header="Export Male Audio (with Effects)" Command="{Binding ExportAudioWithEffectsCommand, Source={x:Reference SoundpanelWPF_M}}"/>
                 <MenuItem Header="Export Female Audio" Command="{Binding ExportAudioCommand, Source={x:Reference SoundpanelWPF_F}}"/>
+                <MenuItem Header="Export Female Audio (with Effects)" Command="{Binding ExportAudioWithEffectsCommand, Source={x:Reference SoundpanelWPF_F}}"/>
                 <MenuItem Header="Replace Male Audio" Click="ReplaceAudioM_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Male, Converter={StaticResource NullEnabledConverter}}"/>
                 <MenuItem Header="Replace Female Audio" Click="ReplaceAudioF_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Female, Converter={StaticResource NullEnabledConverter}}"/>
             </MenuItem>
@@ -211,9 +215,13 @@
                 <MenuItem Icon="{StaticResource SoundplorerMenuIcon}" Header="Open Female Audio in Soundplorer" Command="{Binding OpenInCommand}" CommandParameter="SoundP_StreamF"/>
                 <Separator />
                 <MenuItem Header="Play Male Audio" Click="PlayAudioM_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Male, Converter={StaticResource NullEnabledConverter}}"/>
+                <MenuItem Header="Play Male Audio (with Effects)" Click="PlayAudioWithEffectsM_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Male, Converter={StaticResource NullEnabledConverter}}"/>
                 <MenuItem Header="Play Female Audio" Click="PlayAudioF_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Female, Converter={StaticResource NullEnabledConverter}}"/>
+                <MenuItem Header="Play Female Audio (with Effects)" Click="PlayAudioWithEffectsF_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Female, Converter={StaticResource NullEnabledConverter}}"/>
                 <MenuItem Header="Export Male Audio" Command="{Binding ExportAudioCommand, Source={x:Reference SoundpanelWPF_M}}"/>
+                <MenuItem Header="Export Male Audio (with Effects)" Command="{Binding ExportAudioWithEffectsCommand, Source={x:Reference SoundpanelWPF_M}}"/>
                 <MenuItem Header="Export Female Audio" Command="{Binding ExportAudioCommand, Source={x:Reference SoundpanelWPF_F}}"/>
+                <MenuItem Header="Export Female Audio (with Effects)" Command="{Binding ExportAudioWithEffectsCommand, Source={x:Reference SoundpanelWPF_F}}"/>
                 <MenuItem Header="Replace Male Audio" Click="ReplaceAudioM_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Male, Converter={StaticResource NullEnabledConverter}}"/>
                 <MenuItem Header="Replace Female Audio" Click="ReplaceAudioF_Click" IsEnabled="{Binding SelectedDialogueNode.WwiseStream_Female, Converter={StaticResource NullEnabledConverter}}"/>
             </MenuItem>

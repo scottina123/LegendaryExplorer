@@ -82,6 +82,12 @@ namespace LegendaryExplorer.Tools.PlotEditor
         private bool _isRefreshingCodexHierarchy;
         private bool _isRefreshingSelectedText;
         private SoundpanelAudioPlayer _codexAudioPlayer;
+        private bool _applyCodexAudioEffects;
+        public bool ApplyCodexAudioEffects
+        {
+            get => _applyCodexAudioEffects;
+            set => SetProperty(ref _applyCodexAudioEffects, value);
+        }
         private string _currentCodexPageWwiseEventDisplay = string.Empty;
         private string _selectedCodexSectionReadOnlyMessage = string.Empty;
         private string _selectedCodexPageSectionReadOnlyMessage = string.Empty;
@@ -1423,7 +1429,14 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 }
 
                 StopCodexAudioPlayback();
-                _codexAudioPlayer = new SoundpanelAudioPlayer(stream, 1f);
+                Func<NAudio.Wave.ISampleProvider, NAudio.Wave.ISampleProvider> effectTransform = null;
+                if (ApplyCodexAudioEffects)
+                {
+                    var resolved = Audio.BankAudioEffects.Resolve(wwiseStreamExport);
+                    if (resolved.HasEffects)
+                        effectTransform = s => Audio.BankAudioEffects.ApplyToPlayback(s, resolved);
+                }
+                _codexAudioPlayer = new SoundpanelAudioPlayer(stream, 1f, effectTransform);
                 _codexAudioPlayer.PlaybackStopped += () =>
                 {
                     Dispatcher.Invoke(() =>
@@ -1479,7 +1492,11 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
                 try
                 {
-                    WwiseAudio.ExportWave(wwiseStreamExport.GetBinaryData<WwiseStreamBinary>().ReadRaw(), saveFileDialog.FileName);
+                    byte[] raw = wwiseStreamExport.GetBinaryData<WwiseStreamBinary>().ReadRaw();
+                    if (ApplyCodexAudioEffects)
+                        Audio.BankAudioEffects.ExportWwiseWaveWithEffects(wwiseStreamExport, 0u, raw, saveFileDialog.FileName);
+                    else
+                        WwiseAudio.ExportWave(raw, saveFileDialog.FileName);
                 }
                 catch (Exception exception)
                 {

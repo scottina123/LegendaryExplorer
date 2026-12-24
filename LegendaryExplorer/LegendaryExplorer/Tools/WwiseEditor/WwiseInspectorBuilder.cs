@@ -47,6 +47,9 @@ public interface IWwiseInspectorHost
     void SelectHirc(WwiseHircKey key) => SelectHircById(key.Id);
     void OpenExternalHirc(ExportEntry bankExport, uint hircId);
     void PlayMediaSource(uint sourceId, string label, IReadOnlyList<IPluginParams> effect = null);
+    void PlayMediaSource(uint sourceId, string label, WwiseResolvedFxChain resolvedChain) =>
+        PlayMediaSource(sourceId, label, resolvedChain?.Slots.Where(s => s.TypedParams != null).Select(s => s.TypedParams).ToList());
+    bool ApplyAudioEffects => true;
     void ImportWavForHirc(uint hircId, int musicTrackSourceIndex = -1);
     void CreateOrSyncUeEvent(uint eventId, string suggestedName);
     void CreateActionForEvent(uint eventId);
@@ -62,15 +65,20 @@ public interface IWwiseInspectorHost
 
 public static class WwiseInspectorHostExtensions
 {
-    /// <summary>Plays a Sound's or Music Track's media through the insert effects it uses in the draft bank.</summary>
+    /// <summary>Plays a Sound's or Music Track's media through the insert/bus effects it uses in the draft bank.</summary>
     public static void PlayNode(this IWwiseInspectorHost host, uint nodeId, uint sourceId, string label)
     {
-        var chain = WwiseFxChain.Resolve(host.DraftBank, nodeId, host.BankExport?.Game ?? MEGame.Unknown);
-        if (chain.Effects.Count > 0)
+        if (!host.ApplyAudioEffects)
+        {
+            host.PlayMediaSource(sourceId, label, (WwiseResolvedFxChain)null);
+            return;
+        }
+        var chain = WwiseBankEffectResolver.ResolveForNode(host.DraftBank, nodeId, host.BankExport?.Game ?? MEGame.Unknown);
+        if (chain.HasEffects)
             label += $" · {string.Join(" → ", chain.Names)}";
         if (chain.Notes.Count > 0)
             label += $" · Not previewed: {string.Join("; ", chain.Notes)}";
-        host.PlayMediaSource(sourceId, label, chain.Effects.Count > 0 ? chain.Effects : null);
+        host.PlayMediaSource(sourceId, label, chain.HasEffects ? chain : null);
     }
 }
 

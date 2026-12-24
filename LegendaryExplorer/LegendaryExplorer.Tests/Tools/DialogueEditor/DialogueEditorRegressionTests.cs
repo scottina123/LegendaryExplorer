@@ -397,7 +397,7 @@ public class DialogueEditorRegressionTests
                 audioMenu.IsSubmenuOpen = true;
                 FlushDispatcher();
                 MenuItem[] items = audioMenu.Items.OfType<MenuItem>().ToArray();
-                Assert.HasCount(8, items);
+                Assert.HasCount(12, items);
                 foreach (MenuItem item in items)
                 {
                     Assert.AreEqual(expectedEnabled, item.IsEnabled, $"MenuItem '{item.Header}' expected IsEnabled={expectedEnabled}.");

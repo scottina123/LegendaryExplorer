@@ -137,6 +137,14 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
     private bool isPaused;
     private uint? currentAudioSourceId;
     private IReadOnlyList<IPluginParams> currentAudioEffect;
+    private WwiseResolvedFxChain currentResolvedAudioChain;
+
+    private bool applyAudioEffects = true;
+    public bool ApplyAudioEffects
+    {
+        get => applyAudioEffects;
+        set => SetProperty(ref applyAudioEffects, value);
+    }
 
     public WwiseEditorWindow() : this(new WwiseBankEditorState()) { }
 
@@ -4050,17 +4058,17 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
     {
         byte[] media = ResolvePlayableMedia(sourceId, out string mediaLabel)
             ?? throw new FileNotFoundException($"Audio source 0x{sourceId:X8} could not be located in this bank or package.");
-        var chain = WwiseFxChain.Resolve(editorState.Draft, nodeId, editorState.BankExport?.Game ?? MEGame.Unknown);
+        var chain = WwiseBankEffectResolver.ResolveForNode(editorState.Draft, nodeId, editorState.BankExport?.Game ?? MEGame.Unknown);
         var notes = chain.Notes.ToList();
         await Task.Run(() =>
         {
             using var wave = WwiseAudio.DecodeWave(media);
-            File.WriteAllBytes(path, VoiceEffectSamples.RenderWave(wave, chain.Effects, (_, ex) => notes.Add(ex.Message)));
+            File.WriteAllBytes(path, VoiceEffectSamples.RenderWave(wave, chain, msg => notes.Add(msg)));
         });
         string status = $"Exported {Path.GetFileName(path)}";
         if (mediaLabel?.StartsWith("Prefetch only ", StringComparison.Ordinal) == true) status += " (Prefetch only)";
         if (notes.Count > 0) status += $" · Effects not included: {string.Join("; ", notes)}";
-        else if (chain.Effects.Count == 0) status += " · No effects apply to this node";
+        else if (!chain.HasEffects) status += " · No effects apply to this node";
         StatusText = status;
     }
 
@@ -4102,7 +4110,13 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
 
     #region Inline Audio Preview Player
 
-    public void PlayMediaSource(uint sourceId, string label, IReadOnlyList<IPluginParams> effect = null)
+    public void PlayMediaSource(uint sourceId, string label, IReadOnlyList<IPluginParams> effect = null) =>
+        PlayMediaSourceCore(sourceId, label, effect, null);
+
+    public void PlayMediaSource(uint sourceId, string label, WwiseResolvedFxChain resolvedChain) =>
+        PlayMediaSourceCore(sourceId, label, null, resolvedChain);
+
+    private void PlayMediaSourceCore(uint sourceId, string label, IReadOnlyList<IPluginParams> effect, WwiseResolvedFxChain resolvedChain)
     {
         if (sourceId == 0) return;
         try
@@ -4114,7 +4128,7 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
                 return;
             }
             bool prefetchFallback = resolvedLabel?.StartsWith("Prefetch only ", StringComparison.Ordinal) == true;
-            bool annotated = effect != null || label?.Contains(" · Not previewed: ", StringComparison.Ordinal) == true;
+            bool annotated = effect != null || resolvedChain != null || label?.Contains(" · Not previewed: ", StringComparison.Ordinal) == true;
             string displayLabel = string.IsNullOrEmpty(label) || (!annotated && WwiseBankOperations.IsPrefetch(editorState.Draft, sourceId))
                 ? resolvedLabel
                 : prefetchFallback && !label.EndsWith(" (Prefetch only)", StringComparison.Ordinal) ? $"{label} (Prefetch only)" : label;
@@ -4124,7 +4138,7 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
                 tlkSubtitle = WwiseTlkLookup.ResolveForName(playStream.Name, pkg);
             if (tlkSubtitle != null && !displayLabel.Contains(tlkSubtitle, StringComparison.Ordinal))
                 displayLabel = $"{displayLabel} · {tlkSubtitle}";
-            _ = PlayAudioAsync(sourceId, displayLabel, () => WwiseAudio.DecodeWave(rawMedia), effect);
+            _ = PlayAudioAsync(sourceId, displayLabel, () => WwiseAudio.DecodeWave(rawMedia), effect, resolvedChain);
         }
         catch (Exception ex)
         {
@@ -4133,12 +4147,13 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
     }
 
     internal async Task PlayAudioAsync(uint sourceId, string label, Func<Stream> decode,
-        IReadOnlyList<IPluginParams> effect = null)
+        IReadOnlyList<IPluginParams> effect = null, WwiseResolvedFxChain resolvedChain = null)
     {
         StopAudioPlayback();
         int generation = audioGeneration;
         currentAudioSourceId = sourceId;
         currentAudioEffect = effect;
+        currentResolvedAudioChain = resolvedChain;
         NowPlayingText = label;
 
         // Decode one preview at a time. Skip superseded selections before launching another decoder.
@@ -4199,12 +4214,27 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         {
             stream.Position = 0;
             var effect = currentAudioEffect;
+            var resolvedChain = currentResolvedAudioChain;
+            var game = editorState.BankExport?.Game ?? MEGame.LE3;
             List<string> skipped = null;
-            player = new SoundpanelAudioPlayer(stream, CreateAudioOutput(), effect == null ? null : s => s.WithVoiceEffect(effect, (_, ex) =>
+            Func<ISampleProvider, ISampleProvider> transform = null;
+            if (resolvedChain is { HasEffects: true })
             {
-                skipped ??= [];
-                skipped.Add(ex.Message);
-            }));
+                transform = s => s.WithResolvedWwiseChain(resolvedChain, msg =>
+                {
+                    skipped ??= [];
+                    skipped.Add(msg);
+                });
+            }
+            else if (effect != null)
+            {
+                transform = s => s.WithVoiceEffect(effect, (_, ex) =>
+                {
+                    skipped ??= [];
+                    skipped.Add(ex.Message);
+                }, game);
+            }
+            player = new SoundpanelAudioPlayer(stream, CreateAudioOutput(), transform);
             if (skipped != null)
                 StatusText = $"Effect not previewed: {string.Join("; ", skipped)}";
             player.PlaybackStopped += () =>
@@ -4259,6 +4289,7 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         {
             currentAudioSourceId = null;
             currentAudioEffect = null;
+            currentResolvedAudioChain = null;
             NowPlayingText = "No audio loaded";
             AudioDuration = 0;
         }

@@ -5,6 +5,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using LegendaryExplorer.UnrealExtensions;
+using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Sound.GameAudio;
 using LegendaryExplorerCore.Sound.Wwise;
 using LegendaryExplorerCore.Sound.Wwise.Effects;
 using ME3Tweaks.Wwiser.Model.Plugins;
@@ -13,12 +15,15 @@ using NAudio.Wave.SampleProviders;
 
 namespace LegendaryExplorer.Tools.WwiseEditor;
 
-/// <summary>Plays audio through a dialogue effect chain as the game runs a voice's insert effects.</summary>
+/// <summary>
+/// Plays and renders audio through a Wwise effect chain using the converted LE2/LE3 game executable
+/// DLL harness (falling back to managed ports when the game executable is not installed).
+/// </summary>
 internal static class VoiceEffectSamples
 {
     // Wwise resamples voices to its pipeline rate, 48 kHz by default, before their insert effects
     private const int PipelineRate = 48000;
-    // Wwise's voice buffer. Effects run a buffer at a time, and some ports' output depends on where buffers split.
+    // Wwise's voice buffer. Effects run a buffer at a time, and some plugins' output depends on where buffers split.
     private const int BufferFrames = 1024;
     private static readonly Dictionary<WwiseDialogueEffect, Task<IReadOnlyList<IPluginParams>>> Loaded = new();
 
@@ -41,7 +46,7 @@ internal static class VoiceEffectSamples
     }
 
     internal static ISampleProvider WithVoiceEffect(this ISampleProvider source, IReadOnlyList<IPluginParams> chain,
-        Action<IPluginParams, Exception> onUnsupported = null)
+        Action<IPluginParams, Exception> onUnsupported = null, MEGame game = MEGame.LE3)
     {
         int channels = source.WaveFormat.Channels;
         var effects = new List<IWwiseEffect>(chain.Count);
@@ -49,9 +54,9 @@ internal static class VoiceEffectSamples
         {
             try
             {
-                effects.Add(IWwiseEffect.Create(p, PipelineRate, channels));
+                effects.Add(NativeWwiseEffectFactory.CreateFromParams(p, game, PipelineRate, channels));
             }
-            catch (Exception ex) when (onUnsupported != null && ex is NotSupportedException or ArgumentOutOfRangeException)
+            catch (Exception ex) when (onUnsupported != null && ex is NotSupportedException or ArgumentOutOfRangeException or InvalidOperationException)
             {
                 onUnsupported(p, ex);
             }
@@ -63,11 +68,67 @@ internal static class VoiceEffectSamples
         return new Effected(source, effects.ToArray());
     }
 
+    internal static ISampleProvider WithResolvedWwiseChain(this ISampleProvider source, WwiseResolvedFxChain chain,
+        Action<string> onWarning = null)
+    {
+        if (chain == null || !chain.HasEffects)
+            return source;
+
+        int channels = source.WaveFormat.Channels;
+        var effects = new List<IWwiseEffect>(chain.Slots.Count);
+        foreach (var slot in chain.Slots)
+        {
+            try
+            {
+                effects.Add(NativeWwiseEffectFactory.Create(
+                    chain.Game, slot.PluginId, slot.RawParams, slot.PluginMedia, PipelineRate, channels, slot.TypedParams));
+            }
+            catch (Exception ex)
+            {
+                onWarning?.Invoke($"{slot.Name}: {ex.Message}");
+            }
+        }
+
+        if (effects.Count == 0)
+            return source;
+
+        if (source.WaveFormat.SampleRate != PipelineRate)
+            source = new WdlResamplingSampleProvider(source, PipelineRate);
+        return new Effected(source, effects.ToArray());
+    }
+
     /// <summary>Renders what a preview of <paramref name="wave"/> plays, including the effects' tails, to a 16-bit WAV.</summary>
-    internal static byte[] RenderWave(Stream wave, IReadOnlyList<IPluginParams> chain, Action<IPluginParams, Exception> onUnsupported)
+    internal static byte[] RenderWave(Stream wave, IReadOnlyList<IPluginParams> chain, Action<IPluginParams, Exception> onUnsupported, MEGame game = MEGame.LE3)
     {
         using var reader = new WaveFileReader(wave);
-        var samples = reader.ToPlaybackSamples().WithVoiceEffect(chain, onUnsupported);
+        var samples = reader.ToPlaybackSamples().WithVoiceEffect(chain, onUnsupported, game);
+        try
+        {
+            return RenderSampleProviderToWav16(samples);
+        }
+        finally
+        {
+            (samples as IDisposable)?.Dispose();
+        }
+    }
+
+    /// <summary>Renders a resolved native/managed Wwise FX chain (including Convolution Reverb media) to a 16-bit WAV.</summary>
+    internal static byte[] RenderWave(Stream wave, WwiseResolvedFxChain chain, Action<string> onWarning = null)
+    {
+        using var reader = new WaveFileReader(wave);
+        var samples = reader.ToPlaybackSamples().WithResolvedWwiseChain(chain, onWarning);
+        try
+        {
+            return RenderSampleProviderToWav16(samples);
+        }
+        finally
+        {
+            (samples as IDisposable)?.Dispose();
+        }
+    }
+
+    private static byte[] RenderSampleProviderToWav16(ISampleProvider samples)
+    {
         using var rendered = new MemoryStream();
         using (var writer = new WaveFileWriter(rendered, new WaveFormat(samples.WaveFormat.SampleRate, 16, samples.WaveFormat.Channels)))
         {
@@ -84,13 +145,14 @@ internal static class VoiceEffectSamples
         return rendered.ToArray();
     }
 
-    private sealed class Effected : ISampleProvider
+    private sealed class Effected : ISampleProvider, IDisposable
     {
         private readonly ISampleProvider source;
         private readonly IWwiseEffect[] effects;
         private readonly int tailFrames;
         private readonly float[] block;
         private int blockPos, tailLeft;
+        private bool disposed;
 
         public WaveFormat WaveFormat => source.WaveFormat;
 
@@ -105,6 +167,9 @@ internal static class VoiceEffectSamples
 
         public int Read(float[] buffer, int offset, int count)
         {
+            if (disposed)
+                return 0;
+
             int written = 0;
             while (written < count)
             {
@@ -143,6 +208,15 @@ internal static class VoiceEffectSamples
                 effect.Process(block);
             blockPos = 0;
             return true;
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+            disposed = true;
+            foreach (var effect in effects)
+                (effect as IDisposable)?.Dispose();
         }
     }
 }

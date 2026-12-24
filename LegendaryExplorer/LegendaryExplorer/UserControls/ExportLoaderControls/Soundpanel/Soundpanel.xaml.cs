@@ -260,6 +260,21 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
 
         #region Binding Vars
 
+        private bool _applyBankEffects;
+        public bool ApplyBankEffects
+        {
+            get => _applyBankEffects;
+            set
+            {
+                if (SetProperty(ref _applyBankEffects, value))
+                {
+                    StopPlaying();
+                }
+            }
+        }
+
+        public bool CanExportAudioFlag => CanExportAudio(null);
+
         private bool _repeating;
         public bool Repeating
         {
@@ -370,6 +385,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
 
         public ICommand ReplaceAudioCommand { get; set; }
         public ICommand ExportAudioCommand { get; set; }
+        public ICommand ExportAudioWithEffectsCommand { get; set; }
         public ICommand StartPlaybackCommand { get; set; }
         public ICommand StopPlaybackCommand { get; set; }
         public ICommand NavigateToExportCommand { get; private set; }
@@ -386,6 +402,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
             // Player commands
             ReplaceAudioCommand = new RelayCommand(ReplaceAudio, CanReplaceAudio);
             ExportAudioCommand = new RelayCommand(ExportAudio, CanExportAudio);
+            ExportAudioWithEffectsCommand = new RelayCommand(ExportAudioWithEffects, CanExportAudio);
             StartPlaybackCommand = new GenericCommand(StartPlayback, CanStartPlayback);
             StopPlaybackCommand = new RelayCommand(StopPlayback, CanStopPlayback);
             NavigateToExportCommand = new RelayCommand(NavigateToExport);
@@ -625,6 +642,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
             {
                 Debug.WriteLine("Error: " + e.Message);
             }
+            finally
+            {
+                OnPropertyChanged(nameof(CanExportAudioFlag));
+            }
         }
 
         public override void UnloadExport()
@@ -634,6 +655,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
             CachedStreamSource = null;
             CanEditBank = false;
             CurrentLoadedExport = null;
+            OnPropertyChanged(nameof(CanExportAudioFlag));
         }
 
         private void ClearNavigationTargets()
@@ -853,6 +875,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
 
                     ExportInformationList.Add("0x50-56 Fully unknown: " + GetHexForUI(headerbytes, 0x50, 6, endian));
                     CurrentLoadedAFCFileEntry = aEntry;
+                    OnPropertyChanged(nameof(CanExportAudioFlag));
                 }
             }
             catch
@@ -863,6 +886,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         internal void UnloadAFCEntry()
         {
             CurrentLoadedAFCFileEntry = null;
+            OnPropertyChanged(nameof(CanExportAudioFlag));
         }
 
         #endregion
@@ -876,6 +900,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                 ExportInformationList.Clear();
 
                 CurrentLoadedISACTEntry = entry;
+                OnPropertyChanged(nameof(CanExportAudioFlag));
             }
             catch
             {
@@ -885,6 +910,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         internal void UnloadISACTEntry()
         {
             CurrentLoadedISACTEntry = null;
+            OnPropertyChanged(nameof(CanExportAudioFlag));
         }
 
         #endregion
@@ -947,12 +973,18 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
             StartOrPausePlaying();
         }
 
-        public bool StartOrPausePlaying(double startPos = 0)
+        public bool PlayWithEffects(double startPos = 0)
+        {
+            StopPlaying();
+            return StartOrPausePlaying(startPos, applyEffectsOverride: true);
+        }
+
+        public bool StartOrPausePlaying(double startPos = 0, bool? applyEffectsOverride = null)
         {
             bool playToggle = true;
             if (_playbackState == PlaybackState.Stopped || _audioPlayer is null)
             {
-                playToggle = InitAudio();
+                playToggle = InitAudio(applyEffectsOverride);
             }
 
             if (playToggle && _audioPlayer != null)
@@ -968,7 +1000,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
             return false;
         }
 
-        public bool InitAudio()
+        public bool InitAudio(bool? applyEffectsOverride = null)
         {
             bool success;
             if (audioStream == null)
@@ -1013,7 +1045,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                 try
                 {
                     audioStream.Position = 0;
-                    _audioPlayer = new SoundpanelAudioPlayer(audioStream, CurrentVolume)
+                    Func<ISampleProvider, ISampleProvider> effectTransform = null;
+                    if (applyEffectsOverride ?? ApplyBankEffects)
+                    {
+                        var resolved = ResolveCurrentBankEffects();
+                        if (resolved.HasEffects)
+                            effectTransform = s => BankAudioEffects.ApplyToPlayback(s, resolved);
+                    }
+                    _audioPlayer = new SoundpanelAudioPlayer(audioStream, CurrentVolume, effectTransform)
                     {
                         PlaybackStopType = SoundpanelAudioPlayer.PlaybackStopTypes.PlaybackStoppedReachingEndOfFile
                     };
@@ -1284,18 +1323,21 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
 
         #region Audio Exporting
 
-        internal static void ExportISACTWave(ISACTListBankChunk entry)
+        internal static void ExportISACTWave(ISACTListBankChunk entry, bool applyEffects = false, ExportEntry soundNodeWaveExport = null)
         {
             var dialog = new SaveFileDialog
             {
                 Filter = "Wave PCM File|*.wav",
-                FileName = Path.GetFileNameWithoutExtension(entry.TitleInfo.Value) + ".wav"
+                FileName = Path.GetFileNameWithoutExtension(entry.TitleInfo.Value) + (applyEffects ? "_Effects.wav" : ".wav")
             };
             if (dialog.ShowDialog() != true)
                 return;
             try
             {
-                AudioStreamHelper.ExportISACTWave(entry, dialog.FileName);
+                if (applyEffects)
+                    BankAudioEffects.ExportIsactWaveWithEffects(soundNodeWaveExport, entry, dialog.FileName);
+                else
+                    AudioStreamHelper.ExportISACTWave(entry, dialog.FileName);
             }
             catch (Exception exception)
             {
@@ -1303,33 +1345,62 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
             }
         }
 
-        private void ExportAudio(object p)
+        private ResolvedBankAudioEffects ResolveCurrentBankEffects()
+        {
+            if (CurrentLoadedISACTEntry != null)
+                return BankAudioEffects.Resolve(null, CurrentLoadedISACTEntry);
+            return BankAudioEffects.Resolve(CurrentLoadedExport, ExportInfoListBox.SelectedItem);
+        }
+
+        private void ExportAudioSplitButton_Click(object sender, RoutedEventArgs e) => ExportAudio(null);
+
+        private void ExportAudioDryMenu_Click(object sender, RoutedEventArgs e)
+        {
+            ExportAudioSplitButton.IsOpen = false;
+            ExportAudio(null);
+        }
+
+        private void ExportAudioWithEffectsMenu_Click(object sender, RoutedEventArgs e)
+        {
+            ExportAudioSplitButton.IsOpen = false;
+            ExportAudioWithEffects(null);
+        }
+
+        private void ExportAudioWithEffects(object p) => ExportAudioCore(applyEffects: true);
+
+        private void ExportAudio(object p) => ExportAudioCore(applyEffects: false);
+
+        private void ExportAudioCore(bool applyEffects)
         {
             if (CurrentLoadedISACTEntry != null)
             {
-                ExportISACTWave(CurrentLoadedISACTEntry);
+                ExportISACTWave(CurrentLoadedISACTEntry, applyEffects);
                 return;
             }
             if (ExportInfoListBox.SelectedItem is ISACTListBankChunk entry)
             {
-                ExportISACTWave(entry);
+                ExportISACTWave(entry, applyEffects, CurrentLoadedExport);
                 return;
             }
 
             var afc = CurrentLoadedAFCFileEntry;
             var wem = ExportInfoListBox.SelectedItem as EmbeddedWEMFile;
             var export = CurrentLoadedExport;
+            string suffix = applyEffects ? "_Effects.wav" : ".wav";
             var dialog = new SaveFileDialog
             {
                 Filter = "Wave PCM File|*.wav",
-                FileName = afc != null ? $"{Path.GetFileNameWithoutExtension(afc.AFCPath)}_{afc.Offset}.wav"
-                    : wem != null ? $"{export.ObjectName.Instanced}_0x{wem.Id:X8}.wav" : $"{export.ObjectName.Instanced}.wav"
+                FileName = afc != null ? $"{Path.GetFileNameWithoutExtension(afc.AFCPath)}_{afc.Offset}{suffix}"
+                    : wem != null ? $"{export.ObjectName.Instanced}_0x{wem.Id:X8}{suffix}" : $"{export.ObjectName.Instanced}{suffix}"
             };
             if (dialog.ShowDialog() != true) return;
             try
             {
                 var media = afc?.Entry.ReadRaw() ?? wem?.WemData ?? export.GetBinaryData<WwiseStream>().ReadRaw();
-                WwiseAudio.ExportWave(media, dialog.FileName);
+                if (applyEffects && export != null)
+                    BankAudioEffects.ExportWwiseWaveWithEffects(export, wem?.Id ?? 0u, media, dialog.FileName);
+                else
+                    WwiseAudio.ExportWave(media, dialog.FileName);
             }
             catch (Exception ex)
             {
@@ -1765,6 +1836,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
 
         private void ExportInfoListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            OnPropertyChanged(nameof(CanExportAudioFlag));
             object currentSelectedItem = ExportInfoListBox.SelectedItem;
             if (_playbackState == PlaybackState.Playing && 
                 (currentSelectedItem is EmbeddedWEMFile || currentSelectedItem is ISACTListBankChunk bankEntry && bankEntry.SampleData != null))

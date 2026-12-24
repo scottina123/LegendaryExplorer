@@ -29,14 +29,17 @@
             <MenuItem Header="Open in Package Editor" Icon="{StaticResource PackageEditorMenuIcon}" ToolTip="Open this WwiseStream in Package Editor" Click="OpenInPackageEditor_Clicked"
                       Visibility="{Binding Converter={StaticResource WwiseMenuItemVisibilityConverter},ConverterParameter='WwiseStream'}"/>
             <MenuItem Header="Export ISACT entry as wave" ToolTip="Exports the ISACT entry data to playable wave file" Click="ExtractISACTAsWave_Clicked" Visibility="{Binding Converter={StaticResource WwiseMenuItemVisibilityConverter},ConverterParameter='ISACTFileEntry'}"/>
+            <MenuItem Header="Export ISACT entry as wave (with effects)" ToolTip="Exports the ISACT entry data to WAV with ISACT bank effects applied" Click="ExtractISACTAsWaveWithEffects_Clicked" Visibility="{Binding Converter={StaticResource WwiseMenuItemVisibilityConverter},ConverterParameter='ISACTFileEntry'}"/>
 
             <MenuItem Header="Open in Wwise Bank Editor" ToolTip="Opens this WwiseBank in the full Wwise Bank Editor" Click="OpenInWwiseBankEditor_Clicked" Visibility="{Binding Converter={StaticResource WwiseMenuItemVisibilityConverter},ConverterParameter='WwiseBank'}"/>
             <MenuItem Header="Export bank to file" ToolTip="Exports the binary data of this export (embedded soundbank) to disk" Click="ExtractBank_Clicked" Visibility="{Binding Converter={StaticResource WwiseMenuItemVisibilityConverter},ConverterParameter='WwiseBank'}"/>
             <MenuItem Header="Extract all bank audio to wave" Click="ExtractWEMAsWaveFromBank_Clicked" Visibility="{Binding Converter={StaticResource WwiseMenuItemVisibilityConverter},ConverterParameter='WwiseBank'}"/>
+            <MenuItem Header="Extract all bank audio to wave (with effects)" ToolTip="Exports all embedded bank recordings to WAV with their Wwise bank effects applied" Click="ExtractWEMAsWaveFromBankWithEffects_Clicked" Visibility="{Binding Converter={StaticResource WwiseMenuItemVisibilityConverter},ConverterParameter='WwiseBank'}"/>
             <MenuItem Header="Export to..." Visibility="{Binding Converter={StaticResource WwiseMenuItemVisibilityConverter},ConverterParameter='WwiseStream'}">
                 <MenuItem Name="ExportAudioRaw_MenuItem" Header="Export RIFF" ToolTip="Exports the raw data as stored in game files.&#x0a;To play, you must put this through ww2ogg to ogg and oggdec to wav." Click="ExportRaw_Clicked"/>
                 <MenuItem Name="ExportAudioOgg_MenuItem" Header="Export to OGG (Wwise)" ToolTip="Exports Wwise Vorbis audio as a standard Ogg file." Click="ExportOgg_Clicked"/>
                 <MenuItem Name="ExportAudioPCM_MenuItem" Header="Export to WAV (PCM)" ToolTip="Exports this WwiseStream to a playable WAV file" Click="ExportWav_Clicked"/>
+                <MenuItem Name="ExportAudioPCMWithEffects_MenuItem" Header="Export to WAV (with Effects)" ToolTip="Exports this WwiseStream to WAV with its Wwise bank effects applied" Click="ExportWavWithEffects_Clicked"/>
             </MenuItem>
             <MenuItem Header="Export to..." Visibility="{Binding Converter={StaticResource WwiseMenuItemVisibilityConverter},ConverterParameter='AFCFileEntry'}">
                 <MenuItem Name="ExportAudioRawAFC_MenuItem" Header="Export RIFF" ToolTip="Exports the raw data as stored in game files.&#x0a;To play, you must put this through ww2ogg to ogg and oggdec to wav." Click="ExportRaw_Clicked"/>
@@ -92,9 +95,11 @@
                                   ToolTip="Refresh sample offsets in all selected LE1 packages using an existing ISB."/>
                         <Separator/>
                         <MenuItem Header="Extract all audio from this file" Click="ExtractAllAudio_Clicked" IsEnabled="{Binding AudioFileLoaded, Converter={StaticResource NullEnabledConverter}}"/>
+                        <MenuItem Header="Extract all audio from this file (with effects)" Click="ExtractAllAudioWithEffects_Clicked" IsEnabled="{Binding AudioFileLoaded, Converter={StaticResource NullEnabledConverter}}"/>
                     </MenuItem>
                     <MenuItem Header="_Wwise" Padding="4">
                         <MenuItem Header="Extract all audio from this file" Click="ExtractAllAudio_Clicked" IsEnabled="{Binding AudioFileLoaded, Converter={StaticResource NullEnabledConverter}}"/>
+                        <MenuItem Header="Extract all audio from this file (with effects)" Click="ExtractAllAudioWithEffects_Clicked" IsEnabled="{Binding AudioFileLoaded, Converter={StaticResource NullEnabledConverter}}"/>
                         <MenuItem Header="Compact a DLC mod AFC" Click="CompactAFC_Clicked"/>
                         <MenuItem Header="Convert Audio Folder to WEM or Wwise Ogg…" Click="ConvertFolderToWwise_Clicked"
                                   ToolTip="Convert WAV, MP3, FLAC, M4A (AAC or ALAC), AAC, WMA, Ogg Vorbis and AIFF files into the Converted subfolder."/>

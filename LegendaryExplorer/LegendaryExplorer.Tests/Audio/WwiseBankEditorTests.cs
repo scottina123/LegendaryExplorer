@@ -1966,7 +1966,7 @@ public class WwiseBankEditorTests
             {
                 var unsupported = new IPluginParams[]
                 {
-                    new TremoloPluginParams { ModPhaseMode = AkLfoPhaseMode.Random }
+                    new GainPluginParams() // not registered in LE2 or LE3 and has no managed port
                 };
                 await window.PlayAudioAsync(1, "Stereo", () => SilentWave(2), unsupported);
                 output.Received().Play();

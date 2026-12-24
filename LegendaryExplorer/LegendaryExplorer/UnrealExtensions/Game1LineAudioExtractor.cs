@@ -69,17 +69,29 @@ namespace LegendaryExplorer.UnrealExtensions
         /// <summary>
         /// Decodes a SoundNodeWave to a PCM wave file. Returns false if the audio could not be found or decoded.
         /// </summary>
-        public bool ExtractToWav(ExportEntry soundNodeWave, string outputPath)
+        public bool ExtractToWav(ExportEntry soundNodeWave, string outputPath, bool applyEffects = false)
         {
             try
             {
-                using var wave = GetWaveStream(soundNodeWave);
+                using var wave = GetWaveStream(soundNodeWave, out var resolvedSample);
                 if (wave == null)
                 {
                     return false;
                 }
 
                 wave.Position = 0;
+                if (applyEffects && resolvedSample != null)
+                {
+                    var fx = Audio.BankAudioEffects.Resolve(soundNodeWave, resolvedSample);
+                    if (fx.HasEffects)
+                    {
+                        using var pcmWave = ToPcmWaveStream(wave);
+                        byte[] rendered = Audio.BankAudioEffects.RenderWaveWithEffects(pcmWave, fx);
+                        File.WriteAllBytes(outputPath, rendered);
+                        return true;
+                    }
+                }
+
                 if (wave is OggWaveStream)
                 {
                     // Ogg Vorbis is returned undecoded; decode to 16-bit PCM.
@@ -100,8 +112,26 @@ namespace LegendaryExplorer.UnrealExtensions
             }
         }
 
-        private MemoryStream GetWaveStream(ExportEntry soundNodeWave)
+        private static MemoryStream ToPcmWaveStream(MemoryStream wave)
         {
+            if (wave is OggWaveStream)
+            {
+                using var reader = new VorbisWaveReader(wave);
+                var ms = new MemoryStream();
+                WaveFileWriter.WriteWavFileToStream(ms, reader.ToSampleProvider().ToWaveProvider16());
+                ms.Position = 0;
+                return ms;
+            }
+            var copy = new MemoryStream();
+            wave.Position = 0;
+            wave.CopyTo(copy);
+            copy.Position = 0;
+            return copy;
+        }
+
+        private MemoryStream GetWaveStream(ExportEntry soundNodeWave, out ISACTListBankChunk resolvedSample)
+        {
+            resolvedSample = null;
             UsePackage(soundNodeWave.FileRef);
             var binary = soundNodeWave.GetBinaryData<SoundNodeWave>();
             if (binary.RawData.Length > 0)
@@ -113,6 +143,7 @@ namespace LegendaryExplorer.UnrealExtensions
                     .Select(x => x.GetParent())
                     .OfType<ISACTListBankChunk>()
                     .FirstOrDefault();
+                resolvedSample = sample;
                 return sample == null ? null : AudioStreamHelper.GetWaveStreamFromISBEntry(sample);
             }
 
@@ -173,6 +204,7 @@ namespace LegendaryExplorer.UnrealExtensions
                 var wave = AudioStreamHelper.GetWaveStreamFromISBEntry(sampChunk, externalIsbPath: isbPath);
                 if (wave != null)
                 {
+                    resolvedSample = sampChunk;
                     return wave;
                 }
             }

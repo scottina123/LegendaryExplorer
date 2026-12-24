@@ -16019,8 +16019,17 @@ namespace LegendaryExplorer.DialogueEditor
             buttonPanel.Children.Add(femaleBtn);
             buttonPanel.Children.Add(cancelBtn);
 
+            var applyEffectsCheckBox = new System.Windows.Controls.CheckBox
+            {
+                Content = "Apply Wwise / ISACT bank effects",
+                IsChecked = false,
+                Margin = new Thickness(10, 0, 10, 6)
+            };
+            applyEffectsCheckBox.SetResourceReference(System.Windows.Controls.CheckBox.ForegroundProperty, System.Windows.SystemColors.WindowTextBrushKey);
+
             var mainPanel = new System.Windows.Controls.StackPanel();
             mainPanel.Children.Add(textBlock);
+            mainPanel.Children.Add(applyEffectsCheckBox);
             mainPanel.Children.Add(buttonPanel);
             genderDialog.Content = mainPanel;
 
@@ -16029,6 +16038,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             bool extractMale = genderChoice is "both" or "male";
             bool extractFemale = genderChoice is "both" or "female";
+            bool applyEffects = applyEffectsCheckBox.IsChecked == true;
 
             // Ask user to select folder
             using var folderDialog = new System.Windows.Forms.FolderBrowserDialog
@@ -16043,7 +16053,7 @@ namespace LegendaryExplorer.DialogueEditor
             try
             {
                 ExtractAudioFilesForSpeaker(speakerEntries, SelectedSpeaker.SpeakerName, includeDialogueText, extractMale, extractFemale, folderDialog.SelectedPath,
-                    audioPackage: audioPackage, game1Extractor: game1Extractor);
+                    audioPackage: audioPackage, game1Extractor: game1Extractor, applyEffects: applyEffects);
 
                 // Open the folder in File Explorer
                 Process.Start(new ProcessStartInfo
@@ -16074,7 +16084,7 @@ namespace LegendaryExplorer.DialogueEditor
         /// <param name="audioPackage">Package to search for ME1/LE1 SoundNodeWave line audio (Game 1 nodes have no WwiseStreams)</param>
         /// <param name="game1Extractor">Reuse one across a batch so streaming banks and ISB paths are cached</param>
         public static int ExtractAudioFilesForSpeaker(List<DialogueNodeExtended> speakerEntries, string tag, bool includeDialogueText, bool extractMale, bool extractFemale, string outputFolder, string fileNamePrefix = null,
-            IMEPackage audioPackage = null, Game1LineAudioExtractor game1Extractor = null)
+            IMEPackage audioPackage = null, Game1LineAudioExtractor game1Extractor = null, bool applyEffects = false)
         {
             int extractedCount = 0;
             string speakerName = Regex.Replace(tag, @"[<>:""/\\|?*]", "_");
@@ -16087,7 +16097,7 @@ namespace LegendaryExplorer.DialogueEditor
             bool ExtractGame1(DialogueNodeExtended entry, bool isMale, string fileName)
             {
                 var wave = game1Extractor.FindSoundNodeWave(audioPackage, entry.LineStrRef, isMale);
-                return wave != null && game1Extractor.ExtractToWav(wave, fileName);
+                return wave != null && game1Extractor.ExtractToWav(wave, fileName, applyEffects);
             }
 
             foreach (var entry in speakerEntries)
@@ -16109,7 +16119,7 @@ namespace LegendaryExplorer.DialogueEditor
                 if (extractMale)
                 {
                     string maleFileName = Path.Combine(outputFolder, $"{baseFileName}_M.wav");
-                    if (entry.WwiseStream_Male != null ? ExtractWwiseAudio(entry.WwiseStream_Male, maleFileName)
+                    if (entry.WwiseStream_Male != null ? ExtractWwiseAudio(entry.WwiseStream_Male, maleFileName, applyEffects)
                         : isGame1 && ExtractGame1(entry, true, maleFileName))
                     {
                         extractedCount++;
@@ -16120,7 +16130,7 @@ namespace LegendaryExplorer.DialogueEditor
                 if (extractFemale)
                 {
                     string femaleFileName = Path.Combine(outputFolder, $"{baseFileName}_F.wav");
-                    if (entry.WwiseStream_Female != null ? ExtractWwiseAudio(entry.WwiseStream_Female, femaleFileName)
+                    if (entry.WwiseStream_Female != null ? ExtractWwiseAudio(entry.WwiseStream_Female, femaleFileName, applyEffects)
                         : isGame1 && ExtractGame1(entry, false, femaleFileName))
                     {
                         extractedCount++;
@@ -16131,11 +16141,15 @@ namespace LegendaryExplorer.DialogueEditor
             return extractedCount;
         }
 
-        private static bool ExtractWwiseAudio(ExportEntry wwiseStream, string outputPath)
+        private static bool ExtractWwiseAudio(ExportEntry wwiseStream, string outputPath, bool applyEffects = false)
         {
             try
             {
-                WwiseAudio.ExportWave(wwiseStream.GetBinaryData<WwiseStream>().ReadRaw(), outputPath);
+                byte[] media = wwiseStream.GetBinaryData<WwiseStream>().ReadRaw();
+                if (applyEffects)
+                    Audio.BankAudioEffects.ExportWwiseWaveWithEffects(wwiseStream, 0u, media, outputPath);
+                else
+                    WwiseAudio.ExportWave(media, outputPath);
                 return true;
             }
             catch (Exception ex)
@@ -16218,11 +16232,27 @@ namespace LegendaryExplorer.DialogueEditor
             }
         }
 
+        private void PlayAudioWithEffectsM_Click(object sender, RoutedEventArgs e)
+        {
+            if (SelectedDialogueNode?.WwiseStream_Male != null)
+            {
+                SoundpanelWPF_M.PlayWithEffects();
+            }
+        }
+
         private void PlayAudioF_Click(object sender, RoutedEventArgs e)
         {
             if (SelectedDialogueNode?.WwiseStream_Female != null)
             {
                 SoundpanelWPF_F.StartOrPausePlaying();
+            }
+        }
+
+        private void PlayAudioWithEffectsF_Click(object sender, RoutedEventArgs e)
+        {
+            if (SelectedDialogueNode?.WwiseStream_Female != null)
+            {
+                SoundpanelWPF_F.PlayWithEffects();
             }
         }
 

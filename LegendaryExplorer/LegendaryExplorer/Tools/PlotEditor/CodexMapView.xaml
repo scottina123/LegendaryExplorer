@@ -386,6 +386,8 @@
                     <Button Content="Stop Audio" Click="StopCodexPageAudio_Click" IsEnabled="{Binding CanStopCodexPageAudio}" Margin="0,0,5,5"/>
                     <Button Content="Replace Audio" Click="ReplaceCodexPageAudio_Click" IsEnabled="{Binding HasCodexPageAudioReference}" Margin="0,0,5,5"/>
                     <Button Content="Extract Audio" Click="ExtractCodexPageAudio_Click" IsEnabled="{Binding HasCodexPageAudioReference}" Margin="0,0,5,5"/>
+                    <CheckBox Content="Apply Effects" IsChecked="{Binding ApplyCodexAudioEffects, Mode=TwoWay}" VerticalAlignment="Center" Margin="4,0,8,5"
+                              ToolTip="Apply Wwise bank effects when playing or extracting codex audio"/>
                     <Button Content="Remove Audio" Click="RemoveCodexPageAudio_Click" IsEnabled="{Binding HasCodexPageAudioReference}" Margin="0,0,5,5"/>
                 </WrapPanel>
             </Grid>

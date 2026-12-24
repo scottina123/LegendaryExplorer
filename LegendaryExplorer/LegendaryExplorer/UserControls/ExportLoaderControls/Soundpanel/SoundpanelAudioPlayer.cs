@@ -26,8 +26,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
         public event Action PlaybackPaused;
 
         private VolumeSampleProvider samples;
+        private IDisposable _effectDisposable;
 
-        public SoundpanelAudioPlayer(Stream audioBuffer, float volume) : this(audioBuffer, new WaveOutEvent())
+        public SoundpanelAudioPlayer(Stream audioBuffer, float volume, Func<ISampleProvider, ISampleProvider> effect = null) : this(audioBuffer, new WaveOutEvent(), effect)
         {
         }
 
@@ -44,7 +45,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                 if (audioBuffer is RawSourceWaveStream rwss)
                 {
                     if (effect == null) _output.Init(rwss);
-                    else _output.Init(effect(rwss.ToPlaybackSamples()));
+                    else
+                    {
+                        var effected = effect(rwss.ToPlaybackSamples());
+                        _effectDisposable = effected as IDisposable;
+                        _output.Init(effected);
+                    }
                 }
                 else
                 {
@@ -52,7 +58,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                         ? new VorbisWaveReader(audioBuffer)
                         : new WaveFileReader(audioBuffer);
                     var playback = _audioFileReader.ToPlaybackSamples();
-                    samples = new VolumeSampleProvider(effect == null ? playback : effect(playback));
+                    var source = effect == null ? playback : effect(playback);
+                    _effectDisposable = ReferenceEquals(source, playback) ? null : source as IDisposable;
+                    samples = new VolumeSampleProvider(source);
                     _output.Init(samples);
                 }
             }
@@ -145,6 +153,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
             {
                 _audioFileReader.Dispose();
                 _audioFileReader = null;
+            }
+            if (_effectDisposable != null)
+            {
+                _effectDisposable.Dispose();
+                _effectDisposable = null;
             }
         }
 

@@ -600,10 +600,16 @@ namespace LegendaryExplorer.Tools.Soundplorer
         private void ExtractWEMAsWaveFromBank_Clicked(object sender, RoutedEventArgs e)
         {
             SoundplorerExport spExport = (SoundplorerExport)SoundExports_ListBox.SelectedItem;
-            ExtractBankToWav(spExport);
+            ExtractBankToWav(spExport, applyEffects: false);
         }
 
-        private void ExtractBankToWav(SoundplorerExport spExport, string location = null, List<string> failures = null)
+        private void ExtractWEMAsWaveFromBankWithEffects_Clicked(object sender, RoutedEventArgs e)
+        {
+            SoundplorerExport spExport = (SoundplorerExport)SoundExports_ListBox.SelectedItem;
+            ExtractBankToWav(spExport, applyEffects: true);
+        }
+
+        private void ExtractBankToWav(SoundplorerExport spExport, string location = null, List<string> failures = null, bool applyEffects = false)
         {
             if (spExport != null && spExport.Export.ClassName == "WwiseBank")
             {
@@ -631,7 +637,10 @@ namespace LegendaryExplorer.Tools.Soundplorer
                         string path = Path.Combine(location, $"{spExport.Export.ObjectName.Instanced}_0x{file.Id:X8}.wav");
                         try
                         {
-                            WwiseAudio.ExportWave(data, path);
+                            if (applyEffects)
+                                BankAudioEffects.ExportWwiseWaveWithEffects(spExport.Export, file.Id, data, path);
+                            else
+                                WwiseAudio.ExportWave(data, path);
                         }
                         catch (Exception ex)
                         {
@@ -682,11 +691,12 @@ namespace LegendaryExplorer.Tools.Soundplorer
             new AFCCompactorWindow.AFCCompactorWindow().Show();
         }
 
-        private void ExportWav_Clicked(object sender, RoutedEventArgs e) => ExportRecording("wav");
+        private void ExportWav_Clicked(object sender, RoutedEventArgs e) => ExportRecording("wav", applyEffects: false);
+        private void ExportWavWithEffects_Clicked(object sender, RoutedEventArgs e) => ExportRecording("wav", applyEffects: true);
         private void ExportRaw_Clicked(object sender, RoutedEventArgs e) => ExportRecording("wem");
         private void ExportOgg_Clicked(object sender, RoutedEventArgs e) => ExportRecording("ogg");
 
-        private void ExportRecording(string format)
+        private void ExportRecording(string format, bool applyEffects = false)
         {
             var item = SoundExports_ListBox.SelectedItem;
             var (name, game) = item switch
@@ -716,7 +726,7 @@ namespace LegendaryExplorer.Tools.Soundplorer
                     "ogg" => "Ogg Vorbis|*.ogg",
                     _ => "Wwise WEM|*.wem"
                 },
-                FileName = $"{name}.{format}"
+                FileName = applyEffects && format == "wav" ? $"{name}_Effects.{format}" : $"{name}.{format}"
             };
             if (DirectoryMemory.ShowDialog(dialog) != true) return;
             try
@@ -730,7 +740,10 @@ namespace LegendaryExplorer.Tools.Soundplorer
                 switch (format)
                 {
                     case "wav":
-                        WwiseAudio.ExportWave(media, dialog.FileName);
+                        if (applyEffects && item is SoundplorerExport spWav)
+                            BankAudioEffects.ExportWwiseWaveWithEffects(spWav.Export, 0u, media, dialog.FileName);
+                        else
+                            WwiseAudio.ExportWave(media, dialog.FileName);
                         break;
                     case "ogg":
                         using (var ogg = WwiseAudio.DecodeOgg(media, game))
@@ -870,7 +883,11 @@ namespace LegendaryExplorer.Tools.Soundplorer
             }
         }
 
-        private void ExtractAllAudio_Clicked(object sender, RoutedEventArgs e)
+        private void ExtractAllAudio_Clicked(object sender, RoutedEventArgs e) => ExtractAllAudio(applyEffects: false);
+
+        private void ExtractAllAudioWithEffects_Clicked(object sender, RoutedEventArgs e) => ExtractAllAudio(applyEffects: true);
+
+        private void ExtractAllAudio(bool applyEffects)
         {
             var dlg = new CommonOpenFileDialog("Select output folder")
             {
@@ -884,14 +901,17 @@ namespace LegendaryExplorer.Tools.Soundplorer
             var location = dlg.FileName;
 
             IsBusy = true;
-            BusyText = "Extracting audio";
+            BusyText = applyEffects ? "Extracting audio with effects" : "Extracting audio";
             var itemsToExport = new List<object>(BindedItemsList);
             var failures = new List<string>();
-            void ExportRecordingToWave(string path, Func<byte[]> read)
+            void ExportRecordingToWave(string path, Func<byte[]> read, ExportEntry sourceExport = null)
             {
                 try
                 {
-                    WwiseAudio.ExportWave(read(), path);
+                    if (applyEffects && sourceExport != null)
+                        BankAudioEffects.ExportWwiseWaveWithEffects(sourceExport, 0u, read(), path);
+                    else
+                        WwiseAudio.ExportWave(read(), path);
                 }
                 catch (Exception ex)
                 {
@@ -908,12 +928,12 @@ namespace LegendaryExplorer.Tools.Soundplorer
                         case SoundplorerExport sp when sp.Export.ClassName == "WwiseStream":
                             {
                                 string outfile = Path.Combine(location, sp.Export.ObjectName.Instanced + ".wav");
-                                ExportRecordingToWave(outfile, () => sp.Export.GetBinaryData<WwiseStream>().ReadRaw());
+                                ExportRecordingToWave(outfile, () => sp.Export.GetBinaryData<WwiseStream>().ReadRaw(), sp.Export);
                                 break;
                             }
                         case SoundplorerExport sp when sp.Export.ClassName == "WwiseBank":
                             {
-                                ExtractBankToWav(sp, location, failures);
+                                ExtractBankToWav(sp, location, failures, applyEffects);
                                 break;
                             }
                         case ISACTFileEntry ife:
@@ -921,7 +941,10 @@ namespace LegendaryExplorer.Tools.Soundplorer
                                 string outfile = Path.Combine(location, Path.GetFileNameWithoutExtension(ife.Entry.TitleInfo.Value) + ".wav");
                                 try
                                 {
-                                    AudioStreamHelper.ExportISACTWave(ife.Entry, outfile);
+                                    if (applyEffects)
+                                        BankAudioEffects.ExportIsactWaveWithEffects(null, ife.Entry, outfile);
+                                    else
+                                        AudioStreamHelper.ExportISACTWave(ife.Entry, outfile);
                                 }
                                 catch (Exception exception)
                                 {
@@ -1009,7 +1032,13 @@ namespace LegendaryExplorer.Tools.Soundplorer
         private void ExtractISACTAsWave_Clicked(object sender, RoutedEventArgs e)
         {
             if (sender is MenuItem { DataContext: ISACTFileEntry item })
-                Soundpanel.ExportISACTWave(item.Entry);
+                Soundpanel.ExportISACTWave(item.Entry, applyEffects: false);
+        }
+
+        private void ExtractISACTAsWaveWithEffects_Clicked(object sender, RoutedEventArgs e)
+        {
+            if (sender is MenuItem { DataContext: ISACTFileEntry item })
+                Soundpanel.ExportISACTWave(item.Entry, applyEffects: true);
         }
 
         private void SoundplorerWPF_OnLoaded(object sender, RoutedEventArgs e)
