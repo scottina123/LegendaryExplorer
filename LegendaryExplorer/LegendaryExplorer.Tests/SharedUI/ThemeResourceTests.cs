@@ -129,7 +129,7 @@ public class ThemeResourceTests
     }
 
     [STATestMethod]
-    public void VerticalScrollBarArrowsUseLineCommandsInAllThemes()
+    public void ScrollBarArrowsScrollToEndsInAllThemes()
     {
         typeof(Application).GetField("_resourceAssembly", BindingFlags.Static | BindingFlags.NonPublic)!
             .SetValue(null, typeof(App).Assembly);
@@ -137,23 +137,42 @@ public class ThemeResourceTests
         foreach (string file in new[] { "LightTheme.xaml", "DarkTheme.xaml", "ModernDarkTheme.xaml" })
         {
             ResourceDictionary theme = LoadTheme(file);
-            var template = (System.Windows.Controls.ControlTemplate)theme["VerticalScrollBar"];
-            var scrollBar = new System.Windows.Controls.Primitives.ScrollBar
+
+            var verticalTemplate = (System.Windows.Controls.ControlTemplate)theme["VerticalScrollBar"];
+            var verticalScrollBar = new System.Windows.Controls.Primitives.ScrollBar
             {
                 Orientation = System.Windows.Controls.Orientation.Vertical,
-                Template = template,
+                Template = verticalTemplate,
                 Resources = theme
             };
-            scrollBar.ApplyTemplate();
+            verticalScrollBar.ApplyTemplate();
 
-            var buttons = FindVisualChildren<System.Windows.Controls.Primitives.RepeatButton>(scrollBar);
-            Assert.IsTrue(buttons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.LineUpCommand),
-                $"{file} VerticalScrollBar must use LineUpCommand instead of ScrollToTopCommand.");
-            Assert.IsTrue(buttons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.LineDownCommand),
-                $"{file} VerticalScrollBar must use LineDownCommand instead of ScrollToBottomCommand.");
-            Assert.IsFalse(buttons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.ScrollToTopCommand
-                                               || b.Command == System.Windows.Controls.Primitives.ScrollBar.ScrollToBottomCommand),
-                $"{file} VerticalScrollBar must not bind arrow buttons to ScrollToTop/ScrollToBottom.");
+            var verticalButtons = FindVisualChildren<System.Windows.Controls.Primitives.RepeatButton>(verticalScrollBar);
+            Assert.IsTrue(verticalButtons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.ScrollToTopCommand),
+                $"{file} VerticalScrollBar must use ScrollToTopCommand so clicking the top arrow jumps to the top.");
+            Assert.IsTrue(verticalButtons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.ScrollToBottomCommand),
+                $"{file} VerticalScrollBar must use ScrollToBottomCommand so clicking the bottom arrow jumps to the bottom.");
+            Assert.IsFalse(verticalButtons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.LineUpCommand
+                                                       || b.Command == System.Windows.Controls.Primitives.ScrollBar.LineDownCommand),
+                $"{file} VerticalScrollBar must not bind arrow buttons to LineUp/LineDown.");
+
+            var horizontalTemplate = (System.Windows.Controls.ControlTemplate)theme["HorizontalScrollBar"];
+            var horizontalScrollBar = new System.Windows.Controls.Primitives.ScrollBar
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                Template = horizontalTemplate,
+                Resources = theme
+            };
+            horizontalScrollBar.ApplyTemplate();
+
+            var horizontalButtons = FindVisualChildren<System.Windows.Controls.Primitives.RepeatButton>(horizontalScrollBar);
+            Assert.IsTrue(horizontalButtons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.ScrollToLeftEndCommand),
+                $"{file} HorizontalScrollBar must use ScrollToLeftEndCommand so clicking the left arrow jumps to the left end.");
+            Assert.IsTrue(horizontalButtons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.ScrollToRightEndCommand),
+                $"{file} HorizontalScrollBar must use ScrollToRightEndCommand so clicking the right arrow jumps to the right end.");
+            Assert.IsFalse(horizontalButtons.Exists(b => b.Command == System.Windows.Controls.Primitives.ScrollBar.LineLeftCommand
+                                                         || b.Command == System.Windows.Controls.Primitives.ScrollBar.LineRightCommand),
+                $"{file} HorizontalScrollBar must not bind arrow buttons to LineLeft/LineRight.");
         }
     }
 
