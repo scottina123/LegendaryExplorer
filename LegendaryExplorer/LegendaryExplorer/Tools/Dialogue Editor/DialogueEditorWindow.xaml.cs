@@ -10254,20 +10254,32 @@ namespace LegendaryExplorer.DialogueEditor
 
             ExportEntry femaleStream = null;
             ExportEntry maleStream = null;
-            foreach (ExportEntry exp in Pcc.Exports)
+            IMEPackage bankPackage = SelectedConv?.WwiseBank?.FileRef;
+            IMEPackage[] audioPackages = bankPackage == null || ReferenceEquals(bankPackage, Pcc)
+                ? [Pcc]
+                : [Pcc, bankPackage];
+            foreach (IMEPackage audioPackage in audioPackages)
             {
-                if (exp.ClassName != "WwiseStream")
+                foreach (ExportEntry exp in audioPackage.Exports)
                 {
-                    continue;
-                }
+                    if (exp.ClassName != "WwiseStream")
+                    {
+                        continue;
+                    }
 
-                if (femaleStream == null && MatchesWwiseStreamStrRef(exp.ObjectName.Name, node.LineStrRef, isMale: false))
-                {
-                    femaleStream = exp;
-                }
-                else if (maleStream == null && MatchesWwiseStreamStrRef(exp.ObjectName.Name, node.LineStrRef, isMale: true))
-                {
-                    maleStream = exp;
+                    if (femaleStream == null && ConversationExtended.MatchesWwiseStreamStrRef(exp.ObjectName.Name, node.LineStrRef, isMale: false))
+                    {
+                        femaleStream = exp;
+                    }
+                    else if (maleStream == null && ConversationExtended.MatchesWwiseStreamStrRef(exp.ObjectName.Name, node.LineStrRef, isMale: true))
+                    {
+                        maleStream = exp;
+                    }
+
+                    if (femaleStream != null && maleStream != null)
+                    {
+                        break;
+                    }
                 }
 
                 if (femaleStream != null && maleStream != null)
@@ -10277,27 +10289,6 @@ namespace LegendaryExplorer.DialogueEditor
             }
             node.WwiseStream_Female = femaleStream;
             node.WwiseStream_Male = maleStream;
-        }
-
-        private static bool MatchesWwiseStreamStrRef(string objectName, int strRef, bool isMale)
-        {
-            if (string.IsNullOrEmpty(objectName) || strRef <= 0)
-            {
-                return false;
-            }
-
-            string genderToken = isMale ? "m" : "f";
-            string[] parts = objectName.Split('_');
-            for (int i = 1; i < parts.Length; i++)
-            {
-                if (parts[i].Equals(genderToken, StringComparison.OrdinalIgnoreCase)
-                    && int.TryParse(parts[i - 1], NumberStyles.None, CultureInfo.InvariantCulture, out int parsedId)
-                    && parsedId == strRef)
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         private void InitializeDialogueNodeDerivedData(DialogueNodeExtended node)
@@ -14877,13 +14868,13 @@ namespace LegendaryExplorer.DialogueEditor
                 case "PackEd_StreamM":
                     if (SelectedDialogueNode?.WwiseStream_Male != null)
                     {
-                        OpenInToolkit("PackageEditor", SelectedDialogueNode.WwiseStream_Male.UIndex);
+                        OpenInToolkit("PackageEditor", SelectedDialogueNode.WwiseStream_Male.UIndex, SelectedDialogueNode.WwiseStream_Male.FileRef.FilePath);
                     }
                     break;
                 case "PackEd_StreamF":
                     if (SelectedDialogueNode?.WwiseStream_Female != null)
                     {
-                        OpenInToolkit("PackageEditor", SelectedDialogueNode.WwiseStream_Female.UIndex);
+                        OpenInToolkit("PackageEditor", SelectedDialogueNode.WwiseStream_Female.UIndex, SelectedDialogueNode.WwiseStream_Female.FileRef.FilePath);
                     }
                     break;
                 case "PackEdFaceFXSpkrM":
@@ -14980,13 +14971,13 @@ namespace LegendaryExplorer.DialogueEditor
                     }
                     break;
                 case "SoundP_StreamM":
-                    if (SelectedDialogueNode.WwiseStream_Male != null)
+                    if (SelectedDialogueNode?.WwiseStream_Male != null)
                     {
                         ShowWindowAtFront(new SoundplorerWPF(SelectedDialogueNode.WwiseStream_Male));
                     }
                     break;
                 case "SoundP_StreamF":
-                    if (SelectedDialogueNode.WwiseStream_Female != null)
+                    if (SelectedDialogueNode?.WwiseStream_Female != null)
                     {
                         ShowWindowAtFront(new SoundplorerWPF(SelectedDialogueNode.WwiseStream_Female));
                     }
@@ -16051,10 +16042,8 @@ namespace LegendaryExplorer.DialogueEditor
 
             try
             {
-                var extractedCount = ExtractAudioFilesForSpeaker(speakerEntries, SelectedSpeaker.SpeakerName, includeDialogueText, extractMale, extractFemale, folderDialog.SelectedPath,
+                ExtractAudioFilesForSpeaker(speakerEntries, SelectedSpeaker.SpeakerName, includeDialogueText, extractMale, extractFemale, folderDialog.SelectedPath,
                     audioPackage: audioPackage, game1Extractor: game1Extractor);
-
-                MessageBox.Show($"Successfully extracted {extractedCount} audio file(s) for speaker '{SelectedSpeaker.SpeakerName}'.", "Dialogue Editor");
 
                 // Open the folder in File Explorer
                 Process.Start(new ProcessStartInfo

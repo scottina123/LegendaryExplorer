@@ -674,7 +674,6 @@ namespace LegendaryExplorer.Tools.Soundplorer
             if (res.HasValue && res.Value)
             {
                 File.WriteAllBytes(d.FileName, spExport.Export.GetBinaryData<WwiseBank>().BnkFile);
-                MessageBox.Show("Done.");
             }
         }
 
@@ -742,7 +741,6 @@ namespace LegendaryExplorer.Tools.Soundplorer
                         File.WriteAllBytes(dialog.FileName, media);
                         break;
                 }
-                MessageBox.Show("Done.");
             }
             catch (Exception ex)
             {
@@ -945,9 +943,7 @@ namespace LegendaryExplorer.Tools.Soundplorer
                 IsBusy = false;
                 if (result.Error != null)
                     failures.Add(result.Error.Message);
-                if (failures.Count == 0)
-                    MessageBox.Show("Done.");
-                else
+                if (failures.Count > 0)
                     MessageBox.Show($"Extraction encountered {failures.Count} error(s).\n" +
                         string.Join(Environment.NewLine, failures.Take(10)), "Audio extraction",
                         MessageBoxButton.OK, MessageBoxImage.Warning);

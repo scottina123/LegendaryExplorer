@@ -459,12 +459,34 @@ namespace LegendaryExplorerCore.Dialogue
             }
         }
 
+        private static readonly char[] WwiseStreamNameSeparators = ['_', ',', '.'];
+
+        public static bool MatchesWwiseStreamStrRef(string name, int strRef, bool isMale)
+        {
+            if (string.IsNullOrEmpty(name) || strRef <= 0)
+                return false;
+
+            string genderToken = isMale ? "m" : "f";
+            string[] parts = name.Split(WwiseStreamNameSeparators);
+            for (int i = 1; i < parts.Length; i++)
+            {
+                if (parts[i].Equals(genderToken, StringComparison.OrdinalIgnoreCase)
+                    && int.TryParse(parts[i - 1], NumberStyles.None, CultureInfo.InvariantCulture, out int parsedId)
+                    && parsedId == strRef)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static void IndexWwiseStreamName(string name, ExportEntry export, Dictionary<(int StrRef, bool IsMale), ExportEntry> lookup)
         {
             if (string.IsNullOrEmpty(name))
                 return;
 
-            string[] parts = name.Split('_');
+            string[] parts = name.Split(WwiseStreamNameSeparators);
             for (int i = 1; i < parts.Length; i++)
             {
                 bool isMale;

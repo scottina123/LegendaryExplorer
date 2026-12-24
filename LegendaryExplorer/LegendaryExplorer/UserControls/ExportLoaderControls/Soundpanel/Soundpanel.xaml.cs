@@ -1330,7 +1330,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
             {
                 var media = afc?.Entry.ReadRaw() ?? wem?.WemData ?? export.GetBinaryData<WwiseStream>().ReadRaw();
                 WwiseAudio.ExportWave(media, dialog.FileName);
-                MessageBox.Show("Done.");
             }
             catch (Exception ex)
             {
@@ -1472,10 +1471,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                 var result = await ISACTBankBuilder.ReplaceFinalBankSampleFromWave(bankPath, sampleIndex, inputWave,
                     bankPath, expectedSampleName: sampleName, packagePaths: packages);
                 SoundplorerWPF.ReloadPublishedBanks(bankPath);
-                MessageBox.Show($"Replaced sample {result.SampleIndex}: {result.SampleName}\n\n" +
-                    $"Refreshed {packages.Length} package(s). For any other packages using this ISB, use ISACT > Refresh streaming metadata.",
-                    "ISACT sample replaced", MessageBoxButton.OK,
-                    packages.Length == 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                if (packages.Length == 0)
+                {
+                    MessageBox.Show($"Replaced sample {result.SampleIndex}: {result.SampleName}\n\n" +
+                        "No packages were refreshed. For any packages using this ISB, use ISACT > Refresh streaming metadata.",
+                        "ISACT sample replaced", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             }
             catch (Exception exception)
             {
@@ -1599,16 +1600,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel
                 if (HostingControl != null) HostingControl.IsBusy = false;
             }
 
-            if (bulkReplaceResult != null)
+            if (bulkReplaceResult?.FailedPackages.Count > 0)
             {
-                string summary = $"Replaced audio in {bulkReplaceResult.UpdatedExportCount} export(s) across {bulkReplaceResult.UpdatedPackageCount} package(s).";
-                if (bulkReplaceResult.FailedPackages.Count > 0)
-                {
-                    summary += "\n\nFailed packages:\n" + string.Join("\n", bulkReplaceResult.FailedPackages);
-                }
+                string summary = $"Replaced audio in {bulkReplaceResult.UpdatedExportCount} export(s) across {bulkReplaceResult.UpdatedPackageCount} package(s)." +
+                    "\n\nFailed packages:\n" + string.Join("\n", bulkReplaceResult.FailedPackages);
 
-                MessageBox.Show(summary, "Bulk replace audio", MessageBoxButton.OK,
-                    bulkReplaceResult.FailedPackages.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                MessageBox.Show(summary, "Bulk replace audio", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 

@@ -305,6 +305,142 @@ public class DialogueEditorRegressionTests
         }
     }
 
+    [TestMethod]
+    [DataRow("en-us,global_hackett,n7_dish_hackett_norm_v,00000123_m_wav", true, true)]
+    [DataRow("en-us,player_f,test_d,00000123_f_wav", false, true)]
+    [DataRow("en_us_player_m_test_d_00000123_m_wav", true, true)]
+    [DataRow("player,00000123,F,wav", false, true)]
+    [DataRow("en-us,player_m,test_d,00000123_m.wav", true, true)]
+    [DataRow("en-us,player_m,test_d,00001234_m_wav", true, false)]
+    [DataRow("en-us,player_f,test_d,00000123_m_wav", false, false)]
+    public void MatchesWwiseStreamStrRef_HandlesCommaUnderscoreAndDotDelimiters(string streamName, bool isMale, bool expected)
+    {
+        Assert.AreEqual(expected, ConversationExtended.MatchesWwiseStreamStrRef(streamName, 123, isMale));
+    }
+
+    [TestMethod]
+    public void ParseLinesAudioStreams_LE3CommaSeparatedStreamNames_MatchesMaleAndFemale()
+    {
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("DiagAudioLE3.pcc", MEGame.LE3);
+        IEntry wwiseStreamClass = package.GetEntryOrAddImport("WwiseAudio.WwiseStream", "Class", "Core");
+        var maleStream = new ExportEntry(package, null, "en-us,global_hackett,n7_dish_hackett_norm_v,00000123_m_wav") { Class = wwiseStreamClass };
+        var femaleStream = new ExportEntry(package, null, "en-us,player_f,test_d,00000123_f_wav") { Class = wwiseStreamClass };
+        package.AddExport(maleStream);
+        package.AddExport(femaleStream);
+
+        ConversationExtended conv = CreateConversation(
+            package,
+            starts: [0],
+            speakers: ["SpeakerA"],
+            entries: [(0, [])],
+            replies: [],
+            entryStrRef: 123);
+
+        Assert.AreSame(maleStream, conv.EntryList[0].WwiseStream_Male, "Comma-separated LE3 male WwiseStream should match.");
+        Assert.AreSame(femaleStream, conv.EntryList[0].WwiseStream_Female, "Comma-separated LE3 female WwiseStream should match.");
+    }
+
+    [STATestMethod]
+    public void NodeContextMenu_AudioOptions_EnableAndDisableForMatchedAndUnmatchedNodes()
+    {
+        InitializeApplication();
+        LegendaryExplorer.SharedUI.ContextMenuBehavior.EnableAlphabeticalSorting();
+        LegendaryExplorer.SharedUI.ContextMenuIcons.Enable();
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("DiagAudioMenu.pcc", MEGame.LE3);
+        IEntry wwiseStreamClass = package.GetEntryOrAddImport("WwiseAudio.WwiseStream", "Class", "Core");
+        ExportEntry AddStream(string name, int id)
+        {
+            var stream = new ExportEntry(package, null, name) { Class = wwiseStreamClass };
+            stream.WriteBinary(new LegendaryExplorerCore.Unreal.BinaryConverters.WwiseStream
+            {
+                Unk1 = 0,
+                DataSize = 0,
+                DataOffset = 0,
+                Id = id,
+                Filename = null,
+                EmbeddedData = []
+            });
+            package.AddExport(stream);
+            return stream;
+        }
+
+        ExportEntry maleStream = AddStream("en-us,player_m,test_d,00000123_m_wav", 12345);
+        ExportEntry femaleStream = AddStream("en-us,player_f,test_d,00000123_f_wav", 12346);
+
+        ConversationExtended conv = CreateConversation(
+            package,
+            starts: [0],
+            speakers: ["SpeakerA"],
+            entries: [(0, [(0, EReplyCategory.REPLY_CATEGORY_DEFAULT)]), (0, [])],
+            replies: [[1]],
+            entryStrRef: 123);
+
+        // Make entry 1 have no audio streams (StrRef 999)
+        conv.EntryList[1].LineStrRef = 999;
+        conv.EntryList[1].WwiseStream_Male = null;
+        conv.EntryList[1].WwiseStream_Female = null;
+        // Make reply 0 also use StrRef 123 with matching streams
+        conv.ReplyList[0].LineStrRef = 123;
+        conv.ReplyList[0].WwiseStream_Male = maleStream;
+        conv.ReplyList[0].WwiseStream_Female = femaleStream;
+
+        DialogueEditorWindow editor = CreateEditor(package, conv);
+        try
+        {
+            var e0 = editor.CurrentObjects.OfType<DiagNodeEntry>().Single(n => n.Node.NodeCount == 0);
+            var e1 = editor.CurrentObjects.OfType<DiagNodeEntry>().Single(n => n.Node.NodeCount == 1);
+            var r0 = editor.CurrentObjects.OfType<DiagNodeReply>().Single(n => n.Node.NodeCount == 0);
+
+            void AssertAudioItems(ContextMenu menu, bool expectedEnabled)
+            {
+                var audioMenu = menu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "Audio");
+                audioMenu.IsSubmenuOpen = true;
+                FlushDispatcher();
+                MenuItem[] items = audioMenu.Items.OfType<MenuItem>().ToArray();
+                Assert.HasCount(8, items);
+                foreach (MenuItem item in items)
+                {
+                    Assert.AreEqual(expectedEnabled, item.IsEnabled, $"MenuItem '{item.Header}' expected IsEnabled={expectedEnabled}.");
+                }
+                audioMenu.IsSubmenuOpen = false;
+                menu.IsOpen = false;
+                FlushDispatcher();
+            }
+
+            // Entry with comma-separated LE3 male & female streams
+            editor.OpenNodeContextMenu(e0);
+            FlushDispatcher();
+            AssertAudioItems((ContextMenu)editor.FindResource("entrynodeContextMenu"), expectedEnabled: true);
+
+            // Switch to entry without audio streams
+            editor.OpenNodeContextMenu(e1);
+            FlushDispatcher();
+            AssertAudioItems((ContextMenu)editor.FindResource("entrynodeContextMenu"), expectedEnabled: false);
+
+            // Switch back to entry with audio streams
+            editor.OpenNodeContextMenu(e0);
+            FlushDispatcher();
+            AssertAudioItems((ContextMenu)editor.FindResource("entrynodeContextMenu"), expectedEnabled: true);
+
+            // Reply with audio streams
+            editor.OpenNodeContextMenu(r0);
+            FlushDispatcher();
+            AssertAudioItems((ContextMenu)editor.FindResource("replynodeContextMenu"), expectedEnabled: true);
+
+            // Verify UpdateNodeLineDerivedData resolves comma-separated streams when LineStrRef changes
+            e1.Node.LineStrRef = 123;
+            typeof(DialogueEditorWindow)
+                .GetMethod("UpdateNodeLineDerivedData", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(editor, [e1.Node]);
+            Assert.AreSame(maleStream, e1.Node.WwiseStream_Male);
+            Assert.AreSame(femaleStream, e1.Node.WwiseStream_Female);
+        }
+        finally
+        {
+            CloseEditor(editor);
+        }
+    }
+
     private static ConversationExtended CreateConversation(
         IMEPackage package,
         int[] starts,
