@@ -20,7 +20,19 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
         private List<TLKStringRef> _inputData = new();
         private readonly Dictionary<char, int> frequencyCount = new();
         private readonly List<HuffmanNode> _huffmanTree = new();
-        private readonly Dictionary<char, BitArray> _huffmanCodes = new();
+        private readonly Dictionary<char, HuffmanCode> _huffmanCodes = new();
+
+        private readonly struct HuffmanCode
+        {
+            public readonly ulong Bits;
+            public readonly int Length;
+
+            public HuffmanCode(ulong bits, int length)
+            {
+                Bits = bits;
+                Length = length;
+            }
+        }
 
         private class HuffmanNode
         {
@@ -120,7 +132,8 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
         /// <param name="stringRefs">The <see cref="TLKStringRef"/>s that should be saved to the file</param>
         public static void SaveToTlkFile(string filePath, List<TLKStringRef> stringRefs)
         {
-            SaveToTlkStream(stringRefs).WriteToFile(filePath);
+            using MemoryStream stream = SaveToTlkStream(stringRefs);
+            stream.WriteToFile(filePath);
         }
 
         /// <summary>
@@ -237,16 +250,35 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
         private void PrepareHuffmanCoding()
         {
             frequencyCount.Clear();
+            _huffmanTree.Clear();
+            _huffmanCodes.Clear();
             foreach (var entry in _inputData)
             {
                 if (entry.StringID < 0)
                     continue;
-                foreach (char c in entry.ASCIIData)
+                string data = entry.Data;
+                if (data == null)
                 {
-                    if (!frequencyCount.ContainsKey(c))
-                        frequencyCount.Add(c, 0);
-                    ++frequencyCount[c];
+                    IncrementCharFrequency('-');
+                    IncrementCharFrequency('1');
+                    IncrementCharFrequency('\0');
                 }
+                else
+                {
+                    foreach (char c in data)
+                    {
+                        IncrementCharFrequency(c);
+                    }
+                    if (!data.EndsWith("\0", StringComparison.Ordinal))
+                    {
+                        IncrementCharFrequency('\0');
+                    }
+                }
+            }
+
+            if (frequencyCount.Count == 0)
+            {
+                return;
             }
 
             foreach (var element in frequencyCount)
@@ -256,12 +288,20 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
             BuildCodingArray();
         }
 
+        private void IncrementCharFrequency(char c)
+        {
+            if (frequencyCount.TryGetValue(c, out int count))
+                frequencyCount[c] = count + 1;
+            else
+                frequencyCount[c] = 1;
+        }
+
         /// <summary>
         /// Standard implementation of builidng a Huffman Tree
         /// </summary>
         private void BuildHuffmanTree()
         {
-            while (_huffmanTree.Count() > 1)
+            while (_huffmanTree.Count > 1)
             {
                 /* sort Huffman Nodes by frequency */
                 _huffmanTree.Sort(CompareNodes);
@@ -278,37 +318,34 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
         /// </summary>
         private void BuildCodingArray()
         {
-            /* stores a binary code */
-            List<bool> currentCode = new List<bool>();
-            HuffmanNode currenNode = _huffmanTree[0];
+            if (_huffmanTree.Count == 0)
+            {
+                return;
+            }
 
-            TraverseHuffmanTree(currenNode, currentCode);
+            TraverseHuffmanTree(_huffmanTree[0], 0UL, 0);
         }
 
         /// <summary>
         /// Recursively traverses Huffman Tree and generates codes
         /// </summary>
         /// <param name="node"></param>
-        /// <param name="code"></param>
-        private void TraverseHuffmanTree(HuffmanNode node, List<bool> code)
+        /// <param name="bits"></param>
+        /// <param name="length"></param>
+        private void TraverseHuffmanTree(HuffmanNode node, ulong bits, int length)
         {
             /* check if both sons are null */
             if (node.Left == node.Right)
             {
-                var ba = new BitArray(code.ToArray());
-                _huffmanCodes.Add(node.Data, ba);
+                _huffmanCodes.Add(node.Data, new HuffmanCode(bits, length));
             }
             else
             {
-                /* adds 0 to the code - process left son*/
-                code.Add(false);
-                TraverseHuffmanTree(node.Left, code);
-                code.RemoveAt(code.Count() - 1);
+                /* adds 0 to the code - process left son */
+                TraverseHuffmanTree(node.Left, bits, length + 1);
 
-                /* adds 1 to the code - process right son*/
-                code.Add(true);
-                TraverseHuffmanTree(node.Right, code);
-                code.RemoveAt(code.Count() - 1);
+                /* adds 1 to the code - process right son */
+                TraverseHuffmanTree(node.Right, bits | (1UL << length), length + 1);
             }
         }
 
@@ -318,6 +355,11 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
         /// <returns></returns>
         private List<int> ConvertHuffmanTreeToBuffer()
         {
+            if (_huffmanTree.Count == 0)
+            {
+                return new List<int>();
+            }
+
             Queue<HuffmanNode> q = new Queue<HuffmanNode>();
             Dictionary<int, HuffmanNode> indices = new Dictionary<int, HuffmanNode>();
 
@@ -347,7 +389,7 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
                     q.Enqueue(node.Left);
             }
 
-            List<int> output = new List<int>();
+            List<int> output = new List<int>(indices.Count * 2);
 
             foreach (HuffmanNode node in indices.Values)
             {
@@ -358,56 +400,75 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
             return output;
         }
 
-        /// <summary>
-        /// Converts bits in a BitArray to an array with bytes.
-        /// Such array is ready to be written to a file.
-        /// </summary>
-        /// <param name="bitsList"></param>
-        /// <param name="bitsCount"></param>
-        /// <returns></returns>
-        private static byte[] BitArrayListToByteArray(List<BitArray> bitsList, int bitsCount)
+        private sealed class BitBufferWriter
         {
-            const int BITSPERBYTE = 8;
+            private byte[] _bytes = new byte[4096];
+            private int _bytePos;
+            private int _bitPos;
+            private byte _currentByte;
 
-            int bytesize = bitsCount / BITSPERBYTE;
-            if (bitsCount % BITSPERBYTE > 0)
-                bytesize++;
+            public int TotalBits { get; private set; }
 
-            byte[] bytes = new byte[bytesize];
-            int bytepos = 0;
-            int bitsRead = 0;
-            byte value = 0;
-            byte significance = 1;
-
-            foreach (BitArray bits in bitsList)
+            public void WriteCode(HuffmanCode code)
             {
-                int bitpos = 0;
-
-                while (bitpos < bits.Length)
+                ulong bits = code.Bits;
+                int remaining = code.Length;
+                TotalBits += remaining;
+                while (remaining > 0)
                 {
-                    if (bits.Get(bitpos))
+                    int available = 8 - _bitPos;
+                    int toWrite = Math.Min(available, remaining);
+                    ulong mask = (1UL << toWrite) - 1;
+                    _currentByte |= (byte)((bits & mask) << _bitPos);
+                    bits >>= toWrite;
+                    _bitPos += toWrite;
+                    remaining -= toWrite;
+                    if (_bitPos == 8)
                     {
-                        value += significance;
-                    }
-                    ++bitpos;
-                    ++bitsRead;
-                    if (bitsRead % BITSPERBYTE == 0)
-                    {
-                        bytes[bytepos] = value;
-                        ++bytepos;
-                        value = 0;
-                        significance = 1;
-                        bitsRead = 0;
-                    }
-                    else
-                    {
-                        significance <<= 1;
+                        EnsureCapacity(_bytePos + 1);
+                        _bytes[_bytePos++] = _currentByte;
+                        _currentByte = 0;
+                        _bitPos = 0;
                     }
                 }
             }
-            if (bitsRead % BITSPERBYTE != 0)
-                bytes[bytepos] = value;
-            return bytes;
+
+            public void WriteTo(MemoryStream stream)
+            {
+                if (_bytePos > 0)
+                {
+                    stream.Write(_bytes, 0, _bytePos);
+                }
+                if (_bitPos > 0)
+                {
+                    stream.WriteByte(_currentByte);
+                }
+            }
+
+            private void EnsureCapacity(int required)
+            {
+                if (required <= _bytes.Length)
+                {
+                    return;
+                }
+
+                int newSize = _bytes.Length * 2;
+                while (newSize < required)
+                {
+                    newSize *= 2;
+                }
+                Array.Resize(ref _bytes, newSize);
+            }
+        }
+
+        private static int ParseNegativeEntryOffset(TLKStringRef entry)
+        {
+            if (entry.Data != null && int.TryParse(entry.Data.AsSpan().TrimEnd('\0'), out int parsed))
+            {
+                return parsed;
+            }
+
+            return entry.BitOffset < 0 ? entry.BitOffset : -1;
         }
 
         /// <summary>
@@ -440,34 +501,50 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
 
             /* preparing data and entries for writing to file
              * entries list consists of pairs <String ID, Offset> */
-            var binaryData = new List<BitArray>();
-            var maleStrings = new Dictionary<int, int>();
+            var bitWriter = new BitBufferWriter();
+            var maleStrings = new Dictionary<int, int>(hc._inputData.Count);
             var femaleStrings = new Dictionary<int, int>();
-            int offset = 0;
 
             foreach (var entry in hc._inputData)
             {
                 if (entry.StringID < 0)
                 {
+                    int negOffset = ParseNegativeEntryOffset(entry);
                     if (!maleStrings.ContainsKey(entry.StringID))
-                        maleStrings.Add(entry.StringID, Convert.ToInt32(entry.ASCIIData));
+                        maleStrings.Add(entry.StringID, negOffset);
                     else
-                        femaleStrings.Add(entry.StringID, Convert.ToInt32(entry.ASCIIData));
+                        femaleStrings[entry.StringID] = negOffset;
                     continue;
                 }
 
+                int offset = bitWriter.TotalBits;
                 if (!maleStrings.ContainsKey(entry.StringID))
                     maleStrings.Add(entry.StringID, offset);
                 else
-                    femaleStrings.Add(entry.StringID, offset);
+                    femaleStrings[entry.StringID] = offset;
 
-                /* for every character in a string, put it's binary code into data array */
-                foreach (char c in entry.ASCIIData)
+                /* for every character in a string, put its binary code into bit buffer */
+                string data = entry.Data;
+                if (data == null)
                 {
-                    binaryData.Add(hc._huffmanCodes[c]);
-                    offset += hc._huffmanCodes[c].Count;
+                    bitWriter.WriteCode(hc._huffmanCodes['-']);
+                    bitWriter.WriteCode(hc._huffmanCodes['1']);
+                    bitWriter.WriteCode(hc._huffmanCodes['\0']);
+                }
+                else
+                {
+                    foreach (char c in data)
+                    {
+                        bitWriter.WriteCode(hc._huffmanCodes[c]);
+                    }
+                    if (!data.EndsWith("\0", StringComparison.Ordinal))
+                    {
+                        bitWriter.WriteCode(hc._huffmanCodes['\0']);
+                    }
                 }
             }
+
+            int totalBits = bitWriter.TotalBits;
 
             /* preparing TLK Header */
             const int magic = 7040084; //Tlk\0
@@ -476,8 +553,8 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
             int entry1Count = maleStrings.Count;
             int entry2Count = femaleStrings.Count;
             int treeNodeCount = treeBuffer.Count / 2;
-            int dataLength = offset / 8;
-            if (offset % 8 > 0)
+            int dataLength = totalBits / 8;
+            if (totalBits % 8 > 0)
                 ++dataLength;
 
             /* writing TLK Header */
@@ -508,8 +585,7 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
             }
 
             /* writing data */
-            byte[] data = BitArrayListToByteArray(binaryData, offset);
-            memStream.WriteFromBuffer(data);
+            bitWriter.WriteTo(memStream);
             return memStream;
         }
     }

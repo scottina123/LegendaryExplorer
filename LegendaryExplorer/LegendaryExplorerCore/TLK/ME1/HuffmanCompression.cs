@@ -202,6 +202,8 @@ namespace LegendaryExplorerCore.TLK.ME1
         private void PrepareHuffmanCoding()
         {
             frequencyCount.Clear();
+            _huffmanTree.Clear();
+            _huffmanCodes.Clear();
             foreach (var entry in _inputData)
             {
                 if (entry.StringID <= 0)
@@ -212,6 +214,11 @@ namespace LegendaryExplorerCore.TLK.ME1
                         frequencyCount.Add(c, 0);
                     ++frequencyCount[c];
                 }
+            }
+
+            if (frequencyCount.Count == 0)
+            {
+                return;
             }
 
             foreach (var element in frequencyCount)
@@ -283,6 +290,11 @@ namespace LegendaryExplorerCore.TLK.ME1
         /// <returns></returns>
         private byte[] ConvertHuffmanTreeToBuffer()
         {
+            if (_huffmanTree.Count == 0)
+            {
+                return BitConverter.GetBytes(0);
+            }
+
             var nodes = new List<HuffmanNode>();
             var q = new Queue<HuffmanNode>();
 

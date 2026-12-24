@@ -102,20 +102,25 @@ namespace LegendaryExplorer.Dialogs
         /// <returns>Error message if validation fails; null or empty if valid.</returns>
         private string ValidateRange(int startID, int endID, HashSet<int> existingIDs)
         {
+            if (startID <= 0 || endID <= 0)
+            {
+                return "Please enter valid positive integer values.";
+            }
+
             if (startID > endID)
             {
                 return "Start String ID must be less than or equal to End String ID.";
             }
 
-            if (endID - startID + 1 > 1000)
+            if ((long)endID - startID + 1 > 1000)
             {
                 return "Range is too large. Maximum of 1000 strings can be added at once.";
             }
 
             // Check for conflicts with existing IDs
-            for (int id = startID; id <= endID; id++)
+            for (long id = startID; id <= endID; id++)
             {
-                if (existingIDs.Contains(id))
+                if (existingIDs.Contains((int)id))
                 {
                     return $"String ID {id} already exists in the TLK file.";
                 }

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -7,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
@@ -105,14 +107,25 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private bool _restoredPersistedTabs;
         private bool _suppressTabPersistence;
         private bool _suppressInlineEditEvents;
+        private bool _committingStringIdEdit;
         private bool _suppressSearchSelectionReset;
         private TlkSearchMatch? _currentSearchMatch;
+        private bool _currentSearchMatchWasReplaced;
         private string _lastSearchSignature;
+        private int? _cachedMatchCount;
+        private string _cachedLanguageSiblingPath;
+        private bool _cachedHasLanguageSiblings;
+        private long _cachedLanguageSiblingTimestamp;
+        private static readonly long LanguageSiblingCacheTtlTicks = Stopwatch.Frequency * 2;
+        private static readonly TimeSpan SearchRegexTimeout = TimeSpan.FromSeconds(1);
+        private const int MaxCloneCount = 10000;
         public List<TLKStringRef> LoadedStrings; //Loaded TLK
         public ObservableCollectionExtended<TLKStringRef> CleanedStrings { get; } = new(); // Displayed
         public ObservableCollectionExtended<TLKEditorTab> OpenTabs { get; } = new();
         private bool xmlUp;
         private bool _searchById;
+
+        private readonly record struct EditingIdState(TLKStringRef Item, int OriginalId);
 
         private const string OpenHighestMountedBaseTlksMenuHeader = "Open highest mounted base TLKs";
         private const string SaveToAllLanguageTlksMenuHeader = "Save to all TLK languages in folder";
@@ -244,6 +257,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             InitializeComponent();
             Loaded += TLKEditorExportLoader_Loaded;
             OpenTabs.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasOpenTabs));
+            CleanedStrings.CollectionChanged += (_, _) => _cachedMatchCount = null;
         }
 
         public ICommand CommitCommand { get; set; }
@@ -318,7 +332,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             _restoredPersistedTabs = true;
             var restoredPaths = (Settings.TLKEditor_OpenTabs ?? new List<string>())
                                 .Where(path => !string.IsNullOrWhiteSpace(path))
-                                .Select(Path.GetFullPath)
+                                .Select(path => TryGetFullPath(path, out string fullPath) ? fullPath : null)
+                                .Where(path => !string.IsNullOrWhiteSpace(path))
                                 .Distinct(StringComparer.OrdinalIgnoreCase)
                                 .Where(File.Exists)
                                 .ToList();
@@ -363,25 +378,66 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 : null;
         }
 
-        private int GetNextAvailableStringId(int preferredId)
+        private static bool TryGetFullPath(string path, out string fullPath)
+        {
+            try
+            {
+                fullPath = Path.GetFullPath(path);
+                return true;
+            }
+            catch
+            {
+                fullPath = null;
+                return false;
+            }
+        }
+
+        private static int IndexOfReference(IList<TLKStringRef> list, TLKStringRef target)
+        {
+            if (list is null || target is null)
+            {
+                return -1;
+            }
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (ReferenceEquals(list[i], target))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        private static bool ContainsReference(IList<TLKStringRef> list, TLKStringRef target) => IndexOfReference(list, target) >= 0;
+
+        private bool TryGetNextAvailableStringId(int preferredId, out int availableId)
         {
             preferredId = Math.Max(1, preferredId);
-            HashSet<int> existingIds = LoadedStrings.Where(x => x is not null)
+            HashSet<int> existingIds = (LoadedStrings ?? []).Where(x => x is not null)
                                                   .Select(x => x.StringID)
                                                   .Where(id => id > 0)
                                                   .ToHashSet();
 
             while (existingIds.Contains(preferredId))
             {
+                if (preferredId == int.MaxValue)
+                {
+                    availableId = 0;
+                    return false;
+                }
+
                 preferredId++;
             }
 
-            return preferredId;
+            availableId = preferredId;
+            return true;
         }
 
         private bool StringIdExistsInCurrentTlk(int stringId)
         {
-            return stringId > 0 && LoadedStrings.Any(x => x is not null && x.StringID == stringId);
+            return stringId > 0 && LoadedStrings?.Any(x => x is not null && x.StringID == stringId) == true;
         }
 
         private int GetCleanedInsertIndex(int stringId)
@@ -444,18 +500,33 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void PasteLineMenuItem_Click(object sender, RoutedEventArgs e)
         {
-            if (_copiedLine is null || GetContextMenuString(sender) is not TLKStringRef targetString)
+            if (_copiedLine is null || LoadedStrings is null || GetContextMenuString(sender) is not TLKStringRef targetString)
             {
                 return;
             }
 
-            int pastedId = !StringIdExistsInCurrentTlk(_copiedLine.StringID)
-                ? _copiedLine.StringID
-                : GetNextAvailableStringId(targetString.StringID > 0 ? targetString.StringID + 1 : 1);
+            int pastedId;
+            if (!StringIdExistsInCurrentTlk(_copiedLine.StringID))
+            {
+                pastedId = _copiedLine.StringID;
+            }
+            else
+            {
+                int preferredId = targetString.StringID > 0 && targetString.StringID < int.MaxValue
+                    ? targetString.StringID + 1
+                    : 1;
+                if (!TryGetNextAvailableStringId(preferredId, out pastedId) && !TryGetNextAvailableStringId(1, out pastedId))
+                {
+                    MessageBox.Show("No available positive TLK String IDs remain.", "Paste Line");
+                    return;
+                }
+            }
 
             TLKStringRef pastedLine = new(pastedId, _copiedLine.Data, _copiedLine.Flags);
             LoadedStrings.Insert(GetLoadedInsertIndex(pastedId), pastedLine);
             CleanedStrings.Insert(GetCleanedInsertIndex(pastedId), pastedLine);
+            ResetSearchState();
+            UpdateSearchStatus();
             FocusString(pastedLine, 1);
             SetFileModified(true);
         }
@@ -629,6 +700,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private void SetCurrentLoadedFilePath(string filepath)
         {
             IsFileBackedTlkLoaded = !string.IsNullOrWhiteSpace(filepath);
+            InvalidateLanguageSiblingCache();
             if (string.Equals(CurrentLoadedFile, filepath, StringComparison.OrdinalIgnoreCase))
             {
                 return;
@@ -636,6 +708,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             CurrentLoadedFile = filepath;
             OnPropertyChanged(nameof(CurrentLoadedFile));
+        }
+
+        private void InvalidateLanguageSiblingCache()
+        {
+            _cachedLanguageSiblingPath = null;
+            _cachedHasLanguageSiblings = false;
+            _cachedLanguageSiblingTimestamp = 0;
         }
 
         private void SetLoadedFilePath(string filepath)
@@ -729,6 +808,127 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             PersistOpenTabs();
         }
 
+        private bool TryCloseTab(TLKEditorTab tab)
+        {
+            if (tab is null)
+            {
+                return true;
+            }
+
+            bool isActive = ReferenceEquals(ActiveTab, tab);
+            if (isActive && !CommitPendingInlineEdits())
+            {
+                return false;
+            }
+
+            bool isModified = isActive ? FileModified : tab.IsModified;
+            if (isModified)
+            {
+                Window owner = _hostedWindow ?? Window.GetWindow(this);
+                string message = $"{tab.DisplayName} has unsaved changes. Save before closing?";
+                MessageBoxResult choice = owner is not null
+                    ? MessageBox.Show(owner, message, "TLK Editor", MessageBoxButton.YesNoCancel, MessageBoxImage.Question)
+                    : MessageBox.Show(message, "TLK Editor", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                if (choice == MessageBoxResult.Cancel)
+                {
+                    return false;
+                }
+
+                if (choice == MessageBoxResult.Yes)
+                {
+                    bool saved = isActive ? TrySave() : TrySaveTab(tab);
+                    if (!saved)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            CloseTab(tab);
+            return true;
+        }
+
+        public override bool CanClose()
+        {
+            if (!CommitPendingInlineEdits())
+            {
+                return false;
+            }
+
+            Window owner = _hostedWindow ?? Window.GetWindow(this);
+            if (CurrentLoadedExport is not null)
+            {
+                if (!FileModified)
+                {
+                    return true;
+                }
+
+                string message = "There are uncommitted TLK changes. Commit changes before closing?";
+                MessageBoxResult choice = owner is not null
+                    ? MessageBox.Show(owner, message, "TLK Editor", MessageBoxButton.YesNoCancel, MessageBoxImage.Question)
+                    : MessageBox.Show(message, "TLK Editor", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                if (choice == MessageBoxResult.Cancel)
+                {
+                    return false;
+                }
+
+                if (choice == MessageBoxResult.Yes)
+                {
+                    CommitTLK(null);
+                }
+
+                return true;
+            }
+
+            if (ActiveTab is not null)
+            {
+                ActiveTab.IsModified = FileModified;
+            }
+
+            List<TLKEditorTab> modifiedTabs = OpenTabs.Where(t => t.IsModified).ToList();
+            bool hasUnsavedStream = ActiveTab is null && _currentMe2Me3Me2Me3TalkFile is not null && FileModified;
+            if (modifiedTabs.Count == 0 && !hasUnsavedStream)
+            {
+                return true;
+            }
+
+            string prompt = modifiedTabs.Count > 1
+                ? $"{modifiedTabs.Count} open TLK tabs have unsaved changes. Save before closing?"
+                : modifiedTabs.Count == 1
+                    ? $"{modifiedTabs[0].DisplayName} has unsaved changes. Save before closing?"
+                    : "The current TLK has unsaved changes. Save before closing?";
+
+            MessageBoxResult saveChoice = owner is not null
+                ? MessageBox.Show(owner, prompt, "TLK Editor", MessageBoxButton.YesNoCancel, MessageBoxImage.Question)
+                : MessageBox.Show(prompt, "TLK Editor", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+
+            if (saveChoice == MessageBoxResult.Cancel)
+            {
+                return false;
+            }
+
+            if (saveChoice == MessageBoxResult.No)
+            {
+                return true;
+            }
+
+            if (hasUnsavedStream)
+            {
+                return TrySaveAs();
+            }
+
+            foreach (TLKEditorTab tab in modifiedTabs)
+            {
+                bool saved = ReferenceEquals(tab, ActiveTab) ? TrySave() : TrySaveTab(tab);
+                if (!saved)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         private void DeleteString(object obj)
         {
             var selectedItem = obj as TLKStringRef ?? GetActiveString();
@@ -737,16 +937,18 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            for (int i = 0; i < CleanedStrings.Count; i++)
+            int cleanedIndex = IndexOfReference(CleanedStrings, selectedItem);
+            if (cleanedIndex >= 0)
             {
-                if (ReferenceEquals(CleanedStrings[i], selectedItem))
-                {
-                    CleanedStrings.RemoveAt(i);
-                    break;
-                }
+                CleanedStrings.RemoveAt(cleanedIndex);
             }
 
-            LoadedStrings.RemoveAt(LoadedStrings.FindIndex(item => ReferenceEquals(item, selectedItem)));
+            int loadedIndex = IndexOfReference(LoadedStrings, selectedItem);
+            if (loadedIndex >= 0)
+            {
+                LoadedStrings.RemoveAt(loadedIndex);
+            }
+
             ResetSearchState();
             UpdateSearchStatus();
             SetFileModified(true);
@@ -772,7 +974,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private bool StringIsSelected(object obj)
         {
             var item = obj as TLKStringRef ?? GetActiveString();
-            return item is not null && LoadedStrings?.Any(candidate => ReferenceEquals(candidate, item)) == true;
+            return item is not null && ContainsReference(LoadedStrings, item);
         }
 
         private bool CanCommitTLK(object obj)
@@ -782,7 +984,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void CommitTLK(object obj)
         {
-            MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+            if (!CommitPendingInlineEdits())
+            {
+                return;
+            }
+
             NormalizeLoadedStrings();
             var huff = new HuffmanCompression();
             huff.LoadInputData(LoadedStrings);
@@ -858,7 +1064,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+            if (!CommitPendingInlineEdits())
+            {
+                return;
+            }
 
             // Case 1: ME1/LE1 embedded BioTlkFile export inside a package file.
             if (CurrentLoadedExport != null)
@@ -925,13 +1134,20 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
+            if (ActiveTab is not null)
+            {
+                ActiveTab.IsModified = FileModified;
+            }
+
             List<TLKEditorTab> modifiedTabs = OpenTabs.Where(t => t.IsModified).ToList();
             bool hasUnsavedTlkChanges = FileModified || modifiedTabs.Count > 0;
             if (hasUnsavedTlkChanges)
             {
                 string prompt = modifiedTabs.Count > 1
                     ? "One or more open TLK tabs have unsaved changes. Save before updating the Asset Database?"
-                    : $"{Path.GetFileName(CurrentLoadedFile)} has unsaved changes. Save before updating the Asset Database?";
+                    : modifiedTabs.Count == 1
+                        ? $"{modifiedTabs[0].DisplayName} has unsaved changes. Save before updating the Asset Database?"
+                        : $"{Path.GetFileName(CurrentLoadedFile)} has unsaved changes. Save before updating the Asset Database?";
 
                 MessageBoxResult saveChoice = MessageBox.Show(
                     _hostedWindow,
@@ -949,20 +1165,19 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     if (FileModified)
                     {
-                        Save();
+                        if (!TrySave())
+                        {
+                            return;
+                        }
                         _hostedWindow.RefreshLastSavedText();
                     }
 
-                    foreach (TLKEditorTab tab in modifiedTabs.Where(t => t != ActiveTab && t.IsModified && !string.IsNullOrWhiteSpace(t.FilePath)))
+                    foreach (TLKEditorTab tab in modifiedTabs.Where(t => !ReferenceEquals(t, ActiveTab) && t.IsModified && !string.IsNullOrWhiteSpace(t.FilePath)))
                     {
-                        List<TLKStringRef> tabStrings = tab.LoadedStrings ?? [];
-                        foreach (TLKStringRef sr in tabStrings)
+                        if (!TrySaveTab(tab))
                         {
-                            sr.Data ??= string.Empty;
+                            return;
                         }
-                        ME2ME3HuffmanCompression.SaveToTlkFile(tab.FilePath, tabStrings);
-                        tab.TalkFile = new ME2ME3TalkFile(tab.FilePath);
-                        tab.IsModified = false;
                     }
                 }
             }
@@ -1126,16 +1341,43 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            foreach (string filePath in filesToOpen)
+            UnloadExport();
+            CurrentLoadedExport = null;
+
+            TLKEditorTab lastOpenedTab = null;
+            bool previousSuppressPersistence = _suppressTabPersistence;
+            _suppressTabPersistence = true;
+            try
             {
-                try
+                foreach (string filePath in filesToOpen)
                 {
-                    LoadFile(filePath);
+                    try
+                    {
+                        string fullPath = Path.GetFullPath(filePath);
+                        TLKEditorTab tab = FindTab(fullPath);
+                        if (tab is null)
+                        {
+                            tab = CreateTab(fullPath);
+                            OpenTabs.Add(tab);
+                        }
+
+                        lastOpenedTab = tab;
+                    }
+                    catch (Exception ex)
+                    {
+                        failedFiles.Add($"{Path.GetFileName(filePath)}: {ex.Message}");
+                    }
                 }
-                catch (Exception ex)
-                {
-                    failedFiles.Add($"{Path.GetFileName(filePath)}: {ex.Message}");
-                }
+            }
+            finally
+            {
+                _suppressTabPersistence = previousSuppressPersistence;
+            }
+
+            if (lastOpenedTab is not null)
+            {
+                ActiveTab = lastOpenedTab;
+                OnFileLoaded(EventArgs.Empty);
             }
 
             if (missingFiles.Count > 0 || failedFiles.Count > 0)
@@ -1186,16 +1428,38 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         /// </summary>
         public override void Dispose()
         {
+            Loaded -= TLKEditorExportLoader_Loaded;
             CurrentLoadedExport = null;
             IsFileBackedTlkLoaded = false;
             _currentMe2Me3Me2Me3TalkFile = null;
+            _activeTab = null;
+            _tabPendingDrag = null;
+            _currentSearchMatch = null;
+            _cachedMatchCount = null;
+            InvalidateLanguageSiblingCache();
+            bool previousSuppress = _suppressTabPersistence;
+            _suppressTabPersistence = true;
+            try
+            {
+                OpenTabs.ClearEx();
+            }
+            finally
+            {
+                _suppressTabPersistence = previousSuppress;
+            }
             LoadedStrings?.Clear();
             CleanedStrings?.ClearEx();
+            if (popoutXmlBox is not null)
+            {
+                popoutXmlBox.Text = string.Empty;
+            }
             _hostedWindow = null;
         }
 
         public override void LoadExport(ExportEntry exportEntry)
         {
+            _activeTab = null;
+            _currentMe2Me3Me2Me3TalkFile = null;
             SetCurrentLoadedFilePath(null);
             SetLoadedFilePath(null);
             var tlkFile = new ME1TalkFile(exportEntry); // Setup object as TalkFile
@@ -1203,6 +1467,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             RefreshVisibleStrings();
             CurrentLoadedExport = exportEntry;
             SetFileModified(false, false);
+            ResetSearchState();
+            UpdateSearchStatus();
             UpdateWindowTitle();
         }
 
@@ -1210,7 +1476,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public override void UnloadExport()
         {
-            SetFileModified(false);
+            if (CurrentLoadedExport == null)
+            {
+                return;
+            }
+
+            CurrentLoadedExport = null;
+            if (ActiveTab == null)
+            {
+                LoadedStrings = null;
+                _suppressInlineEditEvents = true;
+                CleanedStrings.ClearEx();
+                _suppressInlineEditEvents = false;
+                ResetSearchState();
+                UpdateSearchStatus();
+            }
+
+            SetFileModified(false, updateActiveTab: false);
         }
 
         public bool HasTLKLoaded() => CurrentLoadedFile != null || CurrentLoadedExport != null;
@@ -1227,51 +1509,78 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public int DlgStringID(int curID) //Dialog tlkstring id
         {
-            int newID;
+            return TryPromptStringID(curID, null, out int newID) ? newID : curID;
+        }
+
+        private bool TryPromptStringID(int initialID, TLKStringRef excludeItem, out int newID)
+        {
             while (true)
             {
-                var inst = new PromptDialog("Set new string ID", "TLK Editor", curID.ToString(), true)
+                var inst = new PromptDialog("Set new string ID", "TLK Editor", initialID.ToString(), true)
                 {
                     Owner = Window.GetWindow(this)
                 };
                 //center to parent
                 if (inst.ShowDialog() == true)
                 {
-                    if (int.TryParse(inst.ResponseText, out int newIDInt) &&
+                    if (int.TryParse(inst.ResponseText?.Trim(), out int newIDInt) &&
                         newIDInt > 0) //test result is an acceptable input
-                    { 
-                        if (LoadedStrings.Any(x => x.StringID == newIDInt))
+                    {
+                        bool isUnchangedExisting = excludeItem is not null && newIDInt == excludeItem.StringID;
+                        if (!isUnchangedExisting && LoadedStrings?.Any(x => !ReferenceEquals(x, excludeItem) && x.StringID == newIDInt) == true)
                         {
                             MessageBox.Show($"String ID must be unique.\n{newIDInt} is currently in use in this TLK.");
                             continue;
                         }
 
                         newID = newIDInt;
-                        break;
+                        return true;
                     }
 
                     MessageBox.Show("String ID must be a positive integer");
                 }
                 else
                 {
-                    return curID; //cancel
+                    newID = initialID;
+                    return false; //cancel
                 }
             }
-            return newID;
         }
 
         private void AddString()
         {
-            var blankstringref = new TLKStringRef(100, "New Blank Line", 1);
+            if (LoadedStrings is null)
+            {
+                return;
+            }
+
+            if (!TryGetNextAvailableStringId(100, out int suggestedId) && !TryGetNextAvailableStringId(1, out suggestedId))
+            {
+                MessageBox.Show("No available positive TLK String IDs remain.", "TLK Editor");
+                return;
+            }
+
+            if (!TryPromptStringID(suggestedId, null, out int newId))
+            {
+                return;
+            }
+
+            var blankstringref = new TLKStringRef(newId, "New Blank Line", 1);
             LoadedStrings.Add(blankstringref);
             CleanedStrings.Add(blankstringref);
+            ResetSearchState();
+            UpdateSearchStatus();
             FocusString(blankstringref, 1);
-            SetNewID();
             SetFileModified(true);
         }
 
         private void AddStringRange()
         {
+            if (LoadedStrings is null)
+            {
+                return;
+            }
+
             // Get set of existing string IDs for efficient duplicate checking
             var existingIDs = LoadedStrings.Select(x => x.StringID).ToHashSet();
 
@@ -1287,16 +1596,18 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 int endID = dialog.EndStringID;
 
                 // Add strings in the range
-                var newStrings = new List<TLKStringRef>();
-                for (int id = startID; id <= endID; id++)
+                var newStrings = new List<TLKStringRef>((int)((long)endID - startID + 1));
+                for (long id = startID; id <= endID; id++)
                 {
-                    var blankstringref = new TLKStringRef(id, "", 1);
+                    var blankstringref = new TLKStringRef((int)id, "", 1);
                     newStrings.Add(blankstringref);
                 }
 
                 // Add all strings at once for better performance
                 LoadedStrings.AddRange(newStrings);
                 CleanedStrings.AddRange(newStrings);
+                ResetSearchState();
+                UpdateSearchStatus();
 
                 // Select the first added string
                 FocusString(newStrings[0], 1);
@@ -1307,6 +1618,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void ExportToXml()
         {
+            if (!CommitPendingInlineEdits())
+            {
+                return;
+            }
+
             var fnameBase = CurrentLoadedExport?.ObjectName.Name;
             if (fnameBase == null && CurrentLoadedFile != null) fnameBase = Path.GetFileNameWithoutExtension(CurrentLoadedFile);
             if (fnameBase == null) fnameBase = "TalkFile";
@@ -1317,18 +1633,31 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             };
             if (DirectoryMemory.ShowDialog(saveFileDialog) == true)
             {
-                if (CurrentLoadedExport != null)
+                try
                 {
-                    var talkfile = new ME1TalkFile(CurrentLoadedExport);
-                    talkfile.SaveToXML(saveFileDialog.FileName);
-                } 
-                else if (_currentMe2Me3Me2Me3TalkFile is not null)
-                {
-                    if (FileModified)
+                    NormalizeLoadedStrings();
+                    if (CurrentLoadedExport != null)
                     {
-                        _currentMe2Me3Me2Me3TalkFile.LoadTlkDataFromStream(ME2ME3HuffmanCompression.SaveToTlkStream(LoadedStrings).SeekBegin());
+                        ME1TalkFile.SaveToXML(saveFileDialog.FileName, CurrentLoadedExport.ObjectName.Instanced, LoadedStrings);
                     }
-                    _currentMe2Me3Me2Me3TalkFile?.SaveToXML(saveFileDialog.FileName);
+                    else if (_currentMe2Me3Me2Me3TalkFile is not null)
+                    {
+                        if (FileModified)
+                        {
+                            using MemoryStream stream = ME2ME3HuffmanCompression.SaveToTlkStream(LoadedStrings);
+                            stream.SeekBegin();
+                            var exportTalkFile = new ME2ME3TalkFile(stream, CurrentLoadedFile);
+                            exportTalkFile.SaveToXML(saveFileDialog.FileName);
+                        }
+                        else
+                        {
+                            _currentMe2Me3Me2Me3TalkFile.SaveToXML(saveFileDialog.FileName);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Failed to export XML:\n\n{ex.Message}", "Export XML", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
             }
         }
@@ -1343,20 +1672,32 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             };
             if (DirectoryMemory.ShowDialog(openFileDialog) == true)
             {
-                if (CurrentLoadedExport is not null)
+                try
                 {
-                    var compressor = new HuffmanCompression();
-                    compressor.LoadInputData(openFileDialog.FileName);
-                    compressor.SerializeTalkfileToExport(CurrentLoadedExport);
+                    if (CurrentLoadedExport is not null)
+                    {
+                        var compressor = new HuffmanCompression();
+                        compressor.LoadInputData(openFileDialog.FileName);
+                        compressor.SerializeTalkfileToExport(CurrentLoadedExport);
+                        LoadExport(CurrentLoadedExport);
+                    }
+                    else if (_currentMe2Me3Me2Me3TalkFile is not null)
+                    {
+                        ME2ME3HuffmanCompression compressor = new();
+                        compressor.LoadInputData(openFileDialog.FileName);
+                        using MemoryStream stream = compressor.SaveToStream();
+                        stream.SeekBegin();
+                        _currentMe2Me3Me2Me3TalkFile.LoadTlkDataFromStream(stream);
+                        RefreshME2ME3TLK();
+                        ResetSearchState();
+                        UpdateSearchStatus();
+                        SetFileModified(true); //this is not always technically true, but we'll assume it is
+                    }
                 }
-                else if (_currentMe2Me3Me2Me3TalkFile is not null)
+                catch (Exception ex)
                 {
-                    ME2ME3HuffmanCompression compressor = new ();
-                    compressor.LoadInputData(openFileDialog.FileName);
-                    _currentMe2Me3Me2Me3TalkFile.LoadTlkDataFromStream(compressor.SaveToStream().SeekBegin());
-                    RefreshME2ME3TLK();
+                    MessageBox.Show($"Failed to import XML:\n\n{ex.Message}", "Import XML", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
-                SetFileModified(true); //this is not always technically true, but we'll assume it is
             }
         }
 
@@ -1364,19 +1705,40 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             if (!xmlUp)
             {
+                if (!CommitPendingInlineEdits())
+                {
+                    return;
+                }
+
                 string xmlString = "";
-                if (CurrentLoadedExport is not null)
+                try
                 {
-                    xmlString = ME1TalkFile.TLKtoXmlstring(CurrentLoadedExport.InstancedFullPath, LoadedStrings);
-                }
-                else if (_currentMe2Me3Me2Me3TalkFile is not null)
-                {
-                    if (FileModified)
+                    NormalizeLoadedStrings();
+                    if (CurrentLoadedExport is not null)
                     {
-                        _currentMe2Me3Me2Me3TalkFile.LoadTlkDataFromStream(ME2ME3HuffmanCompression.SaveToTlkStream(LoadedStrings).SeekBegin());
+                        xmlString = ME1TalkFile.TLKtoXmlstring(CurrentLoadedExport.InstancedFullPath, LoadedStrings);
                     }
-                    xmlString = _currentMe2Me3Me2Me3TalkFile.WriteXMLString();
+                    else if (_currentMe2Me3Me2Me3TalkFile is not null)
+                    {
+                        if (FileModified)
+                        {
+                            using MemoryStream stream = ME2ME3HuffmanCompression.SaveToTlkStream(LoadedStrings);
+                            stream.SeekBegin();
+                            var previewTalkFile = new ME2ME3TalkFile(stream, CurrentLoadedFile);
+                            xmlString = previewTalkFile.WriteXMLString();
+                        }
+                        else
+                        {
+                            xmlString = _currentMe2Me3Me2Me3TalkFile.WriteXMLString();
+                        }
+                    }
                 }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Failed to generate XML preview:\n\n{ex.Message}", "View as XML", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+
                 popoutXmlBox.Text = xmlString;
 
                 popupDlg.Height = ActualHeight;
@@ -1388,6 +1750,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private async void Evt_CloseXML(object sender, EventArgs e)
         {
+            if (popoutXmlBox is not null)
+            {
+                popoutXmlBox.Text = string.Empty;
+            }
             await System.Threading.Tasks.Task.Delay(100);
             xmlUp = false;
         }
@@ -1397,10 +1763,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             var selectedItem = target ?? GetActiveString();
             if (StringIsSelected(selectedItem))
             {
-                var stringRefNewID = DlgStringID(selectedItem.StringID); //Run popout box to set tlkstring id
-                if (selectedItem.StringID != stringRefNewID)
+                if (TryPromptStringID(selectedItem.StringID, selectedItem, out int stringRefNewID)
+                    && selectedItem.StringID != stringRefNewID)
                 {
                     selectedItem.StringID = stringRefNewID;
+                    ResetSearchState();
+                    UpdateSearchStatus();
                     SetFileModified(true);
                 }
             }
@@ -1441,7 +1809,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            int pos = CleanedStrings.IndexOf(GetActiveString());
+            int pos = IndexOfReference(CleanedStrings, GetActiveString());
             pos += 1; //search this and 1 forward
             for (int i = 0; i < CleanedStrings.Count; i++)
             {
@@ -1495,6 +1863,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public void LoadFileFromStream(Stream stream, string source)
         {
             UnloadExport();
+            if (_activeTab is not null)
+            {
+                _activeTab.TalkFile = _currentMe2Me3Me2Me3TalkFile;
+                _activeTab.LoadedStrings = LoadedStrings;
+                _activeTab.IsModified = FileModified;
+                _activeTab = null;
+                OnPropertyChanged(nameof(ActiveTab));
+            }
             SetCurrentLoadedFilePath(null);
             SetLoadedFilePath(null);
             _currentMe2Me3Me2Me3TalkFile = new ME2ME3TalkFile(stream, source);
@@ -1503,6 +1879,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             RefreshME2ME3TLK();
             SetFileModified(false, false);
+            ResetSearchState();
+            UpdateSearchStatus();
             UpdateWindowTitle();
         }
 
@@ -1539,35 +1917,85 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public override void Save()
         {
+            TrySave();
+        }
+
+        private bool TrySave()
+        {
+            if (!CommitPendingInlineEdits())
+            {
+                return false;
+            }
+
             if (CurrentLoadedExport != null)
             {
                 if (FileModified)
                 {
                     CommitTLK(null);
+                    if (FileModified)
+                    {
+                        return false;
+                    }
                 }
 
                 string destination = PackageSaveService.ChooseSavePath(CurrentLoadedExport.FileRef, Window.GetWindow(this));
-                if (destination == null) return;
-                if (!CurrentLoadedExport.FileRef.TrySave(destination)) return;
+                if (destination == null) return false;
+                if (!CurrentLoadedExport.FileRef.TrySave(destination)) return false;
                 RefreshLoadedTlksAfterSave(CurrentLoadedExport.FileRef.Game, destination, CurrentLoadedExport.UIndex);
+                return true;
             }
-            else if (_currentMe2Me3Me2Me3TalkFile is not null)
+
+            if (_currentMe2Me3Me2Me3TalkFile is not null)
             {
-                if (CurrentLoadedFile is null)
+                if (string.IsNullOrWhiteSpace(CurrentLoadedFile))
                 {
                     MessageBox.Show("Cannot save TLK File loaded from an SFAR. Use the Save As option to save your changes to a new file.");
-                    return;
+                    return false;
                 }
-                // CurrentME2ME3TalkFile.
-                NormalizeLoadedStrings();
-                ME2ME3HuffmanCompression.SaveToTlkFile(_currentMe2Me3Me2Me3TalkFile.FilePath, LoadedStrings);
-                _currentMe2Me3Me2Me3TalkFile = new ME2ME3TalkFile(CurrentLoadedFile);
-                RefreshME2ME3TLK();
-                SetFileModified(false); //you can only commit to file, not to export and then file in file mode.
-                RefreshLoadedTlksAfterSave(GetCurrentLoadedFileGame(), CurrentLoadedFile);
-            }
-            //throw new NotImplementedException();
 
+                try
+                {
+                    NormalizeLoadedStrings();
+                    ME2ME3HuffmanCompression.SaveToTlkFile(CurrentLoadedFile, LoadedStrings);
+                    _currentMe2Me3Me2Me3TalkFile = new ME2ME3TalkFile(CurrentLoadedFile);
+                    RefreshME2ME3TLK();
+                    SetFileModified(false); //you can only commit to file, not to export and then file in file mode.
+                    InvalidateLanguageSiblingCache();
+                    RefreshLoadedTlksAfterSave(GetCurrentLoadedFileGame(), CurrentLoadedFile);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Failed to save TLK file:\n\n{ex.Message}", "Save TLK", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return false;
+                }
+            }
+
+            return false;
+        }
+
+        private bool TrySaveTab(TLKEditorTab tab)
+        {
+            if (tab is null || string.IsNullOrWhiteSpace(tab.FilePath))
+            {
+                return false;
+            }
+
+            try
+            {
+                List<TLKStringRef> tabStrings = tab.LoadedStrings ?? [];
+                NormalizeStrings(tabStrings);
+                ME2ME3HuffmanCompression.SaveToTlkFile(tab.FilePath, tabStrings);
+                tab.TalkFile = new ME2ME3TalkFile(tab.FilePath);
+                tab.LoadedStrings = tab.TalkFile.StringRefs.ToList();
+                tab.IsModified = false;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to save {tab.DisplayName}:\n\n{ex.Message}", "Save TLK", MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
         }
 
         private bool CanSaveCurrentTlkToAllLanguageTlks()
@@ -1575,8 +2003,52 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return CurrentLoadedExport is null
                    && _currentMe2Me3Me2Me3TalkFile is not null
                    && !string.IsNullOrWhiteSpace(CurrentLoadedFile)
-                   && File.Exists(CurrentLoadedFile)
-                   && GetLanguageSiblingTlkFiles(CurrentLoadedFile).Count > 1;
+                   && HasLanguageSiblingTlkFiles(CurrentLoadedFile);
+        }
+
+        private bool HasLanguageSiblingTlkFiles(string tlkPath)
+        {
+            long now = Stopwatch.GetTimestamp();
+            if (string.Equals(_cachedLanguageSiblingPath, tlkPath, StringComparison.OrdinalIgnoreCase)
+                && now - _cachedLanguageSiblingTimestamp < LanguageSiblingCacheTtlTicks)
+            {
+                return _cachedHasLanguageSiblings;
+            }
+
+            bool hasSiblings = File.Exists(tlkPath) && HasLanguageSiblingTlkFilesOnDisk(tlkPath);
+            _cachedLanguageSiblingPath = tlkPath;
+            _cachedHasLanguageSiblings = hasSiblings;
+            _cachedLanguageSiblingTimestamp = now;
+            return hasSiblings;
+        }
+
+        private static bool HasLanguageSiblingTlkFilesOnDisk(string tlkPath)
+        {
+            if (!TryGetLanguageTlkFileParts(tlkPath, out string directory, out string fileNamePrefix))
+            {
+                return false;
+            }
+
+            try
+            {
+                int matchCount = 0;
+                foreach (string filePath in Directory.EnumerateFiles(directory, "*.tlk"))
+                {
+                    Match match = LanguageTlkFileNamePattern.Match(Path.GetFileName(filePath));
+                    if (match.Success && string.Equals(match.Groups["prefix"].Value, fileNamePrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (++matchCount > 1)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            return false;
         }
 
         private void SaveCurrentTlkToAllLanguageTlks()
@@ -1594,17 +2066,27 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+            if (!CommitPendingInlineEdits())
+            {
+                return;
+            }
+
             NormalizeLoadedStrings();
 
             List<TLKStringRef> stringsToSave = CloneTlkStrings(LoadedStrings);
-            var savedFiles = new List<string>();
+            var savedFiles = new List<string>(languageTlks.Count);
             var failedFiles = new List<string>();
+            byte[] compressedBytes;
+            using (MemoryStream compressedStream = ME2ME3HuffmanCompression.SaveToTlkStream(stringsToSave))
+            {
+                compressedBytes = compressedStream.ToArray();
+            }
+
             foreach (string languageTlk in languageTlks)
             {
                 try
                 {
-                    ME2ME3HuffmanCompression.SaveToTlkFile(languageTlk, stringsToSave);
+                    File.WriteAllBytes(languageTlk, compressedBytes);
                     savedFiles.Add(languageTlk);
                 }
                 catch (Exception ex)
@@ -1613,12 +2095,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 }
             }
 
-            RefreshOpenTabsAfterLanguageTlkSave(savedFiles, stringsToSave);
+            InvalidateLanguageSiblingCache();
+            RefreshOpenTabsAfterLanguageTlkSave(savedFiles, stringsToSave, compressedBytes);
 
-            MEGame currentGame = GetCurrentLoadedFileGame();
-            foreach (string savedFile in savedFiles)
+            if (savedFiles.Count > 0)
             {
-                RefreshLoadedTlksAfterSave(currentGame, savedFile);
+                MEGame currentGame = GetCurrentLoadedFileGame();
+                RefreshLoadedTlksAfterSave(currentGame, CurrentLoadedFile);
             }
 
             if (failedFiles.Count > 0)
@@ -1669,16 +2152,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return true;
         }
 
-        private void RefreshOpenTabsAfterLanguageTlkSave(List<string> savedFiles, List<TLKStringRef> savedStrings)
+        private void RefreshOpenTabsAfterLanguageTlkSave(List<string> savedFiles, List<TLKStringRef> savedStrings, byte[] compressedBytes)
         {
-            foreach (TLKEditorTab tab in OpenTabs.Where(tab => savedFiles.Any(filePath => string.Equals(filePath, tab.FilePath, StringComparison.OrdinalIgnoreCase))))
+            var savedFileSet = new HashSet<string>(savedFiles, StringComparer.OrdinalIgnoreCase);
+            foreach (TLKEditorTab tab in OpenTabs.Where(tab => savedFileSet.Contains(tab.FilePath)))
             {
-                tab.TalkFile = new ME2ME3TalkFile(tab.FilePath);
+                using var stream = new MemoryStream(compressedBytes, writable: false);
+                var talkFile = new ME2ME3TalkFile(stream, tab.FilePath)
+                {
+                    FilePath = tab.FilePath,
+                    FileName = Path.GetFileNameWithoutExtension(tab.FilePath),
+                    Localization = tab.FilePath.GetUnrealLocalization()
+                };
+                tab.TalkFile = talkFile;
                 tab.LoadedStrings = CloneTlkStrings(savedStrings);
                 tab.IsModified = false;
             }
 
-            if (ActiveTab is not null && savedFiles.Any(filePath => string.Equals(filePath, ActiveTab.FilePath, StringComparison.OrdinalIgnoreCase)))
+            if (ActiveTab is not null && savedFileSet.Contains(ActiveTab.FilePath))
             {
                 _currentMe2Me3Me2Me3TalkFile = ActiveTab.TalkFile;
                 LoadedStrings = ActiveTab.LoadedStrings;
@@ -1747,6 +2238,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public override void SaveAs()
         {
+            TrySaveAs();
+        }
+
+        private bool TrySaveAs()
+        {
+            if (!CommitPendingInlineEdits())
+            {
+                return false;
+            }
+
             if (CurrentLoadedExport != null)
             {
                 SaveFileDialog d = new() { Filter = $"*{Path.GetExtension(CurrentLoadedExport.FileRef.FilePath)}|*{Path.GetExtension(CurrentLoadedExport.FileRef.FilePath)}" };
@@ -1755,66 +2256,84 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     if (FileModified)
                     {
                         CommitTLK(null);
+                        if (FileModified)
+                        {
+                            return false;
+                        }
                     }
 
-                    CurrentLoadedExport.FileRef.SaveWithMountWarning(Window.GetWindow(this), d.FileName);
+                    if (CurrentLoadedExport.FileRef.SaveWithMountWarning(Window.GetWindow(this), d.FileName))
+                    {
+                        RefreshLoadedTlksAfterSave(CurrentLoadedExport.FileRef.Game, d.FileName, CurrentLoadedExport.UIndex);
+                        return true;
+                    }
                 }
+
+                return false;
             }
-            else if (_currentMe2Me3Me2Me3TalkFile is not null)
+
+            if (_currentMe2Me3Me2Me3TalkFile is not null)
             {
                 SaveFileDialog d = new() { Filter = "ME2/ME3/LE2/LE3 talk files|*.tlk" };
                 if (DirectoryMemory.ShowDialog(d) == true)
                 {
-                    // CurrentME2ME3TalkFile.
-                    NormalizeLoadedStrings();
-                    ME2ME3HuffmanCompression.SaveToTlkFile(d.FileName, LoadedStrings);
-
-                    if (ActiveTab is not null)
+                    try
                     {
-                        ActiveTab.FilePath = Path.GetFullPath(d.FileName);
-                        SetCurrentLoadedFilePath(ActiveTab.FilePath);
-                        SetLoadedFilePath(ActiveTab.FilePath);
-                        _currentMe2Me3Me2Me3TalkFile = new ME2ME3TalkFile(ActiveTab.FilePath);
-                        RefreshME2ME3TLK();
-                        SetFileModified(false);
+                        string savedPath = Path.GetFullPath(d.FileName);
+                        NormalizeLoadedStrings();
+                        ME2ME3HuffmanCompression.SaveToTlkFile(savedPath, LoadedStrings);
+
+                        TLKEditorTab duplicateTab = OpenTabs.FirstOrDefault(tab =>
+                            !ReferenceEquals(tab, ActiveTab)
+                            && string.Equals(tab.FilePath, savedPath, StringComparison.OrdinalIgnoreCase));
+                        if (duplicateTab is not null)
+                        {
+                            OpenTabs.Remove(duplicateTab);
+                        }
+
+                        var reloadedTalkFile = new ME2ME3TalkFile(savedPath);
+                        if (ActiveTab is not null)
+                        {
+                            ActiveTab.FilePath = savedPath;
+                            SetCurrentLoadedFilePath(savedPath);
+                            SetLoadedFilePath(savedPath);
+                            _currentMe2Me3Me2Me3TalkFile = reloadedTalkFile;
+                            RefreshME2ME3TLK();
+                            SetFileModified(false);
+                        }
+                        else
+                        {
+                            var newTab = new TLKEditorTab(savedPath, reloadedTalkFile);
+                            OpenTabs.Add(newTab);
+                            ActiveTab = newTab;
+                            SetFileModified(false);
+                        }
+
                         PersistOpenTabs();
                         UpdateWindowTitle();
+                        InvalidateLanguageSiblingCache();
+                        RefreshLoadedTlksAfterSave(GetCurrentLoadedFileGame(), savedPath);
                         OnFileLoaded(EventArgs.Empty);
+                        return true;
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show($"Failed to save TLK file:\n\n{ex.Message}", "Save TLK As", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return false;
                     }
                 }
             }
+
+            return false;
         }
 
         public override bool CanSave() => CurrentLoadedExport is not null || _currentMe2Me3Me2Me3TalkFile is not null;
-
-        //internal override void RecentFile_click(object sender, RoutedEventArgs e)
-        //{
-        //    string s = ((FrameworkElement)sender).Tag.ToString();
-        //    if (File.Exists(s))
-        //    {
-        //        LoadFile(s);
-        //    }
-        //    else
-        //    {
-        //        MessageBox.Show("File does not exist: " + s);
-        //    }
-        //}
 
         public override string Toolname => "TLKEditor";
 
         internal override bool CanLoadFileExtension(string extension)
         {
-            switch (extension)
-            {
-                case ".sfm":
-                case ".u":
-                case ".upk":
-                case ".pcc":
-                case ".tlk":
-                    return true;
-                default:
-                    return false;
-            }
+            return string.Equals(extension, ".tlk", StringComparison.OrdinalIgnoreCase);
         }
 
         private void InlineEditor_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -1830,7 +2349,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             if (sender is TextBox textBox && textBox.DataContext is TLKStringRef item)
             {
                 FocusString(item, 0);
-                textBox.Tag = item.StringID;
+                textBox.Tag = new EditingIdState(item, item.StringID);
                 textBox.SelectAll();
             }
         }
@@ -1879,19 +2398,37 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             DisplayedString_ListBox.ScrollIntoView(item, DisplayedString_ListBox.Columns[columnIndex]);
         }
 
-        private void StringDataTextBox_TextChanged(object sender, TextChangedEventArgs e)
+        private void StringDataTextBox_SourceUpdated(object sender, DataTransferEventArgs e)
         {
             if (_suppressInlineEditEvents)
             {
                 return;
             }
 
-            if (sender is TextBox textBox && textBox.IsKeyboardFocusWithin)
+            SetFileModified(true);
+            _cachedMatchCount = null;
+            if (_currentSearchMatch is { } activeMatch
+                && sender is FrameworkElement { DataContext: TLKStringRef editedItem }
+                && ReferenceEquals(activeMatch.Item, editedItem))
             {
-                SetFileModified(true);
+                _currentSearchMatch = null;
+                _currentSearchMatchWasReplaced = false;
             }
 
-            UpdateSearchStatus();
+            if (IsFindReplaceVisible)
+            {
+                UpdateSearchStatus();
+            }
+        }
+
+        private bool CommitPendingInlineEdits()
+        {
+            if (Keyboard.FocusedElement is TextBox { Name: "IdColumnEditor" } idTextBox)
+            {
+                return CommitStringIdEdit(idTextBox);
+            }
+
+            return true;
         }
 
         private void StringIdTextBox_PreviewTextInput(object sender, TextCompositionEventArgs e)
@@ -1922,9 +2459,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             if (e.Key == Key.Enter)
             {
-                CommitStringIdEdit(textBox);
+                if (CommitStringIdEdit(textBox))
+                {
+                    textBox.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+                }
                 e.Handled = true;
-                textBox.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
             }
             else if (e.Key == Key.Escape)
             {
@@ -1941,54 +2480,82 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
-        private void CommitStringIdEdit(TextBox textBox)
+        private bool CommitStringIdEdit(TextBox textBox)
         {
-            if (_suppressInlineEditEvents || textBox.DataContext is not TLKStringRef item)
+            if (_suppressInlineEditEvents || _committingStringIdEdit || textBox.DataContext is not TLKStringRef item)
             {
-                return;
+                return true;
             }
 
-            int originalId = textBox.Tag is int taggedId ? taggedId : item.StringID;
-            string proposedText = textBox.Text.Trim();
-
-            if (string.IsNullOrEmpty(proposedText) || !int.TryParse(proposedText, out int newId) || newId <= 0)
+            _committingStringIdEdit = true;
+            try
             {
-                MessageBox.Show("String ID must be a positive integer");
-                ResetStringIdText(textBox, originalId);
-                return;
-            }
+                int originalId = textBox.Tag is EditingIdState state && ReferenceEquals(state.Item, item)
+                    ? state.OriginalId
+                    : item.StringID;
+                string proposedText = textBox.Text.Trim();
 
-            if (LoadedStrings.Any(x => !ReferenceEquals(x, item) && x.StringID == newId))
-            {
-                MessageBox.Show($"String ID must be unique.\n{newId} is currently in use in this TLK.");
-                ResetStringIdText(textBox, originalId);
-                return;
-            }
+                if (string.IsNullOrEmpty(proposedText) || !int.TryParse(proposedText, out int newId) || newId <= 0)
+                {
+                    MessageBox.Show("String ID must be a positive integer");
+                    ResetStringIdText(textBox, originalId);
+                    return false;
+                }
 
-            if (newId != originalId)
-            {
+                if (newId == originalId)
+                {
+                    textBox.Tag = new EditingIdState(item, item.StringID);
+                    textBox.Text = item.StringID.ToString();
+                    return true;
+                }
+
+                if (LoadedStrings?.Any(x => !ReferenceEquals(x, item) && x.StringID == newId) == true)
+                {
+                    MessageBox.Show($"String ID must be unique.\n{newId} is currently in use in this TLK.");
+                    ResetStringIdText(textBox, originalId);
+                    return false;
+                }
+
                 item.StringID = newId;
                 SetFileModified(true);
-            }
+                ResetSearchState();
+                if (IsFindReplaceVisible)
+                {
+                    UpdateSearchStatus();
+                }
 
-            textBox.Tag = item.StringID;
-            textBox.Text = item.StringID.ToString();
+                textBox.Tag = new EditingIdState(item, item.StringID);
+                textBox.Text = item.StringID.ToString();
+                return true;
+            }
+            finally
+            {
+                _committingStringIdEdit = false;
+            }
         }
 
         private void ResetStringIdText(TextBox textBox, int? originalId = null)
         {
-            int resetId = originalId ?? (textBox.Tag is int taggedId ? taggedId : 0);
+            int resetId = originalId
+                ?? (textBox.Tag is EditingIdState state && ReferenceEquals(state.Item, textBox.DataContext)
+                    ? state.OriginalId
+                    : (textBox.DataContext as TLKStringRef)?.StringID ?? 0);
             textBox.Text = resetId > 0 ? resetId.ToString() : string.Empty;
         }
 
         private void NormalizeLoadedStrings()
         {
-            if (LoadedStrings == null)
+            NormalizeStrings(LoadedStrings);
+        }
+
+        private static void NormalizeStrings(List<TLKStringRef> strings)
+        {
+            if (strings == null)
             {
                 return;
             }
 
-            foreach (TLKStringRef stringRef in LoadedStrings)
+            foreach (TLKStringRef stringRef in strings)
             {
                 if (stringRef.Data is not null)
                 {
@@ -1999,8 +2566,15 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void CloneLineMenuItem_Click(object sender, RoutedEventArgs e)
         {
-            if (GetContextMenuString(sender) is not TLKStringRef sourceString)
+            if (LoadedStrings is null || GetContextMenuString(sender) is not TLKStringRef sourceString)
             {
+                return;
+            }
+
+            int maxAllowedClones = Math.Min(MaxCloneCount, int.MaxValue - sourceString.StringID);
+            if (maxAllowedClones <= 0)
+            {
+                MessageBox.Show("Cannot clone line because its TLK ID is already at the maximum allowed value.", "Clone TLK Line");
                 return;
             }
 
@@ -2010,11 +2584,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 "Clone TLK Line",
                 "1",
                 selectText: true,
-                validator: text => int.TryParse(text, out int count) && count > 0
+                validator: text => int.TryParse(text, out int count) && count > 0 && count <= maxAllowedClones
                     ? (true, null)
-                    : (false, "Enter a positive integer."));
+                    : (false, $"Enter an integer between 1 and {maxAllowedClones}."));
 
-            if (response is null || !int.TryParse(response, out int cloneCount) || cloneCount <= 0)
+            if (response is null || !int.TryParse(response, out int cloneCount) || cloneCount <= 0 || cloneCount > maxAllowedClones)
             {
                 return;
             }
@@ -2032,23 +2606,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            int loadedInsertIndex = LoadedStrings.IndexOf(sourceString);
-            int cleanedInsertIndex = CleanedStrings.IndexOf(sourceString);
+            int loadedInsertIndex = IndexOfReference(LoadedStrings, sourceString);
+            int cleanedInsertIndex = IndexOfReference(CleanedStrings, sourceString);
             if (loadedInsertIndex < 0 || cleanedInsertIndex < 0)
             {
                 return;
             }
 
-            var clones = Enumerable.Range(1, cloneCount)
-                                   .Select(i => new TLKStringRef(sourceString.StringID + i, sourceString.Data, sourceString.Flags))
-                                   .ToList();
-
-            foreach (TLKStringRef clone in clones)
+            var clones = new List<TLKStringRef>(cloneCount);
+            for (int i = 1; i <= cloneCount; i++)
             {
-                LoadedStrings.Insert(++loadedInsertIndex, clone);
-                CleanedStrings.Insert(++cleanedInsertIndex, clone);
+                clones.Add(new TLKStringRef(sourceString.StringID + i, sourceString.Data, sourceString.Flags));
             }
 
+            LoadedStrings.InsertRange(loadedInsertIndex + 1, clones);
+            CleanedStrings.InsertRange(cleanedInsertIndex + 1, clones);
+
+            ResetSearchState();
+            UpdateSearchStatus();
             FocusString(clones[0], 1);
             SetFileModified(true);
         }
@@ -2057,13 +2632,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             if (sender is FrameworkElement { DataContext: TLKEditorTab tab })
             {
-                CloseTab(tab);
+                TryCloseTab(tab);
                 e.Handled = true;
             }
         }
 
         private void CloseViewAsXml(object sender, RoutedEventArgs e)
         {
+            if (popupDlg is not null)
+            {
+                popupDlg.IsOpen = false;
+            }
             Evt_CloseXML(sender, e);
         }
 
@@ -2107,9 +2686,45 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             FindNextInternal(searchBackward: true);
         }
 
+        private readonly struct TlkSearchQuery
+        {
+            public readonly string Pattern;
+            public readonly Regex Regex;
+            public readonly StringComparison Comparison;
+            public readonly bool UseLiteralFastPath;
+            public readonly bool CanMatchIdColumn;
+
+            public TlkSearchQuery(string pattern, Regex regex, StringComparison comparison, bool useLiteralFastPath)
+            {
+                Pattern = pattern;
+                Regex = regex;
+                Comparison = comparison;
+                UseLiteralFastPath = useLiteralFastPath;
+                CanMatchIdColumn = !useLiteralFastPath || IsAllAsciiDigits(pattern);
+            }
+
+            private static bool IsAllAsciiDigits(string text)
+            {
+                if (string.IsNullOrEmpty(text))
+                {
+                    return false;
+                }
+
+                foreach (char c in text)
+                {
+                    if (c is < '0' or > '9')
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
         private bool FindNextInternal(bool searchBackward)
         {
-            if (!TryCreateSearchRegex(out var regex))
+            if (!TryCreateSearchQuery(out var query, updateStatusOnError: true))
             {
                 return false;
             }
@@ -2120,7 +2735,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
-            TlkSearchMatch? match = searchBackward ? FindPreviousMatch(regex) : FindNextMatch(regex);
+            TlkSearchMatch? match;
+            try
+            {
+                match = searchBackward ? FindPreviousMatch(in query) : FindNextMatch(in query);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                SearchStatusText = "Search timed out (regular expression is too complex).";
+                return false;
+            }
+
             if (match is null)
             {
                 SearchStatusText = "Text not found in current TLK.";
@@ -2128,81 +2753,285 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             ApplySearchMatch(match.Value);
-            SearchStatusText = BuildMatchCountText(regex);
+            SearchStatusText = BuildMatchCountText(in query);
             return true;
         }
 
-        private TlkSearchMatch? FindNextMatch(Regex regex)
+        private TlkSearchMatch? FindNextMatch(in TlkSearchQuery query)
         {
-            var matches = GetAllSearchMatches(regex);
-            if (matches.Count == 0)
-            {
-                return null;
-            }
+            int startRow;
+            int startCol;
+            int startChar;
 
             if (HasReusableCurrentMatch())
             {
-                int currentIndex = matches.FindIndex(m => MatchesSameLocation(m, _currentSearchMatch!.Value));
-                if (currentIndex >= 0)
-                {
-                    if (currentIndex + 1 < matches.Count)
-                    {
-                        return matches[currentIndex + 1];
-                    }
-
-                    return FindWrapAround ? matches[0] : null;
-                }
+                TlkSearchMatch cur = _currentSearchMatch!.Value;
+                startRow = Math.Clamp(cur.RowIndex, 0, CleanedStrings.Count - 1);
+                startCol = cur.ColumnIndex;
+                startChar = cur.StartIndex + (_currentSearchMatchWasReplaced ? cur.Length : Math.Max(cur.Length, 1));
             }
-
-            var startLocation = GetSearchStartLocation();
-            foreach (var match in matches)
+            else
             {
-                if (CompareMatchLocation(match, startLocation.RowIndex, startLocation.ColumnIndex, startLocation.StartIndex) >= 0)
-                {
-                    return match;
-                }
+                var startLocation = GetSearchStartLocation();
+                startRow = Math.Clamp(startLocation.RowIndex, 0, CleanedStrings.Count - 1);
+                startCol = startLocation.ColumnIndex;
+                startChar = startLocation.StartIndex;
             }
 
-            return FindWrapAround ? matches[0] : null;
+            TlkSearchMatch? match = FindForwardFrom(in query, startRow, startCol, startChar);
+            if (match is not null)
+            {
+                return match;
+            }
+
+            return FindWrapAround ? FindForwardFrom(in query, 0, 0, 0) : null;
         }
 
-        private TlkSearchMatch? FindPreviousMatch(Regex regex)
+        private TlkSearchMatch? FindForwardFrom(in TlkSearchQuery query, int startRow, int startCol, int startChar)
         {
-            var matches = GetAllSearchMatches(regex);
-            if (matches.Count == 0)
+            Span<char> idBuf = stackalloc char[16];
+            for (int row = startRow; row < CleanedStrings.Count; row++)
             {
-                return null;
+                TLKStringRef item = CleanedStrings[row];
+                int firstCol = row == startRow ? startCol : 0;
+
+                if (firstCol == 0 && query.CanMatchIdColumn)
+                {
+                    int charOffset = row == startRow && startCol == 0 ? startChar : 0;
+                    if (TryFindNextInId(in query, item.StringID, idBuf, charOffset, out int matchStart, out int matchLength))
+                    {
+                        return new TlkSearchMatch(row, item, 0, matchStart, matchLength);
+                    }
+                }
+
+                int dataCharOffset = row == startRow && startCol == 1 ? startChar : 0;
+                string data = item.Data ?? string.Empty;
+                if (TryFindNextInString(in query, data, dataCharOffset, out int dataStart, out int dataLength))
+                {
+                    return new TlkSearchMatch(row, item, 1, dataStart, dataLength);
+                }
             }
+
+            return null;
+        }
+
+        private TlkSearchMatch? FindPreviousMatch(in TlkSearchQuery query)
+        {
+            int boundRow;
+            int boundCol;
+            int boundChar;
+            bool inclusive;
 
             if (HasReusableCurrentMatch())
             {
-                int currentIndex = matches.FindIndex(m => MatchesSameLocation(m, _currentSearchMatch!.Value));
-                if (currentIndex >= 0)
-                {
-                    if (currentIndex > 0)
-                    {
-                        return matches[currentIndex - 1];
-                    }
-
-                    return FindWrapAround ? matches[^1] : null;
-                }
+                TlkSearchMatch cur = _currentSearchMatch!.Value;
+                boundRow = Math.Clamp(cur.RowIndex, 0, CleanedStrings.Count - 1);
+                boundCol = cur.ColumnIndex;
+                boundChar = cur.StartIndex;
+                inclusive = false;
             }
-
-            var startLocation = GetSearchStartLocation();
-            for (int i = matches.Count - 1; i >= 0; i--)
+            else
             {
-                if (CompareMatchLocation(matches[i], startLocation.RowIndex, startLocation.ColumnIndex, startLocation.StartIndex) <= 0)
+                var startLocation = GetSearchStartLocation();
+                boundRow = Math.Clamp(startLocation.RowIndex, 0, CleanedStrings.Count - 1);
+                boundCol = startLocation.ColumnIndex;
+                boundChar = startLocation.StartIndex;
+                inclusive = true;
+            }
+
+            TlkSearchMatch? match = FindBackwardFrom(in query, boundRow, boundCol, boundChar, inclusive);
+            if (match is not null)
+            {
+                return match;
+            }
+
+            return FindWrapAround ? FindBackwardFrom(in query, CleanedStrings.Count - 1, 1, int.MaxValue, inclusive: true) : null;
+        }
+
+        private TlkSearchMatch? FindBackwardFrom(in TlkSearchQuery query, int startRow, int startCol, int startChar, bool inclusive)
+        {
+            Span<char> idBuf = stackalloc char[16];
+            for (int row = startRow; row >= 0; row--)
+            {
+                TLKStringRef item = CleanedStrings[row];
+                int lastCol = row == startRow ? startCol : 1;
+
+                if (lastCol == 1)
                 {
-                    return matches[i];
+                    int limit = row == startRow && startCol == 1 ? startChar : int.MaxValue;
+                    bool limitInclusive = row != startRow || startCol != 1 || inclusive;
+                    string data = item.Data ?? string.Empty;
+                    if (TryFindLastInString(in query, data, limit, limitInclusive, out int dataStart, out int dataLength))
+                    {
+                        return new TlkSearchMatch(row, item, 1, dataStart, dataLength);
+                    }
+                }
+
+                if (query.CanMatchIdColumn)
+                {
+                    int limit = row == startRow && startCol == 0 ? startChar : int.MaxValue;
+                    bool limitInclusive = row != startRow || startCol != 0 || inclusive;
+                    if (TryFindLastInId(in query, item.StringID, idBuf, limit, limitInclusive, out int idStart, out int idLength))
+                    {
+                        return new TlkSearchMatch(row, item, 0, idStart, idLength);
+                    }
                 }
             }
 
-            return FindWrapAround ? matches[^1] : null;
+            return null;
+        }
+
+        private static bool TryFindNextInId(in TlkSearchQuery query, int stringId, Span<char> idBuf, int startIndex, out int matchStart, out int matchLength)
+        {
+            if (query.UseLiteralFastPath)
+            {
+                if (!stringId.TryFormat(idBuf, out int len) || startIndex > len)
+                {
+                    matchStart = 0;
+                    matchLength = 0;
+                    return false;
+                }
+
+                int idx = idBuf[..len][startIndex..].IndexOf(query.Pattern.AsSpan(), query.Comparison);
+                if (idx >= 0)
+                {
+                    matchStart = startIndex + idx;
+                    matchLength = query.Pattern.Length;
+                    return true;
+                }
+
+                matchStart = 0;
+                matchLength = 0;
+                return false;
+            }
+
+            return TryFindNextInString(in query, stringId.ToString(), startIndex, out matchStart, out matchLength);
+        }
+
+        private static bool TryFindNextInString(in TlkSearchQuery query, string text, int startIndex, out int matchStart, out int matchLength)
+        {
+            if (startIndex > text.Length)
+            {
+                matchStart = 0;
+                matchLength = 0;
+                return false;
+            }
+
+            if (startIndex < 0)
+            {
+                startIndex = 0;
+            }
+
+            if (query.UseLiteralFastPath)
+            {
+                int idx = text.AsSpan(startIndex).IndexOf(query.Pattern.AsSpan(), query.Comparison);
+                if (idx >= 0)
+                {
+                    matchStart = startIndex + idx;
+                    matchLength = query.Pattern.Length;
+                    return true;
+                }
+
+                matchStart = 0;
+                matchLength = 0;
+                return false;
+            }
+
+            Match match = FindNextMatchInText(query.Regex, text, startIndex);
+            if (match is not null)
+            {
+                matchStart = match.Index;
+                matchLength = match.Length;
+                return true;
+            }
+
+            matchStart = 0;
+            matchLength = 0;
+            return false;
+        }
+
+        private static bool TryFindLastInId(in TlkSearchQuery query, int stringId, Span<char> idBuf, int limitIndex, bool inclusive, out int matchStart, out int matchLength)
+        {
+            if (query.UseLiteralFastPath)
+            {
+                if (!stringId.TryFormat(idBuf, out int len))
+                {
+                    matchStart = 0;
+                    matchLength = 0;
+                    return false;
+                }
+
+                return TryFindLastLiteralInSpan(idBuf[..len], query.Pattern.AsSpan(), query.Comparison, limitIndex, inclusive, out matchStart, out matchLength);
+            }
+
+            return TryFindLastInString(in query, stringId.ToString(), limitIndex, inclusive, out matchStart, out matchLength);
+        }
+
+        private static bool TryFindLastInString(in TlkSearchQuery query, string text, int limitIndex, bool inclusive, out int matchStart, out int matchLength)
+        {
+            if (query.UseLiteralFastPath)
+            {
+                return TryFindLastLiteralInSpan(text.AsSpan(), query.Pattern.AsSpan(), query.Comparison, limitIndex, inclusive, out matchStart, out matchLength);
+            }
+
+            matchStart = 0;
+            matchLength = 0;
+            bool found = false;
+            int pos = 0;
+            while (pos <= text.Length)
+            {
+                Match match = FindNextMatchInText(query.Regex, text, pos);
+                if (match is null)
+                {
+                    break;
+                }
+
+                if (inclusive ? match.Index > limitIndex : match.Index >= limitIndex)
+                {
+                    break;
+                }
+
+                matchStart = match.Index;
+                matchLength = match.Length;
+                found = true;
+                pos = match.Index + Math.Max(match.Length, 1);
+            }
+
+            return found;
+        }
+
+        private static bool TryFindLastLiteralInSpan(ReadOnlySpan<char> text, ReadOnlySpan<char> pattern, StringComparison comparison, int limitIndex, bool inclusive, out int matchStart, out int matchLength)
+        {
+            matchStart = 0;
+            matchLength = 0;
+            bool found = false;
+            int pos = 0;
+            while (pos <= text.Length - pattern.Length)
+            {
+                int rel = text[pos..].IndexOf(pattern, comparison);
+                if (rel < 0)
+                {
+                    break;
+                }
+
+                int abs = pos + rel;
+                if (inclusive ? abs > limitIndex : abs >= limitIndex)
+                {
+                    break;
+                }
+
+                matchStart = abs;
+                matchLength = pattern.Length;
+                found = true;
+                pos = abs + pattern.Length;
+            }
+
+            return found;
         }
 
         private void ReplaceCurrent()
         {
-            if (!TryCreateSearchRegex(out var regex))
+            if (!TryCreateSearchQuery(out var query, updateStatusOnError: true))
             {
                 return;
             }
@@ -2222,8 +3051,19 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             var match = _currentSearchMatch!.Value;
             string currentText = GetMatchSourceText(match);
-            Match regexMatch = regex.Match(currentText, match.StartIndex);
-            if (!regexMatch.Success || regexMatch.Index != match.StartIndex || regexMatch.Length != match.Length)
+            Match regexMatch = null;
+            bool stillMatches;
+            try
+            {
+                stillMatches = IsMatchStillValid(in query, match, currentText, out regexMatch);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                SearchStatusText = "Search timed out (regular expression is too complex).";
+                return;
+            }
+
+            if (!stillMatches)
             {
                 ResetSearchState();
                 if (!FindNextInternal(searchBackward: false) || !HasReusableCurrentMatch())
@@ -2233,9 +3073,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                 match = _currentSearchMatch!.Value;
                 currentText = GetMatchSourceText(match);
-                regexMatch = regex.Match(currentText, match.StartIndex);
-                if (!regexMatch.Success || regexMatch.Index != match.StartIndex || regexMatch.Length != match.Length)
+                try
                 {
+                    if (!IsMatchStillValid(in query, match, currentText, out regexMatch))
+                    {
+                        return;
+                    }
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    SearchStatusText = "Search timed out (regular expression is too complex).";
                     return;
                 }
             }
@@ -2250,56 +3097,152 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
+            _cachedMatchCount = null;
             SetFileModified(true);
             _currentSearchMatch = new TlkSearchMatch(match.RowIndex, match.Item, match.ColumnIndex, match.StartIndex, replacementText.Length);
+            _currentSearchMatchWasReplaced = true;
             FocusSearchMatch(_currentSearchMatch.Value);
-            SearchStatusText = BuildMatchCountText(regex);
+            SearchStatusText = BuildMatchCountText(in query);
+        }
+
+        private bool IsMatchStillValid(in TlkSearchQuery query, TlkSearchMatch match, string currentText, out Match regexMatch)
+        {
+            regexMatch = null;
+            if (!ContainsReference(LoadedStrings, match.Item)
+                || match.StartIndex < 0
+                || match.Length < 0
+                || match.StartIndex > currentText.Length
+                || match.StartIndex + match.Length > currentText.Length)
+            {
+                return false;
+            }
+
+            if (query.UseLiteralFastPath)
+            {
+                return match.Length == query.Pattern.Length
+                    && currentText.AsSpan(match.StartIndex, match.Length).Equals(query.Pattern.AsSpan(), query.Comparison);
+            }
+
+            regexMatch = query.Regex.Match(currentText, match.StartIndex);
+            return regexMatch.Success && regexMatch.Index == match.StartIndex && regexMatch.Length == match.Length;
         }
 
         private void ReplaceAll()
         {
-            if (!TryCreateSearchRegex(out var regex))
+            if (!TryCreateSearchQuery(out var query, updateStatusOnError: true))
             {
                 return;
             }
 
+            string literalReplacement = ReplaceText ?? string.Empty;
+            var pendingUpdates = new List<(TLKStringRef Item, string UpdatedText)>();
             int replacementCount = 0;
-            foreach (TLKStringRef item in CleanedStrings)
+
+            try
             {
-                string text = item.Data ?? string.Empty;
-                if (text.Length == 0)
+                if (query.UseLiteralFastPath)
                 {
-                    continue;
-                }
-
-                var matches = regex.Matches(text);
-                if (matches.Count == 0)
-                {
-                    continue;
-                }
-
-                string replacedText;
-                try
-                {
-                    replacedText = regex.Replace(text, match =>
+                    ReadOnlySpan<char> patternSpan = query.Pattern.AsSpan();
+                    var sb = new StringBuilder();
+                    foreach (TLKStringRef item in CleanedStrings)
                     {
-                        replacementCount++;
-                        return match.Result(ReplaceText ?? string.Empty);
-                    });
-                }
-                catch (ArgumentException ex)
-                {
-                    SearchStatusText = $"Invalid replacement pattern: {ex.Message}";
-                    return;
-                }
+                        string text = item.Data ?? string.Empty;
+                        if (text.Length < patternSpan.Length)
+                        {
+                            continue;
+                        }
 
-                item.Data = replacedText;
+                        int firstRel = text.AsSpan().IndexOf(patternSpan, query.Comparison);
+                        if (firstRel < 0)
+                        {
+                            continue;
+                        }
+
+                        sb.Clear();
+                        int lastPos = 0;
+                        int matchPos = firstRel;
+                        while (matchPos >= 0)
+                        {
+                            sb.Append(text, lastPos, matchPos - lastPos);
+                            sb.Append(literalReplacement);
+                            replacementCount++;
+                            lastPos = matchPos + patternSpan.Length;
+                            if (lastPos > text.Length - patternSpan.Length)
+                            {
+                                break;
+                            }
+
+                            int nextRel = text.AsSpan(lastPos).IndexOf(patternSpan, query.Comparison);
+                            matchPos = nextRel >= 0 ? lastPos + nextRel : -1;
+                        }
+
+                        sb.Append(text, lastPos, text.Length - lastPos);
+                        pendingUpdates.Add((item, sb.ToString()));
+                    }
+                }
+                else
+                {
+                    var sb = new StringBuilder();
+                    foreach (TLKStringRef item in CleanedStrings)
+                    {
+                        string text = item.Data ?? string.Empty;
+                        if (text.Length == 0)
+                        {
+                            continue;
+                        }
+
+                        Match match = FindNextMatchInText(query.Regex, text, 0);
+                        if (match is null)
+                        {
+                            continue;
+                        }
+
+                        sb.Clear();
+                        int lastPos = 0;
+                        while (match is not null)
+                        {
+                            sb.Append(text, lastPos, match.Index - lastPos);
+                            string replacement = FindUseRegex ? match.Result(literalReplacement) : literalReplacement;
+                            sb.Append(replacement);
+                            replacementCount++;
+                            lastPos = match.Index + match.Length;
+                            match = FindNextMatchInText(query.Regex, text, match.Index + Math.Max(match.Length, 1));
+                        }
+
+                        sb.Append(text, lastPos, text.Length - lastPos);
+                        pendingUpdates.Add((item, sb.ToString()));
+                    }
+                }
+            }
+            catch (ArgumentException ex)
+            {
+                SearchStatusText = $"Invalid replacement pattern: {ex.Message}";
+                return;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                SearchStatusText = "Replace timed out (regular expression is too complex).";
+                return;
             }
 
             if (replacementCount == 0)
             {
                 SearchStatusText = "No matches to replace.";
                 return;
+            }
+
+            bool previousSuppress = _suppressInlineEditEvents;
+            _suppressInlineEditEvents = true;
+            try
+            {
+                foreach (var (item, updatedText) in pendingUpdates)
+                {
+                    item.Data = updatedText;
+                }
+            }
+            finally
+            {
+                _suppressInlineEditEvents = previousSuppress;
             }
 
             SetFileModified(true);
@@ -2363,6 +3306,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private void ResetSearchState()
         {
             _currentSearchMatch = null;
+            _currentSearchMatchWasReplaced = false;
+            _cachedMatchCount = null;
             _lastSearchSignature = GetSearchSignature();
         }
 
@@ -2390,17 +3335,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            if (!TryCreateSearchRegex(out var regex, updateStatusOnError: true))
+            if (!TryCreateSearchQuery(out var query, updateStatusOnError: true))
             {
                 return;
             }
 
-            SearchStatusText = BuildMatchCountText(regex);
+            SearchStatusText = BuildMatchCountText(in query);
         }
 
-        private bool TryCreateSearchRegex(out Regex regex, bool updateStatusOnError = false)
+        private bool TryCreateSearchQuery(out TlkSearchQuery query, bool updateStatusOnError = false)
         {
-            regex = null;
+            query = default;
             if (string.IsNullOrEmpty(FindText))
             {
                 if (updateStatusOnError)
@@ -2409,6 +3354,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 }
 
                 return false;
+            }
+
+            bool useLiteralFastPath = !FindUseRegex && !FindWholeWord;
+            StringComparison comparison = FindMatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+
+            if (useLiteralFastPath)
+            {
+                query = new TlkSearchQuery(FindText, null, comparison, useLiteralFastPath: true);
+                _lastSearchSignature = GetSearchSignature();
+                return true;
             }
 
             try
@@ -2425,7 +3380,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     options |= RegexOptions.IgnoreCase;
                 }
 
-                regex = new Regex(pattern, options);
+                var regex = new Regex(pattern, options, SearchRegexTimeout);
+                query = new TlkSearchQuery(FindText, regex, comparison, useLiteralFastPath: false);
                 _lastSearchSignature = GetSearchSignature();
                 return true;
             }
@@ -2440,18 +3396,112 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
-        private string BuildMatchCountText(Regex regex)
+        private string BuildMatchCountText(in TlkSearchQuery query)
         {
-            int count = GetAllSearchMatches(regex).Count;
+            int count;
+            if (_cachedMatchCount.HasValue && string.Equals(_lastSearchSignature, GetSearchSignature(), StringComparison.Ordinal))
+            {
+                count = _cachedMatchCount.Value;
+            }
+            else
+            {
+                try
+                {
+                    count = CountAllSearchMatches(in query);
+                    _cachedMatchCount = count;
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    return "Search timed out (regular expression is too complex).";
+                }
+            }
 
             return count == 0
                 ? "No matches in current TLK."
                 : $"{count} match{(count == 1 ? string.Empty : "es")} in current TLK.";
         }
 
+        private int CountAllSearchMatches(in TlkSearchQuery query)
+        {
+            int count = 0;
+            Span<char> idBuf = stackalloc char[16];
+            if (query.UseLiteralFastPath)
+            {
+                ReadOnlySpan<char> pattern = query.Pattern.AsSpan();
+                for (int row = 0; row < CleanedStrings.Count; row++)
+                {
+                    TLKStringRef item = CleanedStrings[row];
+                    if (query.CanMatchIdColumn && item.StringID.TryFormat(idBuf, out int idLen))
+                    {
+                        count += CountLiteralOccurrences(idBuf[..idLen], pattern, query.Comparison);
+                    }
+
+                    string data = item.Data;
+                    if (!string.IsNullOrEmpty(data))
+                    {
+                        count += CountLiteralOccurrences(data.AsSpan(), pattern, query.Comparison);
+                    }
+                }
+            }
+            else
+            {
+                for (int row = 0; row < CleanedStrings.Count; row++)
+                {
+                    TLKStringRef item = CleanedStrings[row];
+                    count += CountRegexOccurrences(query.Regex, item.StringID.ToString());
+                    string data = item.Data;
+                    if (!string.IsNullOrEmpty(data))
+                    {
+                        count += CountRegexOccurrences(query.Regex, data);
+                    }
+                }
+            }
+
+            return count;
+        }
+
+        private static int CountLiteralOccurrences(ReadOnlySpan<char> text, ReadOnlySpan<char> pattern, StringComparison comparison)
+        {
+            int count = 0;
+            int pos = 0;
+            while (pos <= text.Length - pattern.Length)
+            {
+                int rel = text[pos..].IndexOf(pattern, comparison);
+                if (rel < 0)
+                {
+                    break;
+                }
+
+                count++;
+                pos += rel + pattern.Length;
+            }
+
+            return count;
+        }
+
+        private static int CountRegexOccurrences(Regex regex, string text)
+        {
+            int count = 0;
+            int pos = 0;
+            while (pos <= text.Length)
+            {
+                Match match = FindNextMatchInText(regex, text, pos);
+                if (match is null)
+                {
+                    break;
+                }
+
+                count++;
+                pos = match.Index + Math.Max(match.Length, 1);
+            }
+
+            return count;
+        }
+
         private void ApplySearchMatch(TlkSearchMatch match)
         {
             _currentSearchMatch = match;
+            _currentSearchMatchWasReplaced = false;
             FocusSearchMatch(match);
         }
 
@@ -2512,65 +3562,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return textBox is not null;
         }
 
-        private List<TlkSearchMatch> GetAllSearchMatches(Regex regex)
-        {
-            var matches = new List<TlkSearchMatch>();
-            for (int row = 0; row < CleanedStrings.Count; row++)
-            {
-                TLKStringRef item = CleanedStrings[row];
-                AddMatches(matches, regex, item.StringID.ToString(), row, item, 0);
-                AddMatches(matches, regex, item.Data ?? string.Empty, row, item, 1);
-            }
-
-            return matches;
-        }
-
-        private static void AddMatches(List<TlkSearchMatch> matches, Regex regex, string text, int rowIndex, TLKStringRef item, int columnIndex)
-        {
-            int startIndex = 0;
-            while (startIndex <= text.Length)
-            {
-                Match match = FindNextMatchInText(regex, text, startIndex);
-                if (match == null)
-                {
-                    break;
-                }
-
-                matches.Add(new TlkSearchMatch(rowIndex, item, columnIndex, match.Index, match.Length));
-                startIndex = match.Index + Math.Max(match.Length, 1);
-            }
-        }
-
         private (int RowIndex, int ColumnIndex, int StartIndex) GetSearchStartLocation()
         {
-            int rowIndex = GetActiveString() is TLKStringRef active ? Math.Max(0, CleanedStrings.IndexOf(active)) : 0;
-            int columnIndex = Math.Clamp(DisplayedString_ListBox?.CurrentCell.Column?.DisplayIndex ?? 0, 0, 1);
+            int rowIndex = GetActiveString() is TLKStringRef active ? Math.Max(0, IndexOfReference(CleanedStrings, active)) : 0;
+            int colIdx = DisplayedString_ListBox?.CurrentCell.Column is DataGridColumn col
+                ? DisplayedString_ListBox.Columns.IndexOf(col)
+                : 0;
+            int columnIndex = Math.Clamp(colIdx, 0, 1);
             return (rowIndex, columnIndex, 0);
-        }
-
-        private static int CompareMatchLocation(TlkSearchMatch match, int rowIndex, int columnIndex, int startIndex)
-        {
-            int rowComparison = match.RowIndex.CompareTo(rowIndex);
-            if (rowComparison != 0)
-            {
-                return rowComparison;
-            }
-
-            int columnComparison = match.ColumnIndex.CompareTo(columnIndex);
-            if (columnComparison != 0)
-            {
-                return columnComparison;
-            }
-
-            return match.StartIndex.CompareTo(startIndex);
-        }
-
-        private static bool MatchesSameLocation(TlkSearchMatch left, TlkSearchMatch right)
-        {
-            return left.RowIndex == right.RowIndex
-                && left.ColumnIndex == right.ColumnIndex
-                && left.StartIndex == right.StartIndex
-                && left.Length == right.Length;
         }
 
         private static string GetMatchSourceText(TlkSearchMatch match)
@@ -2589,7 +3588,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     return false;
                 }
 
-                if (LoadedStrings.Any(x => !ReferenceEquals(x, match.Item) && x.StringID == newId))
+                if (newId != match.Item.StringID && LoadedStrings?.Any(x => !ReferenceEquals(x, match.Item) && x.StringID == newId) == true)
                 {
                     SearchStatusText = $"Replacing this TLK ID would duplicate existing ID {newId}.";
                     return false;
@@ -2599,7 +3598,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return true;
             }
 
-            match.Item.Data = updatedText;
+            bool previousSuppress = _suppressInlineEditEvents;
+            _suppressInlineEditEvents = true;
+            try
+            {
+                match.Item.Data = updatedText;
+            }
+            finally
+            {
+                _suppressInlineEditEvents = previousSuppress;
+            }
+
             return true;
         }
 
@@ -2632,7 +3641,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private bool TryGetReplacementText(Match match, out string replacementText)
         {
             replacementText = ReplaceText ?? string.Empty;
-            if (!FindUseRegex)
+            if (!FindUseRegex || match is null)
             {
                 return true;
             }
@@ -2664,27 +3673,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             return match.Success ? match : null;
-        }
-
-        private static Match FindPreviousMatchInText(Regex regex, string text, int startIndex)
-        {
-            startIndex = Math.Clamp(startIndex, 0, text.Length);
-            Match previousMatch = null;
-            int currentIndex = 0;
-
-            while (currentIndex <= text.Length)
-            {
-                Match match = FindNextMatchInText(regex, text, currentIndex);
-                if (match == null || match.Index >= startIndex)
-                {
-                    break;
-                }
-
-                previousMatch = match;
-                currentIndex = match.Index + Math.Max(match.Length, 1);
-            }
-
-            return previousMatch;
         }
     }
 }

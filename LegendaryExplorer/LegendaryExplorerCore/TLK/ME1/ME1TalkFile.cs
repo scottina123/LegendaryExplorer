@@ -422,8 +422,16 @@ namespace LegendaryExplorerCore.TLK.ME1
         /// <param name="filePath">path to write an XML file to</param>
         public void SaveToXML(string filePath)
         {
+            SaveToXML(filePath, Name, StringRefs);
+        }
+
+        /// <summary>
+        /// Saves the provided <see cref="TLKStringRef"/>s to an XML file.
+        /// </summary>
+        public static void SaveToXML(string filePath, string name, IEnumerable<TLKStringRef> tlkStringRefs)
+        {
             using var xr = new XmlTextWriter(filePath, Encoding.UTF8);
-            WriteXML(StringRefs, Name, xr);
+            WriteXML(tlkStringRefs, name, xr);
         }
 
         private static void WriteXML(IEnumerable<TLKStringRef> tlkStringRefs, string name, XmlTextWriter writer)

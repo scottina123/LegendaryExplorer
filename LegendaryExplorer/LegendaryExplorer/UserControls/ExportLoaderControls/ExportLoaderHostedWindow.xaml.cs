@@ -189,7 +189,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void HostedControl_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
-            if (HostedControl is FileExportLoaderControl)
+            if (HostedControl is FileExportLoaderControl
+                && e.PropertyName is null or ""
+                    or nameof(FileExportLoaderControl.LoadedFile)
+                    or nameof(FileExportLoaderControl.FileModified)
+                    or nameof(ExportLoaderControl.CurrentLoadedExport)
+                    or nameof(FileExportLoaderControl.ForceHideRecents)
+                    or nameof(TLKEditorExportLoader.CurrentLoadedFile)
+                    or nameof(TLKEditorExportLoader.ActiveTab))
             {
                 OnPropertyChanged(nameof(CurrentFilePath));
                 OnPropertyChanged(nameof(CurrentFile));

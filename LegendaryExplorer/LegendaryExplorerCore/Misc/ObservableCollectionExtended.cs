@@ -47,6 +47,37 @@ namespace LegendaryExplorerCore.Misc
         /// </summary>
         public bool Any => Count > 0;
 
+        /// <summary>
+        /// Inserts the elements of the specified collection at <paramref name="index"/> and raises a single Reset notification.
+        /// </summary>
+        public void InsertRange(int index, IEnumerable<T> collection)
+        {
+            ArgumentNullException.ThrowIfNull(collection);
+            int oldcount = Count;
+            lock (_syncLock)
+            {
+                if (Items is List<T> list)
+                {
+                    list.InsertRange(index, collection);
+                }
+                else
+                {
+                    int insertAt = index;
+                    foreach (var item in collection)
+                    {
+                        Items.Insert(insertAt++, item);
+                    }
+                }
+                OnCollectionChanged(CachedResetCollectionChangedArgs);
+            }
+
+            if (oldcount != Count)
+            {
+                OnPropertyChanged(nameof(Any));
+                OnPropertyChanged(nameof(Count));
+            }
+        }
+
         /// <summary> 
         /// Adds the elements of the specified collection to the end of the ObservableCollection(Of T). 
         /// </summary> 

@@ -11,6 +11,7 @@
              d:DesignHeight="450" d:DesignWidth="800">
     <exportLoaderControls:FileExportLoaderControl.InputBindings>
         <KeyBinding Key="F" Modifiers="Control" Command="{Binding ShowFindReplaceCommand}" />
+        <KeyBinding Key="H" Modifiers="Control" Command="{Binding ShowFindReplaceCommand}" />
     </exportLoaderControls:FileExportLoaderControl.InputBindings>
     <exportLoaderControls:FileExportLoaderControl.Resources>
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
@@ -101,8 +102,8 @@
         </Style>
         <Style x:Key="TlkEditorTabItemStyle" TargetType="{x:Type TabItem}">
             <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
-            <Setter Property="Background" Value="{StaticResource MenuPopupBackgroundBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource MenuPopupBorderBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource MenuPopupBackgroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource MenuPopupBorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="8,4"/>
             <Setter Property="Template">
@@ -134,8 +135,8 @@
             </Setter>
         </Style>
         <Style x:Key="DarkAwareContextMenuStyle" TargetType="{x:Type ContextMenu}">
-            <Setter Property="Background" Value="{StaticResource MenuPopupBackgroundBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource MenuPopupBorderBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource MenuPopupBackgroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource MenuPopupBorderBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.MenuTextBrushKey}}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Template">
@@ -205,8 +206,8 @@
                     ItemsSource="{Binding OpenTabs}"
                     SelectedItem="{Binding ActiveTab, Mode=TwoWay}"
                     AllowDrop="True"
-                    Background="{StaticResource MenuPopupBackgroundBrush}"
-                    BorderBrush="{StaticResource MenuPopupBorderBrush}"
+                    Background="{DynamicResource MenuPopupBackgroundBrush}"
+                    BorderBrush="{DynamicResource MenuPopupBorderBrush}"
                     BorderThickness="0,0,0,1"
                     PreviewMouseLeftButtonDown="TabControl_PreviewMouseLeftButtonDown"
                     PreviewMouseLeftButtonUp="TabControl_PreviewMouseLeftButtonUp"
@@ -334,7 +335,7 @@
             </WrapPanel>
         </Border>
         <Border DockPanel.Dock="Top" Margin="4,0,4,4" Padding="8"
-                BorderBrush="Gray" BorderThickness="1"
+                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="1"
                 Visibility="{Binding IsFindReplaceVisible, Converter={StaticResource BoolToVisibilityConverter}}">
             <StackPanel>
                 <Grid>
@@ -403,6 +404,7 @@
                       AutoGenerateColumns="False"
                       CanUserAddRows="False"
                       CanUserDeleteRows="False"
+                      CanUserReorderColumns="False"
                       Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
                       BorderThickness="0"
                       FontSize="14"
@@ -445,7 +447,7 @@
                     <DataGridTemplateColumn Header="ID" Width="140">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                    <TextBox x:Name="IdColumnEditor" Text="{Binding StringID, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                    <TextBox x:Name="IdColumnEditor" Text="{Binding StringID, Mode=OneWay}"
                                              BorderThickness="0"
                                              Background="Transparent"
                                              Style="{StaticResource TlkStringIdEditorStyle}"
@@ -467,7 +469,7 @@
                     <DataGridTemplateColumn Header="Text" Width="*">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <TextBox x:Name="TextColumnEditor" Text="{Binding Data, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                <TextBox x:Name="TextColumnEditor" Text="{Binding Data, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, NotifyOnSourceUpdated=True}"
                                          Style="{StaticResource TlkInlineEditorStyle}"
                                          BorderThickness="0"
                                          Background="Transparent"
@@ -481,7 +483,7 @@
                                          TextWrapping="Wrap"
                                          AcceptsReturn="True"
                                          VerticalScrollBarVisibility="Disabled"
-                                         TextChanged="StringDataTextBox_TextChanged"
+                                         SourceUpdated="StringDataTextBox_SourceUpdated"
                                          GotKeyboardFocus="InlineEditor_GotKeyboardFocus" />
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>

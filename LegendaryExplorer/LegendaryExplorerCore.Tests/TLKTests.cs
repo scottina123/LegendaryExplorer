@@ -79,6 +79,48 @@ namespace LegendaryExplorerCore.Tests
             // Todo: ITalkFile should have a way to save XML to stream so we have consistent way to test without saving to disk
         }
 
+        [TestMethod]
+        public void TestME2ME3HuffmanRoundTripEdgeCasesAndFemaleLookup()
+        {
+            GlobalTest.Init();
+
+            // Round-trip normal, unicode, multiline, male+female duplicate IDs, and negative placeholder entries
+            var input = new List<TLKStringRef>
+            {
+                new(-100, null, -1),
+                new(-50, "-1", -1),
+                new(100, "Hello Commander Shepard!\nLine two — café 日本語", 0),
+                new(200, "Male Shepard line", 0),
+                new(200, "Female Shepard line", 0),
+                new(300, "", 0),
+            };
+
+            using var stream = LegendaryExplorerCore.TLK.ME2ME3.HuffmanCompression.SaveToTlkStream(input);
+            stream.Position = 0;
+            var roundTripped = new ME2ME3TalkFile(stream, "RoundTrip_INT.tlk");
+
+            Assert.AreEqual("\"Hello Commander Shepard!\nLine two — café 日本語\"", roundTripped.FindDataById(100));
+            Assert.AreEqual("\"Male Shepard line\"", roundTripped.FindDataById(200, male: true));
+            Assert.AreEqual("\"Female Shepard line\"", roundTripped.FindDataById(200, male: false));
+            Assert.AreEqual("Male Shepard line", roundTripped.FindDataById(200, noQuotes: true, male: true));
+            Assert.AreEqual("Female Shepard line", roundTripped.FindDataById(200, noQuotes: true, male: false));
+            Assert.AreEqual("\"\"", roundTripped.FindDataById(300));
+            Assert.IsTrue(roundTripped.StringRefs.Any(x => x.StringID == -100 && x.Data == null));
+            Assert.IsTrue(roundTripped.StringRefs.Any(x => x.StringID == -50 && x.Data == null));
+
+            // Empty TLK must not crash on compression
+            using var emptyStream = LegendaryExplorerCore.TLK.ME2ME3.HuffmanCompression.SaveToTlkStream([]);
+            Assert.IsGreaterThan(0, emptyStream.Length);
+
+            // ObservableCollectionExtended.InsertRange
+            var collection = new LegendaryExplorerCore.Misc.ObservableCollectionExtended<int> { 1, 5 };
+            int notifications = 0;
+            collection.CollectionChanged += (_, _) => notifications++;
+            collection.InsertRange(1, [2, 3, 4]);
+            CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 5 }, collection.ToArray());
+            Assert.AreEqual(1, notifications);
+        }
+
         // We use our own basic implementation so we don't use the same code to test if the result is accurate.
         // This is tailored specifically for TLK names
         private MELocalization GetExpectedLocGame1(string str, IMEPackage package)

@@ -181,34 +181,15 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
         /// <returns></returns>
         public string FindDataById(int strRefID, bool withFileName = false, bool returnNullIfNotFound = false, bool noQuotes = false, bool male = true)
         {
-            string data;
-            if (male && MaleStringRefsTable.TryGetValue(strRefID, out data) || !male && FemaleStringRefsTable.TryGetValue(strRefID, out data))
+            if (male && MaleStringRefsTable.TryGetValue(strRefID, out string data) || !male && FemaleStringRefsTable.TryGetValue(strRefID, out data))
             {
-                // Todo: Find way to do this faster if possible, maybe like binary search (if TLKs are in order?)
-                foreach (TLKStringRef tlkStringRef in StringRefs)
+                string result = noQuotes ? (data ?? "") : $"\"{data ?? ""}\"";
+                if (withFileName)
                 {
-                    if (tlkStringRef.StringID == strRefID)
-                    {
-                        if (noQuotes)
-                        {
-                            if(withFileName)
-                            {
-                                return $"{(data ?? "")} ({Path.GetFileName(FilePath)})";
-                            }
-                            return data ?? "";
-                        }
-                        else
-                        {
-                            data = $"\"{(tlkStringRef.Data ?? "")}\"";
-                        }
-                        if (withFileName)
-                        {
-                            data += $" ({Path.GetFileName(FilePath)})";
-                        }
-
-                        return data;
-                    }
+                    result += $" ({Path.GetFileName(FilePath)})";
                 }
+
+                return result;
             }
 
             return returnNullIfNotFound ? null : "No Data";
