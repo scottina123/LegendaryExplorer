@@ -6684,7 +6684,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            if (!PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods, out bool applyEffects))
+            if (!PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods, out bool applyEffects, out bool skipDuplicates))
             {
                 return;
             }
@@ -6730,7 +6730,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             string[] contentDirSnapshot = CurrentDataBase.ContentDir.ToArray();
             Dictionary<int, string> filePathIndexSnapshot = _filePathIndex;
 
-            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, conversationsToExtract, outputFolder, includeText, extractMale, extractFemale, singleFolder, applyEffects, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot))
+            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, conversationsToExtract, outputFolder, includeText, extractMale, extractFemale, singleFolder, applyEffects, skipDuplicates, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot))
                 .ContinueWithOnUIThread(task =>
                 {
                     if (_isClosing)
@@ -6750,9 +6750,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     }
 
                     var result = task.Result;
+                    string skippedDuplicatesText = result.DuplicatesSkipped > 0 ? $"\nDuplicate audio files skipped: {result.DuplicatesSkipped}" : string.Empty;
                     string skippedText = skippedModConversations > 0 ? $"\nDLC_MOD conversations skipped: {skippedModConversations}" : string.Empty;
                     MessageBox.Show(this,
-                        $"Extraction complete!\nConversations processed: {result.ConversationsProcessed}\nAudio files extracted: {result.AudioFilesExtracted}{skippedText}",
+                        $"Extraction complete!\nConversations processed: {result.ConversationsProcessed}\nAudio files extracted: {result.AudioFilesExtracted}{skippedDuplicatesText}{skippedText}",
                         "Extraction Complete",
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);
@@ -6815,9 +6816,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private static bool extractLineAudioToSingleFolder;
         private static bool extractLineAudioSkipMods = true;
         private static bool extractLineAudioApplyEffects;
+        private static bool extractLineAudioSkipDuplicates = true;
 
-        internal static (Window Dialog, CheckBox SingleFolderCheckBox, CheckBox SkipModsCheckBox, CheckBox ApplyEffectsCheckBox, Func<string> GetGenderChoice)
-            CreateAudioExtractionOptionsDialog(Window owner, bool initialSingleFolder, bool initialSkipMods, bool initialApplyEffects)
+        internal static (Window Dialog, CheckBox SingleFolderCheckBox, CheckBox SkipModsCheckBox, CheckBox ApplyEffectsCheckBox, CheckBox SkipDuplicatesCheckBox, Func<string> GetGenderChoice)
+            CreateAudioExtractionOptionsDialog(Window owner, bool initialSingleFolder, bool initialSkipMods, bool initialApplyEffects, bool initialSkipDuplicates)
         {
             var genderDialog = new Window
             {
@@ -6886,6 +6888,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 "Skip audio from DLC_MOD folders",
                 initialSkipMods,
                 "Ignores conversations that only exist in mod DLC folders (DLC_MOD_*). If a mod overrides a vanilla conversation, the vanilla copy is used instead.");
+            var skipDuplicatesCheckBox = MakeOptionCheckBox(
+                "Skip duplicate audio files (same-named WwiseStreams)",
+                initialSkipDuplicates,
+                "Extracts each WwiseStream (or Game 1 SoundNodeWave) name only once across all conversations and files, skipping later duplicates.");
             var applyEffectsCheckBox = MakeOptionCheckBox(
                 "Apply Wwise / ISACT bank effects",
                 initialApplyEffects,
@@ -6895,23 +6901,25 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             mainPanel.Children.Add(textBlock);
             mainPanel.Children.Add(singleFolderCheckBox);
             mainPanel.Children.Add(skipModsCheckBox);
+            mainPanel.Children.Add(skipDuplicatesCheckBox);
             mainPanel.Children.Add(applyEffectsCheckBox);
             mainPanel.Children.Add(buttonPanel);
             genderDialog.Content = mainPanel;
 
-            return (genderDialog, singleFolderCheckBox, skipModsCheckBox, applyEffectsCheckBox, () => genderChoice);
+            return (genderDialog, singleFolderCheckBox, skipModsCheckBox, applyEffectsCheckBox, skipDuplicatesCheckBox, () => genderChoice);
         }
 
-        private bool PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods, out bool applyEffects)
+        private bool PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods, out bool applyEffects, out bool skipDuplicates)
         {
             extractMale = true;
             extractFemale = true;
             singleFolder = extractLineAudioToSingleFolder;
             skipMods = extractLineAudioSkipMods;
             applyEffects = extractLineAudioApplyEffects;
+            skipDuplicates = extractLineAudioSkipDuplicates;
 
-            var (genderDialog, singleFolderCheckBox, skipModsCheckBox, applyEffectsCheckBox, getGenderChoice) =
-                CreateAudioExtractionOptionsDialog(this, extractLineAudioToSingleFolder, extractLineAudioSkipMods, extractLineAudioApplyEffects);
+            var (genderDialog, singleFolderCheckBox, skipModsCheckBox, applyEffectsCheckBox, skipDuplicatesCheckBox, getGenderChoice) =
+                CreateAudioExtractionOptionsDialog(this, extractLineAudioToSingleFolder, extractLineAudioSkipMods, extractLineAudioApplyEffects, extractLineAudioSkipDuplicates);
 
             if (genderDialog.ShowDialog() != true)
             {
@@ -6924,6 +6932,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             singleFolder = extractLineAudioToSingleFolder = singleFolderCheckBox.IsChecked == true;
             skipMods = extractLineAudioSkipMods = skipModsCheckBox.IsChecked == true;
             applyEffects = extractLineAudioApplyEffects = applyEffectsCheckBox.IsChecked == true;
+            skipDuplicates = extractLineAudioSkipDuplicates = skipDuplicatesCheckBox.IsChecked == true;
             return true;
         }
 
@@ -7046,7 +7055,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return CurrentDataBase.ContentDir[directoryKey]?.Contains("DLC_MOD", StringComparison.OrdinalIgnoreCase) == true;
         }
 
-        internal (int ConversationsProcessed, int AudioFilesExtracted) ExtractFilteredLinesAudio(
+        internal (int ConversationsProcessed, int AudioFilesExtracted, int DuplicatesSkipped) ExtractFilteredLinesAudio(
             List<ConvoLine> visibleLines,
             Dictionary<string, Conversation> conversations,
             string outputFolder,
@@ -7055,6 +7064,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             bool extractFemale,
             bool singleFolder,
             bool applyEffects,
+            bool skipDuplicates,
             MEGame targetGame,
             string rootPath,
             FileNameDirKeyPair[] fileListSnapshot,
@@ -7063,7 +7073,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             int conversationsProcessed = 0;
             int audioFilesExtracted = 0;
+            int duplicatesSkipped = 0;
             var game1Extractor = new Game1LineAudioExtractor(); // caches ISB paths across conversations
+            var extractedAudioNames = skipDuplicates ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
 
             foreach (var conversationGroup in visibleLines
                          .GroupBy(line => line.Convo, StringComparer.OrdinalIgnoreCase))
@@ -7104,7 +7116,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
                     string convoName = SanitizePathSegment(conversationGroup.Key);
                     var convoFolder = singleFolder ? outputFolder : Path.Combine(outputFolder, convoName);
-                    Directory.CreateDirectory(convoFolder);
 
                     extractedForConversation += DialogueEditorWindow.ExtractAudioFilesForSpeaker(
                         matchingNodes,
@@ -7116,7 +7127,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         singleFolder ? $"{convoName}_" : null,
                         convoData.Export.FileRef,
                         game1Extractor,
-                        applyEffects);
+                        applyEffects,
+                        extractedAudioNames,
+                        () => duplicatesSkipped++);
                 }
 
                 if (extractedForConversation > 0)
@@ -7139,7 +7152,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 }
             }
 
-            return (conversationsProcessed, audioFilesExtracted);
+            return (conversationsProcessed, audioFilesExtracted, duplicatesSkipped);
         }
 
         private ConversationLoadContext TryCreateConversationLoadContextForExtraction(

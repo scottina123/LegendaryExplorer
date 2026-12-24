@@ -16083,10 +16083,15 @@ namespace LegendaryExplorer.DialogueEditor
         /// <returns></returns>
         /// <param name="audioPackage">Package to search for ME1/LE1 SoundNodeWave line audio (Game 1 nodes have no WwiseStreams)</param>
         /// <param name="game1Extractor">Reuse one across a batch so streaming banks and ISB paths are cached</param>
+        /// <param name="applyEffects">Whether to apply Wwise / ISACT bank effects when exporting</param>
+        /// <param name="extractedAudioNames">Optional set of already-extracted audio export names (e.g. WwiseStream names) used to skip duplicates across files</param>
+        /// <param name="onDuplicateSkipped">Optional callback invoked each time a duplicate audio stream is skipped</param>
         public static int ExtractAudioFilesForSpeaker(List<DialogueNodeExtended> speakerEntries, string tag, bool includeDialogueText, bool extractMale, bool extractFemale, string outputFolder, string fileNamePrefix = null,
-            IMEPackage audioPackage = null, Game1LineAudioExtractor game1Extractor = null, bool applyEffects = false)
+            IMEPackage audioPackage = null, Game1LineAudioExtractor game1Extractor = null, bool applyEffects = false,
+            HashSet<string> extractedAudioNames = null, Action onDuplicateSkipped = null)
         {
             int extractedCount = 0;
+            bool outputFolderCreated = false;
             string speakerName = Regex.Replace(tag, @"[<>:""/\\|?*]", "_");
             bool isGame1 = audioPackage?.Game.IsGame1() == true;
             if (isGame1)
@@ -16094,10 +16099,57 @@ namespace LegendaryExplorer.DialogueEditor
                 game1Extractor ??= new Game1LineAudioExtractor();
             }
 
+            void EnsureOutputFolder()
+            {
+                if (!outputFolderCreated)
+                {
+                    Directory.CreateDirectory(outputFolder);
+                    outputFolderCreated = true;
+                }
+            }
+
+            bool TryExtractWwise(ExportEntry wwiseStream, string fileName)
+            {
+                string streamName = wwiseStream.ObjectName.Instanced;
+                if (extractedAudioNames != null && extractedAudioNames.Contains(streamName))
+                {
+                    onDuplicateSkipped?.Invoke();
+                    return false;
+                }
+
+                EnsureOutputFolder();
+                if (!ExtractWwiseAudio(wwiseStream, fileName, applyEffects))
+                {
+                    return false;
+                }
+
+                extractedAudioNames?.Add(streamName);
+                return true;
+            }
+
             bool ExtractGame1(DialogueNodeExtended entry, bool isMale, string fileName)
             {
                 var wave = game1Extractor.FindSoundNodeWave(audioPackage, entry.LineStrRef, isMale);
-                return wave != null && game1Extractor.ExtractToWav(wave, fileName, applyEffects);
+                if (wave == null)
+                {
+                    return false;
+                }
+
+                string waveName = wave.ObjectName.Instanced;
+                if (extractedAudioNames != null && extractedAudioNames.Contains(waveName))
+                {
+                    onDuplicateSkipped?.Invoke();
+                    return false;
+                }
+
+                EnsureOutputFolder();
+                if (!game1Extractor.ExtractToWav(wave, fileName, applyEffects))
+                {
+                    return false;
+                }
+
+                extractedAudioNames?.Add(waveName);
+                return true;
             }
 
             foreach (var entry in speakerEntries)
@@ -16119,7 +16171,7 @@ namespace LegendaryExplorer.DialogueEditor
                 if (extractMale)
                 {
                     string maleFileName = Path.Combine(outputFolder, $"{baseFileName}_M.wav");
-                    if (entry.WwiseStream_Male != null ? ExtractWwiseAudio(entry.WwiseStream_Male, maleFileName, applyEffects)
+                    if (entry.WwiseStream_Male != null ? TryExtractWwise(entry.WwiseStream_Male, maleFileName)
                         : isGame1 && ExtractGame1(entry, true, maleFileName))
                     {
                         extractedCount++;
@@ -16130,7 +16182,7 @@ namespace LegendaryExplorer.DialogueEditor
                 if (extractFemale)
                 {
                     string femaleFileName = Path.Combine(outputFolder, $"{baseFileName}_F.wav");
-                    if (entry.WwiseStream_Female != null ? ExtractWwiseAudio(entry.WwiseStream_Female, femaleFileName, applyEffects)
+                    if (entry.WwiseStream_Female != null ? TryExtractWwise(entry.WwiseStream_Female, femaleFileName)
                         : isGame1 && ExtractGame1(entry, false, femaleFileName))
                     {
                         extractedCount++;

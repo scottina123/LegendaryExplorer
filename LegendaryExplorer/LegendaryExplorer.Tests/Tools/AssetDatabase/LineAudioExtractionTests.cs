@@ -54,19 +54,24 @@ public class LineAudioExtractionTests
     }
 
     [STATestMethod]
-    public void CreateAudioExtractionOptionsDialog_ShowsAndTracksBankEffectsCheckbox()
+    public void CreateAudioExtractionOptionsDialog_ShowsAndTracksOptionsCheckboxes()
     {
-        var (dialogFalse, _, _, applyFalse, _) = AssetDatabaseWindow.CreateAudioExtractionOptionsDialog(
-            owner: null, initialSingleFolder: false, initialSkipMods: true, initialApplyEffects: false);
+        var (dialogFalse, _, _, applyFalse, skipDupFalse, _) = AssetDatabaseWindow.CreateAudioExtractionOptionsDialog(
+            owner: null, initialSingleFolder: false, initialSkipMods: true, initialApplyEffects: false, initialSkipDuplicates: false);
         Assert.IsFalse(applyFalse.IsChecked);
+        Assert.IsFalse(skipDupFalse.IsChecked);
         StringAssert.Contains(((TextBlock)applyFalse.Content).Text, "Wwise");
+        StringAssert.Contains(((TextBlock)skipDupFalse.Content).Text, "duplicate");
         dialogFalse.Close();
 
-        var (dialogTrue, _, _, applyTrue, _) = AssetDatabaseWindow.CreateAudioExtractionOptionsDialog(
-            owner: null, initialSingleFolder: true, initialSkipMods: false, initialApplyEffects: true);
+        var (dialogTrue, _, _, applyTrue, skipDupTrue, _) = AssetDatabaseWindow.CreateAudioExtractionOptionsDialog(
+            owner: null, initialSingleFolder: true, initialSkipMods: false, initialApplyEffects: true, initialSkipDuplicates: true);
         Assert.IsTrue(applyTrue.IsChecked);
+        Assert.IsTrue(skipDupTrue.IsChecked);
         applyTrue.IsChecked = false;
+        skipDupTrue.IsChecked = false;
         Assert.IsFalse(applyTrue.IsChecked);
+        Assert.IsFalse(skipDupTrue.IsChecked);
         dialogTrue.Close();
     }
 
@@ -104,18 +109,20 @@ public class LineAudioExtractionTests
             {
                 var dryResult = window.ExtractFilteredLinesAudio(
                     [line], conversations, dryDir, includeText: false,
-                    extractMale: true, extractFemale: false, singleFolder: true, applyEffects: false,
+                    extractMale: true, extractFemale: false, singleFolder: true, applyEffects: false, skipDuplicates: false,
                     MEGame.LE3, tempDir, fileList, contentDirs, filePathIndex);
 
                 var wetResult = window.ExtractFilteredLinesAudio(
                     [line], conversations, wetDir, includeText: false,
-                    extractMale: true, extractFemale: false, singleFolder: true, applyEffects: true,
+                    extractMale: true, extractFemale: false, singleFolder: true, applyEffects: true, skipDuplicates: false,
                     MEGame.LE3, tempDir, fileList, contentDirs, filePathIndex);
 
                 Assert.AreEqual(1, dryResult.ConversationsProcessed);
                 Assert.AreEqual(1, dryResult.AudioFilesExtracted);
+                Assert.AreEqual(0, dryResult.DuplicatesSkipped);
                 Assert.AreEqual(1, wetResult.ConversationsProcessed);
                 Assert.AreEqual(1, wetResult.AudioFilesExtracted);
+                Assert.AreEqual(0, wetResult.DuplicatesSkipped);
             });
 
             string dryFile = Directory.GetFiles(dryDir, "*.wav").Single();
@@ -136,6 +143,147 @@ public class LineAudioExtractionTests
                 Directory.Delete(tempDir, true);
             }
         }
+    }
+
+    [STATestMethod]
+    public void ExtractFilteredLinesAudio_SkipsSameNamedWwiseStreamsAcrossFilesWhenEnabled()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lex_adb_dup_{Guid.NewGuid():N}");
+        string withDupDir = Path.Combine(tempDir, "with_dups");
+        string dedupDir = Path.Combine(tempDir, "dedup");
+        Directory.CreateDirectory(withDupDir);
+        Directory.CreateDirectory(dedupDir);
+
+        try
+        {
+            const int sharedStrRef = 123456;
+            const int uniqueStrRef = 234567;
+            const string speakerName = "SpeakerA";
+            byte[] wavBytes = CreateSineWavePcm(sampleCount: 5000);
+
+            string pkgAPath = Path.Combine(tempDir, "BioD_ConvA_LOC_INT.pcc");
+            string pkgBPath = Path.Combine(tempDir, "BioD_ConvB_LOC_INT.pcc");
+            string pkgCPath = Path.Combine(tempDir, "BioD_ConvC_LOC_INT.pcc");
+
+            CreateMultiLineConversationPackage(pkgAPath, "ConvA", speakerName,
+                [(sharedStrRef, "VO_123456_m", 300)], wavBytes);
+            CreateMultiLineConversationPackage(pkgBPath, "ConvB", speakerName,
+                [(sharedStrRef, "vo_123456_m", 301), (uniqueStrRef, "VO_234567_m", 302)], wavBytes);
+            CreateMultiLineConversationPackage(pkgCPath, "ConvC", speakerName,
+                [(sharedStrRef, "VO_123456_m", 303)], wavBytes);
+
+            List<ConvoLine> lines =
+            [
+                new(sharedStrRef, speakerName, "ConvA") { Line = "Shared line" },
+                new(sharedStrRef, speakerName, "ConvB") { Line = "Shared line" },
+                new(uniqueStrRef, speakerName, "ConvB") { Line = "Unique line" },
+                new(sharedStrRef, speakerName, "ConvC") { Line = "Shared line" }
+            ];
+            var conversations = new Dictionary<string, Conversation>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["ConvA"] = new("ConvA", false, new FileKeyExportPair(0, 0)),
+                ["ConvB"] = new("ConvB", false, new FileKeyExportPair(1, 0)),
+                ["ConvC"] = new("ConvC", false, new FileKeyExportPair(2, 0))
+            };
+            var fileList = new[]
+            {
+                new FileNameDirKeyPair(Path.GetFileName(pkgAPath), 0),
+                new FileNameDirKeyPair(Path.GetFileName(pkgBPath), 0),
+                new FileNameDirKeyPair(Path.GetFileName(pkgCPath), 0)
+            };
+            var contentDirs = new[] { "BioGame" };
+            var filePathIndex = new Dictionary<int, string>
+            {
+                [0] = pkgAPath,
+                [1] = pkgBPath,
+                [2] = pkgCPath
+            };
+
+            WithAssetDatabaseWindow(window =>
+            {
+                var withDupResult = window.ExtractFilteredLinesAudio(
+                    lines, conversations, withDupDir, includeText: false,
+                    extractMale: true, extractFemale: false, singleFolder: false, applyEffects: false, skipDuplicates: false,
+                    MEGame.LE3, tempDir, fileList, contentDirs, filePathIndex);
+
+                Assert.AreEqual(3, withDupResult.ConversationsProcessed);
+                Assert.AreEqual(4, withDupResult.AudioFilesExtracted);
+                Assert.AreEqual(0, withDupResult.DuplicatesSkipped);
+                Assert.AreEqual(4, Directory.GetFiles(withDupDir, "*.wav", SearchOption.AllDirectories).Length);
+                Assert.IsTrue(Directory.Exists(Path.Combine(withDupDir, "ConvC")));
+
+                var dedupResult = window.ExtractFilteredLinesAudio(
+                    lines, conversations, dedupDir, includeText: false,
+                    extractMale: true, extractFemale: false, singleFolder: false, applyEffects: false, skipDuplicates: true,
+                    MEGame.LE3, tempDir, fileList, contentDirs, filePathIndex);
+
+                Assert.AreEqual(2, dedupResult.ConversationsProcessed);
+                Assert.AreEqual(2, dedupResult.AudioFilesExtracted);
+                Assert.AreEqual(2, dedupResult.DuplicatesSkipped);
+                Assert.AreEqual(2, Directory.GetFiles(dedupDir, "*.wav", SearchOption.AllDirectories).Length);
+                Assert.IsFalse(Directory.Exists(Path.Combine(dedupDir, "ConvC")),
+                    "Subfolder should not be created when every line in the conversation was skipped as a duplicate.");
+            });
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+    }
+
+    private static void CreateMultiLineConversationPackage(string path, string convoName, string speakerName, (int StrRef, string StreamName, int SourceId)[] lines, byte[] wavBytes)
+    {
+        using IMEPackage pkg = MEPackageHandler.CreateMemoryEmptyPackage(path, MEGame.LE3);
+        ExportEntry convExport = pkg.CreateExport(convoName, "BioConversation", indexed: false);
+
+        var entryList = new ArrayProperty<StructProperty>("m_EntryList");
+        var startingList = new ArrayProperty<IntProperty>("m_StartingList");
+        for (int i = 0; i < lines.Length; i++)
+        {
+            var (strRef, streamName, sourceId) = lines[i];
+            startingList.Add(new IntProperty(i));
+            entryList.Add(new StructProperty("BioDialogEntryNode", false,
+                new ArrayProperty<StructProperty>("ReplyListNew"),
+                new ArrayProperty<IntProperty>("aSpeakerList"),
+                new IntProperty(0, "nSpeakerIndex"),
+                new IntProperty(0, "nListenerIndex"),
+                new BoolProperty(false, "bSkippable"),
+                new StringRefProperty(strRef, "srText"),
+                new IntProperty(-1, "nConditionalFunc"),
+                new IntProperty(-1, "nConditionalParam"),
+                new IntProperty(-1, "nStateTransition"),
+                new IntProperty(-1, "nStateTransitionParam"),
+                new IntProperty(i + 1, "nExportID"),
+                new IntProperty(-1, "nScriptIndex"),
+                new IntProperty(0, "nCameraIntimacy"),
+                new BoolProperty(false, "bFireConditional"),
+                new BoolProperty(false, "bAmbient"),
+                new BoolProperty(false, "bNonTextLine"),
+                new BoolProperty(false, "bIgnoreBodyGestures"),
+                new EnumProperty("GUI_STYLE_NONE", "EConvGUIStyles", MEGame.LE3, "eGUIStyle")));
+
+            ExportEntry streamExport = pkg.CreateExport(streamName, "WwiseStream", indexed: false);
+            streamExport.WritePropertiesAndBinary(
+                new PropertyCollection { new IntProperty(sourceId, "Id") },
+                new WwiseStream
+                {
+                    Id = sourceId,
+                    EmbeddedData = wavBytes
+                });
+        }
+
+        convExport.WriteProperties(new PropertyCollection
+        {
+            startingList,
+            entryList,
+            new ArrayProperty<StructProperty>("m_ReplyList"),
+            new ArrayProperty<NameProperty>([new NameProperty(speakerName)], "m_aSpeakerList")
+        });
+
+        pkg.Save(path);
     }
 
     private static void CreateTestConversationPackage(string path, string convoName, string speakerName, int strRef, int sourceId, byte[] wavBytes)
