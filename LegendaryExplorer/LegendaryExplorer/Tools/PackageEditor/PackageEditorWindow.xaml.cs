@@ -10225,7 +10225,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
             var editWwiseAudioMenuItem = contextMenu.Items
                 .OfType<MenuItem>()
                 .FirstOrDefault(item => Equals(item.Tag, "EditWwiseAudioSettings"));
-            if (changeLinksMenuItem is null && matchMicMenuItem is null && restoreMaterialMenuItem is null && addMissingTexturesMenuItem is null && stripLightmapMenuItem is null && stripShadowmapMenuItem is null && copyObjectNameMenuItem is null && copyFullPathMenuItem is null && renameObjectMenuItem is null && goToWwiseStreamMenuItem is null && goToWwiseEventMenuItem is null && editWwiseAudioMenuItem is null)
+            var createStopWwiseEventMenuItem = contextMenu.Items
+                .OfType<MenuItem>()
+                .FirstOrDefault(item => Equals(item.Tag, "CreateStopWwiseEvent"));
+            if (changeLinksMenuItem is null && matchMicMenuItem is null && restoreMaterialMenuItem is null && addMissingTexturesMenuItem is null && stripLightmapMenuItem is null && stripShadowmapMenuItem is null && copyObjectNameMenuItem is null && copyFullPathMenuItem is null && renameObjectMenuItem is null && goToWwiseStreamMenuItem is null && goToWwiseEventMenuItem is null && editWwiseAudioMenuItem is null && createStopWwiseEventMenuItem is null)
             {
                 return;
             }
@@ -10317,6 +10320,60 @@ namespace LegendaryExplorer.Tools.PackageEditor
             if (editWwiseAudioMenuItem is not null)
             {
                 ConfigureEditWwiseAudioSettingsMenu(editWwiseAudioMenuItem, export);
+            }
+
+            if (createStopWwiseEventMenuItem is not null)
+            {
+                ConfigureCreateStopWwiseEventMenu(createStopWwiseEventMenuItem, export);
+            }
+        }
+
+        private void ConfigureCreateStopWwiseEventMenu(MenuItem menuItem, ExportEntry contextExport)
+        {
+            menuItem.CommandParameter = null;
+            if (contextExport is null || !IsWwiseEventForCloning(contextExport))
+            {
+                menuItem.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            menuItem.CommandParameter = contextExport;
+            menuItem.Visibility = Visibility.Visible;
+        }
+
+        private void CreateStopWwiseEvent_Click(object sender, RoutedEventArgs e)
+        {
+            if (Pcc is null
+                || sender is not MenuItem { CommandParameter: ExportEntry sourceEvent }
+                || !ReferenceEquals(sourceEvent.FileRef, Pcc))
+            {
+                return;
+            }
+
+            try
+            {
+                WwiseStopEventResult result = WwisePackageSync.CreateStopEventForWwiseEvent(sourceEvent);
+                GoToNumber(result.StopEvent.UIndex);
+                if (result.AlreadyExisted)
+                {
+                    MessageBox.Show(this,
+                        $"A Stop WwiseEvent ('{result.StopEvent.ObjectName.Instanced}') already exists for '{sourceEvent.ObjectName.Instanced}'.",
+                        "Create Stop WwiseEvent",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this,
+                    $"Could not create a Stop WwiseEvent for '{sourceEvent.ObjectName.Instanced}':\n\n{ex.Message}",
+                    "Create Stop WwiseEvent",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+            finally
+            {
+                e.Handled = true;
             }
         }
 

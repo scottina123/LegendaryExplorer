@@ -1,15 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Sound.Wwise;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
-using ME3Tweaks.Wwiser;
-using ME3Tweaks.Wwiser.Model;
-using ME3Tweaks.Wwiser.Model.Hierarchy;
 using UnrealWwiseBank = LegendaryExplorerCore.Unreal.BinaryConverters.WwiseBank;
 using WwiserBank = ME3Tweaks.Wwiser.WwiseBank;
 
@@ -92,7 +88,7 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                 sourceEventId = WwiseHelper.GetId(wwiseEvent.ObjectName.Instanced);
             }
 
-            if (!TryFindEditableBankForEvent(package, wwiseEvent, sourceEventId,
+            if (!WwisePackageSync.TryFindEditableBankForEvent(package, wwiseEvent, sourceEventId,
                     out ExportEntry bankExport, out UnrealWwiseBank coreBank, out WwiserBank workingBank, out string failureReason))
             {
                 ExportEntry fallbackEvent = CloneEventExportOnly(wwiseEvent, nameSuffix, cloneTree);
@@ -251,134 +247,6 @@ namespace LegendaryExplorerCore.Packages.CloningImportingAndRelinking
                 RelinkClonedEntries(wwiseEvent.FileRef, objectMap);
             }
             return clone;
-        }
-
-        private static bool TryFindEditableBankForEvent(
-            IMEPackage package,
-            ExportEntry wwiseEvent,
-            uint sourceEventId,
-            out ExportEntry bankExport,
-            out UnrealWwiseBank coreBank,
-            out WwiserBank workingBank,
-            out string failureReason)
-        {
-            bankExport = null;
-            coreBank = null;
-            workingBank = null;
-            failureReason = null;
-
-            if (sourceEventId == 0)
-            {
-                failureReason = $"WwiseEvent '{wwiseEvent.ObjectName.Instanced}' has no valid Wwise Event ID.";
-                return false;
-            }
-
-            string linkedFailureReason = null;
-            int? linkedBankIndex = WwisePackageSync.GetEventBankIndex(wwiseEvent);
-            if (linkedBankIndex is > 0 && package.IsUExport(linkedBankIndex.Value))
-            {
-                ExportEntry linkedBank = package.GetUExport(linkedBankIndex.Value);
-                if (linkedBank.ClassName == "WwiseBank" && !linkedBank.IsDefaultObject)
-                {
-                    if (TryLoadEditableBank(linkedBank, package.Game, out UnrealWwiseBank loadedCore, out WwiserBank loadedBank, out string loadError))
-                    {
-                        if (WwiseBankOperations.FindItem(loadedBank, sourceEventId, WwiseHircNamespace.Event) != null)
-                        {
-                            bankExport = linkedBank;
-                            coreBank = loadedCore;
-                            workingBank = loadedBank;
-                            return true;
-                        }
-                        linkedFailureReason = $"Linked WwiseBank '{linkedBank.ObjectName.Instanced}' does not contain HIRC Event {sourceEventId}.";
-                    }
-                    else
-                    {
-                        failureReason = loadError;
-                        return false;
-                    }
-                }
-            }
-
-            foreach (ExportEntry candidate in package.Exports)
-            {
-                if (candidate.ClassName != "WwiseBank" || candidate.IsDefaultObject || candidate.UIndex == linkedBankIndex)
-                {
-                    continue;
-                }
-
-                if (!TryLoadEditableBank(candidate, package.Game, out UnrealWwiseBank loadedCore, out WwiserBank loadedBank, out _))
-                {
-                    continue;
-                }
-
-                if (WwiseBankOperations.FindItem(loadedBank, sourceEventId, WwiseHircNamespace.Event) != null)
-                {
-                    bankExport = candidate;
-                    coreBank = loadedCore;
-                    workingBank = loadedBank;
-                    return true;
-                }
-            }
-
-            if (linkedFailureReason != null)
-            {
-                failureReason = linkedFailureReason;
-            }
-            else if (linkedBankIndex is < 0 && package.IsImport(linkedBankIndex.Value))
-            {
-                IEntry importedBank = package.GetEntry(linkedBankIndex.Value);
-                failureReason = $"Referenced WwiseBank '{importedBank.InstancedFullPath}' is an import from another package.";
-            }
-            else
-            {
-                failureReason = $"Could not locate a local editable v134 WwiseBank containing HIRC Event {sourceEventId}.";
-            }
-            return false;
-        }
-
-        private static bool TryLoadEditableBank(
-            ExportEntry bankExport,
-            MEGame game,
-            out UnrealWwiseBank coreBank,
-            out WwiserBank workingBank,
-            out string error)
-        {
-            coreBank = null;
-            workingBank = null;
-            error = null;
-
-            try
-            {
-                var core = bankExport.GetBinaryData<UnrealWwiseBank>();
-                if (core.IsLegacyLE2(game))
-                {
-                    error = $"WwiseBank '{bankExport.ObjectName.Instanced}' is a legacy LE2 v38 bank and cannot be edited.";
-                    return false;
-                }
-                if (core.BnkFile is not { Length: > 0 })
-                {
-                    error = $"WwiseBank '{bankExport.ObjectName.Instanced}' has no soundbank binary data.";
-                    return false;
-                }
-
-                using var ms = new MemoryStream(core.BnkFile, writable: false);
-                var parsed = WwiseBankParser.Deserialize(ms);
-                if (parsed?.BKHD == null || parsed.BKHD.BankGeneratorVersion != WwiseBankFactory.LEWwiseVersion)
-                {
-                    error = $"WwiseBank '{bankExport.ObjectName.Instanced}' uses unsupported Wwise version {parsed?.BKHD?.BankGeneratorVersion ?? 0} (expected {WwiseBankFactory.LEWwiseVersion}).";
-                    return false;
-                }
-
-                parsed.HIRC ??= new HierarchyChunk { Items = [] };
-                coreBank = core;
-                workingBank = parsed;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                error = $"Failed to parse WwiseBank '{bankExport.ObjectName.Instanced}': {ex.Message}";
-                return false;
-            }
         }
 
         private static Dictionary<uint, ExportEntry> BuildLocalStreamLookup(

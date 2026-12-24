@@ -6,6 +6,7 @@ using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
+using ME3Tweaks.Wwiser.Model;
 using ME3Tweaks.Wwiser.Model.Action;
 using ME3Tweaks.Wwiser.Model.Hierarchy;
 using ME3Tweaks.Wwiser.Model.Hierarchy.Enums;
@@ -13,6 +14,16 @@ using EObjectFlags = LegendaryExplorerCore.Unreal.UnrealFlags.EObjectFlags;
 using Action = ME3Tweaks.Wwiser.Model.Hierarchy.Action;
 
 namespace LegendaryExplorerCore.Sound.Wwise;
+
+/// <summary>
+/// Result of creating (or locating an existing) Stop <c>WwiseEvent</c> for a playable <c>WwiseEvent</c>.
+/// </summary>
+public sealed record WwiseStopEventResult(
+    ExportEntry StopEvent,
+    ExportEntry BankExport,
+    uint StopEventId,
+    IReadOnlyList<uint> StoppedTargetIds,
+    bool AlreadyExisted);
 
 /// <summary>
 /// Synchronizes Unreal Engine WwiseBank, WwiseEvent, and WwiseStream exports in LE2/LE3 packages.
@@ -963,6 +974,305 @@ public static class WwisePackageSync
         }
 
         return maxSec > 0 ? (float)maxSec : null;
+    }
+
+    /// <summary>
+    /// Derives a conventional Wwise Stop event name from a Play event name
+    /// (for example <c>Play_Foo</c> -&gt; <c>Stop_Foo</c>, <c>VO_123_m_Play</c> -&gt; <c>VO_123_m_Stop</c>,
+    /// <c>VO_123_m_Play_0</c> -&gt; <c>VO_123_m_Stop_0</c>).
+    /// </summary>
+    public static string DeriveStopEventName(string playEventName)
+    {
+        if (string.IsNullOrWhiteSpace(playEventName))
+            return "Stop_Event";
+        string trimmed = playEventName.Trim();
+        if (trimmed.StartsWith("Play_", StringComparison.OrdinalIgnoreCase) && trimmed.Length > 5)
+            return "Stop_" + trimmed[5..];
+        if (trimmed.EndsWith("_Play", StringComparison.OrdinalIgnoreCase) && trimmed.Length > 5)
+            return trimmed[..^5] + "_Stop";
+        int playIdx = trimmed.LastIndexOf("_Play_", StringComparison.OrdinalIgnoreCase);
+        if (playIdx > 0 && playIdx + 6 < trimmed.Length && trimmed[(playIdx + 6)..].All(char.IsDigit))
+            return trimmed[..playIdx] + "_Stop_" + trimmed[(playIdx + 6)..];
+        return $"Stop_{trimmed}";
+    }
+
+    /// <summary>
+    /// Creates a Stop <c>WwiseEvent</c> export and registers its HIRC Stop Event + Stop Action(s) in the
+    /// local editable v134 <c>WwiseBank</c>, targeting the specific audio node(s) played by <paramref name="sourceEvent"/>.
+    /// If an equivalent paired Stop event already exists (when <paramref name="customStopEventName"/> is null),
+    /// returns it with <see cref="WwiseStopEventResult.AlreadyExisted"/> set to true.
+    /// </summary>
+    public static WwiseStopEventResult CreateStopEventForWwiseEvent(ExportEntry sourceEvent, string customStopEventName = null)
+    {
+        ArgumentNullException.ThrowIfNull(sourceEvent);
+        if (sourceEvent.ClassName != "WwiseEvent" || sourceEvent.IsDefaultObject)
+            throw new ArgumentException("The export must be a non-default WwiseEvent.", nameof(sourceEvent));
+
+        IMEPackage package = sourceEvent.FileRef;
+        if (!IsSupportedGame(package.Game))
+            throw new NotSupportedException($"Creating Stop WwiseEvents is only supported for LE2/LE3/LMP packages (got {package.Game}).");
+
+        uint sourceEventId = GetEventId(sourceEvent);
+        if (sourceEventId == 0)
+            sourceEventId = WwiseHelper.GetId(sourceEvent.ObjectName.Instanced);
+
+        if (!TryFindEditableBankForEvent(package, sourceEvent, sourceEventId,
+                out ExportEntry bankExport, out WwiseBank coreBank, out ME3Tweaks.Wwiser.WwiseBank workingBank, out string failureReason))
+        {
+            throw new InvalidOperationException(failureReason);
+        }
+
+        var sourceHircEvent = WwiseBankOperations.FindItem(workingBank, sourceEventId, WwiseHircNamespace.Event)?.Item as Event
+            ?? throw new InvalidOperationException($"HIRC Event {sourceEventId} was not found in WwiseBank '{bankExport.ObjectName.Instanced}'.");
+
+        var playedTargetIds = new List<uint>();
+        var playedTargetSet = new HashSet<uint>();
+        foreach (uint actionId in sourceHircEvent.ActionIds)
+        {
+            if (WwiseBankOperations.FindItem(workingBank, actionId, WwiseHircNamespace.Action)?.Item is not Action act)
+                continue;
+            if (act.TargetId != 0
+                && act.Type.Value is ActionTypeValue.Play or ActionTypeValue.PlayAndContinue
+                && WwiseBankOperations.ActionTargetNamespace(act) == WwiseHircNamespace.AudioNode
+                && playedTargetSet.Add(act.TargetId))
+            {
+                playedTargetIds.Add(act.TargetId);
+            }
+        }
+
+        if (playedTargetIds.Count == 0)
+        {
+            throw new InvalidOperationException(
+                $"WwiseEvent '{sourceEvent.ObjectName.Instanced}' has no Play action targeting an audio object to stop.");
+        }
+
+        if (string.IsNullOrWhiteSpace(customStopEventName))
+        {
+            foreach (var container in workingBank.HIRC.Items)
+            {
+                if (container.Item is not Event existingEv || existingEv.Id == sourceEventId || existingEv.ActionIds.Count == 0)
+                    continue;
+
+                var stoppedTargets = new HashSet<uint>();
+                bool allStopActions = true;
+                foreach (uint actionId in existingEv.ActionIds)
+                {
+                    if (WwiseBankOperations.FindItem(workingBank, actionId, WwiseHircNamespace.Action)?.Item is not Action act
+                        || act.Type.Value != ActionTypeValue.Stop
+                        || act.TargetId == 0
+                        || WwiseBankOperations.ActionTargetNamespace(act) != WwiseHircNamespace.AudioNode)
+                    {
+                        allStopActions = false;
+                        break;
+                    }
+                    stoppedTargets.Add(act.TargetId);
+                }
+
+                if (!allStopActions || !stoppedTargets.SetEquals(playedTargetSet))
+                    continue;
+
+                ExportEntry existingExport = FindWwiseEventExports(package, existingEv.Id)
+                    .FirstOrDefault(e => CanPairEvent(e, bankExport, allowUnpaired: false));
+                if (existingExport != null)
+                {
+                    return new WwiseStopEventResult(existingExport, bankExport, existingEv.Id, playedTargetIds.AsReadOnly(), AlreadyExisted: true);
+                }
+            }
+        }
+
+        var usedEventIds = new HashSet<uint>();
+        foreach (var item in workingBank.HIRC.Items)
+        {
+            if (item.Item is Event ev) usedEventIds.Add(ev.Id);
+        }
+        foreach (var exp in package.Exports)
+        {
+            if (exp.ClassName == "WwiseEvent" && !exp.IsDefaultObject)
+            {
+                uint id = GetEventId(exp);
+                if (id != 0) usedEventIds.Add(id);
+            }
+        }
+
+        IEntry parent = sourceEvent.Parent ?? bankExport.Parent;
+        string parentPath = parent?.InstancedFullPath;
+        bool PathExists(string candidateName) =>
+            package.FindEntry(string.IsNullOrEmpty(parentPath) ? candidateName : $"{parentPath}.{candidateName}") != null;
+
+        string stopEventName;
+        uint stopEventId;
+        if (!string.IsNullOrWhiteSpace(customStopEventName))
+        {
+            stopEventName = customStopEventName.Trim();
+            stopEventId = WwiseHelper.GetId(stopEventName);
+            if (PathExists(stopEventName))
+                throw new InvalidOperationException($"An entry named '{stopEventName}' already exists under '{parentPath ?? "<root>"}'.");
+            if (stopEventId == 0 || usedEventIds.Contains(stopEventId))
+                throw new InvalidOperationException($"Event ID for '{stopEventName}' (0x{stopEventId:X8}) is already in use.");
+        }
+        else
+        {
+            string baseName = DeriveStopEventName(sourceEvent.ObjectName.Instanced);
+            stopEventName = baseName;
+            stopEventId = WwiseHelper.GetId(stopEventName);
+            int suffix = 2;
+            while (PathExists(stopEventName) || stopEventId == 0 || usedEventIds.Contains(stopEventId))
+            {
+                stopEventName = $"{baseName}_{suffix++}";
+                stopEventId = WwiseHelper.GetId(stopEventName);
+            }
+        }
+
+        bool isLocalised = sourceEvent.GetProperty<BoolProperty>("IsLocalised")?.Value == true
+                           || sourceEvent.ObjectFlags.HasFlag(EObjectFlags.LocalizedResource);
+
+        using var scope = PackageEditScope.Begin(package);
+
+        foreach (uint targetId in playedTargetIds)
+        {
+            WwiseBankOperations.CreateEventForTarget(workingBank, targetId, ActionTypeValue.Stop, stopEventName);
+        }
+        workingBank.HIRC.ItemCount = checked((uint)workingBank.HIRC.Items.Count);
+
+        ExportEntry stopEventExport = CreateAudioExport(package, stopEventName, "WwiseEvent", parent, isLocalised, indexed: false);
+        WriteWwiseEventExport(stopEventExport, bankExport, stopEventId, linkedStreams: [], durationSeconds: null,
+            isLocalised: isLocalised ? true : null);
+
+        var updatedBank = new WwiseBank
+        {
+            Unk1 = coreBank.Unk1,
+            Unk2 = coreBank.Unk2,
+            Bank = workingBank
+        };
+        bankExport.WriteBinary(updatedBank);
+
+        scope.Complete();
+
+        return new WwiseStopEventResult(stopEventExport, bankExport, stopEventId, playedTargetIds.AsReadOnly(), AlreadyExisted: false);
+    }
+
+    internal static bool TryFindEditableBankForEvent(
+        IMEPackage package,
+        ExportEntry wwiseEvent,
+        uint sourceEventId,
+        out ExportEntry bankExport,
+        out WwiseBank coreBank,
+        out ME3Tweaks.Wwiser.WwiseBank workingBank,
+        out string failureReason)
+    {
+        bankExport = null;
+        coreBank = null;
+        workingBank = null;
+        failureReason = null;
+
+        if (sourceEventId == 0)
+        {
+            failureReason = $"WwiseEvent '{wwiseEvent.ObjectName.Instanced}' has no valid Wwise Event ID.";
+            return false;
+        }
+
+        string linkedFailureReason = null;
+        int? linkedBankIndex = GetEventBankIndex(wwiseEvent);
+        if (linkedBankIndex is > 0 && package.IsUExport(linkedBankIndex.Value))
+        {
+            ExportEntry linkedBank = package.GetUExport(linkedBankIndex.Value);
+            if (linkedBank.ClassName == "WwiseBank" && !linkedBank.IsDefaultObject)
+            {
+                if (TryLoadEditableBank(linkedBank, package.Game, out WwiseBank loadedCore, out ME3Tweaks.Wwiser.WwiseBank loadedBank, out string loadError))
+                {
+                    if (WwiseBankOperations.FindItem(loadedBank, sourceEventId, WwiseHircNamespace.Event) != null)
+                    {
+                        bankExport = linkedBank;
+                        coreBank = loadedCore;
+                        workingBank = loadedBank;
+                        return true;
+                    }
+                    linkedFailureReason = $"Linked WwiseBank '{linkedBank.ObjectName.Instanced}' does not contain HIRC Event {sourceEventId}.";
+                }
+                else
+                {
+                    failureReason = loadError;
+                    return false;
+                }
+            }
+        }
+
+        foreach (ExportEntry candidate in package.Exports)
+        {
+            if (candidate.ClassName != "WwiseBank" || candidate.IsDefaultObject || candidate.UIndex == linkedBankIndex)
+                continue;
+
+            if (!TryLoadEditableBank(candidate, package.Game, out WwiseBank loadedCore, out ME3Tweaks.Wwiser.WwiseBank loadedBank, out _))
+                continue;
+
+            if (WwiseBankOperations.FindItem(loadedBank, sourceEventId, WwiseHircNamespace.Event) != null)
+            {
+                bankExport = candidate;
+                coreBank = loadedCore;
+                workingBank = loadedBank;
+                return true;
+            }
+        }
+
+        if (linkedFailureReason != null)
+        {
+            failureReason = linkedFailureReason;
+        }
+        else if (linkedBankIndex is < 0 && package.IsImport(linkedBankIndex.Value))
+        {
+            IEntry importedBank = package.GetEntry(linkedBankIndex.Value);
+            failureReason = $"Referenced WwiseBank '{importedBank.InstancedFullPath}' is an import from another package.";
+        }
+        else
+        {
+            failureReason = $"Could not locate a local editable v134 WwiseBank containing HIRC Event {sourceEventId}.";
+        }
+        return false;
+    }
+
+    internal static bool TryLoadEditableBank(
+        ExportEntry bankExport,
+        MEGame game,
+        out WwiseBank coreBank,
+        out ME3Tweaks.Wwiser.WwiseBank workingBank,
+        out string error)
+    {
+        coreBank = null;
+        workingBank = null;
+        error = null;
+
+        try
+        {
+            var core = bankExport.GetBinaryData<WwiseBank>();
+            if (core.IsLegacyLE2(game))
+            {
+                error = $"WwiseBank '{bankExport.ObjectName.Instanced}' is a legacy LE2 v38 bank and cannot be edited.";
+                return false;
+            }
+            if (core.BnkFile is not { Length: > 0 })
+            {
+                error = $"WwiseBank '{bankExport.ObjectName.Instanced}' has no soundbank binary data.";
+                return false;
+            }
+
+            using var ms = new MemoryStream(core.BnkFile, writable: false);
+            var parsed = ME3Tweaks.Wwiser.WwiseBankParser.Deserialize(ms);
+            if (parsed?.BKHD == null || parsed.BKHD.BankGeneratorVersion != WwiseBankFactory.LEWwiseVersion)
+            {
+                error = $"WwiseBank '{bankExport.ObjectName.Instanced}' uses unsupported Wwise version {parsed?.BKHD?.BankGeneratorVersion ?? 0} (expected {WwiseBankFactory.LEWwiseVersion}).";
+                return false;
+            }
+
+            parsed.HIRC ??= new HierarchyChunk { Items = [] };
+            coreBank = core;
+            workingBank = parsed;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"Failed to parse WwiseBank '{bankExport.ObjectName.Instanced}': {ex.Message}";
+            return false;
+        }
     }
 
     private static IEntry GetOrCreateInitBankReference(IMEPackage package)
