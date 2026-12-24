@@ -104,6 +104,13 @@ public sealed record WwiseDialogueLineResult(
     HircItemContainer MaleSound,
     HircItemContainer FemaleSound);
 
+public sealed record WwiseEventHircCloneResult(
+    HircItemContainer ClonedEvent,
+    List<HircItemContainer> ClonedItems,
+    Dictionary<WwiseHircKey, uint> HircIdMap,
+    Dictionary<uint, uint> StreamSourceIdMap,
+    Dictionary<uint, uint> EmbeddedMediaIdMap);
+
 /// <summary>
 /// Structural editing, cloning, media sync, and validation operations on a Wwiser WwiseBank.
 /// </summary>
@@ -517,6 +524,209 @@ public static class WwiseBankOperations
         }
 
         return clones;
+    }
+
+    /// <summary>
+    /// Clones a HIRC Event and its played audio subtree with a unique Event ID, fresh HIRC IDs,
+    /// fresh streaming Source IDs (for stream IDs in <paramref name="cloneableStreamSourceIds"/>,
+    /// or all reachable streams when null), and duplicated embedded/prefetch media entries.
+    /// </summary>
+    public static WwiseEventHircCloneResult CloneEventWithMedia(
+        ME3Tweaks.Wwiser.WwiseBank bank,
+        uint sourceEventId,
+        uint newEventId = 0,
+        IEnumerable<uint> existingExternalIds = null,
+        ISet<uint> cloneableStreamSourceIds = null,
+        bool cloneEmbeddedMedia = true)
+    {
+        if (bank?.HIRC?.Items == null || sourceEventId == 0) return null;
+        var rootEvent = FindItem(bank, sourceEventId, WwiseHircNamespace.Event);
+        if (rootEvent == null) return null;
+
+        var toClone = new List<HircItemContainer>();
+        var visited = new HashSet<WwiseHircKey>();
+        var namespaces = new HircRegistry(bank.HIRC.Items);
+
+        void Collect(HircItemContainer container)
+        {
+            if (container == null || !visited.Add(GetHircKey(container))) return;
+            toClone.Add(container);
+
+            switch (container.Item)
+            {
+                case Event ev:
+                    foreach (uint aid in ev.ActionIds)
+                        Collect(FindItem(bank, aid, WwiseHircNamespace.Action));
+                    break;
+                case Action act:
+                    if (act.TargetId != 0
+                        && act.Type.Value is ActionTypeValue.Play or ActionTypeValue.PlayAndContinue
+                        && TargetNamespace(act, namespaces) == WwiseHircNamespace.AudioNode)
+                    {
+                        Collect(FindItem(bank, act.TargetId, WwiseHircNamespace.AudioNode));
+                    }
+                    break;
+                default:
+                    if (GetChildrenList(container.Item) is { } children)
+                    {
+                        foreach (uint cid in children)
+                            Collect(FindItem(bank, cid, WwiseHircNamespace.AudioNode));
+                    }
+                    break;
+            }
+        }
+
+        Collect(rootEvent);
+
+        var usedIds = new HashSet<uint> { bank.BKHD?.SoundBankId ?? 0u };
+        if (existingExternalIds != null)
+            usedIds.UnionWith(existingExternalIds);
+        foreach (var item in bank.HIRC.Items)
+        {
+            usedIds.Add(item.Item.Id);
+            foreach (var src in GetMediaSources(item.Item))
+                if (src.MediaInformation.SourceId != 0) usedIds.Add(src.MediaInformation.SourceId);
+        }
+        foreach (var file in bank.EmbeddedFiles) usedIds.Add(file.Id);
+
+        var rootKey = GetHircKey(rootEvent);
+        var idMap = new Dictionary<WwiseHircKey, uint>(toClone.Count);
+        uint resolvedEventId = newEventId != 0 && FindItem(bank, newEventId, WwiseHircNamespace.Event) == null
+            ? newEventId
+            : WwiseBankFactory.GenerateUniqueId(usedIds);
+        usedIds.Add(resolvedEventId);
+        idMap[rootKey] = resolvedEventId;
+
+        foreach (var orig in toClone)
+        {
+            var key = GetHircKey(orig);
+            if (!idMap.ContainsKey(key))
+                idMap[key] = WwiseBankFactory.GenerateUniqueId(usedIds);
+        }
+
+        var embeddedFilesById = bank.EmbeddedFiles
+            .GroupBy(f => f.Id)
+            .ToDictionary(g => g.Key, g => g.First());
+        var streamSourceIdMap = new Dictionary<uint, uint>();
+        var embeddedMediaIdMap = new Dictionary<uint, uint>();
+
+        foreach (var orig in toClone)
+        {
+            foreach (var src in GetMediaSources(orig.Item))
+            {
+                if (IsSourcePlugin(src)) continue;
+                uint oldSid = src.MediaInformation.SourceId;
+                if (oldSid == 0) continue;
+
+                if (src.StreamType.Value == StreamType.StreamTypeInner.DataBnk)
+                {
+                    if (cloneEmbeddedMedia && embeddedFilesById.ContainsKey(oldSid) && !embeddedMediaIdMap.ContainsKey(oldSid))
+                    {
+                        uint newMid = streamSourceIdMap.TryGetValue(oldSid, out uint existingStreamId)
+                            ? existingStreamId
+                            : WwiseBankFactory.GenerateUniqueId(usedIds);
+                        embeddedMediaIdMap[oldSid] = newMid;
+                    }
+                }
+                else
+                {
+                    if (cloneableStreamSourceIds == null || cloneableStreamSourceIds.Contains(oldSid))
+                    {
+                        if (!streamSourceIdMap.TryGetValue(oldSid, out uint newSid))
+                        {
+                            newSid = embeddedMediaIdMap.TryGetValue(oldSid, out uint existingMediaId)
+                                ? existingMediaId
+                                : WwiseBankFactory.GenerateUniqueId(usedIds);
+                            streamSourceIdMap[oldSid] = newSid;
+                        }
+
+                        if (src.StreamType.Value == StreamType.StreamTypeInner.PrefetchStreaming
+                            && embeddedFilesById.ContainsKey(oldSid))
+                        {
+                            embeddedMediaIdMap[oldSid] = newSid;
+                        }
+                    }
+                }
+            }
+        }
+
+        uint version = bank.BKHD.BankGeneratorVersion;
+        bool useFeedback = bank.BKHD.FeedbackInBank;
+        var clones = new List<HircItemContainer>(toClone.Count);
+
+        foreach (var orig in toClone)
+        {
+            var clone = WwiseBankFactory.DeepCloneHircItem(orig, version, useFeedback);
+            clone.Item.Id = idMap[GetHircKey(orig)];
+            RewriteReferences(clone.Item, namespaces, key => idMap.GetValueOrDefault(key, key.Id));
+
+            foreach (var src in GetMediaSources(clone.Item))
+            {
+                if (IsSourcePlugin(src)) continue;
+                uint sid = src.MediaInformation.SourceId;
+                if (sid == 0) continue;
+                if (src.StreamType.Value == StreamType.StreamTypeInner.DataBnk)
+                {
+                    if (embeddedMediaIdMap.TryGetValue(sid, out uint newMid))
+                        src.MediaInformation.SourceId = newMid;
+                }
+                else if (streamSourceIdMap.TryGetValue(sid, out uint newSid))
+                {
+                    src.MediaInformation.SourceId = newSid;
+                }
+            }
+
+            if (clone.Item is MusicTrack mt)
+            {
+                foreach (var clip in mt.Playlist)
+                {
+                    if (streamSourceIdMap.TryGetValue(clip.SourceId, out uint newSid))
+                        clip.SourceId = newSid;
+                    else if (embeddedMediaIdMap.TryGetValue(clip.SourceId, out uint newMid))
+                        clip.SourceId = newMid;
+                }
+            }
+
+            clones.Add(clone);
+        }
+
+        foreach (var (oldMid, newMid) in embeddedMediaIdMap)
+        {
+            if (embeddedFilesById.TryGetValue(oldMid, out var origFile)
+                && bank.EmbeddedFiles.All(f => f.Id != newMid))
+            {
+                bank.EmbeddedFiles.Add(new EmbeddedFile
+                {
+                    Id = newMid,
+                    Data = origFile.Data.ToArray()
+                });
+            }
+        }
+
+        var cloneAudioNodeIds = idMap
+            .Where(kv => kv.Key.Namespace == WwiseHircNamespace.AudioNode)
+            .Select(kv => kv.Value)
+            .ToHashSet();
+
+        foreach (var clone in clones)
+        {
+            bank.HIRC.Items.Add(clone);
+            if (clone.Item is IHasNode hasNode
+                && hasNode.NodeBaseParameters.DirectParentId != 0
+                && !cloneAudioNodeIds.Contains(hasNode.NodeBaseParameters.DirectParentId))
+            {
+                AddChildToContainer(
+                    FindItem(bank, hasNode.NodeBaseParameters.DirectParentId, WwiseHircNamespace.AudioNode)?.Item,
+                    clone.Item.Id);
+            }
+        }
+
+        return new WwiseEventHircCloneResult(
+            clones[0],
+            clones,
+            idMap,
+            streamSourceIdMap,
+            embeddedMediaIdMap);
     }
 
     // Snapshot the original registries in bank order before copying, removing or renumbering objects.

@@ -5729,10 +5729,25 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }
                 int lastTreeRoot = 0;
                 bool? addToInterpList = null;
+                string wwiseFallbackWarning = null;
                 var clonedTreeRoots = new List<IEntry>(numClones);
                 for (int i = 0; i < numClones; i++)
                 {
-                    IEntry newTreeRoot = CloneEntryWithAssetOptions(entry, nameSuffix, cloneDependencies, cloneTree: true);
+                    IEntry newTreeRoot;
+                    try
+                    {
+                        newTreeRoot = CloneEntryWithAssetOptions(entry, nameSuffix, cloneDependencies, cloneTree: true, out string fallbackWarning);
+                        wwiseFallbackWarning ??= fallbackWarning;
+                    }
+                    catch (Exception ex) when (entry is ExportEntry { ClassName: "WwiseEvent" })
+                    {
+                        MessageBox.Show(this,
+                            $"Failed to clone WwiseEvent '{entry.ObjectName.Instanced}':\n\n{ex.Message}",
+                            "WwiseEvent Clone Failed",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Error);
+                        break;
+                    }
                     clonedTreeRoots.Add(newTreeRoot);
                     foreach (ExportEntry clonedSequenceObject in newTreeRoot.GetAllDescendants()
                                  .Prepend(newTreeRoot)
@@ -5754,7 +5769,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     lastTreeRoot = newTreeRoot.UIndex;
                 }
                 TryAddToStreamingLevelsList(clonedTreeRoots);
-                GoToNumber(lastTreeRoot);
+                if (lastTreeRoot != 0)
+                {
+                    GoToNumber(lastTreeRoot);
+                }
+                ShowWwiseEventCloneFallbackWarningIfNeeded(wwiseFallbackWarning);
             }
         }
 
@@ -6019,10 +6038,25 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }
                 int lastClonedUIndex = 0;
                 bool? addToInterpList = null;
+                string wwiseFallbackWarning = null;
                 var clonedEntries = new List<IEntry>(numClones);
                 for (int i = 0; i < numClones; i++)
                 {
-                    IEntry newEntry = CloneEntryWithAssetOptions(entry, nameSuffix, cloneDependencies);
+                    IEntry newEntry;
+                    try
+                    {
+                        newEntry = CloneEntryWithAssetOptions(entry, nameSuffix, cloneDependencies, cloneTree: false, out string fallbackWarning);
+                        wwiseFallbackWarning ??= fallbackWarning;
+                    }
+                    catch (Exception ex) when (entry is ExportEntry { ClassName: "WwiseEvent" })
+                    {
+                        MessageBox.Show(this,
+                            $"Failed to clone WwiseEvent '{entry.ObjectName.Instanced}':\n\n{ex.Message}",
+                            "WwiseEvent Clone Failed",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Error);
+                        break;
+                    }
                     clonedEntries.Add(newEntry);
                     if (newEntry is ExportEntry clonedExport)
                     {
@@ -6038,7 +6072,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     lastClonedUIndex = newEntry.UIndex;
                 }
                 TryAddToStreamingLevelsList(clonedEntries);
-                GoToNumber(lastClonedUIndex);
+                if (lastClonedUIndex != 0)
+                {
+                    GoToNumber(lastClonedUIndex);
+                }
+                ShowWwiseEventCloneFallbackWarningIfNeeded(wwiseFallbackWarning);
             }
         }
 
@@ -6047,8 +6085,16 @@ namespace LegendaryExplorer.Tools.PackageEditor
             return !export.IsDefaultObject && (export.IsA("SkeletalMesh") || export.IsA("StaticMesh"));
         }
 
-        private static IEntry CloneEntryWithAssetOptions(IEntry entry, string nameSuffix, bool cloneDependencies, bool cloneTree = false)
+        private static bool IsWwiseEventForCloning(ExportEntry export)
         {
+            return !export.IsDefaultObject
+                   && export.ClassName == "WwiseEvent"
+                   && WwisePackageSync.IsSupportedGame(export.Game);
+        }
+
+        private static IEntry CloneEntryWithAssetOptions(IEntry entry, string nameSuffix, bool cloneDependencies, bool cloneTree, out string wwiseFallbackWarning)
+        {
+            wwiseFallbackWarning = null;
             if (entry is ExportEntry export)
             {
                 if (export.IsA("MaterialInstanceConstant"))
@@ -6059,8 +6105,31 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 {
                     return EntryCloner.CloneMesh(export, nameSuffix, cloneDependencies, cloneTree);
                 }
+                if (IsWwiseEventForCloning(export))
+                {
+                    WwiseEventCloneResult result = EntryCloner.CloneWwiseEventWithDetails(export, nameSuffix, cloneTree);
+                    if (!result.RegisteredInBank)
+                    {
+                        wwiseFallbackWarning = result.FallbackReason;
+                    }
+                    return result.ClonedEvent;
+                }
             }
             return cloneTree ? EntryCloner.CloneTree(entry) : EntryCloner.CloneEntry(entry);
+        }
+
+        private void ShowWwiseEventCloneFallbackWarningIfNeeded(string fallbackWarning)
+        {
+            if (string.IsNullOrEmpty(fallbackWarning))
+            {
+                return;
+            }
+
+            MessageBox.Show(this,
+                $"The WwiseEvent export was cloned, but it could not be registered as a unique event in a local WwiseBank:\n\n{fallbackWarning}",
+                "WwiseEvent Clone",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
 
         private bool TryGetAssetCloneOptions(IEntry entry, int numClones, out bool cloneDependencies, out string nameSuffix)
