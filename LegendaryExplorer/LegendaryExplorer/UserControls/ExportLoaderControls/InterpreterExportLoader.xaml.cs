@@ -387,6 +387,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             {
                                 node.ParsedValue = display;
                             }
+
+                            if (HasPropertyFilterText)
+                            {
+                                ApplyPropertyFilter();
+                            }
                         }), DispatcherPriority.Background);
                     }, TaskScheduler.Default);
             }
@@ -421,6 +426,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                     node.EditableValue = $"{bioConvExport.UIndex} ({ownerSuffix})";
                                     node.InlineObjectDisplayValue = $"{bioConvExport.UIndex} {displayText}";
                                 }
+
+                                if (HasPropertyFilterText)
+                                {
+                                    ApplyPropertyFilter();
+                                }
                             }), DispatcherPriority.Background);
                         }, TaskScheduler.Default);
                 }
@@ -452,6 +462,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 {
                                     node.ParsedValue = display;
                                 }
+                            }
+
+                            if (HasPropertyFilterText)
+                            {
+                                ApplyPropertyFilter();
                             }
                         }), DispatcherPriority.Background);
                     }, TaskScheduler.Default);
@@ -2103,6 +2118,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             Interpreter_Hexbox?.Refresh();
             HasUnsavedChanges = false;
             PropertyNodes.Clear();
+            ClearPropertyFilterForUnload();
         }
 
         /// <summary>
@@ -2138,9 +2154,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             if (!isSameExportReload)
             {
                 ClearTextureSidePane();
+                ResetPropertyFilterPreState();
             }
             Point? propertyTreeScrollOffset = isSameExportReload ? CapturePropertyTreeScrollOffset() : null;
-            ExpandedNodePaths = isSameExportReload ? CaptureExpandedNodePaths() : [];
+            ExpandedNodePaths = isSameExportReload
+                ? (_hasPreFilterExpandedState ? new HashSet<string>(_preFilterExpandedNodePaths) : CaptureExpandedNodePaths())
+                : [];
             SelectedNodePath ??= isSameExportReload ? CaptureSelectedNodePath() : null;
             //set rescan offset
             //TODO: Make this more reliable because it is recycling virtualization
@@ -2210,6 +2229,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 });
 
                 PropertyNodes.Add(topLevelTree);
+                ApplyPropertyFilter();
             }
             else
             {
@@ -2245,6 +2265,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     topLevelTree.ChildrenProperties.Add(errorNode);
                 }
 
+                ApplyPropertyFilter();
+
                 if (PendingAddedArrayNodePath != null || SelectedNodePath != null || RescanSelectionOffset != 0)
                 {
                     UPropertyTreeViewEntry itemToSelect = null;
@@ -2276,14 +2298,20 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             ArrayElementJustAdded = false;
                             if (itemToSelect.ChildrenProperties.LastOrDefault() is UPropertyTreeViewEntry u)
                             {
-                                RestoreSelectedTreeItem(u);
+                                if (u.IsVisible)
+                                {
+                                    RestoreSelectedTreeItem(u);
+                                }
                                 return;
                             }
                         }
                         //todo: select node using parent-first selection (from packageeditor)
                         //due to tree view virtualization
 
-                        RestoreSelectedTreeItem(cachedSelectedItem);
+                        if (cachedSelectedItem.IsVisible)
+                        {
+                            RestoreSelectedTreeItem(cachedSelectedItem);
+                        }
                     }
                     RescanSelectionOffset = 0;
                     SelectedNodePath = null;
@@ -3490,6 +3518,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         byteProvider.WriteByte(g.ValueOffset, g.Value);
                         byteProvider.WriteByte(b.ValueOffset, b.Value);
                         Interpreter_Hexbox.Refresh();
+                        if (HasPropertyFilterText)
+                        {
+                            ApplyPropertyFilter();
+                        }
                         break;
                     }
                 case "ColorStructCode" when uptvi.Property is StructProperty { StructType: "LinearColor" } linColStruct:
@@ -3510,6 +3542,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         byteProvider.WriteBytes(g.ValueOffset, BitConverter.GetBytes(g.Value));
                         byteProvider.WriteBytes(b.ValueOffset, BitConverter.GetBytes(b.Value));
                         Interpreter_Hexbox.Refresh();
+                        if (HasPropertyFilterText)
+                        {
+                            ApplyPropertyFilter();
+                        }
                         break;
                     }
             }
@@ -6919,11 +6955,35 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             set => SetProperty(ref isExpanded, value);
         }
 
-        private bool _isVisible = true;
+        private bool _isBaseVisible = true;
+        private bool _isVisibleByFilter = true;
+        internal bool IsBaseVisible => _isBaseVisible;
         public bool IsVisible
         {
-            get => _isVisible;
-            set => SetProperty(ref _isVisible, value);
+            get => _isBaseVisible && _isVisibleByFilter;
+            set
+            {
+                bool previousVisible = IsVisible;
+                _isBaseVisible = value;
+                if (IsVisible != previousVisible)
+                {
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        internal bool IsVisibleByFilter
+        {
+            get => _isVisibleByFilter;
+            set
+            {
+                bool previousVisible = IsVisible;
+                _isVisibleByFilter = value;
+                if (IsVisible != previousVisible)
+                {
+                    OnPropertyChanged(nameof(IsVisible));
+                }
+            }
         }
 
         private UPropertyTreeViewEntry _linkedNode;
