@@ -48,10 +48,12 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
                 // use DispatcherPriority.ApplicationIdle so this occurs after all operations related to tree item expansion
                 DispatcherHelper.AddToQueue(() =>
                 {
+                    if (!item.IsLoaded) return;
                     //System.Diagnostics.Debug.WriteLine("BRINGING INTO VIEW - SELECTED NODE!");
                     Rect newTargetRect = new Rect(-1000, 0, item.ActualWidth + 1000, item.ActualHeight);
                     item.BringIntoView(newTargetRect);
                 }, DispatcherPriority.ApplicationIdle);
+                _ = DispatcherHelper.ProcessQueueAsync();
             }
         }
 
@@ -114,11 +116,13 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
 
             // then bring the expanded item (back) into view
             Action action = () => {
+                if (!item.IsLoaded) return;
                 Rect newTargetRect = new Rect(-1000, 0, item.ActualWidth + 1000, item.ActualHeight);
                 item.BringIntoView(newTargetRect);
             };
 
             DispatcherHelper.AddToQueue(action, DispatcherPriority.ContextIdle);
+            _ = DispatcherHelper.ProcessQueueAsync();
         }
     }
 }

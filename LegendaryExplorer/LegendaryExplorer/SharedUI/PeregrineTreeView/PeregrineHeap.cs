@@ -110,10 +110,8 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
         // items so that the next highest / lowest item is moved to the top.
         public void Clear()
         {
-            while (Count > 0)
-            {
-                Remove();
-            }
+            Array.Clear(Heap, 0, Count);
+            Count = 0;
         }
 
         // Return the highest / lowest item without removing it.

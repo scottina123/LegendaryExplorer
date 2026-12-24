@@ -81,8 +81,9 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
             }
 
             var nodeDynasty = new List<TreeViewEntry> { newNode };
+            var visited = new HashSet<TreeViewEntry> { newNode };
             var parent = newNode.Parent;
-            while (parent != null)
+            while (parent != null && visited.Add(parent))
             {
                 nodeDynasty.Insert(0, parent);
                 parent = parent.Parent;
@@ -136,13 +137,14 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
                 await Task.Delay(DeferredSelectionDelay);
             }
 
-            if (selectionVersion != _selectionVersion || _isCleanedUp)
+            if (selectionVersion != _selectionVersion || _isCleanedUp || _isUnloaded || AssociatedObject is null)
             {
                 return;
             }
 
             var nodeDynasty = new List<TreeViewEntry> { newNode };
-            for (TreeViewEntry parent = newNode.Parent; parent is not null; parent = parent.Parent)
+            var visited = new HashSet<TreeViewEntry> { newNode };
+            for (TreeViewEntry parent = newNode.Parent; parent is not null && visited.Add(parent); parent = parent.Parent)
             {
                 nodeDynasty.Insert(0, parent);
             }
@@ -151,7 +153,7 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
             foreach (TreeViewEntry node in nodeDynasty)
             {
                 TreeViewItem newParent = await TryGetTreeViewItemDeferredAsync(currentParent, node, selectionVersion);
-                if (newParent is null || selectionVersion != _selectionVersion || _isCleanedUp)
+                if (newParent is null || selectionVersion != _selectionVersion || _isCleanedUp || _isUnloaded || AssociatedObject is null)
                 {
                     return;
                 }
@@ -167,6 +169,8 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
                     await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
                     if (selectionVersion != _selectionVersion
                         || _isCleanedUp
+                        || _isUnloaded
+                        || AssociatedObject is null
                         || !ReferenceEquals(newParent.DataContext, newNode))
                     {
                         return;
@@ -183,7 +187,7 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
                 if (needsExpansion)
                 {
                     await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Loaded);
-                    if (selectionVersion != _selectionVersion || _isCleanedUp)
+                    if (selectionVersion != _selectionVersion || _isCleanedUp || _isUnloaded || AssociatedObject is null)
                     {
                         return;
                     }
@@ -202,7 +206,7 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
             }
 
             currentParent.ApplyTemplate();
-            if (currentParent.Template.FindName("ItemsHost", currentParent) is ItemsPresenter itemsPresenter)
+            if (currentParent.Template?.FindName("ItemsHost", currentParent) is ItemsPresenter itemsPresenter)
             {
                 itemsPresenter.ApplyTemplate();
             }
@@ -216,7 +220,7 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
 
             for (int attempt = 0; attempt < 3; attempt++)
             {
-                if (selectionVersion != _selectionVersion || _isCleanedUp)
+                if (selectionVersion != _selectionVersion || _isCleanedUp || _isUnloaded)
                 {
                     return null;
                 }
@@ -252,7 +256,7 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
             }
 
             currentParent.ApplyTemplate();
-            var itemsPresenter = (ItemsPresenter)currentParent.Template.FindName("ItemsHost", currentParent);
+            var itemsPresenter = currentParent.Template?.FindName("ItemsHost", currentParent) as ItemsPresenter;
             if (itemsPresenter != null)
             {
                 itemsPresenter.ApplyTemplate();
@@ -319,9 +323,12 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
             {
                 _isCleanedUp = true;
                 _selectionVersion++;
-                AssociatedObject.SelectedItemChanged -= OnTreeViewSelectedItemChanged;
-                AssociatedObject.Loaded -= AssociatedObjectOnLoaded;
-                AssociatedObject.Unloaded -= AssociatedObjectOnUnloaded;
+                if (AssociatedObject is not null)
+                {
+                    AssociatedObject.SelectedItemChanged -= OnTreeViewSelectedItemChanged;
+                    AssociatedObject.Loaded -= AssociatedObjectOnLoaded;
+                    AssociatedObject.Unloaded -= AssociatedObjectOnUnloaded;
+                }
             }
         }
         protected override void OnAttached()

@@ -84,7 +84,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
     /// </summary>
     public partial class PackageEditorWindow : WPFBase, IDropTarget, IBusyUIHost, IRecents
     {
-        private readonly record struct NameArrayPathSegment(NameReference ArrayName, int StructIndex);
+        private readonly record struct NameArrayPathSegment(NameReference ArrayName, int? StructIndex);
 
         private readonly record struct NameUsagePropertyPathSegment(string PropertyName, int? ArrayIndex);
 
@@ -121,21 +121,46 @@ namespace LegendaryExplorer.Tools.PackageEditor
             NameReference SourceName,
             IReadOnlyList<NameArrayPathSegment> PathSegments)
         {
-            public string PathKey => string.Join("/", PathSegments.Select(segment => $"{segment.ArrayName.Instanced}[{segment.StructIndex}]").Append(ArrayName.Instanced));
+            public string PathKey => string.Join("/", PathSegments.Select(segment => segment.StructIndex is int index ? $"{segment.ArrayName.Instanced}[{index}]" : segment.ArrayName.Instanced).Append(ArrayName.Instanced));
 
-            public bool TryApply(PropertyCollection rootProps, NameReference targetName)
+            private bool TryTraversePath(PropertyCollection rootProps, out PropertyCollection targetProps)
             {
                 PropertyCollection currentProps = rootProps;
                 foreach (var segment in PathSegments)
                 {
-                    if (currentProps.GetProp<ArrayProperty<StructProperty>>(segment.ArrayName) is not { } structArray
-                        || segment.StructIndex < 0
-                        || segment.StructIndex >= structArray.Count)
+                    if (segment.StructIndex is int structIndex)
                     {
-                        return false;
-                    }
+                        if (currentProps.GetProp<ArrayProperty<StructProperty>>(segment.ArrayName) is not { } structArray
+                            || structIndex < 0
+                            || structIndex >= structArray.Count)
+                        {
+                            targetProps = null;
+                            return false;
+                        }
 
-                    currentProps = structArray[segment.StructIndex].Properties;
+                        currentProps = structArray[structIndex].Properties;
+                    }
+                    else
+                    {
+                        if (currentProps.GetProp<StructProperty>(segment.ArrayName) is not { } structProp)
+                        {
+                            targetProps = null;
+                            return false;
+                        }
+
+                        currentProps = structProp.Properties;
+                    }
+                }
+
+                targetProps = currentProps;
+                return true;
+            }
+
+            public bool TryApply(PropertyCollection rootProps, NameReference targetName)
+            {
+                if (!TryTraversePath(rootProps, out PropertyCollection currentProps))
+                {
+                    return false;
                 }
 
                 if (currentProps.GetProp<ArrayProperty<NameProperty>>(ArrayName) is not { } nameArray)
@@ -155,17 +180,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
             public bool TryRemove(PropertyCollection rootProps, NameReference targetName)
             {
-                PropertyCollection currentProps = rootProps;
-                foreach (var segment in PathSegments)
+                if (!TryTraversePath(rootProps, out PropertyCollection currentProps))
                 {
-                    if (currentProps.GetProp<ArrayProperty<StructProperty>>(segment.ArrayName) is not { } structArray
-                        || segment.StructIndex < 0
-                        || segment.StructIndex >= structArray.Count)
-                    {
-                        return false;
-                    }
-
-                    currentProps = structArray[segment.StructIndex].Properties;
+                    return false;
                 }
 
                 if (currentProps.GetProp<ArrayProperty<NameProperty>>(ArrayName) is not { } nameArray
@@ -195,9 +212,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public static readonly string[] ExportIconTypes =
         [
             "GFxMovieInfo", "BioSWF", "Texture2D", "WwiseStream", "BioTlkFile",
-            "World", "Package", "StaticMesh", "SkeletalMesh", "Sequence", "Material", "Function", "Class", "State",
+            "World", "Package", "StaticMesh", "SkeletalMesh", "FracturedStaticMesh", "Sequence", "Material", "Function", "Class", "State",
             "TextureCube", "Bio2DA", "Bio2DANumberedRows", "DecalMaterial", "MaterialInstanceConstant"
         ];
+
+        internal static readonly HashSet<string> ExportIconTypesSet = [.. ExportIconTypes];
 
         //Objects in this collection are displayed on the left list view (names, imports, exports)
 
@@ -268,6 +287,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public ObservableCollectionExtended<IndexedName> NamesList { get; } = [];
 
         public ObservableCollectionExtended<TreeViewEntry> AllTreeViewNodesX { get; } = [];
+        private Dictionary<int, TreeViewEntry> _treeNodesByIndex = [];
+        private TreeViewEntry _indexedTreeRoot;
+        public IEntry ActiveSelectedEntry => TryGetSelectedEntry(out IEntry entry) ? entry : null;
         public ObservableCollectionExtended<IEntry> BackwardsEntries { get; } = new();
         public ObservableCollectionExtended<IEntry> ForwardsEntries { get; } = new();
         private readonly HashSet<TreeViewEntry> _selectedTreeItems = [];
@@ -280,7 +302,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             get => _selectedItem;
             set
             {
-                var oldIndex = _selectedItem?.UIndex;
+                var oldEntry = _selectedItem?.Entry;
                 // Some weird oddity exists in TreeView WPF where it selects the node twice when expanding stuff
                 // and it makes first selection sometimes reset to nothing.
                 // This is hack to make it not do that.
@@ -294,11 +316,14 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     SyncTreeMultiSelectionWithPrimary(value);
                     OnPropertyChanged(nameof(CanRebuildBioWorldStreamingLevels));
                     //_lastSelectionEvent = now;
-                    if (oldIndex.HasValue && oldIndex.Value != 0 && !IsBackForwardsNavigationEvent)
+                    if (Pcc != null && oldEntry != null && oldEntry.UIndex != 0
+                        && ReferenceEquals(oldEntry.FileRef, Pcc)
+                        && Pcc.IsEntry(oldEntry.UIndex)
+                        && !IsBackForwardsNavigationEvent)
                     {
                         // 0 = tree root
                         //Debug.WriteLine("Push onto backwards: " + oldIndex);
-                        BackwardsEntries.Insert(0, Pcc.GetEntry(oldIndex.Value));
+                        BackwardsEntries.Insert(0, oldEntry);
                         ForwardsEntries.Clear(); //forward list is no longer valid
                     }
 
@@ -712,6 +737,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
             var targetPcc = Pcc;
             AssetDatabaseWindow.OpenForImport(this, targetPcc.Game, importItems =>
             {
+                if (!IsLoaded || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    MessageBox.Show("The target package is no longer open in this Package Editor window.", "Asset Importer");
+                    return;
+                }
                 IsBusy = true;
                 BusyText = "Importing assets...";
                 Task.Run(() =>
@@ -754,7 +784,16 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }).ContinueWithOnUIThread(prevTask =>
                 {
                     IsBusy = false;
-                    EntryImporterExtended.ShowRelinkResultsIfAny(prevTask.Result);
+                    if (prevTask.IsFaulted)
+                    {
+                        if (IsLoaded)
+                            MessageBox.Show(this, $"Error importing assets:\n{prevTask.Exception?.Flatten().InnerException?.Message}", "Asset Importer");
+                        return;
+                    }
+                    if (!prevTask.IsCanceled)
+                    {
+                        EntryImporterExtended.ShowRelinkResultsIfAny(prevTask.Result);
+                    }
                 });
             });
         }
@@ -774,23 +813,23 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 {
                     int badIndex = int.Parse(result);
 
-                    var decomp = Pcc.SaveToStream(false);
-                    bool found = false;
-                    while (decomp.Position <= decomp.Length - 4)
+                    using var decomp = Pcc.SaveToStream(false);
+                    int foundOffset = -1;
+                    int length = (int)decomp.Length;
+                    byte[] buffer = decomp.GetBuffer();
+                    var span = buffer.AsSpan(0, length);
+                    for (int pos = 0; pos <= length - 4; pos++)
                     {
-                        var readVal = decomp.ReadInt32();
-                        decomp.Position -= 3;
-                        if (readVal == badIndex)
+                        if (EndianReader.ToInt32(span, pos, Pcc.Endian) == badIndex)
                         {
-                            found = true;
-                            decomp.Position--; // Go back one more
+                            foundOffset = pos;
                             break;
                         }
                     }
 
-                    if (found)
+                    if (foundOffset >= 0)
                     {
-                        GotoEntryViaOffset((int)decomp.Position);
+                        GotoEntryViaOffset(foundOffset);
                     }
                     else
                     {
@@ -806,7 +845,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void GotoEntryViaOffset(int offset)
         {
-            //TODO: Fix offset selection code, it seems off by a bit, not sure why yet
+            if (Pcc is null)
+            {
+                return;
+            }
+
             for (int i = 0; i < Pcc.ImportCount; i++)
             {
                 ImportEntry imp = Pcc.Imports[i];
@@ -814,7 +857,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 {
                     GoToNumber(imp.UIndex);
                     Metadata_Tab.IsSelected = true;
-                    MetadataTab_MetadataEditor.SetHexboxSelectedOffset(imp.HeaderOffset + ImportEntry.HeaderLength - offset);
+                    MetadataTab_MetadataEditor.SetHexboxSelectedOffset(offset - imp.HeaderOffset);
                     return;
                 }
             }
@@ -826,7 +869,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 {
                     GoToNumber(exp.UIndex);
                     Metadata_Tab.IsSelected = true;
-                    MetadataTab_MetadataEditor.SetHexboxSelectedOffset(exp.HeaderOffset + exp.HeaderLength - offset);
+                    MetadataTab_MetadataEditor.SetHexboxSelectedOffset(offset - exp.HeaderOffset);
                     return;
                 }
 
@@ -834,7 +877,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 if (offset >= exp.DataOffset && offset < exp.DataOffset + exp.DataSize)
                 {
                     GoToNumber(exp.UIndex);
-                    int inExportDataOffset = exp.DataOffset + exp.DataSize - offset;
+                    int inExportDataOffset = offset - exp.DataOffset;
                     int propsEnd = exp.propsEnd();
 
                     if (inExportDataOffset > propsEnd && exp.DataSize > propsEnd &&
@@ -955,15 +998,29 @@ namespace LegendaryExplorer.Tools.PackageEditor
             };
             if (DirectoryMemory.ShowDialog(d, InteractionOwner) is not true) return;
             var fileName = d.FileName;
+            IMEPackage targetPcc = Pcc;
             SetBusy("Applying property edits");
             Task.Run(() =>
             {
                 string src = File.ReadAllText(fileName);
-                return UnrealScriptCompiler.CompileBulkPropertiesFile(src, Pcc, new UnrealScriptOptionsPackage());
+                return UnrealScriptCompiler.CompileBulkPropertiesFile(src, targetPcc, new UnrealScriptOptionsPackage());
 
             }).ContinueWithOnUIThread(prevTask =>
             {
                 EndBusy();
+                if (!IsLoaded)
+                {
+                    return;
+                }
+                if (prevTask.IsFaulted)
+                {
+                    MessageBox.Show(this, $"Error applying property edits:\n{prevTask.Exception?.Flatten().InnerException?.Message}", "Error");
+                    return;
+                }
+                if (prevTask.IsCanceled)
+                {
+                    return;
+                }
                 MessageLog log = prevTask.Result;
                 if (log.HasErrors || log.HasLexErrors)
                 {
@@ -971,24 +1028,23 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }
                 else
                 {
-                    // if (App.IsDebug)
-                    // {
-                    //     MessageBox.Show(this, $"Property edits successfully applied! {Pcc.Exports.FirstOrDefault(exp => exp.DataChanged)?.UIndex}");
-                    // }
-                    // else
-                    {
-                        MessageBox.Show(this, "Property edits successfully applied!");
-                    }
+                    MessageBox.Show(this, "Property edits successfully applied!");
                 }
             });
         }
 
         private void ExportAllProps()
         {
+            if (Pcc is null)
+            {
+                return;
+            }
+            IMEPackage targetPcc = Pcc;
+            string defaultFileName = $"{targetPcc.FileNameNoExtension}_Props.uc";
             SetBusy("Decompiling all properties");
             Task.Run(() =>
             {
-                string src = UnrealScriptCompiler.DecompileBulkProps(Pcc, out MessageLog log, new UnrealScriptOptionsPackage());
+                string src = UnrealScriptCompiler.DecompileBulkProps(targetPcc, out MessageLog log, new UnrealScriptOptionsPackage());
                 if (src is null || log.HasErrors)
                 {
                     return log;
@@ -997,6 +1053,19 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }).ContinueWithOnUIThread(prevTask =>
             {
                 EndBusy();
+                if (!IsLoaded)
+                {
+                    return;
+                }
+                if (prevTask.IsFaulted)
+                {
+                    MessageBox.Show(this, $"Error decompiling properties:\n{prevTask.Exception?.Flatten().InnerException?.Message}", "Error");
+                    return;
+                }
+                if (prevTask.IsCanceled)
+                {
+                    return;
+                }
                 switch (prevTask.Result)
                 {
                     case string src:
@@ -1005,11 +1074,18 @@ namespace LegendaryExplorer.Tools.PackageEditor
                             {
                                 Title = "Save properties file",
                                 Filter = "unrealscript file|*.uc",
-                                FileName = $"{Pcc.FileNameNoExtension}_Props.uc"
+                                FileName = defaultFileName
                             };
                             if (DirectoryMemory.ShowDialog(d, InteractionOwner) == true)
                             {
-                                File.WriteAllText(d.FileName, src);
+                                try
+                                {
+                                    File.WriteAllText(d.FileName, src);
+                                }
+                                catch (Exception ex)
+                                {
+                                    MessageBox.Show(this, $"Error saving properties file:\n{ex.Message}", "Error");
+                                }
                             }
                             break;
                         }
@@ -1038,7 +1114,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             // This part ported from Mass Effect 2 Randomizer
-            var rop = new RelinkerOptionsPackage() { Cache = new PackageCache() };
+            using var cache = new PackageCache();
+            var rop = new RelinkerOptionsPackage { Cache = cache };
             var referencer = new ExportEntry(Pcc, 0, Pcc.GetNextIndexedName("ObjectReferencer"), properties: [new ArrayProperty<ObjectProperty>("ReferencedObjects")])
             {
                 Class = EntryImporter.EnsureClassIsInFile(Pcc, "ObjectReferencer", rop)
@@ -1058,20 +1135,28 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 return;
             }
+            IMEPackage targetPcc = Pcc;
             BusyText = "Checking for Script errors...";
             IsBusy = true;
             Task.Run(() =>
             {
                 var errors = new List<EntryStringPair>();
 
-                var fileLib = new FileLib(Pcc);
-                UnrealScriptOptionsPackage usop = new UnrealScriptOptionsPackage() { Cache = new PackageCache() };
+                var fileLib = new FileLib(targetPcc);
                 using var packageCache = new PackageCache();
+                UnrealScriptOptionsPackage usop = new UnrealScriptOptionsPackage { Cache = packageCache };
                 if (fileLib.Initialize(usop))
                 {
-                    foreach (ExportEntry export in Pcc.Exports)
+                    int total = targetPcc.ExportCount;
+                    int lastReportedBucket = -1;
+                    foreach (ExportEntry export in targetPcc.Exports)
                     {
-                        BusyText = $"{export.UIndex}/{Pcc.ExportCount}";
+                        int bucket = export.UIndex / 16;
+                        if (bucket != lastReportedBucket)
+                        {
+                            lastReportedBucket = bucket;
+                            BusyText = $"{export.UIndex}/{total}";
+                        }
                         try
                         {
                             if (export.IsClass)
@@ -1079,10 +1164,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
                                 (_, string source) = UnrealScriptCompiler.DecompileExport(export, fileLib, usop);
                                 var log = new MessageLog();
 
-                                var (ast, _) = UnrealScriptCompiler.CompileOutlineAST(source, "Class", log, Pcc.Game);
+                                var (ast, _) = UnrealScriptCompiler.CompileOutlineAST(source, "Class", log, targetPcc.Game);
                                 if (!log.HasErrors)
                                 {
-                                    UnrealScriptCompiler.CompileNewClassAST(Pcc, (Class)ast, log, fileLib, out bool vfTableChanged, usop);
+                                    UnrealScriptCompiler.CompileNewClassAST(targetPcc, (Class)ast, log, fileLib, out bool vfTableChanged, usop);
                                     if (vfTableChanged)
                                     {
                                         log.LogError("Virtual function table needs to be updated!");
@@ -1096,7 +1181,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                             else if (export.ClassName.CaseInsensitiveEquals("Function"))
                             {
                                 var funcBin = export.GetBinaryData<UFunction>();
-                                if (funcBin.SuperClass != 0 && (Pcc.GetEntry(funcBin.SuperClass) is not IEntry super || super.ObjectName != export.ObjectName))
+                                if (funcBin.SuperClass != 0 && (targetPcc.GetEntry(funcBin.SuperClass) is not IEntry super || super.ObjectName != export.ObjectName))
                                 {
                                     errors.Add(new EntryStringPair(export, $"#{export.UIndex,-9}\t{export.InstancedFullPath}:\n SuperClass field in binary refers to an invalid entry!"));
                                 }
@@ -1116,6 +1201,19 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }).ContinueWithOnUIThread(prevTask =>
             {
                 IsBusy = false;
+                if (!IsLoaded)
+                {
+                    return;
+                }
+                if (prevTask.IsFaulted)
+                {
+                    MessageBox.Show(this, $"Error checking for script errors:\n{prevTask.Exception?.Flatten().InnerException?.Message}", "Script errors");
+                    return;
+                }
+                if (prevTask.IsCanceled)
+                {
+                    return;
+                }
                 if (prevTask.Result.IsEmpty())
                 {
                     MessageBox.Show(this, "No Script Errors found!");
@@ -1136,18 +1234,19 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 return;
             }
+            IMEPackage targetPcc = Pcc;
             BusyText = "Checking for Property errors...";
             IsBusy = true;
             Task.Run(() =>
             {
                 var errors = new List<EntryStringPair>();
 
-                var fileLib = new FileLib(Pcc);
-                UnrealScriptOptionsPackage usop = new UnrealScriptOptionsPackage() { Cache = new PackageCache() };
+                var fileLib = new FileLib(targetPcc);
                 using var packageCache = new PackageCache();
+                UnrealScriptOptionsPackage usop = new UnrealScriptOptionsPackage { Cache = packageCache };
                 if (fileLib.Initialize(usop))
                 {
-                    var exports = Pcc.Exports.Where(exp => !exp.IsScriptExport() && !exp.IsInDefaultsTree() && !exp.IsTrash()).ToList();
+                    var exports = targetPcc.Exports.Where(exp => !exp.IsScriptExport() && !exp.IsInDefaultsTree() && !exp.IsTrash()).ToList();
                     int sixteens = 0;
                     for (int i = 0; i < exports.Count; i++)
                     {
@@ -1186,6 +1285,19 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }).ContinueWithOnUIThread(prevTask =>
             {
                 IsBusy = false;
+                if (!IsLoaded)
+                {
+                    return;
+                }
+                if (prevTask.IsFaulted)
+                {
+                    MessageBox.Show(this, $"Error checking for property errors:\n{prevTask.Exception?.Flatten().InnerException?.Message}", "Property errors");
+                    return;
+                }
+                if (prevTask.IsCanceled)
+                {
+                    return;
+                }
                 if (prevTask.Result.IsEmpty())
                 {
                     MessageBox.Show(this, "No Property Errors found!");
@@ -1218,7 +1330,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void OpenHighestMountedLinkedFile()
         {
-            if (Pcc is null)
+            if (Pcc is null || string.IsNullOrEmpty(Pcc.FilePath))
             {
                 return;
             }
@@ -1230,7 +1342,6 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             string currentFileName = Path.GetFileName(Pcc.FilePath);
-            string currentExtension = Path.GetExtension(currentFileName);
             MELocalization currentLocalization = currentFileName.GetUnrealLocalization();
 
             string counterpartFilePath;
@@ -1255,7 +1366,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
-            if (Path.GetFullPath(counterpartFilePath) == Path.GetFullPath(Pcc.FilePath))
+            if (string.Equals(Path.GetFullPath(counterpartFilePath), Path.GetFullPath(Pcc.FilePath), StringComparison.OrdinalIgnoreCase))
             {
                 MessageBox.Show($"This file is already the resolved {counterpartDescription} for '{currentFileName}'.");
                 return;
@@ -1269,6 +1380,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void OpenHighestMountedVersion()
         {
+            if (Pcc is null || string.IsNullOrEmpty(Pcc.FilePath))
+            {
+                return;
+            }
+
             if (MEDirectories.GetBioGamePath(Pcc.Game) is null)
             {
                 MessageBox.Show($"No {Pcc.Game} installation detected!");
@@ -1279,7 +1395,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 MessageBox.Show($"No file named '{fileName}' was found in the {Pcc.Game} installation.");
             }
-            else if (Path.GetFullPath(filePath) == Path.GetFullPath(Pcc.FilePath))
+            else if (string.Equals(Path.GetFullPath(filePath), Path.GetFullPath(Pcc.FilePath), StringComparison.OrdinalIgnoreCase))
             {
                 MessageBox.Show($"This is the highest mounted version of {fileName} in your {Pcc.Game} installation.");
             }
@@ -1403,64 +1519,112 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 StringBuilder result = new StringBuilder(hash.Length * 2);
                 for (int i = 0; i < hash.Length; i++)
                     result.Append(hash[i].ToString("x2"));
-                Clipboard.SetText(result.ToString());
+                try
+                {
+                    Clipboard.SetText(result.ToString());
+                }
+                catch
+                {
+                    // Ignore transient clipboard lock errors.
+                }
             }
         }
 
         private void ResolveImportsTreeView()
         {
-            if (Enumerable.Any(AllTreeViewNodesX))
+            if (AllTreeViewNodesX.Count > 0 && Pcc is { } targetPcc)
             {
+                var treeNodes = AllTreeViewNodesX[0].FlattenTree()
+                    .Where(x => x.Entry is ImportEntry)
+                    .Select(x => (Node: x, Import: (ImportEntry)x.Entry, Game: x.Game))
+                    .ToList();
+                BusyText = "Resolving imports";
+                IsBusy = true;
+
                 Task.Run(() =>
                 {
                     var unresolvableImports = new List<EntryStringPair>();
-                    BusyText = "Resolving imports";
-                    IsBusy = true;
+                    var resolvedSubtexts = new List<(TreeViewEntry Node, string SubText)>();
 
-                    var treeNodes = AllTreeViewNodesX[0].FlattenTree().Where(x => x.Entry is ImportEntry);
-
-                    var cache = new PackageCache();
-                    foreach (var impTV in treeNodes)
+                    using var cache = new PackageCache();
+                    foreach (var (impTV, imp, game) in treeNodes)
                     {
-                        if (impTV.Entry.IsAKnownNativeClass())
+                        if (imp.IsAKnownNativeClass())
                         {
-                            impTV.SubText = $"{impTV.Entry.InstancedFullPath.Substring(0, impTV.Entry.InstancedFullPath.IndexOf('.'))}.{(impTV.Game == MEGame.ME1 ? "u" : "pcc")} (Native)";
+                            string fullPath = imp.InstancedFullPath;
+                            int dotIndex = fullPath.IndexOf('.');
+                            string rootName = dotIndex > 0 ? fullPath[..dotIndex] : fullPath;
+                            resolvedSubtexts.Add((impTV, $"{rootName}.{(game == MEGame.ME1 ? "u" : "pcc")} (Native)"));
                         }
                         else
                         {
-                            var resolvedExp = EntryImporter.ResolveImport(impTV.Entry as ImportEntry, cache);
+                            var resolvedExp = EntryImporter.ResolveImport(imp, cache);
                             if (resolvedExp == null)
                             {
-                                unresolvableImports.Add(new EntryStringPair(impTV.Entry, $"Unresolvable import: {impTV.Entry.InstancedFullPath}"));
+                                unresolvableImports.Add(new EntryStringPair(imp, $"Unresolvable import: {imp.InstancedFullPath}"));
                             }
                             else if (resolvedExp.FileRef.FilePath != null)
                             {
                                 var fname = Path.GetFileName(resolvedExp.FileRef.FilePath);
-                                impTV.SubText = fname;
+                                resolvedSubtexts.Add((impTV, fname));
                             }
                         }
                     }
 
-                    return unresolvableImports;
-                }).ContinueWithOnUIThread(unresolvableImports =>
+                    return (unresolvableImports, resolvedSubtexts);
+                }).ContinueWithOnUIThread(task =>
                 {
                     IsBusy = false;
-                    if (unresolvableImports.Exception == null)
+                    if (!IsLoaded)
                     {
-                        if (unresolvableImports.Result.Count == 0)
-                        {
-                            MessageBox.Show("All imports resolved using Legendary Explorer's import resolution algorithm. This does not match how it works in the game and may not be accurate.");
-                        }
-                        else
-                        {
-                            ListDialog ld = new ListDialog(unresolvableImports.Result, "Found unresolved imports",
-                                "The following imports failed to resolve. This may be due to improperly named files (an issue in LEX, not in the game), or they may be incorrectly named.",
-                                this) { DoubleClickEntryHandler = GetEntryDoubleClickAction() };
-                        ld.Show();
+                        return;
                     }
+                    if (task.IsFaulted)
+                    {
+                        MessageBox.Show(this, $"Error resolving imports:\n{task.Exception?.Flatten().InnerException?.Message}", "Resolve imports");
+                        return;
+                    }
+                    if (task.IsCanceled || !ReferenceEquals(Pcc, targetPcc))
+                    {
+                        return;
+                    }
+
+                    var (unresolvableImports, resolvedSubtexts) = task.Result;
+                    foreach (var (node, subText) in resolvedSubtexts)
+                    {
+                        if (node.Entry is not null)
+                        {
+                            node.SubText = subText;
+                        }
+                    }
+
+                    if (unresolvableImports.Count == 0)
+                    {
+                        MessageBox.Show(this, "All imports resolved using Legendary Explorer's import resolution algorithm. This does not match how it works in the game and may not be accurate.");
+                    }
+                    else
+                    {
+                        ListDialog ld = new ListDialog(unresolvableImports, "Found unresolved imports",
+                            "The following imports failed to resolve. This may be due to improperly named files (an issue in LEX, not in the game), or they may be incorrectly named.",
+                            this) { DoubleClickEntryHandler = GetEntryDoubleClickAction() };
+                        ld.Show();
                     }
                 });
             }
+        }
+
+        private static void DisposeCandidateStreams(SharedPackageTools.UnmoddedCandidatesLookup candidates)
+        {
+            if (candidates?.SFARPackageStreams is null)
+            {
+                return;
+            }
+
+            foreach (Stream stream in candidates.SFARPackageStreams.Values)
+            {
+                stream?.Dispose();
+            }
+            candidates.SFARPackageStreams.Clear();
         }
 
         private void RestoreExportData()
@@ -1480,74 +1644,98 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
+            IMEPackage targetPcc = Pcc;
             var exportsToRestore = restoreWholeTree
                 ? selectedExport.GetAllDescendants().OfType<ExportEntry>().Prepend(selectedExport).ToList()
                 : [selectedExport];
 
-            if (!Pcc.Game.IsLEGame() && !Pcc.Game.IsOTGame())
+            if (!targetPcc.Game.IsLEGame() && !targetPcc.Game.IsOTGame())
             {
                 MessageBox.Show(this, "Not a supported file for restoring export data. Only LE/OT files are supported.");
                 return;
             }
 
-            Task.Run(() =>
-            {
-                BusyText = "Finding unmodded candidates...";
-                IsBusy = true;
-                return SharedPackageTools.GetUnmoddedCandidatesForPackage(this);
-            }).ContinueWithOnUIThread(foundCandidates =>
+            BusyText = "Finding unmodded candidates...";
+            IsBusy = true;
+            Task.Run(() => SharedPackageTools.GetUnmoddedCandidatesForPackage(this)).ContinueWithOnUIThread(foundCandidates =>
             {
                 IsBusy = false;
-                if (!foundCandidates.Result.Any())
+                if (foundCandidates.IsFaulted)
                 {
-                    MessageBox.Show(this, "Cannot find any candidates for this file!");
-                    return;
-                }
-
-                var choices = foundCandidates.Result.DiskFiles.ToList(); //make new list
-                choices.AddRange(foundCandidates.Result.SFARPackageStreams.Select(x => x.Key));
-
-                var choice = SharedPackageTools.SelectUnmodifiedComparisonCandidate(this, choices);
-                if (string.IsNullOrEmpty(choice))
-                {
-                    return;
-                }
-
-                using var restorePackage = OpenRestoreCandidatePackage(foundCandidates.Result, choice);
-                if (restorePackage == null)
-                {
-                    MessageBox.Show(this, "Could not open the selected unmodded package.");
-                    return;
-                }
-
-                int restoredCount = 0;
-                int skippedCount = 0;
-                foreach (var exportToRestore in exportsToRestore)
-                {
-                    if (!restorePackage.IsUExport(exportToRestore.UIndex))
+                    if (IsLoaded)
                     {
-                        skippedCount++;
-                        continue;
+                        MessageBox.Show(this, $"Error finding unmodded candidates:\n{foundCandidates.Exception?.Flatten().InnerException?.Message}", "Restore export data");
+                    }
+                    return;
+                }
+                if (foundCandidates.IsCanceled)
+                {
+                    return;
+                }
+
+                var candidates = foundCandidates.Result;
+                try
+                {
+                    if (!IsLoaded || !ReferenceEquals(Pcc, targetPcc))
+                    {
+                        return;
                     }
 
-                    var sourceExport = restorePackage.GetUExport(exportToRestore.UIndex);
-                    if (!string.Equals(sourceExport.ClassName, exportToRestore.ClassName, StringComparison.Ordinal))
+                    if (!candidates.Any())
                     {
-                        skippedCount++;
-                        continue;
+                        MessageBox.Show(this, "Cannot find any candidates for this file!");
+                        return;
                     }
 
-                    exportToRestore.Data = sourceExport.Data;
-                    restoredCount++;
-                }
+                    var choices = candidates.DiskFiles.ToList(); //make new list
+                    choices.AddRange(candidates.SFARPackageStreams.Select(x => x.Key));
 
-                Preview(true);
-                MessageBox.Show(this,
-                    restoreWholeTree
-                        ? $"Restored export data for {restoredCount} export(s). Skipped {skippedCount}."
-                        : restoredCount == 1
-                            ? "Restored export data."
-                            : $"No export data was restored. Skipped {skippedCount}.");
+                    var choice = SharedPackageTools.SelectUnmodifiedComparisonCandidate(this, choices);
+                    if (string.IsNullOrEmpty(choice))
+                    {
+                        return;
+                    }
+
+                    using var restorePackage = OpenRestoreCandidatePackage(candidates, choice);
+                    if (restorePackage == null)
+                    {
+                        MessageBox.Show(this, "Could not open the selected unmodded package.");
+                        return;
+                    }
+
+                    int restoredCount = 0;
+                    int skippedCount = 0;
+                    foreach (var exportToRestore in exportsToRestore)
+                    {
+                        if (!restorePackage.IsUExport(exportToRestore.UIndex))
+                        {
+                            skippedCount++;
+                            continue;
+                        }
+
+                        var sourceExport = restorePackage.GetUExport(exportToRestore.UIndex);
+                        if (!string.Equals(sourceExport.ClassName, exportToRestore.ClassName, StringComparison.Ordinal))
+                        {
+                            skippedCount++;
+                            continue;
+                        }
+
+                        exportToRestore.Data = sourceExport.Data;
+                        restoredCount++;
+                    }
+
+                    Preview(true);
+                    MessageBox.Show(this,
+                        restoreWholeTree
+                            ? $"Restored export data for {restoredCount} export(s). Skipped {skippedCount}."
+                            : restoredCount == 1
+                                ? "Restored export data."
+                                : $"No export data was restored. Skipped {skippedCount}.");
+                }
+                finally
+                {
+                    DisposeCandidateStreams(candidates);
+                }
             });
         }
 
@@ -1573,7 +1761,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void ExtractEntryToNewPackage()
         {
-            if (SelectedItem.Entry is ExportEntry exp)
+            if (TryGetSelectedExport(out ExportEntry exp))
             {
                 SharedPackageTools.ExtractEntryToNewPackage(exp, x => IsBusy = x, x => BusyText = x, GetEntryDoubleClickAction(), this);
             }
@@ -1606,14 +1794,15 @@ namespace LegendaryExplorer.Tools.PackageEditor
         private void SetIndicesInTreeToZero()
         {
             if (TreeEntryIsSelected() &&
+                SelectedItem is { Entry: not null } selected &&
                 MessageBoxResult.Yes ==
                 MessageBox.Show(
                     "Are you sure you want to do this? Removing the Indexes from objects can break things if you don't know what you're doing.",
                     "", MessageBoxButton.YesNo, MessageBoxImage.Warning))
             {
-                TreeViewEntry selected = (TreeViewEntry)LeftSide_TreeView.SelectedItem;
-
-                IEnumerable<IEntry> itemsTosetIndexTo0 = selected.FlattenTree().Select(tvEntry => tvEntry.Entry);
+                IEnumerable<IEntry> itemsTosetIndexTo0 = selected.FlattenTree()
+                    .Select(tvEntry => tvEntry.Entry)
+                    .Where(entry => entry is not null);
 
                 foreach (IEntry entry in itemsTosetIndexTo0)
                 {
@@ -1644,14 +1833,31 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             BusyText = "Attempting to find source of import...";
             IsBusy = true;
-            Task.Run(() => EntryImporter.ResolveImport(curImport, new PackageCache())).ContinueWithOnUIThread(prevTask =>
+            Task.Run(() =>
+            {
+                using var cache = new PackageCache();
+                ExportEntry res = EntryImporter.ResolveImport(curImport, cache);
+                return res is null ? ((string FilePath, int UIndex)?)null : (res.FileRef.FilePath, res.UIndex);
+            }).ContinueWithOnUIThread(prevTask =>
             {
                 IsBusy = false;
-                if (prevTask.Result is ExportEntry res)
+                if (prevTask.IsFaulted)
+                {
+                    if (IsLoaded)
+                    {
+                        MessageBox.Show(this, $"Error resolving import:\n{prevTask.Exception?.Flatten().InnerException?.Message}", "Resolve import");
+                    }
+                    return;
+                }
+                if (prevTask.IsCanceled)
+                {
+                    return;
+                }
+                if (prevTask.Result is { FilePath: not null } res)
                 {
                     var pwpf = new PackageEditorWindow();
                     pwpf.Show();
-                    pwpf.LoadEntry(res);
+                    pwpf.LoadFile(res.FilePath, res.UIndex);
                     pwpf.RestoreAndBringToFront();
                 }
                 else
@@ -1792,6 +1998,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void OpenExportInAfterMenuClosed(string toolName, ExportEntry exp)
         {
+            if (exp is null || !ReferenceEquals(exp.FileRef, Pcc))
+            {
+                return;
+            }
+
             switch (toolName)
             {
                 case PackageEditorOpenInTools.AnimationImporterTool:
@@ -1811,8 +2022,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     {
                         var p = new InterpEditor.InterpEditorWindow();
                         ShowAndActivateTool(p);
-                        p.LoadPackage(Pcc);
-                        if (exp.ObjectName == "InterpData")
+                        p.LoadPackage(exp.FileRef);
+                        if (exp.ClassName == "InterpData")
                         {
                             p.SelectedInterpData = exp;
                         }
@@ -2271,43 +2482,66 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 };
                 if (DirectoryMemory.ShowDialog(m, InteractionOwner) == CommonFileDialogResult.Ok)
                 {
-                    var bw = new BackgroundWorker();
-                    bw.RunWorkerAsync(m.FileName);
-                    bw.RunWorkerCompleted += (x, y) =>
+                    IMEPackage targetPcc = Pcc;
+                    string dir = m.FileName;
+                    var swfExportsByPath = new Dictionary<string, ExportEntry>(StringComparer.OrdinalIgnoreCase);
+                    foreach (ExportEntry swfExport in swfsInFile)
                     {
-                        IsBusy = false;
-                        var ld = new ListDialog((List<EntryStringPair>)y.Result, "Imported Files", "The following files were imported.", this)
-                        {
-                            DoubleClickEntryHandler = entryDoubleClick
-                        };
-                        ld.Show();
-                    };
-                    bw.DoWork += (param, eventArgs) =>
+                        swfExportsByPath.TryAdd(swfExport.FullPath, swfExport);
+                    }
+
+                    BusyText = "Importing SWFs";
+                    IsBusy = true;
+                    Task.Run(() =>
                     {
-                        BusyText = "Importing SWFs";
-                        IsBusy = true;
-                        string dir = (string)eventArgs.Argument;
+                        var loadedFiles = new List<(ExportEntry Export, string FilePath, string FullPath, byte[] Bytes, DateTime LastWriteTime)>();
                         var allfiles = new List<string>();
                         allfiles.AddRange(Directory.GetFiles(dir, "*.swf"));
                         allfiles.AddRange(Directory.GetFiles(dir, "*.gfx"));
-                        var importedFiles = new List<EntryStringPair>();
-                        foreach (var file in allfiles)
+                        foreach (string file in allfiles)
                         {
-                            var fullpath = Path.GetFileNameWithoutExtension(file);
-                            var matchingExport = swfsInFile.Find(x =>
-                                x.FullPath.Equals(fullpath, StringComparison.InvariantCultureIgnoreCase));
-                            if (matchingExport != null)
+                            string fullpath = Path.GetFileNameWithoutExtension(file);
+                            if (swfExportsByPath.TryGetValue(fullpath, out ExportEntry matchingExport))
                             {
-                                //Import and replace file
-                                BusyText = $"Importing {fullpath}";
+                                loadedFiles.Add((matchingExport, file, fullpath, File.ReadAllBytes(file), File.GetLastWriteTime(file)));
+                            }
+                        }
 
-                                var bytes = File.ReadAllBytes(file);
+                        return loadedFiles;
+                    }).ContinueWithOnUIThread(prevTask =>
+                    {
+                        IsBusy = false;
+                        if (!IsLoaded)
+                        {
+                            return;
+                        }
+                        if (prevTask.IsFaulted)
+                        {
+                            MessageBox.Show(this, $"Error importing SWFs:\n{prevTask.Exception?.Flatten().InnerException?.Message}", "Bulk Import SWFs");
+                            return;
+                        }
+                        if (prevTask.IsCanceled || !ReferenceEquals(Pcc, targetPcc))
+                        {
+                            return;
+                        }
+
+                        var importedFiles = new List<EntryStringPair>();
+                        foreach (var (matchingExport, file, fullpath, bytes, lastWriteTime) in prevTask.Result)
+                        {
+                            try
+                            {
                                 var props = matchingExport.GetProperties();
-
                                 string dataPropName = matchingExport.ClassName == "GFxMovieInfo" ? "RawData" : "Data";
                                 var rawData = props.GetProp<ImmutableByteArrayProperty>(dataPropName);
-                                //Write SWF data
-                                rawData.Bytes = bytes;
+                                if (rawData is null)
+                                {
+                                    rawData = new ImmutableByteArrayProperty(bytes, dataPropName);
+                                    props.Add(rawData);
+                                }
+                                else
+                                {
+                                    rawData.Bytes = bytes;
+                                }
 
                                 //Write SWF metadata
                                 if (matchingExport.FileRef.Game == MEGame.ME1 ||
@@ -2322,20 +2556,26 @@ namespace LegendaryExplorer.Tools.PackageEditor
                                         sourceFilePath = new StrProperty(file, sourceFilePropName);
                                         props.Add(sourceFilePath);
                                     }
-
-                                    sourceFilePath.Value = file;
+                                    else
+                                    {
+                                        sourceFilePath.Value = file;
+                                    }
                                 }
 
                                 if (matchingExport.FileRef.Game == MEGame.ME1)
                                 {
-                                    StrProperty sourceFileTimestamp = props.GetProp<StrProperty>("SourceFileTimestamp");
-                                    sourceFileTimestamp = File.GetLastWriteTime(file)
-                                        .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                                    string formattedTimestamp = lastWriteTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                                    props.AddOrReplaceProp(new StrProperty(formattedTimestamp, "SourceFileTimestamp"));
                                 }
 
+                                matchingExport.WriteProperties(props);
                                 importedFiles.Add(new EntryStringPair(matchingExport,
                                     $"{matchingExport.UIndex} {fullpath}"));
-                                matchingExport.WriteProperties(props);
+                            }
+                            catch (Exception ex)
+                            {
+                                importedFiles.Add(new EntryStringPair(matchingExport,
+                                    $"Error importing {fullpath}: {ex.Message}"));
                             }
                         }
 
@@ -2344,8 +2584,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
                             importedFiles.Add(new EntryStringPair((IEntry)null, "No matching filenames were found."));
                         }
 
-                        eventArgs.Result = importedFiles;
-                    };
+                        var ld = new ListDialog(importedFiles, "Imported Files", "The following files were imported.", this)
+                        {
+                            DoubleClickEntryHandler = entryDoubleClick
+                        };
+                        ld.Show();
+                    });
                 }
             }
             else
@@ -2447,73 +2691,115 @@ namespace LegendaryExplorer.Tools.PackageEditor
             searchCancellation.Dispose();
         }
 
-        private static TreeViewEntry GetAdjacentTreeNode(TreeViewEntry node, bool reverse)
+        private static List<(TreeViewEntry Parent, int ChildIndex)> BuildTreeWalkStack(TreeViewEntry node, TreeViewEntry root)
+        {
+            var stack = new List<(TreeViewEntry Parent, int ChildIndex)>();
+            var visited = new HashSet<TreeViewEntry> { node };
+            TreeViewEntry current = node;
+            while (current is not null && !ReferenceEquals(current, root))
+            {
+                TreeViewEntry parent = current.Parent;
+                if (parent is null || !visited.Add(parent))
+                {
+                    return null;
+                }
+
+                int childIndex = parent.Sublinks.IndexOf(current);
+                if (childIndex < 0)
+                {
+                    return null;
+                }
+
+                stack.Add((parent, childIndex));
+                current = parent;
+            }
+
+            if (!ReferenceEquals(current, root))
+            {
+                return null;
+            }
+
+            stack.Reverse();
+            return stack;
+        }
+
+        private static TreeViewEntry StepTreeWalk(
+            TreeViewEntry current,
+            List<(TreeViewEntry Parent, int ChildIndex)> stack,
+            bool reverse)
         {
             if (!reverse)
             {
-                if (node.Sublinks.Count > 0)
+                if (current.Sublinks.Count > 0)
                 {
-                    return node.Sublinks[0];
+                    stack.Add((current, 0));
+                    return current.Sublinks[0];
                 }
 
-                while (node.Parent is { } parent)
+                while (stack.Count > 0)
                 {
-                    int siblingIndex = parent.Sublinks.IndexOf(node) + 1;
-                    if (siblingIndex > 0 && siblingIndex < parent.Sublinks.Count)
+                    var (parent, childIndex) = stack[^1];
+                    // If the tree mutated while yielding, resync the sibling index.
+                    if (childIndex >= parent.Sublinks.Count || !ReferenceEquals(parent.Sublinks[childIndex], current))
                     {
-                        return parent.Sublinks[siblingIndex];
+                        childIndex = parent.Sublinks.IndexOf(current);
                     }
 
-                    node = parent;
+                    int nextIndex = childIndex + 1;
+                    if (childIndex >= 0 && nextIndex < parent.Sublinks.Count)
+                    {
+                        stack[^1] = (parent, nextIndex);
+                        return parent.Sublinks[nextIndex];
+                    }
+
+                    stack.RemoveAt(stack.Count - 1);
+                    current = parent;
                 }
 
                 return null;
             }
 
-            if (node.Parent is not { } reverseParent)
+            if (stack.Count == 0)
             {
                 return null;
             }
 
-            int previousSiblingIndex = reverseParent.Sublinks.IndexOf(node) - 1;
+            var (reverseParent, currentIndex) = stack[^1];
+            if (currentIndex >= reverseParent.Sublinks.Count || !ReferenceEquals(reverseParent.Sublinks[currentIndex], current))
+            {
+                currentIndex = reverseParent.Sublinks.IndexOf(current);
+            }
+
+            int previousSiblingIndex = currentIndex - 1;
             if (previousSiblingIndex < 0)
             {
+                stack.RemoveAt(stack.Count - 1);
                 return reverseParent;
             }
 
+            stack[^1] = (reverseParent, previousSiblingIndex);
             TreeViewEntry previousNode = reverseParent.Sublinks[previousSiblingIndex];
             while (previousNode.Sublinks.Count > 0)
             {
-                previousNode = previousNode.Sublinks[^1];
+                int lastChildIndex = previousNode.Sublinks.Count - 1;
+                stack.Add((previousNode, lastChildIndex));
+                previousNode = previousNode.Sublinks[lastChildIndex];
             }
 
             return previousNode;
         }
 
-        private static bool IsNodeInTree(TreeViewEntry node, TreeViewEntry root)
+        private static TreeViewEntry GetLastTreeNodeWithStack(
+            TreeViewEntry root,
+            List<(TreeViewEntry Parent, int ChildIndex)> stack)
         {
-            for (TreeViewEntry current = node; current is not null; current = current.Parent)
-            {
-                if (ReferenceEquals(current, root))
-                {
-                    return true;
-                }
-
-                if (current.Parent is not { } parent || !parent.Sublinks.Contains(current))
-                {
-                    return false;
-                }
-            }
-
-            return false;
-        }
-
-        private static TreeViewEntry GetLastTreeNode(TreeViewEntry root)
-        {
+            stack.Clear();
             TreeViewEntry node = root;
             while (node.Sublinks.Count > 0)
             {
-                node = node.Sublinks[^1];
+                int lastIndex = node.Sublinks.Count - 1;
+                stack.Add((node, lastIndex));
+                node = node.Sublinks[lastIndex];
             }
 
             return node;
@@ -2533,14 +2819,16 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             TreeViewEntry treeRoot = AllTreeViewNodesX[0];
-            TreeViewEntry searchAnchor = selectedNode is not null && IsNodeInTree(selectedNode, treeRoot)
-                ? selectedNode
-                : treeRoot;
+            List<(TreeViewEntry Parent, int ChildIndex)> stack = selectedNode is not null
+                ? BuildTreeWalkStack(selectedNode, treeRoot)
+                : null;
+            TreeViewEntry searchAnchor = stack is not null ? selectedNode : treeRoot;
+            stack ??= [];
             int numSearched = 0;
 
-            for (TreeViewEntry node = GetAdjacentTreeNode(searchAnchor, reverse);
+            for (TreeViewEntry node = StepTreeWalk(searchAnchor, stack, reverse);
                  node is not null;
-                 node = GetAdjacentTreeNode(node, reverse))
+                 node = StepTreeWalk(node, stack, reverse))
             {
                 if (!await ContinueEntrySearchAsync(numSearched++, package, view, cancellationToken, treeRoot))
                 {
@@ -2553,7 +2841,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }
             }
 
-            TreeViewEntry wrappedNode = reverse ? GetLastTreeNode(treeRoot) : treeRoot;
+            stack.Clear();
+            TreeViewEntry wrappedNode = reverse ? GetLastTreeNodeWithStack(treeRoot, stack) : treeRoot;
             while (wrappedNode is not null && !ReferenceEquals(wrappedNode, searchAnchor))
             {
                 if (!await ContinueEntrySearchAsync(numSearched++, package, view, cancellationToken, treeRoot))
@@ -2566,7 +2855,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     return wrappedNode;
                 }
 
-                wrappedNode = GetAdjacentTreeNode(wrappedNode, reverse);
+                wrappedNode = StepTreeWalk(wrappedNode, stack, reverse);
             }
 
             if (ReferenceEquals(wrappedNode, searchAnchor) && isMatch(searchAnchor))
@@ -2796,9 +3085,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void entryDoubleClick(EntryStringPair clickedItem)
         {
-            if (clickedItem?.Entry != null && clickedItem.Entry.UIndex != 0)
+            if (clickedItem?.Entry is { } entry
+                && entry.UIndex != 0
+                && ReferenceEquals(entry.FileRef, Pcc))
             {
-                GoToNumber(clickedItem.Entry.UIndex);
+                GoToNumber(entry.UIndex);
             }
         }
 
@@ -2809,6 +3100,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
         /// <param name="clickedItem"></param>
         private void entryDoubleClickToTreeview(EntryStringPair clickedItem)
         {
+            if (clickedItem?.Entry is not { } entry
+                || entry.UIndex == 0
+                || !ReferenceEquals(entry.FileRef, Pcc))
+            {
+                return;
+            }
+
             if (CurrentView is CurrentViewMode.Names)
             {
                 SearchHintText = "Object name";
@@ -2820,6 +3118,14 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void nameUsageDoubleClick(EntryStringPair clickedItem)
         {
+            if (clickedItem?.Entry is not { } targetEntry
+                || targetEntry.UIndex == 0
+                || !ReferenceEquals(targetEntry.FileRef, Pcc)
+                || !ReferenceEquals(Pcc.GetEntry(targetEntry.UIndex), targetEntry))
+            {
+                return;
+            }
+
             if (CurrentView is CurrentViewMode.Names)
             {
                 SearchHintText = "Object name";
@@ -2827,9 +3133,27 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 CurrentView = CurrentViewMode.Tree;
             }
 
-            entryDoubleClick(clickedItem);
+            if (_pendingReferenceNavigationOperation?.Status == DispatcherOperationStatus.Pending)
+            {
+                _pendingReferenceNavigationOperation.Abort();
+            }
+            CancelPendingStringRefNavigation();
 
-            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => SelectNameUsageInRightPanel(clickedItem)));
+            if (!GoToNumber(targetEntry.UIndex))
+            {
+                return;
+            }
+
+            _pendingReferenceNavigationOperation = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                _pendingReferenceNavigationOperation = null;
+                if (!IsLoaded || !ReferenceEquals(targetEntry.FileRef, Pcc)
+                    || !TryGetSelectedEntry(out var selectedEntry) || !ReferenceEquals(selectedEntry, targetEntry))
+                {
+                    return;
+                }
+                SelectNameUsageInRightPanel(clickedItem);
+            }));
         }
 
         private void objectReferenceDoubleClick(EntryStringPair clickedItem)
@@ -3287,9 +3611,15 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (!TryGetSelectedExport(out ExportEntry export)) return;
 
-            export.PackageGUID = export.FileRef.PackageGuid;
+            string fileName = Path.GetFileNameWithoutExtension(export.FileRef.FilePath);
+            if (string.IsNullOrEmpty(fileName))
+            {
+                MessageBox.Show(this, "This package has no file path to derive a package name from.", "Set as filename package");
+                return;
+            }
 
-            export.ObjectName = Path.GetFileNameWithoutExtension(export.FileRef.FilePath);
+            export.PackageGUID = export.FileRef.PackageGuid;
+            export.ObjectName = fileName;
         }
 
         private void GenerateNewGUIDForSelected()
@@ -3341,7 +3671,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
                 items.Add(flagsStr);
 
-                if (Pcc.Game is MEGame.ME3 or MEGame.LE3 && Pcc.Flags.HasFlag(UnrealFlags.EPackageFlags.Cooked))
+                if (Pcc.Game.IsGame3() && Pcc.Flags.HasFlag(UnrealFlags.EPackageFlags.Cooked))
                 {
                     uint unknown1 = ms.ReadUInt32();
                     items.Add($"0x{ms.Position - 4:X2} Unknown 1: {unknown1} (0x{unknown1:X8})");
@@ -3484,8 +3814,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                items.Add($"Error parsing remaining package header: {ex.Message}");
             }
 
             new ListDialog(items, Path.GetFileName(Pcc.FilePath) + " package summary",
@@ -3523,15 +3854,20 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
                 BusyText = "Performing reference check...";
                 IsBusy = true;
+                IMEPackage targetPcc = Pcc;
                 var positionInBranch = includeSelectedEntry ? selected.Parent.Sublinks.IndexOf(selected) : -1;
                 var treeViewScrollState = CaptureTreeViewScrollState();
+                // Snapshot tree entries on the UI thread before handing off to the background thread.
+                IEnumerable<TreeViewEntry> treeEntriesToTrash = includeSelectedEntry
+                    ? selected.FlattenTree()
+                    : selected.Sublinks.SelectMany(child => child.FlattenTree());
+                List<IEntry> itemsToTrash = treeEntriesToTrash
+                    .Where(tvEntry => tvEntry.Entry is not null)
+                    .OrderByDescending(x => x.UIndex)
+                    .Select(tvEntry => tvEntry.Entry)
+                    .ToList();
                 Task.Run(() =>
                 {
-                    IEnumerable<TreeViewEntry> treeEntriesToTrash = includeSelectedEntry
-                        ? selected.FlattenTree()
-                        : selected.Sublinks.SelectMany(child => child.FlattenTree());
-                    List<IEntry> itemsToTrash = treeEntriesToTrash.OrderByDescending(x => x.UIndex).Select(tvEntry => tvEntry.Entry).ToList();
-
                     IEntry entryWithReferences =
                         // Requested by Khaar 05/12/2022
                         // Way to bypass references check as it slows down mass
@@ -3542,7 +3878,21 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }).ContinueWithOnUIThread(prevTask =>
                 {
                     IsBusy = false;
-                    (List<IEntry> itemsToTrash, IEntry entryWithReferences) = prevTask.Result;
+                    if (!IsLoaded)
+                    {
+                        return;
+                    }
+                    if (prevTask.IsFaulted)
+                    {
+                        MessageBox.Show(this, $"Error checking references before trashing:\n{prevTask.Exception?.Flatten().InnerException?.Message}", "Trash error");
+                        return;
+                    }
+                    if (prevTask.IsCanceled || !ReferenceEquals(Pcc, targetPcc))
+                    {
+                        return;
+                    }
+
+                    (List<IEntry> trashList, IEntry entryWithReferences) = prevTask.Result;
                     if (entryWithReferences is not null)
                     {
                         MessageBoxResult messageBoxResult = LegendaryExplorer.SharedUI.ThemedMessageBox.Show(this,
@@ -3557,40 +3907,40 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
                     if (includeSelectedEntry)
                     {
-                        int newSelection = selected.Entry.Parent?.UIndex ?? 0; // The parent
-                        if (positionInBranch > 0)
+                        int newSelection = selected.Entry?.Parent?.UIndex ?? 0; // The parent
+                        if (positionInBranch >= 0 && selected.Parent is not null)
                         {
                             if (selected.Parent.Sublinks.Count > positionInBranch + 1) // Node has not been removed yet from the entry tree so we have to check +1
                             {
                                 newSelection = selected.Parent.Sublinks[positionInBranch + 1].UIndex; // Go to the item that will be shifted into our position
                             }
-                            else if (positionInBranch > 0) // go to the previous item
+                            else if (positionInBranch > 0 && positionInBranch - 1 < selected.Parent.Sublinks.Count) // go to the previous item
                             {
-                                newSelection = selected.Parent.Sublinks[positionInBranch - 1].UIndex; // Go to the item that is was before our item
+                                newSelection = selected.Parent.Sublinks[positionInBranch - 1].UIndex; // Go to the item that was before our item
                             }
                         }
 
-                        if (!GoToNumber(newSelection))
+                        if (!GoToNumber(newSelection) && AllTreeViewNodesX.Count > 0)
                         {
                             AllTreeViewNodesX[0].IsProgramaticallySelecting = true;
                             SelectedItem = AllTreeViewNodesX[0];
                         }
                     }
 
-                    if (includeSelectedEntry && selected.Entry is ExportEntry { ParentName: "PersistentLevel" } exp && exp.IsA("Actor"))
+                    foreach (ExportEntry levelActor in trashList.OfType<ExportEntry>().Where(exp => exp.ParentName == "PersistentLevel" && exp.IsA("Actor")))
                     {
-                        Pcc.RemoveFromLevelActors(exp);
+                        Pcc.RemoveFromLevelActors(levelActor);
                     }
-                    RemoveFromStaticCollectionActors(itemsToTrash);
+                    RemoveFromStaticCollectionActors(trashList);
 
-                    foreach (ExportEntry sequenceObject in itemsToTrash.OfType<ExportEntry>().Where(export => export.IsA("SequenceObject")))
+                    foreach (ExportEntry sequenceObject in trashList.OfType<ExportEntry>().Where(export => export.IsA("SequenceObject")))
                     {
                         ExportEntry parentSequence = KismetHelper.GetParentSequence(sequenceObject)
                                                      ?? sequenceObject.Parent as ExportEntry;
                         KismetHelper.SynchronizeSequenceObjectMembership(sequenceObject, parentSequence, null);
                     }
 
-                    EntryPruner.TrashEntries(Pcc, itemsToTrash);
+                    EntryPruner.TrashEntries(Pcc, trashList);
 
                     RestoreTreeViewViewport(treeViewScrollState);
 
@@ -3625,10 +3975,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
                             }
                             if (exp.HasComponentMap)
                             {
-                                var componentMap = exp.ComponentMap;
-                                if (componentMap.Any(kvp => uIndexes.Contains(kvp.Value + 1)))
+                                foreach (int idx in exp.ComponentMap.Values)
                                 {
-                                    return pcc.GetEntry(componentMap.Values.First(idx => uIndexes.Contains(idx + 1)));
+                                    if (uIndexes.Contains(idx + 1))
+                                    {
+                                        return pcc.GetEntry(idx + 1);
+                                    }
                                 }
                             }
 
@@ -3708,9 +4060,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
                                     }
                                     break;
                                 case StructProperty structProperty:
-                                    if (GetReferencedEntryInProps(structProperty.Properties) is ExportEntry export1)
+                                    if (GetReferencedEntryInProps(structProperty.Properties) is IEntry structReferencedEntry)
                                     {
-                                        return export1;
+                                        return structReferencedEntry;
                                     }
                                     break;
                                 case ArrayProperty<ObjectProperty> arrayProperty:
@@ -3758,13 +4110,26 @@ namespace LegendaryExplorer.Tools.PackageEditor
         private void FindReferencesToObject(IEntry sourceEntry)
         {
             IEntry entry = sourceEntry;
-            if (entry != null || TryGetSelectedEntry(out entry))
+            if ((entry != null || TryGetSelectedEntry(out entry)) && Pcc is { } targetPcc)
             {
                 BusyText = "Finding references...";
                 IsBusy = true;
                 Task.Run(() => entry.GetEntriesThatReferenceThisOne()).ContinueWithOnUIThread(prevTask =>
                 {
                     IsBusy = false;
+                    if (!IsLoaded)
+                    {
+                        return;
+                    }
+                    if (prevTask.IsFaulted)
+                    {
+                        MessageBox.Show(this, $"Error finding references:\n{prevTask.Exception?.Flatten().InnerException?.Message}", "Find references");
+                        return;
+                    }
+                    if (prevTask.IsCanceled || !ReferenceEquals(Pcc, targetPcc))
+                    {
+                        return;
+                    }
                     var dlg = new ListDialog(
                             prevTask.Result.SelectMany(kvp => kvp.Value.Select(refName =>
                                 new EntryStringPair(kvp.Key,
@@ -3906,39 +4271,56 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
+            IMEPackage targetPcc = Pcc;
             string name = iName.Name;
             BusyText = $"Finding usages of '{name}'...";
             IsBusy = true;
             Task.Run(() =>
             {
-                var usages = Pcc.FindUsagesOfName(name);
-                var addableUsages = FindAddableNameUsages(name);
-                var movableTextureUsages = FindTextureCacheUsages(name);
+                var usages = targetPcc.FindUsagesOfName(name);
+                var matchingExports = usages.Keys.OfType<ExportEntry>().ToList();
+                var addableUsages = FindAddableNameUsages(name, matchingExports);
+                var movableTextureUsages = FindTextureCacheUsages(targetPcc, name, matchingExports);
                 return (Usages: usages, AddableUsages: addableUsages, MovableTextureUsages: movableTextureUsages);
             }).ContinueWithOnUIThread(prevTask =>
             {
                 IsBusy = false;
+                if (!IsLoaded)
+                {
+                    return;
+                }
+                if (prevTask.IsFaulted)
+                {
+                    MessageBox.Show(this, $"Error finding usages of '{name}':\n{prevTask.Exception?.Flatten().InnerException?.Message}", "Find usages");
+                    return;
+                }
+                if (prevTask.IsCanceled || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
+
+                var result = prevTask.Result;
                 var dlg = new ListDialog(
-                        prevTask.Result.Usages.SelectMany(kvp => kvp.Value.Select(refName =>
+                        result.Usages.SelectMany(kvp => kvp.Value.Select(refName =>
                             new NameUsageResult(kvp.Key, refName, iName.TlkText))).ToList(),
-                        $"{prevTask.Result.Usages.Count} Objects that use '{name}'",
+                        $"{result.Usages.Count} Objects that use '{name}'",
                         "There may be additional usages of this name in the unparsed binary of some objects", this)
                 {
                     DoubleClickEntryHandler = nameUsageDoubleClick,
                     QuinaryActionText = $"Replace editable references to '{name}'",
-                    QuinaryActionHandler = () => ReplaceEditableNameReferences(name, prevTask.Result.Usages)
+                    QuinaryActionHandler = () => ReplaceEditableNameReferences(name, result.Usages)
                 };
-                if (prevTask.Result.AddableUsages.Count > 0)
+                if (result.AddableUsages.Count > 0)
                 {
-                    dlg.SecondaryActionText = $"Add another name to {prevTask.Result.AddableUsages.Count} matching array entr{(prevTask.Result.AddableUsages.Count == 1 ? "y" : "ies")}";
-                    dlg.SecondaryActionHandler = () => AddNameToMatchingUsages(name, prevTask.Result.AddableUsages);
-                    dlg.TertiaryActionText = $"Remove this name from {prevTask.Result.AddableUsages.Count} matching array entr{(prevTask.Result.AddableUsages.Count == 1 ? "y" : "ies")}";
-                    dlg.TertiaryActionHandler = () => RemoveNameFromMatchingUsages(name, prevTask.Result.AddableUsages);
+                    dlg.SecondaryActionText = $"Add another name to {result.AddableUsages.Count} matching array entr{(result.AddableUsages.Count == 1 ? "y" : "ies")}";
+                    dlg.SecondaryActionHandler = () => AddNameToMatchingUsages(name, result.AddableUsages);
+                    dlg.TertiaryActionText = $"Remove this name from {result.AddableUsages.Count} matching array entr{(result.AddableUsages.Count == 1 ? "y" : "ies")}";
+                    dlg.TertiaryActionHandler = () => RemoveNameFromMatchingUsages(name, result.AddableUsages);
                 }
-                if (prevTask.Result.MovableTextureUsages.Count > 0)
+                if (result.MovableTextureUsages.Count > 0)
                 {
-                    dlg.QuaternaryActionText = $"Move {prevTask.Result.MovableTextureUsages.Count} texture{(prevTask.Result.MovableTextureUsages.Count == 1 ? string.Empty : "s")} to another TFC";
-                    dlg.QuaternaryActionHandler = () => MoveTexturesToAnotherTfc(name, prevTask.Result.MovableTextureUsages);
+                    dlg.QuaternaryActionText = $"Move {result.MovableTextureUsages.Count} texture{(result.MovableTextureUsages.Count == 1 ? string.Empty : "s")} to another TFC";
+                    dlg.QuaternaryActionHandler = () => MoveTexturesToAnotherTfc(name, result.MovableTextureUsages);
                 }
                 dlg.Show();
             });
@@ -3946,6 +4328,18 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void ReplaceEditableNameReferences(string sourceName, Dictionary<IEntry, List<string>> usages)
         {
+            if (Pcc is null)
+            {
+                return;
+            }
+
+            List<IEntry> activeEntries = usages.Keys.Where(entry => ReferenceEquals(entry?.FileRef, Pcc)).ToList();
+            if (activeEntries.Count == 0)
+            {
+                MessageBox.Show(this, "These usage results belong to a package that is no longer open.", "Replace name references");
+                return;
+            }
+
             string replacementName = PromptDialog.Prompt(
                 this,
                 $"Enter the new name for editable references to '{sourceName}'. The original name-table entry will not be renamed.",
@@ -3957,7 +4351,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
-            int usageCount = usages.Sum(usage => usage.Value.Count);
+            int usageCount = activeEntries.Sum(entry => usages[entry].Count);
             if (MessageBox.Show(
                     this,
                     $"Replace editable references to '{sourceName}' with '{replacementName}'?\n\nReferences stored only in binary data or read-only type metadata will be left unchanged.",
@@ -3970,7 +4364,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
             int replacedCount = 0;
             int modifiedEntries = 0;
-            foreach (IEntry entry in usages.Keys)
+            foreach (IEntry entry in activeEntries)
             {
                 int entryReplacementCount = 0;
                 switch (entry)
@@ -3982,11 +4376,22 @@ namespace LegendaryExplorer.Tools.PackageEditor
                             entryReplacementCount++;
                         }
 
-                        PropertyCollection properties = export.GetProperties();
-                        entryReplacementCount += ReplacePropertyNameReferences(properties, sourceName, replacementName);
-                        if (entryReplacementCount > 0)
+                        if (!export.IsClass)
                         {
-                            export.WriteProperties(properties);
+                            try
+                            {
+                                PropertyCollection properties = export.GetProperties();
+                                int propReplacementCount = ReplacePropertyNameReferences(properties, sourceName, replacementName);
+                                if (propReplacementCount > 0)
+                                {
+                                    export.WriteProperties(properties);
+                                    entryReplacementCount += propReplacementCount;
+                                }
+                            }
+                            catch
+                            {
+                                // Skip exports whose property block cannot be parsed cleanly.
+                            }
                         }
                         break;
                     case ImportEntry import:
@@ -4090,15 +4495,15 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
         }
 
-        private List<ExportEntry> FindTextureCacheUsages(string textureCacheName)
+        private static List<ExportEntry> FindTextureCacheUsages(IMEPackage package, string textureCacheName, IEnumerable<ExportEntry> candidateExports = null)
         {
-            if (Pcc == null || Pcc.Game <= MEGame.ME1 || string.IsNullOrWhiteSpace(textureCacheName))
+            if (package == null || !package.Game.IsMEGame() || package.Game == MEGame.ME1 || string.IsNullOrWhiteSpace(textureCacheName))
             {
                 return [];
             }
 
             var matches = new List<ExportEntry>();
-            foreach (ExportEntry export in Pcc.Exports.Where(exp => exp.IsTexture()))
+            foreach (ExportEntry export in (candidateExports ?? package.Exports).Where(exp => exp.IsTexture()))
             {
                 try
                 {
@@ -4124,7 +4529,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
-            if (Pcc.Game <= MEGame.ME1)
+            if (!Pcc.Game.IsMEGame() || Pcc.Game == MEGame.ME1)
             {
                 MessageBox.Show(this, "Moving textures between TFCs is only supported for ME2/ME3/LE textures.", "Move textures to another TFC");
                 return;
@@ -4179,10 +4584,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
+            IMEPackage targetPcc = Pcc;
             BusyText = $"Moving textures from '{sourceTfcName}' to '{targetTfc}'...";
             IsBusy = true;
             var texturesToMove = textureUsages
-                .Where(export => export?.FileRef == Pcc)
+                .Where(export => ReferenceEquals(export?.FileRef, targetPcc))
                 .Distinct()
                 .OrderBy(export => export.UIndex)
                 .ToList();
@@ -4190,6 +4596,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
             Task.Run(() => MoveTexturesToAnotherTfcInternal(sourceTfcName, targetTfc, texturesToMove, GetDlcCookedTfcPath(targetTfc))).ContinueWithOnUIThread(task =>
             {
                 IsBusy = false;
+
+                if (!IsLoaded)
+                {
+                    return;
+                }
 
                 if (task.Exception != null)
                 {
@@ -4201,11 +4612,19 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     return;
                 }
 
-                RefreshNames();
-                RefreshView();
-                if (texturesToMove.Any(export => export == SelectedItem?.Entry))
+                if (task.IsCanceled)
                 {
-                    Preview(true);
+                    return;
+                }
+
+                if (ReferenceEquals(Pcc, targetPcc))
+                {
+                    RefreshNames();
+                    RefreshView();
+                    if (texturesToMove.Any(export => export == SelectedItem?.Entry))
+                    {
+                        Preview(true);
+                    }
                 }
 
                 var result = task.Result;
@@ -4345,7 +4764,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         private string GetPreferredTextureTfcName()
         {
             string filePath = Pcc?.FilePath;
-            if (string.IsNullOrWhiteSpace(filePath) || Pcc.Game <= MEGame.ME1)
+            if (string.IsNullOrWhiteSpace(filePath) || !Pcc.Game.IsMEGame() || Pcc.Game == MEGame.ME1)
             {
                 return null;
             }
@@ -4381,11 +4800,16 @@ namespace LegendaryExplorer.Tools.PackageEditor
             return builder.ToString();
         }
 
-        private List<NameArrayUsageMatch> FindAddableNameUsages(string sourceName)
+        private static List<NameArrayUsageMatch> FindAddableNameUsages(string sourceName, IEnumerable<ExportEntry> candidateExports)
         {
             var matches = new List<NameArrayUsageMatch>();
-            foreach (ExportEntry export in Pcc.Exports)
+            foreach (ExportEntry export in candidateExports)
             {
+                if (export.IsClass)
+                {
+                    continue;
+                }
+
                 try
                 {
                     CollectAddableNameUsages(export.GetProperties(), export, sourceName, matches, [], "Property: ");
@@ -4412,7 +4836,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 switch (prop)
                 {
                     case StructProperty structProperty:
+                        pathSegments.Add(new NameArrayPathSegment(structProperty.Name, null));
                         CollectAddableNameUsages(structProperty.Properties, export, sourceName, matches, pathSegments, $"{prefix}{structProperty.Name}: ");
+                        pathSegments.RemoveAt(pathSegments.Count - 1);
                         break;
                     case ArrayProperty<NameProperty> nameArray:
                         for (int i = 0; i < nameArray.Count; i++)
@@ -4437,9 +4863,15 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void AddNameToMatchingUsages(string sourceName, List<NameArrayUsageMatch> addableUsages)
         {
-            if (addableUsages.Count == 0)
+            if (Pcc is null)
             {
-                MessageBox.Show($"No editable name arrays referencing '{sourceName}' were found.", "No addable usages");
+                return;
+            }
+
+            var activeUsages = addableUsages.Where(usage => ReferenceEquals(usage.Entry?.FileRef, Pcc)).ToList();
+            if (activeUsages.Count == 0)
+            {
+                MessageBox.Show($"No editable name arrays referencing '{sourceName}' were found in the currently open package.", "No addable usages");
                 return;
             }
 
@@ -4453,7 +4885,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
-            var filteredUsages = addableUsages.Where(usage => usage.SourceName == sourceIndexedName).ToList();
+            var filteredUsages = activeUsages.Where(usage => usage.SourceName == sourceIndexedName).ToList();
             if (filteredUsages.Count == 0)
             {
                 MessageBox.Show($"No editable name arrays referencing '{sourceIndexedName.Instanced}' were found.", "No matching indexed usages");
@@ -4515,9 +4947,15 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void RemoveNameFromMatchingUsages(string sourceName, List<NameArrayUsageMatch> removableUsages)
         {
-            if (removableUsages.Count == 0)
+            if (Pcc is null)
             {
-                MessageBox.Show($"No editable name arrays referencing '{sourceName}' were found.", "No removable usages");
+                return;
+            }
+
+            var activeUsages = removableUsages.Where(usage => ReferenceEquals(usage.Entry?.FileRef, Pcc)).ToList();
+            if (activeUsages.Count == 0)
+            {
+                MessageBox.Show($"No editable name arrays referencing '{sourceName}' were found in the currently open package.", "No removable usages");
                 return;
             }
 
@@ -4531,7 +4969,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
-            var filteredUsages = removableUsages.Where(usage => usage.SourceName == targetName).ToList();
+            var filteredUsages = activeUsages.Where(usage => usage.SourceName == targetName).ToList();
             if (filteredUsages.Count == 0)
             {
                 MessageBox.Show($"No editable name arrays referencing '{targetName.Instanced}' were found.", "No matching indexed usages");
@@ -4749,20 +5187,30 @@ namespace LegendaryExplorer.Tools.PackageEditor
                                 var outDir = d.FileName;
 
                                 var bsnwsd = ObjectBinary.From<BioSoundNodeWaveStreamingData>(exp);
-                                var icbBank = bsnwsd.BankPair.ICBBank;
-                                var icbName = icbBank.BankChunks.OfType<TitleBankChunk>().FirstOrDefault();
+                                var icbBank = bsnwsd?.BankPair?.ICBBank;
+                                var isbBank = bsnwsd?.BankPair?.ISBBank;
+                                if (icbBank is null || isbBank is null)
+                                {
+                                    MessageBox.Show("This export does not contain valid ICB/ISB streaming bank data.");
+                                    break;
+                                }
+
+                                var icbName = icbBank.BankChunks?.OfType<TitleBankChunk>().FirstOrDefault()?.Value;
+                                string baseName = !string.IsNullOrWhiteSpace(icbName)
+                                    ? Path.GetFileNameWithoutExtension(icbName)
+                                    : SanitizeFileName(exp.ObjectName.Instanced);
 
                                 using var fs =
                                     new FileStream(
-                                        Path.Combine(outDir, Path.GetFileNameWithoutExtension(icbName.Value) + ".icb"),
+                                        Path.Combine(outDir, baseName + ".icb"),
                                         FileMode.Create);
-                                bsnwsd.BankPair.ICBBank.Write(fs);
+                                icbBank.Write(fs);
                                 // ISB
                                 using var fs2 =
                                     new FileStream(
-                                        Path.Combine(outDir, Path.GetFileNameWithoutExtension(icbName.Value) + ".isb"),
+                                        Path.Combine(outDir, baseName + ".isb"),
                                         FileMode.Create);
-                                bsnwsd.BankPair.ISBBank.Write(fs2);
+                                isbBank.Write(fs2);
 
                                 MessageBox.Show("Done");
                             }
@@ -4809,7 +5257,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                                 }
 
                                 using FileStream fs = new FileStream(wdiag.FileName, FileMode.Create);
-                                data.CopyToEx(fs, (int)data.Length - 0x10);
+                                data.CopyTo(fs);
                                 MessageBox.Show("Done");
                             }
                         }
@@ -4861,7 +5309,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     }
                 }
 
-                levelStreamingKismets = [.. levelStreamingKismets.OrderBy(o => o.GetProperty<NameProperty>("PackageName").ToString())];
+                levelStreamingKismets = [.. levelStreamingKismets.OrderBy(o => o.GetProperty<NameProperty>("PackageName")?.Value.Instanced ?? string.Empty)];
                 if (bioworldinfo != null)
                 {
                     var streamingLevelsProp =
@@ -4890,27 +5338,43 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void AddName(object obj)
         {
+            if (Pcc is null)
+            {
+                return;
+            }
+
             const string input = "Enter a new name.";
             string result = PromptDialog.Prompt(this, input, "Enter new name");
             if (!string.IsNullOrEmpty(result))
             {
                 if (result.Contains('.'))
                 {
-                    var sContinue = MessageBox.Show("Names should not contain the '.' unless they are referencing a memory path of an object - these names will break significant amounts of tooling. Do you want to continue to add this name?", ". character breaks LEX", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.No);
-                    if (sContinue == MessageBoxResult.No)
+                    var sContinue = MessageBox.Show("Names should not contain the '.' unless they are referencing a memory path of an object - these names will break significant amounts of tooling. Do you want to continue to add this name?", ". character breaks LEX", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+                    if (sContinue != MessageBoxResult.Yes)
                     {
-                    return;
+                        return;
+                    }
                 }
-                }
+                bool alreadyExisted = Pcc.findName(result) >= 0;
                 int idx = Pcc.FindNameOrAdd(result);
                 if (CurrentView == CurrentViewMode.Names)
                 {
-                    LeftSide_ListView.SelectedIndex = idx;
+                    if (!alreadyExisted && idx >= NamesList.Count)
+                    {
+                        RefreshNames();
+                        RefreshLeftSideList();
+                    }
+
+                    if (idx >= 0 && idx < NamesList.Count)
+                    {
+                        IndexedName targetName = NamesList[idx];
+                        LeftSide_ListView.SelectedItem = targetName;
+                        LeftSide_ListView.ScrollIntoView(targetName);
+                    }
                 }
 
-                if (idx != Pcc.Names.Count - 1)
+                if (alreadyExisted)
                 {
-                    //not the last
                     MessageBox.Show($"{result} already exists in this package file.\nName index: {idx} (0x{idx:X8})",
                         "Name already exists");
                 }
@@ -5038,7 +5502,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         {
                             if (Pcc.Game.IsGame1())
                             {
-                                line.ID = line.ID.Replace(oldName, newName);
+                                line.ID = line.ID?.Replace(oldName, newName);
                             }
 
                             ExportEntry soundEvent;
@@ -5049,8 +5513,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                             }
                             else
                             {
-                                if (line.Index < 0 || line.Index >= eventRefs.Count || eventRefs[line.Index].Value <= 0) continue;
-                                soundEvent = Pcc.GetUExport(eventRefs[line.Index].Value);
+                                if (line.Index < 0 || line.Index >= eventRefs.Count || !Pcc.TryGetUExport(eventRefs[line.Index].Value, out soundEvent)) continue;
                             }
 
                             if (soundEvent == null) continue;
@@ -5338,9 +5801,14 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
             var filterMode = filterDlg.SelectedMode;
 
-            string extension = Path.GetExtension(Pcc.FilePath);
+            string extension = string.IsNullOrWhiteSpace(Pcc.FilePath) ? ".pcc" : Path.GetExtension(Pcc.FilePath);
+            if (string.IsNullOrWhiteSpace(extension))
+            {
+                extension = ".pcc";
+            }
+            string sourceFullPath = string.IsNullOrWhiteSpace(Pcc.FilePath) ? null : Path.GetFullPath(Pcc.FilePath);
             var pccFiles = Directory.GetFiles(targetFolder, $"*{extension}", SearchOption.TopDirectoryOnly)
-                .Where(f => !string.Equals(Path.GetFullPath(f), Path.GetFullPath(Pcc.FilePath), StringComparison.OrdinalIgnoreCase))
+                .Where(f => sourceFullPath is null || !string.Equals(Path.GetFullPath(f), sourceFullPath, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
             if (filterMode == Dialogs.CloneTreeFileFilterDialog.FileFilterMode.LocOnly)
@@ -5427,6 +5895,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 var errors = new List<string>();
                 int successCount = 0;
+                using var sharedCache = new PackageCache();
 
                 for (int i = 0; i < pccFiles.Count; i++)
                 {
@@ -5434,10 +5903,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     try
                     {
                         using var destPackage = MEPackageHandler.OpenMEPackage(pccFile, forceLoadFromDisk: true);
-                        var rop = new RelinkerOptionsPackage
+                        using var rop = new RelinkerOptionsPackage
                         {
                             ImportExportDependencies = true,
-                            Cache = new PackageCache()
+                            Cache = sharedCache
                         };
 
                         IEntry parentInDest = null;
@@ -5507,6 +5976,19 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }).ContinueWithOnUIThread(task =>
             {
                 IsBusy = false;
+                if (!IsLoaded)
+                {
+                    return;
+                }
+                if (task.IsFaulted)
+                {
+                    MessageBox.Show(this, $"Error cloning tree to folder:\n{task.Exception?.Flatten().InnerException?.Message}", "Clone Tree to Folder");
+                    return;
+                }
+                if (task.IsCanceled)
+                {
+                    return;
+                }
                 var (successCount, errors) = task.Result;
 
                 if (errors.Count > 0)
@@ -5789,8 +6271,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 ObjectBinary.From(scaExp) is StaticCollectionActor scaBin)
             {
                 var componentsProp = scaExp.GetProperty<ArrayProperty<ObjectProperty>>(scaBin.ComponentPropName);
+                if (componentsProp == null)
+                {
+                    return false;
+                }
+
                 int originalIndex = componentsProp.IndexOf(new ObjectProperty(originalEntry));
-                if (originalIndex == -1)
+                if (originalIndex < 0 || scaBin.LocalToWorldTransforms == null || originalIndex >= scaBin.LocalToWorldTransforms.Count)
                 {
                     return false;
                 }
@@ -5956,8 +6443,88 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 .ToList();
         }
 
+        private static bool WouldCreateLinkCycle(IEntry entry, int newLink)
+        {
+            if (entry is null || newLink == 0)
+            {
+                return false;
+            }
+
+            if (newLink == entry.UIndex)
+            {
+                return true;
+            }
+
+            IMEPackage pcc = entry.FileRef;
+            if (pcc is null)
+            {
+                return false;
+            }
+
+            var visited = new HashSet<int> { entry.UIndex };
+            int current = newLink;
+            while (current != 0)
+            {
+                if (!visited.Add(current))
+                {
+                    return current == entry.UIndex;
+                }
+
+                IEntry currentEntry = pcc.GetEntry(current);
+                if (currentEntry is null)
+                {
+                    break;
+                }
+
+                current = currentEntry.idxLink;
+            }
+
+            return false;
+        }
+
+        private static bool IsSelfOrDescendantOfAny(IEntry candidate, HashSet<int> ancestorUIndexes)
+        {
+            var visited = new HashSet<int>();
+            IEntry current = candidate;
+            while (current is not null && visited.Add(current.UIndex))
+            {
+                if (ancestorUIndexes.Contains(current.UIndex))
+                {
+                    return true;
+                }
+
+                current = current.Parent;
+            }
+
+            return false;
+        }
+
+        private static bool WouldCreateTreeCycle(TreeViewEntry node, TreeViewEntry proposedParent)
+        {
+            var visited = new HashSet<TreeViewEntry>();
+            for (TreeViewEntry current = proposedParent; current is not null && visited.Add(current); current = current.Parent)
+            {
+                if (ReferenceEquals(current, node))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private void ChangeEntryLink(IEntry entry, int newLink)
         {
+            if (entry is null || entry.idxLink == newLink)
+            {
+                return;
+            }
+
+            if (WouldCreateLinkCycle(entry, newLink))
+            {
+                throw new InvalidOperationException("Cannot link an entry under itself or one of its descendants.");
+            }
+
             if (entry is not ExportEntry exportEntry)
             {
                 entry.idxLink = newLink;
@@ -5965,14 +6532,23 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             ExportEntry oldParent = exportEntry.Parent as ExportEntry;
-            ExportEntry newParent = newLink == 0 ? null : exportEntry.FileRef.GetEntry(newLink) as ExportEntry;
-            if (!ReferenceEquals(oldParent, newParent))
+            ExportEntry newParent = newLink > 0 ? exportEntry.FileRef.GetEntry(newLink) as ExportEntry : null;
+            if (oldParent is not null || newParent is not null)
             {
                 foreach (ExportEntry movedExport in KismetHelper.MoveConnectedSequenceObjects(exportEntry, oldParent, newParent))
                 {
+                    if (newLink < 0)
+                    {
+                        // MoveConnectedSequenceObjects sets idxLink to newParent?.UIndex ?? 0; preserve non-export parent links.
+                        movedExport.idxLink = newLink;
+                    }
                     MatineeHelper.RemoveFromParentInterpList(movedExport, oldParent);
                     MatineeHelper.AddToParentInterpList(movedExport);
                 }
+            }
+            else
+            {
+                exportEntry.idxLink = newLink;
             }
         }
 
@@ -5998,7 +6574,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     }
 
                     if (node.Parent?.UIndex == node.Entry.idxLink
-                        || !nodesByIndex.TryGetValue(node.Entry.idxLink, out TreeViewEntry newParent))
+                        || !nodesByIndex.TryGetValue(node.Entry.idxLink, out TreeViewEntry newParent)
+                        || WouldCreateTreeCycle(node, newParent))
                     {
                         continue;
                     }
@@ -6044,7 +6621,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
                     TreeViewEntry root = AllTreeViewNodesX[0];
                     var nodes = root.FlattenTree();
-                    var nodesByIndex = nodes.ToDictionary(node => node.UIndex);
+                    var nodesByIndex = new Dictionary<int, TreeViewEntry>(nodes.Count);
+                    foreach (TreeViewEntry node in nodes)
+                    {
+                        nodesByIndex[node.UIndex] = node;
+                    }
                     // Package header notifications are queued. Update the model now so
                     // navigation follows the new path even before those notifications arrive.
                     SynchronizeTreeParentLinks(nodes, nodesByIndex);
@@ -6091,7 +6672,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                             item.Focus();
                             // An expanded item can be taller than the viewport. Reveal
                             // its header rather than its entire subtree after focusing.
-                            FrameworkElement header = item.Template.FindName("PART_Header", item) as FrameworkElement
+                            FrameworkElement header = item.Template?.FindName("PART_Header", item) as FrameworkElement
                                 ?? FindVisualChild<TreeViewEntryContainer>(item);
                             header?.BringIntoView();
                         }
@@ -6106,13 +6687,18 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     LeftSide_ListView.SelectedItems.Clear();
                     foreach (IEntry entry in movedEntries)
                     {
-                        LeftSide_ListView.SelectedItems.Add(entry);
+                        if (LeftSideList_ItemsSource.Contains(entry))
+                        {
+                            LeftSide_ListView.SelectedItems.Add(entry);
+                        }
                     }
 
-                    LeftSide_ListView.SelectedItem = movedEntries[0];
                     LeftSide_ListView.Focus();
                     Keyboard.Focus(LeftSide_ListView);
-                    LeftSide_ListView.ScrollIntoView(movedEntries[0]);
+                    if (LeftSideList_ItemsSource.Contains(movedEntries[0]))
+                    {
+                        LeftSide_ListView.ScrollIntoView(movedEntries[0]);
+                    }
                     break;
             }
         }
@@ -6126,7 +6712,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             var nodeDynasty = new List<TreeViewEntry> { node };
-            for (TreeViewEntry parent = node.Parent; parent is not null; parent = parent.Parent)
+            var visited = new HashSet<TreeViewEntry> { node };
+            for (TreeViewEntry parent = node.Parent; parent is not null && visited.Add(parent); parent = parent.Parent)
             {
                 nodeDynasty.Insert(0, parent);
             }
@@ -6177,7 +6764,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 this,
                 Pcc,
                 $"Select the new link for {selectedEntries.Count} selected entr{(selectedEntries.Count == 1 ? "y" : "ies")}.",
-                entry => !selectedUIndexes.Contains(entry.UIndex));
+                entry => !IsSelfOrDescendantOfAny(entry, selectedUIndexes));
             if (!selectedPackageRoot && selectedEntry is null)
             {
                 return;
@@ -6418,8 +7005,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
             bool preserveExistingTreeUntilLoaded = false)
         {
             if (JPEXLauncherTab_JPEXLauncher?.CanClose() == false) return;
-            JPEXLauncherTab_JPEXLauncher?.ClearPackageDrafts();
             if (MaterialGraphEditorTab_MaterialGraphLoader?.ConfirmLeave(null) == false) return;
+            JPEXLauncherTab_JPEXLauncher?.ClearPackageDrafts();
             // Todo: Maybe prompt if there are pending changes to the current package?
             var packageFilePath = package.FilePath;
             try
@@ -6434,16 +7021,16 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }
 
                 postloadPackage(packageFilePath, goToIndex);
-                if (File.Exists(packageFilePath))
+                if (_enableRecents && File.Exists(packageFilePath))
                 {
                     RecentsController.AddRecent(packageFilePath, false, Pcc?.Game);
-                    RecentsController.SaveRecentList(true);
                 }
             }
             catch (Exception e) when (!App.IsDebug)
             {
                 StatusBar_LeftMostText.Text = "Failed to load " + Path.GetFileName(packageFilePath);
                 MessageBox.Show($"Error loading {Path.GetFileName(packageFilePath)}:\n{e.Message}");
+                IsLoadingFile = false;
                 IsBusy = false;
                 IsBusyTaskbar = false;
                 //throw e;
@@ -6453,8 +7040,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public void LoadFile(string s, int goToIndex = 0, string goToEntry = null)
         {
             if (JPEXLauncherTab_JPEXLauncher?.CanClose() == false) return;
-            JPEXLauncherTab_JPEXLauncher?.ClearPackageDrafts();
             if (MaterialGraphEditorTab_MaterialGraphLoader?.ConfirmLeave(null) == false) return;
+            JPEXLauncherTab_JPEXLauncher?.ClearPackageDrafts();
             // Todo: Maybe prompt if there are pending changes to the current package?
             try
             {
@@ -6467,13 +7054,16 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }
                 postloadPackage(s, goToIndex);
 
-                RecentsController.AddRecent(s, false, Pcc?.Game);
-                RecentsController.SaveRecentList(true);
+                if (_enableRecents)
+                {
+                    RecentsController.AddRecent(s, false, Pcc?.Game);
+                }
             }
             catch (Exception e) when (!App.IsDebug)
             {
                 StatusBar_LeftMostText.Text = "Failed to load " + Path.GetFileName(s);
                 MessageBox.Show($"Error loading {Path.GetFileName(s)}:\n{e.Message}");
+                IsLoadingFile = false;
                 IsBusy = false;
                 IsBusyTaskbar = false;
                 //throw e;
@@ -6525,7 +7115,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
         private void preloadPackage(string loadingName, long loadingSize,
             bool preserveExistingTreeUntilLoaded = false)
         {
+            EndInlineObjectNameEdit(commit: false);
             CancelLiveFilter();
+            _liveFilterView = null;
             LiveFilterMatches = null;
             ApplyTreeViewEditedFilter();
             CancelEntrySearch();
@@ -6559,13 +7151,38 @@ namespace LegendaryExplorer.Tools.PackageEditor
             //Dispatcher.Invoke(new Action(() => { }), DispatcherPriority.ContextIdle, null);
         }
 
-        private void InitializeTreeViewBackground_Completed(Task<List<TreeViewEntry>> prevTask)
+        private Dictionary<int, TreeViewEntry> GetTreeNodeIndex()
+        {
+            if (AllTreeViewNodesX.Count == 0)
+            {
+                _treeNodesByIndex.Clear();
+                _indexedTreeRoot = null;
+                return _treeNodesByIndex;
+            }
+
+            TreeViewEntry root = AllTreeViewNodesX[0];
+            if (!ReferenceEquals(_indexedTreeRoot, root))
+            {
+                _treeNodesByIndex.Clear();
+                foreach (TreeViewEntry node in root.FlattenTree())
+                {
+                    _treeNodesByIndex[node.UIndex] = node;
+                }
+                _indexedTreeRoot = root;
+            }
+
+            return _treeNodesByIndex;
+        }
+
+        private void InitializeTreeViewBackground_Completed(Task<(List<TreeViewEntry> Roots, Dictionary<int, TreeViewEntry> Index)> prevTask)
         {
             try
             {
-                var nodes = prevTask.GetAwaiter().GetResult();
+                var (nodes, index) = prevTask.GetAwaiter().GetResult();
                 ResetTreeView();
                 AllTreeViewNodesX.AddRange(nodes);
+                _treeNodesByIndex = index;
+                _indexedTreeRoot = nodes.Count > 0 ? nodes[0] : null;
 
                 IsLoadingFile = false;
                 if (QueuedGotoNumber != 0)
@@ -6576,9 +7193,20 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     // Realize the tree's containers directly. Waiting for ApplicationIdle can starve
                     // indefinitely while another window (such as the Level Editor) keeps rendering.
                     LeftSide_TreeView.UpdateLayout();
-                    GoToNumber(target);
-                    Goto_TextBox.Text = target.ToString();
-                    if (target > 0)
+                    bool navigated = GoToNumber(target);
+                    if (!Settings.PackageEditor_LiveFiltering)
+                    {
+                        _suppressLiveFilterTextChanged = true;
+                        try
+                        {
+                            Goto_TextBox.Text = target.ToString();
+                        }
+                        finally
+                        {
+                            _suppressLiveFilterTextChanged = false;
+                        }
+                    }
+                    if (navigated && target > 0 && Intro_Tab.IsSelected && Interpreter_Tab.Visibility == Visibility.Visible)
                         Interpreter_Tab.IsSelected = true;
                 }
             }
@@ -6598,47 +7226,76 @@ namespace LegendaryExplorer.Tools.PackageEditor
             ScheduleLiveFilter();
         }
 
-        private static List<TreeViewEntry> InitializeTreeViewBackground(IMEPackage package)
+        private static (List<TreeViewEntry> Roots, Dictionary<int, TreeViewEntry> Index) InitializeTreeViewBackground(
+            IMEPackage package,
+            ExportEntry[] exports,
+            ImportEntry[] imports)
         {
-            IReadOnlyList<ImportEntry> Imports = package.Imports;
-            IReadOnlyList<ExportEntry> Exports = package.Exports;
-
             var rootEntry = new TreeViewEntry(null, Path.GetFileName(package.FilePath)) { IsExpanded = true, PackageRef = package };
+            var allNodes = new List<TreeViewEntry>(1 + exports.Length + imports.Length) { rootEntry };
+            var indexMap = new Dictionary<int, TreeViewEntry>(1 + exports.Length + imports.Length) { [0] = rootEntry };
 
-            var rootNodes = new List<TreeViewEntry> { rootEntry };
-            rootNodes.AddRange(Exports.Select(t => new TreeViewEntry(t)));
-            rootNodes.AddRange(Imports.Select(t => new TreeViewEntry(t)));
-
-            //configure links
-            //Order: 0 = Root, [Exports], [Imports], <extra, new stuff>
-            var itemsToRemove = new List<TreeViewEntry>();
-            foreach (TreeViewEntry entry in rootNodes)
+            try
             {
-                if (entry.Entry != null)
+                foreach (ExportEntry exp in exports)
                 {
-                    int tvLink = entry.Entry.idxLink;
-                    if (tvLink < 0)
-                    {
-                        //import
-                        //Debug.WriteLine("import tvlink " + tvLink);
+                    var node = new TreeViewEntry(exp);
+                    allNodes.Add(node);
+                    indexMap[exp.UIndex] = node;
+                }
 
-                        tvLink = Exports.Count + Math.Abs(tvLink);
-                        //Debug.WriteLine("Linking " + entry.Entry.GetFullPath + " to index " + tvLink);
+                foreach (ImportEntry imp in imports)
+                {
+                    var node = new TreeViewEntry(imp);
+                    allNodes.Add(node);
+                    indexMap[imp.UIndex] = node;
+                }
+
+                // Configure parent links safely, guarding against out-of-range or cyclic idxLink values.
+                // Order: 0 = Root, [1..exports.Length] = Exports, [exports.Length+1..] = Imports
+                for (int i = 1; i < allNodes.Count; i++)
+                {
+                    TreeViewEntry entry = allNodes[i];
+                    int tvLink = entry.Entry.idxLink;
+                    TreeViewEntry parent = rootEntry;
+                    if (tvLink > 0 && tvLink <= exports.Length)
+                    {
+                        parent = allNodes[tvLink];
+                    }
+                    else if (tvLink < 0)
+                    {
+                        long importOffset = -(long)tvLink;
+                        if (importOffset <= imports.Length)
+                        {
+                            parent = allNodes[exports.Length + (int)importOffset];
+                        }
                     }
 
-                    TreeViewEntry parent = rootNodes[tvLink];
+                    if (WouldCreateTreeCycle(entry, parent))
+                    {
+                        parent = rootEntry;
+                    }
+
                     parent.Sublinks.Add(entry);
                     entry.Parent = parent;
-                    itemsToRemove.Add(entry); //remove from this level as we have added it to another already
                 }
-            }
 
-            foreach (TreeViewEntry node in rootNodes)
+                foreach (TreeViewEntry node in allNodes)
+                {
+                    node.SortChildren(preserveSelection: false);
+                }
+
+                return ([rootEntry], indexMap);
+            }
+            catch
             {
-                node.SortChildren();
-            }
+                foreach (TreeViewEntry node in allNodes)
+                {
+                    node.Dispose();
+                }
 
-            return new List<TreeViewEntry>(rootNodes.Except(itemsToRemove));
+                throw;
+            }
         }
 
         private void InitializeTreeView()
@@ -6655,7 +7312,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
             IsLoadingFile = true;
             BusyText = "Loading " + Path.GetFileName(package.FilePath);
 
-            Task.Run(() => InitializeTreeViewBackground(package))
+            // Snapshot the export and import tables on the UI thread before handing off to the background builder.
+            ExportEntry[] exportsSnapshot = package.Exports.ToArray();
+            ImportEntry[] importsSnapshot = package.Imports.ToArray();
+
+            Task.Run(() => InitializeTreeViewBackground(package, exportsSnapshot, importsSnapshot))
                 .ContinueWithOnUIThread(task =>
                 {
                     if (version == treeLoadVersion && ReferenceEquals(Pcc, package))
@@ -6663,14 +7324,52 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     else if (task.Exception is { } exception)
                         Debug.WriteLine(exception); // Observe failures from superseded loads too.
                     else if (task.IsCompletedSuccessfully)
-                        foreach (var root in task.Result)
+                        foreach (var root in task.Result.Roots)
                             foreach (var node in root.FlattenTree())
                                 node.Dispose(); // Discarded nodes must release their package event subscriptions.
                 });
         }
 
+        private void RefreshLeftSideList()
+        {
+            if (Pcc == null || CurrentView == CurrentViewMode.Tree)
+            {
+                return;
+            }
+
+            List<object> previousSelection = LeftSide_ListView.SelectedItems.Cast<object>().ToList();
+            bool applyLiveFilter = HasActiveLiveFilterForView(CurrentView);
+
+            IEnumerable<object> sourceItems = CurrentView switch
+            {
+                CurrentViewMode.Names => NamesList,
+                CurrentViewMode.Imports => Pcc.Imports,
+                CurrentViewMode.Exports => Pcc.Exports,
+                _ => []
+            };
+
+            if (applyLiveFilter)
+            {
+                sourceItems = sourceItems.Where(item => LiveFilterMatches.Contains(item));
+            }
+
+            LeftSideList_ItemsSource.ReplaceAll(sourceItems);
+
+            if (previousSelection.Count > 0 && LeftSideList_ItemsSource.Count > 0)
+            {
+                var visibleSet = new HashSet<object>(LeftSideList_ItemsSource);
+                foreach (object item in previousSelection)
+                {
+                    if (visibleSet.Contains(item))
+                    {
+                        LeftSide_ListView.SelectedItems.Add(item);
+                    }
+                }
+            }
+        }
+
         /// <summary>
-        /// Updates the data bindings for tree/list view and chagnes visibility of the tree/list view depending on what the currentview mode is. Also forces refresh of all treeview display names
+        /// Updates the data bindings for tree/list view and changes visibility of the tree/list view depending on what the current view mode is.
         /// </summary>
         private void RefreshView()
         {
@@ -6681,36 +7380,14 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
             EnsureExportLoadersInitialized();
 
-            if (CurrentView == CurrentViewMode.Names)
-            {
-                LeftSideList_ItemsSource.ReplaceAll(NamesList);
-            }
-
-            if (CurrentView == CurrentViewMode.Imports)
-            {
-                LeftSideList_ItemsSource.ReplaceAll(Pcc.Imports);
-            }
-
-            if (CurrentView == CurrentViewMode.Exports)
-            {
-                LeftSideList_ItemsSource.ReplaceAll(Pcc.Exports);
-            }
-
             if (CurrentView == CurrentViewMode.Tree)
             {
-                if (AllTreeViewNodesX.Count > 0)
-                {
-                    foreach (TreeViewEntry tv in AllTreeViewNodesX[0].FlattenTree())
-                    {
-                        tv.RefreshDisplayName();
-                    }
-                }
-
                 LeftSide_ListView.Visibility = Visibility.Collapsed;
                 LeftSide_TreeView.Visibility = Visibility.Visible;
             }
             else
             {
+                RefreshLeftSideList();
                 LeftSide_ListView.Visibility = Visibility.Visible;
                 LeftSide_TreeView.Visibility = Visibility.Collapsed;
             }
@@ -6775,11 +7452,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 case CurrentViewMode.Tree when SelectedItem is TreeViewEntry selected:
                     n = selected.UIndex;
                     return true;
-                case CurrentViewMode.Exports when LeftSide_ListView.SelectedItem != null:
-                    n = LeftSide_ListView.SelectedIndex + 1; //to unreal indexing
+                case CurrentViewMode.Exports when LeftSide_ListView.SelectedItem is ExportEntry selectedExport:
+                    n = selectedExport.UIndex;
                     return true;
-                case CurrentViewMode.Imports when LeftSide_ListView.SelectedItem != null:
-                    n = -LeftSide_ListView.SelectedIndex - 1;
+                case CurrentViewMode.Imports when LeftSide_ListView.SelectedItem is ImportEntry selectedImport:
+                    n = selectedImport.UIndex;
                     return true;
                 case CurrentViewMode.Names:
                 default:
@@ -6912,30 +7589,30 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
             if (updates.Any(x => x.Change is PackageChange.ExportRemove or PackageChange.ImportRemove))
             {
+                BuildFaceFXNameCache();
                 InitializeTreeView();
+                if (CurrentView is CurrentViewMode.Imports or CurrentViewMode.Exports)
+                {
+                    RefreshLeftSideList();
+                }
                 MetadataTab_MetadataEditor?.RefreshAllEntriesList(Pcc);
                 Preview();
                 return;
             }
 
+            IMEPackage capturedPackage = Pcc;
             bool hasImportChanges = changes.Any(x => x.HasFlag(PackageChange.Import));
             bool hasExportNonDataChanges =
                 changes.Any(x => x != PackageChange.ExportData && x.HasFlag(PackageChange.Export));
+            bool hasNameEdits = changes.Any(x => x == PackageChange.NameEdit);
             bool hasSelection = GetSelected(out int selectedEntryUIndex);
 
             List<PackageUpdate> addedChanges = [.. updates.Where(x => x.Change.HasFlag(PackageChange.EntryAdd)).OrderBy(x => x.Index)];
             HashSet<int> headerChanges = updates.Where(x => x.Change.HasFlag(PackageChange.EntryHeader)).Select(x => x.Index).ToHashSet();
 
-            // Reduces tree enumeration
-            List<TreeViewEntry> treeViewItems = AllTreeViewNodesX[0].FlattenTree();
-            var uindexMap = new Dictionary<int, TreeViewEntry>();
-            if (addedChanges.Count != 0 || headerChanges.Count != 0)
-            {
-                foreach (TreeViewEntry tv in treeViewItems)
-                {
-                    uindexMap[tv.UIndex] = tv;
-                }
-            }
+            Dictionary<int, TreeViewEntry> uindexMap = AllTreeViewNodesX.Count > 0 && (addedChanges.Count != 0 || headerChanges.Count != 0)
+                ? GetTreeNodeIndex()
+                : null;
 
             if (addedChanges.Count > 0)
             {
@@ -6957,66 +7634,62 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     }
                 }
 
-                //Find nodes that haven't been generated and added yet
-
-                List<IEntry> entriesToAdd = addedChanges.ConvertAll(change => Pcc.GetEntry(change.Index));
-
-                //Generate new nodes
-                var nodesToSortChildrenFor = new HashSet<TreeViewEntry>();
-                //might have to loop a few times if it contains children before parents
-
-                while (entriesToAdd.Count != 0)
+                if (uindexMap is not null)
                 {
-                    var orphans = new List<IEntry>();
-                    foreach (IEntry entry in entriesToAdd)
+                    // Find nodes that haven't been generated and added yet
+                    List<IEntry> entriesToAdd = [];
+                    foreach (PackageUpdate change in addedChanges)
                     {
-                        if (uindexMap.TryGetValue(entry.idxLink, out TreeViewEntry parent))
+                        IEntry entry = Pcc.GetEntry(change.Index);
+                        if (entry is not null && !uindexMap.ContainsKey(entry.UIndex))
                         {
-                            var newEntry = new TreeViewEntry(entry) { Parent = parent };
-                            parent.Sublinks.Add(newEntry);
-                            treeViewItems.Add(newEntry); //used to find parents
-                            nodesToSortChildrenFor.Add(parent);
-                            uindexMap[entry.UIndex] = newEntry;
-                        }
-                        else
-                        {
-                            orphans.Add(entry);
+                            entriesToAdd.Add(entry);
                         }
                     }
 
-                    if (orphans.Count == entriesToAdd.Count)
+                    // Generate new nodes
+                    var nodesToSortChildrenFor = new HashSet<TreeViewEntry>();
+                    // Might have to loop a few times if it contains children before parents
+                    while (entriesToAdd.Count != 0)
                     {
-                        //actual orphans
-                        Debug.WriteLine("Unable to attach new items to parents.");
-                        break;
+                        var orphans = new List<IEntry>();
+                        foreach (IEntry entry in entriesToAdd)
+                        {
+                            if (uindexMap.TryGetValue(entry.idxLink, out TreeViewEntry parent))
+                            {
+                                var newEntry = new TreeViewEntry(entry) { Parent = parent };
+                                parent.Sublinks.Add(newEntry);
+                                nodesToSortChildrenFor.Add(parent);
+                                uindexMap[entry.UIndex] = newEntry;
+                            }
+                            else
+                            {
+                                orphans.Add(entry);
+                            }
+                        }
+
+                        if (orphans.Count == entriesToAdd.Count)
+                        {
+                            // Actual orphans
+                            Debug.WriteLine("Unable to attach new items to parents.");
+                            break;
+                        }
+
+                        entriesToAdd = orphans;
                     }
 
-                    entriesToAdd = orphans;
-                }
-
-                SuppressSelectionEvent = true;
-                nodesToSortChildrenFor.ToList().ForEach(x => x.SortChildren());
-                SuppressSelectionEvent = false;
-
-                if (CurrentView == CurrentViewMode.Imports)
-                {
-                    foreach (PackageUpdate update in addedChanges)
+                    bool wasSuppressingSelection = SuppressSelectionEvent;
+                    SuppressSelectionEvent = true;
+                    try
                     {
-                        if (update.Index < 0)
+                        foreach (TreeViewEntry parent in nodesToSortChildrenFor)
                         {
-                            LeftSideList_ItemsSource.Add(Pcc.GetEntry(update.Index));
+                            parent.SortChildren();
                         }
                     }
-                }
-
-                if (CurrentView == CurrentViewMode.Exports)
-                {
-                    foreach (PackageUpdate update in addedChanges)
+                    finally
                     {
-                        if (update.Index > 0)
-                        {
-                            LeftSideList_ItemsSource.Add(Pcc.GetEntry(update.Index));
-                        }
+                        SuppressSelectionEvent = wasSuppressingSelection;
                     }
                 }
             }
@@ -7042,9 +7715,28 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     }
                 }
 
-                //List<TreeViewEntry> tree = AllTreeViewNodesX[0].FlattenTree();
-                List<TreeViewEntry> tviWithChangedHeaders = uindexMap.Values.Where(x => x.UIndex != 0 && headerChanges.Contains(x.Entry.UIndex)).ToList();
-                SynchronizeTreeParentLinks(tviWithChangedHeaders, uindexMap);
+                if (uindexMap is not null)
+                {
+                    var tviWithChangedHeaders = new List<TreeViewEntry>(headerChanges.Count);
+                    foreach (int uIdx in headerChanges)
+                    {
+                        if (uIdx != 0 && uindexMap.TryGetValue(uIdx, out TreeViewEntry tv) && tv.Entry is not null)
+                        {
+                            tv.RefreshDisplayName();
+                            tviWithChangedHeaders.Add(tv);
+                        }
+                    }
+                    SynchronizeTreeParentLinks(tviWithChangedHeaders, uindexMap);
+                }
+            }
+
+            if (hasNameEdits && CurrentView == CurrentViewMode.Tree && AllTreeViewNodesX.Count > 0)
+            {
+                // Renaming a Name table entry can change any export/import display name referencing it.
+                foreach (TreeViewEntry tv in AllTreeViewNodesX[0].FlattenTree())
+                {
+                    tv.RefreshDisplayName();
+                }
             }
 
             if (CurrentView == CurrentViewMode.Imports && hasImportChanges ||
@@ -7076,9 +7768,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
                 {
-                    if (EditorTabs.Items.Contains(selectedEditorTab)
+                    if (IsLoaded
+                        && ReferenceEquals(Pcc, capturedPackage)
+                        && (!hasSelection || (GetSelected(out int currentUIndex) && currentUIndex == selectedEntryUIndex))
+                        && EditorTabs.Items.Contains(selectedEditorTab)
                         && selectedEditorTab.IsEnabled
-                        && selectedEditorTab.IsVisible)
+                        && selectedEditorTab.Visibility == Visibility.Visible)
                     {
                         EditorTabs.SelectedItem = selectedEditorTab;
                     }
@@ -7102,10 +7797,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 ScheduleLiveFilter();
                 if (CurrentView == CurrentViewMode.Names)
                 {
-                    LeftSideList_ItemsSource.ReplaceAll(NamesList);
+                    RefreshLeftSideList();
                     foreach (int index in selectedIndices)
                     {
-                        if (index < NamesList.Count)
+                        if (index < NamesList.Count && LeftSideList_ItemsSource.Contains(NamesList[index]))
                         {
                             LeftSide_ListView.SelectedItems.Add(NamesList[index]);
                         }
@@ -7126,17 +7821,24 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
             else
             {
-                //only modify the list
-                updates = [.. updates.OrderBy(x => x.Index)]; //ensure ascending order
+                //only modify the list; process NameAdd before NameEdit at the same index
+                updates = [.. updates.OrderBy(x => x.Index).ThenBy(x => x.Change == PackageChange.NameAdd ? 0 : 1)];
+                bool anyUpdated = false;
                 foreach (PackageUpdate update in updates)
                 {
-                    if (update.Index >= Pcc.NameCount)
+                    if (update.Index < 0 || update.Index >= Pcc.NameCount)
                     {
                         continue;
                     }
 
                     if (update.Change == PackageChange.NameAdd) //names are 0 indexed
                     {
+                        while (NamesList.Count < update.Index)
+                        {
+                            int fillIndex = NamesList.Count;
+                            NamesList.Add(tlkLookup.CreateName(fillIndex, Pcc.Names[fillIndex]));
+                        }
+
                         var nr = Pcc.Names[update.Index];
                         var indexedName = tlkLookup.CreateName(update.Index, nr);
                         if (update.Index < NamesList.Count)
@@ -7153,20 +7855,25 @@ namespace LegendaryExplorer.Tools.PackageEditor
                             NamesList.RemoveAt(NamesList.Count - 1);
                         }
 
-                        if (CurrentView == CurrentViewMode.Names)
-                        {
-                            LeftSideList_ItemsSource.ReplaceAll(NamesList);
-                        }
+                        anyUpdated = true;
                     }
                     else if (update.Change == PackageChange.NameEdit)
                     {
+                        while (NamesList.Count <= update.Index)
+                        {
+                            int fillIndex = NamesList.Count;
+                            NamesList.Add(tlkLookup.CreateName(fillIndex, Pcc.Names[fillIndex]));
+                        }
+
                         IndexedName indexed = tlkLookup.CreateName(update.Index, Pcc.Names[update.Index]);
                         NamesList[update.Index] = indexed;
-                        if (CurrentView == CurrentViewMode.Names)
-                        {
-                            LeftSideList_ItemsSource.ReplaceAll(NamesList);
-                        }
+                        anyUpdated = true;
                     }
+                }
+
+                if (anyUpdated && CurrentView == CurrentViewMode.Names)
+                {
+                    RefreshLeftSideList();
                 }
             }
         }
@@ -7196,7 +7903,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
             while (source is not ListBoxItem && source != null)
             {
-                source = VisualTreeHelper.GetParent(source);
+                source = source is Visual or System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(source)
+                    : LogicalTreeHelper.GetParent(source);
             }
 
             if (source is not ListBoxItem item)
@@ -7459,12 +8168,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 editorPanel.Visibility = Visibility.Collapsed;
                 display.Visibility = Visibility.Visible;
 
-                if (commit)
+                if (commit && node?.Entry is { } entry && ReferenceEquals(entry.FileRef, Pcc))
                 {
                     NameReference newName = new(nameEditor.Text.Trim(), indexEditor.Value is { } uiIndex ? uiIndex + 1 : 0);
-                    if (node.Entry.ObjectName != newName)
+                    if (entry.ObjectName != newName)
                     {
-                        node.Entry.ObjectName = newName;
+                        entry.ObjectName = newName;
                         node.RefreshDisplayName();
                     }
                 }
@@ -7515,11 +8224,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void ApplySelectionPreview()
         {
+            OnPropertyChanged(nameof(ActiveSelectedEntry));
             Preview();
         }
 
         private void ClearPreviewPane()
         {
+            OnPropertyChanged(nameof(ActiveSelectedEntry));
             foreach (ExportLoaderControl exportLoader in ExportLoaders.Keys)
             {
                 exportLoader.UnloadExport();
@@ -7590,7 +8301,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         //We are on interpreter tab, selecting class. Switch to binary interpreter as interpreter will never be useful
                         BinaryInterpreter_Tab.IsSelected = true;
                     }
-                    if (Interpreter_Tab.IsSelected && Bytecode_Tab.IsVisible)
+                    if (Interpreter_Tab.IsSelected && Bytecode_Tab.Visibility == Visibility.Visible)
                     {
                         Bytecode_Tab.IsSelected = true;
                     }
@@ -7611,14 +8322,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }
 
                 //CHECK THE CURRENT TAB IS VISIBLE/ENABLED. IF NOT, CHOOSE FIRST TAB THAT IS 
-                var currentTab = (TabItem)EditorTabs.Items[EditorTabs.SelectedIndex];
-                if (!currentTab.IsEnabled || !currentTab.IsVisible)
+                var currentTab = EditorTabs.SelectedItem as TabItem;
+                if (currentTab is null || !currentTab.IsEnabled || currentTab.Visibility != Visibility.Visible)
                 {
                     int index = 0;
                     while (index < EditorTabs.Items.Count)
                     {
-                        TabItem ti = (TabItem)EditorTabs.Items[index];
-                        if (ti.IsEnabled && ti.IsVisible)
+                        if (EditorTabs.Items[index] is TabItem ti && ti.IsEnabled && ti.Visibility == Visibility.Visible)
                         {
                             EditorTabs.SelectedIndex = index;
                             break;
@@ -7696,7 +8406,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
         /// <param name="entryIndex">Unreal-indexed entry number</param>
         public bool GoToNumber(int entryIndex)
         {
-            if (entryIndex == 0)
+            if (Pcc is null)
+            {
+                return false;
+            }
+
+            if (entryIndex == 0 && CurrentView != CurrentViewMode.Names)
             {
                 return false; //PackageEditorWPF uses Unreal Indexing for entries
             }
@@ -7716,33 +8431,20 @@ namespace LegendaryExplorer.Tools.PackageEditor
                             QueuedGotoNumber = entryIndex;
                             return false;
                         }
-                        /*if (entryIndex >= -pcc.ImportCount && entryIndex < pcc.ExportCount)
-                        {
-                            //List<AdvancedTreeViewItem<TreeViewItem>> noNameNodes = AllTreeViewNodes.Where(s => s.Name.Length == 0).ToList();
-                            var nodeName = entryIndex.ToString().Replace("-", "n");
-                            List<AdvancedTreeViewItem<TreeViewItem>> nodes = AllTreeViewNodes.Where(s => s.Name.Length > 0 && s.Name.Substring(1) == nodeName).ToList();
-                            if (nodes.Count > 0)
-                            {
-                                nodes[0].BringIntoView();
-                                Dispatcher.BeginInvoke(DispatcherPriority.Background, (NoArgDelegate)delegate { nodes[0].ParentNodeValue.SelectItem(nodes[0]); });
-                            }
-                        }*/
-                        //DispatcherHelper.EmptyQueue();
-                        var list = AllTreeViewNodesX[0].FlattenTree();
-                        List<TreeViewEntry> selectNode =
-                            list.Where(s => s.Entry != null && s.UIndex == entryIndex).ToList();
-                        if (Enumerable.Any(selectNode))
-                        {
-                            //selectNode[0].ExpandParents();
-                            selectNode[0].IsProgramaticallySelecting = true;
-                            SelectedItem = selectNode[0];
-                            //FocusTreeViewNodeOld(selectNode[0]);
 
-                            //selectNode[0].Focus(LeftSide_TreeView);
+                        if (GetTreeNodeIndex().TryGetValue(entryIndex, out TreeViewEntry selectNode)
+                            && selectNode.Entry != null)
+                        {
+                            selectNode.IsProgramaticallySelecting = true;
+                            SelectedItem = selectNode;
                             return true;
                         }
 
-                        QueuedGotoNumber = entryIndex; //May be trying to select node that doesn't exist yet
+                        // Entry may have been added to Pcc before its queued PackageUpdate arrives.
+                        if (Pcc.IsEntry(entryIndex))
+                        {
+                            QueuedGotoNumber = entryIndex;
+                        }
                         break;
                     }
                 case CurrentViewMode.Exports:
@@ -7762,16 +8464,26 @@ namespace LegendaryExplorer.Tools.PackageEditor
                                 CurrentView = CurrentViewMode.Exports;
                             }
 
-                            LeftSide_ListView.SelectedIndex = Math.Abs(entryIndex) - 1;
-                            return true;
+                            if (LeftSideList_ItemsSource.Contains(entry))
+                            {
+                                LeftSide_ListView.SelectedItem = entry;
+                                LeftSide_ListView.ScrollIntoView(entry);
+                                return true;
+                            }
                         }
 
                         break;
                     }
-                case CurrentViewMode.Names when entryIndex >= 0 && entryIndex < LeftSide_ListView.Items.Count:
+                case CurrentViewMode.Names when entryIndex >= 0 && entryIndex < NamesList.Count:
                     //Names
-                    LeftSide_ListView.SelectedIndex = entryIndex;
-                    return true;
+                    IndexedName targetName = NamesList[entryIndex];
+                    if (LeftSideList_ItemsSource.Contains(targetName))
+                    {
+                        LeftSide_ListView.SelectedItem = targetName;
+                        LeftSide_ListView.ScrollIntoView(targetName);
+                        return true;
+                    }
+                    break;
             }
 
             return false;
@@ -7779,7 +8491,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         public bool GoToEntry(string instancedFullPath)
         {
-            if (instancedFullPath == null) return false;
+            if (Pcc == null || instancedFullPath == null) return false;
             if (Pcc.FindEntry(instancedFullPath) is IEntry entry)
             {
                 CurrentView = CurrentViewMode.Tree;
@@ -7870,8 +8582,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
             IsBusy = true;
             try
             {
+                ExportEntry[] exportsSnapshot = searchPackage.Exports.ToArray();
                 List<EntryStringPair> results = await Task.Run(
-                    () => FindStringRefUsages(searchPackage, searchTerm, cancellationTokenSource.Token),
+                    () => FindStringRefUsages(exportsSnapshot, searchTerm, cancellationTokenSource.Token),
                     cancellationTokenSource.Token);
 
                 if (cancellationTokenSource.IsCancellationRequested
@@ -7930,13 +8643,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
         }
 
-        private List<EntryStringPair> FindStringRefUsages(IMEPackage package, string searchTerm, CancellationToken cancellationToken)
+        private List<EntryStringPair> FindStringRefUsages(ExportEntry[] exports, string searchTerm, CancellationToken cancellationToken)
         {
             var results = new List<EntryStringPair>();
             var resolvedTextCache = new Dictionary<int, string>();
             int? exactStringRef = int.TryParse(searchTerm, out int parsedStringRef) ? parsedStringRef : null;
 
-            foreach (ExportEntry export in package.Exports)
+            foreach (ExportEntry export in exports)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 CollectExportStringRefUsages(export, results, searchTerm, exactStringRef, resolvedTextCache, cancellationToken);
@@ -8189,7 +8902,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
                 if (isSamePackageDrop && isShiftHeld)
                 {
-                    ChangeEntryLink(sourceItem.Entry, targetItem?.Entry?.UIndex ?? 0);
+                    int targetUIndex = targetItem?.Entry?.UIndex ?? 0;
+                    if (WouldCreateLinkCycle(sourceItem.Entry, targetUIndex))
+                    {
+                        MessageBox.Show(this, "Cannot link an entry under itself or one of its descendants.", "Change link");
+                        return;
+                    }
+                    ChangeEntryLink(sourceItem.Entry, targetUIndex);
                     return;
                 }
 
@@ -8208,22 +8927,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 IEntry sourceEntry = sourceItem.Entry;
                 IEntry targetLinkEntry = targetItem.Entry;
 
-                int originalIndex = -1;
-                bool hadChanges = false;
-                bool hadHeaderChanges = false;
-                if (portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingular
-                    && portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingularWithRelink
-                    && targetItem.Entry?.FileRef.FindEntry(sourceItem.Entry.InstancedFullPath) != null)
-                {
-                    // It's a duplicate. Offer to index it, as this will break the lookup if it's identical on inbound
-                    // (it will just install into an existing entry)
-                    originalIndex = sourceEntry.indexValue;
-                    hadChanges = sourceEntry.EntryHasPendingChanges;
-                    hadHeaderChanges = sourceEntry.HeaderChanged;
-                    sourceEntry.indexValue = targetItem.Entry.FileRef.GetNextIndexedName(sourceEntry.ObjectName).Number;
-                }
-
-                // Load the object DB if games are different
+                // Load the object DB if games are different (check before mutating sourceEntry)
                 string objectDBPath = AppDirectories.GetObjectDatabasePath(targetItem.Game);
                 bool shouldUseDonors = portingOption.PortUsingDonors && sourceEntry.Game != targetItem.Game && sourceEntry.Game != MEGame.UDK;
                 ObjectInstanceDB objectDB = null;
@@ -8245,6 +8949,20 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     }
                 }
 
+                int originalIndex = -1;
+                bool hadChanges = false;
+                bool hadHeaderChanges = false;
+                if (portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingular
+                    && portingOption.PortingOptionChosen != EntryImporter.PortingOption.ReplaceSingularWithRelink
+                    && Pcc.FindEntry(sourceEntry.InstancedFullPath) != null)
+                {
+                    // It's a duplicate. Adjust index temporarily for porting, as identical inbound paths would resolve to the existing entry.
+                    originalIndex = sourceEntry.indexValue;
+                    hadChanges = sourceEntry.EntryHasPendingChanges;
+                    hadHeaderChanges = sourceEntry.HeaderChanged;
+                    sourceEntry.indexValue = Pcc.GetNextIndexedName(sourceEntry.ObjectName).Number;
+                }
+
                 // To profile this, run dotTrace and attach to the process, make sure to choose option to profile via API
                 //MeasureProfiler.StartCollectingData(); // Start profiling
                 //var sw = new Stopwatch();
@@ -8255,175 +8973,198 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 //Import!
                 // (kept until the fork's recompile of ported materials, which reads what they were ported from through it, is done)
                 var portCache = new PackageCache();
-                bool forkRecompiles = LE3MaterialRecompiler.CanRecompile(Pcc.Game, out _);
-                using var rop = new RelinkerOptionsPackage
-                {
-                    ErrorOccurredCallback = portErrors.Add,
-                    // (they're rebuilt below, which reports what can't be: upstream's graph rebuild, then the fork's recompile)
-                    ForceAllowMaterialPorting = rebuildMaterials || forkRecompiles,
-                    IsCrossGame = sourceEntry.Game != targetItem.Game && sourceEntry.Game != MEGame.UDK,
-                    Cache = portCache,
-                    TargetGameDonorDB = objectDB,
-                    ImportExportDependencies = portingOption.PortingOptionChosen is EntryImporter.PortingOption.CloneAllDependencies
-                        or EntryImporter.PortingOption.ReplaceSingularWithRelink,
-                    GenerateImportsForGlobalFiles = portingOption.PortGlobalsAsImports,
-                    PortImportsMemorySafe = portingOption.PortExportsMemorySafe,
-                    PortExportsAsImportsWhenPossible = portingOption.PortExportsAsImportsWhenPossible,
-                };
-
-                if (portingOption.PortingOptionChosen is not EntryImporter.PortingOption.ReplaceSingular
-                    and not EntryImporter.PortingOption.ReplaceSingularWithRelink)
-                {
-                    MapParentSequenceToDestination(sourceEntry, targetLinkEntry, rop);
-                }
-
-                var relinkResults = EntryImporter.ImportAndRelinkEntries(portingOption.PortingOptionChosen, sourceEntry, Pcc,
-                    targetLinkEntry, true, rop, out IEntry newEntry);
-
-                if (newEntry is ExportEntry importedExport
-                    && portingOption.PortingOptionChosen is not EntryImporter.PortingOption.ReplaceSingular
-                        and not EntryImporter.PortingOption.ReplaceSingularWithRelink)
-                {
-                    SynchronizeImportedSequenceObjects(sourceEntry, targetLinkEntry, importedExport, rop);
-                }
-
-                if (sourceEntry is ExportEntry { ClassName: "BioEvtSysTrackGesture" } sourceGestureTrack
-                    && newEntry is ExportEntry destinationGestureTrack)
-                {
-                    relinkResults.AddRange(MatineeHelper.CloneGestureTrackAnimSets(sourceGestureTrack, destinationGestureTrack, rop));
-                }
-
-                if (originalIndex >= 0)
-                {
-                    //index was temporarily adjusted for porting. restore state
-                    sourceEntry.indexValue = originalIndex;
-                    sourceEntry.HeaderChanged = hadHeaderChanges;
-                    sourceEntry.EntryHasPendingChanges = hadChanges;
-                }
-
-                var importedEntries = Pcc.Exports.Skip(numExports).Cast<IEntry>().ToList();
-                if (portingOption.MoveDlcModTexturesToCurrentDlcTfc)
-                {
-                    var portedTextures = importedEntries
-                        .OfType<ExportEntry>()
-                        .Where(export => export.IsTexture())
-                        .ToList();
-                    if (newEntry is ExportEntry newTexture
-                        && newTexture.IsTexture()
-                        && !portedTextures.Contains(newTexture))
-                    {
-                        portedTextures.Add(newTexture);
-                    }
-
-                    var textureMoveSummary = PackageEditorExperimentsScottina.MoveDlcModTextureReferencesToCurrentDlcTfc(Pcc, portedTextures);
-                    relinkResults.AddRange(textureMoveSummary.Failures.Select(failure => new EntryStringPair(failure)));
-                }
-
-                TryAddToPersistentLevel(importedEntries);
-                TryAddToStreamingLevelsList(importedEntries);
-
-                if (portingOption.PortingOptionChosen is not EntryImporter.PortingOption.ReplaceSingular
-                    and not EntryImporter.PortingOption.ReplaceSingularWithRelink
-                    && newEntry != null
-                    && ShouldAddToInterpList(newEntry))
-                {
-                    AddToInterpList(newEntry);
-                }
-
-                if (sourceEntry is ExportEntry sourceExport && sourceEntry.Parent is ExportEntry sourceLink && targetLinkEntry is ExportEntry targetLink && newEntry is ExportEntry newExp) {
-                    if (sourceLink.ClassName == "StaticMeshCollectionActor" && targetLink.ClassName == "StaticMeshCollectionActor" && newExp.ClassName == "StaticMeshComponent")
-                    {
-                        var sourceCollectionBin = ObjectBinary.From<StaticMeshCollectionActor>(sourceLink);
-                        var targetCollectionBin = ObjectBinary.From<StaticMeshCollectionActor>(targetLink);
-
-                        // Must write before serializing out
-                        targetCollectionBin.Components.Add(newEntry.UIndex);
-                        targetLink.WriteProperty(new ArrayProperty<ObjectProperty>(targetCollectionBin.Components.Select(x=>new ObjectProperty(x)), "StaticMeshComponents"));
-                        
-                        var sourceIndex = sourceCollectionBin.Components.IndexOf(sourceEntry.UIndex);
-                        targetCollectionBin.LocalToWorldTransforms.Add(sourceCollectionBin.LocalToWorldTransforms[sourceIndex]); 
-                        targetLink.WriteBinary(targetCollectionBin);
-                    }
-                }
-
-                //sw.Stop();
-                //MessageBox.Show($"Took {sw.ElapsedMilliseconds}ms");
-                //MeasureProfiler.SaveData(); // End profiling
-                string rebuilt = "";
-                // Materials upstream's rebuild left without shaders (for a reason other than a cancel), for the fork's recompile to try
-                var fallback = new HashSet<ExportEntry>();
-                bool rebuildRan = false;
-                // (what the port made, and what Replace data replaced)
-                var made = Pcc.Exports.Skip(numExports).ToList();
-                if (portingOption.PortingOptionChosen is EntryImporter.PortingOption.ReplaceSingular or EntryImporter.PortingOption.ReplaceSingularWithRelink &&
-                    targetLinkEntry is ExportEntry replaced)
-                    made.Add(replaced);
-                if (rebuildMaterials && CrossGameMaterialRebuild.Find(Pcc, rop, made) is { } rebuild)
-                {
-                    using (rebuild)
-                    {
-                        rebuildRan = true;
-                        string stopped = "stopped";
-                        try
-                        {
-                            if (rebuild.Outcomes.Count < rebuild.Count && !ShaderBuildDialog.Run(this, "Rebuilding ported materials", rebuild.RunAsync))
-                                stopped = "was cancelled";
-                        }
-                        catch (Exception error) when (error is not OutOfMemoryException)
-                        {
-                            relinkResults.Add(new EntryStringPair($"Rebuilding ported materials stopped: {error.Message}"));
-                        }
-                        bool cancelled = stopped == "was cancelled";
-                        string Fallback(ExportEntry ported)
-                        {
-                            if (!forkRecompiles || ported.ClassName == "Terrain") return "";
-                            fallback.Add(ported);
-                            return " LEX's shader-recovery recompile tries it next.";
-                        }
-                        foreach (var (ported, problem) in rebuild.Outcomes.Where(o => o.Problem != null))
-                        {
-                            bool cancelledHere = cancelled && problem.Contains("cancelled", StringComparison.Ordinal);
-                            relinkResults.Add(new EntryStringPair(ported, $"Shaders not rebuilt: {ported.InstancedFullPath}: {problem}{(cancelledHere ? "" : Fallback(ported))}"));
-                        }
-                        var unreached = rebuild.Unreached.ToList();
-                        foreach (var ported in unreached)
-                            relinkResults.Add(new EntryStringPair(ported, $"Shaders not rebuilt: {ported.InstancedFullPath}: the rebuild {stopped} before reaching it.{(cancelled ? "" : Fallback(ported))}"));
-                        int done = rebuild.Outcomes.Count(o => o.Problem == null), left = unreached.Count;
-                        rebuilt = $"\n\nRebuilt the shaders of {done} of the {rebuild.Count} materials, instances and terrains ported from {sourceEntry.Game}." +
-                                  (left == 0 ? "" : $" {left} {(left == 1 ? "wasn't" : "weren't")} reached: the rebuild {stopped}.");
-                    }
-                }
-                relinkResults.InsertRange(0, portErrors.Select(message => new EntryStringPair(message)));
-                if (relinkResults.Count > 0)
-                {
-                    var ld = new ListDialog(relinkResults, "Relink report",
-                        "The following items reported relinking issues." + rebuilt, this)
-                    { DoubleClickEntryHandler = entryDoubleClick };
-                    ld.Show();
-                }
-                else if (rebuilt.Length > 0)
-                {
-                    MessageBox.Show(this, "Items have been ported and relinked with no reported issues." + rebuilt, "Port");
-                }
-
-                RefreshView();
-                GoToNumber(newEntry.UIndex);
-
-                // The fork's recompile (shader recovery from the source game's shipped shaders): the fallback for what upstream's rebuild couldn't
-                // do, and the whole job for cross-game ports it doesn't cover (other than between LE games of different families)
                 bool recompiling = false;
-                if (rop.IsCrossGame && (!rebuildRan || fallback.Count > 0))
+                try
                 {
-                    var portedMaterials = rebuildRan ? fallback.ToList() : importedEntries.OfType<ExportEntry>().ToList();
-                    if (!rebuildRan && newEntry is ExportEntry replacedExport && !portedMaterials.Contains(replacedExport)) portedMaterials.Add(replacedExport);
-                    // Ported exports back to what they were ported from (imports the source only referenced resolved to their exports):
-                    // a stripped graph is recovered from the source game's shaders
-                    var portedFrom = LE3MaterialRecompiler.PortedSources(rop);
-                    // Destination-game donors that came with their shaders are already this game's materials
-                    portedMaterials = portedMaterials.Where(m => LE3MaterialRecompiler.NeedsRecompileAfterPort(m, portedFrom.GetValueOrDefault(m))).ToList();
-                    recompiling = RecompilePortedMaterials(portedMaterials, sourceEntry.Game, portedFrom, portCache);
+                    bool forkRecompiles = LE3MaterialRecompiler.CanRecompile(Pcc.Game, out _);
+                    using var rop = new RelinkerOptionsPackage
+                    {
+                        ErrorOccurredCallback = portErrors.Add,
+                        // (they're rebuilt below, which reports what can't be: upstream's graph rebuild, then the fork's recompile)
+                        ForceAllowMaterialPorting = rebuildMaterials || forkRecompiles,
+                        IsCrossGame = sourceEntry.Game != targetItem.Game && sourceEntry.Game != MEGame.UDK,
+                        Cache = portCache,
+                        TargetGameDonorDB = objectDB,
+                        ImportExportDependencies = portingOption.PortingOptionChosen is EntryImporter.PortingOption.CloneAllDependencies
+                            or EntryImporter.PortingOption.ReplaceSingularWithRelink,
+                        GenerateImportsForGlobalFiles = portingOption.PortGlobalsAsImports,
+                        PortImportsMemorySafe = portingOption.PortExportsMemorySafe,
+                        PortExportsAsImportsWhenPossible = portingOption.PortExportsAsImportsWhenPossible,
+                    };
+
+                    if (portingOption.PortingOptionChosen is not EntryImporter.PortingOption.ReplaceSingular
+                        and not EntryImporter.PortingOption.ReplaceSingularWithRelink)
+                    {
+                        MapParentSequenceToDestination(sourceEntry, targetLinkEntry, rop);
+                    }
+
+                    var relinkResults = EntryImporter.ImportAndRelinkEntries(portingOption.PortingOptionChosen, sourceEntry, Pcc,
+                        targetLinkEntry, true, rop, out IEntry newEntry);
+
+                    if (newEntry is ExportEntry importedExport
+                        && portingOption.PortingOptionChosen is not EntryImporter.PortingOption.ReplaceSingular
+                            and not EntryImporter.PortingOption.ReplaceSingularWithRelink)
+                    {
+                        SynchronizeImportedSequenceObjects(sourceEntry, targetLinkEntry, importedExport, rop);
+                    }
+
+                    if (sourceEntry is ExportEntry { ClassName: "BioEvtSysTrackGesture" } sourceGestureTrack
+                        && newEntry is ExportEntry destinationGestureTrack)
+                    {
+                        relinkResults.AddRange(MatineeHelper.CloneGestureTrackAnimSets(sourceGestureTrack, destinationGestureTrack, rop));
+                    }
+
+                    if (originalIndex >= 0)
+                    {
+                        //index was temporarily adjusted for porting. restore state
+                        sourceEntry.indexValue = originalIndex;
+                        sourceEntry.HeaderChanged = hadHeaderChanges;
+                        sourceEntry.EntryHasPendingChanges = hadChanges;
+                        originalIndex = -1;
+                    }
+
+                    var importedEntries = Pcc.Exports.Skip(numExports).Cast<IEntry>().ToList();
+                    if (portingOption.MoveDlcModTexturesToCurrentDlcTfc)
+                    {
+                        var portedTextures = importedEntries
+                            .OfType<ExportEntry>()
+                            .Where(export => export.IsTexture())
+                            .ToList();
+                        if (newEntry is ExportEntry newTexture
+                            && newTexture.IsTexture()
+                            && !portedTextures.Contains(newTexture))
+                        {
+                            portedTextures.Add(newTexture);
+                        }
+
+                        var textureMoveSummary = PackageEditorExperimentsScottina.MoveDlcModTextureReferencesToCurrentDlcTfc(Pcc, portedTextures);
+                        relinkResults.AddRange(textureMoveSummary.Failures.Select(failure => new EntryStringPair(failure)));
+                    }
+
+                    TryAddToPersistentLevel(importedEntries);
+                    TryAddToStreamingLevelsList(importedEntries);
+
+                    if (portingOption.PortingOptionChosen is not EntryImporter.PortingOption.ReplaceSingular
+                        and not EntryImporter.PortingOption.ReplaceSingularWithRelink
+                        && newEntry != null
+                        && ShouldAddToInterpList(newEntry))
+                    {
+                        AddToInterpList(newEntry);
+                    }
+
+                    if (sourceEntry is ExportEntry sourceExport && sourceEntry.Parent is ExportEntry sourceLink && targetLinkEntry is ExportEntry targetLink && newEntry is ExportEntry newExp)
+                    {
+                        if (sourceLink.ClassName == "StaticMeshCollectionActor" && targetLink.ClassName == "StaticMeshCollectionActor" && newExp.ClassName == "StaticMeshComponent")
+                        {
+                            var sourceCollectionBin = ObjectBinary.From<StaticMeshCollectionActor>(sourceLink);
+                            var targetCollectionBin = ObjectBinary.From<StaticMeshCollectionActor>(targetLink);
+
+                            var sourceIndex = sourceCollectionBin.Components.IndexOf(sourceEntry.UIndex);
+                            if (sourceIndex >= 0 && sourceIndex < sourceCollectionBin.LocalToWorldTransforms.Count)
+                            {
+                                // Must write before serializing out
+                                targetCollectionBin.Components.Add(newEntry.UIndex);
+                                targetLink.WriteProperty(new ArrayProperty<ObjectProperty>(targetCollectionBin.Components.Select(x => new ObjectProperty(x)), "StaticMeshComponents"));
+
+                                targetCollectionBin.LocalToWorldTransforms.Add(sourceCollectionBin.LocalToWorldTransforms[sourceIndex]);
+                                targetLink.WriteBinary(targetCollectionBin);
+                            }
+                        }
+                    }
+
+                    //sw.Stop();
+                    //MessageBox.Show($"Took {sw.ElapsedMilliseconds}ms");
+                    //MeasureProfiler.SaveData(); // End profiling
+                    string rebuilt = "";
+                    // Materials upstream's rebuild left without shaders (for a reason other than a cancel), for the fork's recompile to try
+                    var fallback = new HashSet<ExportEntry>();
+                    bool rebuildRan = false;
+                    // (what the port made, and what Replace data replaced)
+                    var made = Pcc.Exports.Skip(numExports).ToList();
+                    if (portingOption.PortingOptionChosen is EntryImporter.PortingOption.ReplaceSingular or EntryImporter.PortingOption.ReplaceSingularWithRelink &&
+                        targetLinkEntry is ExportEntry replaced)
+                        made.Add(replaced);
+                    if (rebuildMaterials && CrossGameMaterialRebuild.Find(Pcc, rop, made) is { } rebuild)
+                    {
+                        using (rebuild)
+                        {
+                            rebuildRan = true;
+                            string stopped = "stopped";
+                            try
+                            {
+                                if (rebuild.Outcomes.Count < rebuild.Count && !ShaderBuildDialog.Run(this, "Rebuilding ported materials", rebuild.RunAsync))
+                                    stopped = "was cancelled";
+                            }
+                            catch (Exception error) when (error is not OutOfMemoryException)
+                            {
+                                relinkResults.Add(new EntryStringPair($"Rebuilding ported materials stopped: {error.Message}"));
+                            }
+                            bool cancelled = stopped == "was cancelled";
+                            string Fallback(ExportEntry ported)
+                            {
+                                if (!forkRecompiles || ported.ClassName == "Terrain") return "";
+                                fallback.Add(ported);
+                                return " LEX's shader-recovery recompile tries it next.";
+                            }
+                            foreach (var (ported, problem) in rebuild.Outcomes.Where(o => o.Problem != null))
+                            {
+                                bool cancelledHere = cancelled && problem.Contains("cancelled", StringComparison.Ordinal);
+                                relinkResults.Add(new EntryStringPair(ported, $"Shaders not rebuilt: {ported.InstancedFullPath}: {problem}{(cancelledHere ? "" : Fallback(ported))}"));
+                            }
+                            var unreached = rebuild.Unreached.ToList();
+                            foreach (var ported in unreached)
+                                relinkResults.Add(new EntryStringPair(ported, $"Shaders not rebuilt: {ported.InstancedFullPath}: the rebuild {stopped} before reaching it.{(cancelled ? "" : Fallback(ported))}"));
+                            int done = rebuild.Outcomes.Count(o => o.Problem == null), left = unreached.Count;
+                            rebuilt = $"\n\nRebuilt the shaders of {done} of the {rebuild.Count} materials, instances and terrains ported from {sourceEntry.Game}." +
+                                      (left == 0 ? "" : $" {left} {(left == 1 ? "wasn't" : "weren't")} reached: the rebuild {stopped}.");
+                        }
+                    }
+                    relinkResults.InsertRange(0, portErrors.Select(message => new EntryStringPair(message)));
+                    if (relinkResults.Count > 0)
+                    {
+                        var ld = new ListDialog(relinkResults, "Relink report",
+                            "The following items reported relinking issues." + rebuilt, this)
+                        { DoubleClickEntryHandler = entryDoubleClick };
+                        ld.Show();
+                    }
+                    else if (rebuilt.Length > 0)
+                    {
+                        MessageBox.Show(this, "Items have been ported and relinked with no reported issues." + rebuilt, "Port");
+                    }
+
+                    RefreshView();
+                    if (newEntry != null)
+                    {
+                        GoToNumber(newEntry.UIndex);
+                    }
+
+                    // The fork's recompile (shader recovery from the source game's shipped shaders): the fallback for what upstream's rebuild couldn't
+                    // do, and the whole job for cross-game ports it doesn't cover (other than between LE games of different families)
+                    if (rop.IsCrossGame && (!rebuildRan || fallback.Count > 0))
+                    {
+                        var portedMaterials = rebuildRan ? fallback.ToList() : importedEntries.OfType<ExportEntry>().ToList();
+                        if (!rebuildRan && newEntry is ExportEntry replacedExport && !portedMaterials.Contains(replacedExport)) portedMaterials.Add(replacedExport);
+                        // Ported exports back to what they were ported from (imports the source only referenced resolved to their exports):
+                        // a stripped graph is recovered from the source game's shaders
+                        var portedFrom = LE3MaterialRecompiler.PortedSources(rop);
+                        // Destination-game donors that came with their shaders are already this game's materials
+                        portedMaterials = portedMaterials.Where(m => LE3MaterialRecompiler.NeedsRecompileAfterPort(m, portedFrom.GetValueOrDefault(m))).ToList();
+                        recompiling = RecompilePortedMaterials(portedMaterials, sourceEntry.Game, portedFrom, portCache);
+                    }
                 }
-                if (!recompiling) portCache.Dispose();
+                finally
+                {
+                    if (originalIndex >= 0)
+                    {
+                        sourceEntry.indexValue = originalIndex;
+                        sourceEntry.HeaderChanged = hadHeaderChanges;
+                        sourceEntry.EntryHasPendingChanges = hadChanges;
+                    }
+                    if (!recompiling)
+                    {
+                        portCache.Dispose();
+                    }
+                }
             }
         }
 
@@ -8483,11 +9224,22 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return recompiler.Recompile(materials, Uses, progress, sourceOf: m => portedFrom != null && portedFrom.TryGetValue(m, out var from) ? from : null);
             }).ContinueWithOnUIThread(task =>
             {
-                IsBusy = false;
+                if (ReferenceEquals(Pcc, package))
+                {
+                    IsBusy = false;
+                }
                 whenDone?.Dispose();
+                if (!IsLoaded)
+                {
+                    return;
+                }
                 if (task.Exception is { } exception)
                 {
                     MessageBox.Show(this, $"Recompiling the {noun}s failed:\n{exception.Flatten().InnerException?.Message}", "Material recompile", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+                if (task.IsCanceled)
+                {
                     return;
                 }
                 var outcomes = task.Result;
@@ -8548,7 +9300,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     TreeViewEntry matchingNode = await FindNextTreeNodeAsync(
                         selectedNode,
                         reverse,
-                        node => node.Entry?.ClassName == searchClass,
+                        node => node.Entry?.ClassName == searchClass
+                            && node.IsVisibleInTree
+                            && MatchesLiveFilterForView(node.Entry, CurrentViewMode.Tree),
                         package,
                         view,
                         cancellationToken);
@@ -8560,50 +9314,30 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
                     return;
                 }
-                else
+                else if (view is CurrentViewMode.Exports or CurrentViewMode.Imports)
                 {
-                    if (view == CurrentViewMode.Exports)
+                    int count = LeftSideList_ItemsSource.Count;
+                    if (count == 0)
                     {
-                        int count = package.ExportCount;
-                        int index = LeftSide_ListView.SelectedIndex;
-                        LoopFunc(ref index, count);
-                        for (int numSearched = 0;
-                             numSearched < count;
-                             LoopFunc(ref index, count), numSearched++)
-                        {
-                            if (package.ExportCount != count
-                                || !await ContinueEntrySearchAsync(numSearched, package, view, cancellationToken))
-                            {
-                                return;
-                            }
-
-                            if (package.Exports[index].ClassName == searchClass)
-                            {
-                                LeftSide_ListView.SelectedIndex = index;
-                                return;
-                            }
-                        }
+                        return;
                     }
-                    else if (view == CurrentViewMode.Imports)
+                    int index = LeftSide_ListView.SelectedIndex;
+                    LoopFunc(ref index, count);
+                    for (int numSearched = 0;
+                         numSearched < count;
+                         LoopFunc(ref index, count), numSearched++)
                     {
-                        int count = package.ImportCount;
-                        int index = LeftSide_ListView.SelectedIndex;
-                        LoopFunc(ref index, count);
-                        for (int numSearched = 0;
-                             numSearched < count;
-                             LoopFunc(ref index, count), numSearched++)
+                        if (LeftSideList_ItemsSource.Count != count
+                            || !await ContinueEntrySearchAsync(numSearched, package, view, cancellationToken))
                         {
-                            if (package.ImportCount != count
-                                || !await ContinueEntrySearchAsync(numSearched, package, view, cancellationToken))
-                            {
-                                return;
-                            }
+                            return;
+                        }
 
-                            if (package.Imports[index].ClassName == searchClass)
-                            {
-                                LeftSide_ListView.SelectedIndex = index;
-                                return;
-                            }
+                        if (LeftSideList_ItemsSource[index] is IEntry entry && entry.ClassName == searchClass)
+                        {
+                            LeftSide_ListView.SelectedIndex = index;
+                            LeftSide_ListView.ScrollIntoView(entry);
+                            return;
                         }
                     }
                 }
@@ -8682,8 +9416,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return false;
             }
 
-            var classes = Pcc.Exports
-                .Select(x => x.ClassName)
+            IEnumerable<string> classNames = CurrentView switch
+            {
+                CurrentViewMode.Imports => Pcc.Imports.Select(x => x.ClassName),
+                CurrentViewMode.Tree => Pcc.Exports.Select(x => x.ClassName).Concat(Pcc.Imports.Select(x => x.ClassName)),
+                _ => Pcc.Exports.Select(x => x.ClassName)
+            };
+            var classes = classNames
                 .NonNull()
                 .Distinct()
                 .OrderBy(p => p)
@@ -8789,69 +9528,56 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 if (view == CurrentViewMode.Names)
                 {
-                    int count = package.NameCount;
+                    int count = LeftSideList_ItemsSource.Count;
+                    if (count == 0)
+                    {
+                        return;
+                    }
                     LoopFunc(ref start, count);
                     for (int i = start, numSearched = 0;
                          numSearched < count;
                          LoopFunc(ref i, count), numSearched++)
                     {
-                        if (package.NameCount != count
+                        if (LeftSideList_ItemsSource.Count != count
                             || !await ContinueEntrySearchAsync(numSearched, package, view, cancellationToken))
                         {
                             return;
                         }
 
-                        if (MatchesLiveFilter(NamesList[i]) && NameTlkLookup.MatchesSearch(NamesList[i], searchTerm))
+                        if (LeftSideList_ItemsSource[i] is IndexedName indexedName
+                            && NameTlkLookup.MatchesSearch(indexedName, searchTerm))
                         {
                             LeftSide_ListView.SelectedIndex = i;
+                            LeftSide_ListView.ScrollIntoView(indexedName);
                             return;
                         }
                     }
                 }
 
-                if (view == CurrentViewMode.Imports)
+                if (view is CurrentViewMode.Imports or CurrentViewMode.Exports)
                 {
-                    int count = package.ImportCount;
-                    LoopFunc(ref start, count);
-                    for (int i = start, numSearched = 0;
-                         numSearched < count;
-                         LoopFunc(ref i, count), numSearched++)
+                    int count = LeftSideList_ItemsSource.Count;
+                    if (count == 0)
                     {
-                        if (package.ImportCount != count
-                            || !await ContinueEntrySearchAsync(numSearched, package, view, cancellationToken))
-                        {
-                            return;
-                        }
-
-                        if (MatchesLiveFilter(package.Imports[i])
-                            && (!uiIndex.HasValue || MatchesObjectUiIndex(package.Imports[i], uiIndex.Value))
-                            && package.Imports[i].ObjectName.Name.Contains(searchTerm, StringComparison.InvariantCultureIgnoreCase))
-                        {
-                            LeftSide_ListView.SelectedIndex = i;
-                            return;
-                        }
+                        return;
                     }
-                }
-
-                if (view == CurrentViewMode.Exports)
-                {
-                    int count = package.ExportCount;
                     LoopFunc(ref start, count);
                     for (int i = start, numSearched = 0;
                          numSearched < count;
                          LoopFunc(ref i, count), numSearched++)
                     {
-                        if (package.ExportCount != count
+                        if (LeftSideList_ItemsSource.Count != count
                             || !await ContinueEntrySearchAsync(numSearched, package, view, cancellationToken))
                         {
                             return;
                         }
 
-                        if (MatchesLiveFilter(package.Exports[i])
-                            && (!uiIndex.HasValue || MatchesObjectUiIndex(package.Exports[i], uiIndex.Value))
-                            && package.Exports[i].ObjectName.Name.Contains(searchTerm, StringComparison.InvariantCultureIgnoreCase))
+                        if (LeftSideList_ItemsSource[i] is IEntry entry
+                            && (!uiIndex.HasValue || MatchesObjectUiIndex(entry, uiIndex.Value))
+                            && (searchTerm.Length == 0 || entry.ObjectName.Instanced.Contains(searchTerm, StringComparison.InvariantCultureIgnoreCase)))
                         {
                             LeftSide_ListView.SelectedIndex = i;
+                            LeftSide_ListView.ScrollIntoView(entry);
                             return;
                         }
                     }
@@ -8863,11 +9589,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     TreeViewEntry matchingNode = await FindNextTreeNodeAsync(
                         selectedNode,
                         reverseSearch,
-                        node => node.Entry != null && MatchesLiveFilter(node.Entry)
+                        node => node.Entry != null
+                            && node.IsVisibleInTree
+                            && MatchesLiveFilterForView(node.Entry, CurrentViewMode.Tree)
                             && (!uiIndex.HasValue || MatchesObjectUiIndex(node.Entry, uiIndex.Value))
-                            && node.Entry.ObjectName.Instanced.Contains(
-                            searchTerm,
-                            StringComparison.InvariantCultureIgnoreCase),
+                            && (searchTerm.Length == 0 || node.Entry.ObjectName.Instanced.Contains(
+                                searchTerm,
+                                StringComparison.InvariantCultureIgnoreCase)),
                         package,
                         view,
                         cancellationToken);
@@ -8889,16 +9617,31 @@ namespace LegendaryExplorer.Tools.PackageEditor
         private static bool MatchesObjectUiIndex(IEntry entry, int uiIndex) =>
             entry.ObjectName.Number == uiIndex;
 
+        private static bool IsSupportedDroppedPackageFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                return false;
+            }
+
+            string ext = Path.GetExtension(path);
+            return ext.Equals(".u", StringComparison.OrdinalIgnoreCase)
+                   || ext.Equals(".upk", StringComparison.OrdinalIgnoreCase)
+                   || ext.Equals(".pcc", StringComparison.OrdinalIgnoreCase)
+                   || ext.Equals(".sfm", StringComparison.OrdinalIgnoreCase)
+                   || ext.Equals(".xxx", StringComparison.OrdinalIgnoreCase)
+                   || ext.Equals(".udk", StringComparison.OrdinalIgnoreCase);
+        }
+
         private void Window_Drop(object sender, DragEventArgs e)
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
-                // Note that you can have more than one file.
-                string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
-
-                // Assuming you have one file that you care about, pass it off to whatever
-                // handling code you have defined.
-                LoadFile(files[0]);
+                if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files
+                    && IsSupportedDroppedPackageFile(files[0]))
+                {
+                    LoadFile(files[0]);
+                }
             }
         }
 
@@ -8906,10 +9649,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
-                // Note that you can have more than one file.
-                var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                string ext = Path.GetExtension(files[0]).ToLower();
-                if (ext != ".u" && ext != ".upk" && ext != ".pcc" && ext != ".sfm" && ext != ".xxx" && ext != ".udk")
+                if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files
+                    || !IsSupportedDroppedPackageFile(files[0]))
                 {
                     e.Effects = DragDropEffects.None;
                     e.Handled = true;
@@ -8949,6 +9690,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (!e.Cancel)
             {
+                EndInlineObjectNameEdit(commit: false);
                 CancelLiveFilter();
                 CancelEntrySearch();
                 CancelStringRefSearch();
@@ -8987,7 +9729,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void ResetTreeView()
         {
+            EndInlineObjectNameEdit(commit: false);
             _expansionBeforeLiveFilter = null;
+            _treeNodesByIndex.Clear();
+            _indexedTreeRoot = null;
             ClearTreeMultiSelection();
             _treeSelectionAnchor = null;
             if (AllTreeViewNodesX.Count > 0)
@@ -9066,6 +9811,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void OpenInAfterMenuClosed(string myValue)
         {
+            if (Pcc is null)
+            {
+                return;
+            }
+
             // Each tool gets this window's package, not its file path: a package from an SFAR or memory has no file that leads to it
             switch (myValue)
             {
@@ -9210,11 +9960,20 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
+            IMEPackage targetPcc = Pcc;
             IsBusy = true;
             BusyText = "Adding missing textures to TextureToInstancesMap...";
-            Task.Run(() => LevelTools.AddMissingTexturesToInstancesMap(Pcc, TieredPackageCache.GetGlobalPackageCache(Pcc.Game))).ContinueWithOnUIThread(task =>
+            Task.Run(() => LevelTools.AddMissingTexturesToInstancesMap(targetPcc, TieredPackageCache.GetGlobalPackageCache(targetPcc.Game))).ContinueWithOnUIThread(task =>
             {
-                IsBusy = false;
+                if (ReferenceEquals(Pcc, targetPcc))
+                {
+                    IsBusy = false;
+                }
+
+                if (!IsLoaded)
+                {
+                    return;
+                }
 
                 if (task.Exception is not null)
                 {
@@ -9223,6 +9982,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         "Add missing textures to TextureToInstancesMap",
                         MessageBoxButton.OK,
                         MessageBoxImage.Error);
+                    return;
+                }
+
+                if (task.IsCanceled || !ReferenceEquals(Pcc, targetPcc))
+                {
                     return;
                 }
 
@@ -9322,7 +10086,14 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
             if (entry is not null)
             {
-                Clipboard.SetText(entry.InstancedFullPath);
+                try
+                {
+                    Clipboard.SetText(entry.InstancedFullPath);
+                }
+                catch
+                {
+                    // Ignore transient clipboard lock errors.
+                }
             }
         }
 
@@ -9330,7 +10101,14 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (sender is MenuItem { Parent: ContextMenu contextMenu } && TryGetContextMenuEntry(contextMenu, out var entry))
             {
-                Clipboard.SetText(entry.ObjectName.Instanced);
+                try
+                {
+                    Clipboard.SetText(entry.ObjectName.Instanced);
+                }
+                catch
+                {
+                    // Ignore transient clipboard lock errors.
+                }
             }
         }
 
@@ -9711,6 +10489,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
+            IMEPackage targetPcc = Pcc;
             IsBusy = true;
             BusyText = "Finding unmodded candidates...";
             SharedPackageTools.UnmoddedCandidatesLookup foundCandidates;
@@ -9718,43 +10497,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 foundCandidates = await Task.Run(() => SharedPackageTools.GetUnmoddedCandidatesForPackage(this));
             }
-            finally
-            {
-                IsBusy = false;
-            }
-
-            if (!foundCandidates.Any())
-            {
-                MessageBox.Show(this, "Cannot find any candidates for this file!");
-                return;
-            }
-
-            var choices = foundCandidates.DiskFiles.ToList();
-            choices.AddRange(foundCandidates.SFARPackageStreams.Select(x => x.Key));
-
-            var choice = SharedPackageTools.SelectUnmodifiedComparisonCandidate(this, choices);
-            if (string.IsNullOrEmpty(choice))
-            {
-                return;
-            }
-
-            using var comparePackage = OpenRestoreCandidatePackage(foundCandidates, choice);
-            if (comparePackage == null)
-            {
-                MessageBox.Show(this, "Could not open the selected unmodded package.");
-                return;
-            }
-
-            IsBusy = true;
-            BusyText = "Comparing packages...";
-            List<EntryStringPair> results;
-            try
-            {
-                results = await Task.Run(() => Pcc.CompareToPackage(comparePackage));
-            }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Error comparing packages");
+                if (IsLoaded)
+                {
+                    MessageBox.Show(this, $"Error finding unmodded candidates:\n{ex.Message}", "Error comparing packages");
+                }
                 return;
             }
             finally
@@ -9762,16 +10510,75 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 IsBusy = false;
             }
 
-            SetComparedChangedEntries(results);
-
-            if (_comparedChangedEntryIndices.Count == 0)
+            try
             {
-                MessageBox.Show(this, "No changes between names/imports/exports were found between the files.", "Packages seem identical");
-                return;
-            }
+                if (!IsLoaded || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
 
-            ShowOnlyEditedTreeViewItems = true;
-            CurrentView = CurrentViewMode.Tree;
+                if (!foundCandidates.Any())
+                {
+                    MessageBox.Show(this, "Cannot find any candidates for this file!");
+                    return;
+                }
+
+                var choices = foundCandidates.DiskFiles.ToList();
+                choices.AddRange(foundCandidates.SFARPackageStreams.Select(x => x.Key));
+
+                var choice = SharedPackageTools.SelectUnmodifiedComparisonCandidate(this, choices);
+                if (string.IsNullOrEmpty(choice))
+                {
+                    return;
+                }
+
+                using var comparePackage = OpenRestoreCandidatePackage(foundCandidates, choice);
+                if (comparePackage == null)
+                {
+                    MessageBox.Show(this, "Could not open the selected unmodded package.");
+                    return;
+                }
+
+                IsBusy = true;
+                BusyText = "Comparing packages...";
+                List<EntryStringPair> results;
+                try
+                {
+                    results = await Task.Run(() => targetPcc.CompareToPackage(comparePackage));
+                }
+                catch (Exception ex)
+                {
+                    if (IsLoaded)
+                    {
+                        MessageBox.Show(this, ex.Message, "Error comparing packages");
+                    }
+                    return;
+                }
+                finally
+                {
+                    IsBusy = false;
+                }
+
+                if (!IsLoaded || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
+
+                SetComparedChangedEntries(results);
+
+                if (_comparedChangedEntryIndices.Count == 0)
+                {
+                    MessageBox.Show(this, "No changes between names/imports/exports were found between the files.", "Packages seem identical");
+                    return;
+                }
+
+                ShowOnlyEditedTreeViewItems = true;
+                CurrentView = CurrentViewMode.Tree;
+            }
+            finally
+            {
+                DisposeCandidateStreams(foundCandidates);
+            }
         }
 
         private bool HasShaderCache() => PackageIsLoaded() && Pcc.Exports.Any(exp => exp.ClassName == "ShaderCache");
@@ -9821,9 +10628,25 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void CompactShaderCache()
         {
+            if (Pcc is null)
+            {
+                return;
+            }
+
+            IMEPackage targetPcc = Pcc;
             IsBusy = true;
             BusyText = "Compacting local ShaderCaches";
-            Task.Run(() => ShaderCacheManipulator.CompactSeekFreeShaderCaches(Pcc)).ContinueWithOnUIThread(_ => IsBusy = false);
+            Task.Run(() => ShaderCacheManipulator.CompactSeekFreeShaderCaches(targetPcc)).ContinueWithOnUIThread(task =>
+            {
+                if (ReferenceEquals(Pcc, targetPcc))
+                {
+                    IsBusy = false;
+                }
+                if (task.IsFaulted && IsLoaded)
+                {
+                    MessageBox.Show(this, $"Error compacting ShaderCaches:\n{task.Exception?.Flatten().InnerException?.Message}", "Compact SeekFreeShaderCache");
+                }
+            });
         }
 
         private void ShowExportMetadataInTree_Clicked(object sender, RoutedEventArgs e)
@@ -9847,25 +10670,31 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             PreserveLiveFilterExpansion();
-            UpdateTreeViewEditedVisibility(AllTreeViewNodesX[0], isRoot: true);
+            UpdateTreeViewEditedVisibility(AllTreeViewNodesX[0], new HashSet<TreeViewEntry>(), isRoot: true);
         }
 
-        private bool UpdateTreeViewEditedVisibility(TreeViewEntry node, bool isRoot = false)
+        private bool UpdateTreeViewEditedVisibility(TreeViewEntry node, HashSet<TreeViewEntry> visited, bool isRoot = false)
         {
+            if (node is null || !visited.Add(node))
+            {
+                return false;
+            }
+
             bool hasVisibleDescendant = false;
             foreach (TreeViewEntry child in node.Sublinks)
             {
-                hasVisibleDescendant |= UpdateTreeViewEditedVisibility(child);
+                hasVisibleDescendant |= UpdateTreeViewEditedVisibility(child, visited);
             }
 
             bool isEditedEntry = IsEditedTreeEntry(node.Entry);
+            bool hasTreeLiveFilter = HasActiveLiveFilterForView(CurrentViewMode.Tree);
 
             bool isVisible = isRoot
-                             || ((!ShowOnlyEditedTreeViewItems || isEditedEntry) && MatchesLiveFilter(node.Entry))
+                             || ((!ShowOnlyEditedTreeViewItems || isEditedEntry) && MatchesLiveFilterForView(node.Entry, CurrentViewMode.Tree))
                              || hasVisibleDescendant;
             node.IsVisibleInTree = isVisible;
 
-            if (ShowOnlyEditedTreeViewItems || LiveFilterMatches != null)
+            if (ShowOnlyEditedTreeViewItems || hasTreeLiveFilter)
             {
                 node.IsExpanded = isRoot || hasVisibleDescendant;
             }
@@ -10014,6 +10843,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 if (replacement == null || replacement.UIndex == 0)
                     return;
 
+                IMEPackage targetPcc = Pcc;
                 BusyText = "Replacing references...";
                 IsBusy = true;
 
@@ -10022,15 +10852,32 @@ namespace LegendaryExplorer.Tools.PackageEditor
 #pragma warning restore CS0618
                     prevTask =>
                     {
-                        IsBusy = false;
-                        MessageBox.Show($"Replaced {prevTask.Result} reference links.");
+                        if (ReferenceEquals(Pcc, targetPcc))
+                        {
+                            IsBusy = false;
+                        }
+                        if (!IsLoaded)
+                        {
+                            return;
+                        }
+                        if (prevTask.IsFaulted)
+                        {
+                            MessageBox.Show(this, $"Error replacing references:\n{prevTask.Exception?.Flatten().InnerException?.Message}", "Replace references");
+                            return;
+                        }
+                        if (!prevTask.IsCanceled)
+                        {
+                            MessageBox.Show(this, $"Replaced {prevTask.Result} reference links.");
+                        }
                     });
             }
         }
 
         public void LoadFileFromStream(Stream packageStream, string associatedFilePath, int goToIndex = 0, string goToEntry = null)
         {
+            if (JPEXLauncherTab_JPEXLauncher?.CanClose() == false) return;
             if (MaterialGraphEditorTab_MaterialGraphLoader?.ConfirmLeave(null) == false) return;
+            JPEXLauncherTab_JPEXLauncher?.ClearPackageDrafts();
             // Todo: Maybe prompt if there are pending changes to the current package?
             try
             {
@@ -10051,6 +10898,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 StatusBar_LeftMostText.Text = "Failed to load " + associatedFilePath;
                 MessageBox.Show($"Error loading {associatedFilePath}:\n{e.Message}");
+                IsLoadingFile = false;
                 IsBusy = false;
                 IsBusyTaskbar = false;
                 //throw e;
@@ -10059,7 +10907,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         public void PropogateRecentsChange(string propogationSource, IEnumerable<RecentsControl.RecentItem> newRecents)
         {
-            RecentsController.PropogateRecentsChange(false, newRecents);
+            if (_enableRecents)
+            {
+                RecentsController.PropogateRecentsChange(false, newRecents);
+            }
         }
 
         public string Toolname => "PackageEditor";

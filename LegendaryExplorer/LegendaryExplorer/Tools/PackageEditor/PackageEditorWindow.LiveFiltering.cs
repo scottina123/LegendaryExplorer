@@ -19,16 +19,24 @@ public partial class PackageEditorWindow
     private CancellationTokenSource _liveFilterCancellation;
     private Dictionary<TreeViewEntry, bool> _expansionBeforeLiveFilter;
     private bool _liveFilteringInitialized;
+    private bool _suppressLiveFilterTextChanged;
+    private CurrentViewMode? _liveFilterView;
     private IReadOnlySet<object> _liveFilterMatches;
 
-    // Keep the underlying lists intact: their positions are used as package indices by navigation.
+    // Exposed for tests and cross-view filtering checks.
     public IReadOnlySet<object> LiveFilterMatches
     {
         get => _liveFilterMatches;
         private set => SetProperty(ref _liveFilterMatches, value);
     }
 
-    private void LiveFilter_TextChanged(object sender, TextChangedEventArgs e) => ScheduleLiveFilter();
+    private void LiveFilter_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_suppressLiveFilterTextChanged)
+        {
+            ScheduleLiveFilter();
+        }
+    }
 
     private void LiveFilterSettingChanged(object sender, PropertyChangedEventArgs e)
     {
@@ -48,7 +56,17 @@ public partial class PackageEditorWindow
         }
     }
 
-    private async void ScheduleLiveFilter() => await UpdateLiveFilterAsync();
+    private async void ScheduleLiveFilter()
+    {
+        try
+        {
+            await UpdateLiveFilterAsync();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Live filter failed: {ex}");
+        }
+    }
 
     private void CancelLiveFilter()
     {
@@ -71,9 +89,20 @@ public partial class PackageEditorWindow
             || (objectName.Length == 0 && uiIndexText.Length == 0 && indexText.Length == 0 && stringRefText.Length == 0))
         {
             bool wasFiltering = LiveFilterMatches != null;
+            _liveFilterView = null;
             LiveFilterMatches = null;
             if (wasFiltering)
-                ApplyTreeViewEditedFilter();
+            {
+                if (CurrentView == CurrentViewMode.Tree || _expansionBeforeLiveFilter != null)
+                {
+                    ApplyTreeViewEditedFilter();
+                }
+
+                if (CurrentView != CurrentViewMode.Tree)
+                {
+                    RefreshLeftSideList();
+                }
+            }
             return;
         }
 
@@ -96,10 +125,14 @@ public partial class PackageEditorWindow
             var resolvedText = new Dictionary<int, string>();
             var usages = new List<EntryStringPair>();
             var batchTime = Stopwatch.StartNew();
-            // Snapshot the collection because package updates can arrive while yielding to the UI.
-            object[] candidates = view == CurrentViewMode.Names
-                ? NamesList.Cast<object>().ToArray()
-                : package.Exports.Cast<object>().Concat(package.Imports).ToArray();
+            // Snapshot only the collection relevant to the active view because package updates can arrive while yielding to the UI.
+            object[] candidates = view switch
+            {
+                CurrentViewMode.Names => NamesList.Cast<object>().ToArray(),
+                CurrentViewMode.Imports => package.Imports.Cast<object>().ToArray(),
+                CurrentViewMode.Exports => package.Exports.Cast<object>().ToArray(),
+                _ => package.Exports.Cast<object>().Concat(package.Imports).ToArray()
+            };
             foreach (object candidate in candidates)
             {
                 token.ThrowIfCancellationRequested();
@@ -119,7 +152,7 @@ public partial class PackageEditorWindow
                 {
                     matchesQuery = (indexText.Length == 0 || entry.UIndex == index)
                         && (uiIndexText.Length == 0 || (uiIndex.HasValue && MatchesObjectUiIndex(entry, uiIndex.Value)))
-                        && entry.ObjectName.Instanced.Contains(objectName, StringComparison.InvariantCultureIgnoreCase);
+                        && (objectName.Length == 0 || entry.ObjectName.Instanced.Contains(objectName, StringComparison.InvariantCultureIgnoreCase));
                     if (matchesQuery && stringRefText.Length > 0)
                     {
                         usages.Clear();
@@ -143,8 +176,16 @@ public partial class PackageEditorWindow
             token.ThrowIfCancellationRequested();
             if (ReferenceEquals(package, Pcc) && view == CurrentView)
             {
+                _liveFilterView = view;
                 LiveFilterMatches = matches;
-                ApplyTreeViewEditedFilter();
+                if (view == CurrentViewMode.Tree)
+                {
+                    ApplyTreeViewEditedFilter();
+                }
+                else
+                {
+                    RefreshLeftSideList();
+                }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -159,15 +200,29 @@ public partial class PackageEditorWindow
         }
     }
 
+    private bool HasActiveLiveFilterForView(CurrentViewMode view) =>
+        LiveFilterMatches != null && _liveFilterView == view;
+
     private bool MatchesLiveFilter(object item) => LiveFilterMatches == null || LiveFilterMatches.Contains(item);
+
+    private bool MatchesLiveFilterForView(object item, CurrentViewMode view) =>
+        !HasActiveLiveFilterForView(view) || LiveFilterMatches.Contains(item);
 
     private void PreserveLiveFilterExpansion()
     {
-        if (LiveFilterMatches != null)
+        if (AllTreeViewNodesX.Count == 0)
         {
-            _expansionBeforeLiveFilter ??= [];
-            foreach (TreeViewEntry node in AllTreeViewNodesX[0].FlattenTree())
-                _expansionBeforeLiveFilter.TryAdd(node, node.IsExpanded);
+            return;
+        }
+
+        if (HasActiveLiveFilterForView(CurrentViewMode.Tree))
+        {
+            if (_expansionBeforeLiveFilter == null)
+            {
+                _expansionBeforeLiveFilter = [];
+                foreach (TreeViewEntry node in AllTreeViewNodesX[0].FlattenTree())
+                    _expansionBeforeLiveFilter.TryAdd(node, node.IsExpanded);
+            }
         }
         else if (_expansionBeforeLiveFilter != null)
         {

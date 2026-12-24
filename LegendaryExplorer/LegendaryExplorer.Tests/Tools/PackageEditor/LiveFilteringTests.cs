@@ -214,11 +214,15 @@ public class LiveFilteringTests
             var dialogueName = window.NamesList.Single(name => name.Name == "VO_692097_f_Play");
             Assert.IsTrue(window.LiveFilterMatches.SetEquals([dialogueName]));
             var list = (ListBox)window.FindName("LeftSide_ListView");
-            Assert.AreEqual(package.NameCount, list.Items.Count, "Filtering must preserve the package's index mapping.");
+            Assert.AreEqual(1, list.Items.Count, "Live filtering must filter the ListView items directly so UI virtualization stays intact.");
+            Assert.AreSame(dialogueName, list.Items[0]);
+            Assert.IsTrue(window.GoToNumber(dialogueName.Index), "GoToNumber must navigate by package name index even when the list is filtered.");
+            Assert.AreSame(dialogueName, list.SelectedItem);
             index.Text = dialogueName.Index.ToString();
             window.StringRefSearchText = "692097";
             Apply();
             Assert.IsTrue(window.LiveFilterMatches.SetEquals([dialogueName]));
+            Assert.AreEqual(1, list.Items.Count);
 
             list.Measure(new Size(600, 600));
             list.Arrange(new Rect(0, 0, 600, 600));
@@ -226,7 +230,8 @@ public class LiveFilteringTests
             Flush();
             Assert.AreEqual(Visibility.Visible, ((ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(dialogueName)).Visibility);
             var hiddenName = window.NamesList.First(name => name != dialogueName);
-            Assert.AreEqual(Visibility.Collapsed, ((ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(hiddenName)).Visibility);
+            Assert.IsNull(list.ItemContainerGenerator.ContainerFromItem(hiddenName),
+                "Filtered-out names must not allocate ListBoxItem containers.");
 
             // A query waiting for its debounce must be canceled when the window closes.
             Task closingQuery = window.UpdateLiveFilterAsync();

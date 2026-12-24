@@ -249,12 +249,12 @@
             <MenuItem Header="Trash children" ToolTip="Converts this entry's children into empty data without trashing the entry itself" Command="{Binding TrashChildrenCommand}" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Header="Set all object indexes in this tree to 0 " Command="{Binding SetIndicesInTreeToZeroCommand}" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Header="Export..." IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
-                <MenuItem Header="Embedded file(s)" Command="{Binding ExportEmbeddedFileCommand}" ToolTip="{Binding Converter={StaticResource EmbeddedFileToolTipConverter}, ConverterParameter='Export'}" SharedUI:Bindings.VisibilityToEnabled="True"/>
+                <MenuItem Header="Embedded file(s)" Command="{Binding ExportEmbeddedFileCommand}" ToolTip="{Binding ActiveSelectedEntry, Converter={StaticResource EmbeddedFileToolTipConverter}, ConverterParameter='Export'}" SharedUI:Bindings.VisibilityToEnabled="True"/>
                 <MenuItem Header="Complete export data"  Command="{Binding ExportAllDataCommand}" ToolTip="Export all export data (properties + binary) to a .bin file. This is not for porting data across files, this is for advanced users only!"/>
                 <MenuItem Header="Binary data only"   Command="{Binding ExportBinaryDataCommand}" ToolTip="Export only binary data (bytes after properties) to a .bin file. This is not for porting data across files, this is for advanced users only!"/>
             </MenuItem>
             <MenuItem Header="Import..." IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
-                <MenuItem Header="Embedded file*" Command="{Binding ImportEmbeddedFileCommand}" ToolTip="{Binding Converter={StaticResource EmbeddedFileToolTipConverter}, ConverterParameter='Import'}" SharedUI:Bindings.VisibilityToEnabled="True"/>
+                <MenuItem Header="Embedded file*" Command="{Binding ImportEmbeddedFileCommand}" ToolTip="{Binding ActiveSelectedEntry, Converter={StaticResource EmbeddedFileToolTipConverter}, ConverterParameter='Import'}" SharedUI:Bindings.VisibilityToEnabled="True"/>
                 <MenuItem Header="Complete export data*"  Command="{Binding ImportAllDataCommand}" ToolTip="Import a .bin file and replace the contents of this export. This does NOT relink the data - this is for advanced users only!"/>
                 <MenuItem Header="Binary data only*"  Command="{Binding ImportBinaryDataCommand}" ToolTip="Import a .bin file and replace only the binary section of this export. This does NOT relink the data - this is for advanced users only!"/>
             </MenuItem>
@@ -280,7 +280,6 @@
         <KeyBinding Key="Left" Modifiers="Alt" Command="{Binding TabLeftCommand}"/>
         <KeyBinding Key="P" Modifiers="Ctrl" Command="{Binding PopoutCurrentViewCommand}"/>
         <KeyBinding Key="A" Modifiers="Ctrl+Shift" Command="{Binding AddNameCommand}"/>
-        <KeyBinding Key="Delete" Command="{Binding DeleteEntryCommand}"/>
     </Window.InputBindings>
     <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
         <DockPanel>
@@ -391,7 +390,7 @@
                     <MenuItem Name="ShowImpExpPrefixes_MenuItem" Header="Show Imp/Exp entry prefixes" Click="ShowImpExpPrefix_Clicked" StaysOpenOnClick="True" IsChecked="{Binding Path=(appsettings:Settings.PackageEditor_ShowImpExpPrefix)}" ToolTip="Changes the treeview of Package Editor to display/hide the (Imp)/(Exp) text"/>
                     <MenuItem Name="ShowMetadata_MenuItem" Header="Show metadata in tree (if available)" Click="ShowExportMetadataInTree_Clicked" StaysOpenOnClick="True" IsChecked="{Binding Path=(appsettings:Settings.PackageEditor_ShowTreeEntrySubText)}" ToolTip="Adds a second line to items in the tree if the export has additional information, such as Tag property or WwiseStream TLK reference"/>
                     <MenuItem Name="ShowExportIcons_MenuItem" Header="Show Export Icons" Click="ShowExportIcons_Click" StaysOpenOnClick="True" IsChecked="{Binding Path=(appsettings:Settings.PackageEditor_ShowExportTypeIcons)}" ToolTip="Toggles display of icons that visually distinguish class types in the tree view"/>
-                    <MenuItem Name="ShowOnlyEditedTreeViewItems_MenuItem" Header="Show only edited objects in tree view" Click="ShowOnlyEditedTreeViewItems_Clicked" IsCheckable="True" StaysOpenOnClick="True" IsChecked="{Binding ShowOnlyEditedTreeViewItems, Mode=OneWay}" ToolTip="Shows only edited imports/exports and any parent branches needed to reach them while in tree view"/>
+                    <MenuItem Name="ShowOnlyEditedTreeViewItems_MenuItem" Header="Show only edited objects in tree view" Click="ShowOnlyEditedTreeViewItems_Clicked" StaysOpenOnClick="True" IsChecked="{Binding ShowOnlyEditedTreeViewItems, Mode=OneWay}" ToolTip="Shows only edited imports/exports and any parent branches needed to reach them while in tree view"/>
                     <MenuItem Name="PropertyParsing_UnknownArrayAsObj_MenuItem" Header="Parse Unknown array types as objects instead of int" Click="PropertyParsing_UnknownArrayAsObj_Click" StaysOpenOnClick="True" IsChecked="{Binding Path=(appsettings:Settings.Global_PropertyParsing_ParseUnknownArrayTypeAsObject)}" ToolTip="Return unknown array types as object arrays instead of integer. This only affects parsing and resolving of values."/>
                     <MenuItem Header="Binary Interpreter">
                         <MenuItem Name="BinaryInterpreterWPF_AlwaysAutoParse_MenuItem" Header="Auto-parse generic scans > 20KB" Click="BinaryInterpreterWPF_AlwaysAutoParse_Click" StaysOpenOnClick="True" IsChecked="{Binding Path=(appsettings:Settings.BinaryInterpreter_SkipAutoParseSizeCheck)}" ToolTip="Automatically parse exports that use Generic Scan that are larger than 20KB.&#10;By default, this is disabled to improve performance"/>
@@ -532,18 +531,9 @@
                     <TextBlock Name="Goto_Preview_TextBox" VerticalAlignment="Center" Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" Margin="5,0,0,0"/>
                 </ToolBar>
                 <controls:ListBoxScroll x:Name="LeftSide_ListView" Grid.Column="0" Grid.Row="1" IsTextSearchEnabled="True" SelectionChanged="LeftSide_SelectedItemChanged" PreviewMouseRightButtonDown="LeftSide_ListView_PreviewMouseRightButtonDown" SelectionMode="Extended" ItemsSource="{Binding LeftSideList_ItemsSource}" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling" AlternationCount="2" HorizontalContentAlignment="Stretch" Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
-                    <controls:ListBoxScroll.ItemContainerStyle>
-                        <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-                            <Setter Property="Visibility">
-                                <Setter.Value>
-                                    <MultiBinding Converter="{StaticResource LiveFilterVisibilityConverter}">
-                                        <Binding/>
-                                        <Binding Path="Data.LiveFilterMatches" Source="{StaticResource bindingProxy}"/>
-                                    </MultiBinding>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </controls:ListBoxScroll.ItemContainerStyle>
+                    <controls:ListBoxScroll.InputBindings>
+                        <KeyBinding Key="Delete" Command="{Binding DeleteEntryCommand}"/>
+                    </controls:ListBoxScroll.InputBindings>
                     <controls:ListBoxScroll.Resources>
                         <DataTemplate DataType="{x:Type SharedUI:IndexedName}">
                             <Grid ContextMenu="{StaticResource EntryContextMenu}" Background="Transparent">
@@ -620,9 +610,12 @@
 
                 </controls:ListBoxScroll>
                 <TreeView x:Name="LeftSide_TreeView" Grid.Column="0" Grid.Row="1" FontFamily="{DynamicResource AudemusDataFont}" FontSize="{DynamicResource AudemusDataFontSize}" Visibility="Collapsed" dd:DragDrop.IsDragSource="True" dd:DragDrop.IsDropTarget="True" dd:DragDrop.DropHandler="{Binding}" ItemsSource="{Binding AllTreeViewNodesX}" FocusManager.IsFocusScope="True" VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Standard" Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
+                    <TreeView.InputBindings>
+                        <KeyBinding Key="Delete" Command="{Binding DeleteEntryCommand}"/>
+                    </TreeView.InputBindings>
                     <TreeView.Resources>
                         <HierarchicalDataTemplate DataType="{x:Type SharedUI:TreeViewEntry}" ItemsSource="{Binding Sublinks}">
-                            <controls:TreeViewEntryContainer ContextMenu="{StaticResource EntryContextMenu}" Background="Transparent" Padding="{Binding Path=(SharedUI:TouchComfySettings.TreeViewMargin)}" PreviewMouseLeftButtonDown="TreeEntryContainer_PreviewMouseLeftButtonDown" PreviewMouseRightButtonDown="TreeEntryContainer_PreviewMouseRightButtonDown">
+                            <controls:TreeViewEntryContainer ContextMenu="{StaticResource EntryContextMenu}" Padding="{Binding Path=(SharedUI:TouchComfySettings.TreeViewMargin)}" PreviewMouseLeftButtonDown="TreeEntryContainer_PreviewMouseLeftButtonDown" PreviewMouseRightButtonDown="TreeEntryContainer_PreviewMouseRightButtonDown">
                                 <controls:TreeViewEntryContainer.Style>
                                     <Style TargetType="{x:Type controls:TreeViewEntryContainer}">
                                         <Setter Property="Background" Value="Transparent"/>
@@ -637,12 +630,12 @@
                                         </Style.Triggers>
                                     </Style>
                                 </controls:TreeViewEntryContainer.Style>
-                                <controls:TreeViewEntryContainer.ToolTip>TestTrigger</controls:TreeViewEntryContainer.ToolTip>
                                 <DockPanel>
 
-                                    <TextBlock DockPanel.Dock="Bottom" Text="{Binding SubText}"  FontSize="10" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="300" HorizontalAlignment="Left"  Visibility="{Binding SubText, Converter={StaticResource NullVisibilityConverter}}" >
+                                    <TextBlock DockPanel.Dock="Bottom" Text="{Binding SubText}"  FontSize="10" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="300" HorizontalAlignment="Left"  Visibility="{Binding SubText, Converter={StaticResource NullVisibilityConverter}}" >
                                         <TextBlock.Style>
                                             <Style TargetType="{x:Type TextBlock}">
+                                                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                                                 <Style.Triggers>
                                                     <MultiDataTrigger>
                                                         <MultiDataTrigger.Conditions>

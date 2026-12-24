@@ -35,10 +35,15 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
 
             var behavior = (NodeReferenceTreeWPFSelectionBehavior)d;
             var tree = behavior.AssociatedObject;
+            if (tree is null || behavior._isCleanedUp || behavior._isUnloaded)
+            {
+                return;
+            }
 
             var nodeDynasty = new List<ReferenceTreeWPF> { newNode };
+            var visited = new HashSet<ReferenceTreeWPF> { newNode };
             var parent = newNode.Parent;
-            while (parent != null)
+            while (parent != null && visited.Add(parent))
             {
                 nodeDynasty.Insert(0, parent);
                 parent = parent.Parent;
@@ -80,7 +85,7 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
             }
 
             currentParent.ApplyTemplate();
-            var itemsPresenter = (ItemsPresenter)currentParent.Template.FindName("ItemsHost", currentParent);
+            var itemsPresenter = currentParent.Template?.FindName("ItemsHost", currentParent) as ItemsPresenter;
             if (itemsPresenter != null)
             {
                 itemsPresenter.ApplyTemplate();
@@ -140,26 +145,39 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
         }
 
         private bool _isCleanedUp;
+        private bool _isUnloaded;
 
         private void Cleanup()
         {
             if (!_isCleanedUp)
             {
                 _isCleanedUp = true;
-                AssociatedObject.SelectedItemChanged -= OnTreeViewSelectedItemChanged;
-                AssociatedObject.Unloaded -= AssociatedObjectOnUnloaded;
+                if (AssociatedObject is not null)
+                {
+                    AssociatedObject.SelectedItemChanged -= OnTreeViewSelectedItemChanged;
+                    AssociatedObject.Loaded -= AssociatedObjectOnLoaded;
+                    AssociatedObject.Unloaded -= AssociatedObjectOnUnloaded;
+                }
             }
         }
         protected override void OnAttached()
         {
             base.OnAttached();
+            _isCleanedUp = false;
+            _isUnloaded = false;
+            AssociatedObject.Loaded += AssociatedObjectOnLoaded;
             AssociatedObject.Unloaded += AssociatedObjectOnUnloaded;
             AssociatedObject.SelectedItemChanged += OnTreeViewSelectedItemChanged;
         }
 
+        private void AssociatedObjectOnLoaded(object sender, RoutedEventArgs e)
+        {
+            _isUnloaded = false;
+        }
+
         private void AssociatedObjectOnUnloaded(object sender, RoutedEventArgs e)
         {
-            Cleanup();
+            _isUnloaded = true;
         }
 
         protected override void OnDetaching()
@@ -170,6 +188,10 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
 
         private void OnTreeViewSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
+            if (_isUnloaded || _isCleanedUp)
+            {
+                return;
+            }
             SelectedItem = e.NewValue as ReferenceTreeWPF;
         }
 

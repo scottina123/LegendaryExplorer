@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 
@@ -43,6 +44,8 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
 
         // max heap keeps the highest sorting item at the top of the heap, without any requirment to exactly sort the remaining items
         private static readonly perMaxHeap<perDispatcherItemPair> _priorityQueue = new perMaxHeap<perDispatcherItemPair>();
+        private static long _nextSequence;
+        private static bool _isProcessingQueue;
 
         // Add a new operation to the queue, with the default priority
         public static void AddToQueue(Action action)
@@ -65,11 +68,24 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
         // An operation may result in more items being added to the queue, which will be executed in the appropriate order.
         public static async Task ProcessQueueAsync()
         {
-            while (_priorityQueue.Any())
+            if (_isProcessingQueue || UIDispatcher is null)
             {
-                // remove brings the next highest item to the top of the heap
-                var pair = _priorityQueue.Remove();
-                await RunAsync(pair.Action, pair.DispatcherPriority);
+                return;
+            }
+
+            _isProcessingQueue = true;
+            try
+            {
+                while (_priorityQueue.Any())
+                {
+                    // remove brings the next highest item to the top of the heap
+                    var pair = _priorityQueue.Remove();
+                    await RunAsync(pair.Action, pair.DispatcherPriority);
+                }
+            }
+            finally
+            {
+                _isProcessingQueue = false;
             }
         }
 
@@ -84,8 +100,7 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
                 DispatcherPriority = dispatcherPriority;
 
                 // calculate ItemIndex so that items added earlier sort higher in the heap
-                // no need to worry about Ticks overflowing, ~100 billion days ought to be sufficient
-                ItemIndex = long.MaxValue - DateTime.UtcNow.Ticks;
+                ItemIndex = long.MaxValue - Interlocked.Increment(ref _nextSequence);
             }
 
             public Action Action { get; }

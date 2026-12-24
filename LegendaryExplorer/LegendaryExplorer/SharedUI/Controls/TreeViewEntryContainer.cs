@@ -10,7 +10,8 @@ namespace LegendaryExplorer.SharedUI.Controls
         public TreeViewEntryContainer() : base()
         {
 #if DEBUG
-            // debug only builds for now
+            // debug only builds for now; a placeholder tooltip triggers ToolTipOpening
+            ToolTip = "TestTrigger";
             ToolTipOpening += OnToolTipOpening;
 #endif
         }

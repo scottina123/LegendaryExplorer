@@ -27,6 +27,11 @@ internal sealed partial class NameTlkLookup(Func<int, string> resolveStringRef)
 
     public static int? GetStringRef(string name)
     {
+        if (string.IsNullOrEmpty(name))
+        {
+            return null;
+        }
+
         Match match = DialogueNamePattern().Match(name);
         return match.Success && int.TryParse(match.Groups["id"].Value, out int id) && id > 0 ? id : null;
     }

@@ -40,7 +40,7 @@ namespace LegendaryExplorer.SharedUI.Converters
             if (value.ToString() == (string)parameter)
             {
                 // Use system highlight color for theme support
-                return (SolidColorBrush)Application.Current.FindResource(SystemColors.HighlightBrushKey);
+                return Application.Current?.TryFindResource(SystemColors.HighlightBrushKey) as Brush ?? Brushes.Transparent;
             }
             return Brushes.Transparent;
         }
@@ -68,12 +68,17 @@ namespace LegendaryExplorer.SharedUI.Converters
 
             //attempt to find type
             ReadOnlySpan<byte> data = export.DataReadOnly;
+            if (data.Length < 4)
+            {
+                return "";
+            }
             int importindex = EndianReader.ToInt32(data.Slice(data.Length - 4), export.FileRef.Endian);
-            if (export.FileRef.GetEntry(importindex) is ImportEntry imp)
+            IEntry referencedEntry = export.FileRef.GetEntry(importindex);
+            if (referencedEntry is ImportEntry imp)
             {
                 return $" ({imp.ObjectName.Instanced})";
             }
-            if (export.FileRef.GetEntry(importindex) is ExportEntry exp)
+            if (referencedEntry is ExportEntry exp)
             {
                 return $" [{exp.ObjectName.Instanced}]";
             }
@@ -91,7 +96,7 @@ namespace LegendaryExplorer.SharedUI.Converters
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
         {
-            if (Settings.PackageEditor_ShowExportTypeIcons && value is ExportEntry { IsDefaultObject: false } exp && PackageEditorWindow.ExportIconTypes.Contains(exp.ClassName))
+            if (Settings.PackageEditor_ShowExportTypeIcons && value is ExportEntry { IsDefaultObject: false } exp)
             {
                 switch (exp.ClassName)
                 {
@@ -155,7 +160,7 @@ namespace LegendaryExplorer.SharedUI.Converters
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
         {
-            if (Settings.PackageEditor_ShowExportTypeIcons && value is ExportEntry exp && (exp.IsDefaultObject || PackageEditorWindow.ExportIconTypes.Contains(exp.ClassName)))
+            if (Settings.PackageEditor_ShowExportTypeIcons && value is ExportEntry exp && (exp.IsDefaultObject || PackageEditorWindow.ExportIconTypesSet.Contains(exp.ClassName)))
             {
                 return Visibility.Visible;
             }

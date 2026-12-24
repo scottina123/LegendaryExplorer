@@ -71,7 +71,7 @@ namespace LegendaryExplorerCore.Packages
             }
             else
             {
-                this[exp.idxLink].Children.Add(exports.Count);
+                this[link]?.Children.Add(exports.Count);
             }
         }
 
@@ -86,7 +86,7 @@ namespace LegendaryExplorerCore.Packages
             }
             else
             {
-                this[link].Children.Add(-imports.Count);
+                this[link]?.Children.Add(-imports.Count);
             }
         }
 
@@ -100,9 +100,18 @@ namespace LegendaryExplorerCore.Packages
 
         public IEnumerable<IEntry> GetDirectChildrenOf(int uIndex)
         {
-            foreach (int i in this[uIndex])
+            EntryTreeNode node = this[uIndex];
+            if (node is null)
             {
-                yield return this[i].Data;
+                yield break;
+            }
+
+            foreach (int i in node)
+            {
+                if (this[i] is { } child)
+                {
+                    yield return child.Data;
+                }
             }
         }
 
@@ -111,13 +120,40 @@ namespace LegendaryExplorerCore.Packages
         public List<IEntry> FlattenTreeOf(int uIndex, bool includeRoot = true)
         {
             var entries = new List<IEntry>();
+            EntryTreeNode rootNode = this[uIndex];
+            if (rootNode is null)
+            {
+                return entries;
+            }
+
+            var visited = new HashSet<int> { uIndex };
             if (includeRoot)
             {
-                entries.Add(this[uIndex].Data);
+                entries.Add(rootNode.Data);
             }
-            foreach (int i in this[uIndex])
+
+            var stack = new Stack<EntryTreeNode>();
+            for (int i = rootNode.Children.Count - 1; i >= 0; i--)
             {
-                entries.AddRange(FlattenTreeOf(i));
+                int childIdx = rootNode.Children[i];
+                if (visited.Add(childIdx) && this[childIdx] is { } childNode)
+                {
+                    stack.Push(childNode);
+                }
+            }
+
+            while (stack.Count > 0)
+            {
+                EntryTreeNode current = stack.Pop();
+                entries.Add(current.Data);
+                for (int i = current.Children.Count - 1; i >= 0; i--)
+                {
+                    int childIdx = current.Children[i];
+                    if (visited.Add(childIdx) && this[childIdx] is { } childNode)
+                    {
+                        stack.Push(childNode);
+                    }
+                }
             }
 
             return entries;
@@ -125,7 +161,7 @@ namespace LegendaryExplorerCore.Packages
 
         public IEntry GetEntry(int uIndex)
         {
-            return this[uIndex].Data;
+            return this[uIndex]?.Data;
         }
 
         public IEnumerator<IEntry> GetEnumerator()

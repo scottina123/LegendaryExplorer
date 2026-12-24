@@ -110,6 +110,12 @@ public static class PackageEditorOpenInTools
 
     public static bool TryGetSequenceEditorTargetExport(ExportEntry export, [NotNullWhen(true)] out ExportEntry sequenceTarget)
     {
+        if (export is null)
+        {
+            sequenceTarget = null;
+            return false;
+        }
+
         if (export.IsA("Sequence"))
         {
             if (export.Parent is ExportEntry parent && parent.IsA("SequenceReference"))
@@ -128,7 +134,8 @@ public static class PackageEditorOpenInTools
             return true;
         }
 
-        for (ExportEntry current = export.Parent as ExportEntry; current is not null; current = current.Parent as ExportEntry)
+        var visited = new HashSet<ExportEntry> { export };
+        for (ExportEntry current = export.Parent as ExportEntry; current is not null && visited.Add(current); current = current.Parent as ExportEntry)
         {
             if (current.IsA("SFXSceneShopGameData"))
             {
@@ -143,7 +150,8 @@ public static class PackageEditorOpenInTools
 
     public static bool TryGetSFXGalaxyEditorTargetExport(ExportEntry export, [NotNullWhen(true)] out ExportEntry galaxyMapTarget)
     {
-        if (export.Game is MEGame.LE2 or MEGame.LE3
+        if (export is not null
+            && export.Game is MEGame.LE2 or MEGame.LE3
             && SFXGalaxyEditorWindow.TryGetGalaxyObject(export, out ExportEntry mapObject))
         {
             galaxyMapTarget = mapObject;

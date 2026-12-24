@@ -55,7 +55,7 @@ namespace LegendaryExplorer.SharedUI
         /// <summary>
         /// Returns the game that this entry node is tied to
         /// </summary>
-        public MEGame Game => PackageRef?.Game ?? Entry.Game;
+        public MEGame Game => PackageRef?.Game ?? Entry?.Game ?? MEGame.Unknown;
 
         /*   {
               /* if (!IsProgramaticallySelecting && isSelected != value)
@@ -134,10 +134,16 @@ namespace LegendaryExplorer.SharedUI
 
         public void ExpandParents()
         {
-            if (Parent != null)
+            var ancestors = new Stack<TreeViewEntry>();
+            var visited = new HashSet<TreeViewEntry> { this };
+            for (TreeViewEntry parent = Parent; parent != null && visited.Add(parent); parent = parent.Parent)
             {
-                Parent.ExpandParents();
-                Parent.IsExpanded = true;
+                ancestors.Push(parent);
+            }
+
+            while (ancestors.Count > 0)
+            {
+                ancestors.Pop().IsExpanded = true;
             }
         }
 
@@ -149,6 +155,7 @@ namespace LegendaryExplorer.SharedUI
         {
             var nodes = new List<TreeViewEntry>();
             var nodesToVisit = new Stack<TreeViewEntry>();
+            var visited = new HashSet<TreeViewEntry> { this };
             nodesToVisit.Push(this);
 
             while (nodesToVisit.Count > 0)
@@ -160,7 +167,11 @@ namespace LegendaryExplorer.SharedUI
                 // same as the order exposed by Sublinks.
                 for (int i = node.Sublinks.Count - 1; i >= 0; i--)
                 {
-                    nodesToVisit.Push(node.Sublinks[i]);
+                    TreeViewEntry child = node.Sublinks[i];
+                    if (child is not null && visited.Add(child))
+                    {
+                        nodesToVisit.Push(child);
+                    }
                 }
             }
 
@@ -226,6 +237,7 @@ namespace LegendaryExplorer.SharedUI
         {
             if (e.PropertyName == nameof(ExportEntry.HeaderChanged))
             {
+                _cachedDisplayName = null;
                 OnPropertyChanged(nameof(HasArchetype));
                 OnPropertyChanged(nameof(CanCreateSubsequence));
                 OnPropertyChanged(nameof(CanAddInterpChild));
@@ -233,10 +245,16 @@ namespace LegendaryExplorer.SharedUI
                 RefreshOpenInToolActions();
             }
             else if (e.PropertyName == nameof(ExportEntry.DataChanged)
-                     && Entry is ExportEntry export
-                     && PackageEditorOpenInTools.DependsOnExportData(export))
+                     && Entry is ExportEntry export)
             {
-                RefreshOpenInToolActions();
+                if (BinaryInterpreterWPF.IsNativePropertyType(export.ClassName))
+                {
+                    _cachedDisplayName = null;
+                }
+                if (PackageEditorOpenInTools.DependsOnExportData(export))
+                {
+                    RefreshOpenInToolActions();
+                }
             }
 
             if (_alwaysShowSubText || Settings.PackageEditor_ShowTreeEntrySubText)
@@ -254,6 +272,7 @@ namespace LegendaryExplorer.SharedUI
 
         public void RefreshDisplayName()
         {
+            _cachedDisplayName = null;
             OnPropertyChanged(nameof(DisplayName));
         }
 
@@ -273,6 +292,8 @@ namespace LegendaryExplorer.SharedUI
         }
 
         private readonly string _displayName;
+        private string _cachedDisplayName;
+        private bool _cachedShowImpExpPrefix;
         public string DisplayName
         {
             get
@@ -280,24 +301,40 @@ namespace LegendaryExplorer.SharedUI
                 try
                 {
                     if (_displayName != null) return _displayName;
+                    bool showImpExpPrefix = Settings.PackageEditor_ShowImpExpPrefix;
+                    if (_cachedDisplayName != null && _cachedShowImpExpPrefix == showImpExpPrefix)
+                    {
+                        return _cachedDisplayName;
+                    }
+
+                    if (Entry == null) return string.Empty;
                     string returnvalue = $"{UIndex} {Entry.ObjectName.Instanced}";
-                    if (Settings.PackageEditor_ShowImpExpPrefix)
+                    if (showImpExpPrefix)
                     {
                         string type = UIndex < 0 ? "(Imp) " : "(Exp) ";
                         returnvalue = type + returnvalue;
                     }
 
                     string className = Entry.ClassName;
-                    if (Entry is ExportEntry exp && BinaryInterpreterWPF.IsNativePropertyType(Entry.ClassName))
+                    if (Entry is ExportEntry exp && BinaryInterpreterWPF.IsNativePropertyType(className))
                     {
                         // We can't do this in the subtext setter since:
                         // 1. Users might have that off
                         // 2. The display property is Init-Only
-                        var bin = ObjectBinary.From<UBoolProperty>(exp);
-                        if (bin.ArraySize > 1)
-                            className += $"[{bin.ArraySize}]";
+                        try
+                        {
+                            var bin = ObjectBinary.From<UBoolProperty>(exp);
+                            if (bin.ArraySize > 1)
+                                className += $"[{bin.ArraySize}]";
+                        }
+                        catch
+                        {
+                            // Truncated or malformed native property export; display base class name.
+                        }
                     }
                     returnvalue += $"({className})";
+                    _cachedShowImpExpPrefix = showImpExpPrefix;
+                    _cachedDisplayName = returnvalue;
                     return returnvalue;
                 }
                 catch (Exception)
@@ -323,8 +360,16 @@ namespace LegendaryExplorer.SharedUI
                     if (Entry is ExportEntry ee)
                     {
                         if (ee.IsDefaultObject) return null; // We don't have subtext on defaults.
+                        // Lazily parse the export's property block once per SubText computation
+                        // rather than re-deserializing it for every property lookup below.
+                        PropertyCollection cachedProps = null;
+                        PropertyCollection GetExportProps() => cachedProps ??= ee.GetProperties(packageCache: DefaultsLookupCache);
+                        string className = ee.ClassName;
+                        bool isNativeProperty = BinaryInterpreterWPF.IsNativePropertyType(className);
+                        bool hasStandardProperties = !ee.IsClass && !isNativeProperty && className is not ("Function" or "Const");
+
                         //Parse as export
-                        switch (ee.ClassName)
+                        switch (className)
                         {
                             case "Function":
                                 {
@@ -333,59 +378,76 @@ namespace LegendaryExplorer.SharedUI
                                     if (Entry.FileRef.Game == MEGame.ME3 || Entry.FileRef.Platform == MEPackage.GamePlatform.PS3 || Entry.Game.IsLEGame())
                                     {
                                         var flagOffset = Entry.Game.IsGame3() || Entry.FileRef.Platform == MEPackage.GamePlatform.PS3 ? 4 : 12;
-                                        var flags = EndianReader.ToInt32(data, data.Length - flagOffset, ee.FileRef.Endian);
-                                        var fs = new FlagValues(flags, UE3FunctionReader._flagSet);
-                                        _subtext = "";
-                                        if (fs.HasFlag("Static"))
+                                        if (data.Length >= flagOffset)
                                         {
-                                            if (_subtext != "") _subtext += " ";
-                                            _subtext = "Static";
-                                        }
-                                        if (fs.HasFlag("Native"))
-                                        {
-                                            if (_subtext != "") _subtext += " ";
-                                            _subtext += "Native";
-                                            var nativeBackOffset = !Entry.FileRef.Game.IsGame3() ? 3 : 2; // can be ps3 me1/me2
-                                            var nativeIndex = EndianReader.ToInt16(data, data.Length - nativeBackOffset - flagOffset, ee.FileRef.Endian);
-                                            if (nativeIndex > 0)
+                                            var flags = EndianReader.ToInt32(data, data.Length - flagOffset, ee.FileRef.Endian);
+                                            var fs = new FlagValues(flags, UE3FunctionReader._flagSet);
+                                            _subtext = "";
+                                            if (fs.HasFlag("Static"))
                                             {
-                                                _subtext += ", index " + nativeIndex;
+                                                _subtext = "Static";
                                             }
-                                        }
+                                            if (fs.HasFlag("Native"))
+                                            {
+                                                if (_subtext != "") _subtext += " ";
+                                                _subtext += "Native";
+                                                var nativeBackOffset = !Entry.FileRef.Game.IsGame3() ? 3 : 2; // can be ps3 me1/me2
+                                                int nativeOffset = data.Length - nativeBackOffset - flagOffset;
+                                                if (nativeOffset >= 0 && nativeOffset + 2 <= data.Length)
+                                                {
+                                                    var nativeIndex = EndianReader.ToInt16(data, nativeOffset, ee.FileRef.Endian);
+                                                    if (nativeIndex > 0)
+                                                    {
+                                                        _subtext += ", index " + nativeIndex;
+                                                    }
+                                                }
+                                            }
 
-                                        if (fs.HasFlag("Exec"))
-                                        {
-                                            if (_subtext != "") _subtext += " ";
-                                            _subtext += "Exec - console command";
-                                        }
+                                            if (fs.HasFlag("Exec"))
+                                            {
+                                                if (_subtext != "") _subtext += " ";
+                                                _subtext += "Exec - console command";
+                                            }
 
-                                        if (_subtext == "") _subtext = null;
+                                            if (_subtext == "") _subtext = null;
+                                        }
                                     }
                                     else if (Entry.Game.IsOTGame() || Entry.Game is MEGame.UDK) // ME1 / ME2
                                     {
                                         //This could be -14 if it's defined as Net... we would have to decompile the whole function to know though...
-                                        var flags = EndianReader.ToInt32(data, data.Length - 12, ee.FileRef.Endian);
-                                        var fs = new FlagValues(flags, UE3FunctionReader._flagSet);
-                                        if (fs.HasFlag("Exec"))
+                                        if (data.Length >= 12)
                                         {
-                                            _subtext = "Exec - console command";
-                                        }
-                                        else if (fs.HasFlag("Native"))
-                                        {
-                                            var nativeBackOffset = ee.FileRef.Game == MEGame.ME3 ? 6 : 7;
-                                            if (ee.Game is MEGame.UDK || ee.Game < MEGame.ME3 && ee.FileRef.Platform != MEPackage.GamePlatform.PS3)
+                                            var flags = EndianReader.ToInt32(data, data.Length - 12, ee.FileRef.Endian);
+                                            var fs = new FlagValues(flags, UE3FunctionReader._flagSet);
+                                            if (fs.HasFlag("Exec"))
                                             {
-                                                nativeBackOffset = 0xF;
+                                                _subtext = "Exec - console command";
                                             }
-                                            var nativeIndex = EndianReader.ToInt16(data, data.Length - nativeBackOffset,
-                                                ee.FileRef.Endian);
-                                            if (nativeIndex > 0)
+                                            else if (fs.HasFlag("Native"))
                                             {
-                                                _subtext = "Native, index " + nativeIndex;
-                                            }
-                                            else
-                                            {
-                                                _subtext = "Native";
+                                                var nativeBackOffset = ee.FileRef.Game == MEGame.ME3 ? 6 : 7;
+                                                if (ee.Game is MEGame.UDK || ee.Game < MEGame.ME3 && ee.FileRef.Platform != MEPackage.GamePlatform.PS3)
+                                                {
+                                                    nativeBackOffset = 0xF;
+                                                }
+                                                int nativeOffset = data.Length - nativeBackOffset;
+                                                if (nativeOffset >= 0 && nativeOffset + 2 <= data.Length)
+                                                {
+                                                    var nativeIndex = EndianReader.ToInt16(data, nativeOffset,
+                                                        ee.FileRef.Endian);
+                                                    if (nativeIndex > 0)
+                                                    {
+                                                        _subtext = "Native, index " + nativeIndex;
+                                                    }
+                                                    else
+                                                    {
+                                                        _subtext = "Native";
+                                                    }
+                                                }
+                                                else
+                                                {
+                                                    _subtext = "Native";
+                                                }
                                             }
                                         }
                                     }
@@ -402,9 +464,13 @@ namespace LegendaryExplorer.SharedUI
                             case "Const":
                                 {
                                     var data = ee.DataReadOnly;
-                                    //This is kind of a hack. 
-                                    var value = EndianReader.ReadUnrealString(data, Entry.Game is MEGame.UDK ? 0x10 : 0x14, ee.FileRef.Endian);
-                                    _subtext = "Value: " + value;
+                                    int strOffset = Entry.Game is MEGame.UDK ? 0x10 : 0x14;
+                                    if (data.Length >= strOffset + 4)
+                                    {
+                                        //This is kind of a hack. 
+                                        var value = EndianReader.ReadUnrealString(data, strOffset, ee.FileRef.Endian);
+                                        _subtext = "Value: " + value;
+                                    }
                                     break;
                                 }
                             case "ByteProperty":
@@ -413,26 +479,34 @@ namespace LegendaryExplorer.SharedUI
                             case "ComponentProperty":
                                 {
                                     // Objects of this type
-                                    var typeRef = EndianReader.ToInt32(ee.DataReadOnly, Entry.FileRef.Platform == MEPackage.GamePlatform.PC ? Entry.Game is MEGame.UDK ? 0x28 : 0x2C : 0x20, ee.FileRef.Endian);
-                                    if (ee.FileRef.TryGetEntry(typeRef, out var type))
+                                    var data = ee.DataReadOnly;
+                                    int typeOffset = Entry.FileRef.Platform == MEPackage.GamePlatform.PC ? Entry.Game is MEGame.UDK ? 0x28 : 0x2C : 0x20;
+                                    if (data.Length >= typeOffset + 4)
                                     {
-                                        _subtext = type.ObjectName;
+                                        var typeRef = EndianReader.ToInt32(data, typeOffset, ee.FileRef.Endian);
+                                        if (ee.FileRef.TryGetEntry(typeRef, out var type))
+                                        {
+                                            _subtext = type.ObjectName;
+                                        }
                                     }
                                     break;
                                 }
                             case "ClassProperty":
                                 {
                                     var data = ee.DataReadOnly;
-                                    var typeRef = EndianReader.ToInt32(data, data.Length - 4, ee.FileRef.Endian);
-                                    if (ee.FileRef.TryGetEntry(typeRef, out var type))
+                                    if (data.Length >= 4)
                                     {
-                                        _subtext = $"Class: {type.ObjectName}";
+                                        var typeRef = EndianReader.ToInt32(data, data.Length - 4, ee.FileRef.Endian);
+                                        if (ee.FileRef.TryGetEntry(typeRef, out var type))
+                                        {
+                                            _subtext = $"Class: {type.ObjectName}";
+                                        }
                                     }
                                     break;
                                 }
                             case "Texture2D":
                                 {
-                                    var properties = ee.GetProperties();
+                                    var properties = GetExportProps();
                                     var sizeX = properties.GetProp<IntProperty>("SizeX");
                                     var sizeY = properties.GetProp<IntProperty>("SizeY");
                                     _subtext = $"{sizeX?.Value}x{sizeY?.Value}";
@@ -440,7 +514,7 @@ namespace LegendaryExplorer.SharedUI
                                 }
                             case "ParticleSpriteEmitter":
                                 {
-                                    var emitterName = ee.GetProperty<NameProperty>("EmitterName");
+                                    var emitterName = GetExportProps().GetProp<NameProperty>("EmitterName");
                                     if (emitterName != null)
                                     {
                                         _subtext = emitterName.Value.Instanced;
@@ -451,7 +525,7 @@ namespace LegendaryExplorer.SharedUI
                             case "SFXSystem":
                             case "SFXCluster":
                                 {
-                                    var objName = ee.GetProperty<StringRefProperty>("DisplayName");
+                                    var objName = GetExportProps().GetProp<StringRefProperty>("DisplayName");
                                     if (objName != null)
                                     {
                                         var dispName = TLKManagerWPF.GlobalFindStrRefbyID(objName.Value, ee.Game);
@@ -464,22 +538,22 @@ namespace LegendaryExplorer.SharedUI
                                 break;
                             case "InterpData":
                                 {
-                                    _subtext = ResolveInterpDataSubtitle(ee);
+                                    _subtext = ResolveInterpDataSubtitle(ee, GetExportProps());
                                 }
                                 break;
                             case "BioEvtSysTrackSubtitles":
                             case "InterpTrackWwiseEvent":
                                 {
                                     var lines = new List<string>();
-                                    AddInterpTrackSubtitleLines(ee, lines);
+                                    AddInterpTrackSubtitleLines(ee, lines, GetExportProps());
                                     _subtext = lines.Count > 0
-                                        ? string.Join("\n", ee.ClassName == "InterpTrackWwiseEvent" ? lines.Distinct() : lines)
+                                        ? string.Join("\n", className == "InterpTrackWwiseEvent" ? lines.Distinct() : lines)
                                         : null;
                                 }
                                 break;
                             case "SFXInterpTrackPlayFaceOnlyVO":
                                 {
-                                    var fovoKeys = ee.GetProperty<ArrayProperty<StructProperty>>("m_aFOVOKeys");
+                                    var fovoKeys = GetExportProps().GetProp<ArrayProperty<StructProperty>>("m_aFOVOKeys");
                                     if (fovoKeys != null)
                                     {
                                         var lines = new List<string>();
@@ -504,7 +578,7 @@ namespace LegendaryExplorer.SharedUI
                                 break;
                             case "BioSeqAct_FaceOnlyVO":
                                 {
-                                    var strRefProp = ee.GetProperty<IntProperty>("m_nStrRefID");
+                                    var strRefProp = GetExportProps().GetProp<IntProperty>("m_nStrRefID");
                                     if (strRefProp != null && strRefProp.Value != 0)
                                     {
                                         var tlkStr = TLKManagerWPF.GlobalFindStrRefbyID(strRefProp.Value, ee.FileRef);
@@ -517,7 +591,7 @@ namespace LegendaryExplorer.SharedUI
                                 break;
                             case "BioEvtSysTrackVOElements":
                                 {
-                                    var strRefProp = ee.GetProperty<IntProperty>("m_nStrRefID");
+                                    var strRefProp = GetExportProps().GetProp<IntProperty>("m_nStrRefID");
                                     if (strRefProp != null && strRefProp.Value != 0)
                                     {
                                         var tlkStr = TLKManagerWPF.GlobalFindStrRefbyID(strRefProp.Value, ee.FileRef);
@@ -569,9 +643,11 @@ namespace LegendaryExplorer.SharedUI
                                 break;
                         }
 
+                        if (hasStandardProperties)
                         {
-                            var findActor = ee.GetProperty<NameProperty>("m_nmSFXFindActor")
-                                         ?? ee.GetProperty<NameProperty>("m_nmFindActor");
+                            PropertyCollection props = GetExportProps();
+                            var findActor = props.GetProp<NameProperty>("m_nmSFXFindActor")
+                                         ?? props.GetProp<NameProperty>("m_nmFindActor");
                             if (findActor != null && findActor.Value.Name != "None")
                             {
                                 string actorName = findActor.Value.Instanced;
@@ -624,90 +700,86 @@ namespace LegendaryExplorer.SharedUI
                                     : actorName;
                             }
 
-                            var groupName = ee.GetProperty<NameProperty>("GroupName");
+                            var groupName = props.GetProp<NameProperty>("GroupName");
                             if (groupName != null && groupName.Value.Name != "None")
                             {
                                 _subtext = _subtext != null
                                     ? _subtext + "\n" + groupName.Value.Instanced
                                     : groupName.Value.Instanced;
                             }
-                        }
 
-                        if (_subtext == null && ee.IsA("SequenceObject"))
-                        {
-                            _subtext = ee.GetProperty<StrProperty>("ObjName")?.Value;
-                            if (_subtext == ee.ObjectName.Instanced)
-                                _subtext = null; // Don't display it if it's the same.
-                        }
+                            if (_subtext == null && ee.IsA("SequenceObject"))
+                            {
+                                _subtext = props.GetProp<StrProperty>("ObjName")?.Value;
+                                if (_subtext == ee.ObjectName.Instanced)
+                                    _subtext = null; // Don't display it if it's the same.
+                            }
 
-                        if (_subtext == null && IsUnderSfxSystem(ee))
-                        {
-                            _subtext = ResolveGalaxyMapDisplayName(ee);
-                        }
+                            if (_subtext == null && IsUnderSfxSystem(ee))
+                            {
+                                _subtext = ResolveGalaxyMapDisplayName(ee, props);
+                            }
 
-                        // Short circuit
-                        
-
-                        NameProperty tag = null;
-                        if (!AddPropertyFlags(ee))
-                        {
-                            tag = ee.GetProperty<NameProperty>("Tag", DefaultsLookupCache); // Todo: Pass a package cache through here so hits to Engine.pcc aren't as costly. We will need a global shared package cache (maybe just for this treeview), but one that is not
-                                                                                                // using the LEX cache as we don't want the package actually open.
+                            NameProperty tag = props.GetProp<NameProperty>("Tag");
                             if (tag != null && tag.Value.Name != "None" && tag.Value.Name != Entry.ObjectName)
                             {
                                 _subtext = tag.Value.Instanced;
                             }
-                        }
 
-                        // Emitter actor names are generally just numbered placeholders. Show the actual
-                        // particle-system template so the export is identifiable without expanding its component.
-                        if (ee.IsA("Emitter")
-                            && ParticleSystemExportLoader.ResolveParticleSystemEntry(ee) is { } particleSystem)
-                        {
-                            _subtext = particleSystem.ObjectName.Instanced;
-                        }
-
-                        // Static-mesh actor/component names are usually generic numbered placeholders.
-                        // Show the mesh asset they use so they can be identified without expanding them.
-                        if (StaticMeshDisplayNameResolver.ResolveStaticMeshEntry(ee) is { } staticMesh)
-                        {
-                            _subtext = staticMesh.ObjectName.Instanced;
-                        }
-
-                        if (ee.IsA("LevelStreaming"))
-                        {
-                            var packageName = ee.GetProperty<NameProperty>("PackageName");
-                            if (!string.IsNullOrWhiteSpace(packageName?.Value.Name)
-                                && !string.Equals(packageName.Value.Name, "None", StringComparison.OrdinalIgnoreCase))
+                            // Emitter actor names are generally just numbered placeholders. Show the actual
+                            // particle-system template so the export is identifiable without expanding its component.
+                            if (ee.IsA("Emitter")
+                                && ParticleSystemExportLoader.ResolveParticleSystemEntry(ee) is { } particleSystem)
                             {
-                                _subtext = packageName.Value.Instanced;
-                            }
-                        }
-
-                        if (ee.ClassName is "SFXPointOfInterest" or "SFXStuntActor" or "SFXSimpleUseModule"
-                            && ResolveUseModuleGameName(ee) is { } gameName)
-                        {
-                            _subtext = _subtext != null
-                                ? $"{_subtext}\n{gameName}"
-                                : gameName;
-                        }
-
-                        if (ee.ParentName == "PersistentLevel"
-                            && ee.ClassName is "SFXStuntActor" or "BioStage"
-                            && ee.Archetype is ExportEntry archetype)
-                        {
-                            string archetypeSubtext = archetype.ObjectName.Instanced;
-                            var inheritedTag = tag == null || tag.Value.Name == "None"
-                                ? archetype.GetProperty<NameProperty>("Tag", DefaultsLookupCache)
-                                : null;
-                            if (inheritedTag != null && inheritedTag.Value.Name != "None")
-                            {
-                                archetypeSubtext += $"\nInherited: {inheritedTag.Value.Instanced}";
+                                _subtext = particleSystem.ObjectName.Instanced;
                             }
 
-                            _subtext = _subtext != null
-                                ? $"{_subtext}\n{archetypeSubtext}"
-                                : archetypeSubtext;
+                            // Static-mesh actor/component names are usually generic numbered placeholders.
+                            // Show the mesh asset they use so they can be identified without expanding them.
+                            if (StaticMeshDisplayNameResolver.ResolveStaticMeshEntry(ee) is { } staticMesh)
+                            {
+                                _subtext = staticMesh.ObjectName.Instanced;
+                            }
+
+                            if (ee.IsA("LevelStreaming"))
+                            {
+                                var packageName = props.GetProp<NameProperty>("PackageName");
+                                if (!string.IsNullOrWhiteSpace(packageName?.Value.Name)
+                                    && !string.Equals(packageName.Value.Name, "None", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    _subtext = packageName.Value.Instanced;
+                                }
+                            }
+
+                            if (className is "SFXPointOfInterest" or "SFXStuntActor" or "SFXSimpleUseModule"
+                                && ResolveUseModuleGameName(ee, props) is { } gameName)
+                            {
+                                _subtext = _subtext != null
+                                    ? $"{_subtext}\n{gameName}"
+                                    : gameName;
+                            }
+
+                            if (ee.ParentName == "PersistentLevel"
+                                && className is "SFXStuntActor" or "BioStage"
+                                && ee.Archetype is ExportEntry archetype)
+                            {
+                                string archetypeSubtext = archetype.ObjectName.Instanced;
+                                var inheritedTag = tag == null || tag.Value.Name == "None"
+                                    ? archetype.GetProperty<NameProperty>("Tag", DefaultsLookupCache)
+                                    : null;
+                                if (inheritedTag != null && inheritedTag.Value.Name != "None")
+                                {
+                                    archetypeSubtext += $"\nInherited: {inheritedTag.Value.Instanced}";
+                                }
+
+                                _subtext = _subtext != null
+                                    ? $"{_subtext}\n{archetypeSubtext}"
+                                    : archetypeSubtext;
+                            }
+                        }
+                        else if (isNativeProperty)
+                        {
+                            AddPropertyFlags(ee);
                         }
                     }
 
@@ -754,6 +826,7 @@ namespace LegendaryExplorer.SharedUI
                                             if (data != "No Data")
                                             {
                                                 _subtext = data;
+                                                break;
                                             }
                                         }
                                     }
@@ -777,6 +850,7 @@ namespace LegendaryExplorer.SharedUI
                                             if (data != "No Data")
                                             {
                                                 _subtext = data;
+                                                break;
                                             }
                                         }
                                     }
@@ -799,9 +873,9 @@ namespace LegendaryExplorer.SharedUI
             set { _subtext = value; OnPropertyChanged(); }
         }
 
-        private static string ResolveUseModuleGameName(ExportEntry export)
+        private static string ResolveUseModuleGameName(ExportEntry export, PropertyCollection exportProps = null)
         {
-            if (FindUseModuleGameName(export, new HashSet<string>(StringComparer.OrdinalIgnoreCase)) is not { } gameName)
+            if (FindUseModuleGameName(export, new HashSet<string>(StringComparer.OrdinalIgnoreCase), exportProps) is not { } gameName)
             {
                 return null;
             }
@@ -816,37 +890,39 @@ namespace LegendaryExplorer.SharedUI
         }
 
         private static (int StrRef, ExportEntry Source, bool Inherited)? FindUseModuleGameName(
-            ExportEntry export, HashSet<string> visited)
+            ExportEntry export, HashSet<string> visited, PropertyCollection exportProps = null)
         {
             if (!visited.Add($"{export.FileRef.FilePath}:{export.UIndex}"))
             {
                 return null;
             }
 
-            int strRef = GetUseModuleGameNameStrRef(export);
+            PropertyCollection props = exportProps ?? export.GetProperties(packageCache: DefaultsLookupCache);
+            int strRef = GetUseModuleGameNameStrRef(props);
             if (strRef > 0)
             {
                 return (strRef, export, false);
             }
 
-            if (export.GetProperty<ArrayProperty<ObjectProperty>>("Modules") is { } modules)
+            if (props.GetProp<ArrayProperty<ObjectProperty>>("Modules") is { } modules)
             {
-                var useModules = new List<ExportEntry>();
+                var useModules = new List<(ExportEntry Module, PropertyCollection Props)>();
                 foreach (var moduleRef in modules)
                 {
                     if (moduleRef.ResolveToExport(export.FileRef, DefaultsLookupCache) is { ClassName: "SFXSimpleUseModule" } module)
                     {
-                        strRef = GetUseModuleGameNameStrRef(module);
+                        PropertyCollection moduleProps = module.GetProperties(packageCache: DefaultsLookupCache);
+                        strRef = GetUseModuleGameNameStrRef(moduleProps);
                         if (strRef > 0)
                         {
                             return (strRef, module, false);
                         }
-                        useModules.Add(module);
+                        useModules.Add((module, moduleProps));
                     }
                 }
-                foreach (var module in useModules)
+                foreach (var (module, moduleProps) in useModules)
                 {
-                    if (FindUseModuleGameName(module, visited) is { } moduleGameName)
+                    if (FindUseModuleGameName(module, visited, moduleProps) is { } moduleGameName)
                     {
                         return moduleGameName;
                     }
@@ -864,9 +940,9 @@ namespace LegendaryExplorer.SharedUI
             return null;
         }
 
-        private static int GetUseModuleGameNameStrRef(ExportEntry export) =>
-            export.GetProperty<StringRefProperty>("m_srGameName")?.Value
-            ?? export.GetProperty<IntProperty>("m_srGameName")?.Value
+        private static int GetUseModuleGameNameStrRef(PropertyCollection props) =>
+            props.GetProp<StringRefProperty>("m_srGameName")?.Value
+            ?? props.GetProp<IntProperty>("m_srGameName")?.Value
             ?? 0;
 
         private bool AddPropertyFlags(ExportEntry ee)
@@ -892,17 +968,24 @@ namespace LegendaryExplorer.SharedUI
                 {
                     // Bool is the most common subset so we parse the export as this to access the actual data.
                     // Lots of common properties won't have a stack
-                    var bin = ObjectBinary.From<UBoolProperty>(ee);
-                    if (bin.PropertyFlags.HasFlag(UnrealFlags.EPropertyFlags.Config))
+                    try
                     {
-                        if (_subtext != null)
+                        var bin = ObjectBinary.From<UBoolProperty>(ee);
+                        if (bin.PropertyFlags.HasFlag(UnrealFlags.EPropertyFlags.Config))
                         {
-                            _subtext = " Config, " + _subtext;
+                            if (_subtext != null)
+                            {
+                                _subtext = " Config, " + _subtext;
+                            }
+                            else
+                            {
+                                _subtext = "Config";
+                            }
                         }
-                        else
-                        {
-                            _subtext = "Config";
-                        }
+                    }
+                    catch
+                    {
+                        // Truncated or malformed native property binary; omit Config flag.
                     }
                 }
 
@@ -914,7 +997,8 @@ namespace LegendaryExplorer.SharedUI
 
         private bool IsUnderSfxSystem(IEntry entry)
         {
-            for (IEntry current = entry; current != null; current = current.Parent)
+            var visited = new HashSet<IEntry>();
+            for (IEntry current = entry; current != null && visited.Add(current); current = current.Parent)
             {
                 if (current.ClassName.StartsWith("SFXSystem", StringComparison.OrdinalIgnoreCase))
                     return true;
@@ -923,9 +1007,9 @@ namespace LegendaryExplorer.SharedUI
             return false;
         }
 
-        private string ResolveGalaxyMapDisplayName(ExportEntry ee)
+        private string ResolveGalaxyMapDisplayName(ExportEntry ee, PropertyCollection props = null)
         {
-            PropertyCollection props = ee.GetProperties();
+            props ??= ee.GetProperties(packageCache: DefaultsLookupCache);
             string[] candidateNames = ["DisplayName", "SystemName", "ClusterName", "PlanetName", "RelayName", "Name", "NameStrRef"];
 
             string subtitle = ResolveDisplayNameFromProperties(ee, props, candidateNames);
@@ -1081,10 +1165,11 @@ namespace LegendaryExplorer.SharedUI
             return resolved == "No Data" ? null : resolved;
         }
 
-        private string ResolveInterpDataSubtitle(ExportEntry interpData)
+        private string ResolveInterpDataSubtitle(ExportEntry interpData, PropertyCollection interpDataProps = null)
         {
             var lines = new List<string>();
-            var interpGroups = interpData.GetProperty<ArrayProperty<ObjectProperty>>("InterpGroups");
+            var interpGroups = (interpDataProps ?? interpData.GetProperties(packageCache: DefaultsLookupCache))
+                .GetProp<ArrayProperty<ObjectProperty>>("InterpGroups");
             if (interpGroups == null)
             {
                 return null;
@@ -1117,9 +1202,9 @@ namespace LegendaryExplorer.SharedUI
             return lines.Count > 0 ? string.Join("\n", lines.Distinct()) : null;
         }
 
-        private void AddInterpTrackSubtitleLines(ExportEntry track, List<string> lines)
+        private void AddInterpTrackSubtitleLines(ExportEntry track, List<string> lines, PropertyCollection trackProps = null)
         {
-            foreach (int stringRef in EnumerateInterpTrackStringRefs(track))
+            foreach (int stringRef in EnumerateInterpTrackStringRefs(track, trackProps))
             {
                 string resolved = ResolveDisplayNameStringRef(track, stringRef);
                 if (!string.IsNullOrWhiteSpace(resolved))
@@ -1129,15 +1214,15 @@ namespace LegendaryExplorer.SharedUI
             }
         }
 
-        private static IEnumerable<int> EnumerateInterpTrackStringRefs(ExportEntry track)
+        private static IEnumerable<int> EnumerateInterpTrackStringRefs(ExportEntry track, PropertyCollection trackProps = null)
         {
             switch (track.ClassName)
             {
                 case "BioEvtSysTrackVOElements":
-                    yield return track.GetProperty<IntProperty>("m_nStrRefID")?.Value ?? 0;
+                    yield return (trackProps ?? track.GetProperties(packageCache: DefaultsLookupCache)).GetProp<IntProperty>("m_nStrRefID")?.Value ?? 0;
                     break;
                 case "BioEvtSysTrackSubtitles":
-                    var subtitleData = track.GetProperty<ArrayProperty<StructProperty>>("m_aSubtitleData");
+                    var subtitleData = (trackProps ?? track.GetProperties(packageCache: DefaultsLookupCache)).GetProp<ArrayProperty<StructProperty>>("m_aSubtitleData");
                     if (subtitleData != null)
                     {
                         foreach (var subtitle in subtitleData)
@@ -1147,7 +1232,7 @@ namespace LegendaryExplorer.SharedUI
                     }
                     break;
                 case "InterpTrackWwiseEvent":
-                    var wwiseEvents = track.GetProperty<ArrayProperty<StructProperty>>("WwiseEvents");
+                    var wwiseEvents = (trackProps ?? track.GetProperties(packageCache: DefaultsLookupCache)).GetProp<ArrayProperty<StructProperty>>("WwiseEvents");
                     if (wwiseEvents != null)
                     {
                         foreach (var wwiseEvent in wwiseEvents)
@@ -1203,29 +1288,97 @@ namespace LegendaryExplorer.SharedUI
         /// <summary>
         /// Sorts exports before imports, with the main Sequence and BioWorldInfo first under PersistentLevel.
         /// </summary>
-        internal void SortChildren()
+        internal void SortChildren(bool preserveSelection = true)
         {
-            var exportNodes = Sublinks.Where(x => x.Entry.UIndex > 0).OrderBy(x => x.UIndex).ToList();
+            if (Sublinks.Count <= 1)
+            {
+                return;
+            }
+
             TreeViewEntry mainSequence = null;
             TreeViewEntry bioWorldInfo = null;
             if (Entry is ExportEntry { ClassName: "Level", ObjectName.Name: "PersistentLevel" })
             {
                 // Pin only one sequence so BioWorldInfo stays second even if other sequences exist.
-                mainSequence = exportNodes.FirstOrDefault(x => x.Entry is ExportEntry { ClassName: "Sequence", ObjectName.Name: "Main_Sequence" })
-                               ?? exportNodes.FirstOrDefault(x => x.Entry.ClassName == "Sequence");
-                bioWorldInfo = exportNodes.FirstOrDefault(x => x.Entry.ClassName == "BioWorldInfo");
+                TreeViewEntry firstFallbackSequence = null;
+                foreach (TreeViewEntry child in Sublinks)
+                {
+                    if (child.Entry is not ExportEntry childExport)
+                    {
+                        continue;
+                    }
+
+                    if (childExport.ClassName == "Sequence")
+                    {
+                        if (childExport.ObjectName.Name == "Main_Sequence")
+                        {
+                            if (mainSequence is null || childExport.UIndex < mainSequence.UIndex)
+                            {
+                                mainSequence = child;
+                            }
+                        }
+                        else if (firstFallbackSequence is null || childExport.UIndex < firstFallbackSequence.UIndex)
+                        {
+                            firstFallbackSequence = child;
+                        }
+                    }
+                    else if (childExport.ClassName == "BioWorldInfo"
+                             && (bioWorldInfo is null || childExport.UIndex < bioWorldInfo.UIndex))
+                    {
+                        bioWorldInfo = child;
+                    }
+                }
+
+                mainSequence ??= firstFallbackSequence;
             }
 
-            exportNodes = exportNodes.OrderBy(x => x == mainSequence ? -3 : x == bioWorldInfo ? -2 : GetExportSortPriority(x)).ToList();
-            var importNodes = Sublinks.Where(x => x.Entry.UIndex < 0).OrderByDescending(x => x.UIndex).ToList();
-
-            exportNodes.AddRange(importNodes);
-            // Move existing rows so re-sorting after header edits preserves the selection.
-            for (int i = 0; i < exportNodes.Count; i++)
+            var desiredOrder = new List<TreeViewEntry>(Sublinks.Count);
+            desiredOrder.AddRange(Sublinks
+                .Where(x => x.Entry is { UIndex: > 0 })
+                .OrderBy(x => ReferenceEquals(x, mainSequence) ? -3 : ReferenceEquals(x, bioWorldInfo) ? -2 : GetExportSortPriority(x))
+                .ThenBy(x => x.UIndex));
+            desiredOrder.AddRange(Sublinks
+                .Where(x => x.Entry is { UIndex: < 0 })
+                .OrderByDescending(x => x.UIndex));
+            foreach (TreeViewEntry other in Sublinks)
             {
-                if (Sublinks[i] != exportNodes[i])
+                if (other.Entry is null || other.Entry.UIndex == 0)
                 {
-                    Sublinks.Move(Sublinks.IndexOf(exportNodes[i]), i);
+                    desiredOrder.Add(other);
+                }
+            }
+
+            bool alreadySorted = true;
+            for (int i = 0; i < desiredOrder.Count; i++)
+            {
+                if (!ReferenceEquals(Sublinks[i], desiredOrder[i]))
+                {
+                    alreadySorted = false;
+                    break;
+                }
+            }
+
+            if (alreadySorted)
+            {
+                return;
+            }
+
+            if (!preserveSelection)
+            {
+                Sublinks.ReplaceAll(desiredOrder);
+                return;
+            }
+
+            // Move existing rows so re-sorting after header edits preserves the selection.
+            for (int i = 0; i < desiredOrder.Count; i++)
+            {
+                if (!ReferenceEquals(Sublinks[i], desiredOrder[i]))
+                {
+                    int currentIndex = Sublinks.IndexOf(desiredOrder[i]);
+                    if (currentIndex >= 0)
+                    {
+                        Sublinks.Move(currentIndex, i);
+                    }
                 }
             }
         }
@@ -1238,6 +1391,8 @@ namespace LegendaryExplorer.SharedUI
         public void Dispose()
         {
             _subTextVersion++;
+            _cachedDisplayName = null;
+            PackageRef = null;
             if (Entry is not null)
             {
                 Entry.PropertyChanged -= TVEntryPropertyChanged;
