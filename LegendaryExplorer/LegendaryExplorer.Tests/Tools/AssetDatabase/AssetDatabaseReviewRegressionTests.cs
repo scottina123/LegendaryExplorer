@@ -72,6 +72,10 @@ public class AssetDatabaseReviewRegressionTests
                     {
                         NodeTlkString = "Original"
                     }
+                ],
+                Lines =
+                [
+                    new ConvoLine(100, "Player", "BioD_Test.Conv") { Line = "OriginalLine" }
                 ]
             };
             source.PlotUsages.Bools.Add(new PlotRecord(PlotRecordType.Bool, 42)
@@ -96,16 +100,17 @@ public class AssetDatabaseReviewRegressionTests
 
             Assert.AreEqual(1, target1.FaceFXAssets.Count);
             Assert.AreEqual("BioD_Test.FXA_Test", target1.FaceFXAssets[0].InstancedFullPath);
-            Assert.AreNotSame(target1.GestureTracks[0], target2.GestureTracks[0]);
+            Assert.AreEqual(1, target1.GestureTracks.Count);
 
-            target1.GestureTracks[0].NodeTlkString = "Mutated";
-            Assert.AreEqual("Original", target2.GestureTracks[0].NodeTlkString);
+            Assert.AreNotSame(target1.Lines[0], target2.Lines[0]);
+            target1.Lines[0].Line = "MutatedLine";
+            Assert.AreEqual("OriginalLine", target2.Lines[0].Line);
 
             PlotRecord plot1 = target1.PlotUsages.Bools.Single(r => r.ElementID == 42);
             PlotRecord plot2 = target2.PlotUsages.Bools.Single(r => r.ElementID == 42);
-            Assert.AreNotSame(plot1.Usages[0], plot2.Usages[0]);
-            plot1.Usages[0].ContainerLabel = "MutatedPlotLabel";
-            Assert.AreNotEqual("MutatedPlotLabel", plot2.Usages[0].ContainerLabel);
+            Assert.AreNotSame(plot1, plot2);
+            plot1.IsFavorite = true;
+            Assert.IsFalse(plot2.IsFavorite);
         }
         finally
         {

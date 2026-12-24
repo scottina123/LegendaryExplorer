@@ -78,6 +78,10 @@ namespace LegendaryExplorer.Startup
             PCanvas.InitialBackColorProvider = () => DarkThemePalette.Current?.Canvas ?? System.Drawing.Color.White;
             initCoreLib();
 
+            // Start loading mod plot databases and prewarming the default Asset Database early on a background
+            // thread for normal launches so it overlaps with main-window creation instead of starting afterward.
+            Task earlyAssetDbPrewarm = !isInitialPccOpen ? StartPlotAndAssetDbPrewarm() : null;
+
             // Winforms setup
             System.Windows.Forms.Application.EnableVisualStyles();
             System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
@@ -139,7 +143,7 @@ namespace LegendaryExplorer.Startup
 
             startupOpenedTool?.RestoreAndBringToFront();
 
-            StartPostBootWork(app);
+            StartPostBootWork(app, earlyAssetDbPrewarm);
         }
 
         private static void InvokeCliArgs(string[] args)
@@ -168,7 +172,31 @@ namespace LegendaryExplorer.Startup
             return false;
         }
 
-        private static void StartPostBootWork(App app)
+        private static Task StartPlotAndAssetDbPrewarm()
+        {
+            return Task.Run(async () =>
+            {
+                try
+                {
+                    var mpc1 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE1);
+                    if (mpc1.Mods.IsEmpty()) mpc1.LoadModsFromDisk(AppDirectories.AppDataFolder);
+                    var mpc2 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE2);
+                    if (mpc2.Mods.IsEmpty()) mpc2.LoadModsFromDisk(AppDirectories.AppDataFolder);
+                    var mpc3 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE3);
+                    if (mpc3.Mods.IsEmpty()) mpc3.LoadModsFromDisk(AppDirectories.AppDataFolder);
+                    LegendaryExplorerCore.PlotDatabase.PlotDatabases.LoadAllUserPlotLabels(AppDirectories.AppDataFolder);
+
+                    // Prewarm AssetDB only after mod plot databases and user plot labels are loaded.
+                    await Tools.AssetDatabase.AssetDBCache.PrewarmDefaultDatabaseAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Early plot/AssetDB prewarm failed: {ex.Message}");
+                }
+            });
+        }
+
+        private static void StartPostBootWork(App app, Task earlyAssetDbPrewarm)
         {
             app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => DevShellIntegration.RefreshAsync(app));
 
@@ -184,16 +212,9 @@ namespace LegendaryExplorer.Startup
                             typeof(Microsoft.AppCenter.Analytics.Analytics), typeof(Microsoft.AppCenter.Crashes.Crashes));
                     }
 #endif
-                    var mpc1 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE1);
-                    if (mpc1.Mods.IsEmpty()) mpc1.LoadModsFromDisk(AppDirectories.AppDataFolder);
-                    var mpc2 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE2);
-                    if (mpc2.Mods.IsEmpty()) mpc2.LoadModsFromDisk(AppDirectories.AppDataFolder);
-                    var mpc3 = LegendaryExplorerCore.PlotDatabase.PlotDatabases.GetModPlotContainerForGame(MEGame.LE3);
-                    if (mpc3.Mods.IsEmpty()) mpc3.LoadModsFromDisk(AppDirectories.AppDataFolder);
-                    LegendaryExplorerCore.PlotDatabase.PlotDatabases.LoadAllUserPlotLabels(AppDirectories.AppDataFolder);
-
-                    // Prewarm AssetDB only after mod plot databases and user plot labels are loaded.
-                    Tools.AssetDatabase.AssetDBCache.PrewarmDefaultDatabase();
+                    // Ensure plot databases and default AssetDB finish prewarming before property DB prewarming
+                    // competes for CPU and GC bandwidth.
+                    (earlyAssetDbPrewarm ?? StartPlotAndAssetDbPrewarm()).GetAwaiter().GetResult();
 
                     // 08/13/2022 - Custom Class Inventory & Startup Files
                     CustomFilesManagerWindow.InventoryCustomAssetDirectories();

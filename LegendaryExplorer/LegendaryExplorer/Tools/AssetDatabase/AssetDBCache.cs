@@ -95,40 +95,47 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return false;
         }
 
+        private static Task _prewarmTask;
+
         /// <summary>
-        /// Starts a low-priority background prewarm of the default Asset Database once per process.
+        /// Starts a background prewarm of the default Asset Database once per process.
         /// Safe to call during application boot; does not block the UI thread.
         /// </summary>
         public static void PrewarmDefaultDatabase()
         {
+            _ = PrewarmDefaultDatabaseAsync();
+        }
+
+        /// <summary>
+        /// Starts (or returns) the one-time background prewarm task for the default Asset Database.
+        /// </summary>
+        internal static Task PrewarmDefaultDatabaseAsync()
+        {
             if (Interlocked.Exchange(ref _prewarmStarted, 1) != 0)
             {
-                return;
+                return Volatile.Read(ref _prewarmTask) ?? Task.CompletedTask;
             }
 
             if (!TryGetDefaultStartupDatabase(out MEGame game, out string dbPath))
             {
-                return;
+                Volatile.Write(ref _prewarmTask, Task.CompletedTask);
+                return Task.CompletedTask;
             }
 
             string build = AssetDatabaseWindow.dbCurrentBuild.Trim(' ', '*', '.');
-            var thread = new Thread(() =>
+            Task task = Task.Run(async () =>
             {
                 try
                 {
-                    GetOrLoadEntryAsync(dbPath, game, build, CancellationToken.None).GetAwaiter().GetResult();
+                    await GetOrLoadEntryAsync(dbPath, game, build, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch
                 {
                     // Prewarm is strictly best-effort.
                 }
-            })
-            {
-                IsBackground = true,
-                Priority = ThreadPriority.BelowNormal,
-                Name = $"AssetDB Prewarm ({game})"
-            };
-            thread.Start();
+            });
+            Volatile.Write(ref _prewarmTask, task);
+            return task;
         }
 
         /// <summary>
@@ -491,26 +498,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             target.TlkStrings.AddRange(source.TlkStrings);
             target.Actors.AddRange(source.Actors);
             target.Tags.AddRange(source.Tags);
+            target.GestureTracks.AddRange(source.GestureTracks);
             target.PropActions.AddRange(source.PropActions);
             target.MorphFaces.AddRange(source.MorphFaces);
             target.BioPlanetMaterials.AddRange(source.BioPlanetMaterials);
-
-            // Clone GestureTrackRecord shells so per-window NodeTlkString and PropertyChanged listeners never leak across windows.
-            target.GestureTracks.EnsureCapacity(target.GestureTracks.Count + source.GestureTracks.Count);
-            foreach (GestureTrackRecord track in source.GestureTracks)
-            {
-                target.GestureTracks.Add(new GestureTrackRecord
-                {
-                    TrackName = track.TrackName,
-                    NodeStrRef = track.NodeStrRef,
-                    NodeTlkString = track.NodeTlkString,
-                    StartingPoseSet = track.StartingPoseSet,
-                    StartingPoseAnim = track.StartingPoseAnim,
-                    Gestures = track.Gestures,
-                    IsModOnly = track.IsModOnly,
-                    Usages = track.Usages
-                });
-            }
 
             // Clone ConvoLine shells so per-window TLK text enrichment / empty-line pruning never mutates the shared cache.
             target.Lines.EnsureCapacity(target.Lines.Count + source.Lines.Count);
@@ -522,7 +513,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private static void CopyPlotData(PlotUsageDB source, PlotUsageDB target)
         {
-            // Clone PlotRecord and PlotUsage shells so WPF PropertyChanged subscriptions and container-label updates stay isolated per window.
+            // Clone PlotRecord shells so WPF PropertyChanged subscriptions and favorite/label UI state stay isolated per window.
             CopyPlotRecords(source.Bools, target.Bools);
             CopyPlotRecords(source.Ints, target.Ints);
             CopyPlotRecords(source.Floats, target.Floats);
@@ -535,32 +526,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             target.EnsureCapacity(target.Count + source.Count);
             foreach (PlotRecord rec in source)
             {
-                List<PlotUsage> copiedUsages = null;
-                if (rec.Usages is not null)
-                {
-                    copiedUsages = new List<PlotUsage>(rec.Usages.Count);
-                    foreach (PlotUsage usage in rec.Usages)
-                    {
-                        copiedUsages.Add(usage is null
-                            ? null
-                            : new PlotUsage(usage.FileKey, usage.UIndex, usage.IsMod, usage.Context, usage.ContainerID)
-                            {
-                                ContainerLabel = usage.ContainerLabel,
-                                ContainerFallbackLabel = usage.ContainerFallbackLabel
-                            });
-                    }
-                }
-
                 target.Add(new PlotRecord(rec.ElementType, rec.ElementID)
                 {
-                    Usages = copiedUsages ?? new List<PlotUsage>(),
-                    BaseUsage = rec.BaseUsage is null
-                        ? null
-                        : new PlotUsage(rec.BaseUsage.FileKey, rec.BaseUsage.UIndex, rec.BaseUsage.IsMod, rec.BaseUsage.Context, rec.BaseUsage.ContainerID)
-                        {
-                            ContainerLabel = rec.BaseUsage.ContainerLabel,
-                            ContainerFallbackLabel = rec.BaseUsage.ContainerFallbackLabel
-                        },
+                    Usages = rec.Usages,
+                    BaseUsage = rec.BaseUsage,
                     Path = rec.Path,
                     SemanticLabel = rec.SemanticLabel,
                     FallbackPath = rec.FallbackPath,
