@@ -1,0 +1,620 @@
+<Window x:Class="LegendaryExplorer.Dialogs.WwiseAudioSettingsDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:dialogs="clr-namespace:LegendaryExplorer.Dialogs"
+        xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
+        xmlns:positioning="clr-namespace:ME3Tweaks.Wwiser.Model.ParameterNode.Positioning;assembly=ME3Tweaks.Wwiser"
+        xmlns:paramNode="clr-namespace:ME3Tweaks.Wwiser.Model.ParameterNode;assembly=ME3Tweaks.Wwiser"
+        xmlns:hircEnums="clr-namespace:ME3Tweaks.Wwiser.Model.Hierarchy.Enums;assembly=ME3Tweaks.Wwiser"
+        Title="Edit Wwise Audio Settings"
+        Width="980" Height="880" MinWidth="820" MinHeight="560"
+        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
+        WindowStartupLocation="CenterOwner">
+    <Window.Resources>
+        <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
+    </Window.Resources>
+
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto" MaxHeight="400"/>
+            <RowDefinition Height="5"/>
+            <RowDefinition Height="*" MinHeight="240"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header & Warnings -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,6">
+            <TextBlock x:Name="HeaderSummaryTextBlock"
+                       Text="{Binding HeaderSummary}"
+                       TextWrapping="Wrap" Opacity="0.85"/>
+            <TextBlock x:Name="WarningsTextBlock"
+                       Text="{Binding WarningsSummary}"
+                       TextWrapping="Wrap" Margin="0,4,0,0"
+                       Foreground="{DynamicResource {x:Static SystemColors.HotTrackBrushKey}}"
+                       Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVisibilityConverter}}"/>
+        </StackPanel>
+
+        <!-- Top Scrollable Batch / Quick-Apply Settings Panel -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <!-- Output Bus + Effects & Helmet Filter side by side -->
+                <Grid Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition Width="1.2*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Output Bus -->
+                    <GroupBox Grid.Column="0" Header="Output Bus (Batch)" Padding="6">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,4">
+                                <TextBlock Text="Filter:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <Button DockPanel.Dock="Right" Content="Clear" Padding="6,2" Margin="4,0,0,0"
+                                        Click="ClearBatchBus_Click" ToolTip="Reset batch bus selection to No Change"/>
+                                <TextBox x:Name="OutputBusFilterTextBox"
+                                         Text="{Binding OutputBusFilterText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Padding="3" KeyDown="OutputBusFilterTextBox_KeyDown"
+                                         ToolTip="Filter output buses by name, category, or ShortID (e.g. vo, convo, music, duck, radio)."/>
+                            </DockPanel>
+                            <ListBox Grid.Row="1" x:Name="OutputBusListBox" Height="115"
+                                     ItemsSource="{Binding OutputBusesView}"
+                                     SelectionChanged="OutputBusListBox_SelectionChanged"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     ToolTip="Select a bus to apply in batch. Leave unselected to keep each item's current bus.">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type dialogs:WwiseAudioBusChoice}">
+                                        <DockPanel LastChildFill="True">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Category}" Opacity="0.6" FontSize="11" Margin="8,0,0,0"/>
+                                            <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis"/>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock Grid.Row="2" x:Name="SelectedBatchBusTextBlock" Margin="0,4,0,0" FontSize="11" Opacity="0.75"
+                                       Text="{Binding SelectedBatchBusSummary}"/>
+                        </Grid>
+                    </GroupBox>
+
+                    <!-- Effects & Helmet Filter -->
+                    <GroupBox Grid.Column="2" Header="Effects &amp; Helmet Filter (Batch)" Padding="6">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- Quick preset buttons -->
+                            <WrapPanel Grid.Row="0" Margin="0,0,0,4">
+                                <Button x:Name="QuickRadioButton" Content="Radio" Padding="7,2" Margin="0,0,4,2"
+                                        Click="QuickRadio_Click" ToolTip="Select the shipped BioWare Radio effect for this game."/>
+                                <Button x:Name="QuickQecOrHoloButton" Content="QEC" Padding="7,2" Margin="0,0,4,2"
+                                        Click="QuickQecOrHolo_Click" ToolTip="Select Hackett QEC (LE3) or Illusive Man Hologram (LE2)."/>
+                                <Button x:Name="QuickHelmetButton" Content="Helmet Filter (RTPC)" Padding="7,2" Margin="0,0,4,2"
+                                        Click="QuickHelmet_Click" ToolTip="Enable the game-native toggleable Helmet RTPC filter."/>
+                                <Button Content="Dry" Padding="7,2" Margin="0,0,4,2"
+                                        Click="QuickDry_Click" ToolTip="Suppress inherited insert effects (Dry)."/>
+                                <Button Content="Inherit" Padding="7,2" Margin="0,0,4,2"
+                                        Click="QuickInheritFx_Click" ToolTip="Clear local insert FX and inherit parent mixer FX."/>
+                                <Button Content="Clear" Padding="7,2" Margin="0,0,0,2"
+                                        Click="ClearBatchEffect_Click" ToolTip="Reset batch effect selection to No Change."/>
+                            </WrapPanel>
+
+                            <DockPanel Grid.Row="1" Margin="0,0,0,4">
+                                <TextBlock Text="Filter:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBox x:Name="EffectFilterTextBox"
+                                         Text="{Binding EffectFilterText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Padding="3" KeyDown="EffectFilterTextBox_KeyDown"
+                                         ToolTip="Filter voice/bank effects by name, category, or plugin chain (e.g. radio, qec, helmet, hologram, pa, edi, reverb)."/>
+                            </DockPanel>
+
+                            <ListBox Grid.Row="2" x:Name="EffectListBox" Height="82"
+                                     ItemsSource="{Binding EffectsView}"
+                                     SelectionChanged="EffectListBox_SelectionChanged"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     ToolTip="Select an effect preset to apply in batch. Leave unselected to keep each item's current effects.">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type dialogs:WwiseAudioEffectChoice}">
+                                        <DockPanel LastChildFill="True">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Category}" Opacity="0.6" FontSize="11" Margin="8,0,0,0"/>
+                                            <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Display}"/>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+
+                            <Grid Grid.Row="3" Margin="0,5,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="220"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Helmet Filter:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <ComboBox Grid.Column="1" x:Name="BatchHelmetComboBox" Padding="3"
+                                          ItemsSource="{Binding BatchHelmetOptions}"
+                                          DisplayMemberPath="Label" SelectedValuePath="Value"
+                                          SelectedValue="{Binding BatchHelmetMode, Mode=TwoWay}"
+                                          ToolTip="Toggleable uses the game's Helmet RTPC (LE2: 0x9D4305AE, LE3: 0xAA2B753F). Can be combined with effects like Radio or QEC when total FX slots fit within Wwise's 4-slot limit."/>
+                                <TextBlock Grid.Column="2" Text="{Binding SelectedBatchEffectSummary}" Margin="8,0,0,0"
+                                           VerticalAlignment="Center" FontSize="11" Opacity="0.75" TextTrimming="CharacterEllipsis"/>
+                            </Grid>
+                        </Grid>
+                    </GroupBox>
+                </Grid>
+
+                <!-- BioWare Ducking, Attenuation, Looping & Stop Events -->
+                <GroupBox Header="BioWare Ducking, Attenuation, Looping &amp; Playback (Batch)" Padding="6" Margin="0,0,0,6">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <WrapPanel Grid.Row="0" Orientation="Horizontal">
+                            <StackPanel Orientation="Horizontal" Margin="0,2,14,2">
+                                <TextBlock Text="BioWare Ducking:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="BatchDuckComboBox" Width="118" Padding="3"
+                                          ItemsSource="{Binding TriStateOptions}"
+                                          DisplayMemberPath="Label" SelectedValuePath="Value"
+                                          SelectedValue="{Binding BatchDuckOption, Mode=TwoWay}"
+                                          ToolTip="{Binding DuckingToolTip}"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,2,14,2">
+                                <TextBlock Text="Looping:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="BatchLoopComboBox" Width="125" Padding="3"
+                                          ItemsSource="{Binding LoopTriStateOptions}"
+                                          DisplayMemberPath="Label" SelectedValuePath="Value"
+                                          SelectedValue="{Binding BatchLoopOption, Mode=TwoWay}"
+                                          ToolTip="Enable or disable infinite looping (PropId.Loop = 0) and sync UE WwiseEvent DurationSeconds."/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,2,14,2">
+                                <TextBlock Text="Stop Event:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="BatchStopEventComboBox" Width="135" Padding="3"
+                                          ItemsSource="{Binding StopEventOptions}"
+                                          DisplayMemberPath="Label" SelectedValuePath="Value"
+                                          SelectedValue="{Binding BatchCreateStopEvent, Mode=TwoWay}"
+                                          ToolTip="Creates a Stop action + Stop WwiseEvent export for items that do not already have one."/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                                <TextBlock Text="Volume (dB):" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <TextBox x:Name="BatchVolumeTextBox" Width="64" Padding="3"
+                                         Text="{Binding BatchVolumeDbText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Leave blank for no change, enter a number (e.g. -10 or 0), or enter 'clear' to remove Volume override."/>
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <Grid Grid.Row="1" Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="180"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="115"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="BioWare Attenuation:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <ComboBox Grid.Column="1" x:Name="BatchAttenuationComboBox" Padding="3" Margin="0,0,12,0"
+                                      ItemsSource="{Binding AttenuationTriStateOptions}"
+                                      DisplayMemberPath="Label" SelectedValuePath="Value"
+                                      SelectedValue="{Binding BatchAttenuationOption, Mode=TwoWay}"
+                                      ToolTip="{Binding AttenuationToolTip}"/>
+                            <TextBlock Grid.Column="2" Text="Distance scale:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <Slider Grid.Column="3" x:Name="BatchAttenuationScaleSlider"
+                                    Minimum="10" Maximum="500"
+                                    Value="{Binding BatchAttenuationScalePercent, Mode=TwoWay}"
+                                    IsEnabled="{Binding IsBatchAttenuationEnabled}"
+                                    TickFrequency="25" SmallChange="5" LargeChange="25" Margin="0,0,8,0"
+                                    AutoToolTipPlacement="TopLeft" AutoToolTipPrecision="0"
+                                    ToolTip="Scales every distance point in the shipped BioWare attenuation curve. 100% = 70 max distance."/>
+                            <TextBlock Grid.Column="4" Text="{Binding BatchAttenuationScaleDisplay}" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Grid>
+                </GroupBox>
+
+                <!-- Collapsible Additional WwiseEditor Properties (Batch) -->
+                <Expander Header="Additional WwiseEditor Properties (Pitch, Filters, 3D Positioning, Voices, FX Bypass)" Margin="0,0,0,6" IsExpanded="False">
+                    <Border BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="1" Padding="8" Margin="0,2,0,0">
+                        <StackPanel>
+                            <WrapPanel Margin="0,0,0,4">
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="Pitch (cents):" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBox Width="60" Padding="2" Text="{Binding BatchPitchCentsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Blank = unchanged, number = set, 'clear' = remove override."/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="LPF:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBox Width="52" Padding="2" Text="{Binding BatchLpfText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Low-pass filter (0–100). Blank = unchanged, 'clear' = remove."/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="HPF:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBox Width="52" Padding="2" Text="{Binding BatchHpfText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="High-pass filter (0–100). Blank = unchanged, 'clear' = remove."/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="Bus Vol (dB):" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBox Width="58" Padding="2" Text="{Binding BatchBusVolumeDbText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="Make-Up Gain:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBox Width="58" Padding="2" Text="{Binding BatchMakeUpGainDbText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="Init Delay (ms):" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBox Width="58" Padding="2" Text="{Binding BatchInitialDelayMsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                                    <TextBlock Text="Priority:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBox Width="52" Padding="2" Text="{Binding BatchPriorityText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                            </WrapPanel>
+
+                            <WrapPanel Margin="0,2,0,2">
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="3D Spatialization:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <ComboBox Width="100" Padding="2" ItemsSource="{Binding TriStateOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                              SelectedValue="{Binding BatchEnable3DOption, Mode=TwoWay}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="Override Pos:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <ComboBox Width="100" Padding="2" ItemsSource="{Binding TriStateOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                              SelectedValue="{Binding BatchOverridePosOption, Mode=TwoWay}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="Diffraction:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <ComboBox Width="100" Padding="2" ItemsSource="{Binding TriStateOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                              SelectedValue="{Binding BatchDiffractionOption, Mode=TwoWay}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="Bypass All FX:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <ComboBox Width="100" Padding="2" ItemsSource="{Binding TriStateOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                              SelectedValue="{Binding BatchBypassAllFxOption, Mode=TwoWay}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="Max Instances:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBox Width="52" Padding="2" Text="{Binding BatchMaxInstancesText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Blank = unchanged, 0–65535 = set MaxNumInstance."/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,12,2">
+                                    <TextBlock Text="Kill Newest:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <ComboBox Width="100" Padding="2" ItemsSource="{Binding TriStateOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                              SelectedValue="{Binding BatchKillNewestOption, Mode=TwoWay}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                                    <TextBlock Text="Virtual Voice:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <ComboBox Width="100" Padding="2" ItemsSource="{Binding TriStateOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                              SelectedValue="{Binding BatchVirtualVoiceOption, Mode=TwoWay}"/>
+                                </StackPanel>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                </Expander>
+
+                <!-- Batch Apply Action Bar -->
+                <DockPanel Margin="0,0,0,4">
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                        <Button x:Name="ApplyBatchFilteredButton" Content="{Binding ApplyFilteredButtonText}" Padding="10,4" Margin="0,0,6,0"
+                                Click="ApplyBatchToFiltered_Click"
+                                ToolTip="Apply the selected batch settings above to every currently visible (filtered) item in the list below."/>
+                        <Button x:Name="ApplyBatchSelectedButton" Content="{Binding ApplySelectedButtonText}" Padding="10,4" Margin="0,0,6,0"
+                                Click="ApplyBatchToSelected_Click"
+                                ToolTip="Apply the selected batch settings above only to the highlighted row(s) in the list below."/>
+                        <Button x:Name="ApplyBatchAllButton" Content="Apply to All" Padding="10,4" Margin="0,0,6,0"
+                                Click="ApplyBatchToAll_Click"
+                                ToolTip="Apply the selected batch settings above to all loaded items."/>
+                        <Button Content="Clear Batch" Padding="8,4" Click="ClearAllBatch_Click"
+                                ToolTip="Reset all batch fields above back to No Change."/>
+                    </StackPanel>
+                    <TextBlock Text="Tip: Edit rows directly below, or stage batch changes onto filtered/selected rows."
+                               VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="11" Opacity="0.7" Margin="8,0,0,0"/>
+                </DockPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <GridSplitter Grid.Row="2" Height="5" HorizontalAlignment="Stretch" VerticalAlignment="Center" ResizeBehavior="PreviousAndNext"/>
+
+        <!-- Bottom Filterable List of Events / Sounds / Mixers / Containers -->
+        <GroupBox Grid.Row="3" Padding="4" Margin="0,2,0,4">
+            <GroupBox.Header>
+                <TextBlock x:Name="ItemListHeaderTextBlock" Text="{Binding ItemListHeaderText}"/>
+            </GroupBox.Header>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- List Search & Category Filter Bar -->
+                <DockPanel Grid.Row="0" Margin="2,0,2,6">
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="8,0,0,0">
+                        <TextBlock Text="Show:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <ComboBox x:Name="CategoryFilterComboBox" Width="140" Padding="3" Margin="0,0,8,0"
+                                  ItemsSource="{Binding CategoryFilterOptions}"
+                                  DisplayMemberPath="Label" SelectedValuePath="Value"
+                                  SelectedValue="{Binding SelectedCategoryFilter, Mode=TwoWay}"/>
+                        <CheckBox x:Name="ShowAllBankNodesCheckBox" Content="Show all bank nodes" VerticalAlignment="Center" Margin="0,0,8,0"
+                                  IsChecked="{Binding ShowAllBankNodes, Mode=TwoWay}"
+                                  Visibility="{Binding CanToggleShowAllBankNodes, Converter={StaticResource BoolToVisibilityConverter}}"
+                                  ToolTip="When opened from WwiseEvent(s), show only those events' targets by default. Check to browse and edit every node in the bank."/>
+                        <Button Content="Reset Filtered" Padding="7,2" Click="ResetFilteredItems_Click"
+                                ToolTip="Revert pending edits on all currently visible rows."/>
+                    </StackPanel>
+                    <DockPanel>
+                        <TextBlock Text="Filter:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBox x:Name="NodeFilterTextBox"
+                                 Text="{Binding NodeFilterText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 Padding="4"
+                                 ToolTip="Filter by Event name, node name/label, HIRC ID (decimal or 0xHex), TLK ID, TLK subtitle, Bus, or Effect. Space-separated terms all match."/>
+                    </DockPanel>
+                </DockPanel>
+
+                <!-- Virtualized List of Editable Audio Nodes -->
+                <ListBox Grid.Row="1" x:Name="AudioItemsListBox"
+                         ItemsSource="{Binding AudioItemsView}"
+                         SelectionMode="Extended"
+                         SelectionChanged="AudioItemsListBox_SelectionChanged"
+                         VirtualizingStackPanel.IsVirtualizing="True"
+                         VirtualizingStackPanel.ScrollUnit="Pixel"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            <Setter Property="Padding" Value="4,4"/>
+                            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate DataType="{x:Type dialogs:WwiseAudioNodeEditItem}">
+                            <Grid Margin="2">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <!-- Row 0: Name, Type, ID, Modified badge, Stop Event, More toggle, Reset -->
+                                <DockPanel Grid.Row="0" LastChildFill="True">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                        <CheckBox Content="Create stop event" IsChecked="{Binding CreateStopEvent, Mode=TwoWay}"
+                                                  VerticalAlignment="Center" Margin="0,0,8,0"
+                                                  ToolTip="Creates a Stop action and paired Stop WwiseEvent export for this node."/>
+                                        <ToggleButton Content="More..." IsChecked="{Binding ShowAdvanced, Mode=TwoWay}"
+                                                      Padding="6,1" Margin="0,0,4,0" FontSize="11"
+                                                      ToolTip="Show all additional WwiseEditor properties for this node (Pitch, LPF, HPF, 3D Positioning, Attenuation ShareSet, Voices, Parent, Label, RandSeq)."/>
+                                        <Button Content="Reset" Padding="6,1" FontSize="11" Click="ResetSingleItem_Click"
+                                                IsEnabled="{Binding IsModified}"
+                                                ToolTip="Revert pending edits on this item."/>
+                                    </StackPanel>
+
+                                    <StackPanel>
+                                        <WrapPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding DisplayTitle}" FontWeight="SemiBold" Margin="0,0,6,0" ToolTip="{Binding DisplayTitle}"/>
+                                            <TextBlock Text="{Binding TypeLabel, StringFormat='[{0}]'}" Opacity="0.7" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="{Binding IdDisplay}" FontFamily="Consolas" Opacity="0.65" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="{Binding BankName, StringFormat='({0})'}" Opacity="0.65" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="● Modified" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource {x:Static SystemColors.HotTrackBrushKey}}"
+                                                       Visibility="{Binding IsModified, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                        </WrapPanel>
+                                        <TextBlock Text="{Binding TlkDisplayText}" TextWrapping="Wrap" MaxHeight="36"
+                                                   TextTrimming="CharacterEllipsis" Opacity="0.75" FontSize="11"
+                                                   ToolTip="{Binding TlkDisplayText}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding TlkDisplayText}" Value="">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <!-- Row 1: Bus, Effect, Helmet Filter, Volume -->
+                                <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,4,0,2">
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                        <TextBlock Text="Bus:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                        <ComboBox Width="200" Padding="3,2"
+                                                  ItemsSource="{Binding DataContext.Session.BusChoices, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                  DisplayMemberPath="Display" SelectedValuePath="Id"
+                                                  SelectedValue="{Binding OverrideBusId, Mode=TwoWay}"
+                                                  ToolTip="{Binding EffectiveBusSummary}"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                        <TextBlock Text="Effect:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                        <ComboBox Width="225" Padding="3,2"
+                                                  ItemsSource="{Binding DataContext.Session.RowEffectChoices, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                  DisplayMemberPath="Display" SelectedValuePath="Key"
+                                                  SelectedValue="{Binding EffectChoiceKey, Mode=TwoWay}"
+                                                  ToolTip="{Binding InheritedFxSummary, StringFormat='Inherited parent FX: {0}'}"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                        <TextBlock Text="Helmet:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                        <ComboBox Width="130" Padding="3,2"
+                                                  ItemsSource="{Binding DataContext.RowHelmetOptions, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                  DisplayMemberPath="Label" SelectedValuePath="Value"
+                                                  SelectedValue="{Binding HelmetFilterMode, Mode=TwoWay}"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                                        <TextBlock Text="Vol (dB):" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                        <TextBox Width="56" Padding="3,2" Text="{Binding VolumeDbText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 ToolTip="Volume offset in dB. Blank removes the local override (0 dB default)."/>
+                                    </StackPanel>
+                                </WrapPanel>
+
+                                <!-- Row 2: Loop, Duck, BioWare Attenuation + Distance Scale Slider -->
+                                <Grid Grid.Row="2" Margin="0,2,0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="110"/>
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox Grid.Column="0" Content="Loop" IsChecked="{Binding LoopInfinitely, Mode=TwoWay}"
+                                              VerticalAlignment="Center" Margin="0,0,12,0"
+                                              ToolTip="Loop this Sound indefinitely (PropId.Loop = 0)."/>
+                                    <CheckBox Grid.Column="1" Content="BioWare Ducking" IsChecked="{Binding DuckAudio, Mode=TwoWay}"
+                                              VerticalAlignment="Center" Margin="0,0,12,0"
+                                              ToolTip="{Binding DataContext.DuckingToolTip, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"/>
+                                    <CheckBox Grid.Column="2" x:Name="RowAttenuationCheckBox" Content="BioWare Attenuation"
+                                              IsChecked="{Binding ApplyBioWareAttenuation, Mode=TwoWay}"
+                                              VerticalAlignment="Center" Margin="0,0,10,0"
+                                              ToolTip="{Binding DataContext.AttenuationToolTip, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"/>
+                                    <TextBlock Grid.Column="3" Text="Distance scale:" VerticalAlignment="Center" Margin="0,0,6,0"
+                                               IsEnabled="{Binding ElementName=RowAttenuationCheckBox, Path=IsChecked}"/>
+                                    <Slider Grid.Column="4" Minimum="10" Maximum="500"
+                                            Value="{Binding AttenuationScalePercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                            IsEnabled="{Binding ElementName=RowAttenuationCheckBox, Path=IsChecked}"
+                                            TickFrequency="25" SmallChange="5" LargeChange="25" Margin="0,0,8,0"
+                                            AutoToolTipPlacement="TopLeft" AutoToolTipPrecision="0"/>
+                                    <TextBlock Grid.Column="5" Text="{Binding AttenuationScaleDisplay}" VerticalAlignment="Center"
+                                               IsEnabled="{Binding ElementName=RowAttenuationCheckBox, Path=IsChecked}"/>
+                                </Grid>
+
+                                <!-- Row 3: Expandable Additional WwiseEditor Properties -->
+                                <Border Grid.Row="3" Margin="0,4,0,2" Padding="6"
+                                        BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"
+                                        BorderThickness="1" CornerRadius="2"
+                                        Visibility="{Binding ShowAdvanced, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <StackPanel>
+                                        <WrapPanel Margin="0,0,0,4">
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Pitch:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="52" Padding="2" Text="{Binding PitchCentsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="LPF:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="46" Padding="2" Text="{Binding LpfText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="HPF:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="46" Padding="2" Text="{Binding HpfText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Bus Vol:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="52" Padding="2" Text="{Binding BusVolumeDbText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Make-Up:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="52" Padding="2" Text="{Binding MakeUpGainDbText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Delay (ms):" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="54" Padding="2" Text="{Binding InitialDelayMsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Priority:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="46" Padding="2" Text="{Binding PriorityText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                            <CheckBox Content="Bypass All FX" IsChecked="{Binding BypassAllFx, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,2,0,2"/>
+                                        </WrapPanel>
+
+                                        <WrapPanel Margin="0,2,0,4">
+                                            <CheckBox Content="Override Pos" IsChecked="{Binding OverrideParentPositioning, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,2,10,2"/>
+                                            <CheckBox Content="3D Spatialization" IsChecked="{Binding Enable3DSpatialization, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,2,10,2"/>
+                                            <CheckBox Content="Pos+Orient" IsChecked="{Binding PositionAndOrientation, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,2,10,2"/>
+                                            <CheckBox Content="Enable Att" IsChecked="{Binding EnableAttenuationFlag, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,2,10,2"/>
+                                            <CheckBox Content="Diffraction" IsChecked="{Binding EnableDiffraction, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,2,10,2"/>
+                                            <CheckBox Content="Hold Emitter" IsChecked="{Binding HoldEmitterPosAndOrient, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,2,10,2"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Panning:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <ComboBox Width="145" Padding="2"
+                                                          ItemsSource="{Binding DataContext.SpeakerPanningOptions, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                          SelectedItem="{Binding SpeakerPanning, Mode=TwoWay}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                                                <TextBlock Text="Bank Att:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <ComboBox Width="190" Padding="2"
+                                                          ItemsSource="{Binding DataContext.Session.BankAttenuations, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                          DisplayMemberPath="Display" SelectedValuePath="Id"
+                                                          SelectedValue="{Binding CustomAttenuationId, Mode=TwoWay}"/>
+                                            </StackPanel>
+                                        </WrapPanel>
+
+                                        <WrapPanel Margin="0,2,0,2">
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Max Inst:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="46" Padding="2" Text="{Binding MaxInstances, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                            <CheckBox Content="Override Max" IsChecked="{Binding OverrideParentMaxInstances, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,2,10,2"/>
+                                            <CheckBox Content="Kill Newest" IsChecked="{Binding KillNewest, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,2,10,2"/>
+                                            <CheckBox Content="Virtual Voice" IsChecked="{Binding UseVirtualVoice, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,2,10,2"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Queue:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <ComboBox Width="110" Padding="2"
+                                                          ItemsSource="{Binding DataContext.VirtualQueueOptions, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                          SelectedItem="{Binding VirtualQueueBehavior, Mode=TwoWay}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Below Thr:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <ComboBox Width="130" Padding="2"
+                                                          ItemsSource="{Binding DataContext.BelowThresholdOptions, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                          SelectedItem="{Binding BelowThresholdBehavior, Mode=TwoWay}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Parent ID:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="82" Padding="2" Text="{Binding DirectParentId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                                                <TextBlock Text="Label:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="135" Padding="2" Text="{Binding UserLabel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                        </WrapPanel>
+
+                                        <!-- RandSeqContainer-only properties -->
+                                        <WrapPanel Margin="0,4,0,0" Visibility="{Binding IsRandSeqContainer, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <TextBlock Text="Rand/Seq:" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,2,8,2"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Mode:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <ComboBox Width="95" Padding="2"
+                                                          ItemsSource="{Binding DataContext.ContainerModeOptions, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                          SelectedItem="{Binding RandSeqMode, Mode=TwoWay}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Loop Count (0=∞):" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="50" Padding="2" Text="{Binding RandSeqLoopCount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,10,2">
+                                                <TextBlock Text="Avoid Repeat:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Width="50" Padding="2" Text="{Binding RandSeqAvoidRepeat, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            </StackPanel>
+                                            <CheckBox Content="Continuous" IsChecked="{Binding RandSeqIsContinuous, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,2,0,2"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </GroupBox>
+
+        <!-- Status Bar -->
+        <TextBlock Grid.Row="4" x:Name="StatusTextBlock" Text="{Binding StatusText}" TextWrapping="Wrap" Margin="0,2,0,6" Opacity="0.8"/>
+
+        <!-- Bottom Action Buttons -->
+        <DockPanel Grid.Row="5">
+            <Button DockPanel.Dock="Left" Content="Reset All Changes" Padding="10,4" Height="30"
+                    Click="ResetAll_Click" ToolTip="Revert all pending modifications in this dialog."/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="ApplyButton" Content="Apply to Package" Width="135" Height="30" Margin="0,0,8,0"
+                        Click="ApplyButton_Click" IsDefault="True"/>
+                <Button x:Name="CancelButton" Content="Cancel" Width="85" Height="30"
+                        Click="CancelButton_Click" IsCancel="True"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

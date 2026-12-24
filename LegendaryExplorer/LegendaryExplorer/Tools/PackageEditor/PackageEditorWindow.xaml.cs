@@ -10153,7 +10153,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
             var goToWwiseEventMenuItem = contextMenu.Items
                 .OfType<MenuItem>()
                 .FirstOrDefault(item => Equals(item.Tag, "GoToWwiseEvent"));
-            if (changeLinksMenuItem is null && matchMicMenuItem is null && restoreMaterialMenuItem is null && addMissingTexturesMenuItem is null && stripLightmapMenuItem is null && stripShadowmapMenuItem is null && copyObjectNameMenuItem is null && copyFullPathMenuItem is null && renameObjectMenuItem is null && goToWwiseStreamMenuItem is null && goToWwiseEventMenuItem is null)
+            var editWwiseAudioMenuItem = contextMenu.Items
+                .OfType<MenuItem>()
+                .FirstOrDefault(item => Equals(item.Tag, "EditWwiseAudioSettings"));
+            if (changeLinksMenuItem is null && matchMicMenuItem is null && restoreMaterialMenuItem is null && addMissingTexturesMenuItem is null && stripLightmapMenuItem is null && stripShadowmapMenuItem is null && copyObjectNameMenuItem is null && copyFullPathMenuItem is null && renameObjectMenuItem is null && goToWwiseStreamMenuItem is null && goToWwiseEventMenuItem is null && editWwiseAudioMenuItem is null)
             {
                 return;
             }
@@ -10240,6 +10243,83 @@ namespace LegendaryExplorer.Tools.PackageEditor
             if (goToWwiseEventMenuItem is not null)
             {
                 ConfigureWwiseEventNavigationMenu(goToWwiseEventMenuItem, export);
+            }
+
+            if (editWwiseAudioMenuItem is not null)
+            {
+                ConfigureEditWwiseAudioSettingsMenu(editWwiseAudioMenuItem, export);
+            }
+        }
+
+        private void ConfigureEditWwiseAudioSettingsMenu(MenuItem menuItem, ExportEntry contextExport)
+        {
+            menuItem.CommandParameter = null;
+            menuItem.Header = "Edit Wwise audio settings...";
+
+            if (!WwiseAudioSettingsSession.IsSupportedTargetExport(contextExport))
+            {
+                menuItem.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            List<ExportEntry> selectedTargets = GetSelectedLinkableEntries()
+                .OfType<ExportEntry>()
+                .Where(WwiseAudioSettingsSession.IsSupportedTargetExport)
+                .Distinct()
+                .ToList();
+
+            if (!selectedTargets.Contains(contextExport))
+            {
+                selectedTargets = [contextExport];
+            }
+
+            menuItem.CommandParameter = selectedTargets;
+            menuItem.Header = selectedTargets.Count > 1
+                ? $"Edit Wwise audio settings ({selectedTargets.Count} selected)..."
+                : "Edit Wwise audio settings...";
+            menuItem.Visibility = Visibility.Visible;
+        }
+
+        private void EditWwiseAudioSettings_Click(object sender, RoutedEventArgs e)
+        {
+            if (Pcc is null || sender is not MenuItem { CommandParameter: IReadOnlyList<ExportEntry> targets } || targets.Count == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                var session = WwiseAudioSettingsSession.Create(Pcc, targets);
+                if (session.TargetBanks.Count == 0 || session.AllItems.Count == 0)
+                {
+                    string reason = session.Warnings.Count > 0
+                        ? string.Join(Environment.NewLine, session.Warnings)
+                        : "No editable version-134 Wwise audio nodes were found for the selected export(s).";
+                    MessageBox.Show(this, reason, "Edit Wwise Audio Settings", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                var dialog = new WwiseAudioSettingsDialog(session)
+                {
+                    Owner = this
+                };
+                if (dialog.ShowDialog() == true && dialog.ApplyResult is { ModifiedNodeCount: > 0 } result)
+                {
+                    BusyText = null;
+                    string stopNote = result.CreatedStopEvents > 0
+                        ? $", created {result.CreatedStopEvents} stop event(s)"
+                        : string.Empty;
+                    Debug.WriteLine($"Updated {result.ModifiedNodeCount} Wwise node(s) across {result.ModifiedBankCount} bank(s){stopNote}.");
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"Could not open Wwise audio settings:\n\n{ex.Message}",
+                    "Edit Wwise Audio Settings", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                e.Handled = true;
             }
         }
 
