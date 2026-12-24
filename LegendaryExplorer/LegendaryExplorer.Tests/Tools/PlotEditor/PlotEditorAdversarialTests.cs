@@ -297,4 +297,85 @@ public class PlotEditorAdversarialTests
             window.Close();
         }
     }
+
+    [STATestMethod]
+    public void SaveStagingLeavesEarlierExportsUnmodifiedOnLaterSerializationFailureAndSupportsRollback()
+    {
+        InitializeApplicationResources();
+        LegendaryExplorerCore.LegendaryExplorerCoreLib.InitLib(System.Threading.Tasks.TaskScheduler.Default);
+
+        using IMEPackage pkg = MEPackageHandler.CreateMemoryEmptyPackage("TestPlotSave.pcc", MEGame.LE3);
+        var codexClass = new ImportEntry(pkg, 0, "BioCodexMap") { ClassName = "Class", PackageFile = "Core" };
+        pkg.AddImport(codexClass);
+        var codexExport = new ExportEntry(pkg, 0, "DataCodexMap", binary: LegendaryExplorerCore.Unreal.BinaryConverters.BioCodexMap.Create())
+        {
+            Class = codexClass
+        };
+        pkg.AddExport(codexExport);
+        codexExport.DataChanged = false;
+
+        var stateEventClass = new ImportEntry(pkg, 0, "BioStateEventMap") { ClassName = "Class", PackageFile = "Core" };
+        pkg.AddImport(stateEventClass);
+        var stateEventExport = new ExportEntry(pkg, 0, "StateTransitionMap", binary: LegendaryExplorerCore.Unreal.BinaryConverters.BioStateEventMap.Create())
+        {
+            Class = stateEventClass
+        };
+        pkg.AddExport(stateEventExport);
+        stateEventExport.DataChanged = false;
+
+        byte[] originalCodexBytes = codexExport.Data;
+        byte[] originalStateEventBytes = stateEventExport.Data;
+
+        var window = new PlotEditorWindow
+        {
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            Left = -10000,
+            Top = -10000
+        };
+        try
+        {
+            window.CodexMapControl.AddCodexPage(10, new BioCodexPage(title: 123));
+
+            // Inject a duplicate key into StateEvents so the later StateTransitionMap serialization throws
+            window.StateEventMapControl.StateEvents = new ObservableCollection<KeyValuePair<int, BioStateEvent>>
+            {
+                new(1, new BioStateEvent()),
+                new(1, new BioStateEvent())
+            };
+
+            Assert.ThrowsExactly<ArgumentException>(() => window.PrepareSerializedPlotExports(pkg));
+
+            // Earlier BioCodexMap export must remain completely untouched in memory
+            CollectionAssert.AreEqual(originalCodexBytes, codexExport.Data);
+            Assert.IsFalse(codexExport.DataChanged);
+            CollectionAssert.AreEqual(originalStateEventBytes, stateEventExport.Data);
+            Assert.IsFalse(stateEventExport.DataChanged);
+
+            // Now make StateTransitionMap valid, apply staged exports, and verify RollbackExports restores prior bytes & dirty flags
+            window.StateEventMapControl.StateEvents = new ObservableCollection<KeyValuePair<int, BioStateEvent>>
+            {
+                new(1, new BioStateEvent([new BioStateEventElementBool(globalBool: 42, newState: true)]))
+            };
+
+            var staged = window.PrepareSerializedPlotExports(pkg);
+            Assert.HasCount(2, staged);
+
+            var snapshots = PlotEditorWindow.ApplyStagedExports(staged);
+            Assert.IsTrue(codexExport.DataChanged);
+            Assert.IsTrue(stateEventExport.DataChanged);
+            CollectionAssert.AreNotEqual(originalCodexBytes, codexExport.Data);
+            CollectionAssert.AreNotEqual(originalStateEventBytes, stateEventExport.Data);
+
+            PlotEditorWindow.RollbackExports(snapshots);
+            CollectionAssert.AreEqual(originalCodexBytes, codexExport.Data);
+            Assert.IsFalse(codexExport.DataChanged);
+            CollectionAssert.AreEqual(originalStateEventBytes, stateEventExport.Data);
+            Assert.IsFalse(stateEventExport.DataChanged);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
 }

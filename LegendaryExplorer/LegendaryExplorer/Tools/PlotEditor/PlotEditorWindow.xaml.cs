@@ -308,6 +308,90 @@ namespace LegendaryExplorer.Tools.PlotEditor
             }
         }
 
+        internal List<(ExportEntry Export, byte[] BinaryData)> PrepareSerializedPlotExports(IMEPackage package)
+        {
+            var stagedExports = new List<(ExportEntry Export, byte[] BinaryData)>();
+
+            if (CodexMapControl != null
+                && CodexMapView.TryFindCodexMap(package, out ExportEntry codexExport, out int _))
+            {
+                using var stream = new MemoryStream();
+                var codexMap = CodexMapControl.ToCodexMap();
+                var binaryCodexMap = new BinaryBioCodexMap(codexMap.Sections, codexMap.Pages);
+                binaryCodexMap.Save(stream, package.Game is MEGame.ME3 or MEGame.LE3 ? Encoding.UTF8 : Encoding.Latin1);
+                stagedExports.Add((codexExport, stream.ToArray()));
+            }
+
+            if (QuestMapControl != null
+                && QuestMapControl.TryFindQuestMap(package, out ExportEntry questExport, out int _))
+            {
+                using var stream = new MemoryStream();
+                var questMap = QuestMapControl.ToQuestMap();
+                var binaryQuestMap = new BinaryBioQuestMap(questMap.Quests, questMap.BoolTaskEvals, questMap.IntTaskEvals, questMap.FloatTaskEvals);
+                binaryQuestMap.Save(stream);
+                stagedExports.Add((questExport, stream.ToArray()));
+            }
+
+            if (StateEventMapControl != null
+                && StateEventMapView.TryFindStateEventMap(package, out ExportEntry stateEventExport))
+            {
+                using var stream = new MemoryStream();
+                var stateEventMap = StateEventMapControl.ToStateEventMap();
+                var binaryStateEventMap = new BinaryBioStateEventMap(stateEventMap.StateEvents);
+                binaryStateEventMap.Save(stream, package.Game);
+                stagedExports.Add((stateEventExport, stream.ToArray()));
+            }
+
+            if (ConsequenceMapControl != null
+                && StateEventMapView.TryFindStateEventMap(package, out ExportEntry consequenceExport, "ConsequenceMap"))
+            {
+                using var stream = new MemoryStream();
+                var consequenceMap = ConsequenceMapControl.ToStateEventMap();
+                var binaryConsequenceMap = new BinaryBioStateEventMap(consequenceMap.StateEvents);
+                binaryConsequenceMap.Save(stream, package.Game);
+                stagedExports.Add((consequenceExport, stream.ToArray()));
+            }
+
+            return stagedExports;
+        }
+
+        internal static List<(ExportEntry Export, byte[] PreviousData, bool PreviousDataChanged)> ApplyStagedExports(
+            IReadOnlyList<(ExportEntry Export, byte[] BinaryData)> stagedExports)
+        {
+            var snapshots = new List<(ExportEntry Export, byte[] PreviousData, bool PreviousDataChanged)>(stagedExports.Count);
+            try
+            {
+                foreach ((ExportEntry export, byte[] binaryData) in stagedExports)
+                {
+                    snapshots.Add((export, export.Data, export.DataChanged));
+                    export.WriteBinary(binaryData);
+                }
+            }
+            catch
+            {
+                RollbackExports(snapshots);
+                throw;
+            }
+
+            return snapshots;
+        }
+
+        internal static void RollbackExports(
+            IReadOnlyList<(ExportEntry Export, byte[] PreviousData, bool PreviousDataChanged)> snapshots)
+        {
+            if (snapshots == null)
+            {
+                return;
+            }
+
+            for (int i = snapshots.Count - 1; i >= 0; i--)
+            {
+                (ExportEntry export, byte[] previousData, bool previousDataChanged) = snapshots[i];
+                export.Data = previousData;
+                export.DataChanged = previousDataChanged;
+            }
+        }
+
         public async void SaveFile(string filepath = null)
         {
             if (Pcc == null)
@@ -318,70 +402,32 @@ namespace LegendaryExplorer.Tools.PlotEditor
             StateEventMapControl?.CommitPendingStateEventLabelEdit();
             ConsequenceMapControl?.CommitPendingStateEventLabelEdit();
 
+            List<(ExportEntry Export, byte[] PreviousData, bool PreviousDataChanged)> rollbackSnapshots = null;
             try
             {
-                if (CodexMapControl != null)
+                // Serialize every plot map into memory before mutating any export so a later failure
+                // cannot leave earlier exports partially modified in memory.
+                List<(ExportEntry Export, byte[] BinaryData)> stagedExports = PrepareSerializedPlotExports(Pcc);
+
+                string destination = PackageSaveService.ChooseSavePath(Pcc, this, filepath ?? Pcc.FilePath);
+                if (destination == null)
                 {
-                    if (CodexMapView.TryFindCodexMap(Pcc, out ExportEntry export, out int _))
-                    {
-                        using var stream = new MemoryStream();
-                        var codexMap = CodexMapControl.ToCodexMap();
-                        var binaryCodexMap = new BinaryBioCodexMap(codexMap.Sections, codexMap.Pages);
-
-                        binaryCodexMap.Save(stream, Pcc.Game is MEGame.ME3 or MEGame.LE3 ? Encoding.UTF8 : Encoding.Latin1);
-
-                        export.WriteBinary(stream.ToArray());
-                    }
+                    return;
                 }
 
-                if (QuestMapControl != null)
+                rollbackSnapshots = ApplyStagedExports(stagedExports);
+
+                if (!await Pcc.TrySaveAsync(destination))
                 {
-                    if (QuestMapControl.TryFindQuestMap(Pcc, out ExportEntry export, out int _))
-                    {
-                        using var stream = new MemoryStream();
-                        var questMap = QuestMapControl.ToQuestMap();
-                        var binaryQuestMap = new BinaryBioQuestMap(questMap.Quests, questMap.BoolTaskEvals, questMap.IntTaskEvals, questMap.FloatTaskEvals);
-
-                        binaryQuestMap.Save(stream);
-
-                        export.WriteBinary(stream.ToArray());
-                    }
+                    RollbackExports(rollbackSnapshots);
                 }
-
-                if (StateEventMapControl != null)
-                {
-                    if (StateEventMapView.TryFindStateEventMap(Pcc, out ExportEntry export))
-                    {
-                        using var stream = new MemoryStream();
-                        var stateEventMap = StateEventMapControl.ToStateEventMap();
-                        var binaryStateEventMap = new BinaryBioStateEventMap(stateEventMap.StateEvents);
-
-                        binaryStateEventMap.Save(stream, Pcc.Game);
-
-                        export.WriteBinary(stream.ToArray());
-                    }
-                }
-
-                if (ConsequenceMapControl != null)
-                {
-                    if (StateEventMapView.TryFindStateEventMap(Pcc, out ExportEntry export, "ConsequenceMap"))
-                    {
-                        using var stream = new MemoryStream();
-                        var consequenceMap = ConsequenceMapControl.ToStateEventMap();
-                        var binaryConsequenceMap = new BinaryBioStateEventMap(consequenceMap.StateEvents);
-
-                        binaryConsequenceMap.Save(stream, Pcc.Game);
-
-                        export.WriteBinary(stream.ToArray());
-                    }
-                }
-
-                filepath ??= Pcc.FilePath;
-
-                await Pcc.SaveWithMountWarningAsync(this, filepath);
             }
             catch (Exception ex)
             {
+                if (rollbackSnapshots != null)
+                {
+                    RollbackExports(rollbackSnapshots);
+                }
                 ThemedMessageBox.Show(this, $"Failed to save package:\n\n{ex.FlattenException()}", "Save Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
