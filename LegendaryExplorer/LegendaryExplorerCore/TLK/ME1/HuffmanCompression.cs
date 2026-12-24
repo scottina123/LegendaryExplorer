@@ -233,6 +233,13 @@ namespace LegendaryExplorerCore.TLK.ME1
         /// </summary>
         private void BuildHuffmanTree()
         {
+            if (_huffmanTree.Count == 1)
+            {
+                HuffmanNode single = _huffmanTree[0];
+                _huffmanTree[0] = new HuffmanNode(single, new HuffmanNode(single.Data, 0));
+                return;
+            }
+
             while (_huffmanTree.Count() > 1)
             {
                 /* sort Huffman Nodes by frequency */
@@ -264,11 +271,10 @@ namespace LegendaryExplorerCore.TLK.ME1
         /// <param name="code"></param>
         private void TraverseHuffmanTree(HuffmanNode node, List<bool> code)
         {
-            /* check if both sons are null */
-            if (node.Left == node.Right)
+            if (node.leaf)
             {
                 var ba = new BitArray(code.ToArray());
-                _huffmanCodes.Add(node.Data, ba);
+                _huffmanCodes.TryAdd(node.Data, ba);
             }
             else
             {

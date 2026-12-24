@@ -291,6 +291,21 @@ public class TLKEditorInteractionTests
             editor.Save();
             Assert.IsFalse(editor.FileModified);
             Assert.AreEqual("Alpha edited", new ME2ME3TalkFile(fileA).StringRefs.Single(x => x.StringID == 100).Data);
+
+            // Saving a TLK where every string is empty (e.g. after Add String Range or clearing text)
+            // must write a valid root Huffman node and reload cleanly in TLK Editor.
+            editor.ActiveTab = tabB;
+            editor.LoadedStrings[0].Data = "";
+            editor.LoadedStrings.Add(new TLKStringRef(201, "", 1));
+            editor.FileModified = true;
+            editor.Save();
+            Assert.IsFalse(editor.FileModified);
+            Assert.HasCount(2, editor.LoadedStrings);
+            Assert.AreEqual("", editor.LoadedStrings.Single(x => x.StringID == 200).Data);
+            Assert.AreEqual("", editor.LoadedStrings.Single(x => x.StringID == 201).Data);
+            var reloadedAllEmpty = new ME2ME3TalkFile(fileB);
+            Assert.AreEqual("", reloadedAllEmpty.FindDataById(200, noQuotes: true));
+            Assert.AreEqual("", reloadedAllEmpty.FindDataById(201, noQuotes: true));
         }
         finally
         {

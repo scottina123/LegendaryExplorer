@@ -328,6 +328,11 @@ namespace LegendaryExplorerCore.TLK.ME1
 
         private string GetString(int bitOffset, TLKBitArray bits, bool swapEndian = false)
         {
+            if (nodes == null || nodes.Length == 0)
+            {
+                return null;
+            }
+
             HuffmanNode root = nodes[0];
             HuffmanNode curNode = root;
 

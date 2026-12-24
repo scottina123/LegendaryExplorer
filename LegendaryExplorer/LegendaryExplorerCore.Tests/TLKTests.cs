@@ -108,9 +108,12 @@ namespace LegendaryExplorerCore.Tests
             Assert.IsTrue(roundTripped.StringRefs.Any(x => x.StringID == -100 && x.Data == null));
             Assert.IsTrue(roundTripped.StringRefs.Any(x => x.StringID == -50 && x.Data == null));
 
-            // Empty TLK must not crash on compression
+            // Empty TLK must not crash on compression or decompression
             using var emptyStream = LegendaryExplorerCore.TLK.ME2ME3.HuffmanCompression.SaveToTlkStream([]);
             Assert.IsGreaterThan(0, emptyStream.Length);
+            emptyStream.Position = 0;
+            var emptyTalkFile = new ME2ME3TalkFile(emptyStream, "Empty_INT.tlk");
+            Assert.IsEmpty(emptyTalkFile.StringRefs);
 
             // ObservableCollectionExtended.InsertRange
             var collection = new LegendaryExplorerCore.Misc.ObservableCollectionExtended<int> { 1, 5 };
@@ -119,6 +122,87 @@ namespace LegendaryExplorerCore.Tests
             collection.InsertRange(1, [2, 3, 4]);
             CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 5 }, collection.ToArray());
             Assert.AreEqual(1, notifications);
+        }
+
+        [TestMethod]
+        public void TestAllEmptyStringsHuffmanTreeIncludesRootNode()
+        {
+            GlobalTest.Init();
+
+            // Single empty string in ME2/ME3
+            using (var singleEmptyStream = LegendaryExplorerCore.TLK.ME2ME3.HuffmanCompression.SaveToTlkStream([new TLKStringRef(100, "", 0)]))
+            {
+                byte[] bytes = singleEmptyStream.ToArray();
+                int treeNodeCount = BitConverter.ToInt32(bytes, 20);
+                int dataLen = BitConverter.ToInt32(bytes, 24);
+                Assert.AreEqual(1, treeNodeCount, "Single-symbol Huffman tree must still emit a root internal node.");
+                Assert.AreEqual(1, dataLen, "Single empty string must write at least 1 bit of payload.");
+
+                singleEmptyStream.Position = 0;
+                var talkFile = new ME2ME3TalkFile(singleEmptyStream, "SingleEmpty_INT.tlk");
+                Assert.AreEqual("\"\"", talkFile.FindDataById(100));
+                Assert.AreEqual("", talkFile.FindDataById(100, noQuotes: true));
+
+                using var lazyStream = new MemoryStream(bytes, writable: false);
+                var lazyTalkFile = new ME2ME3LazyTLK();
+                lazyTalkFile.LoadTlkDataFromStream(lazyStream);
+                Assert.AreEqual("\"\"", lazyTalkFile.FindDataById(100));
+                Assert.AreEqual("", lazyTalkFile.FindDataById(100, noQuotes: true));
+                CollectionAssert.AreEqual(new[] { 100 }, lazyTalkFile.FindIdsByData("").ToArray());
+            }
+
+            // Multiple empty strings crossing a byte boundary, including male+female and negative placeholder IDs
+            var multiEmpty = new List<TLKStringRef>
+            {
+                new(-50, null, -1),
+                new(200, "", 0),
+                new(200, "", 0),
+            };
+            for (int id = 300; id < 310; id++)
+            {
+                multiEmpty.Add(new TLKStringRef(id, "", 0));
+            }
+
+            using (var multiEmptyStream = LegendaryExplorerCore.TLK.ME2ME3.HuffmanCompression.SaveToTlkStream(multiEmpty))
+            {
+                byte[] bytes = multiEmptyStream.ToArray();
+                int treeNodeCount = BitConverter.ToInt32(bytes, 20);
+                int dataLen = BitConverter.ToInt32(bytes, 24);
+                Assert.AreEqual(1, treeNodeCount);
+                Assert.AreEqual(2, dataLen);
+
+                multiEmptyStream.Position = 0;
+                var talkFile = new ME2ME3TalkFile(multiEmptyStream, "MultiEmpty_INT.tlk");
+                Assert.AreEqual("", talkFile.FindDataById(200, noQuotes: true, male: true));
+                Assert.AreEqual("", talkFile.FindDataById(200, noQuotes: true, male: false));
+                for (int id = 300; id < 310; id++)
+                {
+                    Assert.AreEqual("", talkFile.FindDataById(id, noQuotes: true));
+                }
+                Assert.IsTrue(talkFile.StringRefs.Any(x => x.StringID == -50 && x.Data == null));
+
+                using var lazyStream = new MemoryStream(bytes, writable: false);
+                var lazyTalkFile = new ME2ME3LazyTLK();
+                lazyTalkFile.LoadTlkDataFromStream(lazyStream);
+                for (int id = 300; id < 310; id++)
+                {
+                    Assert.AreEqual("", lazyTalkFile.FindDataById(id, noQuotes: true));
+                }
+            }
+
+            // ME1/LE1 all-empty strings round-trip
+            using IMEPackage le1Package = MEPackageHandler.CreateMemoryEmptyPackage("AllEmptyTlk.pcc", MEGame.LE1);
+            var tlkExport = ExportCreator.CreateExport(le1Package, "GlobalTlk_tlk", "BioTlkFile", indexed: false);
+            var me1Compressor = new LegendaryExplorerCore.TLK.ME1.HuffmanCompression();
+            me1Compressor.LoadInputData([
+                new TLKStringRef(100, "", 1),
+                new TLKStringRef(101, "", 1)
+            ]);
+            me1Compressor.SerializeTalkfileToExport(tlkExport);
+
+            var me1TalkFile = new ME1TalkFile(tlkExport);
+            Assert.AreEqual("", me1TalkFile.FindDataById(100, noQuotes: true));
+            Assert.AreEqual("", me1TalkFile.FindDataById(101, noQuotes: true));
         }
 
         // We use our own basic implementation so we don't use the same code to test if the result is accurate.

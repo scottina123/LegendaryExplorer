@@ -95,7 +95,7 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
                 foreach ((int stringId, int storedBitOffset) in LazyStringRefs)
                 {
                     int bitOffset = storedBitOffset;
-                    if (bitOffset >= 0 && GetString(ref bitOffset, builder, Bits, Nodes).Contains(value, comparison))
+                    if (bitOffset >= 0 && GetString(ref bitOffset, builder, Bits, Nodes)?.Contains(value, comparison) == true)
                     {
                         matches.Add(stringId);
                     }

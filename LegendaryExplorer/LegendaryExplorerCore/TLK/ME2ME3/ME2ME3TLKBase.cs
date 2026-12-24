@@ -104,6 +104,12 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
         /// </returns>
         protected static string GetString(ref int bitOffset, StringBuilder builder, TLKBitArray bits, HuffmanNode[] characterTree)
         {
+            if (characterTree == null || characterTree.Length == 0)
+            {
+                bitOffset = bits.Length + 1;
+                return null;
+            }
+
             HuffmanNode root = characterTree[0];
             HuffmanNode curNode = root;
             builder.Clear();

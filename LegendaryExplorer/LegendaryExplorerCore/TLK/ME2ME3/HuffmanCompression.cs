@@ -43,6 +43,8 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
 
             public int ID;
 
+            public bool IsLeaf => Left == null && Right == null;
+
             public HuffmanNode(char d, int freq)
             {
                 Data = d;
@@ -301,6 +303,16 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
         /// </summary>
         private void BuildHuffmanTree()
         {
+            if (_huffmanTree.Count == 1)
+            {
+                // ME2/ME3 TLK stores only internal nodes and decoders always read at least one bit
+                // from root node 0, so a single-symbol tree (e.g. all empty strings containing only
+                // '\0') must still have a root internal node.
+                HuffmanNode single = _huffmanTree[0];
+                _huffmanTree[0] = new HuffmanNode(single, new HuffmanNode(single.Data, 0));
+                return;
+            }
+
             while (_huffmanTree.Count > 1)
             {
                 /* sort Huffman Nodes by frequency */
@@ -334,10 +346,9 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
         /// <param name="length"></param>
         private void TraverseHuffmanTree(HuffmanNode node, ulong bits, int length)
         {
-            /* check if both sons are null */
-            if (node.Left == node.Right)
+            if (node.IsLeaf)
             {
-                _huffmanCodes.Add(node.Data, new HuffmanCode(bits, length));
+                _huffmanCodes.TryAdd(node.Data, new HuffmanCode(bits, length));
             }
             else
             {
@@ -370,7 +381,7 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
             {
                 HuffmanNode node = q.Dequeue();
                 /* if it's a leaf - set it's ID to reflect char data the node contains */
-                if (node.Left == node.Right)
+                if (node.IsLeaf)
                 {
                     /* store the char data */
                     node.ID = -1 - node.Data;
