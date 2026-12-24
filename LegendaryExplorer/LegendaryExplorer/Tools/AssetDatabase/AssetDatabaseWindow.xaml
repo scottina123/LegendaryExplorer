@@ -1553,7 +1553,9 @@
                                         <MenuItem Header="Play Male Audio" Click="PlayMaleLineAudio_Click" ToolTip="Play the male version of this line."/>
                                         <MenuItem Header="Play Female Audio" Click="PlayFemaleLineAudio_Click" ToolTip="Play the female version of this line."/>
                                         <MenuItem Header="Extract Male Audio..." Click="ExtractMaleLineAudio_Click" ToolTip="Export the male audio for this line to a wave file."/>
+                                        <MenuItem Header="Extract Male Audio (with Effects)..." Click="ExtractMaleLineAudioWithEffects_Click" ToolTip="Export the male audio for this line to a wave file with Wwise / ISACT bank effects applied."/>
                                         <MenuItem Header="Extract Female Audio..." Click="ExtractFemaleLineAudio_Click" ToolTip="Export the female audio for this line to a wave file."/>
+                                        <MenuItem Header="Extract Female Audio (with Effects)..." Click="ExtractFemaleLineAudioWithEffects_Click" ToolTip="Export the female audio for this line to a wave file with Wwise / ISACT bank effects applied."/>
                                         <Separator/>
                                         <MenuItem Icon="{StaticResource PackageEditorMenuIcon}" Header="Open in Package Editor" Command="{Binding OpenUsagePkgCommand}" ToolTip="Opens this conversation in Package Editor."/>
                                         <MenuItem Icon="{StaticResource DialogueEditorMenuIcon}" Header="Open in Dialogue Editor" Command="{Binding OpenUsagePkgCommand}" CommandParameter="DlgEd" ToolTip="Opens this conversation in Dialogue Editor."/>

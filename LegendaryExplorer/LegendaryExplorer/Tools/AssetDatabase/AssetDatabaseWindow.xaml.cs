@@ -6649,9 +6649,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             ExtractSelectedLineAudio(0);
         }
 
+        private void ExtractMaleLineAudioWithEffects_Click(object sender, RoutedEventArgs e)
+        {
+            ExtractSelectedLineAudio(0, applyEffects: true);
+        }
+
         private void ExtractFemaleLineAudio_Click(object sender, RoutedEventArgs e)
         {
             ExtractSelectedLineAudio(1);
+        }
+
+        private void ExtractFemaleLineAudioWithEffects_Click(object sender, RoutedEventArgs e)
+        {
+            ExtractSelectedLineAudio(1, applyEffects: true);
         }
 
         private void ExtractFilteredLinesAudio_Click(object sender, RoutedEventArgs e)
@@ -6674,7 +6684,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            if (!PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods))
+            if (!PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods, out bool applyEffects))
             {
                 return;
             }
@@ -6720,7 +6730,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             string[] contentDirSnapshot = CurrentDataBase.ContentDir.ToArray();
             Dictionary<int, string> filePathIndexSnapshot = _filePathIndex;
 
-            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, conversationsToExtract, outputFolder, includeText, extractMale, extractFemale, singleFolder, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot))
+            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, conversationsToExtract, outputFolder, includeText, extractMale, extractFemale, singleFolder, applyEffects, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot))
                 .ContinueWithOnUIThread(task =>
                 {
                     if (_isClosing)
@@ -6771,7 +6781,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             ToggleLinePlayback(startPlayback: true);
         }
 
-        private void ExtractSelectedLineAudio(int genderTabIndex)
+        private void ExtractSelectedLineAudio(int genderTabIndex, bool applyEffects = false)
         {
             if (currentView != 8 || lstbx_Lines.SelectedIndex < 0)
             {
@@ -6792,30 +6802,30 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             ToggleLinePlayback();
 
-            if (SoundpanelWPF_ADB?.ExportAudioCommand?.CanExecute(null) == true)
+            ICommand exportCommand = applyEffects
+                ? SoundpanelWPF_ADB?.ExportAudioWithEffectsCommand
+                : SoundpanelWPF_ADB?.ExportAudioCommand;
+            if (exportCommand?.CanExecute(null) == true)
             {
-                SoundpanelWPF_ADB.ExportAudioCommand.Execute(null);
+                exportCommand.Execute(null);
             }
         }
 
         // Remembered for the session so repeated extractions keep the same layout.
         private static bool extractLineAudioToSingleFolder;
         private static bool extractLineAudioSkipMods = true;
+        private static bool extractLineAudioApplyEffects;
 
-        private bool PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods)
+        internal static (Window Dialog, CheckBox SingleFolderCheckBox, CheckBox SkipModsCheckBox, CheckBox ApplyEffectsCheckBox, Func<string> GetGenderChoice)
+            CreateAudioExtractionOptionsDialog(Window owner, bool initialSingleFolder, bool initialSkipMods, bool initialApplyEffects)
         {
-            extractMale = true;
-            extractFemale = true;
-            singleFolder = extractLineAudioToSingleFolder;
-            skipMods = extractLineAudioSkipMods;
-
             var genderDialog = new Window
             {
                 Title = "Select Genders",
                 Width = 350,
                 SizeToContent = SizeToContent.Height,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Owner = this,
+                WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+                Owner = owner,
                 ResizeMode = ResizeMode.NoResize,
                 WindowStyle = WindowStyle.ToolWindow
             };
@@ -6870,29 +6880,50 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             var singleFolderCheckBox = MakeOptionCheckBox(
                 "Put all audio in one folder (no per-conversation subfolders)",
-                extractLineAudioToSingleFolder,
+                initialSingleFolder,
                 "Writes every file directly into the chosen folder. Filenames are prefixed with the conversation name so lines from different conversations don't overwrite each other.");
             var skipModsCheckBox = MakeOptionCheckBox(
                 "Skip audio from DLC_MOD folders",
-                extractLineAudioSkipMods,
+                initialSkipMods,
                 "Ignores conversations that only exist in mod DLC folders (DLC_MOD_*). If a mod overrides a vanilla conversation, the vanilla copy is used instead.");
+            var applyEffectsCheckBox = MakeOptionCheckBox(
+                "Apply Wwise / ISACT bank effects",
+                initialApplyEffects,
+                "Applies Wwise (LE2/LE3) or ISACT (LE1) bank effects to extracted audio. Uncheck to extract raw dry audio without bank effects.");
 
             var mainPanel = new StackPanel();
             mainPanel.Children.Add(textBlock);
             mainPanel.Children.Add(singleFolderCheckBox);
             mainPanel.Children.Add(skipModsCheckBox);
+            mainPanel.Children.Add(applyEffectsCheckBox);
             mainPanel.Children.Add(buttonPanel);
             genderDialog.Content = mainPanel;
+
+            return (genderDialog, singleFolderCheckBox, skipModsCheckBox, applyEffectsCheckBox, () => genderChoice);
+        }
+
+        private bool PromptAudioGenderSelection(out bool extractMale, out bool extractFemale, out bool singleFolder, out bool skipMods, out bool applyEffects)
+        {
+            extractMale = true;
+            extractFemale = true;
+            singleFolder = extractLineAudioToSingleFolder;
+            skipMods = extractLineAudioSkipMods;
+            applyEffects = extractLineAudioApplyEffects;
+
+            var (genderDialog, singleFolderCheckBox, skipModsCheckBox, applyEffectsCheckBox, getGenderChoice) =
+                CreateAudioExtractionOptionsDialog(this, extractLineAudioToSingleFolder, extractLineAudioSkipMods, extractLineAudioApplyEffects);
 
             if (genderDialog.ShowDialog() != true)
             {
                 return false;
             }
 
+            string genderChoice = getGenderChoice();
             extractMale = genderChoice is "both" or "male";
             extractFemale = genderChoice is "both" or "female";
             singleFolder = extractLineAudioToSingleFolder = singleFolderCheckBox.IsChecked == true;
             skipMods = extractLineAudioSkipMods = skipModsCheckBox.IsChecked == true;
+            applyEffects = extractLineAudioApplyEffects = applyEffectsCheckBox.IsChecked == true;
             return true;
         }
 
@@ -7015,7 +7046,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return CurrentDataBase.ContentDir[directoryKey]?.Contains("DLC_MOD", StringComparison.OrdinalIgnoreCase) == true;
         }
 
-        private (int ConversationsProcessed, int AudioFilesExtracted) ExtractFilteredLinesAudio(
+        internal (int ConversationsProcessed, int AudioFilesExtracted) ExtractFilteredLinesAudio(
             List<ConvoLine> visibleLines,
             Dictionary<string, Conversation> conversations,
             string outputFolder,
@@ -7023,6 +7054,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             bool extractMale,
             bool extractFemale,
             bool singleFolder,
+            bool applyEffects,
             MEGame targetGame,
             string rootPath,
             FileNameDirKeyPair[] fileListSnapshot,
@@ -7083,7 +7115,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         convoFolder,
                         singleFolder ? $"{convoName}_" : null,
                         convoData.Export.FileRef,
-                        game1Extractor);
+                        game1Extractor,
+                        applyEffects);
                 }
 
                 if (extractedForConversation > 0)
