@@ -399,6 +399,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 existingById[rec.ElementID] = rec;
             }
 
+            HashSet<int> favoriteIds = game == MEGame.Unknown
+                ? null
+                : new HashSet<int>(PlotDatabases.GetFavoritePlotIDs(type.ToPlotElementType(), game));
+            var conditionalContainers = new Dictionary<int, (string Label, string FallbackLabel)>();
+            var transitionContainers = new Dictionary<int, (string Label, string FallbackLabel)>();
+
             int createdCount = 0;
             foreach (int id in ids)
             {
@@ -409,12 +415,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
                 if (existingById.TryGetValue(id, out PlotRecord existing))
                 {
-                    existing.LoadPath(game);
+                    existing.LoadPath(game, favoriteIds, conditionalContainers, transitionContainers);
                 }
                 else
                 {
                     var record = new PlotRecord(type, id);
-                    record.LoadPath(game);
+                    record.LoadPath(game, favoriteIds, conditionalContainers, transitionContainers);
                     list.Add(record);
                     existingById[id] = record;
                     createdCount++;
@@ -515,7 +521,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public int UIndex
         {
             get => (int)(_data << 2) >> 2;
-            init => _data |= (uint)value & UINDEX_MASK;
+            init => _data = (_data & ~UINDEX_MASK) | ((uint)value & UINDEX_MASK);
         }
 
         public bool IsDefault
@@ -1150,6 +1156,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
+        private static long _userPlotLabelVersion;
+
+        static PlotRecord()
+        {
+            PlotDatabases.UserPlotLabelChanged += (_, _, _) => System.Threading.Interlocked.Increment(ref _userPlotLabelVersion);
+        }
+
+        [IgnoredMember]
+        internal long LoadedLabelVersion = -1;
+
         [IgnoredMember]
         public string DisplayText => $"{ElementType} {ElementID}{(string.IsNullOrEmpty(Path) ? "" : $" - {Path}")}";
 
@@ -1173,11 +1189,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             Dictionary<int, (string Label, string FallbackLabel)> conditionalContainers,
             Dictionary<int, (string Label, string FallbackLabel)> transitionContainers)
         {
+            long labelVersion = System.Threading.Volatile.Read(ref _userPlotLabelVersion);
             LoadedGame = game;
             PlotElementType elementType = ElementType.ToPlotElementType();
             SemanticLabel = PlotDatabases.TryGetUserPlotLabel(ElementID, elementType, game, out string userLabel)
                 ? userLabel
                 : null;
+            LoadedLabelVersion = labelVersion;
             FallbackPath = PlotDatabases.FindPlotElementFromID(ElementID, elementType, game)?.Path;
             Path = !string.IsNullOrEmpty(SemanticLabel)
                 ? SemanticLabel
@@ -1215,26 +1233,44 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return true;
             }
 
-            string query = searchText.Trim();
-            if (DisplayText.Contains(query, StringComparison.OrdinalIgnoreCase))
+            ReadOnlySpan<char> query = searchText.AsSpan().Trim();
+            if (!string.IsNullOrEmpty(Path) && Path.AsSpan().Contains(query, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
 
-            if (!string.IsNullOrEmpty(SemanticLabel) && SemanticLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
+            Span<char> idBuf = stackalloc char[16];
+            if (ElementID.TryFormat(idBuf, out int idLen) && idBuf[..idLen].Contains(query, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
 
-            if (!string.IsNullOrEmpty(FallbackPath) && FallbackPath.Contains(query, StringComparison.OrdinalIgnoreCase))
+            if (ElementType.ToString().AsSpan().Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(SemanticLabel) && SemanticLabel.AsSpan().Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(FallbackPath) && FallbackPath.AsSpan().Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if ((query.Contains(' ') || query.Contains('-'))
+                && DisplayText.AsSpan().Contains(query, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
 
             MEGame effectiveGame = LoadedGame != MEGame.Unknown ? LoadedGame : fallbackGame;
             if (effectiveGame != MEGame.Unknown
+                && (LoadedGame != effectiveGame || LoadedLabelVersion != System.Threading.Volatile.Read(ref _userPlotLabelVersion))
                 && PlotDatabases.TryGetUserPlotLabel(ElementID, ElementType.ToPlotElementType(), effectiveGame, out string liveLabel)
-                && liveLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
+                && liveLabel.AsSpan().Contains(query, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

@@ -53,11 +53,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
 
                 // Raw slot entries (Node1, Puppet1_1, ...) and actors that resolved to exactly a slot are floor-level;
                 // lift them to pawn-origin height so they match the Player origin and actor TrackMoves.
-                var slotKeys = origins.Keys.Where(key => context.Links.ContainsKey(key)
-                                                         && key is not ("Owner" or "Player" or "Stage")).ToList();
+                // Snapshot slot coordinates before mutating origins so co-located actors and slots lift together.
+                Vector3[] slotLocations = origins
+                    .Where(pair => context.Links.ContainsKey(pair.Key)
+                                   && pair.Key is not ("Owner" or "Player" or "Stage"))
+                    .Select(pair => pair.Value.Location)
+                    .ToArray();
                 foreach (string key in origins.Keys.ToList())
                 {
-                    if (slotKeys.Any(slot => Vector3.DistanceSquared(origins[slot].Location, origins[key].Location) < 1f))
+                    Vector3 rawLocation = origins[key].Location;
+                    if (slotLocations.Any(slotLocation => Vector3.DistanceSquared(slotLocation, rawLocation) < 1f))
                     {
                         CameraOrigin raw = origins[key];
                         origins[key] = new CameraOrigin(raw.Location + new Vector3(0, 0, PawnOriginAboveFloor), raw.Rotation);
@@ -137,6 +142,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             }
             foreach (TrackRecord track in timeline.Tracks.Where(track => track.Kind == "actor_move" && track.Keys.Count > 0))
             {
+                string trackTag = track.Actor ?? track.Group;
                 int index = nodeActors.FindIndex(item => item.Entry.Aliases.Contains(track.Actor ?? "")
                                                          || item.Entry.Aliases.Contains(track.Group ?? ""));
                 if (index >= 0)
@@ -146,16 +152,31 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                         nodeActors[index] = (nodeActors[index].Entry, track, nodeActors[index].Carried);
                     }
                 }
-                else if (!IsRelativeMove(track))
+                else if (!IsRelativeMove(track) && !string.IsNullOrEmpty(trackTag))
                 {
-                    var entry = new ActorEntry { Tag = track.Actor ?? track.Group, Base = EvaluateMove(track, 0) };
+                    var entry = new ActorEntry { Tag = trackTag, Base = EvaluateMove(track, 0) };
                     entry.Aliases.Add(entry.Tag);
                     if (track.Group is not null) entry.Aliases.Add(track.Group);
                     nodeActors.Add((entry, track, null));
+                    index = nodeActors.Count - 1;
                 }
                 if (!IsRelativeMove(track))
                 {
-                    exitPoses[track.Actor ?? track.Group] = EvaluateMove(track, Math.Max(timeline.Length, GetFloat(track.Keys[^1], "t")));
+                    string exitKey = index >= 0 ? nodeActors[index].Entry.Tag : trackTag;
+                    if (!string.IsNullOrEmpty(exitKey))
+                    {
+                        if (index >= 0)
+                        {
+                            foreach (string alias in nodeActors[index].Entry.Aliases)
+                            {
+                                if (!string.Equals(alias, exitKey, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    exitPoses.Remove(alias);
+                                }
+                            }
+                        }
+                        exitPoses[exitKey] = EvaluateMove(track, Math.Max(timeline.Length, GetFloat(track.Keys[^1], "t")));
+                    }
                 }
             }
 
@@ -277,6 +298,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             CameraOrigin endCamera;
             float? fovStart = null;
             float? fovEnd = null;
+            bool isRelativeCameraMove = false;
             TrackRecord moveTrack = source == "matinee" ? FindTrack(timeline, cameraName, "camera_move") : null;
             if (source == "stage" && cameraName is null)
             {
@@ -316,6 +338,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                 }
                 if (moveTrack.Settings?["MoveFrame"] is JsonValue moveFrame && moveFrame.GetValue<string>() != "IMF_World")
                 {
+                    isRelativeCameraMove = true;
                     (shot.Notes ??= []).Add($"TrackMove uses {moveFrame.GetValue<string>()}; world position may be relative");
                 }
             }
@@ -341,20 +364,31 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                 return shot;
             }
 
-            if (fovStart is null)
+            if (fovStart is not { } rawFov || !float.IsFinite(rawFov) || rawFov <= 1f || rawFov >= 179f)
             {
+                if (fovStart is not null)
+                {
+                    (shot.Notes ??= []).Add($"invalid FOV {fovStart.Value} replaced with default {DefaultFov}");
+                }
                 shot.FovSource = "default";
+                fovStart = DefaultFov;
             }
-            float fov = fovStart ?? DefaultFov;
+            float fov = fovStart.Value;
+            float? validFovEnd = fovEnd is { } rawFovEnd && float.IsFinite(rawFovEnd) && rawFovEnd > 1f && rawFovEnd < 179f
+                ? rawFovEnd
+                : null;
             shot.Fov = CorpusPropertyJson.Round(fov, 2);
-            shot.FovEnd = fovEnd is { } fe && Math.Abs(fe - fov) > 0.01f ? CorpusPropertyJson.Round(fe, 2) : null;
+            shot.FovEnd = validFovEnd is { } fe && Math.Abs(fe - fov) > 0.01f ? CorpusPropertyJson.Round(fe, 2) : null;
             shot.WorldPosition = CorpusPropertyJson.Vec(startCamera.Location);
             shot.WorldRotation = CorpusPropertyJson.Vec(startCamera.Rotation);
 
-            if (poses.Count == 0)
+            if (poses.Count == 0 || isRelativeCameraMove)
             {
-                (shot.Notes ??= []).Add("no stage context or actor moves: actor-relative measurements unavailable");
-                shot.Move = DescribeMove(startCamera, endCamera, fov, fovEnd ?? fov, null, out Dictionary<string, float> noSubjectDelta);
+                if (poses.Count == 0)
+                {
+                    (shot.Notes ??= []).Add("no stage context or actor moves: actor-relative measurements unavailable");
+                }
+                shot.Move = DescribeMove(startCamera, endCamera, fov, validFovEnd ?? fov, null, out Dictionary<string, float> noSubjectDelta);
                 shot.MoveDelta = noSubjectDelta;
                 return shot;
             }
@@ -364,12 +398,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             {
                 subjectOrigin = pose.Origin;
                 shot.SubjectPositionSource = pose.PositionSource;
-                shot.Move = DescribeMove(startCamera, endCamera, fov, fovEnd ?? fov, pose.Origin, out Dictionary<string, float> delta);
+                shot.Move = DescribeMove(startCamera, endCamera, fov, validFovEnd ?? fov, pose.Origin, out Dictionary<string, float> delta);
                 shot.MoveDelta = delta;
             }
             else
             {
-                shot.Move = DescribeMove(startCamera, endCamera, fov, fovEnd ?? fov, null, out Dictionary<string, float> delta);
+                shot.Move = DescribeMove(startCamera, endCamera, fov, validFovEnd ?? fov, null, out Dictionary<string, float> delta);
                 shot.MoveDelta = delta;
             }
             return shot;
@@ -539,7 +573,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                     continue;
                 }
                 TrackRecord moveTrack = FindTrack(timeline, shot.Camera, "camera_move");
-                if (moveTrack is null)
+                if (moveTrack is null || IsRelativeMove(moveTrack))
                 {
                     continue;
                 }

@@ -19,12 +19,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             if (e.IsDefault) return;
             if (e.ClassName is "GFxMovieInfo" or "BioSWF")
             {
-                if (db.GeneratedGUI.ContainsKey(e.AssetKey))
+                var guiUsage = new GUIUsage(e.FileKey, e.Export.UIndex, e.IsMod);
+                if (db.GeneratedGUI.TryGetValue(e.AssetKey, out var existingGui))
                 {
-                    var eGUI = db.GeneratedGUI[e.AssetKey];
-                    lock (eGUI)
+                    lock (existingGui)
                     {
-                        eGUI.Usages.Add(new GUIUsage(e.FileKey, e.Export.UIndex, e.IsMod));
+                        existingGui.Usages.Add(guiUsage);
                     }
                 }
                 else
@@ -32,24 +32,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     string dataPropName = e.ClassName == "GFxMovieInfo" ? "RawData" : "Data";
                     var rawData = e.Properties.GetProp<ImmutableByteArrayProperty>(dataPropName);
                     int datasize = rawData?.Count ?? 0;
-                    var NewGUI = new GUIElement(e.Export.ObjectName.Instanced, datasize, e.IsMod);
-                    NewGUI.Usages.Add(new GUIUsage(e.FileKey, e.Export.UIndex, e.IsMod));
-                    if (db.GeneratedGUI.TryAdd(e.AssetKey, NewGUI))
+                    var NewGUI = new GUIElement(e.ObjectNameInstanced, datasize, e.IsMod);
+                    NewGUI.Usages.Add(guiUsage);
+                    if (!db.GeneratedGUI.TryAdd(e.AssetKey, NewGUI))
                     {
-                        var eGUI = db.GeneratedGUI[e.AssetKey];
-                        lock (eGUI)
-                        {
-                            eGUI.Usages.Add(new GUIUsage(e.FileKey, e.Export.UIndex, e.IsMod));
-                        }
-                    }
-                    else
-                    {
-                        // Another thread added this element after the ContainsKey check: add the usage to its record
+                        // Another thread added this element after the TryGetValue check: add the usage to its record
                         // rather than losing it.
                         var eGUI = db.GeneratedGUI[e.AssetKey];
                         lock (eGUI)
                         {
-                            eGUI.Usages.Add(new GUIUsage(e.FileKey, e.Export.UIndex, e.IsMod));
+                            eGUI.Usages.Add(guiUsage);
                         }
                     }
                 }

@@ -370,6 +370,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             set => SetProperty(ref _filterWatermark, value);
         }
         private string _usageFilterText = string.Empty;
+        private DispatcherTimer _morphUsageFilterDebounceTimer;
         public string UsageFilterText
         {
             get => _usageFilterText;
@@ -377,13 +378,40 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 if (SetProperty(ref _usageFilterText, value))
                 {
-                    RefreshUsageViews();
-                    if (currentView == 15)
+                    // AssetUsagesPanel instances already refresh via their FilterText DependencyProperty binding;
+                    // only refresh non-panel usage ListBoxes on the active tab.
+                    if (currentView == 1)
                     {
-                        LoadMorphPreview();
+                        RefreshUsageView(lstbx_Usages);
+                    }
+                    else if (currentView == 9)
+                    {
+                        RefreshUsageView(lstbx_PlotUsages);
+                    }
+                    else if (currentView == 15)
+                    {
+                        ScheduleMorphPreviewReload();
                     }
                 }
             }
+        }
+
+        private void ScheduleMorphPreviewReload()
+        {
+            if (_morphUsageFilterDebounceTimer is null)
+            {
+                _morphUsageFilterDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+                _morphUsageFilterDebounceTimer.Tick += (_, _) =>
+                {
+                    _morphUsageFilterDebounceTimer.Stop();
+                    if (!_isClosing && currentView == 15)
+                    {
+                        LoadMorphPreview();
+                    }
+                };
+            }
+            _morphUsageFilterDebounceTimer.Stop();
+            _morphUsageFilterDebounceTimer.Start();
         }
         private bool _showUsageFilter;
         public bool ShowUsageFilter
@@ -865,6 +893,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         }
 
         private string _selectedMaterialUsageFilters = string.Empty;
+        private HashSet<string> _cachedMaterialUsageFilterSet = new(StringComparer.OrdinalIgnoreCase);
         public string SelectedMaterialUsageFilters
         {
             get => _selectedMaterialUsageFilters;
@@ -872,6 +901,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 if (SetProperty(ref _selectedMaterialUsageFilters, value))
                 {
+                    _cachedMaterialUsageFilterSet = ParseSelectedMaterialUsageFilters(value);
                     if (_isRefreshingMaterialUsageFilters)
                     {
                         return;
@@ -1020,7 +1050,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         /// </summary>
         private List<SingleFileScanner> AllDumpingItems;
 
-        private static BackgroundWorker dbworker = new();
+        private CancellationTokenSource _lineTlkCts;
+        private int _lineTlkVersion;
+        private Dictionary<int, string> _filePathIndex;
+        private CancellationTokenSource _filePathIndexCts;
+        private bool _suppressFilter;
+        private System.Runtime.CompilerServices.ConditionalWeakTable<ConvoLine, ConvoLineUsageDisplayGroup> _lineUsageDisplayCache = new();
 
         private ActionBlock<SingleFileScanner> ProcessingQueue;
         /// <summary>
@@ -1049,7 +1084,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 if (SetProperty(ref _overallProgressValue, value) && OverallProgressMaximum > 0)
                 {
-                    TaskbarHelper.SetProgressState(TaskbarProgressBarState.NoProgress);
                     TaskbarHelper.SetProgress(value, OverallProgressMaximum);
                 }
             }
@@ -1063,10 +1097,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         }
         private IMEPackage meshPcc;
         private IMEPackage textPcc;
+        private Stream textPccStream;
         private IMEPackage audioPcc;
         private IMEPackage animPcc;
+        private IMEPackage materialPreviewPcc;
         private IMEPackage vfxPreviewPcc;
         private IMEPackage morphPreviewPcc;
+        private MEGame? _animPreviewActorGame;
         private readonly List<MorphFaceAsset> _morphFaceAssets = [];
         private MorphFaceUsage _morphPreviewUsage;
         private List<MeshRecord> _animPreviewMeshes = [];
@@ -1402,17 +1439,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             openOnGame = game;
         }
 
+        private bool CanRunDatabaseCommand() => !IsBusy && !isProcessing && _cutsceneCorpusCancellation is null;
+
         private void LoadCommands()
         {
-            GenerateDBCommand = new GenericCommand(GenerateDatabase);
-            GenerateAllDBCommand = new GenericCommand(GenerateAllDatabases);
-            GenerateCutsceneCorpusCommand = new GenericCommand(() => GenerateCutsceneCorpus(rebuild: false), () => _cutsceneCorpusCancellation is null && !isProcessing);
-            RebuildCutsceneCorpusCommand = new GenericCommand(() => GenerateCutsceneCorpus(rebuild: true), () => _cutsceneCorpusCancellation is null && !isProcessing);
+            GenerateDBCommand = new GenericCommand(GenerateDatabase, CanRunDatabaseCommand);
+            GenerateAllDBCommand = new GenericCommand(GenerateAllDatabases, CanRunDatabaseCommand);
+            GenerateCutsceneCorpusCommand = new GenericCommand(() => GenerateCutsceneCorpus(rebuild: false), () => _cutsceneCorpusCancellation is null && !isProcessing && !IsBusy);
+            RebuildCutsceneCorpusCommand = new GenericCommand(() => GenerateCutsceneCorpus(rebuild: true), () => _cutsceneCorpusCancellation is null && !isProcessing && !IsBusy);
             OpenCutsceneCorpusFolderCommand = new GenericCommand(() => OpenCutsceneCorpusFolder());
-            SaveDBCommand = new GenericCommand(SaveDatabase);
+            SaveDBCommand = new GenericCommand(SaveDatabase, CanRunDatabaseCommand);
             SetFilterCommand = new RelayCommand(SetFilters, CanSetFilter);
             SwitchMECommand = new RelayCommand(SwitchGame,
-                param => !_importMeshesOnly || Equals(param, CurrentGame.ToString()));
+                param => CanRunDatabaseCommand() && (!_importMeshesOnly || Equals(param, CurrentGame.ToString())));
             CancelDumpCommand = new RelayCommand(CancelDump, _ => CanCancelDump());
             OpenSourcePkgCommand = new RelayCommand(OpenSourcePkg, IsClassSelected);
             GoToSuperclassCommand = new RelayCommand(GoToSuperClass, IsClassSelected);
@@ -1426,7 +1465,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             LoadFileListCommand = new GenericCommand(LoadCustomFileList);
             SaveFileListCommand = new GenericCommand(SaveCustomFileList);
             EditFileListCommand = new RelayCommand(EditCustomFileList);
-            CopyToClipboardCommand = new RelayCommand(CopyStringToClipboard);
+            CopyToClipboardCommand = new RelayCommand(CopyStringToClipboard, _ => lstbx_Lines?.SelectedItem is ConvoLine);
             OpenInWindowsExplorerCommand = new RelayCommand(OpenFileInWindowsExplorer, IsUsageSelected);
             OpenInPlotDBCommand = new GenericCommand(OpenInPlotDB, IsPlotElementSelected);
             OpenPEDefinitionCommand = new GenericCommand(OpenPEDefinitionInToolset, IsPlotElementSelected);
@@ -1508,11 +1547,18 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
 
             _isClosing = true;
+            CancelDump(null);
             cancelloading?.Cancel();
+            cancelloading?.Dispose();
+            cancelloading = null;
+            CancelPendingLineTlkLoad();
+            CancelPendingFilePathIndexBuild();
             CancelPendingTlkLoad();
+            _ambPerfVersion++;
             _ambPerfLoadVersion++;
             CommitPendingPlotSemanticLabelEdit();
             _lineSearchDebounceTimer?.Stop();
+            _morphUsageFilterDebounceTimer?.Stop();
             InvalidateLineSearchIndex();
             ScottinaPreset.Applied -= OnScottinaPresetApplied;
             PlotDatabases.UserPlotLabelChanged -= OnUserPlotLabelChanged;
@@ -1551,7 +1597,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             audioPcc?.Dispose();
             meshPcc?.Dispose();
             textPcc?.Dispose();
+            textPccStream?.Dispose();
             animPcc?.Dispose();
+            materialPreviewPcc?.Dispose();
             gesturePreviewPcc?.Dispose();
             vfxPreviewPcc?.Dispose();
             _animPreviewPackageCache.Dispose();
@@ -1560,15 +1608,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             audioPcc = null;
             meshPcc = null;
             textPcc = null;
+            textPccStream = null;
             animPcc = null;
+            materialPreviewPcc = null;
             gesturePreviewPcc = null;
             vfxPreviewPcc = null;
             morphPreviewPcc = null;
             _ambPerfMasterPcc = null;
             AmbPerfMasterPccPath = null;
-
-            dbworker.DoWork -= GetLineStrings;
-            dbworker.RunWorkerCompleted -= dbworker_LineWorkCompleted;
 
             MorphPreviewControl?.Dispose();
         }
@@ -1790,7 +1837,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private async void SaveDatabase()
         {
-            await SaveDatabaseAsync();
+            try
+            {
+                await SaveDatabaseAsync();
+            }
+            catch (Exception ex)
+            {
+                if (!_isClosing)
+                {
+                    MessageBox.Show(this, $"Failed to save database:\n\n{ex.FlattenException()}", "Save Database", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
         }
 
         private async Task SaveDatabaseAsync(bool preserveBusyState = false, bool suppressFinalSummary = false)
@@ -1805,6 +1862,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             string tempDbPath = $"{CurrentDBPath}.{Guid.NewGuid():N}.tmp";
+            bool saved = false;
             try
             {
                 await using (var fileStream = new FileStream(tempDbPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 65536))
@@ -1825,20 +1883,31 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
                 File.Move(tempDbPath, CurrentDBPath, true);
                 AssetDBCache.StoreSavedDatabase(CurrentDBPath, CurrentGame, CurrentDataBase);
+                saved = true;
             }
             finally
             {
-                File.Delete(tempDbPath);
-            }
-            menu_SaveXEmptyLines.IsEnabled = false;
-            CurrentOverallOperationText = $"Database saved.";
-            if (!preserveBusyState)
-            {
-                IsBusy = false;
-                await Task.Delay(3000);
-                if (!suppressFinalSummary)
+                if (File.Exists(tempDbPath))
                 {
-                    CurrentOverallOperationText = GetDatabaseSummaryText();
+                    try { File.Delete(tempDbPath); } catch { }
+                }
+                if (!preserveBusyState)
+                {
+                    IsBusy = false;
+                }
+            }
+
+            if (saved && !_isClosing)
+            {
+                menu_SaveXEmptyLines.IsEnabled = false;
+                CurrentOverallOperationText = "Database saved.";
+                if (!preserveBusyState)
+                {
+                    await Task.Delay(3000);
+                    if (!_isClosing && !suppressFinalSummary)
+                    {
+                        CurrentOverallOperationText = GetDatabaseSummaryText();
+                    }
                 }
             }
         }
@@ -2262,33 +2331,45 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             CurrentDataBase.Clear();
             ClearFavoritePlotCollections();
             _morphFaceAssets.Clear();
-            CurrentDataBase.Game = CurrentGame;
-            CurrentDataBase.Localization = Localization;
-            _conversationLookup.Clear();
-            _convoFileInfoCache.Clear();
-            FileListExtended.ClearEx();
-            FileListFilter.CustomFileList.Clear();
-            FileListFilter.IsSelected = false;
-            expander_CustomFiles.IsExpanded = false;
-            SpeakerList.ClearEx();
-            SelectedMeshTypeFilter = AllMeshFilterOption;
-            SelectedVfxTypeFilter = AllVfxFilterOption;
-            SelectedAnimationTypeFilter = AllAnimationFilterOption;
-            SelectedMaterialTypeFilter = AllMaterialFilterOption;
-            SelectedMaterialTextureNameFilter = string.Empty;
-            RefreshMaterialUsageDropdownFilters();
-            RefreshMaterialTextureDropdownFilters();
-            RefreshTextureDropdownFilters();
-            SelectedSequenceEventTypeFilter = AllSequenceEventFilterOption;
-            SelectedActorTypeFilter = AllActorTypeFilterOption;
-            SearchActorsByTag = false;
-            FilterText = string.Empty;
-            _loadedTlkSources.Clear();
-            _mergedTlkValues.Clear();
-            _tlkUsageLookup.Clear();
-            TlkSourceFilters.ReplaceAll([AllTlkSourceFilterOption, AllTlkStringsFilterOption]);
-            DisplayedTlkStrings.ClearEx();
-            SelectedTlkString = null;
+            _suppressFilter = true;
+            try
+            {
+                CurrentDataBase.Game = CurrentGame;
+                CurrentDataBase.Localization = Localization;
+                IsGettingTLKs = false;
+                _animPreviewActorGame = null;
+                _filePathIndex = null;
+                _lineUsageDisplayCache = new();
+                _conversationLookup.Clear();
+                _convoFileInfoCache.Clear();
+                FileListExtended.ClearEx();
+                FileListFilter.CustomFileList.Clear();
+                FileListFilter.IsSelected = false;
+                expander_CustomFiles.IsExpanded = false;
+                SpeakerList.ClearEx();
+                SelectedMeshTypeFilter = AllMeshFilterOption;
+                SelectedVfxTypeFilter = AllVfxFilterOption;
+                SelectedAnimationTypeFilter = AllAnimationFilterOption;
+                SelectedMaterialTypeFilter = AllMaterialFilterOption;
+                SelectedMaterialTextureNameFilter = string.Empty;
+                RefreshMaterialUsageDropdownFilters();
+                RefreshMaterialTextureDropdownFilters();
+                RefreshTextureDropdownFilters();
+                SelectedSequenceEventTypeFilter = AllSequenceEventFilterOption;
+                SelectedActorTypeFilter = AllActorTypeFilterOption;
+                SearchActorsByTag = false;
+                FilterText = string.Empty;
+                _loadedTlkSources.Clear();
+                _mergedTlkValues.Clear();
+                _tlkUsageLookup.Clear();
+                TlkSourceFilters.ReplaceAll([AllTlkSourceFilterOption, AllTlkStringsFilterOption]);
+                DisplayedTlkStrings.ClearEx();
+                SelectedTlkString = null;
+            }
+            finally
+            {
+                _suppressFilter = false;
+            }
             Filter();
         }
 
@@ -2434,6 +2515,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             _lineSearchIndexCancellation = new CancellationTokenSource();
             _lineSearchIndexTask = null;
             _lineSearchMatches = null;
+            _lineUsageDisplayCache = new();
         }
 
         private Task<LineSearchIndex> GetLineSearchIndexAsync()
@@ -2965,26 +3047,64 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private static bool MatchesMaterialTextureCriterion(MaterialRecord material, string textureTypeFilter, string textureCountFilter, string textureParameterFilter)
         {
-            var matchingTextureSettings = GetMaterialTextureSettingsForFilter(material, textureTypeFilter).ToList();
-            if (!string.Equals(textureParameterFilter, AllMaterialTextureParameterFilterOption, StringComparison.OrdinalIgnoreCase)
-                && !matchingTextureSettings.Any(setting => string.Equals(MaterialFilter.GetTextureParameterName(setting), textureParameterFilter, StringComparison.OrdinalIgnoreCase)))
-            {
-                return false;
-            }
-
-            var textureCount = matchingTextureSettings.Count;
-            if (!string.Equals(textureTypeFilter, AllMaterialTextureTypeFilterOption, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(textureCountFilter, AllMaterialTextureCountFilterOption, StringComparison.OrdinalIgnoreCase))
-            {
-                return textureCount > 0;
-            }
-
-            if (string.Equals(textureCountFilter, AllMaterialTextureCountFilterOption, StringComparison.OrdinalIgnoreCase))
+            bool allTypes = string.Equals(textureTypeFilter, AllMaterialTextureTypeFilterOption, StringComparison.OrdinalIgnoreCase);
+            bool allCounts = string.Equals(textureCountFilter, AllMaterialTextureCountFilterOption, StringComparison.OrdinalIgnoreCase);
+            bool allParams = string.Equals(textureParameterFilter, AllMaterialTextureParameterFilterOption, StringComparison.OrdinalIgnoreCase);
+            if (allTypes && allCounts && allParams)
             {
                 return true;
             }
 
-            return int.TryParse(textureCountFilter, out int countFilter) && textureCount == countFilter;
+            int expectedCount = -1;
+            if (!allCounts && !int.TryParse(textureCountFilter, out expectedCount))
+            {
+                return false;
+            }
+
+            int textureCount = 0;
+            bool parameterMatched = allParams;
+            List<MatSetting> settings = material?.MatSettings;
+            if (settings is not null)
+            {
+                for (int i = 0; i < settings.Count; i++)
+                {
+                    MatSetting setting = settings[i];
+                    if (setting is not { Name: not null, Parm1: not null }
+                        || !setting.Name.Contains("Texture", StringComparison.OrdinalIgnoreCase)
+                        || string.IsNullOrWhiteSpace(setting.Parm1))
+                    {
+                        continue;
+                    }
+
+                    if (!allTypes && !string.Equals(MaterialFilter.GetTextureParameterType(setting), textureTypeFilter, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    textureCount++;
+                    if (!parameterMatched && string.Equals(MaterialFilter.GetTextureParameterName(setting), textureParameterFilter, StringComparison.OrdinalIgnoreCase))
+                    {
+                        parameterMatched = true;
+                    }
+                }
+            }
+
+            if (!parameterMatched)
+            {
+                return false;
+            }
+
+            if (!allTypes && allCounts)
+            {
+                return textureCount > 0;
+            }
+
+            if (allCounts)
+            {
+                return true;
+            }
+
+            return textureCount == expectedCount;
         }
 
         private static bool MatchesMaterialTextureNameFilter(MaterialRecord material, string textureNameFilter)
@@ -2994,9 +3114,24 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return true;
             }
 
-            return MaterialFilter.GetTextureSettings(material)
-                .Any(setting => !string.IsNullOrWhiteSpace(setting?.Parm2)
-                    && setting.Parm2.Contains(textureNameFilter, StringComparison.OrdinalIgnoreCase));
+            List<MatSetting> settings = material?.MatSettings;
+            if (settings is null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < settings.Count; i++)
+            {
+                MatSetting setting = settings[i];
+                if (setting is { Name: not null, Parm1: not null, Parm2: not null }
+                    && setting.Name.Contains("Texture", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(setting.Parm1)
+                    && setting.Parm2.Contains(textureNameFilter, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private bool MaterialTabFilter(object obj)
@@ -3011,7 +3146,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return false;
             }
 
-            if (!MatchesMaterialUsageFilter(materialRecord, SelectedMaterialUsageFilters))
+            if (!MatchesMaterialUsageFilterSet(materialRecord, _cachedMaterialUsageFilterSet))
             {
                 return false;
             }
@@ -3021,14 +3156,42 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return false;
             }
 
-            return MaterialTextureCriteria.All(criterion => MatchesMaterialTextureCriterion(materialRecord, criterion.SelectedTextureType, criterion.SelectedTextureCount, criterion.SelectedTextureParameter));
+            for (int i = 0; i < MaterialTextureCriteria.Count; i++)
+            {
+                var criterion = MaterialTextureCriteria[i];
+                if (!MatchesMaterialTextureCriterion(materialRecord, criterion.SelectedTextureType, criterion.SelectedTextureCount, criterion.SelectedTextureParameter))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool MatchesMaterialUsageFilterSet(MaterialRecord material, HashSet<string> selectedUsageFilters)
+        {
+            if (selectedUsageFilters is null || selectedUsageFilters.Count == 0)
+            {
+                return true;
+            }
+            string[] usedOn = material?.UsedOn;
+            if (usedOn is null)
+            {
+                return false;
+            }
+            for (int i = 0; i < usedOn.Length; i++)
+            {
+                if (selectedUsageFilters.Contains(usedOn[i]))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool MatchesMaterialUsageFilter(MaterialRecord material, string usageFilters)
         {
             var selectedUsageFilters = ParseSelectedMaterialUsageFilters(usageFilters);
-            return selectedUsageFilters.Count == 0
-                   || material?.UsedOn?.Any(usedOn => selectedUsageFilters.Contains(usedOn)) == true;
+            return MatchesMaterialUsageFilterSet(material, selectedUsageFilters);
         }
 
         private static HashSet<string> ParseSelectedMaterialUsageFilters(string usageFilters)
@@ -3154,13 +3317,57 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return false;
             }
 
+            if (string.Equals(SelectedTextureSizeFilter, AllTextureFilterOption, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
             var textureSize = $"{textureRecord.SizeX}x{textureRecord.SizeY}";
-            return string.Equals(SelectedTextureSizeFilter, AllTextureFilterOption, StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(textureSize, SelectedTextureSizeFilter, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(textureSize, SelectedTextureSizeFilter, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void CancelPendingLineTlkLoad()
+        {
+            _lineTlkVersion++;
+            _lineTlkCts?.Cancel();
+            _lineTlkCts?.Dispose();
+            _lineTlkCts = null;
+            IsGettingTLKs = false;
+        }
+
+        private void CancelPendingFilePathIndexBuild()
+        {
+            _filePathIndexCts?.Cancel();
+            _filePathIndexCts?.Dispose();
+            _filePathIndexCts = null;
+        }
+
+        private void StartBuildFilePathIndexAsync(MEGame targetGame)
+        {
+            CancelPendingFilePathIndexBuild();
+            _filePathIndex = null;
+            if (CurrentDataBase is null || CurrentDataBase.FileList.Count == 0)
+            {
+                return;
+            }
+
+            var cts = new CancellationTokenSource();
+            _filePathIndexCts = cts;
+            CancellationToken token = cts.Token;
+            AssetDatabaseFilePathResolver.BuildIndexAsync(CurrentDataBase, targetGame, token)
+                .ContinueWithOnUIThread(task =>
+                {
+                    if (token.IsCancellationRequested || _isClosing || CurrentGame != targetGame || !task.IsCompletedSuccessfully)
+                    {
+                        return;
+                    }
+                    _filePathIndex = task.Result;
+                });
         }
 
         private void GetConvoLinesBackground()
         {
+            CancelPendingLineTlkLoad();
             if (CurrentGame.IsGame1())
             {
                 RefreshSpeakerList();
@@ -3169,110 +3376,83 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 #if DEBUG
             System.Diagnostics.Debug.WriteLine("Line worker getting Strings from TLK");
 #endif
-            if (dbworker != null)
-            {
-                dbworker.DoWork -= GetLineStrings;
-                dbworker.RunWorkerCompleted -= dbworker_LineWorkCompleted;
-                if (dbworker.IsBusy)
-                {
-                    dbworker.CancelAsync();
-                }
-            }
-
             IsGettingTLKs = true;
+            int version = _lineTlkVersion;
+            var cts = new CancellationTokenSource();
+            _lineTlkCts = cts;
+            CancellationToken token = cts.Token;
+
             ConvoLine[] snapshot = CurrentDataBase.Lines.ToArray();
             MEGame targetGame = CurrentGame;
-            dbworker = new BackgroundWorker();
-            dbworker.WorkerSupportsCancellation = true;
-            dbworker.DoWork += GetLineStrings;
-            dbworker.RunWorkerCompleted += dbworker_LineWorkCompleted;
-            dbworker.RunWorkerAsync((snapshot, targetGame));
-        }
 
-        private void dbworker_LineWorkCompleted(object sender, RunWorkerCompletedEventArgs e)
-        {
-            if (e.Cancelled || e.Error != null || _isClosing)
-            {
-                return;
-            }
-
-            if (e.Result is MEGame completedGame && completedGame != CurrentGame)
-            {
-                return;
-            }
-
-            CommandManager.InvalidateRequerySuggested();
-
-            int lineCountWithEmptyLines = CurrentDataBase.Lines.Count;
-            CurrentDataBase.Lines.RemoveAll(l => l.Line == "No Data");
-            int numEmptyLines = lineCountWithEmptyLines - CurrentDataBase.Lines.Count;
-
-            RefreshSpeakerList();
-            if (numEmptyLines > 0)
-            {
-                menu_SaveXEmptyLines.IsEnabled = true;
-            }
-            IsGettingTLKs = false;
-            InvalidateLineSearchIndex();
-            if (!_isClosing)
-            {
-                if (currentView == 8)
+            Task.Run(() => ResolveLineStringsOffThread(snapshot, targetGame, token), token)
+                .ContinueWithOnUIThread(task =>
                 {
-                    _ = GetLineSearchIndexAsync();
-                    Filter();
-                }
-            }
-            if (CurrentDataBase.Lines.Count == 0)
-            {
-                MessageBox.Show("Line list is empty! Make sure you have TLKs loaded in TLK Manager.");
-            }
+                    if (_isClosing || version != _lineTlkVersion || targetGame != CurrentGame)
+                    {
+                        return;
+                    }
+
+                    if (task.IsCanceled || task.IsFaulted)
+                    {
+                        IsGettingTLKs = false;
+                        CommandManager.InvalidateRequerySuggested();
+                        return;
+                    }
+
+                    string[] resolved = task.Result;
+                    for (int i = 0; i < snapshot.Length && i < resolved.Length; i++)
+                    {
+                        snapshot[i].Line = resolved[i];
+                    }
+
+                    CommandManager.InvalidateRequerySuggested();
+
+                    int lineCountWithEmptyLines = CurrentDataBase.Lines.Count;
+                    CurrentDataBase.Lines.RemoveAll(l => l.Line == "No Data");
+                    int numEmptyLines = lineCountWithEmptyLines - CurrentDataBase.Lines.Count;
+
+                    RefreshSpeakerList();
+                    if (numEmptyLines > 0)
+                    {
+                        menu_SaveXEmptyLines.IsEnabled = true;
+                    }
+                    IsGettingTLKs = false;
+                    InvalidateLineSearchIndex();
+                    if (!_isClosing && currentView == 8)
+                    {
+                        _ = GetLineSearchIndexAsync();
+                        Filter();
+                    }
+                    if (CurrentDataBase.Lines.Count == 0)
+                    {
+                        MessageBox.Show("Line list is empty! Make sure you have TLKs loaded in TLK Manager.");
+                    }
 #if DEBUG
-            System.Diagnostics.Debug.WriteLine($"ADB: {numEmptyLines} empty lines");
-            System.Diagnostics.Debug.WriteLine("Line worker done");
+                    System.Diagnostics.Debug.WriteLine($"ADB: {numEmptyLines} empty lines");
+                    System.Diagnostics.Debug.WriteLine("Line worker done");
 #endif
+                });
         }
 
-        private void GetLineStrings(object sender, DoWorkEventArgs e)
+        private static string[] ResolveLineStringsOffThread(ConvoLine[] lines, MEGame game, CancellationToken token)
         {
-            var worker = sender as BackgroundWorker;
-            if (e.Argument is not (ConvoLine[] lines, MEGame game))
+            var resolved = new string[lines.Length];
+            for (int i = 0; i < lines.Length; i++)
             {
-                return;
-            }
-
-            foreach (var ol in lines)
-            {
-                if (worker?.CancellationPending == true)
+                token.ThrowIfCancellationRequested();
+                int strRef = lines[i].StrRef;
+                resolved[i] = game switch
                 {
-                    e.Cancel = true;
-                    return;
-                }
-
-                switch (game)
-                {
-                    case MEGame.ME1:
-                    case MEGame.LE1:
-                        //Shouldn't be called in ME1/LE1
-                        break;
-                    case MEGame.ME2:
-                        ol.Line = ME2TalkFiles.FindDataById(ol.StrRef);
-                        break;
-                    case MEGame.ME3:
-                        ol.Line = ME3TalkFiles.FindDataById(ol.StrRef);
-                        break;
-                    case MEGame.LE2:
-                        ol.Line = LE2TalkFiles.FindDataById(ol.StrRef);
-                        break;
-                    case MEGame.LE3:
-                        ol.Line = LE3TalkFiles.FindDataById(ol.StrRef);
-                        break;
-                    case MEGame.LMP:
-                        ol.Line = LMPTalkFiles.FindDataById(ol.StrRef);
-                        break;
-                }
+                    MEGame.ME2 => ME2TalkFiles.FindDataById(strRef),
+                    MEGame.ME3 => ME3TalkFiles.FindDataById(strRef),
+                    MEGame.LE2 => LE2TalkFiles.FindDataById(strRef),
+                    MEGame.LE3 => LE3TalkFiles.FindDataById(strRef),
+                    MEGame.LMP => LMPTalkFiles.FindDataById(strRef),
+                    _ => lines[i].Line
+                };
             }
-
-            e.Result = game;
+            return resolved;
         }
 
         #endregion
@@ -3312,6 +3492,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 foreach (var game in DatabaseGenerationGames)
                 {
+                    if (_isClosing || DumpCanceled)
+                    {
+                        break;
+                    }
+
                     string rootPath = MEDirectories.GetDefaultGamePath(game);
                     if (string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
                     {
@@ -3324,12 +3509,22 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     try
                     {
                         await ScanGameAsync(game, updateUiAfterScan: false, showCompletionMessage: false, preserveBusyState: true, manageWindowState: false, showMissingGameMessage: false);
-                        SetAllGamesScanStatus(game, "Completed");
+                        if (!DumpCanceled && !_isClosing)
+                        {
+                            SetAllGamesScanStatus(game, "Completed");
+                        }
                     }
                     catch (Exception ex)
                     {
                         SetAllGamesScanStatus(game, $"Failed ({ex.GetBaseException().Message})");
                     }
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_isClosing)
+                {
+                    MessageBox.Show(this, $"All database generation failed:\n\n{ex.FlattenException()}", "All database generation failed", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
             }
             finally
@@ -3338,6 +3533,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 IsBusy = false;
                 TopDock.IsEnabled = true;
                 MidDock.IsEnabled = true;
+                CommandManager.InvalidateRequerySuggested();
+            }
+
+            if (_isClosing)
+            {
+                return;
             }
 
             if (originalGame != MEGame.Unknown)
@@ -3354,10 +3555,21 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public void SwitchGame(object param)
         {
             var p = param as string;
+            // Cancel any in-flight database/TLK/path-index loads BEFORE clearing CurrentDataBase.
+            cancelloading?.Cancel();
+            cancelloading?.Dispose();
+            cancelloading = null;
+            CancelPendingLineTlkLoad();
+            CancelPendingFilePathIndexBuild();
+            CancelPendingTlkLoad();
+
             UnloadMorphPreview();
             UnloadGesturePreview();
             btn_GesturePreviewToggle.IsChecked = false;
             btn_GesturePreviewToggle.Content = "Toggle Gesture Preview";
+            UnloadVfxPreview();
+            DisposeVfxPreviewActorPackages();
+            if (btn_VfxPreviewToggle != null) btn_VfxPreviewToggle.IsChecked = false;
             switchME1_menu.IsChecked = false;
             switchME2_menu.IsChecked = false;
             switchME3_menu.IsChecked = false;
@@ -3369,16 +3581,21 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             currentView = _isImportMode ? (_importMeshesOnly ? 3 : 2) : 0;
             MeshRendererTab_MeshRenderer?.UnloadExport();
             meshPcc?.Dispose();
+            meshPcc = null;
             btn_MeshRenderToggle.IsChecked = false;
             btn_MeshRenderToggle.Content = "Toggle Mesh Rendering";
             EmbeddedTextureViewerTab_EmbeddedTextureViewer?.UnloadExport();
             BIKExternalExportLoaderTab_BIKExternalExportLoader?.UnloadExport();
             textPcc?.Dispose();
+            textPcc = null;
+            textPccStream?.Dispose();
+            textPccStream = null;
             btn_TextRenderToggle.IsChecked = false;
             btn_TextRenderToggle.Content = "Toggle Texture Rendering";
             AnimPreviewControl?.Clear();
             AnimPreviewControl.IsPlayingChanged -= OnAmbPerfAnimLooped;
             AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
+            _ambPerfVersion++;
             _ambPerfAnimQueue = null;
             animPcc?.Dispose();
             _animPreviewPackageCache.ReleasePackages();
@@ -3387,8 +3604,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             btn_AnimPreviewToggle.IsChecked = false;
             btn_AnimPreviewToggle.Content = "Toggle Animation Preview";
             MaterialEditorExportLoader_Control?.UnloadExport();
+            materialPreviewPcc?.Dispose();
+            materialPreviewPcc = null;
             SoundpanelWPF_ADB?.UnloadExport();
             audioPcc?.Dispose();
+            audioPcc = null;
             SoundpanelWPF_ADB?.FreeAudioResources();
             btn_LinePlaybackToggle.IsChecked = false;
             btn_LinePlaybackToggle.IsEnabled = true;
@@ -3450,7 +3670,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             if (CurrentDBPath != null && File.Exists(CurrentDBPath))
             {
                 Settings.AssetDBGame = CurrentGame.ToString();
-                cancelloading?.Cancel();
                 cancelloading = new CancellationTokenSource();
                 CancellationToken loadToken = cancelloading.Token;
                 MEGame targetGame = CurrentGame;
@@ -3469,12 +3688,25 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 BusyText = "Please wait...";
                 BusyBarInd = true;
                 IsBusy = true;
-                LoadDatabase(CurrentDBPath, targetGame, CurrentDataBase, loadToken).ContinueWithOnUIThread(prevTask =>
+                // Load into a dedicated AssetDB off-thread so rapid game switches never race on CurrentDataBase.
+                var stagedDb = new AssetDB();
+                LoadDatabase(CurrentDBPath, targetGame, stagedDb, loadToken).ContinueWithOnUIThread(prevTask =>
                 {
                     if (loadToken.IsCancellationRequested || _isClosing || CurrentGame != targetGame)
                     {
                         return;
                     }
+
+                    if (prevTask.IsFaulted)
+                    {
+                        IsBusy = false;
+                        CurrentOverallOperationText = "Failed to load database.";
+                        string errMsg = prevTask.Exception?.GetBaseException().Message ?? "Unknown error";
+                        MessageBox.Show(this, $"Failed to load {targetGame} database:\n\n{errMsg}", "Asset Database", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+
+                    CopyLoadedDatabaseIntoCurrent(stagedDb);
 
                     if (CurrentDataBase.DatabaseVersion == null || CurrentDataBase.DatabaseVersion != dbCurrentBuild)
                     {
@@ -3504,6 +3736,18 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 IsBusy = false;
                 CurrentOverallOperationText = "No database found.";
             }
+        }
+
+        private void CopyLoadedDatabaseIntoCurrent(AssetDB stagedDb)
+        {
+            CurrentDataBase.Clear();
+            CurrentDataBase.Game = stagedDb.Game;
+            CurrentDataBase.GenerationDate = stagedDb.GenerationDate;
+            CurrentDataBase.DatabaseVersion = stagedDb.DatabaseVersion;
+            CurrentDataBase.Localization = stagedDb.Localization;
+            CurrentDataBase.FileList.AddRange(stagedDb.FileList);
+            CurrentDataBase.ContentDir.AddRange(stagedDb.ContentDir);
+            CurrentDataBase.AddRecords(stagedDb);
         }
 
         private void FinishLoadingCurrentDatabase(DateTime start)
@@ -3563,6 +3807,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             CurrentOverallOperationText = $"{CurrentOverallOperationText} LoadTime: {length:F1}ms";
 #endif
 
+            StartBuildFilePathIndexAsync(CurrentGame);
             StartLoadTlkDataAsync(CurrentGame, Localization);
             GetConvoLinesBackground();
 
@@ -3896,50 +4141,57 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            LoadTlkData(forceReload: true);
-
-            if (!CurrentGame.IsGame1() && !IsGettingTLKs)
+            try
             {
-                if (!string.IsNullOrWhiteSpace(CurrentDBPath) && File.Exists(CurrentDBPath))
+                StartLoadTlkDataAsync(CurrentGame, Localization, forceReload: true);
+
+                if (!CurrentGame.IsGame1() && !IsGettingTLKs)
                 {
-                    MEGame game = CurrentGame;
-                    string dbPath = CurrentDBPath;
-                    List<ConvoLine> diskLines = await Task.Run(() =>
+                    if (!string.IsNullOrWhiteSpace(CurrentDBPath) && File.Exists(CurrentDBPath))
                     {
-                        AssetDB diskDb = AssetDBPlotUpdater.LoadDatabaseArchive(game, dbPath, out _);
-                        return diskDb?.Lines;
-                    });
-
-                    if (_isClosing || CurrentGame != game)
-                    {
-                        return;
-                    }
-
-                    if (diskLines is { Count: > 0 } && diskLines.Count > CurrentDataBase.Lines.Count)
-                    {
-                        var existingStrRefs = new HashSet<int>(CurrentDataBase.Lines.Select(l => l.StrRef));
-                        bool added = false;
-                        foreach (ConvoLine diskLine in diskLines)
+                        MEGame game = CurrentGame;
+                        string dbPath = CurrentDBPath;
+                        List<ConvoLine> diskLines = await Task.Run(() =>
                         {
-                            if (diskLine != null && existingStrRefs.Add(diskLine.StrRef))
+                            AssetDB diskDb = AssetDBPlotUpdater.LoadDatabaseArchive(game, dbPath, out _);
+                            return diskDb?.Lines;
+                        });
+
+                        if (_isClosing || CurrentGame != game)
+                        {
+                            return;
+                        }
+
+                        if (diskLines is { Count: > 0 } && diskLines.Count > CurrentDataBase.Lines.Count)
+                        {
+                            var existingStrRefs = new HashSet<int>(CurrentDataBase.Lines.Select(l => l.StrRef));
+                            bool added = false;
+                            foreach (ConvoLine diskLine in diskLines)
                             {
-                                CurrentDataBase.Lines.Add(diskLine);
-                                added = true;
+                                if (diskLine != null && existingStrRefs.Add(diskLine.StrRef))
+                                {
+                                    CurrentDataBase.Lines.Add(diskLine);
+                                    added = true;
+                                }
+                            }
+
+                            if (added)
+                            {
+                                CurrentDataBase.Lines.Sort((a, b) => a.StrRef.CompareTo(b.StrRef));
+                                CollectionViewSource.GetDefaultView(CurrentDataBase.Lines)?.Refresh();
                             }
                         }
+                    }
 
-                        if (added)
-                        {
-                            CurrentDataBase.Lines.Sort((a, b) => a.StrRef.CompareTo(b.StrRef));
-                            CollectionViewSource.GetDefaultView(CurrentDataBase.Lines)?.Refresh();
-                        }
+                    if (!_isClosing && !IsGettingTLKs)
+                    {
+                        GetConvoLinesBackground();
                     }
                 }
-
-                if (!_isClosing && !IsGettingTLKs)
-                {
-                    GetConvoLinesBackground();
-                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error applying updated TLK data: {ex.FlattenException()}");
             }
         }
 
@@ -3957,6 +4209,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             ReplaceListInPlace(CurrentDataBase.MaterialBoolSpecs, updatedDb.MaterialBoolSpecs);
             ReplaceListInPlace(CurrentDataBase.Animations, updatedDb.Animations);
             ReplaceListInPlace(CurrentDataBase.Meshes, updatedDb.Meshes);
+            ReplaceListInPlace(CurrentDataBase.FaceFXAssets, updatedDb.FaceFXAssets);
             ReplaceListInPlace(CurrentDataBase.Particles, updatedDb.Particles);
             ReplaceListInPlace(CurrentDataBase.Textures, updatedDb.Textures);
             ReplaceListInPlace(CurrentDataBase.GUIElements, updatedDb.GUIElements);
@@ -3983,8 +4236,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             CurrentDataBase.PlotUsages.LoadPlotPaths(CurrentGame);
 
             InvalidateLineSearchIndex();
+            _lineUsageDisplayCache = new();
             _convoFileInfoCache.Clear();
             RebuildConversationLookup();
+            StartBuildFilePathIndexAsync(CurrentGame);
             _materialFiltersDirty = false;
             _textureFiltersDirty = false;
             _morphFacesDirty = false;
@@ -3993,7 +4248,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             RefreshMaterialUsageDropdownFilters();
             RefreshMaterialTextureDropdownFilters();
             RefreshTextureDropdownFilters();
-            LoadTlkData();
+            StartLoadTlkDataAsync(CurrentGame, Localization);
             RefreshFavoritePlotCollections(CurrentGame);
 
             CollectionViewSource.GetDefaultView(CurrentDataBase.ClassRecords)?.Refresh();
@@ -5287,40 +5542,68 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             OpenInToolkit("PackageEditor", GetFilePath(filename, dir), sourceexp);
         }
 
-        private string GetFilePath(string filename, string contentdir)
+        private string GetFilePath(string filename, string contentdir, bool showMessages = true)
         {
-            string filePath = null;
             string rootPath = MEDirectories.GetDefaultGamePath(CurrentGame);
 
             if (rootPath == null || !Directory.Exists(rootPath))
             {
-                MessageBox.Show($"{CurrentGame} has not been found. Please check your Legendary Explorer settings");
+                if (showMessages)
+                {
+                    MessageBox.Show($"{CurrentGame} has not been found. Please check your Legendary Explorer settings");
+                }
                 return null;
             }
 
-            filePath = FindContentDirectoryFilePath(rootPath, filename, contentdir);
-
+            string filePath = ResolveFilePathFast(CurrentGame, rootPath, filename, contentdir, _filePathIndex, CurrentDataBase);
             if (filePath == null)
             {
-                if (CurrentGame == MEGame.ME3)
+                if (showMessages)
                 {
-                    // This is very inefficient...
-                    var testFile = FindContentDirectoryFilePath(rootPath, "Default.sfar", contentdir);
-                    if (testFile != null)
-                    {
-                        DLCPackage dlp = new DLCPackage(testFile);
-                        var dlpFile = dlp.FindFileEntry(filename);
-                        if (dlpFile != -1)
-                        {
-                            return testFile; // It's in the SFAR
-                        }
-                    }
+                    MessageBox.Show($"File {filename} not found in content directory {contentdir}.");
                 }
-                MessageBox.Show($"File {filename} not found in content directory {contentdir}.");
                 return null;
             }
 
             return filePath;
+        }
+
+        private static string ResolveFilePathFast(
+            MEGame game,
+            string rootPath,
+            string filename,
+            string contentdir,
+            Dictionary<int, string> filePathIndex,
+            AssetDB db)
+        {
+            if (string.IsNullOrWhiteSpace(rootPath) || string.IsNullOrWhiteSpace(filename) || !Directory.Exists(rootPath))
+            {
+                return null;
+            }
+
+            if (filePathIndex is { Count: > 0 } && db?.FileList is not null && db.ContentDir is not null)
+            {
+                for (int i = 0; i < db.FileList.Count; i++)
+                {
+                    FileNameDirKeyPair entry = db.FileList[i];
+                    if (entry.DirectoryKey >= 0 && entry.DirectoryKey < db.ContentDir.Count
+                        && string.Equals(entry.FileName, filename, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(db.ContentDir[entry.DirectoryKey], contentdir, StringComparison.OrdinalIgnoreCase)
+                        && filePathIndex.TryGetValue(i, out string indexedPath)
+                        && File.Exists(indexedPath))
+                    {
+                        return indexedPath;
+                    }
+                }
+            }
+
+            string resolved = PlotReferenceLauncher.ResolveFilePath(game, filename, contentdir, out _, _ => rootPath);
+            if (resolved is not null)
+            {
+                return resolved;
+            }
+
+            return FindContentDirectoryFilePath(rootPath, filename, contentdir);
         }
 
         /// <summary>
@@ -5511,7 +5794,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             if (TryGetLineUsageContext(sender, out var usage, out _)
                 && !string.IsNullOrWhiteSpace(usage.FileName))
             {
-                Clipboard.SetText(usage.FileName);
+                CopyTextToClipboard(usage.FileName);
             }
         }
 
@@ -5520,7 +5803,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             if (TryGetLineUsageContext(sender, out var usage, out _)
                 && !string.IsNullOrWhiteSpace(usage.Location))
             {
-                Clipboard.SetText(usage.Location);
+                CopyTextToClipboard(usage.Location);
             }
         }
 
@@ -5734,6 +6017,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 {
                     AnimPreviewControl.IsPlayingChanged -= OnAmbPerfAnimLooped;
                     AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
+                    _ambPerfVersion++;
                     _ambPerfAnimQueue = null;
                     AnimPreviewControl.Clear();
                     animPcc?.Dispose();
@@ -5741,6 +6025,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     animPcc = null;
                     btn_AnimPreviewToggle.IsChecked = false;
                     btn_AnimPreviewToggle.Content = "Toggle Animation Preview";
+                }
+
+                if (previousView == 6)
+                {
+                    UnloadVfxPreview();
+                    if (btn_VfxPreviewToggle != null) btn_VfxPreviewToggle.IsChecked = false;
                 }
 
                 if (previousView == 13)
@@ -6424,9 +6714,20 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             IsBusy = true;
             BusyText = "Preparing to extract audio...";
 
-            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, conversationsToExtract, outputFolder, includeText, extractMale, extractFemale, singleFolder))
+            MEGame targetGame = CurrentGame;
+            string rootPath = MEDirectories.GetDefaultGamePath(targetGame);
+            FileNameDirKeyPair[] fileListSnapshot = CurrentDataBase.FileList.ToArray();
+            string[] contentDirSnapshot = CurrentDataBase.ContentDir.ToArray();
+            Dictionary<int, string> filePathIndexSnapshot = _filePathIndex;
+
+            Task.Run(() => ExtractFilteredLinesAudio(visibleLines, conversationsToExtract, outputFolder, includeText, extractMale, extractFemale, singleFolder, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot))
                 .ContinueWithOnUIThread(task =>
                 {
+                    if (_isClosing)
+                    {
+                        return;
+                    }
+
                     IsBusy = false;
                     if (task.IsFaulted)
                     {
@@ -6714,7 +7015,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return CurrentDataBase.ContentDir[directoryKey]?.Contains("DLC_MOD", StringComparison.OrdinalIgnoreCase) == true;
         }
 
-        private (int ConversationsProcessed, int AudioFilesExtracted) ExtractFilteredLinesAudio(List<ConvoLine> visibleLines, Dictionary<string, Conversation> conversations, string outputFolder, bool includeText, bool extractMale, bool extractFemale, bool singleFolder)
+        private (int ConversationsProcessed, int AudioFilesExtracted) ExtractFilteredLinesAudio(
+            List<ConvoLine> visibleLines,
+            Dictionary<string, Conversation> conversations,
+            string outputFolder,
+            bool includeText,
+            bool extractMale,
+            bool extractFemale,
+            bool singleFolder,
+            MEGame targetGame,
+            string rootPath,
+            FileNameDirKeyPair[] fileListSnapshot,
+            string[] contentDirSnapshot,
+            Dictionary<int, string> filePathIndexSnapshot)
         {
             int conversationsProcessed = 0;
             int audioFilesExtracted = 0;
@@ -6723,12 +7036,18 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             foreach (var conversationGroup in visibleLines
                          .GroupBy(line => line.Convo, StringComparer.OrdinalIgnoreCase))
             {
+                if (_isClosing)
+                {
+                    break;
+                }
+
                 if (conversationGroup.Key == null || !conversations.TryGetValue(conversationGroup.Key, out var conversation))
                 {
                     continue;
                 }
 
-                using var conversationContext = TryCreateConversationLoadContext(conversation);
+                using var conversationContext = TryCreateConversationLoadContextForExtraction(
+                    conversation, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot);
                 if (conversationContext == null)
                 {
                     continue;
@@ -6773,10 +7092,108 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     audioFilesExtracted += extractedForConversation;
                 }
 
-                Dispatcher.Invoke(() => BusyText = $"Extracting audio...\nConversations: {conversationsProcessed}\nAudio files: {audioFilesExtracted}");
+                int convCount = conversationsProcessed;
+                int fileCount = audioFilesExtracted;
+                if (!_isClosing)
+                {
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        if (!_isClosing)
+                        {
+                            BusyText = $"Extracting audio...\nConversations: {convCount}\nAudio files: {fileCount}";
+                        }
+                    });
+                }
             }
 
             return (conversationsProcessed, audioFilesExtracted);
+        }
+
+        private ConversationLoadContext TryCreateConversationLoadContextForExtraction(
+            Conversation conversation,
+            MEGame targetGame,
+            string rootPath,
+            FileNameDirKeyPair[] fileListSnapshot,
+            string[] contentDirSnapshot,
+            Dictionary<int, string> filePathIndexSnapshot)
+        {
+            if (conversation == null)
+            {
+                return null;
+            }
+
+            if (TryOpenConversationPackageOffThread(conversation, targetGame, rootPath, fileListSnapshot, contentDirSnapshot, filePathIndexSnapshot, out var conversationPackage)
+                && TryResolveConversationExport(conversationPackage, conversation, out var conversationExport))
+            {
+                return new ConversationLoadContext(new ConversationExtended(conversationExport), conversationPackage);
+            }
+
+            conversationPackage?.Dispose();
+
+            if (TryResolveConversationExportFromStartConversation(conversation, out var resolvedConversationExport, out var startConversationPackage, out var packageCache))
+            {
+                return new ConversationLoadContext(new ConversationExtended(resolvedConversationExport), startConversationPackage, packageCache);
+            }
+
+            startConversationPackage?.Dispose();
+            packageCache?.Dispose();
+            return null;
+        }
+
+        private static bool TryOpenConversationPackageOffThread(
+            Conversation conversation,
+            MEGame targetGame,
+            string rootPath,
+            FileNameDirKeyPair[] fileListSnapshot,
+            string[] contentDirSnapshot,
+            Dictionary<int, string> filePathIndexSnapshot,
+            out IMEPackage package)
+        {
+            package = null;
+            int fileKey = conversation.ConvFile.FileKey;
+            if (fileKey < 0 || fileKey >= fileListSnapshot.Length)
+            {
+                return false;
+            }
+
+            var (fileName, directoryKey) = fileListSnapshot[fileKey];
+            if (directoryKey < 0 || directoryKey >= contentDirSnapshot.Length)
+            {
+                return false;
+            }
+
+            string contentDir = contentDirSnapshot[directoryKey];
+            string filePath = null;
+            if (filePathIndexSnapshot is not null && filePathIndexSnapshot.TryGetValue(fileKey, out string indexed) && File.Exists(indexed))
+            {
+                filePath = indexed;
+            }
+            else if (!string.IsNullOrWhiteSpace(rootPath) && Directory.Exists(rootPath))
+            {
+                filePath = PlotReferenceLauncher.ResolveFilePath(targetGame, fileName, contentDir, out _, _ => rootPath)
+                           ?? FindContentDirectoryFilePath(rootPath, fileName, contentDir);
+            }
+
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                return false;
+            }
+
+            if (string.Equals(Path.GetFileName(filePath), "Default.sfar", StringComparison.OrdinalIgnoreCase))
+            {
+                var dlp = new DLCPackage(filePath);
+                int dlpFile = dlp.FindFileEntry(fileName);
+                if (dlpFile != -1)
+                {
+                    package = MEPackageHandler.OpenMEPackageFromStream(dlp.DecompressEntry(dlpFile), fileName);
+                }
+            }
+            else
+            {
+                package = MEPackageHandler.OpenMEPackage(filePath);
+            }
+
+            return package != null;
         }
 
         private IEnumerable<DialogueNodeExtended> FindMatchingDialogueNodes(ConversationExtended convoData, ConvoLine line)
@@ -6945,31 +7362,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private void ToggleRenderMesh()
         {
-            bool showmesh = btn_MeshRenderToggle.IsChecked == true && lstbx_Meshes.SelectedIndex >= 0 && CurrentDataBase.Meshes[lstbx_Meshes.SelectedIndex].Usages.Count > 0 && currentView == 3;
-
-            if (!showmesh)
+            if (btn_MeshRenderToggle.IsChecked != true || currentView != 3
+                || lstbx_Meshes.SelectedItem is not MeshRecord { Usages.Count: > 0 } selecteditem)
             {
                 MeshRendererTab_MeshRenderer?.UnloadExport();
                 meshPcc?.Dispose();
+                meshPcc = null;
                 return;
             }
-            string rootPath = MEDirectories.GetDefaultGamePath(CurrentGame);
-            var selecteditem = (MeshRecord)lstbx_Meshes.SelectedItem;
-            var filekey = selecteditem.Usages[0].FileKey;
-            var (filename, dirKey) = CurrentDataBase.FileList[filekey];
-            var cdir = CurrentDataBase.ContentDir[dirKey];
 
+            string rootPath = MEDirectories.GetDefaultGamePath(CurrentGame);
             if (rootPath == null)
             {
                 MessageBox.Show($"{CurrentGame} has not been found. Please check your Legendary Explorer settings");
-                return;
-            }
-            filename = $"{filename}.*";
-
-            var files = Directory.GetFiles(rootPath, filename, SearchOption.AllDirectories);
-            if (files.IsEmpty())
-            {
-                MessageBox.Show($"File {filename} not found.");
                 return;
             }
 
@@ -6977,28 +7382,51 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 MeshRendererTab_MeshRenderer?.UnloadExport();
                 meshPcc.Dispose();
+                meshPcc = null;
+            }
+
+            var filekey = selecteditem.Usages[0].FileKey;
+            var uexpIdx = selecteditem.Usages[0].UIndex;
+            string resolvedPath = GetFilePath(filekey);
+            if (resolvedPath != null)
+            {
+                var pcc = fetchPackage(resolvedPath, filekey, null);
+                if (pcc != null)
+                {
+                    if (pcc.TryGetUExport(uexpIdx, out var meshExp) && meshExp.ObjectName == selecteditem.MeshName)
+                    {
+                        meshPcc = pcc;
+                        EnsureMeshRendererControl()?.LoadExport(meshExp);
+                        return;
+                    }
+                    pcc.Dispose();
+                }
+            }
+
+            var (filename, dirKey) = CurrentDataBase.FileList[filekey];
+            var cdir = CurrentDataBase.ContentDir[dirKey];
+            string searchPattern = $"{filename}.*";
+            var files = Directory.GetFiles(rootPath, searchPattern, SearchOption.AllDirectories);
+            if (files.IsEmpty())
+            {
+                MessageBox.Show($"File {filename} not found.");
+                return;
             }
 
             foreach (var filePath in files) //handle cases of mods/dlc having same file.
             {
-                bool isBaseFile = cdir.ToLower() == "biogame";
-                bool isDLCFile = filePath.ToLower().Contains("dlc");
-                if (isBaseFile == isDLCFile)
+                if (!ContentDirectoryMatchesPath(filePath, cdir))
                 {
                     continue;
                 }
-                meshPcc = MEPackageHandler.OpenMEPackage(filePath);
-                var uexpIdx = selecteditem.Usages[0].UIndex;
-                if (uexpIdx <= meshPcc.ExportCount)
+                var candidatePcc = MEPackageHandler.OpenMEPackage(filePath);
+                if (candidatePcc.TryGetUExport(uexpIdx, out var meshExp) && meshExp.ObjectName == selecteditem.MeshName)
                 {
-                    var meshExp = meshPcc.GetUExport(uexpIdx);
-                    if (meshExp.ObjectName == selecteditem.MeshName)
-                    {
-                        EnsureMeshRendererControl()?.LoadExport(meshExp);
-                        break;
-                    }
+                    meshPcc = candidatePcc;
+                    EnsureMeshRendererControl()?.LoadExport(meshExp);
+                    break;
                 }
-                meshPcc.Dispose();
+                candidatePcc.Dispose();
             }
         }
 
@@ -7012,6 +7440,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
                 AnimPreviewControl.IsPlayingChanged -= OnAmbPerfAnimLooped;
+                _ambPerfVersion++;
                 _ambPerfAnimQueue = null;
                 AnimPreviewControl.Clear();
                 animPcc?.Dispose();
@@ -7326,8 +7755,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             var expectedVersion = _ambPerfVersion;
             Dispatcher.InvokeAsync(() =>
             {
-                // Discard if the user switched to a different animation while this was queued
-                if (_ambPerfVersion != expectedVersion) return;
+                // Discard if the user switched to a different animation or tore down the preview while this was queued
+                if (_isClosing || _ambPerfVersion != expectedVersion || _ambPerfAnimQueue == null || _ambPerfAnimIndex >= _ambPerfAnimQueue.Count) return;
 
                 AnimPreviewControl.LoadAnimSequence(_ambPerfAnimQueue[_ambPerfAnimIndex].AnimExport);
                 AnimPreviewControl.Play();
@@ -7350,8 +7779,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             var expectedVersion = _ambPerfVersion;
             Dispatcher.InvokeAsync(() =>
             {
-                // Discard if the user switched to a different animation while this was queued
-                if (_ambPerfVersion != expectedVersion) return;
+                // Discard if the user switched to a different animation or tore down the preview while this was queued
+                if (_isClosing || _ambPerfVersion != expectedVersion || _ambPerfAnimQueue == null || _ambPerfAnimIndex >= _ambPerfAnimQueue.Count) return;
 
                 var step = _ambPerfAnimQueue[_ambPerfAnimIndex];
                 if (step.BlendInTime > 0)
@@ -7928,6 +8357,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             if (BIKExternalExportLoaderHost != null) BIKExternalExportLoaderHost.Visibility = Visibility.Collapsed;
             textPcc?.Dispose();
             textPcc = null;
+            textPccStream?.Dispose();
+            textPccStream = null;
 
             if (btn_TextRenderToggle.IsChecked != true || currentView != 4 ||
                 lstbx_Textures.SelectedItem is not TextureRecord { Usages.Count: > 0 } selecteditem)
@@ -7944,29 +8375,34 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            filename = $"{filename}.*";
-            var files = Directory.GetFiles(rootPath, filename, SearchOption.AllDirectories).ToList();
-            if (files.IsEmpty())
+            IEnumerable<string> candidatePaths;
+            string fastPath = GetFilePath(filekey);
+            if (fastPath != null && !fastPath.EndsWith(".sfar", StringComparison.OrdinalIgnoreCase))
             {
-                MessageBox.Show($"File {filename} not found.");
-                return;
+                candidatePaths = [fastPath];
+            }
+            else
+            {
+                var foundFiles = Directory.GetFiles(rootPath, $"{filename}.*", SearchOption.AllDirectories);
+                if (foundFiles.IsEmpty())
+                {
+                    MessageBox.Show($"File {filename} not found.");
+                    return;
+                }
+                candidatePaths = foundFiles.Where(fp => ContentDirectoryMatchesPath(fp, cdir));
             }
 
-            foreach (var filePath in files) //handle cases of mods/dlc having same file.
+            foreach (var filePath in candidatePaths) //handle cases of mods/dlc having same file.
             {
-                bool isBaseFile = cdir.ToLower() == "biogame";
-                bool isDLCFile = filePath.ToLower().Contains("dlc");
-                if (isBaseFile == isDLCFile)
-                {
-                    continue;
-                }
-                // Keep the stream open while the viewer loads the cube and its referenced face exports.
-                using var stream = isCube ? File.OpenRead(filePath) : null;
-                IMEPackage package = isCube
-                    ? MEPackageHandler.UnsafeLazyLoadFromStream(stream, filePath)
-                    : MEPackageHandler.UnsafePartialLoad(filePath, export => export.UIndex == uIndex);
+                // Keep the stream alive as long as textPcc lives for UnsafeLazyLoadFromStream.
+                Stream stream = isCube ? File.OpenRead(filePath) : null;
+                IMEPackage package = null;
                 try
                 {
+                    package = isCube
+                        ? MEPackageHandler.UnsafeLazyLoadFromStream(stream, filePath)
+                        : MEPackageHandler.UnsafePartialLoad(filePath, export => export.UIndex == uIndex);
+
                     if (!package.TryGetUExport(uIndex, out var export) || !MatchesTextureRecord(selecteditem, export))
                         continue;
 
@@ -7984,12 +8420,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     }
 
                     textPcc = package;
+                    textPccStream = stream;
                     return;
                 }
                 finally
                 {
                     if (textPcc != package)
-                        package.Dispose();
+                    {
+                        package?.Dispose();
+                        stream?.Dispose();
+                    }
                 }
             }
         }
@@ -8026,6 +8466,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 SoundpanelWPF_ADB?.UnloadExport();
                 audioPcc?.Dispose();
+                audioPcc = null;
                 return;
             }
 
@@ -8039,23 +8480,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            filename = $"{filename}.*";
-            var files = Directory.GetFiles(rootPath, filename, SearchOption.AllDirectories).ToList();
-            if (files.IsEmpty())
-            {
-                MessageBox.Show($"File {filename} not found.");
-                return;
-            }
-
             string searchWav = $"{selecteditem.StrRef}_m";
             if (genderTabs.SelectedIndex == 1)
                 searchWav = $"{selecteditem.StrRef}_f";
 
             if (audioPcc != null)
             {
-                if (Path.GetFileNameWithoutExtension(audioPcc.FilePath) == CurrentConvo.Item2) //if switching gender file is already loaded
+                string loadedFileName = Path.GetFileName(audioPcc.FilePath);
+                if (string.Equals(loadedFileName, CurrentConvo.Item2, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Path.GetFileNameWithoutExtension(audioPcc.FilePath), CurrentConvo.Item2, StringComparison.OrdinalIgnoreCase))
                 {
-                    var stream = audioPcc.Exports.FirstOrDefault(x => x.ClassName == "WwiseStream" && x.ObjectNameString.ToLower().Contains(searchWav));
+                    var stream = currentGame.IsGame1()
+                        ? audioPcc.Exports.FirstOrDefault(x => x.ClassName == "SoundNodeWave" && x.InstancedFullPath.EndsWith(searchWav, StringComparison.OrdinalIgnoreCase))
+                        : audioPcc.Exports.FirstOrDefault(x => x.ClassName == "WwiseStream" && x.ObjectNameString.Contains(searchWav, StringComparison.OrdinalIgnoreCase));
                     if (stream != null)
                     {
                         Soundpanel soundpanel = EnsureSoundpanelControl();
@@ -8069,47 +8506,44 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 }
                 SoundpanelWPF_ADB?.UnloadExport();
                 audioPcc.Dispose();
+                audioPcc = null;
             }
 
-            foreach (var filePath in files) //handle cases of mods/dlc having same file.
+            IEnumerable<string> candidateFiles;
+            string fastPath = ResolveFilePathFast(CurrentGame, rootPath, filename, cdir, _filePathIndex, CurrentDataBase);
+            if (fastPath != null && !fastPath.EndsWith(".sfar", StringComparison.OrdinalIgnoreCase))
             {
-                bool isBaseFile = cdir.ToLower() == "biogame";
-                bool isDLCFile = filePath.ToLower().Contains("dlc");
-                if (isBaseFile == isDLCFile)
+                candidateFiles = [fastPath];
+            }
+            else
+            {
+                var foundFiles = Directory.GetFiles(rootPath, $"{filename}.*", SearchOption.AllDirectories);
+                if (foundFiles.IsEmpty())
                 {
-                    continue;
+                    MessageBox.Show($"File {filename} not found.");
+                    return;
                 }
-                audioPcc = MEPackageHandler.OpenMEPackage(filePath);
-                if (currentGame.IsGame1())
+                candidateFiles = foundFiles.Where(fp => ContentDirectoryMatchesPath(fp, cdir));
+            }
+
+            foreach (var filePath in candidateFiles) //handle cases of mods/dlc having same file.
+            {
+                var candidatePcc = MEPackageHandler.OpenMEPackage(filePath);
+                ExportEntry stream = currentGame.IsGame1()
+                    ? candidatePcc.Exports.FirstOrDefault(x => x.ClassName == "SoundNodeWave" && x.InstancedFullPath.EndsWith(searchWav, StringComparison.OrdinalIgnoreCase))
+                    : candidatePcc.Exports.FirstOrDefault(x => x.ClassName == "WwiseStream" && x.ObjectNameString.Contains(searchWav, StringComparison.OrdinalIgnoreCase));
+                if (stream != null)
                 {
-                    var stream = audioPcc.Exports.FirstOrDefault(x => x.ClassName == "SoundNodeWave" && x.InstancedFullPath.ToLower().EndsWith(searchWav));
-                    if (stream != null)
+                    audioPcc = candidatePcc;
+                    Soundpanel soundpanel = EnsureSoundpanelControl();
+                    soundpanel?.LoadExport(stream);
+                    if (startPlayback)
                     {
-                        Soundpanel soundpanel = EnsureSoundpanelControl();
-                        soundpanel?.LoadExport(stream);
-                        if (startPlayback)
-                        {
-                            soundpanel?.StartPlayingCurrentSelection();
-                        }
-                        break;
+                        soundpanel?.StartPlayingCurrentSelection();
                     }
-                    audioPcc.Dispose();
+                    break;
                 }
-                else
-                {
-                    var stream = audioPcc.Exports.FirstOrDefault(x => x.ClassName == "WwiseStream" && x.ObjectNameString.ToLower().Contains(searchWav));
-                    if (stream != null)
-                    {
-                        Soundpanel soundpanel = EnsureSoundpanelControl();
-                        soundpanel?.LoadExport(stream);
-                        if (startPlayback)
-                        {
-                            soundpanel?.StartPlayingCurrentSelection();
-                        }
-                        break;
-                    }
-                    audioPcc.Dispose();
-                }
+                candidatePcc.Dispose();
             }
         }
 
@@ -8160,6 +8594,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 var (fileListIndex, animUIndex, _) = anim.Usages[0];
                 string filePath = GetFilePath(fileListIndex);
+                if (string.IsNullOrEmpty(filePath))
+                {
+                    MessageBox.Show(this, "Could not locate package file on disk.", "PSA Export", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
                 using IMEPackage pcc = MEPackageHandler.OpenMEPackage(filePath);
                 if (pcc.IsUExport(animUIndex) && pcc.GetUExport(animUIndex) is ExportEntry animSeqExp && ObjectBinary.From(animSeqExp) is AnimSequence animSequence)
                 {
@@ -8169,7 +8608,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         FileName = $"{anim.SeqName}.psa",
                         AddExtension = true
                     };
-            if (DirectoryMemory.ShowDialog(dlg) == true)
+                    if (DirectoryMemory.ShowDialog(dlg) == true)
                     {
                         PSA.CreateFrom(animSequence).ToFile(dlg.FileName);
                         MessageBox.Show("Done!", "PSA Export", MessageBoxButton.OK);
@@ -8184,6 +8623,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 (int fileListIndex, int animUIndex, bool _) = anim.Usages[0];
                 string filePath = GetFilePath(fileListIndex);
+                if (string.IsNullOrEmpty(filePath))
+                {
+                    MessageBox.Show(this, "Could not locate package file on disk.", "Animation Importer", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
                 var animImporter = new AnimationImporterExporter.AnimationImporterExporterWindow(filePath, animUIndex);
                 animImporter.Show();
                 animImporter.Activate();
@@ -8192,8 +8636,29 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private string GetFilePath(int fileListIndex)
         {
+            if (fileListIndex < 0 || fileListIndex >= FileListExtended.Count)
+            {
+                return null;
+            }
+
+            if (_filePathIndex != null && _filePathIndex.TryGetValue(fileListIndex, out string indexedPath) && File.Exists(indexedPath))
+            {
+                return indexedPath;
+            }
+
             (string filename, string contentdir, int mount) = FileListExtended[fileListIndex];
             var rootPath = MEDirectories.GetDefaultGamePath(CurrentGame);
+            if (string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
+            {
+                return null;
+            }
+
+            string fastResolved = PlotReferenceLauncher.ResolveFilePath(CurrentGame, filename, contentdir, out _, _ => rootPath);
+            if (fastResolved != null)
+            {
+                return fastResolved;
+            }
+
             var retFile = FindContentDirectoryFilePath(rootPath, $"{filename}.*", contentdir);
             if (retFile != null)
                 return retFile;
@@ -8216,24 +8681,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return null;
         }
 
-        private static bool ContentDirectoryMatchesPath(string path, string contentDir)
-        {
-            if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(contentDir))
-            {
-                return false;
-            }
-
-            string normalizedContentDir = contentDir.NormalizeDLCFolderName() ?? contentDir;
-            string normalizedPath = path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
-
-            if (normalizedPath.Contains(contentDir, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            return !string.Equals(normalizedContentDir, contentDir, StringComparison.OrdinalIgnoreCase)
-                && normalizedPath.Contains(normalizedContentDir, StringComparison.OrdinalIgnoreCase);
-        }
+        private static bool ContentDirectoryMatchesPath(string path, string contentDir) =>
+            PlotReferenceLauncher.ContentDirectoryMatchesPath(path, contentDir);
 
         private static IEnumerable<string> EnumerateContentDirectoryCandidates(string dlcRootPath, string contentDir)
         {
@@ -8328,28 +8777,20 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private void CopyStringToClipboard(object obj)
         {
-            if (!(obj is string cmd))
+            if (obj is not string cmd || lstbx_Lines?.SelectedItem is not ConvoLine selectedLine)
                 return;
-            Clipboard.Clear();
-            string copytext = null;
-            switch (cmd)
+
+            string copytext = cmd switch
             {
-                case "Line":
-                    var line = (ConvoLine)lstbx_Lines.SelectedItem;
-                    copytext = line.DisplayLine;
-                    break;
-                case "StrRef":
-                    var lineref = (ConvoLine)lstbx_Lines.SelectedItem;
-                    copytext = lineref.StrRef.ToString();
-                    break;
-                default:
-                    break;
+                "Line" => selectedLine.DisplayLine,
+                "StrRef" => selectedLine.StrRef.ToString(),
+                _ => null
+            };
+
+            if (copytext != null)
+            {
+                CopyTextToClipboard(copytext);
             }
-
-            if (copytext == null)
-                return;
-
-            Clipboard.SetText(copytext);
         }
 
         #endregion
@@ -8458,21 +8899,23 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private void RefreshUsageViews()
         {
-            materialsUsagesPanel?.RefreshFilter();
-            meshesUsagesPanel?.RefreshFilter();
-            texturesUsagesPanel?.RefreshFilter();
-            animationsUsagesPanel?.RefreshFilter();
-            vfxUsagesPanel?.RefreshFilter();
-            guiUsagesPanel?.RefreshFilter();
-            sequenceEventsUsagesPanel?.RefreshFilter();
-            tlkUsagesPanel?.RefreshFilter();
-            actorsUsagesPanel?.RefreshFilter();
-            gestureTracksUsagesPanel?.RefreshFilter();
-            trackPropsUsagesPanel?.RefreshFilter();
-            morphUsagesPanel?.RefreshFilter();
-
-            RefreshUsageView(lstbx_Usages);
-            RefreshUsageView(lstbx_PlotUsages);
+            switch (currentView)
+            {
+                case 1: RefreshUsageView(lstbx_Usages); break;
+                case 2: materialsUsagesPanel?.RefreshFilter(); break;
+                case 3: meshesUsagesPanel?.RefreshFilter(); break;
+                case 4: texturesUsagesPanel?.RefreshFilter(); break;
+                case 5: animationsUsagesPanel?.RefreshFilter(); break;
+                case 6: vfxUsagesPanel?.RefreshFilter(); break;
+                case 7: guiUsagesPanel?.RefreshFilter(); break;
+                case 9: RefreshUsageView(lstbx_PlotUsages); break;
+                case 10: sequenceEventsUsagesPanel?.RefreshFilter(); break;
+                case 11: tlkUsagesPanel?.RefreshFilter(); break;
+                case 12: actorsUsagesPanel?.RefreshFilter(); break;
+                case 13: gestureTracksUsagesPanel?.RefreshFilter(); break;
+                case 14: trackPropsUsagesPanel?.RefreshFilter(); break;
+                case 15: morphUsagesPanel?.RefreshFilter(); break;
+            }
         }
 
         private void RefreshUsageView(ItemsControl listControl)
@@ -8488,16 +8931,18 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(UsageFilterText))
+            string filter = UsageFilterText;
+            if (string.IsNullOrWhiteSpace(filter))
             {
-                view.Filter = null;
+                if (view.Filter != null)
+                {
+                    view.Filter = null;
+                }
             }
             else
             {
-                view.Filter = item => UsageMatchesSearch(item, UsageFilterText);
+                view.Filter = item => UsageMatchesSearch(item, filter);
             }
-
-            view.Refresh();
         }
 
         public string GetLineFileDisplay(ConvoLine line)
@@ -8516,6 +8961,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         public ConvoLineUsageDisplayGroup GetLineUsageEntries(ConvoLine line)
         {
+            if (line is not null && _lineUsageDisplayCache.TryGetValue(line, out var cachedGroup))
+            {
+                return cachedGroup;
+            }
+
             var entries = GetLineUsageFiles(line)
                 .Select(file => new ConvoLineUsageDisplayItem
                 {
@@ -8524,7 +8974,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 })
                 .ToList();
 
-            return new ConvoLineUsageDisplayGroup
+            var group = new ConvoLineUsageDisplayGroup
             {
                 FirstItem = entries.FirstOrDefault(),
                 RemainingItems = entries.Count > 1 ? entries.Skip(1).ToList() : Array.Empty<ConvoLineUsageDisplayItem>(),
@@ -8532,6 +8982,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     ? new LineUsageExpansionState()
                     : _lineUsageExpansionStates.GetValue(line, static _ => new LineUsageExpansionState())
             };
+
+            if (line is not null)
+            {
+                _lineUsageDisplayCache.AddOrUpdate(line, group);
+            }
+
+            return group;
         }
 
         private string GetLineUsageDisplay(ConvoLine line, Func<FileDirPair, string> selector)
@@ -8571,13 +9028,23 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             if (fileKeys.Count == 0
                 && !string.IsNullOrWhiteSpace(line.Convo)
-                && TryGetConvoFileInfo(line.Convo, out var fileName, out var location))
+                && TryGetConversation(line.Convo, out var convo)
+                && convo.ConvFile is { FileKey: >= 0 }
+                && convo.ConvFile.FileKey < FileListExtended.Count)
             {
-                var fallbackIndex = FileListExtended.FindIndex(file => string.Equals(file.FileName, fileName, StringComparison.CurrentCultureIgnoreCase)
-                    && string.Equals(file.Directory, location, StringComparison.CurrentCultureIgnoreCase));
-                if (fallbackIndex >= 0)
+                fileKeys.Add(convo.ConvFile.FileKey);
+            }
+
+            if (fileKeys.Count == 0)
+            {
+                return Array.Empty<FileDirPair>();
+            }
+
+            if (fileKeys.Count == 1)
+            {
+                foreach (int onlyKey in fileKeys)
                 {
-                    fileKeys.Add(fallbackIndex);
+                    return [FileListExtended[onlyKey]];
                 }
             }
 
@@ -8884,6 +9351,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private void Filter()
         {
+            if (_suppressFilter)
+            {
+                return;
+            }
+
             AssetFilters.SetSearch(FilterText);
             switch (currentView)
             {
@@ -8911,9 +9383,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     ICollectionView viewA = CollectionViewSource.GetDefaultView(CurrentDataBase.Animations);
                     viewA.Filter = AssetFilters.AnimationFilter.Filter;
                     lstbx_Anims.ItemsSource = viewA;
-                    List<MeshRecord> meshRecords = CurrentDataBase.Meshes.Where(m => m.IsSkeleton).ToList();
-                    SetAnimPreviewMeshItems(meshRecords);
-                    ResetAnimPreviewModels();
+                    if (_animPreviewActorGame != CurrentGame || _animPreviewMeshes.Count == 0)
+                    {
+                        List<MeshRecord> meshRecords = CurrentDataBase.Meshes.Where(m => m.IsSkeleton).ToList();
+                        SetAnimPreviewMeshItems(meshRecords);
+                        _animPreviewActorGame = CurrentGame;
+                        ResetAnimPreviewModels();
+                    }
                     break;
                 case 6: //Particles
                     ICollectionView viewP = CollectionViewSource.GetDefaultView(CurrentDataBase.Particles);
@@ -9061,6 +9537,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                             var header = headerClicked.Column.Header.ToString();
                             switch (header)
                             {
+                                case "File":
                                 case "FileName":
                                     primarySort = "FileName";
                                     secondarySort = "Directory";
@@ -9145,12 +9622,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             };
             if (DirectoryMemory.ShowDialog(d) == true)
             {
-                TextWriter tw = new StreamWriter(d.FileName);
+                using TextWriter tw = new StreamWriter(d.FileName);
                 foreach (KeyValuePair<int, string> file in FileListFilter.CustomFileList)
                 {
                     tw.WriteLine($"{file.Value} {file.Key}");
                 }
-                tw.Close();
                 MessageBox.Show("Done.");
             }
         }
@@ -9167,12 +9643,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             };
             if (DirectoryMemory.ShowDialog(d) == true)
             {
-                TextReader tr = new StreamReader(d.FileName);
-                string name = "";
                 var nameslist = new List<string>();
-                while ((name = tr.ReadLine()) != null)
+                using (TextReader tr = new StreamReader(d.FileName))
                 {
-                    nameslist.Add(name);
+                    string name;
+                    while ((name = tr.ReadLine()) != null)
+                    {
+                        nameslist.Add(name);
+                    }
                 }
 
                 var cdlg = MessageBox.Show($"Replace current list with these names:\n{string.Join("\n", nameslist)}", "Asset Database", MessageBoxButton.YesNo);
@@ -9188,7 +9666,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         FileDirPair fdp = null;
                         int key = -1;
                         var (fileName, fileDir) = (parts[0], parts[1]);
-                        if (parts.Length > 2 && int.TryParse(parts[2], out key) && key < FileListExtended.Count)
+                        if (parts.Length > 2 && int.TryParse(parts[2], out key) && key >= 0 && key < FileListExtended.Count)
                         {
                             fdp = FileListExtended[key];
                             if (fdp.FileName != fileName || fdp.Directory != fileDir) fdp = null;
@@ -9197,12 +9675,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         if (fdp is null)
                         {
                             fdp = FileListExtended.FirstOrDefault(t => t.FileName == fileName && t.Directory == fileDir);
-                            key = FileListExtended.IndexOf(fdp);
+                            key = fdp is not null ? FileListExtended.IndexOf(fdp) : -1;
                         }
 
-                        if (fdp is not null)
+                        if (fdp is not null && key >= 0)
                         {
-                            FileListFilter.CustomFileList.Add(key, $"{fdp.FileName} {fdp.Directory}");
+                            if (!FileListFilter.CustomFileList.ContainsKey(key))
+                            {
+                                FileListFilter.CustomFileList.Add(key, $"{fdp.FileName} {fdp.Directory}");
+                            }
                             continue;
                         }
                     }
@@ -9319,7 +9800,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private async void ScanGame()
         {
-            await ScanGameAsync(CurrentGame);
+            try
+            {
+                await ScanGameAsync(CurrentGame);
+            }
+            catch (Exception ex)
+            {
+                if (!_isClosing)
+                {
+                    MessageBox.Show(this, $"Database generation failed:\n\n{ex.FlattenException()}", "Asset Database", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
         }
 
         private async Task ScanGameAsync(MEGame game, bool updateUiAfterScan = true, bool showCompletionMessage = true, bool preserveBusyState = false, bool manageWindowState = true, bool showMissingGameMessage = true)
@@ -9525,12 +10016,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             Exception caughtException = null;
+            bool wasCanceled = false;
+            isProcessing = true;
             try
             {
                 ProcessingQueue.Complete(); // Signal completion
                 CommandManager.InvalidateRequerySuggested();
                 await ProcessingQueue.Completion;
-                isProcessing = true;
             }
             catch (Exception e)
             {
@@ -9538,6 +10030,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
             finally
             {
+                wasCanceled = DumpCanceled || _isClosing;
                 if (DumpCanceled)
                 {
                     DumpCanceled = false;
@@ -9557,10 +10050,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 TaskbarHelper.SetProgressState(TaskbarProgressBarState.NoProgress);
             }
 
-            if (caughtException != null)
+            if (caughtException != null || wasCanceled)
             {
                 GeneratedDB.Clear();
-                CurrentOverallOperationText = "Database generation failed";
+                CurrentOverallOperationText = wasCanceled ? "Database generation canceled" : "Database generation failed";
                 if (!preserveBusyState)
                 {
                     IsBusy = false;
@@ -9571,7 +10064,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     TopDock.IsEnabled = true;
                     MidDock.IsEnabled = true;
                 }
-                throw caughtException;
+                CommandManager.InvalidateRequerySuggested();
+                if (caughtException != null && !wasCanceled)
+                {
+                    throw caughtException;
+                }
+                return;
             }
 
             BusyHeader += "Collating and sorting the database";
@@ -9583,54 +10081,74 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
             CommandManager.InvalidateRequerySuggested();
 
-            AssetDB pdb = await Task.Run(GeneratedDB.CollateDataBase);
-            GeneratedDB.Clear();
-            //Add and sort Classes
-            CurrentDataBase.AddRecords(pdb);
-            RebuildConversationLookup();
-            RebuildMorphFaceAssets();
-
-            if (updateUiAfterScan)
+            try
             {
-                var dlcs = MELoadedDLC.GetDLCNamesWithMounts(game);
-                dlcs["BioGame"] = 0;
-                var fileEntries = new List<FileDirPair>(CurrentDataBase.FileList.Count);
-                foreach ((string fileName, int directoryKey) in CurrentDataBase.FileList)
+                AssetDB pdb = await Task.Run(GeneratedDB.CollateDataBase);
+                GeneratedDB.Clear();
+                if (_isClosing)
                 {
-                    var cd = CurrentDataBase.ContentDir[directoryKey];
-                    int mount = -1;
-                    if (!dlcs.TryGetValue(cd, out mount))
-                    {
-                        mount = -1;
-                    }
-                    fileEntries.Add(new(fileName, cd, mount));
+                    return;
                 }
-                FileListExtended.ReplaceAll(fileEntries);
 
-                AssetFilters.MaterialFilter.LoadFromDatabase(CurrentDataBase);
-                RefreshMaterialUsageDropdownFilters();
-                RefreshMaterialTextureDropdownFilters();
-                RefreshTextureDropdownFilters();
-                LoadTlkData();
+                //Add and sort Classes
+                CurrentDataBase.AddRecords(pdb);
+                _lineUsageDisplayCache = new();
+                RebuildConversationLookup();
+                RebuildMorphFaceAssets();
+
+                if (updateUiAfterScan)
+                {
+                    var dlcs = MELoadedDLC.GetDLCNamesWithMounts(game);
+                    dlcs["BioGame"] = 0;
+                    var fileEntries = new List<FileDirPair>(CurrentDataBase.FileList.Count);
+                    foreach ((string fileName, int directoryKey) in CurrentDataBase.FileList)
+                    {
+                        var cd = CurrentDataBase.ContentDir[directoryKey];
+                        int mount = -1;
+                        if (!dlcs.TryGetValue(cd, out mount))
+                        {
+                            mount = -1;
+                        }
+                        fileEntries.Add(new(fileName, cd, mount));
+                    }
+                    FileListExtended.ReplaceAll(fileEntries);
+                    StartBuildFilePathIndexAsync(game);
+
+                    AssetFilters.MaterialFilter.LoadFromDatabase(CurrentDataBase);
+                    RefreshMaterialUsageDropdownFilters();
+                    RefreshMaterialTextureDropdownFilters();
+                    RefreshTextureDropdownFilters();
+                    StartLoadTlkDataAsync(game, Localization);
+                }
+
+                Settings.AssetDBGame = CurrentDataBase.Game.ToString();
+                if (_isGeneratingAllDatabases)
+                {
+                    SetAllGamesScanStatus(game, "Saving database");
+                }
+
+                await SaveDatabaseAsync(preserveBusyState, suppressFinalSummary: preserveBusyState || !updateUiAfterScan);
+            }
+            finally
+            {
+                isProcessing = false;
+                if (manageWindowState)
+                {
+                    TopDock.IsEnabled = true;
+                    MidDock.IsEnabled = true;
+                }
+                if (!preserveBusyState)
+                {
+                    IsBusy = false;
+                }
+                CommandManager.InvalidateRequerySuggested();
             }
 
-            Settings.AssetDBGame = CurrentDataBase.Game.ToString();
-            isProcessing = false;
-            if (_isGeneratingAllDatabases)
+            if (_isClosing)
             {
-                SetAllGamesScanStatus(game, "Saving database");
+                return;
             }
 
-            await SaveDatabaseAsync(preserveBusyState, suppressFinalSummary: preserveBusyState || !updateUiAfterScan);
-            if (manageWindowState)
-            {
-                TopDock.IsEnabled = true;
-                MidDock.IsEnabled = true;
-            }
-            if (!preserveBusyState)
-            {
-                IsBusy = false;
-            }
             var elapsed = DateTime.Now - beginTime;
             if (showCompletionMessage)
             {
@@ -9700,24 +10218,33 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         UseCache = !rebuild
                     }, progress, _cutsceneCorpusCancellation.Token);
 
-                string counts = string.Join("\n", manifest.Counts.Select(pair => $"{pair.Key}: {pair.Value:N0}"));
-                MessageBoxResult open = MessageBox.Show(this,
-                    $"Cutscene corpus written in {manifest.ScanSeconds:0}s ({manifest.FilesScanned} packages scanned, {manifest.FilesFromCache} from cache, {manifest.ErrorCount} errors).\n\n{counts}\n\nOpen the folder?",
-                    "Cutscene Corpus", MessageBoxButton.YesNo, MessageBoxImage.Information);
-                if (open == MessageBoxResult.Yes)
+                if (!_isClosing)
                 {
-                    OpenCutsceneCorpusFolder(outputDirectory);
+                    string counts = string.Join("\n", manifest.Counts.Select(pair => $"{pair.Key}: {pair.Value:N0}"));
+                    MessageBoxResult open = MessageBox.Show(this,
+                        $"Cutscene corpus written in {manifest.ScanSeconds:0}s ({manifest.FilesScanned} packages scanned, {manifest.FilesFromCache} from cache, {manifest.ErrorCount} errors).\n\n{counts}\n\nOpen the folder?",
+                        "Cutscene Corpus", MessageBoxButton.YesNo, MessageBoxImage.Information);
+                    if (open == MessageBoxResult.Yes)
+                    {
+                        OpenCutsceneCorpusFolder(outputDirectory);
+                    }
                 }
             }
             catch (OperationCanceledException)
             {
-                MessageBox.Show(this, "Cutscene corpus build canceled. Packages already scanned are cached for the next run.",
-                    "Cutscene Corpus", MessageBoxButton.OK, MessageBoxImage.Information);
+                if (!_isClosing)
+                {
+                    MessageBox.Show(this, "Cutscene corpus build canceled. Packages already scanned are cached for the next run.",
+                        "Cutscene Corpus", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
             }
             catch (Exception exception)
             {
-                MessageBox.Show(this, $"Cutscene corpus build failed:\n{exception.Message}", "Cutscene Corpus",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                if (!_isClosing)
+                {
+                    MessageBox.Show(this, $"Cutscene corpus build failed:\n{exception.Message}", "Cutscene Corpus",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                }
             }
             finally
             {
@@ -9750,13 +10277,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         public void CopyUsagesFromPanel(AssetUsagesPanel panel)
         {
-            if (FileListExtended == null || !FileListExtended.Any())
+            if (panel == null || FileListExtended == null || !FileListExtended.Any())
                 return;
 
-            if (panel.UsagesSource is not IEnumerable<IAssetUsage> usages)
+            IEnumerable<IAssetUsage> usages = panel.internalListBox?.Items.OfType<IAssetUsage>()
+                ?? panel.UsagesSource as IEnumerable<IAssetUsage>;
+            if (usages == null)
                 return;
 
-            var text = string.Join("\n", usages.Select(x => FileListExtended[x.FileKey]?.FileName).Distinct());
+            var text = string.Join("\n", usages
+                .Where(x => x.FileKey >= 0 && x.FileKey < FileListExtended.Count)
+                .Select(x => FileListExtended[x.FileKey]?.FileName)
+                .Where(name => !string.IsNullOrEmpty(name))
+                .Distinct());
             CopyTextToClipboard(text);
         }
 
@@ -9796,9 +10329,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             if (sender is FrameworkElement elem && elem.DataContext is AnimationRecord ar)
             {
-                var usage = ar.AssetUsages.First();
+                var usage = ar.AssetUsages.FirstOrDefault();
+                if (usage == null) return;
                 var fpath = GetFilePath(usage.FileKey);
-                if (GameController.IsGameOpen(CurrentGame) && File.Exists(fpath))
+                if (GameController.IsGameOpen(CurrentGame) && !string.IsNullOrEmpty(fpath) && File.Exists(fpath))
                 {
                     Debug.WriteLine($"File exists: {fpath}");
                     using var package = MEPackageHandler.OpenMEPackage(fpath);
@@ -9818,9 +10352,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             if (sender is FrameworkElement elem && elem.DataContext is ParticleSysRecord psr)
             {
-                var usage = psr.AssetUsages.First();
+                var usage = psr.AssetUsages.FirstOrDefault();
+                if (usage == null) return;
                 var fpath = GetFilePath(usage.FileKey);
-                if (GameController.IsGameOpen(CurrentGame) && File.Exists(fpath))
+                if (GameController.IsGameOpen(CurrentGame) && !string.IsNullOrEmpty(fpath) && File.Exists(fpath))
                 {
                     Debug.WriteLine($"File exists: {fpath}");
                     using var package = MEPackageHandler.OpenMEPackage(fpath);
@@ -9840,9 +10375,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             if (sender is FrameworkElement elem && elem.DataContext is MeshRecord psr)
             {
-                var usage = psr.AssetUsages.First();
+                var usage = psr.AssetUsages.FirstOrDefault();
+                if (usage == null) return;
                 var fpath = GetFilePath(usage.FileKey);
-                if (GameController.IsGameOpen(CurrentGame) && File.Exists(fpath))
+                if (GameController.IsGameOpen(CurrentGame) && !string.IsNullOrEmpty(fpath) && File.Exists(fpath))
                 {
                     Debug.WriteLine($"File exists: {fpath}");
                     using var package = MEPackageHandler.OpenMEPackage(fpath);
@@ -9862,6 +10398,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             OnPropertyChanged(nameof(HasSelectedMaterialRecord));
             MaterialEditorExportLoader_Control?.UnloadExport();
+            materialPreviewPcc?.Dispose();
+            materialPreviewPcc = null;
             if (sender is ListBoxScroll lbs && lbs.SelectedItem is MaterialRecord mr)
             {
                 var usage = mr.Usages.FirstOrDefault();
@@ -9869,15 +10407,24 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 {
                     var (fileListIndex, expUIndex, _) = usage;
                     string filePath = GetFilePath(fileListIndex);
-                    using var pcc = fetchPackage(filePath, fileListIndex, null);
+                    if (string.IsNullOrEmpty(filePath))
+                    {
+                        return;
+                    }
+                    var pcc = fetchPackage(filePath, fileListIndex, null);
                     if (pcc != null)
                     {
                         MaterialEditorExportLoader materialEditor = EnsureMaterialEditorControl();
                         if (materialEditor != null && pcc.IsUExport(expUIndex) && pcc.GetUExport(expUIndex) is ExportEntry exp && materialEditor.CanParse(exp))
                         {
+                            // Keep package alive while MaterialEditorExportLoader holds CurrentLoadedExport and runs async checks.
+                            materialPreviewPcc = pcc;
                             materialEditor.LoadExport(exp);
                         }
-
+                        else
+                        {
+                            pcc.Dispose();
+                        }
                     }
                     else
                     {
@@ -9928,9 +10475,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             if (sender is FrameworkElement elem && elem.DataContext is MaterialRecord mr && LELiveLevelEditorWindow.Instance(CurrentGame) != null)
             {
-                var usage = mr.AssetUsages.First();
+                var usage = mr.AssetUsages.FirstOrDefault();
+                if (usage == null) return;
                 var fpath = GetFilePath(usage.FileKey);
-                if (GameController.IsGameOpen(CurrentGame) && File.Exists(fpath))
+                if (GameController.IsGameOpen(CurrentGame) && !string.IsNullOrEmpty(fpath) && File.Exists(fpath))
                 {
                     using var package = MEPackageHandler.OpenMEPackage(fpath);
                     if (package.TryGetUExport(usage.UIndex, out var export))
@@ -9969,13 +10517,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase
     {
         public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
         {
-            int fileindex = (int)values[0];
+            if (values is null || values.Length < 3
+                || values[0] is not int fileindex
+                || values[2] is not int export)
+            {
+                return string.Empty;
+            }
             var listofFiles = values[1] as ObservableCollectionExtended<AssetDatabaseWindow.FileDirPair>;
             if (listofFiles == null || fileindex < 0 || fileindex >= listofFiles.Count || listofFiles.Count == 0)
             {
                 return "Error: file name not found";
             }
-            var export = (int)values[2];
             (string fileName, string directory, int mount) = listofFiles[fileindex];
             string suffix = values.Length > 3 && values[3] is TagUsage tagUsage
                 ? $" — {tagUsage.ObjectName} ({tagUsage.ClassName}, {tagUsage.ContextDisplay}: {tagUsage.Reference})"

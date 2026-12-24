@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using LegendaryExplorerCore.Packages;
 
 namespace LegendaryExplorer.Tools.AssetDatabase.Filters
@@ -8,6 +9,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
     /// </summary>
     public class AssetFilters
     {
+        private static readonly string[] SequenceClassPrefixes = ["seq", "bioseq", "sfxseq", "rvrseq"];
+        private static readonly string[] MatineeClassPrefixes = ["interp", "bioevtsys"];
+        private static readonly string[] MatineeClassContains = ["interptrack", "sfxscene"];
         public GenericAssetFilter<ClassRecord> ClassFilter { get; set; }
 
         public GenericAssetFilter<AnimationRecord> AnimationFilter { get; }
@@ -37,14 +41,28 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
                 fileList,
                 new PredicateSpecification<ClassRecord>("Only Sequence Classes", cr =>
                 {
-                    var prefixes = new [] {"seq", "bioseq", "sfxseq", "rvrseq"};
-                    return prefixes.Any(pr => cr.Class.ToLower().StartsWith(pr));
+                    if (string.IsNullOrEmpty(cr.Class)) return false;
+                    for (int i = 0; i < SequenceClassPrefixes.Length; i++)
+                    {
+                        if (cr.Class.StartsWith(SequenceClassPrefixes[i], StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                    return false;
                 }),
                 new PredicateSpecification<ClassRecord>("Only Matinee Classes", cr =>
                 {
-                    var prefixes = new [] {"interp", "bioevtsys"};
-                    var contains = new [] {"interptrack", "sfxscene"};
-                    return prefixes.Any(pr => cr.Class.ToLower().StartsWith(pr)) || contains.Any(pr => cr.Class.ToLower().Contains(pr));
+                    if (string.IsNullOrEmpty(cr.Class)) return false;
+                    for (int i = 0; i < MatineeClassPrefixes.Length; i++)
+                    {
+                        if (cr.Class.StartsWith(MatineeClassPrefixes[i], StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                    for (int i = 0; i < MatineeClassContains.Length; i++)
+                    {
+                        if (cr.Class.Contains(MatineeClassContains[i], StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                    return false;
                 }),
             }, searchPredicate: ClassSearch);
 
@@ -53,7 +71,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
                 fileList,
                 new PredicateSpecification<AnimationRecord>("Only Animations", ar => !ar.IsAmbPerf, "Show animsequences only"),
                 new PredicateSpecification<AnimationRecord>("Only Performances (ME3)", ar => ar.IsAmbPerf),
-            }, searchPredicate: t => t.Record.AnimSequence.ToLower().Contains(t.SearchText.ToLower()));
+            }, searchPredicate: t => t.Record.AnimSequence?.Contains(t.SearchText, StringComparison.OrdinalIgnoreCase) == true);
 
             MeshFilter = new SingleOptionFilter<MeshRecord>(new IAssetSpecification<MeshRecord>[]
             {
@@ -70,14 +88,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
                 new PredicateSpecification<ParticleSysRecord>("Only Particle Systems",
                     pr => pr.VFXType == ParticleSysRecord.VFXClass.ParticleSystem),
                 _vfxEffectSpecification
-            }, searchPredicate: t => t.Record.PSName.ToLower().Contains(t.SearchText.ToLower()));
+            }, searchPredicate: t => t.Record.PSName?.Contains(t.SearchText, StringComparison.OrdinalIgnoreCase) == true);
 
             GUIFilter = new GenericAssetFilter<GUIElement>(new IAssetSpecification<GUIElement>[] {fileList},
-                searchPredicate: t => t.Record.GUIName.ToLower().Contains(t.SearchText.ToLower()));
+                searchPredicate: t => t.Record.GUIName?.Contains(t.SearchText, StringComparison.OrdinalIgnoreCase) == true);
 
             SequenceEventFilter = new GenericAssetFilter<SequenceEventRecord>(new IAssetSpecification<SequenceEventRecord>[] { fileList },
-                searchPredicate: t => (t.Record.SequenceEventValue?.ToLower().Contains(t.SearchText.ToLower()) ?? false)
-                    || (t.Record.TypeDisplay?.ToLower().Contains(t.SearchText.ToLower()) ?? false));
+                searchPredicate: t => (t.Record.SequenceEventValue?.Contains(t.SearchText, StringComparison.OrdinalIgnoreCase) ?? false)
+                    || (t.Record.TypeDisplay?.Contains(t.SearchText, StringComparison.OrdinalIgnoreCase) ?? false));
 
             PlotElementFilter = new GenericAssetFilter<PlotRecord>(new IAssetSpecification<PlotRecord>[] {fileList},
                 searchPredicate: t => t.Record.MatchesSearch(t.SearchText, _currentGame));
@@ -146,33 +164,94 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         public static bool MeshSearch((string, MeshRecord) tuple)
         {
             var (text, mr) = tuple;
-            if (mr.IsSkeleton && text.ToLower().StartsWith("bones:") && text.Length > 6 && int.TryParse(text.Remove(0, 6).ToLower(), out int bonecount))
+            if (string.IsNullOrEmpty(text))
+            {
+                return true;
+            }
+
+            if (mr.IsSkeleton && text.StartsWith("bones:", StringComparison.OrdinalIgnoreCase) && text.Length > 6
+                && int.TryParse(text.AsSpan(6).Trim(), out int bonecount))
             {
                 return mr.BoneCount == bonecount;
             }
-            else
-            {
-                return mr.MeshName.ToLower().Contains(text.ToLower());
-            }
+
+            return mr.MeshName?.Contains(text, StringComparison.OrdinalIgnoreCase) == true;
         }
 
         public static bool ClassSearch((string, ClassRecord) tuple)
         {
             var (text, cr) = tuple;
-            text = text.ToLower();
-            bool matches = false;
-            
-            var textSplit = text.Split(' ');
-            foreach (var t in textSplit)
+            if (string.IsNullOrWhiteSpace(text))
             {
-                if (t.StartsWith("prop:"))
+                return true;
+            }
+
+            if (!text.Contains("prop:", StringComparison.OrdinalIgnoreCase))
+            {
+                return cr.Class?.Contains(text, StringComparison.OrdinalIgnoreCase) == true;
+            }
+
+            ReadOnlySpan<char> remaining = text.AsSpan();
+            bool hasTerm = false;
+            while (!remaining.IsEmpty)
+            {
+                int spaceIdx = remaining.IndexOf(' ');
+                ReadOnlySpan<char> token;
+                if (spaceIdx < 0)
                 {
-                    var propName = t.Substring(5);
-                    matches |= cr.PropertyRecords.Any(propRecord => propRecord.Property.ToLower().Contains(propName));
+                    token = remaining;
+                    remaining = ReadOnlySpan<char>.Empty;
+                }
+                else
+                {
+                    token = remaining[..spaceIdx];
+                    remaining = remaining[(spaceIdx + 1)..];
+                }
+
+                if (token.IsEmpty)
+                {
+                    continue;
+                }
+
+                hasTerm = true;
+                if (token.StartsWith("prop:", StringComparison.OrdinalIgnoreCase))
+                {
+                    ReadOnlySpan<char> propName = token[5..];
+                    if (propName.IsEmpty)
+                    {
+                        continue;
+                    }
+
+                    bool propMatched = false;
+                    PropertyRecord[] props = cr.PropertyRecords;
+                    if (props is not null)
+                    {
+                        for (int i = 0; i < props.Length; i++)
+                        {
+                            if (props[i].Property is not null
+                                && props[i].Property.AsSpan().Contains(propName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                propMatched = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!propMatched)
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    if (cr.Class is null || !cr.Class.AsSpan().Contains(token, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
                 }
             }
-            matches |= cr.Class.ToLower().Contains(text);
-            return matches;
+
+            return hasTerm;
         }
     }
 }

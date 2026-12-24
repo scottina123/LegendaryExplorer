@@ -32,31 +32,38 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             if (e.ClassName == "BioConversation")
             {
                 bool IsAmbient = true;
+                string convoName = e.ObjectNameInstanced;
 
                 var speakers = GetSpeakers(e.Export, e.Properties);
 
                 var entryprop = e.Properties.GetProp<ArrayProperty<StructProperty>>("m_EntryList");
-                foreach (StructProperty Node in entryprop)
+                if (entryprop != null)
                 {
-                    int speakerindex = Node.GetProp<IntProperty>("nSpeakerIndex");
-                    speakerindex = speakerindex + 2;
-                    if (speakerindex < 0 || speakerindex >= speakers.Count)
-                        continue;
-                    int linestrref = 0;
-                    var linestrrefprop = Node.GetProp<StringRefProperty>("srText");
-                    if (linestrrefprop != null)
+                    foreach (StructProperty Node in entryprop)
                     {
-                        linestrref = linestrrefprop.Value;
-                    }
+                        int speakerindex = Node.GetProp<IntProperty>("nSpeakerIndex");
+                        speakerindex = speakerindex + 2;
+                        if (speakerindex < 0 || speakerindex >= speakers.Count)
+                            continue;
+                        int linestrref = 0;
+                        var linestrrefprop = Node.GetProp<StringRefProperty>("srText");
+                        if (linestrrefprop != null)
+                        {
+                            linestrref = linestrrefprop.Value;
+                        }
 
-                    var ambientLine = Node.GetProp<BoolProperty>("IsAmbient");
-                    if (IsAmbient)
-                        IsAmbient = ambientLine;
+                        var ambientLine = Node.GetProp<BoolProperty>("IsAmbient");
+                        if (IsAmbient)
+                            IsAmbient = ambientLine;
 
-                    var newLine = new ConvoLine(linestrref, speakers[speakerindex], e.Export.ObjectName.Instanced);
-                    if (HasTLKLine(newLine, e.Export.FileRef))
-                    {
-                        db.GeneratedLines.TryAdd(linestrref.ToString(), newLine);
+                        if (linestrref > 0)
+                        {
+                            var newLine = new ConvoLine(linestrref, speakers[speakerindex], convoName);
+                            if (HasTLKLine(newLine, e.Export.FileRef))
+                            {
+                                db.GeneratedLines.TryAdd(linestrref.ToString(), newLine);
+                            }
+                        }
                     }
                 }
 
@@ -76,29 +83,30 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         if (IsAmbient)
                             IsAmbient = ambientLine;
 
-                        ConvoLine newLine = new(linestrref, "Shepard", e.Export.ObjectName.Instanced);
-                        if (HasTLKLine(newLine, e.Export.FileRef))
+                        if (linestrref > 0)
                         {
-                            db.GeneratedLines.TryAdd(linestrref.ToString(), newLine);
+                            ConvoLine newLine = new(linestrref, "Shepard", convoName);
+                            if (HasTLKLine(newLine, e.Export.FileRef))
+                            {
+                                db.GeneratedLines.TryAdd(linestrref.ToString(), newLine);
+                            }
                         }
                     }
                 }
 
                 var stageDirections = GetStageDirections(e.Properties);
-                var newConv = new Conversation(e.Export.ObjectName.Instanced,
-                                               IsAmbient,
-                                               new FileKeyExportPair(e.FileKey, e.Export.UIndex),
-                                               stageDirections: stageDirections);
-                db.GeneratedConvo.AddOrUpdate(GetConversationLookupKey(e.Export.ObjectName.Instanced),
-                                             _ => newConv,
-                                             (_, existing) =>
-                                             {
-                                                 existing.ConvName = newConv.ConvName;
-                                                 existing.IsAmbient = newConv.IsAmbient;
-                                                 existing.ConvFile = newConv.ConvFile;
-                                                 existing.StageDirections = newConv.StageDirections;
-                                                 return existing;
-                                             });
+                var convFile = new FileKeyExportPair(e.FileKey, e.Export.UIndex);
+                string convKey = GetConversationLookupKey(convoName);
+                Conversation record = db.GeneratedConvo.GetOrAdd(
+                    convKey,
+                    _ => new Conversation(convoName, IsAmbient, convFile, stageDirections: stageDirections));
+                lock (record)
+                {
+                    record.ConvName = convoName;
+                    record.IsAmbient = IsAmbient;
+                    record.ConvFile = convFile;
+                    record.StageDirections = stageDirections;
+                }
             }
         }
 
@@ -141,38 +149,31 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             var exportIndex = e.Export.UIndex;
             var ownerFriendlyName = ResolveFriendlyOwnerName(e, e.Export.FileRef, ownerObjectRef);
 
-            db.GeneratedConvo.AddOrUpdate(GetConversationLookupKey(conversationName),
-                                         _ => new Conversation(conversationName,
-                                                               IsAmbient: false,
-                                                               ConvFile: new FileKeyExportPair(-1, 0),
-                                                               packageName,
-                                                               exportIndex,
-                                                                ownerObjectRef,
-                                                                ownerFriendlyName),
-                                         (_, existing) =>
-                                         {
-                                             if (string.IsNullOrWhiteSpace(existing.PackageName))
-                                             {
-                                                 existing.PackageName = packageName;
-                                             }
-
-                                             if (existing.ConversationExportIndex <= 0)
-                                             {
-                                                 existing.ConversationExportIndex = exportIndex;
-                                             }
-
-                                             if (existing.OwnerObjectRef == 0)
-                                             {
-                                                 existing.OwnerObjectRef = ownerObjectRef;
-                                             }
-
-                                              if (string.IsNullOrWhiteSpace(existing.OwnerFriendlyName))
-                                              {
-                                                  existing.OwnerFriendlyName = ownerFriendlyName;
-                                              }
-
-                                             return existing;
-                                         });
+            string convKey = GetConversationLookupKey(conversationName);
+            Conversation record = db.GeneratedConvo.GetOrAdd(
+                convKey,
+                _ => new Conversation(conversationName,
+                                      IsAmbient: false,
+                                      ConvFile: new FileKeyExportPair(-1, 0),
+                                      packageName,
+                                      exportIndex,
+                                      ownerObjectRef,
+                                      ownerFriendlyName));
+            lock (record)
+            {
+                // Keep (PackageName, ConversationExportIndex, OwnerObjectRef, OwnerFriendlyName) coherent as one atomic unit
+                // so a StartConversation in another package never pairs its OwnerObjectRef with the wrong package.
+                bool existingEmpty = string.IsNullOrWhiteSpace(record.PackageName);
+                bool existingLacksOwner = record.OwnerObjectRef == 0 && string.IsNullOrWhiteSpace(record.OwnerFriendlyName);
+                bool incomingHasOwner = ownerObjectRef != 0 || !string.IsNullOrWhiteSpace(ownerFriendlyName);
+                if (existingEmpty || (existingLacksOwner && incomingHasOwner))
+                {
+                    record.PackageName = packageName;
+                    record.ConversationExportIndex = exportIndex;
+                    record.OwnerObjectRef = ownerObjectRef;
+                    record.OwnerFriendlyName = ownerFriendlyName;
+                }
+            }
         }
 
         private static string ResolveFriendlyOwnerName(ExportScanInfo e, IMEPackage package, int ownerObjectRef)
@@ -273,7 +274,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 var s_speakers = props.GetProp<ArrayProperty<StructProperty>>("m_SpeakerList");
                 if (s_speakers != null)
                 {
-                    speakers.AddRange(s_speakers.Select(t => t.GetProp<NameProperty>("sSpeakerTag").ToString()));
+                    speakers.AddRange(s_speakers.Select(t => t.GetProp<NameProperty>("sSpeakerTag")?.ToString() ?? string.Empty));
                 }
             }
             else

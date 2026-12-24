@@ -48,6 +48,23 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             int refEnd,
             bool needsFallback)
         {
+            // Resolve top-level Tag first so exports whose properties are parsed here do not also waste a _propSlab copy.
+            if (e.HasTopLevelTagProperty)
+            {
+                PropertyCollection properties = e.Properties;
+                string tag = NormalizeTag(GetTag(properties));
+                if (tag is not null)
+                {
+                    _directTags[e.Export.UIndex] = tag;
+
+                    // Default objects may supply an inherited tag, but they are not themselves search results.
+                    if (!e.IsDefault)
+                    {
+                        AddUsage(db, tag, CreateUsage(e, TagUsageContext.TaggedObject, "Tag"));
+                    }
+                }
+            }
+
             if (isInReferenceScope)
             {
                 bool hasRefs = refEnd > refStart;
@@ -74,31 +91,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         propStart, slabOffset, propEnd,
                         hasTagRef, refStart, refEnd, needsFallback));
                 }
-            }
-
-            // Unified property walk already detected whether a top-level Tag property exists.
-            if (!e.HasTopLevelTagProperty)
-            {
-                return;
-            }
-
-            PropertyCollection properties = e.Properties;
-            string tag = NormalizeTag(GetTag(properties));
-            if (tag is null)
-            {
-                return;
-            }
-
-            _directTags[e.Export.UIndex] = tag;
-            if (isInReferenceScope)
-            {
-                _parsedProperties[e.Export.UIndex] = properties;
-            }
-
-            // Default objects may supply an inherited tag, but they are not themselves search results.
-            if (!e.IsDefault)
-            {
-                AddUsage(db, tag, CreateUsage(e, TagUsageContext.TaggedObject, "Tag"));
             }
         }
 

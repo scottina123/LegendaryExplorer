@@ -10,6 +10,7 @@ public sealed class VfxSimulation
     private const float MaximumTick = 1f / 15f;
     private const float MaximumPreviewCoordinate = 1_000_000f;
     private readonly List<VfxEmitterState> emitters = [];
+    private readonly Dictionary<string, VfxEmitterState> emittersByName = new(StringComparer.OrdinalIgnoreCase);
     private VfxRandom random = new(0x4C455856u);
     private Vector3 previousSourcePosition;
 
@@ -56,6 +57,7 @@ public sealed class VfxSimulation
         previousSourcePosition = SourcePosition;
         random = new VfxRandom(0x4C455856u);
         emitters.Clear();
+        emittersByName.Clear();
         if (Definition is not null)
         {
             for (int index = 0; index < Definition.Emitters.Count; index++)
@@ -63,6 +65,10 @@ public sealed class VfxSimulation
                 var emitter = new VfxEmitterState(Definition.Emitters[index]);
                 InitializeEmitterTiming(emitter);
                 emitters.Add(emitter);
+                if (!string.IsNullOrEmpty(emitter.Definition.Name))
+                {
+                    emittersByName.TryAdd(emitter.Definition.Name, emitter);
+                }
             }
             // ParticleSystem.Delay (optionally ranged with DelayLow) offsets the whole system.
             SystemDelay = Definition.UseSystemDelayRange
@@ -125,6 +131,7 @@ public sealed class VfxSimulation
     {
         Definition = null;
         emitters.Clear();
+        emittersByName.Clear();
         Time = 0;
         IsPlaying = false;
     }
@@ -201,12 +208,13 @@ public sealed class VfxSimulation
                 * definition.SourceMovementScale.Evaluate(relativeTime, particle.Random);
             Vector3 acceleration = particle.Acceleration
                 + definition.AccelerationOverLife.Evaluate(relativeTime, particle.Random);
-            ApplyAttractors(emitter, ref particle, ref acceleration, relativeTime);
+            Vector3 inheritedVelocity = Vector3.Zero;
+            ApplyAttractors(emitter, ref particle, ref acceleration, ref inheritedVelocity, relativeTime);
             particle.BaseVelocity += acceleration * timestep;
             Vector3 velocityOverLife = definition.VelocityOverLife.Evaluate(relativeTime, particle.Random);
-            particle.Velocity = definition.VelocityOverLifeIsAbsolute
+            particle.Velocity = (definition.VelocityOverLifeIsAbsolute
                 ? velocityOverLife
-                : particle.BaseVelocity * velocityOverLife;
+                : particle.BaseVelocity * velocityOverLife) + inheritedVelocity;
             particle.Position += particle.Velocity * timestep;
             ApplyDirectLocation(definition, ref particle, relativeTime, timestep);
             if (ApplyGroundCollision(definition, ref particle, relativeTime))
@@ -250,8 +258,14 @@ public sealed class VfxSimulation
                 * definition.ColorOverLife.Evaluate(relativeTime, particle.Random)
                 * definition.ColorScaleOverLife.Evaluate(colorScaleTime, particle.Random);
             UpdateDynamicParameters(emitter, ref particle, spawn: false);
-            particle.SubImageIndex = EvaluateSubImageIndex(emitter, particle);
-            AdvanceRandomImage(definition, ref particle, timestep);
+            if (definition.RandomImageTime > 0 && definition.RandomImageChanges > 0)
+            {
+                AdvanceRandomImage(definition, ref particle, timestep);
+            }
+            else
+            {
+                particle.SubImageIndex = EvaluateSubImageIndex(emitter, particle);
+            }
             particles[writeIndex++] = particle;
         }
         if (writeIndex < particles.Length)
@@ -336,20 +350,42 @@ public sealed class VfxSimulation
     private void SpawnSegment(VfxEmitterState emitter, float segmentStart, float segmentEnd)
     {
         SpawnBursts(emitter, segmentStart, segmentEnd);
-        float rate = Math.Max(0, emitter.Definition.SpawnRate.Evaluate(segmentEnd, random.NextFloat()));
-        rate += emitter.InterpolatedBurstRate;
-        emitter.SpawnRemainder += rate * Math.Max(0, segmentEnd - segmentStart);
-        int spawnCount = (int)(emitter.SpawnRemainder + 0.00001f);
-        emitter.SpawnRemainder -= spawnCount;
+        float rate = emitter.Definition.SpawnRate.Evaluate(segmentEnd, random.NextFloat());
+        if (!float.IsFinite(rate) || rate < 0)
+        {
+            rate = 0;
+        }
+        if (float.IsFinite(emitter.InterpolatedBurstRate) && emitter.InterpolatedBurstRate > 0)
+        {
+            rate += emitter.InterpolatedBurstRate;
+        }
+        float delta = Math.Max(0, segmentEnd - segmentStart);
+        float added = rate * delta;
+        if (!float.IsFinite(emitter.SpawnRemainder))
+        {
+            emitter.SpawnRemainder = 0;
+        }
+        if (float.IsFinite(added) && added > 0)
+        {
+            emitter.SpawnRemainder = Math.Min(emitter.SpawnRemainder + added, emitter.Definition.MaxParticles);
+        }
+        int spawnCount = Math.Clamp((int)(emitter.SpawnRemainder + 0.00001f), 0, emitter.Definition.MaxParticles);
+        emitter.SpawnRemainder = Math.Max(0, emitter.SpawnRemainder - spawnCount);
         Spawn(emitter, spawnCount, segmentEnd);
     }
 
     private void SpawnBursts(VfxEmitterState emitter, float start, float end)
     {
+        float effectiveEnd = emitter.CurrentDuration > 0 && end >= emitter.CurrentDuration - 0.000001f
+            ? emitter.CurrentDuration
+            : end;
         for (int index = 0; index < emitter.Definition.Bursts.Count; index++)
         {
             VfxBurst burst = emitter.Definition.Bursts[index];
-            if (burst.Time >= start && burst.Time <= end && emitter.FiredBursts.Add(index))
+            float burstTime = emitter.CurrentDuration > 0
+                ? Math.Clamp(burst.Time, 0f, 1f) * emitter.CurrentDuration
+                : Math.Max(0f, burst.Time);
+            if (burstTime >= start && burstTime <= effectiveEnd && emitter.FiredBursts.Add(index))
             {
                 int count = burst.CountLow >= 0
                     ? random.NextInt(Math.Min(burst.CountLow, burst.Count), Math.Max(burst.CountLow, burst.Count) + 1)
@@ -358,11 +394,11 @@ public sealed class VfxSimulation
                 {
                     // EPBM_Interpolated spreads the burst across the remaining emitter duration instead of
                     // releasing everything on the burst frame.
-                    float span = Math.Max(0.0001f, emitter.CurrentDuration - burst.Time);
+                    float span = Math.Max(0.0001f, emitter.CurrentDuration - burstTime);
                     emitter.InterpolatedBurstRate += count / span;
                     continue;
                 }
-                Spawn(emitter, count, burst.Time);
+                Spawn(emitter, count, burstTime);
             }
         }
     }
@@ -571,7 +607,9 @@ public sealed class VfxSimulation
 
     private static Vector3 RotateOrbitOffset(Vector3 offset, Vector3 rotation)
     {
-        Quaternion orientation = Quaternion.CreateFromYawPitchRoll(rotation.Z, rotation.Y, rotation.X);
+        Matrix4x4 orientation = Matrix4x4.CreateRotationX(rotation.X)
+            * Matrix4x4.CreateRotationY(rotation.Y)
+            * Matrix4x4.CreateRotationZ(rotation.Z);
         return Vector3.Transform(offset, orientation);
     }
 
@@ -765,14 +803,7 @@ public sealed class VfxSimulation
         {
             return null;
         }
-        for (int index = 0; index < emitters.Count; index++)
-        {
-            if (string.Equals(emitters[index].Definition.Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                return emitters[index];
-            }
-        }
-        return null;
+        return emittersByName.TryGetValue(name, out VfxEmitterState emitter) ? emitter : null;
     }
 
     private void ApplyEmitterLocationInitializer(VfxEmitterLocationSpawnInitializer initializer, ref VfxParticle particle)
@@ -789,23 +820,31 @@ public sealed class VfxSimulation
         }
     }
 
-    private void ApplyAttractors(VfxEmitterState emitter, ref VfxParticle particle, ref Vector3 acceleration, float relativeTime)
+    private void ApplyAttractors(VfxEmitterState emitter, ref VfxParticle particle, ref Vector3 acceleration, ref Vector3 inheritedVelocity, float relativeTime)
     {
         foreach (VfxPointAttractorDefinition attractor in emitter.Definition.PointAttractors)
         {
             Vector3 delta = attractor.Position.Evaluate(relativeTime, particle.Random) - particle.Position;
             float distance = delta.Length();
             float range = Math.Max(0.0001f, attractor.Range.Evaluate(relativeTime, particle.Random));
-            if (distance <= 0.0001f || distance > range)
+            if (!float.IsFinite(distance) || !float.IsFinite(range) || distance <= 0.0001f || distance > range)
             {
                 continue;
             }
             float strength = attractor.Strength.Evaluate(relativeTime, particle.Random);
+            if (!float.IsFinite(strength))
+            {
+                continue;
+            }
             if (attractor.StrengthByDistance)
             {
                 strength *= 1 - (distance / range);
             }
             Vector3 pull = delta / distance * strength;
+            if (!float.IsFinite(pull.X) || !float.IsFinite(pull.Y) || !float.IsFinite(pull.Z))
+            {
+                continue;
+            }
             if (attractor.OverrideVelocity)
             {
                 particle.BaseVelocity = pull;
@@ -828,12 +867,20 @@ public sealed class VfxSimulation
             Vector3 delta = sourceParticle.Position - particle.Position;
             float distance = delta.Length();
             float range = Math.Max(0.0001f, attractor.Range.Evaluate(relativeTime, particle.Random));
-            if (distance > 0.0001f && distance <= range)
+            if (float.IsFinite(distance) && float.IsFinite(range) && distance > 0.0001f && distance <= range)
             {
-                acceleration += delta / distance * attractor.Strength.Evaluate(relativeTime, particle.Random);
+                float strength = attractor.Strength.Evaluate(relativeTime, particle.Random);
+                if (float.IsFinite(strength))
+                {
+                    Vector3 pull = delta / distance * strength;
+                    if (float.IsFinite(pull.X) && float.IsFinite(pull.Y) && float.IsFinite(pull.Z))
+                    {
+                        acceleration += pull;
+                    }
+                }
                 if (attractor.InheritSourceVelocity)
                 {
-                    particle.BaseVelocity += sourceParticle.Velocity;
+                    inheritedVelocity += sourceParticle.Velocity;
                 }
             }
         }

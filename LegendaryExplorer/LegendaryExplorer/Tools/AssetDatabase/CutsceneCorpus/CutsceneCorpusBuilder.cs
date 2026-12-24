@@ -83,7 +83,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             manifest.FilesConsidered = files.Count;
 
             progress?.Report("Loading TLK strings...");
-            Dictionary<int, string> tlkStrings = await Task.Run(() => LoadTlk(options, files), cancellationToken);
+            (Dictionary<int, string> tlkStrings, string tlkFingerprint) = await Task.Run(() => LoadTlk(options, files), cancellationToken);
             string Tlk(int strRef) => tlkStrings.TryGetValue(strRef, out string text) ? text : null;
 
             // Pass 1
@@ -102,7 +102,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                 try
                 {
                     var info = new FileInfo(file);
-                    string fileKey = $"{info.Length}:{info.LastWriteTimeUtc.Ticks}:{CorpusVersion}:{options.Localization}";
+                    string fileKey = $"{info.Length}:{info.LastWriteTimeUtc.Ticks}:{CorpusVersion}:{options.Localization}:{(options.IncludeMods ? 1 : 0)}:{tlkFingerprint}";
                     string cachePath = Path.Combine(cacheDirectory, CacheFileName(file));
                     if (options.UseCache && relevance.TryGetValue(file, out string known) && known == "irrelevant:" + fileKey)
                     {
@@ -193,7 +193,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             IEnumerable<string> files = (IEnumerable<string>)options.FileOverride
                 ?? MELoadedFiles.GetFilesLoadedInGame(options.Game, forceReload: true, includeModDLC: options.IncludeMods).Values;
             return files
-                .Where(file => file.EndsWith(".pcc", StringComparison.OrdinalIgnoreCase))
+                .Where(file => !string.IsNullOrWhiteSpace(file) && file.EndsWith(".pcc", StringComparison.OrdinalIgnoreCase))
+                .Select(Path.GetFullPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(file =>
                 {
                     MELocalization localization = Path.GetFileName(file).GetUnrealLocalization();
@@ -241,13 +243,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             return ("BaseGame", false);
         }
 
-        private static Dictionary<int, string> LoadTlk(CutsceneCorpusOptions options, List<string> packageFiles)
+        private static (Dictionary<int, string> Strings, string Fingerprint) LoadTlk(CutsceneCorpusOptions options, List<string> packageFiles)
         {
             string suffix = $"_{options.Localization}.tlk";
             IEnumerable<string> tlkFiles;
             if (options.FileOverride is not null)
             {
-                tlkFiles = packageFiles.Select(Path.GetDirectoryName).Distinct()
+                tlkFiles = packageFiles
+                    .Select(file => Path.GetDirectoryName(Path.GetFullPath(file)))
+                    .Where(directory => !string.IsNullOrEmpty(directory) && Directory.Exists(directory))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .SelectMany(directory => Directory.EnumerateFiles(directory, "*" + suffix));
             }
             else
@@ -256,15 +261,42 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                     .Values.Where(file => file.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
             }
 
+            List<string> orderedTlkFiles = tlkFiles
+                .Select(Path.GetFullPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(file => MountPriority(file, options.Game))
+                .ThenBy(file => file, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var fingerprintBuilder = new StringBuilder();
             var strings = new Dictionary<int, string>();
-            foreach (string tlkFile in tlkFiles.OrderBy(file => MountPriority(file, options.Game)))
+            foreach (string tlkFile in orderedTlkFiles)
             {
                 try
                 {
-                    var talkFile = new ME2ME3TalkFile(tlkFile);
-                    foreach (var stringRef in talkFile.StringRefs)
+                    var tlkInfo = new FileInfo(tlkFile);
+                    if (tlkInfo.Exists)
                     {
+                        fingerprintBuilder.Append(tlkFile.ToLowerInvariant()).Append('|')
+                            .Append(tlkInfo.Length).Append('|')
+                            .Append(tlkInfo.LastWriteTimeUtc.Ticks).Append(';');
+                    }
+
+                    var talkFile = new ME2ME3TalkFile(tlkFile);
+                    int maleCount = Math.Min(talkFile.MaleEntryCount, talkFile.StringRefs.Count);
+                    for (int i = 0; i < maleCount; i++)
+                    {
+                        var stringRef = talkFile.StringRefs[i];
                         if (stringRef.Data is not null)
+                        {
+                            strings[stringRef.StringID] = stringRef.Data;
+                        }
+                    }
+                    for (int i = maleCount; i < talkFile.StringRefs.Count; i++)
+                    {
+                        var stringRef = talkFile.StringRefs[i];
+                        if (!string.IsNullOrEmpty(stringRef.Data)
+                            && (!strings.TryGetValue(stringRef.StringID, out string existing) || string.IsNullOrEmpty(existing)))
                         {
                             strings[stringRef.StringID] = stringRef.Data;
                         }
@@ -275,7 +307,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                     // A broken mod TLK should not stop the corpus.
                 }
             }
-            return strings;
+
+            byte[] hash = SHA1.HashData(Encoding.UTF8.GetBytes(fingerprintBuilder.ToString()));
+            string fingerprint = Convert.ToHexString(hash, 0, 6);
+            return (strings, fingerprint);
         }
 
         private static int MountPriority(string file, MEGame game)
@@ -342,9 +377,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
         }
 
         private static void SaveRelevanceIndex(string cacheDirectory, ConcurrentDictionary<string, string> relevance) =>
-            File.WriteAllText(Path.Combine(cacheDirectory, "_relevance.json"),
-                JsonSerializer.Serialize(relevance.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(pair => pair.Key, pair => pair.Value)));
+            WriteJson(Path.Combine(cacheDirectory, "_relevance.json"),
+                relevance.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(pair => pair.Key, pair => pair.Value),
+                JsonLineOptions);
 
         #endregion
 
@@ -418,6 +454,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
 
             var presets = new List<CameraPreset>();
             var presetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var screenplayNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int shotCount = 0;
             int measuredShots = 0;
             using var conversationWriter = new JsonlWriter(Path.Combine(outputDirectory, "conversations.jsonl"));
@@ -485,12 +522,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                             }
                         }
 
-                        CutsceneScreenplayWriter.Write(Path.Combine(scriptsDirectory, SafeFileName(conversation.Id) + ".txt"),
-                            conversation, context, stage);
                         List<NodeRecord> nodes = conversation.Nodes;
                         conversation.Nodes = null;
                         conversationWriter.Write(conversation);
                         conversation.Nodes = nodes;
+
+                        string baseScriptName = SafeFileName(conversation.Id);
+                        string uniqueScriptName = baseScriptName;
+                        for (int suffix = 2; !screenplayNames.Add(uniqueScriptName); suffix++)
+                        {
+                            uniqueScriptName = $"{baseScriptName}_{suffix}";
+                        }
+                        CutsceneScreenplayWriter.Write(Path.Combine(scriptsDirectory, uniqueScriptName + ".txt"),
+                            conversation, context, stage);
                     }
                     catch (Exception exception)
                     {
@@ -613,7 +657,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
 
         internal static void WriteJson<T>(string path, T value, JsonSerializerOptions options)
         {
-            string temp = path + ".tmp";
+            string temp = $"{path}.{Guid.NewGuid():N}.tmp";
             using (FileStream stream = File.Create(temp))
             {
                 JsonSerializer.Serialize(stream, value, options);

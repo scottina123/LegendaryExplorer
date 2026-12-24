@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -37,7 +38,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 {
                     noneIdx = i;
                 }
-                else if (name == "Tag")
+                else if (string.Equals(name, "Tag", StringComparison.OrdinalIgnoreCase))
                 {
                     tagIdx = i;
                 }
@@ -196,11 +197,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 
             if (!isNative)
             {
-                // Non-native endian (rare console packages): preserve exact ClassScanner behavior.
+                // Non-native endian (console packages): byte-swap int32 reads and validate bounds.
+                static int ReadReversedInt32(ReadOnlySpan<byte> buf, int offset) =>
+                    BinaryPrimitives.ReverseEndianness(MemoryMarshal.Read<int>(buf[offset..]));
+
                 int posNonNative = propStart;
-                while (posNonNative + 8 <= data.Length)
+                while (posNonNative >= 0 && posNonNative + 8 <= data.Length)
                 {
-                    int nIdx = MemoryMarshal.Read<int>(data[posNonNative..]);
+                    int nIdx = ReadReversedInt32(data, posNonNative);
                     string pName = pcc.GetNameEntry(nIdx);
                     posNonNative += 4;
                     if (pName == "") break;
@@ -210,20 +214,22 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         break;
                     }
                     if (nIdx == nameTable.TagNameIdx) hasTopLevelTag = true;
-                    int num = MemoryMarshal.Read<int>(data[posNonNative..]);
+                    int num = ReadReversedInt32(data, posNonNative);
                     posNonNative += 4;
-                    if (posNonNative + 12 >= data.Length) break;
-                    int tIdx = MemoryMarshal.Read<int>(data[posNonNative..]);
+                    if (posNonNative + 16 > data.Length) break;
+                    int tIdx = ReadReversedInt32(data, posNonNative);
                     string pType = pcc.GetNameEntry(tIdx);
                     posNonNative += 8;
-                    int sz = MemoryMarshal.Read<int>(data[posNonNative..]);
-                    posNonNative += 8 + sz;
-                    switch (pType)
+                    int sz = ReadReversedInt32(data, posNonNative);
+                    int extraNonNative = pType switch
                     {
-                        case "StructProperty": posNonNative += 8; break;
-                        case "BoolProperty": posNonNative += modernEngineVersion ? 1 : 4; break;
-                        case "ByteProperty": if (modernEngineVersion) posNonNative += 8; break;
-                    }
+                        "StructProperty" => 8,
+                        "BoolProperty" => modernEngineVersion ? 1 : 4,
+                        "ByteProperty" => modernEngineVersion ? 8 : 0,
+                        _ => 0
+                    };
+                    if (sz < 0 || (long)posNonNative + 8 + extraNonNative + sz > data.Length) break;
+                    posNonNative += 8 + extraNonNative + sz;
                     if ((uint)nIdx < (uint)nameCount && (uint)tIdx < (uint)nameCount)
                     {
                         localClassProperties.TryAdd(((long)nIdx << 32) | (uint)num, tIdx);
@@ -301,11 +307,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     FastPropType.Byte => modernEngineVersion ? 8 : 0,
                     _ => 0
                 };
+
+                if (size < 0 || (long)valueStart + extra + size > limit)
+                {
+                    if (checkStringRef) { mayContainStringRefs = true; checkStringRef = false; }
+                    if (checkTags) { tagNeedsFallback = true; checkTags = false; }
+                    break;
+                }
+
                 int nextPos = valueStart + size + extra;
 
                 if (checkStringRef || checkTags)
                 {
-                    if (!validTypeIdx || valueStart > limit || size < 0 || size > limit - valueStart)
+                    if (!validTypeIdx)
                     {
                         if (checkStringRef) { mayContainStringRefs = true; checkStringRef = false; }
                         if (checkTags) { tagNeedsFallback = true; checkTags = false; }

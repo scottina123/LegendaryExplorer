@@ -13,7 +13,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         public List<IAssetSpecification<T>> Filters { get; set; } = new();
         public SearchSpecification<T> Search { get; set; }
 
-        private IEnumerable<IAssetSpecification<T>> _filterCache;
+        private IAssetSpecification<T>[] _allSpecifications = [];
 
         protected GenericAssetFilter() { }
 
@@ -39,14 +39,24 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         {
             if (obj is T record)
             {
-                return _filterCache.All(spec => spec.MatchesSpecification(record));
+                IAssetSpecification<T>[] specs = _allSpecifications;
+                for (int i = 0; i < specs.Length; i++)
+                {
+                    IAssetSpecification<T> spec = specs[i];
+                    bool isActive = spec.IsSelected || (!spec.ShowInUI && spec is not FileListSpecification);
+                    if (isActive && !spec.MatchesSpecification(record))
+                    {
+                        return false;
+                    }
+                }
+                return true;
             }
             return false;
         }
 
         protected void UpdateFilterCache()
         {
-            _filterCache = GetSpecifications().Where(s => s.IsSelected || !s.ShowInUI);
+            _allSpecifications = GetSpecifications().Where(s => s is not null).ToArray();
         }
 
         /// <summary>
@@ -62,7 +72,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         /// Method that can be overridden by subclasses to provide more specifications than just the ones in the base class Filter list
         /// </summary>
         /// <returns></returns>
-        protected virtual IEnumerable<IAssetSpecification<T>> GetAdditionalSpecifications() => new AssetSpecification<T>[] { };
+        protected virtual IEnumerable<IAssetSpecification<T>> GetAdditionalSpecifications() => [];
 
         public virtual void SetSelected(IAssetSpecification<T> spec)
         {
@@ -84,7 +94,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         {
             if (!spec.IsSelected)
             {
-                foreach (var fSpec in Filters) fSpec.IsSelected = false;
+                foreach (var fSpec in Filters)
+                {
+                    if (fSpec.ShowInUI)
+                    {
+                        fSpec.IsSelected = false;
+                    }
+                }
             }
             base.SetSelected(spec);
         }

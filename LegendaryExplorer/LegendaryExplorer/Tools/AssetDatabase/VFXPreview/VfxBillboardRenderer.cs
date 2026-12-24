@@ -81,7 +81,10 @@ public static class VfxBillboardMath
     };
 
     private static Vector3 SafeNormalize(Vector3 value, Vector3 fallback)
-        => value.LengthSquared() < 0.000001f ? fallback : Vector3.Normalize(value);
+    {
+        float lenSq = value.LengthSquared();
+        return !float.IsFinite(lenSq) || lenSq < 0.000001f ? fallback : Vector3.Normalize(value);
+    }
 }
 
 public sealed class VfxBillboardRenderer : IDisposable

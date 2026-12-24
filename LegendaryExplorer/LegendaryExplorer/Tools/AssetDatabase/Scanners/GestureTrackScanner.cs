@@ -252,18 +252,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             {
                 try
                 {
-                    IEntry seqEntry = package.GetEntry(seqRef);
-                    if (seqEntry is ImportEntry seqImport)
-                    {
-                        seqEntry = EntryImporter.ResolveImport(seqImport, null);
-                    }
-                    if (seqEntry is not ExportEntry sequence || sequence.UIndex < 1)
+                    // Gesture tracks belong to InterpData exports inside this same package;
+                    // skip external ImportEntry sequences to avoid leaking packages and UIndex collisions.
+                    if (package.GetEntry(seqRef) is not ExportEntry sequence || sequence.UIndex < 1)
                     {
                         continue;
                     }
 
-                    bool samePackage = ReferenceEquals(sequence.FileRef, package);
-                    IMEPackage seqPackage = sequence.FileRef;
+                    bool samePackage = true;
+                    IMEPackage seqPackage = package;
 
                     int[] seqObjIds;
                     if (samePackage)
@@ -612,17 +609,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         continue;
                     }
 
-                    IEntry seqEntry = package.GetEntry(seqProp.Value);
-                    if (seqEntry is ImportEntry seqImport)
-                    {
-                        seqEntry = EntryImporter.ResolveImport(seqImport, null);
-                    }
-                    if (seqEntry is not ExportEntry sequence || sequence.UIndex < 1)
+                    // Gesture tracks belong to InterpData exports inside this same package;
+                    // skip external ImportEntry sequences to avoid leaking packages and UIndex collisions.
+                    if (package.GetEntry(seqProp.Value) is not ExportEntry sequence || sequence.UIndex < 1)
                     {
                         continue;
                     }
 
-                    IMEPackage seqPackage = sequence.FileRef;
+                    IMEPackage seqPackage = package;
                     PropertyCollection seqProps = ReadProps(sequence);
                     var seqObjs = seqProps.GetProp<ArrayProperty<ObjectProperty>>("SequenceObjects");
                     if (seqObjs is null || seqObjs.Count == 0)

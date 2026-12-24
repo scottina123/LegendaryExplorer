@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 
@@ -14,7 +15,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         public static IReadOnlyList<string> Categories { get; } =
             [AllCategory, TexturesCategory, TextureCubesCategory, TextureMoviesCategory];
 
-        private static readonly Dictionary<string, string[]> NameBasedTextureTypeAliases = new()
+        private static readonly Dictionary<string, string[]> NameBasedTextureTypeAliases = new(System.StringComparer.OrdinalIgnoreCase)
         {
             ["tint"] = ["tint", "tnt"],
             ["tnt"] = ["tint", "tnt"]
@@ -22,6 +23,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
 
         public ObservableCollection<IAssetSpecification<TextureRecord>> LODGroups { get; }
         private readonly List<PredicateSpecification<TextureRecord>> GeneratedLodFilters;
+        private readonly OrSpecification<TextureRecord> _lodGroupOr;
         private readonly List<PredicateSpecification<TextureRecord>> SingleSelectionSizes;
         private readonly List<PredicateSpecification<TextureRecord>> TextureTypes;
 
@@ -58,6 +60,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
             ];
 
             GeneratedLodFilters = [.. _lodGroups.Select(g => new PredicateSpecification<TextureRecord>(g, tr => tr.TexGrp == g))];
+            _lodGroupOr = new OrSpecification<TextureRecord>(GeneratedLodFilters);
             LODGroups =
             [
                 .. GeneratedLodFilters,
@@ -93,7 +96,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
 
         protected override IEnumerable<IAssetSpecification<TextureRecord>> GetAdditionalSpecifications()
         {
-            return [new OrSpecification<TextureRecord>(GeneratedLodFilters)];
+            return [_lodGroupOr];
         }
 
         public static bool MatchesCategory(TextureRecord record, string category)
@@ -112,33 +115,66 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         public static bool TextureSearch((string search, TextureRecord record) t)
         {
             var (text, tr) = t;
-            text = text.ToLower();
-            var textureSize = $"{tr.SizeX}x{tr.SizeY}";
-            bool showThis = tr.TextureName.ToLower().Contains(text)
-                            || tr.CRC.ToLower().Contains(text)
-                            || tr.ParentPackage.ToLower().Contains(text)
-                            || tr.CFormat.ToLower().Contains(text)
-                            || tr.TexGrp.ToLower().Contains(text)
-                            || textureSize.Contains(text);
-
-            if (!showThis && text.StartsWith("size: ") && text.Contains('x') && text.Length > 6)
+            if (string.IsNullOrEmpty(text))
             {
-                var sr = text.Remove(0, 6).ToLower().Split("x");
-                if (int.TryParse(sr[0], out int xVal) && int.TryParse(sr[1], out int yVal))
+                return true;
+            }
+
+            bool showThis = (tr.TextureName?.Contains(text, System.StringComparison.OrdinalIgnoreCase) ?? false)
+                            || (tr.CRC?.Contains(text, System.StringComparison.OrdinalIgnoreCase) ?? false)
+                            || (tr.ParentPackage?.Contains(text, System.StringComparison.OrdinalIgnoreCase) ?? false)
+                            || (tr.CFormat?.Contains(text, System.StringComparison.OrdinalIgnoreCase) ?? false)
+                            || (tr.TexGrp?.Contains(text, System.StringComparison.OrdinalIgnoreCase) ?? false);
+
+            if (!showThis && ContainsDigitOrX(text))
+            {
+                System.Span<char> sizeBuf = stackalloc char[32];
+                if (tr.SizeX.TryFormat(sizeBuf, out int xLen)
+                    && xLen + 1 < sizeBuf.Length)
+                {
+                    sizeBuf[xLen] = 'x';
+                    if (tr.SizeY.TryFormat(sizeBuf[(xLen + 1)..], out int yLen))
+                    {
+                        showThis = sizeBuf[..(xLen + 1 + yLen)].Contains(text.AsSpan(), System.StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+            }
+
+            if (!showThis && text.StartsWith("size:", System.StringComparison.OrdinalIgnoreCase) && text.Length > 5)
+            {
+                System.ReadOnlySpan<char> dims = text.AsSpan(5).Trim();
+                int xIdx = dims.IndexOf('x');
+                if (xIdx < 0) xIdx = dims.IndexOf('X');
+                if (xIdx > 0 && xIdx < dims.Length - 1
+                    && int.TryParse(dims[..xIdx].Trim(), out int xVal)
+                    && int.TryParse(dims[(xIdx + 1)..].Trim(), out int yVal))
                 {
                     showThis = tr.SizeX == xVal && tr.SizeY == yVal;
                 }
             }
 
-            if (!showThis && text.StartsWith("type:") && text.Length > 5)
+            if (!showThis && text.StartsWith("type:", System.StringComparison.OrdinalIgnoreCase) && text.Length > 5)
             {
                 var typeText = text[5..].Trim();
-                showThis = tr.CFormat.Contains(typeText, System.StringComparison.OrdinalIgnoreCase)
-                           || tr.TexGrp.Contains(typeText, System.StringComparison.OrdinalIgnoreCase)
+                showThis = (tr.CFormat?.Contains(typeText, System.StringComparison.OrdinalIgnoreCase) ?? false)
+                           || (tr.TexGrp?.Contains(typeText, System.StringComparison.OrdinalIgnoreCase) ?? false)
                            || MatchesTextureNameType(typeText, tr.TextureName);
             }
 
             return showThis;
+        }
+
+        private static bool ContainsDigitOrX(string text)
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if ((c >= '0' && c <= '9') || c == 'x' || c == 'X')
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool MatchesTextureNameType(string typeText, string textureName)

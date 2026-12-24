@@ -28,6 +28,7 @@ internal sealed class LineSearchIndex
     {
         var entries = new Entry[lines.Length];
         var comparer = StringComparer.CurrentCultureIgnoreCase;
+        var keys = new HashSet<int>();
         for (int i = 0; i < lines.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -37,7 +38,7 @@ internal sealed class LineSearchIndex
             string owner = string.Equals(line.Speaker, "Owner", StringComparison.OrdinalIgnoreCase)
                 ? conversation?.OwnerName : null;
             bool hasOwner = !string.IsNullOrWhiteSpace(owner);
-            var keys = new HashSet<int>();
+            keys.Clear();
             if (line.StringRef > 0 && usages.TryGetValue(line.StringRef, out TlkUsage[] lineUsages))
             {
                 foreach (TlkUsage usage in lineUsages)
@@ -47,13 +48,33 @@ internal sealed class LineSearchIndex
             if (keys.Count == 0 && conversation != null && conversation.FileKey >= 0 && conversation.FileKey < files.Length)
                 keys.Add(conversation.FileKey);
 
-            var usageFiles = keys.Select(key => files[key]).OrderBy(file => file.FileName, comparer)
-                .ThenBy(file => file.Directory, comparer).ToArray();
+            string fileText;
+            string locationText;
+            if (keys.Count == 0)
+            {
+                fileText = string.Empty;
+                locationText = string.Empty;
+            }
+            else if (keys.Count == 1)
+            {
+                AssetDatabaseWindow.FileDirPair singleFile = default;
+                foreach (int key in keys) singleFile = files[key];
+                fileText = string.IsNullOrWhiteSpace(singleFile.FileName) ? string.Empty : singleFile.FileName;
+                locationText = string.IsNullOrWhiteSpace(singleFile.Directory) ? string.Empty : singleFile.Directory;
+            }
+            else
+            {
+                var usageFiles = keys.Select(key => files[key]).OrderBy(file => file.FileName, comparer)
+                    .ThenBy(file => file.Directory, comparer).ToArray();
+                fileText = JoinValues(usageFiles.Select(file => file.FileName), comparer);
+                locationText = JoinValues(usageFiles.Select(file => file.Directory), comparer);
+            }
+
             entries[i] = new Entry(line,
                 hasOwner ? $"{line.Speaker} ({owner})" : line.Speaker,
                 hasOwner ? owner : line.Speaker, line.StringRef.ToString(CultureInfo.CurrentCulture),
-                JoinValues(usageFiles.Select(file => file.FileName), comparer),
-                JoinValues(usageFiles.Select(file => file.Directory), comparer));
+                fileText,
+                locationText);
         }
         return new LineSearchIndex(entries);
     }

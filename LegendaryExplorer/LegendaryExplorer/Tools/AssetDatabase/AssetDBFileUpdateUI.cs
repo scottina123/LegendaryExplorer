@@ -158,15 +158,34 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             Action endBusy,
             Action<string> updateBusyText)
         {
-            setBusy($"Updating {game} Asset Database...");
+            setBusy?.Invoke($"Updating {game} Asset Database...");
             CommandManager.InvalidateRequerySuggested();
+
+            bool isDone = false;
+            var dispatcher = owner?.Dispatcher ?? Application.Current?.Dispatcher;
+            void PostBusyText(string status)
+            {
+                if (updateBusyText == null) return;
+                if (dispatcher == null)
+                {
+                    if (!isDone) updateBusyText(status);
+                    return;
+                }
+                dispatcher.BeginInvoke(() =>
+                {
+                    if (!isDone)
+                    {
+                        updateBusyText(status);
+                    }
+                });
+            }
 
             try
             {
                 AssetDBFileUpdateResult result = await AssetDBFileUpdater.UpdateFilesAsync(
                     game,
                     filePaths,
-                    status => owner.Dispatcher.BeginInvoke(() => updateBusyText(status)));
+                    PostBusyText);
 
                 if (!result.Success)
                 {
@@ -175,7 +194,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 }
 
                 AssetDatabaseWindow.RefreshOpenWindows(game, result.UpdatedDatabase);
-                PlotReferencesStore.UpdateFromDatabase(game, result.UpdatedDatabase);
+                updateBusyText?.Invoke("Updating plot references...");
+                await Task.Run(() => PlotReferencesStore.UpdateFromDatabase(game, result.UpdatedDatabase));
                 return AssetDBFileUpdater.FormatSummary(result);
             }
             catch (Exception ex)
@@ -190,7 +210,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
             finally
             {
-                endBusy();
+                isDone = true;
+                endBusy?.Invoke();
                 CommandManager.InvalidateRequerySuggested();
             }
         }

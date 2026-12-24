@@ -26,9 +26,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 return;
             }
 
-            var tag = e.Properties.GetProp<NameProperty>("Tag")?.Value.Instanced;
-            var gameNameStrRef = e.Properties.GetProp<IntProperty>("m_srGameName")?.Value ?? 0;
-
             var usage = new ActorUsage(e.FileKey, e.Export.UIndex, e.IsMod);
             var key = e.AssetKey;
 
@@ -40,6 +37,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 }
                 return;
             }
+
+            var tag = e.Properties.GetProp<NameProperty>("Tag")?.Value.Instanced;
+            var gameNameStrRef = e.Properties.GetProp<StringRefProperty>("m_srGameName")?.Value
+                                 ?? e.Properties.GetProp<IntProperty>("m_srGameName")?.Value
+                                 ?? 0;
 
             var newRecord = new ActorRecord(e.ObjectNameInstanced, tag ?? string.Empty, gameNameStrRef, actorType, e.IsMod);
             newRecord.Usages.Add(usage);

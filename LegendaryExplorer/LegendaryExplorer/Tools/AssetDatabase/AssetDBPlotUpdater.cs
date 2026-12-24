@@ -165,9 +165,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             Action<string> progress,
             CancellationToken cancellationToken)
         {
-            if (game == MEGame.Unknown)
+            if (!AssetDBFileUpdater.IsSupportedGame(game))
             {
-                return Fail(game, dbPath, "No game is selected.");
+                return Fail(game, dbPath, game == MEGame.Unknown
+                    ? "No game is selected."
+                    : $"Asset Database plot updates are not supported for {game}.");
             }
 
             if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath))
@@ -175,87 +177,96 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return Fail(game, dbPath, $"No Asset Database found for {game}. Generate the {game} Asset Database first.");
             }
 
-            progress?.Invoke($"Loading {game} Asset Database...");
-            cancellationToken.ThrowIfCancellationRequested();
-
-            AssetDB db = LoadDatabaseArchive(game, dbPath, out string loadError);
-            if (db == null)
+            SemaphoreSlim dbLock = AssetDBFileUpdater.GetDatabaseLock(dbPath);
+            dbLock.Wait(cancellationToken);
+            try
             {
-                return Fail(game, dbPath, loadError ?? $"Failed to load {game} Asset Database.");
-            }
+                progress?.Invoke($"Loading {game} Asset Database...");
+                cancellationToken.ThrowIfCancellationRequested();
 
-            db.PlotUsages ??= new PlotUsageDB();
-            db.FileList ??= new List<FileNameDirKeyPair>();
-            db.ContentDir ??= new List<string>();
-            if (db.ContentDir.Count == 0)
-            {
-                db.ContentDir.Add("Unknown");
-            }
+                AssetDB db = LoadDatabaseArchive(game, dbPath, out string loadError);
+                if (db == null)
+                {
+                    return Fail(game, dbPath, loadError ?? $"Failed to load {game} Asset Database.");
+                }
 
-            int beforeFileCount = db.FileList.Count;
-            var existingTransitionIds = new HashSet<int>(db.PlotUsages.Transitions.Select(r => r.ElementID));
-            var existingConditionalIds = new HashSet<int>(db.PlotUsages.Conditionals.Select(r => r.ElementID));
+                db.PlotUsages ??= new PlotUsageDB();
+                db.FileList ??= new List<FileNameDirKeyPair>();
+                db.ContentDir ??= new List<string>();
+                if (db.ContentDir.Count == 0)
+                {
+                    db.ContentDir.Add("Unknown");
+                }
 
-            var rescannedCndFileKeys = new HashSet<int>();
-            var rescannedPkgFileKeys = new HashSet<int>();
-            var freshDb = new ConcurrentAssetDB();
-            int scannedCndFiles = 0;
-            int scannedPackageFiles = 0;
+                int beforeFileCount = db.FileList.Count;
+                var existingTransitionIds = new HashSet<int>(db.PlotUsages.Transitions.Select(r => r.ElementID));
+                var existingConditionalIds = new HashSet<int>(db.PlotUsages.Conditionals.Select(r => r.ElementID));
 
-            if (!string.IsNullOrWhiteSpace(gameRoot) && Directory.Exists(gameRoot))
-            {
-                string fullGameRoot = Path.GetFullPath(gameRoot);
-                ScanGamePlotDefinitions(
+                var rescannedCndFileKeys = new HashSet<int>();
+                var rescannedPkgFileKeys = new HashSet<int>();
+                var freshDb = new ConcurrentAssetDB();
+                int scannedCndFiles = 0;
+                int scannedPackageFiles = 0;
+
+                if (!string.IsNullOrWhiteSpace(gameRoot) && Directory.Exists(gameRoot))
+                {
+                    string fullGameRoot = Path.GetFullPath(gameRoot);
+                    ScanGamePlotDefinitions(
+                        game,
+                        db,
+                        fullGameRoot,
+                        freshDb,
+                        rescannedCndFileKeys,
+                        rescannedPkgFileKeys,
+                        out scannedCndFiles,
+                        out scannedPackageFiles,
+                        progress,
+                        cancellationToken);
+                }
+
+                progress?.Invoke("Merging state transitions, conditionals, and plot labels...");
+                cancellationToken.ThrowIfCancellationRequested();
+
+                MergePlotUsages(
                     game,
-                    db,
-                    fullGameRoot,
+                    db.PlotUsages,
                     freshDb,
                     rescannedCndFileKeys,
                     rescannedPkgFileKeys,
-                    out scannedCndFiles,
-                    out scannedPackageFiles,
-                    progress,
-                    cancellationToken);
+                    out int syncedModPlotTransitions,
+                    out int syncedModPlotConditionals);
+
+                db.PlotUsages.LoadPlotPaths(game);
+
+                progress?.Invoke($"Saving updated {game} Asset Database...");
+                cancellationToken.ThrowIfCancellationRequested();
+
+                SaveDatabaseArchive(game, dbPath, db);
+
+                int addedTransitions = db.PlotUsages.Transitions.Count(r => !existingTransitionIds.Contains(r.ElementID));
+                int addedConditionals = db.PlotUsages.Conditionals.Count(r => !existingConditionalIds.Contains(r.ElementID));
+
+                return new AssetDBPlotUpdateResult
+                {
+                    Game = game,
+                    DatabasePath = dbPath,
+                    Success = true,
+                    UpdatedDatabase = db,
+                    ScannedCndFiles = scannedCndFiles,
+                    ScannedPackageFiles = scannedPackageFiles,
+                    AddedFileEntries = db.FileList.Count - beforeFileCount,
+                    TotalTransitions = db.PlotUsages.Transitions.Count,
+                    TotalConditionals = db.PlotUsages.Conditionals.Count,
+                    AddedTransitions = addedTransitions,
+                    AddedConditionals = addedConditionals,
+                    SyncedModPlotTransitions = syncedModPlotTransitions,
+                    SyncedModPlotConditionals = syncedModPlotConditionals
+                };
             }
-
-            progress?.Invoke("Merging state transitions, conditionals, and plot labels...");
-            cancellationToken.ThrowIfCancellationRequested();
-
-            MergePlotUsages(
-                game,
-                db.PlotUsages,
-                freshDb,
-                rescannedCndFileKeys,
-                rescannedPkgFileKeys,
-                out int syncedModPlotTransitions,
-                out int syncedModPlotConditionals);
-
-            db.PlotUsages.LoadPlotPaths(game);
-
-            progress?.Invoke($"Saving updated {game} Asset Database...");
-            cancellationToken.ThrowIfCancellationRequested();
-
-            SaveDatabaseArchive(game, dbPath, db);
-
-            int addedTransitions = db.PlotUsages.Transitions.Count(r => !existingTransitionIds.Contains(r.ElementID));
-            int addedConditionals = db.PlotUsages.Conditionals.Count(r => !existingConditionalIds.Contains(r.ElementID));
-
-            return new AssetDBPlotUpdateResult
+            finally
             {
-                Game = game,
-                DatabasePath = dbPath,
-                Success = true,
-                UpdatedDatabase = db,
-                ScannedCndFiles = scannedCndFiles,
-                ScannedPackageFiles = scannedPackageFiles,
-                AddedFileEntries = db.FileList.Count - beforeFileCount,
-                TotalTransitions = db.PlotUsages.Transitions.Count,
-                TotalConditionals = db.PlotUsages.Conditionals.Count,
-                AddedTransitions = addedTransitions,
-                AddedConditionals = addedConditionals,
-                SyncedModPlotTransitions = syncedModPlotTransitions,
-                SyncedModPlotConditionals = syncedModPlotConditionals
-            };
+                dbLock.Release();
+            }
         }
 
         private static void ScanGamePlotDefinitions(
@@ -338,7 +349,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             var seenOnDiskPkgKeys = new HashSet<int>();
             var sfarContentDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (string file in Directory.EnumerateFiles(gameRoot, "*.*", SearchOption.AllDirectories))
+            string bioGameRoot = MEDirectories.GetBioGamePath(game, gameRoot);
+            string scanRoot = !string.IsNullOrWhiteSpace(bioGameRoot) && Directory.Exists(bioGameRoot)
+                ? bioGameRoot
+                : gameRoot;
+
+            foreach (string file in Directory.EnumerateFiles(scanRoot, "*.*", SearchOption.AllDirectories))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string ext = Path.GetExtension(file);
@@ -391,7 +407,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 {
                     int fileKey = hasExisting ? existingKey : GetOrAddFileKey(fileName, contentDir);
                     seenOnDiskCndKeys.Add(fileKey);
-                    rescannedCndFileKeys.Add(fileKey);
                     cndTargets.Add((file, fileName, contentDir, fileKey));
                 }
                 else
@@ -431,6 +446,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             // 1. Scan all .cnd files
             int cndScannedCount = 0;
+            var rescannedCndBag = new ConcurrentBag<int>();
             if (cndTargets.Count > 0)
             {
                 progress?.Invoke($"Scanning {cndTargets.Count} conditional (.cnd) file(s)...");
@@ -439,10 +455,27 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = cancellationToken },
                     target =>
                     {
-                        var scanner = new PlotUsageScanner();
-                        scanner.ScanCndFile(target.Path, target.FileKey, freshDb, scanOptions);
-                        Interlocked.Increment(ref cndScannedCount);
+                        try
+                        {
+                            var scanner = new PlotUsageScanner();
+                            scanner.ScanCndFile(target.Path, target.FileKey, freshDb, scanOptions);
+                            rescannedCndBag.Add(target.FileKey);
+                            Interlocked.Increment(ref cndScannedCount);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"Error scanning CND file {target.Path}: {ex.Message}");
+                        }
                     });
+            }
+
+            foreach (int key in rescannedCndBag)
+            {
+                rescannedCndFileKeys.Add(key);
             }
 
             // 2. Scan candidate packages for BioStateEventMap (and BioAutoConditionals in LE1/LE2/ME1/ME2)
@@ -451,86 +484,153 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             if (candidatePackages.Count > 0)
             {
-                progress?.Invoke($"Scanning {candidatePackages.Count} package(s) for state transitions{(scanAutoConditionals ? " and conditionals" : "")}...");
+                candidatePackages.Sort(static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path));
+                // Assign deterministic FileKeys for any newly discovered candidate packages before parallel scanning.
+                var indexedCandidates = new List<(string Path, string FileName, string ContentDir, int ExistingFileKey, bool IsKnownPlotDef)>(candidatePackages);
+                var matchedPackages = new ConcurrentBag<(string Path, string FileName, string ContentDir, int ExistingFileKey, bool HasBioAutoConditionals)>();
+
+                progress?.Invoke($"Scanning {indexedCandidates.Count} package(s) for state transitions{(scanAutoConditionals ? " and conditionals" : "")}...");
                 Parallel.ForEach(
-                    candidatePackages,
+                    indexedCandidates,
                     new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = cancellationToken },
                     candidate =>
                     {
-                        using var fs = new FileStream(candidate.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 65536, FileOptions.SequentialScan);
-                        using IMEPackage pcc = MEPackageHandler.UnsafeLazyLoadForScan(fs, candidate.Path);
-
-                        if (pcc.Game != game)
+                        try
                         {
-                            return;
-                        }
+                            using var fs = new FileStream(candidate.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 65536, FileOptions.SequentialScan);
+                            using IMEPackage pcc = MEPackageHandler.UnsafeLazyLoadForScan(fs, candidate.Path);
 
-                        if (pcc.Localization != db.Localization && pcc.Localization is not MELocalization.None)
-                        {
-                            return;
-                        }
-
-                        bool hasStateEventMapName = pcc.findName("BioStateEventMap") >= 0;
-                        bool hasAutoConditionalsName = scanAutoConditionals && pcc.findName("BioAutoConditionals") >= 0;
-
-                        if (!hasStateEventMapName && !hasAutoConditionalsName)
-                        {
-                            if (candidate.IsKnownPlotDef && candidate.ExistingFileKey >= 0)
+                            if (pcc.Game != game)
                             {
-                                rescannedPkgBag.Add(candidate.ExistingFileKey);
-                            }
-                            return;
-                        }
-
-                        var matchingExports = new List<ExportEntry>();
-                        bool hasBioAutoConditionals = false;
-                        foreach (ExportEntry exp in pcc.Exports)
-                        {
-                            if (exp.IsDefaultObject)
-                            {
-                                continue;
+                                return;
                             }
 
-                            string cls = exp.ClassName;
-                            if (hasStateEventMapName && cls == "BioStateEventMap")
+                            if (pcc.Localization != db.Localization && pcc.Localization is not MELocalization.None)
                             {
-                                matchingExports.Add(exp);
+                                return;
                             }
-                            else if (hasAutoConditionalsName && cls == "Function" && exp.ParentName == "BioAutoConditionals")
-                            {
-                                matchingExports.Add(exp);
-                                hasBioAutoConditionals = true;
-                            }
-                        }
 
-                        if (matchingExports.Count == 0)
+                            bool hasStateEventMapName = pcc.findName("BioStateEventMap") >= 0;
+                            bool hasAutoConditionalsName = scanAutoConditionals && pcc.findName("BioAutoConditionals") >= 0;
+
+                            if (!hasStateEventMapName && !hasAutoConditionalsName)
+                            {
+                                if (candidate.IsKnownPlotDef && candidate.ExistingFileKey >= 0)
+                                {
+                                    rescannedPkgBag.Add(candidate.ExistingFileKey);
+                                }
+                                return;
+                            }
+
+                            var matchingExports = new List<ExportEntry>();
+                            bool hasBioAutoConditionals = false;
+                            foreach (ExportEntry exp in pcc.Exports)
+                            {
+                                if (exp.IsDefaultObject)
+                                {
+                                    continue;
+                                }
+
+                                string cls = exp.ClassName;
+                                if (hasStateEventMapName && cls == "BioStateEventMap")
+                                {
+                                    matchingExports.Add(exp);
+                                }
+                                else if (hasAutoConditionalsName && cls == "Function" && exp.ParentName == "BioAutoConditionals")
+                                {
+                                    matchingExports.Add(exp);
+                                    hasBioAutoConditionals = true;
+                                }
+                            }
+
+                            if (matchingExports.Count == 0)
+                            {
+                                if (candidate.IsKnownPlotDef && candidate.ExistingFileKey >= 0)
+                                {
+                                    rescannedPkgBag.Add(candidate.ExistingFileKey);
+                                }
+                                return;
+                            }
+
+                            if (candidate.ExistingFileKey < 0)
+                            {
+                                // Defer scanning of brand-new plot packages until deterministic FileKeys are assigned below.
+                                matchedPackages.Add((candidate.Path, candidate.FileName, candidate.ContentDir, -1, hasBioAutoConditionals));
+                                return;
+                            }
+
+                            int fileKey = candidate.ExistingFileKey;
+                            rescannedPkgBag.Add(fileKey);
+
+                            ILazyLoadPackage lazyPcc = PrepareLazyPackageForPlotScan(pcc, hasBioAutoConditionals);
+                            (bool isDlc, bool isMod) = SingleFileScanner.ClassifyPackageOrigin(pcc.Game, candidate.Path, gameRoot);
+
+                            var scanner = new PlotUsageScanner();
+                            using var esi = new ExportScanInfo(null, candidate.Path, fileKey, isMod, isDlc, lazyPcc);
+                            foreach (ExportEntry exp in matchingExports)
+                            {
+                                esi.SetExport(exp, exp.ClassName, precomputedPropStart: -1, isMaterialInstance: false);
+                                scanner.ScanExport(esi, freshDb, scanOptions);
+                            }
+
+                            Interlocked.Increment(ref pkgScannedCount);
+                        }
+                        catch (OperationCanceledException)
                         {
-                            if (candidate.IsKnownPlotDef && candidate.ExistingFileKey >= 0)
-                            {
-                                rescannedPkgBag.Add(candidate.ExistingFileKey);
-                            }
-                            return;
+                            throw;
                         }
-
-                        int fileKey = candidate.ExistingFileKey >= 0
-                            ? candidate.ExistingFileKey
-                            : GetOrAddFileKey(candidate.FileName, candidate.ContentDir);
-                        rescannedPkgBag.Add(fileKey);
-
-                        ILazyLoadPackage lazyPcc = PrepareLazyPackageForPlotScan(pcc, hasBioAutoConditionals);
-                        bool isDlc = pcc.IsInOfficialDLC(gameRoot);
-                        bool isMod = !pcc.IsInBasegame(gameRoot) && !isDlc;
-
-                        var scanner = new PlotUsageScanner();
-                        using var esi = new ExportScanInfo(null, candidate.Path, fileKey, isMod, isDlc, lazyPcc);
-                        foreach (ExportEntry exp in matchingExports)
+                        catch (Exception ex)
                         {
-                            esi.SetExport(exp, exp.ClassName, precomputedPropStart: -1, isMaterialInstance: false);
-                            scanner.ScanExport(esi, freshDb, scanOptions);
+                            System.Diagnostics.Debug.WriteLine($"Error scanning plot package {candidate.Path}: {ex.Message}");
                         }
-
-                        Interlocked.Increment(ref pkgScannedCount);
                     });
+
+                if (!matchedPackages.IsEmpty)
+                {
+                    var newPlotPackages = matchedPackages
+                        .OrderBy(p => p.Path, StringComparer.OrdinalIgnoreCase)
+                        .Select(p => (p.Path, FileKey: GetOrAddFileKey(p.FileName, p.ContentDir), p.HasBioAutoConditionals))
+                        .ToList();
+
+                    Parallel.ForEach(
+                        newPlotPackages,
+                        new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = cancellationToken },
+                        pkg =>
+                        {
+                            try
+                            {
+                                using var fs = new FileStream(pkg.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 65536, FileOptions.SequentialScan);
+                                using IMEPackage pcc = MEPackageHandler.UnsafeLazyLoadForScan(fs, pkg.Path);
+
+                                ILazyLoadPackage lazyPcc = PrepareLazyPackageForPlotScan(pcc, pkg.HasBioAutoConditionals);
+                                (bool isDlc, bool isMod) = SingleFileScanner.ClassifyPackageOrigin(pcc.Game, pkg.Path, gameRoot);
+
+                                var scanner = new PlotUsageScanner();
+                                using var esi = new ExportScanInfo(null, pkg.Path, pkg.FileKey, isMod, isDlc, lazyPcc);
+                                foreach (ExportEntry exp in pcc.Exports)
+                                {
+                                    if (exp.IsDefaultObject) continue;
+                                    string cls = exp.ClassName;
+                                    if (cls == "BioStateEventMap" || (scanAutoConditionals && cls == "Function" && exp.ParentName == "BioAutoConditionals"))
+                                    {
+                                        esi.SetExport(exp, cls, precomputedPropStart: -1, isMaterialInstance: false);
+                                        scanner.ScanExport(esi, freshDb, scanOptions);
+                                    }
+                                }
+
+                                rescannedPkgBag.Add(pkg.FileKey);
+                                Interlocked.Increment(ref pkgScannedCount);
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                throw;
+                            }
+                            catch (Exception ex)
+                            {
+                                System.Diagnostics.Debug.WriteLine($"Error scanning new plot package {pkg.Path}: {ex.Message}");
+                            }
+                        });
+                }
             }
 
             foreach (int key in rescannedPkgBag)
@@ -638,6 +738,31 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         keys.Add(rec.BaseUsage.FileKey);
                     }
                 }
+
+                // Also collect any overridden transition/conditional definition packages referenced by Usages.
+                static void CollectUsageDefKeys(List<PlotRecord> records, HashSet<int> targetKeys)
+                {
+                    if (records == null) return;
+                    foreach (PlotRecord rec in records)
+                    {
+                        if (rec?.Usages == null) continue;
+                        foreach (PlotUsage usage in rec.Usages)
+                        {
+                            if (usage != null
+                                && usage.FileKey >= 0
+                                && usage.Context is PlotUsageContext.Transition or PlotUsageContext.Conditional)
+                            {
+                                targetKeys.Add(usage.FileKey);
+                            }
+                        }
+                    }
+                }
+
+                CollectUsageDefKeys(db.PlotUsages.Bools, keys);
+                CollectUsageDefKeys(db.PlotUsages.Ints, keys);
+                CollectUsageDefKeys(db.PlotUsages.Floats, keys);
+                CollectUsageDefKeys(db.PlotUsages.Transitions, keys);
+                CollectUsageDefKeys(db.PlotUsages.Conditionals, keys);
             }
 
             if (db.ClassRecords != null)
@@ -687,7 +812,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             var modTransitionIds = new HashSet<int>();
             var modConditionalIds = new HashSet<int>();
-            ModPlotContainer modContainer = PlotDatabases.GetModPlotContainerForGame(game);
+            ModPlotContainer modContainer = PlotDatabases.HasModPlotDatabase(game)
+                ? PlotDatabases.GetModPlotContainerForGame(game)
+                : null;
             if (modContainer?.Mods != null)
             {
                 foreach (ModPlotDatabase mod in modContainer.Mods)

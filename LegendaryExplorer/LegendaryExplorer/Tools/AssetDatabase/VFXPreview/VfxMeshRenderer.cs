@@ -132,9 +132,9 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
     /// <summary>
     /// Loads the StaticMesh referenced by a mesh emitter's type data module.
     /// </summary>
-    public static MeshEmitterResources LoadMesh(MeshRenderContext context, VfxMeshEmitterDefinition meshDefinition)
+    public static MeshEmitterResources LoadMesh(MeshRenderContext context, VfxMeshEmitterDefinition meshDefinition, ExportEntry resolvedMeshExport = null)
     {
-        ExportEntry meshExport = meshDefinition.Mesh switch
+        ExportEntry meshExport = resolvedMeshExport ?? meshDefinition.Mesh switch
         {
             ExportEntry export => export,
             ImportEntry import => EntryImporter.ResolveImport(import, context.PackageCache),
@@ -245,23 +245,37 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
             Vector4[] vertexColors = anyUsesVertexColor
                 ? ReadMeshVertexColors(resources.StaticMesh.LODModels[0], lod.Mesh.Vertices.Count)
                 : null;
-            resources.GameShaderMesh = new Mesh<LEVertex>(context.Device,
-                [.. lod.Mesh.Triangles], [.. lod.Mesh.Vertices], isDynamic: anyUsesVertexColor);
-            resources.GameShaderVertexColors = vertexColors;
-            resources.GameShaderUsesVertexColor = anyUsesVertexColor;
-            resources.UploadedParticleColor = null;
-            resources.GameShaderPreview = preview;
-            resources.HasOpaqueGameShaderSections = false;
-            resources.HasBlendedGameShaderSections = false;
+            bool hasOpaque = false;
+            bool hasBlended = false;
             foreach (ModelPreviewSection section in lod.Sections)
             {
                 if (preview.Materials[section.MaterialName] is LEShaderPreviewMaterial sectionMaterial)
                 {
                     bool opaque = sectionMaterial.RenderProxy.BlendMode is EBlendMode.BLEND_Opaque or EBlendMode.BLEND_Masked;
-                    resources.HasOpaqueGameShaderSections |= opaque;
-                    resources.HasBlendedGameShaderSections |= !opaque;
+                    hasOpaque |= opaque;
+                    hasBlended |= !opaque;
                 }
             }
+
+            Mesh<LEVertex> gameShaderMesh = null;
+            try
+            {
+                gameShaderMesh = new Mesh<LEVertex>(context.Device,
+                    [.. lod.Mesh.Triangles], [.. lod.Mesh.Vertices], isDynamic: anyUsesVertexColor);
+            }
+            catch
+            {
+                gameShaderMesh?.Dispose();
+                throw;
+            }
+
+            resources.GameShaderMesh = gameShaderMesh;
+            resources.GameShaderVertexColors = vertexColors;
+            resources.GameShaderUsesVertexColor = anyUsesVertexColor;
+            resources.UploadedParticleColor = null;
+            resources.GameShaderPreview = preview;
+            resources.HasOpaqueGameShaderSections = hasOpaque;
+            resources.HasBlendedGameShaderSections = hasBlended;
             return true;
         }
         catch (Exception exception)
@@ -278,7 +292,14 @@ float4 PSMain(VS_OUT input) : SV_TARGET0
         {
             return resources.HasBlendedGameShaderSections;
         }
-        return resources.Sections.Any(section => !section.IsOpaque);
+        for (int i = 0; i < resources.Sections.Count; i++)
+        {
+            if (!resources.Sections[i].IsOpaque)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     internal static Vector4[] ReadMeshVertexColors(StaticMeshRenderData lod, int vertexCount)

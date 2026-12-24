@@ -5,8 +5,8 @@ using System.Linq;
 using System.Numerics;
 using System.Text.Json.Nodes;
 using LegendaryExplorer.Tools.InterpEditor;
-using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.Helpers;
+using LegendaryExplorerCore.Kismet;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
 using LegendaryExplorerCore.Unreal;
@@ -65,11 +65,21 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
 
         private static void ExtractConversations(IMEPackage pcc, CorpusFileResult result, Func<int, string> tlk)
         {
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (ExportEntry export in pcc.Exports.Where(export => export.ClassName == "BioConversation" && !export.IsDefaultObject))
             {
                 try
                 {
-                    result.Conversations.Add(ExtractConversation(export, result, tlk));
+                    ConversationRecord record = ExtractConversation(export, result, tlk);
+                    if (!seenIds.Add(record.Id))
+                    {
+                        record.Id = $"{record.Id}#{export.UIndex}";
+                        foreach (NodeRecord node in record.Nodes)
+                        {
+                            node.ConversationId = record.Id;
+                        }
+                    }
+                    result.Conversations.Add(record);
                 }
                 catch (Exception exception)
                 {
@@ -80,17 +90,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
 
         private static ConversationRecord ExtractConversation(ExportEntry export, CorpusFileResult result, Func<int, string> tlk)
         {
-            var conversation = new ConversationExtended(export);
-            try
-            {
-                conversation.LoadConversation();
-            }
-            catch (Exception exception)
-            {
-                result.Errors.Add($"{result.FileName} {export.InstancedFullPath}: LoadConversation: {exception.Message}");
-            }
+            PropertyCollection properties = export.GetProperties();
+            using var resolveCache = new PackageCache { AlwaysOpenFromDisk = true };
+            ExportEntry sequence = ResolveConversationSequence(export, properties, resolveCache, result);
 
-            PropertyCollection properties = conversation.BioConvo;
             string fileStem = Path.GetFileNameWithoutExtension(result.FileName);
             var record = new ConversationRecord
             {
@@ -102,7 +105,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                 UIndex = export.UIndex,
                 Path = export.InstancedFullPath,
                 MainPackage = Path.GetFileName(result.FileName).StripUnrealLocalization(),
-                MatineeSequence = conversation.Sequence?.InstancedFullPath
+                MatineeSequence = sequence?.InstancedFullPath
             };
 
             record.Speakers.Add(new SpeakerRecord { Index = -2, Tag = "Player" });
@@ -163,7 +166,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                 }
             }
 
-            Dictionary<int, ExportEntry> convStarts = BuildConvStarts(conversation);
+            Dictionary<int, ExportEntry> convStarts = BuildConvStarts(sequence);
             ArrayProperty<StructProperty> entries = properties.GetProp<ArrayProperty<StructProperty>>("m_EntryList");
             ArrayProperty<StructProperty> replies = properties.GetProp<ArrayProperty<StructProperty>>("m_ReplyList");
             record.EntryCount = entries?.Count ?? 0;
@@ -173,7 +176,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             for (int i = 0; i < record.EntryCount; i++)
             {
                 NodeRecord node = ExtractNode(entries[i], i, false, record, speakerTags, directionsByStrRef,
-                    conversation, convStarts, result, tlk);
+                    sequence, convStarts, result, tlk);
                 node.IsStart = startingEntries.Contains(i);
                 allAmbient &= node.Flags?.ContainsKey("ambient") == true;
                 record.Nodes.Add(node);
@@ -181,7 +184,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             for (int i = 0; i < record.ReplyCount; i++)
             {
                 NodeRecord node = ExtractNode(replies[i], i, true, record, speakerTags, directionsByStrRef,
-                    conversation, convStarts, result, tlk);
+                    sequence, convStarts, result, tlk);
                 allAmbient &= node.Flags?.ContainsKey("ambient") == true;
                 record.Nodes.Add(node);
             }
@@ -189,10 +192,37 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             return record;
         }
 
-        private static Dictionary<int, ExportEntry> BuildConvStarts(ConversationExtended conversation)
+        private static ExportEntry ResolveConversationSequence(ExportEntry export, PropertyCollection properties,
+            PackageCache resolveCache, CorpusFileResult result)
+        {
+            string propName = export.FileRef.Game.IsGame1() ? "m_pEvtSystemSeq" : "MatineeSequence";
+            if (properties.GetProp<ObjectProperty>(propName) is not { } seqProp)
+            {
+                return null;
+            }
+            try
+            {
+                IEntry seqEntry = export.FileRef.GetEntry(seqProp.Value);
+                if (seqEntry is ExportEntry seqExport)
+                {
+                    return seqExport;
+                }
+                if (seqEntry is ImportEntry seqImport)
+                {
+                    return EntryImporter.ResolveImport(seqImport, resolveCache);
+                }
+            }
+            catch (Exception exception)
+            {
+                result.Errors.Add($"{result.FileName} {export.InstancedFullPath}: resolve MatineeSequence: {exception.Message}");
+            }
+            return null;
+        }
+
+        private static Dictionary<int, ExportEntry> BuildConvStarts(ExportEntry sequence)
         {
             var convStarts = new Dictionary<int, ExportEntry>();
-            if (conversation.Sequence is not ExportEntry sequence)
+            if (sequence is null)
             {
                 return convStarts;
             }
@@ -209,9 +239,76 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             return convStarts;
         }
 
+        private static ExportEntry FindNodeInterpData(ExportEntry sequence, int exportId, Dictionary<int, ExportEntry> convStarts)
+        {
+            if (sequence is null || exportId == 0 || convStarts.Count == 0
+                || !convStarts.TryGetValue(exportId, out ExportEntry convStart) || convStart is null)
+            {
+                return null;
+            }
+
+            ExportEntry seqActInterp = FindSeqActInterp(convStart, maxDepth: 10);
+            if (seqActInterp is null)
+            {
+                return null;
+            }
+
+            if (seqActInterp.GetProperty<ArrayProperty<StructProperty>>("VariableLinks") is { } varLinks)
+            {
+                foreach (StructProperty link in varLinks)
+                {
+                    if (link.GetProp<StrProperty>("LinkDesc")?.Value == "Data")
+                    {
+                        var linkedVars = link.GetProp<ArrayProperty<ObjectProperty>>("LinkedVariables");
+                        if (linkedVars is { Count: > 0 }
+                            && sequence.FileRef.TryGetUExport(linkedVars[0].Value, out ExportEntry interpData))
+                        {
+                            return interpData;
+                        }
+                        break;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static ExportEntry FindSeqActInterp(ExportEntry startNode, int maxDepth)
+        {
+            var visited = new HashSet<ExportEntry>();
+            var current = new List<ExportEntry> { startNode };
+            var next = new List<ExportEntry>();
+            for (int depth = 0; depth < maxDepth && current.Count > 0; depth++)
+            {
+                next.Clear();
+                foreach (ExportEntry node in current)
+                {
+                    if (!visited.Add(node))
+                    {
+                        continue;
+                    }
+                    if (node.ClassName == "SeqAct_Interp")
+                    {
+                        return node;
+                    }
+                    foreach (List<OutputLink> outbound in KismetHelper.GetOutputLinksOfNode(node))
+                    {
+                        foreach (OutputLink link in outbound)
+                        {
+                            if (link.LinkedOp is ExportEntry linkedExport && !visited.Contains(linkedExport))
+                            {
+                                next.Add(linkedExport);
+                            }
+                        }
+                    }
+                }
+                (current, next) = (next, current);
+            }
+            return null;
+        }
+
         private static NodeRecord ExtractNode(StructProperty nodeProperty, int index, bool isReply,
             ConversationRecord conversationRecord, IReadOnlyDictionary<int, string> speakerTags,
-            IReadOnlyDictionary<int, string> directionsByStrRef, ConversationExtended conversation,
+            IReadOnlyDictionary<int, string> directionsByStrRef, ExportEntry sequence,
             Dictionary<int, ExportEntry> convStarts, CorpusFileResult result, Func<int, string> tlk)
         {
             PropertyCollection p = nodeProperty.Properties;
@@ -290,10 +387,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
 
             try
             {
-                var dialogueNode = new DialogueNodeExtended(nodeProperty, isReply, index, speakerIndex, strRef, node.Text,
-                    node.FireConditional, node.ConditionalFunc, node.StateTransition,
-                    isReply && Enum.TryParse(node.ReplyType, out EReplyTypes replyType) ? replyType : EReplyTypes.REPLY_STANDARD);
-                ExportEntry interpData = convStarts.Count > 0 ? conversation.ParseSingleNodeInterpData(dialogueNode, convStarts) : null;
+                ExportEntry interpData = FindNodeInterpData(sequence, node.ExportId, convStarts);
                 if (interpData is not null)
                 {
                     node.InterpData = interpData.InstancedFullPath;
@@ -508,16 +602,84 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
             return track;
         }
 
-        private static void ExtractMoveKeys(PropertyCollection properties, TrackRecord track)
+        private readonly record struct MoveChannelPoint(float Time, Vector3 Value, string InterpMode, StructProperty Point);
+
+        internal static void ExtractMoveKeys(PropertyCollection properties, TrackRecord track)
         {
             ArrayProperty<StructProperty> positions = properties.GetProp<StructProperty>("PosTrack")?.GetProp<ArrayProperty<StructProperty>>("Points");
             ArrayProperty<StructProperty> rotations = properties.GetProp<StructProperty>("EulerTrack")?.GetProp<ArrayProperty<StructProperty>>("Points");
-            int count = Math.Max(positions?.Count ?? 0, rotations?.Count ?? 0);
-            for (int i = 0; i < count; i++)
+            List<MoveChannelPoint> posPoints = ParseMoveChannel(positions);
+            List<MoveChannelPoint> rotPoints = ParseMoveChannel(rotations);
+            if (posPoints.Count == 0 && rotPoints.Count == 0)
             {
-                StructProperty position = positions is not null && i < positions.Count ? positions[i] : null;
-                StructProperty rotation = rotations is not null && i < rotations.Count ? rotations[i] : null;
-                float time = position?.GetProp<FloatProperty>("InVal")?.Value ?? rotation?.GetProp<FloatProperty>("InVal")?.Value ?? 0f;
+                return;
+            }
+
+            // Merge the sorted union of timestamps from PosTrack and EulerTrack so tracks with different key
+            // counts or timestamps stay time-aligned instead of pairing by array index or defaulting to (0,0,0).
+            const float timeEpsilon = 1e-4f;
+            var times = new List<float>(posPoints.Count + rotPoints.Count);
+            int pIdx = 0;
+            int rIdx = 0;
+            while (pIdx < posPoints.Count || rIdx < rotPoints.Count)
+            {
+                float nextTime;
+                if (pIdx < posPoints.Count && rIdx < rotPoints.Count)
+                {
+                    float pt = posPoints[pIdx].Time;
+                    float rt = rotPoints[rIdx].Time;
+                    if (MathF.Abs(pt - rt) <= timeEpsilon)
+                    {
+                        nextTime = pt;
+                        pIdx++;
+                        rIdx++;
+                    }
+                    else if (pt < rt)
+                    {
+                        nextTime = pt;
+                        pIdx++;
+                    }
+                    else
+                    {
+                        nextTime = rt;
+                        rIdx++;
+                    }
+                }
+                else if (pIdx < posPoints.Count)
+                {
+                    nextTime = posPoints[pIdx++].Time;
+                }
+                else
+                {
+                    nextTime = rotPoints[rIdx++].Time;
+                }
+
+                if (times.Count == 0 || nextTime - times[^1] > timeEpsilon)
+                {
+                    times.Add(nextTime);
+                }
+            }
+
+            int posCursor = 0;
+            int rotCursor = 0;
+            foreach (float time in times)
+            {
+                while (posCursor < posPoints.Count && posPoints[posCursor].Time < time - timeEpsilon)
+                {
+                    posCursor++;
+                }
+                while (rotCursor < rotPoints.Count && rotPoints[rotCursor].Time < time - timeEpsilon)
+                {
+                    rotCursor++;
+                }
+
+                StructProperty position = posCursor < posPoints.Count && MathF.Abs(posPoints[posCursor].Time - time) <= timeEpsilon
+                    ? posPoints[posCursor].Point
+                    : null;
+                StructProperty rotation = rotCursor < rotPoints.Count && MathF.Abs(rotPoints[rotCursor].Time - time) <= timeEpsilon
+                    ? rotPoints[rotCursor].Point
+                    : null;
+
                 var key = new JsonObject { ["t"] = CorpusPropertyJson.Round(time) };
                 if (position is not null)
                 {
@@ -525,6 +687,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                     key["posArrive"] = VectorNode(position, "ArriveTangent");
                     key["posLeave"] = VectorNode(position, "LeaveTangent");
                     key["interp"] = position.GetProp<EnumProperty>("InterpMode")?.Value.Instanced;
+                }
+                else if (posPoints.Count > 0)
+                {
+                    Vector3 sampledPos = SampleMoveChannel(posPoints, time, isRotation: false);
+                    key["pos"] = ToVectorJson(sampledPos);
                 }
                 if (rotation is not null)
                 {
@@ -534,9 +701,71 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
                     key["rotLeave"] = VectorNode(rotation, "LeaveTangent");
                     key["rotInterp"] = rotation.GetProp<EnumProperty>("InterpMode")?.Value.Instanced;
                 }
+                else if (rotPoints.Count > 0)
+                {
+                    Vector3 sampledRot = SampleMoveChannel(rotPoints, time, isRotation: true);
+                    key["rot"] = ToVectorJson(sampledRot);
+                }
                 track.Keys.Add(key);
             }
         }
+
+        private static List<MoveChannelPoint> ParseMoveChannel(ArrayProperty<StructProperty> points)
+        {
+            var result = new List<MoveChannelPoint>(points?.Count ?? 0);
+            if (points is null)
+            {
+                return result;
+            }
+            for (int i = 0; i < points.Count; i++)
+            {
+                StructProperty point = points[i];
+                float time = point.GetProp<FloatProperty>("InVal")?.Value ?? 0f;
+                StructProperty vecProp = point.GetProp<StructProperty>("OutVal");
+                Vector3 value = vecProp is null ? Vector3.Zero : CommonStructs.GetVector3(vecProp);
+                string interpMode = point.GetProp<EnumProperty>("InterpMode")?.Value.Instanced;
+                result.Add(new MoveChannelPoint(time, value, interpMode, point));
+            }
+            result.Sort((a, b) => a.Time.CompareTo(b.Time));
+            return result;
+        }
+
+        private static Vector3 SampleMoveChannel(List<MoveChannelPoint> points, float time, bool isRotation)
+        {
+            if (points.Count == 0)
+            {
+                return Vector3.Zero;
+            }
+            if (time <= points[0].Time)
+            {
+                return points[0].Value;
+            }
+            for (int i = 0; i < points.Count - 1; i++)
+            {
+                MoveChannelPoint a = points[i];
+                MoveChannelPoint b = points[i + 1];
+                if (time >= a.Time && time <= b.Time)
+                {
+                    if (a.InterpMode == "CIM_Constant" || b.Time - a.Time < 1e-5f)
+                    {
+                        return a.Value;
+                    }
+                    float alpha = (time - a.Time) / (b.Time - a.Time);
+                    if (!isRotation)
+                    {
+                        return Vector3.Lerp(a.Value, b.Value, alpha);
+                    }
+                    return new Vector3(
+                        a.Value.X + CorpusShotAnalyzer.WrapDegrees(b.Value.X - a.Value.X) * alpha,
+                        a.Value.Y + CorpusShotAnalyzer.WrapDegrees(b.Value.Y - a.Value.Y) * alpha,
+                        a.Value.Z + CorpusShotAnalyzer.WrapDegrees(b.Value.Z - a.Value.Z) * alpha);
+                }
+            }
+            return points[^1].Value;
+        }
+
+        private static JsonArray ToVectorJson(Vector3 value) =>
+            new(CorpusPropertyJson.Round(value.X, 2), CorpusPropertyJson.Round(value.Y, 2), CorpusPropertyJson.Round(value.Z, 2));
 
         private static JsonArray VectorNode(StructProperty point, string name)
         {
@@ -679,10 +908,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase.CutsceneCorpus
         {
             ExportEntry stage = geometry.Stage;
             IMEPackage pcc = stage.FileRef;
+            string stageFileName = !string.IsNullOrEmpty(pcc?.FilePath)
+                ? Path.GetFileName(pcc.FilePath)
+                : result.FileName;
             var record = new StageRecord
             {
-                Id = $"{result.FileName}#{stage.UIndex}",
-                File = result.FileName,
+                Id = $"{stageFileName}#{stage.UIndex}",
+                File = stageFileName,
                 Dlc = result.Dlc,
                 IsMod = result.IsMod,
                 Path = stage.InstancedFullPath,

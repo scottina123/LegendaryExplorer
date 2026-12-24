@@ -19,18 +19,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             {
                 var objectNameInstanced = e.ObjectNameInstanced;
                 var textureUsage = new TextureUsage(e.FileKey, e.Export.UIndex, e.IsDlc, e.IsMod);
-                if (db.GeneratedText.ContainsKey(e.AssetKey))
+                if (db.GeneratedText.TryGetValue(e.AssetKey, out var existingTex))
                 {
-                    var t = db.GeneratedText[e.AssetKey];
-                    lock (t)
+                    lock (existingTex)
                     {
-                        t.Usages.Add(textureUsage);
+                        existingTex.Usages.Add(textureUsage);
                     }
                 }
                 else
                 {
                     string parent;
-                    if (e.Export.Game == MEGame.ME1 && e.FileName.EndsWith(".upk"))
+                    if (e.Export.Game == MEGame.ME1 && e.FileName.EndsWith(".upk", System.StringComparison.OrdinalIgnoreCase))
                     {
                         parent = Path.GetFileNameWithoutExtension(e.FileName);
                     }
@@ -80,17 +79,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         ClassName = e.ClassName
                     };
                     NewTex.Usages.Add(textureUsage);
-                    if (db.GeneratedText.TryAdd(e.AssetKey, NewTex))
+                    if (!db.GeneratedText.TryAdd(e.AssetKey, NewTex))
                     {
-                        var t = db.GeneratedText[e.AssetKey];
-                        lock (t)
-                        {
-                            t.Usages.Add(textureUsage);
-                        }
-                    }
-                    else
-                    {
-                        // Another thread added this texture after the ContainsKey check: add the usage to its record
+                        // Another thread added this texture after the TryGetValue check: add the usage to its record
                         // rather than losing it.
                         var t = db.GeneratedText[e.AssetKey];
                         lock (t)

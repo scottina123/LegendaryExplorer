@@ -12,7 +12,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 {
     internal static class ConversationOwnerFriendlyNameResolver
     {
-        private static readonly ConcurrentDictionary<string, Task<string>> InFlightResolutions = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Lock InFlightLock = new();
+        private static readonly Dictionary<string, Task<string>> InFlightResolutions = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// Invalidates cached owner friendly name data for <paramref name="package"/>.
@@ -20,6 +21,35 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public static void InvalidatePackage(IMEPackage package)
         {
             ConversationOwnerTagResolver.InvalidatePackage(package);
+            string filePath = package?.FilePath;
+            if (string.IsNullOrEmpty(filePath))
+            {
+                return;
+            }
+
+            string convPrefix = $"CONV|{filePath}|";
+            string expPrefix = $"EXP|{filePath}|";
+            lock (InFlightLock)
+            {
+                List<string> toRemove = null;
+                foreach (string key in InFlightResolutions.Keys)
+                {
+                    if (key.StartsWith(convPrefix, StringComparison.OrdinalIgnoreCase)
+                        || key.StartsWith(expPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        toRemove ??= [];
+                        toRemove.Add(key);
+                    }
+                }
+
+                if (toRemove != null)
+                {
+                    foreach (string key in toRemove)
+                    {
+                        InFlightResolutions.Remove(key);
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -102,10 +132,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return Task.FromResult(cached);
             }
 
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return Task.FromResult<string>(null);
+            }
+
             string key = $"CONV|{package.FilePath}|{conversationName}";
             return RunDeduplicatedAsync(key, () =>
             {
-                if (cancellationToken.IsCancellationRequested || !Settings.Global_UseOwnerFriendlyNames)
+                if (!Settings.Global_UseOwnerFriendlyNames)
                 {
                     return null;
                 }
@@ -116,7 +151,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     allowSiblingFileScan: true,
                     out var resolved);
                 return resolved;
-            });
+            }, cancellationToken);
         }
 
         /// <summary>
@@ -159,10 +194,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return Task.FromResult(cached);
             }
 
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return Task.FromResult<string>(null);
+            }
+
             string key = $"EXP|{export.FileRef.FilePath}|{export.UIndex}";
             return RunDeduplicatedAsync(key, () =>
             {
-                if (cancellationToken.IsCancellationRequested || !Settings.Global_UseOwnerFriendlyNames)
+                if (!Settings.Global_UseOwnerFriendlyNames)
                 {
                     return null;
                 }
@@ -172,7 +212,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     allowSiblingFileScan: true,
                     out var resolved);
                 return resolved;
-            });
+            }, cancellationToken);
         }
 
         public static string FormatOwnerDisplayName(string ownerFriendlyName, string ownerName = "owner")
@@ -295,22 +335,54 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 : conversationExport.InstancedFullPath;
         }
 
-        private static Task<string> RunDeduplicatedAsync(string key, Func<string> work)
+        private static Task<string> RunDeduplicatedAsync(string key, Func<string> work, CancellationToken cancellationToken)
         {
-            return InFlightResolutions.GetOrAdd(key, k =>
+            Task<string> sharedTask;
+            lock (InFlightLock)
             {
-                return Task.Run(() =>
+                if (!InFlightResolutions.TryGetValue(key, out sharedTask))
                 {
-                    try
+                    Task<string> createdTask = null;
+                    createdTask = Task.Run(() =>
                     {
-                        return work();
-                    }
-                    finally
-                    {
-                        InFlightResolutions.TryRemove(k, out _);
-                    }
-                });
-            });
+                        try
+                        {
+                            return work();
+                        }
+                        finally
+                        {
+                            lock (InFlightLock)
+                            {
+                                if (InFlightResolutions.TryGetValue(key, out var active) && ReferenceEquals(active, createdTask))
+                                {
+                                    InFlightResolutions.Remove(key);
+                                }
+                            }
+                        }
+                    });
+                    InFlightResolutions[key] = createdTask;
+                    sharedTask = createdTask;
+                }
+            }
+
+            if (!cancellationToken.CanBeCanceled)
+            {
+                return sharedTask;
+            }
+
+            return WaitWithCancellationAsync(sharedTask, cancellationToken);
+        }
+
+        private static async Task<string> WaitWithCancellationAsync(Task<string> task, CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
         }
 
         private static string GetSpeakerName(ExportEntry conversationExport, int speakerIndex)

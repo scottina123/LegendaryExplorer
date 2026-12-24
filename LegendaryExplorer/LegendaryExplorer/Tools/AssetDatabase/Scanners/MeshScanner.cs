@@ -21,12 +21,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             if (e.ClassName is "SkeletalMesh" or "StaticMesh")
             {
                 var meshUsage = new MeshUsage(e.FileKey, e.Export.UIndex, e.IsMod);
-                if (db.GeneratedMeshes.ContainsKey(e.AssetKey))
+                if (db.GeneratedMeshes.TryGetValue(e.AssetKey, out var existingMesh))
                 {
-                    var mr = db.GeneratedMeshes[e.AssetKey];
-                    lock (mr)
+                    lock (existingMesh)
                     {
-                        mr.Usages.Add(meshUsage);
+                        existingMesh.Usages.Add(meshUsage);
                     }
                 }
                 else

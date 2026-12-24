@@ -83,8 +83,35 @@ public sealed class AssetCatalog
         Game = game;
         GenerationDate = generationDate;
         this.byPath = byPath;
-        byKind = Enum.GetValues<AssetKind>().Select(kind => byPath.Values.Where(a => a.Is(kind))
-            .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ThenBy(a => a.InstancedFullPath, StringComparer.OrdinalIgnoreCase).ToArray()).ToArray();
+        AssetKind[] kinds = Enum.GetValues<AssetKind>();
+        var buckets = new List<IndexedAsset>[kinds.Length];
+        for (int i = 0; i < buckets.Length; i++)
+        {
+            buckets[i] = [];
+        }
+
+        foreach (IndexedAsset asset in byPath.Values)
+        {
+            int mask = asset.Kinds;
+            for (int i = 0; i < buckets.Length; i++)
+            {
+                if ((mask & (1 << i)) != 0)
+                {
+                    buckets[i].Add(asset);
+                }
+            }
+        }
+
+        byKind = new IndexedAsset[kinds.Length][];
+        for (int i = 0; i < buckets.Length; i++)
+        {
+            buckets[i].Sort(static (a, b) =>
+            {
+                int cmp = StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
+                return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a.InstancedFullPath, b.InstancedFullPath);
+            });
+            byKind[i] = buckets[i].ToArray();
+        }
     }
 
     /// <summary>The kind's assets, by name</summary>
@@ -128,11 +155,12 @@ public sealed class AssetCatalog
                 $"{texture.SizeX} × {texture.SizeY} · {texture.CFormat}");
         var materials = db.Materials.Where(m => !string.IsNullOrEmpty(m.InstancedFullPath)).DistinctBy(m => m.InstancedFullPath, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(m => m.InstancedFullPath, StringComparer.OrdinalIgnoreCase);
+        var decalCache = new Dictionary<string, bool>(materials.Count, StringComparer.OrdinalIgnoreCase);
         // (one inside an effects user is drawn only as what the user is swapped to: MaterialRecord.IsEffectsVariant)
         foreach (var material in materials.Values.Where(m => !m.IsEffectsVariant))
         {
             int kinds = 1 << (int)AssetKind.Material;
-            if (IsDecalMaterial(material, materials, db.Game)) kinds |= 1 << (int)AssetKind.DecalMaterial;
+            if (IsDecalMaterial(material, materials, db.Game, decalCache)) kinds |= 1 << (int)AssetKind.DecalMaterial;
             Add(material.InstancedFullPath, material.Usages, kinds, material.ClassName, null);
         }
         return new AssetCatalog(db.Game, db.GenerationDate, byPath);
@@ -143,19 +171,81 @@ public sealed class AssetCatalog
     /// it from the material itself: it's an instance of (through every parent) a DecalMaterial, or of a material that sets bUsedWithDecals, and not a
     /// fog volume or special engine material. One with a parent the database doesn't have can't be shown to be one, so it isn't
     /// </summary>
-    private static bool IsDecalMaterial(MaterialRecord material, Dictionary<string, MaterialRecord> materials, MEGame game)
+    private static bool IsDecalMaterial(MaterialRecord material, Dictionary<string, MaterialRecord> materials, MEGame game, Dictionary<string, bool> cache)
     {
-        var visited = new HashSet<MaterialRecord>();
-        while (material.ClassName is not null && GlobalUnrealObjectInfo.IsA(material.ClassName, "MaterialInstance", game))
+        if (material.InstancedFullPath is not null && cache.TryGetValue(material.InstancedFullPath, out bool cached))
         {
-            if (!visited.Add(material)) return false;
-            if (material.ParentPath is null) return false;
-            if (!materials.TryGetValue(material.ParentPath, out material)) return false;
+            return cached;
         }
-        if (material.ClassName is null) return false;
-        if (SetsFlag(material, "bUsedAsSpecialEngineMaterial")) return false;
-        if (GlobalUnrealObjectInfo.IsA(material.ClassName, "DecalMaterial", game)) return true;
-        return !SetsFlag(material, "bUsedWithFogVolumes") && SetsFlag(material, "bUsedWithDecals");
+
+        if (material.ClassName is null)
+        {
+            return false;
+        }
+
+        MaterialRecord current = material;
+        List<string> chain = null;
+        HashSet<MaterialRecord> visited = null;
+        bool result;
+        while (true)
+        {
+            if (current.InstancedFullPath is not null && cache.TryGetValue(current.InstancedFullPath, out bool parentCached))
+            {
+                result = parentCached;
+                break;
+            }
+
+            if (current.ClassName is null)
+            {
+                result = false;
+                break;
+            }
+
+            if (!GlobalUnrealObjectInfo.IsA(current.ClassName, "MaterialInstance", game))
+            {
+                result = !SetsFlag(current, "bUsedAsSpecialEngineMaterial")
+                    && (GlobalUnrealObjectInfo.IsA(current.ClassName, "DecalMaterial", game)
+                        || (!SetsFlag(current, "bUsedWithFogVolumes") && SetsFlag(current, "bUsedWithDecals")));
+                break;
+            }
+
+            visited ??= [];
+            if (!visited.Add(current))
+            {
+                result = false;
+                break;
+            }
+
+            if (current.InstancedFullPath is not null)
+            {
+                chain ??= [];
+                chain.Add(current.InstancedFullPath);
+            }
+
+            if (current.ParentPath is null || !materials.TryGetValue(current.ParentPath, out current))
+            {
+                result = false;
+                break;
+            }
+        }
+
+        if (current?.InstancedFullPath is not null)
+        {
+            cache[current.InstancedFullPath] = result;
+        }
+        if (chain is not null)
+        {
+            foreach (string path in chain)
+            {
+                cache[path] = result;
+            }
+        }
+        else if (material.InstancedFullPath is not null)
+        {
+            cache[material.InstancedFullPath] = result;
+        }
+
+        return result;
     }
 
     //a base material's bool property, as its record lists them (MaterialScanner: the property's name, type and value)
@@ -221,14 +311,7 @@ public static class AssetIndex
     private static string Key(string content, string fileName) => $"{content}\\{fileName}";
 
     //AssetDatabaseWindow.GetContentPath's: the folder holding the file's Cooked folder
-    private static string ContentFolder(string path)
-    {
-        for (var directory = new FileInfo(path).Directory; directory?.Parent is not null; directory = directory.Parent)
-        {
-            if (directory.Name.StartsWith("Cooked", StringComparison.OrdinalIgnoreCase)) return directory.Parent.Name;
-        }
-        return null;
-    }
+    private static string ContentFolder(string path) => AssetDatabaseFilePathResolver.GetContentDirectoryName(path);
 
     public static string OriginLabel(AssetOrigin origin, string contentName) => origin switch
     {

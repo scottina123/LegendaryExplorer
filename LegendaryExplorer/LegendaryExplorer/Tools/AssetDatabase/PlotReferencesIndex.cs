@@ -14,6 +14,7 @@ using LegendaryExplorer.Tools.Sequence_Editor;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.PlotDatabase;
 using LegendaryExplorerCore.Unreal;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
@@ -153,12 +154,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             IReadOnlyList<FileNameDirKeyPair> fileList = db.FileList;
             IReadOnlyList<string> contentDirs = db.ContentDir;
+            var conditionalLabels = new Dictionary<int, string>();
+            var transitionLabels = new Dictionary<int, string>();
 
-            byType[PlotRecordType.Bool] = BuildMapForRecords(db.PlotUsages.Bools, fileList, contentDirs, game);
-            byType[PlotRecordType.Int] = BuildMapForRecords(db.PlotUsages.Ints, fileList, contentDirs, game);
-            byType[PlotRecordType.Float] = BuildMapForRecords(db.PlotUsages.Floats, fileList, contentDirs, game);
-            byType[PlotRecordType.Conditional] = BuildMapForRecords(db.PlotUsages.Conditionals, fileList, contentDirs, game);
-            byType[PlotRecordType.Transition] = BuildMapForRecords(db.PlotUsages.Transitions, fileList, contentDirs, game);
+            byType[PlotRecordType.Bool] = BuildMapForRecords(db.PlotUsages.Bools, fileList, contentDirs, game, conditionalLabels, transitionLabels);
+            byType[PlotRecordType.Int] = BuildMapForRecords(db.PlotUsages.Ints, fileList, contentDirs, game, conditionalLabels, transitionLabels);
+            byType[PlotRecordType.Float] = BuildMapForRecords(db.PlotUsages.Floats, fileList, contentDirs, game, conditionalLabels, transitionLabels);
+            byType[PlotRecordType.Conditional] = BuildMapForRecords(db.PlotUsages.Conditionals, fileList, contentDirs, game, conditionalLabels, transitionLabels);
+            byType[PlotRecordType.Transition] = BuildMapForRecords(db.PlotUsages.Transitions, fileList, contentDirs, game, conditionalLabels, transitionLabels);
 
             return new PlotReferencesSnapshot(game, databaseWriteTimeUtc, byType);
         }
@@ -167,7 +170,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             List<PlotRecord> records,
             IReadOnlyList<FileNameDirKeyPair> fileList,
             IReadOnlyList<string> contentDirs,
-            MEGame game)
+            MEGame game,
+            Dictionary<int, string> conditionalLabels,
+            Dictionary<int, string> transitionLabels)
         {
             var map = new Dictionary<int, IReadOnlyList<PlotReferenceItem>>();
             if (records == null)
@@ -206,10 +211,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         }
                     }
 
-                    if (usage.ContainerID.HasValue && string.IsNullOrEmpty(usage.ContainerLabel) && game != MEGame.Unknown)
-                    {
-                        usage.LoadContainerLabel(game);
-                    }
+                    string containerLabel = ResolveContainerLabel(usage, game, conditionalLabels, transitionLabels);
 
                     items.Add(new PlotReferenceItem(
                         fileName,
@@ -219,7 +221,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         usage.IsMod,
                         usage.Context,
                         usage.ContainerID,
-                        usage.ContainerLabel));
+                        containerLabel));
                 }
 
                 if (items.Count > 0)
@@ -229,6 +231,44 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             return map;
+        }
+
+        private static string ResolveContainerLabel(
+            PlotUsage usage,
+            MEGame game,
+            Dictionary<int, string> conditionalLabels,
+            Dictionary<int, string> transitionLabels)
+        {
+            if (!usage.ContainerID.HasValue || game == MEGame.Unknown)
+            {
+                return usage.ContainerLabel;
+            }
+
+            int containerId = usage.ContainerID.Value;
+            switch (usage.Context)
+            {
+                case PlotUsageContext.CndFile:
+                case PlotUsageContext.Conditional:
+                    if (!conditionalLabels.TryGetValue(containerId, out string condLabel))
+                    {
+                        condLabel = PlotDatabases.TryGetUserConditionalLabel(containerId, game, out string userLabel)
+                            ? userLabel
+                            : PlotDatabases.FindPlotConditionalByID(containerId, game)?.Path;
+                        conditionalLabels[containerId] = condLabel;
+                    }
+                    return condLabel;
+                case PlotUsageContext.Transition:
+                    if (!transitionLabels.TryGetValue(containerId, out string transLabel))
+                    {
+                        transLabel = PlotDatabases.TryGetUserTransitionLabel(containerId, game, out string userLabel)
+                            ? userLabel
+                            : PlotDatabases.FindPlotTransitionByID(containerId, game)?.Path;
+                        transitionLabels[containerId] = transLabel;
+                    }
+                    return transLabel;
+                default:
+                    return usage.ContainerLabel;
+            }
         }
     }
 
@@ -246,6 +286,27 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private static readonly Lock Gate = new();
         private static readonly Dictionary<MEGame, (string DbPath, DateTime WriteTimeUtc, Task<PlotReferencesLoadResult> LoadTask)> Cache = [];
 
+        static PlotReferencesStore()
+        {
+            PlotDatabases.UserPlotLabelChanged += (_, _, _) => ClearCache();
+        }
+
+        private static bool IsReusableCachedTask(Task<PlotReferencesLoadResult> task)
+        {
+            if (task.IsFaulted || task.IsCanceled)
+            {
+                return false;
+            }
+
+            // Do not permanently cache transient I/O errors (e.g. file lock during save).
+            if (task.IsCompletedSuccessfully && !task.Result.Success && !task.Result.IsDatabaseMissingOrOutdated)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
         public static Task<PlotReferencesLoadResult> LoadAsync(MEGame game, bool forceReload = false)
         {
             if (game == MEGame.Unknown)
@@ -262,39 +323,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 ? File.GetLastWriteTimeUtc(dbPath)
                 : default;
 
-            if (!forceReload)
-            {
-                lock (Gate)
-                {
-                    if (Cache.TryGetValue(game, out var cached)
-                        && string.Equals(cached.DbPath, dbPath, StringComparison.OrdinalIgnoreCase)
-                        && cached.WriteTimeUtc == writeTimeUtc
-                        && !cached.LoadTask.IsFaulted
-                        && !cached.LoadTask.IsCanceled)
-                    {
-                        return cached.LoadTask;
-                    }
-                }
-
-                if (TryBuildFromOpenAssetDatabaseWindow(game, writeTimeUtc, out PlotReferencesSnapshot openSnapshot))
-                {
-                    var openResult = Task.FromResult(new PlotReferencesLoadResult(game, openSnapshot, null, false));
-                    lock (Gate)
-                    {
-                        Cache[game] = (dbPath, writeTimeUtc, openResult);
-                    }
-                    return openResult;
-                }
-            }
-
             lock (Gate)
             {
                 if (!forceReload
                     && Cache.TryGetValue(game, out var cached)
                     && string.Equals(cached.DbPath, dbPath, StringComparison.OrdinalIgnoreCase)
                     && cached.WriteTimeUtc == writeTimeUtc
-                    && !cached.LoadTask.IsFaulted
-                    && !cached.LoadTask.IsCanceled)
+                    && IsReusableCachedTask(cached.LoadTask))
                 {
                     return cached.LoadTask;
                 }
@@ -315,7 +350,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             string dbPath = AssetDatabaseWindow.GetDBPath(game);
             DateTime writeTimeUtc = !string.IsNullOrEmpty(dbPath) && File.Exists(dbPath)
                 ? File.GetLastWriteTimeUtc(dbPath)
-                : DateTime.UtcNow;
+                : default;
 
             PlotReferencesSnapshot snapshot = PlotReferencesSnapshot.BuildFromAssetDB(updatedDb, game, writeTimeUtc);
             var completed = Task.FromResult(new PlotReferencesLoadResult(game, snapshot, null, false));
@@ -333,30 +368,6 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 Cache.Clear();
             }
-        }
-
-        private static bool TryBuildFromOpenAssetDatabaseWindow(MEGame game, DateTime writeTimeUtc, out PlotReferencesSnapshot snapshot)
-        {
-            snapshot = null;
-            if (Application.Current?.Dispatcher == null || !Application.Current.Dispatcher.CheckAccess())
-            {
-                return false;
-            }
-
-            foreach (AssetDatabaseWindow window in Application.Current.Windows.OfType<AssetDatabaseWindow>())
-            {
-                if (window.CurrentGame == game
-                    && !window.IsBusy
-                    && window.CurrentDataBase != null
-                    && window.CurrentDataBase.DatabaseVersion == AssetDatabaseWindow.dbCurrentBuild
-                    && window.CurrentDataBase.FileList.Count > 0)
-                {
-                    snapshot = PlotReferencesSnapshot.BuildFromAssetDB(window.CurrentDataBase, game, writeTimeUtc);
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         private static async Task<PlotReferencesLoadResult> LoadFromDiskAsync(MEGame game, string dbPath, DateTime writeTimeUtc)
@@ -433,7 +444,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             string tool = forcePackageEditor ? "PackageEd" : reference.Tool;
-            if (string.Equals(tool, "CndEd", StringComparison.Ordinal))
+            bool isSfar = filePath.EndsWith(".sfar", StringComparison.OrdinalIgnoreCase);
+            if (string.Equals(tool, "CndEd", StringComparison.Ordinal) && !isSfar)
             {
                 var cndEd = new ConditionalsEditorWindow();
                 cndEd.Show();
@@ -448,7 +460,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            if (string.Equals(tool, "PlotEd", StringComparison.Ordinal))
+            if (string.Equals(tool, "PlotEd", StringComparison.Ordinal) && !isSfar)
             {
                 var plotEditor = new PlotEditorWindow();
                 plotEditor.Show();
@@ -471,8 +483,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            if (string.Equals(tool, "DlgEd", StringComparison.Ordinal)
-                && !filePath.EndsWith(".sfar", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(tool, "DlgEd", StringComparison.Ordinal) && !isSfar)
             {
                 var diagEd = new DialogueEditorWindow();
                 diagEd.Show();
@@ -578,7 +589,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return directPath;
             }
 
-            string foundPath = FindContentDirectoryFilePath(rootPath, fileName, contentDir);
+            string foundPath = FindContentDirectoryFilePath(rootPath, game, fileName, contentDir);
             if (foundPath != null)
             {
                 return foundPath;
@@ -586,7 +597,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             if (game == MEGame.ME3)
             {
-                string sfarPath = FindContentDirectoryFilePath(rootPath, "Default.sfar", contentDir);
+                string sfarPath = FindContentDirectoryFilePath(rootPath, game, "Default.sfar", contentDir);
                 if (sfarPath != null)
                 {
                     var dlcPackage = new DLCPackage(sfarPath);
@@ -647,22 +658,66 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             string normalizedContentDir = contentDir.NormalizeDLCFolderName() ?? contentDir;
-            string normalizedPath = path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
-
-            if (normalizedPath.Contains(contentDir, StringComparison.OrdinalIgnoreCase))
+            string extractedContentDir = AssetDatabaseFilePathResolver.GetContentDirectoryName(path);
+            if (!string.IsNullOrEmpty(extractedContentDir))
             {
-                return true;
+                if (string.Equals(extractedContentDir, contentDir, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(extractedContentDir, normalizedContentDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
             }
 
-            return !string.Equals(normalizedContentDir, contentDir, StringComparison.OrdinalIgnoreCase)
-                && normalizedPath.Contains(normalizedContentDir, StringComparison.OrdinalIgnoreCase);
+            // Fallback to exact path-segment comparison (handling non-Cooked layouts such as Default.sfar).
+            string normalizedPath = path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+            if (string.Equals(contentDir, "BIOGame", StringComparison.OrdinalIgnoreCase))
+            {
+                return ContainsPathSegment(normalizedPath, "BIOGame") && !ContainsPathSegment(normalizedPath, "DLC");
+            }
+
+            return ContainsPathSegment(normalizedPath, contentDir)
+                || (!string.Equals(normalizedContentDir, contentDir, StringComparison.OrdinalIgnoreCase)
+                    && ContainsPathSegment(normalizedPath, normalizedContentDir));
         }
 
-        private static string FindContentDirectoryFilePath(string rootPath, string searchPattern, string contentDir)
+        private static bool ContainsPathSegment(string normalizedPath, string segment)
+        {
+            int idx = 0;
+            while ((idx = normalizedPath.IndexOf(segment, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                bool leftBoundary = idx == 0 || normalizedPath[idx - 1] == Path.DirectorySeparatorChar;
+                int after = idx + segment.Length;
+                bool rightBoundary = after == normalizedPath.Length || normalizedPath[after] == Path.DirectorySeparatorChar;
+                if (leftBoundary && rightBoundary)
+                {
+                    return true;
+                }
+
+                idx += 1;
+            }
+
+            return false;
+        }
+
+        private static string FindContentDirectoryFilePath(string rootPath, MEGame game, string searchPattern, string contentDir)
         {
             if (string.IsNullOrWhiteSpace(rootPath) || string.IsNullOrWhiteSpace(searchPattern))
             {
                 return null;
+            }
+
+            if (!string.Equals(searchPattern, "Default.sfar", StringComparison.OrdinalIgnoreCase)
+                && !searchPattern.Contains('*') && !searchPattern.Contains('?'))
+            {
+                List<string> gameFiles = MELoadedFiles.GetAllGameFiles(rootPath, game);
+                foreach (string file in gameFiles)
+                {
+                    if (string.Equals(Path.GetFileName(file), searchPattern, StringComparison.OrdinalIgnoreCase)
+                        && (string.IsNullOrWhiteSpace(contentDir) || ContentDirectoryMatchesPath(file, contentDir)))
+                    {
+                        return file;
+                    }
+                }
             }
 
             IEnumerable<string> matches = Directory.EnumerateFiles(rootPath, searchPattern, SearchOption.AllDirectories);

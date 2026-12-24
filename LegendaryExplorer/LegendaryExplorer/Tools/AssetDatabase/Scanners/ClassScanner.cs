@@ -1,4 +1,6 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 using LegendaryExplorerCore.Gammtek.Extensions.Collections.Generic;
@@ -51,6 +53,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     {
                         classRecord = new ConcurrentAssetDB.ScanTimeClassRecord { Class = className, IsModOnly = isMod };
                         db.GeneratedClasses[className] = classRecord;
+                    }
+                    else
+                    {
+                        classRecord.IsModOnly &= isMod;
                     }
 
                     classRecord.Usages.AddRange(local.Usages);
@@ -119,6 +125,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 bool modernEngineVersion = pcc.Game >= MEGame.ME3 || pcc.Platform == MEPackage.GamePlatform.PS3;
                 var classUsage = new ClassUsage(e.FileKey, e.Export.UIndex, e.IsDefault, e.IsMod);
 
+                bool isNativeEndian = pcc.Endian.IsNative;
+                static int ReadInt32(ReadOnlySpan<byte> buf, int offset, bool isNative)
+                {
+                    int v = MemoryMarshal.Read<int>(buf[offset..]);
+                    return isNative ? v : BinaryPrimitives.ReverseEndianness(v);
+                }
+
                 lock (db.ClassLocks.GetOrAdd(e.ClassName, static _ => new Lock()))
                 {
                     if (!db.GeneratedClasses.TryGetValue(e.ClassName, out ConcurrentAssetDB.ScanTimeClassRecord classRecord))
@@ -126,11 +139,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         classRecord = new ConcurrentAssetDB.ScanTimeClassRecord { Class = e.ClassName, IsModOnly = e.IsMod };
                         db.GeneratedClasses[e.ClassName] = classRecord;
                     }
+                    else
+                    {
+                        classRecord.IsModOnly &= e.IsMod;
+                    }
                     classRecord.Usages.Add(classUsage);
 
-                    while (pos + 8 <= data.Length)
+                    while (pos >= 0 && pos + 8 <= data.Length)
                     {
-                        string propName = pcc.GetNameEntry(MemoryMarshal.Read<int>(data[pos..]));
+                        string propName = pcc.GetNameEntry(ReadInt32(data, pos, isNativeEndian));
                         pos += 4;
                         if (propName == "")
                         {
@@ -142,36 +159,32 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                             e.PropsEnd = pos + 4;
                             break;
                         }
-                        if (propName == "Tag")
+                        if (string.Equals(propName, "Tag", StringComparison.OrdinalIgnoreCase))
                         {
                             e.HasTopLevelTagProperty = true;
                         }
-                        int num = MemoryMarshal.Read<int>(data[pos..]);
+                        int num = ReadInt32(data, pos, isNativeEndian);
                         pos += 4;
-                        if (pos + 12 >= data.Length)
+                        if (pos + 16 > data.Length)
                         {
                             //broken properties
                             break;
                         }
-                        string propType = pcc.GetNameEntry(MemoryMarshal.Read<int>(data[pos..]));
+                        string propType = pcc.GetNameEntry(ReadInt32(data, pos, isNativeEndian));
                         pos += 8;
-                        int size = MemoryMarshal.Read<int>(data[pos..]);
-                        pos += 8 + size;
-                        switch (propType)
+                        int size = ReadInt32(data, pos, isNativeEndian);
+                        int extra = propType switch
                         {
-                            case "StructProperty":
-                                pos += 8;
-                                break;
-                            case "BoolProperty":
-                                pos += modernEngineVersion ? 1 : 4;
-                                break;
-                            case "ByteProperty":
-                                if (modernEngineVersion)
-                                {
-                                    pos += 8;
-                                }
-                                break;
+                            "StructProperty" => 8,
+                            "BoolProperty" => modernEngineVersion ? 1 : 4,
+                            "ByteProperty" => modernEngineVersion ? 8 : 0,
+                            _ => 0
+                        };
+                        if (size < 0 || (long)pos + 8 + extra + size > data.Length)
+                        {
+                            break;
                         }
+                        pos += 8 + extra + size;
                         string instancedPropName = new NameReference(propName, num).Instanced;
                         if (!classRecord.PropertyRecords.ContainsKey(instancedPropName))
                         {

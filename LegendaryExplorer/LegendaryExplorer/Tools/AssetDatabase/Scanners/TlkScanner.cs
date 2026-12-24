@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -138,6 +139,20 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             }
         }
 
+        private readonly struct PathFrame
+        {
+            public readonly string Name;
+            public readonly int ArrayIndex;
+            public readonly string StructType;
+
+            public PathFrame(string name, int arrayIndex = -1, string structType = null)
+            {
+                Name = name;
+                ArrayIndex = arrayIndex;
+                StructType = structType;
+            }
+        }
+
         private static void ScanPropertyCollection(PropertyCollection properties, ConcurrentAssetDB db, int fileKey, int uIndex, bool isInDlc, bool isInMod, string referencePrefix)
         {
             if (properties == null)
@@ -145,8 +160,26 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 return;
             }
 
-            // Reference names are only built for properties that lead to a string ref: building one for every property
-            // of every parsed export allocated gigabytes of strings that were never used.
+            var pathStack = new List<PathFrame>(4);
+            ScanPropertyCollectionCore(properties, db, fileKey, uIndex, isInDlc, isInMod, referencePrefix, pathStack);
+        }
+
+        private static void ScanPropertyCollectionCore(
+            PropertyCollection properties,
+            ConcurrentAssetDB db,
+            int fileKey,
+            int uIndex,
+            bool isInDlc,
+            bool isInMod,
+            string rootPrefix,
+            List<PathFrame> pathStack)
+        {
+            if (properties == null)
+            {
+                return;
+            }
+
+            // Single-pass traversal: path strings are materialized only when a positive StringRefProperty is found.
             foreach (var property in properties)
             {
                 switch (property)
@@ -154,13 +187,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     case StringRefProperty stringRefProperty:
                         if (stringRefProperty.Value > 0)
                         {
-                            AddUsage(db, stringRefProperty.Value, new TlkUsage(fileKey, uIndex, isInDlc, isInMod, TlkUsageContext.Package, null, null, GetReferenceName(referencePrefix, property)));
+                            AddUsage(db, stringRefProperty.Value, new TlkUsage(fileKey, uIndex, isInDlc, isInMod, TlkUsageContext.Package, null, null, BuildReferencePath(rootPrefix, pathStack, property.Name.Name)));
                         }
                         break;
                     case StructProperty structProperty:
-                        if (ContainsStringRefs(structProperty.Properties))
+                        if (structProperty.Properties is { Count: > 0 })
                         {
-                            ScanPropertyCollection(structProperty.Properties, db, fileKey, uIndex, isInDlc, isInMod, GetReferenceName(referencePrefix, property));
+                            pathStack.Add(new PathFrame(property.Name.Name));
+                            ScanPropertyCollectionCore(structProperty.Properties, db, fileKey, uIndex, isInDlc, isInMod, rootPrefix, pathStack);
+                            pathStack.RemoveAt(pathStack.Count - 1);
                         }
                         break;
                     case ArrayProperty<StringRefProperty> stringRefArray:
@@ -170,7 +205,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         {
                             if (stringRefArray[i].Value > 0)
                             {
-                                referenceName ??= GetReferenceName(referencePrefix, property);
+                                referenceName ??= BuildReferencePath(rootPrefix, pathStack, property.Name.Name);
                                 AddUsage(db, stringRefArray[i].Value, new TlkUsage(fileKey, uIndex, isInDlc, isInMod, TlkUsageContext.Package, null, null, $"{referenceName}[{i}]"));
                             }
                         }
@@ -178,13 +213,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     }
                     case ArrayProperty<StructProperty> structArray:
                     {
-                        string referenceName = null;
+                        string propName = property.Name.Name;
                         for (int i = 0; i < structArray.Count; i++)
                         {
-                            if (ContainsStringRefs(structArray[i].Properties))
+                            StructProperty item = structArray[i];
+                            if (item?.Properties is { Count: > 0 })
                             {
-                                referenceName ??= GetReferenceName(referencePrefix, property);
-                                ScanPropertyCollection(structArray[i].Properties, db, fileKey, uIndex, isInDlc, isInMod, $"{referenceName}[{i}]/{structArray[i].StructType}");
+                                pathStack.Add(new PathFrame(propName, i, item.StructType));
+                                ScanPropertyCollectionCore(item.Properties, db, fileKey, uIndex, isInDlc, isInMod, rootPrefix, pathStack);
+                                pathStack.RemoveAt(pathStack.Count - 1);
                             }
                         }
                         break;
@@ -193,67 +230,40 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             }
         }
 
-        private static string GetReferenceName(string referencePrefix, Property property)
+        private static string BuildReferencePath(string rootPrefix, List<PathFrame> pathStack, string leafName)
         {
-            string propertyName = property.Name.Name;
-            return string.IsNullOrWhiteSpace(referencePrefix) ? propertyName : $"{referencePrefix}.{propertyName}";
-        }
-
-        /// <summary>
-        /// True if <see cref="ScanPropertyCollection"/> could record a usage from <paramref name="properties"/>.
-        /// </summary>
-        private static bool ContainsStringRefs(PropertyCollection properties)
-        {
-            if (properties == null)
+            if (string.IsNullOrWhiteSpace(rootPrefix) && pathStack.Count == 0)
             {
-                return false;
+                return leafName;
             }
 
-            foreach (var property in properties)
+            var sb = new System.Text.StringBuilder(64);
+            if (!string.IsNullOrWhiteSpace(rootPrefix))
             {
-                switch (property)
+                sb.Append(rootPrefix);
+            }
+
+            for (int i = 0; i < pathStack.Count; i++)
+            {
+                if (sb.Length > 0) sb.Append('.');
+                PathFrame frame = pathStack[i];
+                sb.Append(frame.Name);
+                if (frame.ArrayIndex >= 0)
                 {
-                    case StringRefProperty stringRefProperty when stringRefProperty.Value > 0:
-                        return true;
-                    case StructProperty structProperty when ContainsStringRefs(structProperty.Properties):
-                        return true;
-                    case ArrayProperty<StringRefProperty> stringRefArray:
-                        for (int i = 0; i < stringRefArray.Count; i++)
-                        {
-                            if (stringRefArray[i].Value > 0)
-                            {
-                                return true;
-                            }
-                        }
-                        break;
-                    case ArrayProperty<StructProperty> structArray:
-                        for (int i = 0; i < structArray.Count; i++)
-                        {
-                            if (ContainsStringRefs(structArray[i].Properties))
-                            {
-                                return true;
-                            }
-                        }
-                        break;
+                    sb.Append('[').Append(frame.ArrayIndex).Append("]/").Append(frame.StructType);
                 }
             }
 
-            return false;
+            if (sb.Length > 0) sb.Append('.');
+            sb.Append(leafName);
+            return sb.ToString();
         }
 
-        private static void ScanGame3CoalescedContent(string content, string innerFileName, int fileKey, bool isInDlc, bool isInMod, ConcurrentAssetDB db)
+        internal static void ScanGame3CoalescedContent(string content, string innerFileName, int fileKey, bool isInDlc, bool isInMod, ConcurrentAssetDB db)
         {
             if (string.IsNullOrWhiteSpace(content))
             {
                 return;
-            }
-
-            foreach (Match match in CoalescedTlkReferenceRegex.Matches(content))
-            {
-                if (int.TryParse(match.Value, out int matchedValue))
-                {
-                    AddUsage(db, matchedValue, new TlkUsage(fileKey, 0, isInDlc, isInMod, TlkUsageContext.Coalesced, null, innerFileName, "XML Text"));
-                }
             }
 
             try
@@ -262,22 +272,50 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 foreach (var property in document.Descendants("Property"))
                 {
                     var key = property.Attribute("name")?.Value;
-                    if (TryParsePotentialTlkStringId(property.Value, out int directValue))
+                    if (!property.HasElements)
                     {
-                        AddUsage(db, directValue, new TlkUsage(fileKey, 0, isInDlc, isInMod, TlkUsageContext.Coalesced, null, innerFileName, key));
+                        RecordCoalescedTextMatches(property.Value, innerFileName, key, fileKey, isInDlc, isInMod, db);
                     }
-
-                    foreach (var valueElement in property.Elements("Value"))
+                    else
                     {
-                        if (TryParsePotentialTlkStringId(valueElement.Value, out int nestedValue))
+                        foreach (var valueElement in property.Elements("Value"))
                         {
-                            AddUsage(db, nestedValue, new TlkUsage(fileKey, 0, isInDlc, isInMod, TlkUsageContext.Coalesced, null, innerFileName, key));
+                            RecordCoalescedTextMatches(valueElement.Value, innerFileName, key, fileKey, isInDlc, isInMod, db);
                         }
                     }
                 }
             }
             catch
             {
+                foreach (Match match in CoalescedTlkReferenceRegex.Matches(content))
+                {
+                    if (int.TryParse(match.Value, out int matchedValue) && matchedValue > 0)
+                    {
+                        AddUsage(db, matchedValue, new TlkUsage(fileKey, 0, isInDlc, isInMod, TlkUsageContext.Coalesced, null, innerFileName, "XML Text"));
+                    }
+                }
+            }
+        }
+
+        private static void RecordCoalescedTextMatches(string text, string innerFileName, string key, int fileKey, bool isInDlc, bool isInMod, ConcurrentAssetDB db)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return;
+            }
+
+            if (TryParsePotentialTlkStringId(text, out int directValue))
+            {
+                AddUsage(db, directValue, new TlkUsage(fileKey, 0, isInDlc, isInMod, TlkUsageContext.Coalesced, null, innerFileName, key));
+                return;
+            }
+
+            foreach (Match match in CoalescedTlkReferenceRegex.Matches(text))
+            {
+                if (int.TryParse(match.Value, out int matchedValue) && matchedValue > 0)
+                {
+                    AddUsage(db, matchedValue, new TlkUsage(fileKey, 0, isInDlc, isInMod, TlkUsageContext.Coalesced, null, innerFileName, key ?? "XML Text"));
+                }
             }
         }
 
@@ -337,9 +375,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             }
 
             var record = db.GeneratedTlkStrings.GetOrAdd(stringId, static id => new TlkStringRecord(id));
+            var seenSet = db.GeneratedTlkUsageSets.GetOrAdd(stringId, static _ => new HashSet<TlkUsage>());
             lock (record)
             {
-                if (!record.Usages.Contains(usage))
+                if (seenSet.Add(usage))
                 {
                     record.Usages.Add(usage);
                 }

@@ -1039,7 +1039,7 @@
                                                            UsagesSource="{Binding SelectedItem.Usages, ElementName=lstbx_Materials}"
                                                            HeaderToolTip="All the files that use the material (grey is official DLC with shadercache)&#x0a;Right click to open in Package Editor or Material Editor">
                                 <assetDatabase:AssetUsagesPanel.UsageContextMenu>
-                                    <ContextMenu>
+                                    <ContextMenu Opened="UsageToolsContextMenu_Opened">
                                         <MenuItem Header="Open Usage" Command="{Binding OpenUsagePkgCommand}" ToolTip="Opens this Usage in Package Editor." />
                                         <MenuItem Header="Open in Material Editor" Command="{Binding OpenUsagePkgCommand}" CommandParameter="MatEd" ToolTip="Opens this material in Material Editor.">
                                             <MenuItem.Icon>
@@ -1300,8 +1300,7 @@
                                     <sharedToolControls:AnimationPreviewControl x:Name="AnimPreviewControl"/>
                                 </DockPanel>
                             </Border>
-                            <TextBlock Text="Details" Style="{StaticResource ColumnHeaderStyle}" ToolTip="Details of each animation" Grid.Row="0" Grid.Column="2"/>
-                            <assetDatabase:AssetUsagesPanel x:Name="animationsUsagesPanel" Grid.Row="0" Grid.RowSpan="3" Grid.Column="3"
+                            <assetDatabase:AssetUsagesPanel x:Name="animationsUsagesPanel" Grid.Row="0" Grid.RowSpan="3" Grid.Column="2"
                                                            FilterText="{Binding UsageFilterText, RelativeSource={RelativeSource AncestorType=Window}}"
                                                            UsagesSource="{Binding SelectedItem.Usages, ElementName=lstbx_Anims}"
                                                            HeaderToolTip="Every file that uses this animsequence&#x0a;Right click to open in Package Editor"/>

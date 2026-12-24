@@ -30,11 +30,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         public List<IAssetSpecification<MaterialRecord>> Types { get; private set; } = new();
         public List<IAssetSpecification<MaterialRecord>> BlendModes { get; private set; } = new();
         public ObservableCollection<IAssetSpecification<MaterialRecord>> GeneratedOptions { get; } = new();
+        private OrSpecification<MaterialRecord> _blendModeOr;
 
         public MaterialFilter(FileListSpecification fileList)
         {
             Search = new SearchSpecification<MaterialRecord>(MaterialSearch);
             PopulateFilterOptions(fileList);
+            _blendModeOr = new OrSpecification<MaterialRecord>(BlendModes);
             UpdateFilterCache();
         }
 
@@ -42,6 +44,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         {
             GeneratedOptions.Clear();
             GeneratedOptions.AddRange(currentDb.MaterialBoolSpecs);
+            UpdateFilterCache();
         }
 
         private void PopulateFilterOptions(FileListSpecification fileList)
@@ -69,10 +72,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
                 new MaterialSettingSpec("Only Backface culled (1 side)", "TwoSided", param2: "True") {Inverted = true},
                 new UISeparator<MaterialRecord>(),
                 new MaterialSettingSpec("Must have color setting", "VectorParameter",
-                    setting => setting.Parm1.Contains("color", StringComparison.OrdinalIgnoreCase)),
-                new MaterialSettingSpec("Must have texture setting", "TextureSampleParameter2D"),
+                    setting => setting.Parm1?.Contains("color", StringComparison.OrdinalIgnoreCase) == true),
+                new PredicateSpecification<MaterialRecord>("Must have texture setting", HasTextureSetting),
                 new MaterialSettingSpec("Must have talk scalar setting", "ScalarParameter",
-                    setting => setting.Parm1.Contains("talk", StringComparison.OrdinalIgnoreCase))
+                    setting => setting.Parm1?.Contains("talk", StringComparison.OrdinalIgnoreCase) == true)
             };
 
             BlendModes = new()
@@ -93,8 +96,26 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
 
         protected override IEnumerable<IAssetSpecification<MaterialRecord>> GetAdditionalSpecifications()
         {
-            var blendModeOr = new OrSpecification<MaterialRecord>(BlendModes); // Matches spec if any of the selected BlendModes are true
-            return GeneratedOptions.Concat(Types).Append(blendModeOr);
+            return GeneratedOptions.Concat(Types).Append(_blendModeOr);
+        }
+
+        public static bool HasTextureSetting(MaterialRecord material)
+        {
+            if (material?.MatSettings is null)
+            {
+                return false;
+            }
+            for (int i = 0; i < material.MatSettings.Count; i++)
+            {
+                MatSetting setting = material.MatSettings[i];
+                if (setting is { Name: not null, Parm1: not null }
+                    && setting.Name.Contains("Texture", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(setting.Parm1))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public static IEnumerable<MatSetting> GetTextureSettings(MaterialRecord material)
@@ -153,19 +174,44 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
             }
 
             var normalizedName = NormalizeTextureTypeToken(text);
+            if (string.IsNullOrEmpty(normalizedName))
+            {
+                return false;
+            }
+
+            // First pass: prefer exact or prefix token matches so short queries like "s" or "m" don't hit "basecolor"/"normal".
             foreach ((string typeName, string[] tokens) in TextureTypeMappings)
             {
-                if (tokens.Any(token => normalizedName.Contains(token) || token.Contains(normalizedName)))
+                if (tokens.Any(token => token.StartsWith(normalizedName, StringComparison.Ordinal) || normalizedName.Contains(token, StringComparison.Ordinal)))
                 {
                     textureType = typeName;
                     return true;
                 }
             }
 
-            if (OtherTextureType.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (OtherTextureType.StartsWith(text.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 textureType = OtherTextureType;
                 return true;
+            }
+
+            // Fallback pass for multi-char substring queries (e.g., "cclusion" -> AO).
+            if (normalizedName.Length >= 3)
+            {
+                foreach ((string typeName, string[] tokens) in TextureTypeMappings)
+                {
+                    if (tokens.Any(token => token.Contains(normalizedName, StringComparison.Ordinal)))
+                    {
+                        textureType = typeName;
+                        return true;
+                    }
+                }
+
+                if (OtherTextureType.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    textureType = OtherTextureType;
+                    return true;
+                }
             }
 
             return false;
@@ -185,7 +231,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         private bool MaterialSearch((string, MaterialRecord) t)
         {
             var (text, mr) = t;
-            return mr.MaterialName.ToLower().Contains(text.ToLower()) || mr.ParentPackage.ToLower().Contains(text.ToLower());
+            return (mr.MaterialName?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (mr.ParentPackage?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false);
         }
 
         private static string NormalizeTextureTypeToken(string text)

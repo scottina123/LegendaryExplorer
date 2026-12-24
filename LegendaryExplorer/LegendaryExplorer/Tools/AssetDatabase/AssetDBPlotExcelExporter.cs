@@ -49,74 +49,56 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 throw new ArgumentException("Output file path is required.", nameof(outputPath));
             }
 
-            if (game is MEGame.Unknown or MEGame.UDK)
+            if (!AssetDBFileUpdater.IsSupportedGame(game))
             {
                 throw new ArgumentException($"Unsupported game for plot export: {game}", nameof(game));
             }
 
             BasegamePlotDatabase basegameDb = PlotDatabases.GetBasegamePlotDatabaseForGame(game);
-            ModPlotContainer modContainer = game.IsLEGame() ? PlotDatabases.GetModPlotContainerForGame(game) : null;
+            ModPlotContainer modContainer = PlotDatabases.HasModPlotDatabase(game)
+                ? PlotDatabases.GetModPlotContainerForGame(game)
+                : null;
             IReadOnlyList<string> customCategories = PlotDatabases.GetPlotCategoryNames(game);
 
             List<PlotExportRow> boolRows = BuildRowsForType(
                 game,
                 PlotRecordType.Bool,
                 plotUsages?.Bools,
-                CollectIds(
-                    basegameDb?.Bools.Keys,
-                    modContainer?.Mods.SelectMany(m => m.Bools.Keys),
-                    PlotDatabases.GetUserBoolLabelIDs(game),
-                    PlotDatabases.GetFavoritePlotIDs(PlotElementType.State, game),
-                    PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.State, game),
-                    PlotDatabases.GetAllCategorizedPlotIDs(PlotElementType.State, game)));
+                basegameDb?.Bools,
+                modContainer,
+                customCategories);
 
             List<PlotExportRow> intRows = BuildRowsForType(
                 game,
                 PlotRecordType.Int,
                 plotUsages?.Ints,
-                CollectIds(
-                    basegameDb?.Ints.Keys,
-                    modContainer?.Mods.SelectMany(m => m.Ints.Keys),
-                    PlotDatabases.GetUserIntLabelIDs(game),
-                    PlotDatabases.GetFavoritePlotIDs(PlotElementType.Integer, game),
-                    PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Integer, game),
-                    PlotDatabases.GetAllCategorizedPlotIDs(PlotElementType.Integer, game)));
+                basegameDb?.Ints,
+                modContainer,
+                customCategories);
 
             List<PlotExportRow> floatRows = BuildRowsForType(
                 game,
                 PlotRecordType.Float,
                 plotUsages?.Floats,
-                CollectIds(
-                    basegameDb?.Floats.Keys,
-                    modContainer?.Mods.SelectMany(m => m.Floats.Keys),
-                    PlotDatabases.GetUserFloatLabelIDs(game),
-                    PlotDatabases.GetFavoritePlotIDs(PlotElementType.Float, game),
-                    PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Float, game),
-                    PlotDatabases.GetAllCategorizedPlotIDs(PlotElementType.Float, game)));
+                basegameDb?.Floats,
+                modContainer,
+                customCategories);
 
             List<PlotExportRow> transitionRows = BuildRowsForType(
                 game,
                 PlotRecordType.Transition,
                 plotUsages?.Transitions,
-                CollectIds(
-                    basegameDb?.Transitions.Keys,
-                    modContainer?.Mods.SelectMany(m => m.Transitions.Keys),
-                    PlotDatabases.GetUserTransitionLabelIDs(game),
-                    PlotDatabases.GetFavoritePlotIDs(PlotElementType.Transition, game),
-                    PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Transition, game),
-                    PlotDatabases.GetAllCategorizedPlotIDs(PlotElementType.Transition, game)));
+                basegameDb?.Transitions,
+                modContainer,
+                customCategories);
 
             List<PlotExportRow> conditionalRows = BuildRowsForType(
                 game,
                 PlotRecordType.Conditional,
                 plotUsages?.Conditionals,
-                CollectIds(
-                    basegameDb?.Conditionals.Keys,
-                    modContainer?.Mods.SelectMany(m => m.Conditionals.Keys),
-                    PlotDatabases.GetUserConditionalLabelIDs(game),
-                    PlotDatabases.GetFavoritePlotIDs(PlotElementType.Conditional, game),
-                    PlotDatabases.GetUserCustomPlotElementIDs(PlotElementType.Conditional, game),
-                    PlotDatabases.GetAllCategorizedPlotIDs(PlotElementType.Conditional, game)));
+                basegameDb?.Conditionals,
+                modContainer,
+                customCategories);
 
             var allRows = new List<PlotExportRow>(
                 boolRows.Count + intRows.Count + floatRows.Count + transitionRows.Count + conditionalRows.Count);
@@ -127,6 +109,23 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             allRows.AddRange(conditionalRows);
 
             List<PlotExportRow> favoriteRows = allRows.Where(r => r.IsFavorite).ToList();
+
+            var rowsByCategory = new Dictionary<string, List<PlotExportRow>>(customCategories.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (string categoryName in customCategories)
+            {
+                rowsByCategory.TryAdd(categoryName, new List<PlotExportRow>());
+            }
+            foreach (PlotExportRow row in allRows)
+            {
+                if (row.Categories.Count == 0) continue;
+                foreach (string cat in row.Categories)
+                {
+                    if (rowsByCategory.TryGetValue(cat, out List<PlotExportRow> bucket))
+                    {
+                        bucket.Add(row);
+                    }
+                }
+            }
 
             using var workbook = new XLWorkbook();
             var usedSheetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -142,9 +141,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             int categorySheets = 0;
             foreach (string categoryName in customCategories)
             {
-                List<PlotExportRow> catRows = allRows
-                    .Where(r => r.Categories.Any(c => string.Equals(c, categoryName, StringComparison.OrdinalIgnoreCase)))
-                    .ToList();
+                List<PlotExportRow> catRows = rowsByCategory[categoryName];
                 string sheetName = MakeUniqueSheetName(categoryName, usedSheetNames);
                 WriteSheet(workbook, sheetName, catRows, includeTypeColumn: true, includeFavoriteColumn: true);
                 categorySheets++;
@@ -192,15 +189,81 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             return ids;
         }
 
-        private static List<PlotExportRow> BuildRowsForType(
+        private static List<PlotExportRow> BuildRowsForType<TElement>(
             MEGame game,
             PlotRecordType recordType,
             List<PlotRecord> assetDbRecords,
-            HashSet<int> knownIds)
+            Dictionary<int, TElement> basegameMap,
+            ModPlotContainer modContainer,
+            IReadOnlyList<string> customCategories) where TElement : PlotElement
         {
-            var usageCountById = new Dictionary<int, int>();
-            var allIds = new HashSet<int>(knownIds);
+            PlotElementType elementType = recordType.ToPlotElementType();
 
+            IReadOnlyList<int> userLabelIds = recordType switch
+            {
+                PlotRecordType.Bool => PlotDatabases.GetUserBoolLabelIDs(game),
+                PlotRecordType.Int => PlotDatabases.GetUserIntLabelIDs(game),
+                PlotRecordType.Float => PlotDatabases.GetUserFloatLabelIDs(game),
+                PlotRecordType.Transition => PlotDatabases.GetUserTransitionLabelIDs(game),
+                PlotRecordType.Conditional => PlotDatabases.GetUserConditionalLabelIDs(game),
+                _ => Array.Empty<int>()
+            };
+
+            var favoriteIds = new HashSet<int>(PlotDatabases.GetFavoritePlotIDs(elementType, game));
+            var customAddedIds = new HashSet<int>(PlotDatabases.GetUserCustomPlotElementIDs(elementType, game));
+            var userLabelIdSet = new HashSet<int>(userLabelIds);
+
+            // Build inverted ID -> categories map once instead of locking and scanning all categories per row.
+            var categoriesById = new Dictionary<int, List<string>>();
+            foreach (string categoryName in customCategories)
+            {
+                IReadOnlyList<int> catIds = PlotDatabases.GetPlotCategoryIDs(categoryName, elementType, game);
+                foreach (int id in catIds)
+                {
+                    if (id < 0) continue;
+                    if (!categoriesById.TryGetValue(id, out List<string> list))
+                    {
+                        list = new List<string>();
+                        categoriesById[id] = list;
+                    }
+                    list.Add(categoryName);
+                }
+            }
+
+            // Build mod-plot path lookup once so we avoid linear scans across modContainer.Mods per row.
+            var modPathById = new Dictionary<int, string>();
+            if (modContainer?.Mods != null)
+            {
+                foreach (ModPlotDatabase mod in modContainer.Mods)
+                {
+                    IEnumerable<KeyValuePair<int, PlotElement>> modEntries = recordType switch
+                    {
+                        PlotRecordType.Bool => mod.Bools.Select(kv => new KeyValuePair<int, PlotElement>(kv.Key, kv.Value)),
+                        PlotRecordType.Int => mod.Ints.Select(kv => new KeyValuePair<int, PlotElement>(kv.Key, kv.Value)),
+                        PlotRecordType.Float => mod.Floats.Select(kv => new KeyValuePair<int, PlotElement>(kv.Key, kv.Value)),
+                        PlotRecordType.Transition => mod.Transitions.Select(kv => new KeyValuePair<int, PlotElement>(kv.Key, kv.Value)),
+                        PlotRecordType.Conditional => mod.Conditionals.Select(kv => new KeyValuePair<int, PlotElement>(kv.Key, kv.Value)),
+                        _ => Enumerable.Empty<KeyValuePair<int, PlotElement>>()
+                    };
+                    foreach (var kv in modEntries)
+                    {
+                        if (kv.Key >= 0)
+                        {
+                            modPathById.TryAdd(kv.Key, kv.Value?.Path ?? string.Empty);
+                        }
+                    }
+                }
+            }
+
+            var allIds = CollectIds(
+                basegameMap?.Keys,
+                modPathById.Keys,
+                userLabelIdSet,
+                favoriteIds,
+                customAddedIds,
+                categoriesById.Keys);
+
+            var usageCountById = new Dictionary<int, int>();
             if (assetDbRecords != null)
             {
                 foreach (PlotRecord rec in assetDbRecords)
@@ -213,19 +276,32 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 }
             }
 
-            PlotElementType elementType = recordType.ToPlotElementType();
-            var rows = new List<PlotExportRow>(allIds.Count);
-            foreach (int id in allIds.OrderBy(i => i))
+            int[] sortedIds = allIds.ToArray();
+            Array.Sort(sortedIds);
+
+            var rows = new List<PlotExportRow>(sortedIds.Length);
+            IReadOnlyList<string> emptyCategories = Array.Empty<string>();
+            foreach (int id in sortedIds)
             {
-                string bioWareName = PlotDatabases.FindPlotElementFromID(id, elementType, game)?.Path ?? string.Empty;
-                string userSemanticName = PlotDatabases.TryGetUserPlotLabel(id, elementType, game, out string userLabel)
+                string bioWareName = string.Empty;
+                if (basegameMap != null && basegameMap.TryGetValue(id, out TElement baseEl) && baseEl?.Path != null)
+                {
+                    bioWareName = baseEl.Path;
+                }
+                else if (modPathById.TryGetValue(id, out string modPath))
+                {
+                    bioWareName = modPath;
+                }
+
+                string userSemanticName = userLabelIdSet.Contains(id)
+                    && PlotDatabases.TryGetUserPlotLabel(id, elementType, game, out string userLabel)
                     ? userLabel ?? string.Empty
                     : string.Empty;
-                bool isFavorite = PlotDatabases.IsPlotFavorite(id, elementType, game);
-                IReadOnlyList<string> categories = PlotDatabases.GetCategoriesForPlot(id, elementType, game);
+                bool isFavorite = favoriteIds.Contains(id);
+                IReadOnlyList<string> categories = categoriesById.TryGetValue(id, out List<string> cats) ? cats : emptyCategories;
                 string categoriesText = categories.Count > 0 ? string.Join(", ", categories) : string.Empty;
                 int usageCount = usageCountById.TryGetValue(id, out int count) ? count : 0;
-                bool isCustomAdded = PlotDatabases.IsUserCustomPlotElement(id, elementType, game);
+                bool isCustomAdded = customAddedIds.Contains(id);
 
                 rows.Add(new PlotExportRow(
                     recordType,
@@ -323,21 +399,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         internal static string MakeUniqueSheetName(string desiredName, HashSet<string> usedNames)
         {
-            string cleaned = desiredName?.Trim() ?? string.Empty;
-            foreach (char invalid in InvalidSheetNameChars)
-            {
-                cleaned = cleaned.Replace(invalid, '_');
-            }
-            cleaned = cleaned.Trim('\'');
-
-            if (string.IsNullOrWhiteSpace(cleaned))
-            {
-                cleaned = "Category";
-            }
-
+            string cleaned = SanitizeSheetNameBase(desiredName);
             if (cleaned.Length > 31)
             {
-                cleaned = cleaned[..31].TrimEnd();
+                cleaned = SanitizeSheetNameBase(cleaned[..31]);
+            }
+
+            if (string.Equals(cleaned, "History", StringComparison.OrdinalIgnoreCase))
+            {
+                cleaned = "History_";
             }
 
             string candidate = cleaned;
@@ -346,11 +416,50 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 string suffixText = $" ({suffix++})";
                 int maxBaseLen = Math.Max(1, 31 - suffixText.Length);
-                string basePart = cleaned.Length > maxBaseLen ? cleaned[..maxBaseLen].TrimEnd() : cleaned;
+                string basePart = cleaned.Length > maxBaseLen
+                    ? cleaned[..maxBaseLen].TrimEnd().TrimEnd('\'').TrimEnd()
+                    : cleaned;
+                if (string.IsNullOrEmpty(basePart))
+                {
+                    basePart = "Category";
+                }
                 candidate = basePart + suffixText;
             }
 
             return candidate;
+        }
+
+        private static string SanitizeSheetNameBase(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+            {
+                return "Category";
+            }
+
+            Span<char> buffer = raw.Length <= 128 ? stackalloc char[raw.Length] : new char[raw.Length];
+            int len = 0;
+            foreach (char ch in raw)
+            {
+                if (ch < 0x20 || ch == 0x7F)
+                {
+                    continue;
+                }
+                buffer[len++] = Array.IndexOf(InvalidSheetNameChars, ch) >= 0 ? '_' : ch;
+            }
+
+            ReadOnlySpan<char> span = buffer[..len];
+            // Strip leading/trailing whitespace and apostrophes iteratively so exposed characters are also trimmed.
+            while (!span.IsEmpty)
+            {
+                ReadOnlySpan<char> trimmed = span.Trim().Trim('\'');
+                if (trimmed.Length == span.Length)
+                {
+                    break;
+                }
+                span = trimmed;
+            }
+
+            return span.IsEmpty ? "Category" : span.ToString();
         }
     }
 }

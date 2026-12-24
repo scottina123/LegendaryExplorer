@@ -478,19 +478,34 @@ public sealed class ParticleSystemSourceAdapter : IVfxSourceAdapter
 
     public static ExportEntry SelectEmitterLod(ExportEntry emitter, int selectedLodIndex, PackageCache packageCache = null)
     {
-        List<ExportEntry> lods = emitter.GetProperty<ArrayProperty<ObjectProperty>>("LODLevels")?
-            .Select(reference => reference.ResolveToEntry(emitter.FileRef))
-            .OfType<ExportEntry>()
-            .ToList() ?? [];
-        if (lods.Count == 0)
+        HashSet<string> visited = null;
+        ExportEntry current = emitter;
+        List<ExportEntry> lods = null;
+        while (current is not null)
         {
-            // Seek-free packages often serialize an empty emitter shell whose Cascade data lives on a shared
-            // archetype. Follow that archetype just as the engine does.
-            if (ResolveArchetypeExport(emitter, packageCache) is { } archetype
-                && !ReferenceEquals(archetype, emitter))
+            lods = current.GetProperty<ArrayProperty<ObjectProperty>>("LODLevels")?
+                .Select(reference => reference.ResolveToEntry(current.FileRef))
+                .OfType<ExportEntry>()
+                .ToList() ?? [];
+            if (lods.Count > 0)
             {
-                return SelectEmitterLod(archetype, selectedLodIndex, packageCache);
+                break;
             }
+
+            // Seek-free packages often serialize an empty emitter shell whose Cascade data lives on a shared
+            // archetype. Follow that archetype iteratively with cycle detection just as the engine does.
+            visited ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            visited.Add($"{current.FileRef?.FilePath}|{current.UIndex}");
+            ExportEntry archetype = ResolveArchetypeExport(current, packageCache);
+            if (archetype is null || !visited.Add($"{archetype.FileRef?.FilePath}|{archetype.UIndex}"))
+            {
+                return null;
+            }
+            current = archetype;
+        }
+
+        if (lods is null || lods.Count == 0)
+        {
             return null;
         }
 
@@ -1693,25 +1708,24 @@ public sealed class WrappedVfxSourceAdapter : IVfxSourceAdapter
             locationModule, Vector3.Zero, "m_LocationAdjust").Evaluate(0, 0.5f);
         Vector3 rotation = ParticleSystemSourceAdapter.ReadVectorDistribution(
             locationModule, Vector3.Zero, "m_RotationAdjust").Evaluate(0, 0.5f);
-        Quaternion orientation = Quaternion.CreateFromYawPitchRoll(
-            rotation.Z * MathF.Tau,
-            rotation.Y * MathF.Tau,
-            rotation.X * MathF.Tau);
-        Matrix4x4 localTransform = Matrix4x4.CreateFromQuaternion(orientation)
-            * Matrix4x4.CreateTranslation(location);
+        Matrix4x4 orientation = Matrix4x4.CreateRotationX(rotation.X * MathF.Tau)
+            * Matrix4x4.CreateRotationY(rotation.Y * MathF.Tau)
+            * Matrix4x4.CreateRotationZ(rotation.Z * MathF.Tau);
+        Matrix4x4 localTransform = orientation * Matrix4x4.CreateTranslation(location);
         return new VfxActorAttachment(boneName, localTransform);
     }
 
     private static IEnumerable<ExportEntry> EnumerateReferencedExports(ExportEntry wrapper)
     {
-        foreach (ObjectProperty reference in wrapper.GetProperties().OfType<ObjectProperty>())
+        PropertyCollection props = wrapper.GetProperties();
+        foreach (ObjectProperty reference in props.OfType<ObjectProperty>())
         {
             if (reference.ResolveToEntry(wrapper.FileRef) is ExportEntry export)
             {
                 yield return export;
             }
         }
-        foreach (ArrayProperty<ObjectProperty> array in wrapper.GetProperties().OfType<ArrayProperty<ObjectProperty>>())
+        foreach (ArrayProperty<ObjectProperty> array in props.OfType<ArrayProperty<ObjectProperty>>())
         {
             foreach (ObjectProperty reference in array)
             {

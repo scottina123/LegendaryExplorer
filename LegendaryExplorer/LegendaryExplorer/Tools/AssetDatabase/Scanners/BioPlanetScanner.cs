@@ -83,10 +83,11 @@ internal sealed class BioPlanetScanner : AssetScanner
         {
             foreach (StructProperty sp in scalarProps)
             {
-                ScalarParameter parameter = ScalarParameter.FromStruct(sp);
-                if (IsValidParameter(parameter.ParameterName) && float.IsFinite(parameter.ParameterValue))
+                string paramName = sp?.GetProp<NameProperty>("ParameterName")?.Value.Instanced;
+                FloatProperty paramValue = sp?.GetProp<FloatProperty>("ParameterValue");
+                if (paramValue is not null && IsValidParameter(paramName) && float.IsFinite(paramValue.Value))
                 {
-                    scalars[parameter.ParameterName] = parameter.ParameterValue;
+                    scalars[paramName] = paramValue.Value;
                 }
             }
         }
@@ -95,17 +96,20 @@ internal sealed class BioPlanetScanner : AssetScanner
         {
             foreach (StructProperty vp in vectorProps)
             {
-                VectorParameter parameter = VectorParameter.FromStruct(vp);
-                // CFVector4 follows the existing Material Editor layout: W=R, X=G, Y=B, Z=A.
-                float r = parameter.ParameterValue.W;
-                float g = parameter.ParameterValue.X;
-                float b = parameter.ParameterValue.Y;
-                float a = parameter.ParameterValue.Z;
-                if (IsValidParameter(parameter.ParameterName)
-                    && float.IsFinite(r) && float.IsFinite(g) && float.IsFinite(b) && float.IsFinite(a))
+                string paramName = vp?.GetProp<NameProperty>("ParameterName")?.Value.Instanced;
+                StructProperty color = vp?.GetProp<StructProperty>("ParameterValue");
+                if (color is null || !IsValidParameter(paramName))
                 {
-                    vectors[parameter.ParameterName] = new BioPlanetVectorParameterRecord(
-                        parameter.ParameterName, r, g, b, a);
+                    continue;
+                }
+
+                float r = color.GetProp<FloatProperty>("R")?.Value ?? 0f;
+                float g = color.GetProp<FloatProperty>("G")?.Value ?? 0f;
+                float b = color.GetProp<FloatProperty>("B")?.Value ?? 0f;
+                float a = color.GetProp<FloatProperty>("A")?.Value ?? 0f;
+                if (float.IsFinite(r) && float.IsFinite(g) && float.IsFinite(b) && float.IsFinite(a))
+                {
+                    vectors[paramName] = new BioPlanetVectorParameterRecord(paramName, r, g, b, a);
                 }
             }
         }

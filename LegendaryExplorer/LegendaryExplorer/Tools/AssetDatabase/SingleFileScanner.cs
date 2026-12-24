@@ -117,7 +117,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         //This is usually not needed, and creates many gigabytes of string allocations if done on every single export
         private string assetKey;
-        public string AssetKey => assetKey ??= export.InstancedFullPath.ToLower();
+        public string AssetKey => assetKey ??= export.InstancedFullPath.ToLowerInvariant();
 
         //Since ExportEntry:GetProperties() is very expensive,
         //we lazy load it so that we don't pay the price on exports where we don't need it.
@@ -220,6 +220,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         public void Dispose()
         {
+            FileLib?.Dispose();
+            FileLib = null;
             if (_exportBuffer is not null)
             {
                 ArrayPool<byte>.Shared.Return(_exportBuffer);
@@ -239,7 +241,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
     public class SingleFileScanner
     {
         public string ShortFileName { get; }
-        public bool DumpCanceled;
+        public volatile bool DumpCanceled;
 
         private static readonly MaterialScanner MaterialScannerInstance = new();
         private static readonly AnimationScanner AnimationScannerInstance = new();
@@ -357,10 +359,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         /// <summary>
         /// Dumps Property data to concurrent dictionary
         /// </summary>
-        public void DumpPackageFile(MEGame gameBeingDumped, ConcurrentAssetDB dbScanner)
+        public bool DumpPackageFile(MEGame gameBeingDumped, ConcurrentAssetDB dbScanner)
         {
+            if (DumpCanceled)
+            {
+                return false;
+            }
+
             IMEPackage pcc = null;
             Stream ownedStream = null;
+            string physicalOriginPath = _file;
             try
             {
                 bool isCnd = _file.EndsWith(".cnd", StringComparison.OrdinalIgnoreCase);
@@ -373,7 +381,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     MELocalization fileLoc = _file.GetUnrealLocalization();
                     if (fileLoc != _options.Localization && fileLoc is not MELocalization.None)
                     {
-                        return;
+                        return false;
                     }
                 }
 
@@ -383,8 +391,18 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 {
                     // Might be in SFAR.
                     // We single thread the decompression of the file.
-                    var testF = _file.TrimStart('/'); // Might start with /... that breaks path combine
-                    var sfar = Path.Combine(Directory.GetParent(ME3Directory.DefaultGamePath + testF).FullName, "Default.sfar");
+                    string me3Root = ME3Directory.DefaultGamePath;
+                    if (string.IsNullOrEmpty(me3Root))
+                    {
+                        return false;
+                    }
+                    string testF = _file.TrimStart('/', '\\'); // Might start with /... that breaks path combine
+                    DirectoryInfo parentDir = Directory.GetParent(Path.Combine(me3Root, testF));
+                    if (parentDir is null)
+                    {
+                        return false;
+                    }
+                    string sfar = Path.Combine(parentDir.FullName, "Default.sfar");
                     if (File.Exists(sfar))
                     {
                         MemoryStream decompStream = null;
@@ -403,16 +421,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         {
                             // File not on disk or in SFAR
                             // Not much we can do here...
-                            return;
+                            return false;
                         }
 
                         ownedStream = decompStream;
+                        physicalOriginPath = sfar;
 
                         // Cnd has special condition
                         if (isCnd)
                         {
                             new PlotUsageScanner().ScanCndFile(_file, _fileKey, dbScanner, _options, decompStream);
-                            return;
+                            return true;
                         }
 
                         if (isBin)
@@ -422,9 +441,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                             if (isCoalescedBin)
                             {
                                 new TlkScanner().ScanCoalescedFile(_file, _fileKey, dbScanner, decompStream);
+                                return true;
                             }
 
-                            return;
+                            return false;
                         }
 
                         // Package
@@ -434,7 +454,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     {
                         // File was not in SFAR either...
                         // Not much we can do here.
-                        return;
+                        return false;
                     }
                 }
 
@@ -442,7 +462,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 if (isCnd)
                 {
                     new PlotUsageScanner().ScanCndFile(_file, _fileKey, dbScanner, _options);
-                    return;
+                    return true;
                 }
 
                 if (isBin)
@@ -452,9 +472,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     if (isCoalescedBin)
                     {
                         new TlkScanner().ScanCoalescedFile(_file, _fileKey, dbScanner);
+                        return true;
                     }
 
-                    return;
+                    return false;
                 }
 
                 // Open from disk if we didn't before.
@@ -467,18 +488,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
                 if (pcc.Game != gameBeingDumped)
                 {
-                    return; //rogue file from other game or UDK
+                    return false; //rogue file from other game or UDK
                 }
 
                 if (pcc.Localization != _options.Localization && pcc.Localization is not MELocalization.None)
                 {
-                    return;
+                    return false;
                 }
 
                 ILazyLoadPackage lazyPcc = PrepareLazyPackage(pcc, out bool hasGestureTracks, out bool hasBioConversations);
 
-                bool isDlc = pcc.IsInOfficialDLC();
-                bool isMod = !pcc.IsInBasegame() && !isDlc;
+                (bool isDlc, bool isMod) = ClassifyPackageOrigin(pcc.Game, physicalOriginPath);
 
                 var nameTable = new PackageNameTableInfo(pcc);
                 var classBatch = new PackageClassBatch();
@@ -496,7 +516,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     {
                         if (DumpCanceled)
                         {
-                            return;
+                            return false;
                         }
 
                         ClassScanMeta meta = GetOrBuildClassMeta(export, pcc.Game, isGameME, trackGestureAux, classBatch, classMetaByIdx);
@@ -600,8 +620,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         }
                         catch (Exception e) //when (!App.IsDebug)
                         {
-                            Application.Current.Dispatcher.Invoke(() =>
-                                MessageBox.Show($"Error while scanning {export.FileRef.FilePath} #{export.UIndex} {export.InstancedFullPath}\n\n{e.FlattenException()}"));
+                            System.Diagnostics.Debug.WriteLine($"Error while scanning {export.FileRef.FilePath} #{export.UIndex} {export.InstancedFullPath}: {e.FlattenException()}");
                         }
                     }
 
@@ -610,7 +629,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         classBatch.FlushTo(pcc, dbScanner, isMod);
                         gestureScanner?.CompletePackageScan(pcc, esi, dbScanner);
                         tagScanner.CompletePackageScan(pcc, dbScanner, () => DumpCanceled);
+                        return true;
                     }
+                    return false;
                 }
                 finally
                 {
@@ -628,6 +649,66 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 ownedStream?.Dispose();
             }
         }
+
+        internal static (bool IsDlc, bool IsMod) ClassifyPackageOrigin(MEGame game, string physicalFilePath, string gameRootOverride = null)
+        {
+            if (string.IsNullOrWhiteSpace(physicalFilePath))
+            {
+                return (false, true);
+            }
+
+            string normalizedPath;
+            try
+            {
+                normalizedPath = Path.GetFullPath(physicalFilePath);
+            }
+            catch
+            {
+                normalizedPath = physicalFilePath.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+            }
+
+            string root = string.IsNullOrWhiteSpace(gameRootOverride) ? MEDirectories.GetDefaultGamePath(game) : gameRootOverride;
+            if (!string.IsNullOrWhiteSpace(root))
+            {
+                string dlcRoot = MEDirectories.GetDLCPath(game, root);
+                if (!string.IsNullOrWhiteSpace(dlcRoot))
+                {
+                    foreach (string officialDlc in MEDirectories.OfficialDLC(game))
+                    {
+                        string officialPath = EnsureTrailingSeparator(Path.GetFullPath(Path.Combine(dlcRoot, officialDlc)));
+                        if (normalizedPath.StartsWith(officialPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return (true, false);
+                        }
+                    }
+
+                    string normalizedDlcRoot = EnsureTrailingSeparator(Path.GetFullPath(dlcRoot));
+                    if (normalizedPath.StartsWith(normalizedDlcRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (false, true);
+                    }
+                }
+
+                string cookedPath = MEDirectories.GetCookedPath(game, root);
+                if (!string.IsNullOrWhiteSpace(cookedPath)
+                    && normalizedPath.StartsWith(EnsureTrailingSeparator(Path.GetFullPath(cookedPath)), StringComparison.OrdinalIgnoreCase))
+                {
+                    return (false, false);
+                }
+
+                string bioGamePath = MEDirectories.GetBioGamePath(game, root);
+                if (!string.IsNullOrWhiteSpace(bioGamePath)
+                    && normalizedPath.StartsWith(EnsureTrailingSeparator(Path.GetFullPath(bioGamePath)), StringComparison.OrdinalIgnoreCase))
+                {
+                    return (false, false);
+                }
+            }
+
+            return (false, true);
+        }
+
+        private static string EnsureTrailingSeparator(string path) =>
+            path.EndsWith(Path.DirectorySeparatorChar) ? path : path + Path.DirectorySeparatorChar;
 
         private static ClassScanMeta GetOrBuildClassMeta(
             ExportEntry export,

@@ -8,6 +8,8 @@ using System.Threading.Tasks;
 using LegendaryExplorer.Tools.AssetDatabase.Filters;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.PlotDatabase;
+using LegendaryExplorerCore.PlotDatabase.Databases;
 
 namespace LegendaryExplorer.Tools.AssetDatabase
 {
@@ -29,7 +31,15 @@ namespace LegendaryExplorer.Tools.AssetDatabase
     /// </summary>
     public static class AssetDBFileUpdater
     {
-        private static readonly ConcurrentDictionary<string, SemaphoreSlim> DatabaseLocks = new(StringComparer.OrdinalIgnoreCase);
+        internal static readonly ConcurrentDictionary<string, SemaphoreSlim> DatabaseLocks = new(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly HashSet<string> SupportedFileExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".pcc", ".u", ".upk", ".sfm", ".cnd", ".bin"
+        };
+
+        internal static SemaphoreSlim GetDatabaseLock(string dbPath) =>
+            DatabaseLocks.GetOrAdd(Path.GetFullPath(dbPath), static _ => new SemaphoreSlim(1, 1));
 
         public static bool IsSupportedGame(MEGame game) =>
             game is MEGame.ME1 or MEGame.ME2 or MEGame.ME3 or MEGame.LE1 or MEGame.LE2 or MEGame.LE3;
@@ -112,7 +122,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return Fail(game, dbPath, $"No Asset Database found for {game}. Generate the {game} Asset Database first.");
             }
 
-            SemaphoreSlim dbLock = DatabaseLocks.GetOrAdd(Path.GetFullPath(dbPath), static _ => new SemaphoreSlim(1, 1));
+            SemaphoreSlim dbLock = GetDatabaseLock(dbPath);
             dbLock.Wait(cancellationToken);
             try
             {
@@ -168,7 +178,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     return newFileKey;
                 }
 
-                var filesToScan = new List<(string FilePath, string FileName, string ContentDir, int FileKey)>();
+                var filesToScan = new List<(string FilePath, string FileName, string ContentDir)>();
+                var seenFilePairs = new HashSet<(string FileName, string ContentDir)>(FilePairComparer.Instance);
                 var skippedReasons = new List<string>();
                 var skippedFileNames = new List<string>();
 
@@ -182,6 +193,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         continue;
                     }
 
+                    string ext = Path.GetExtension(fullPath);
+                    if (string.IsNullOrEmpty(ext) || !SupportedFileExtensions.Contains(ext))
+                    {
+                        skippedFileNames.Add(fileName);
+                        skippedReasons.Add($"{fileName} is not a supported package, conditional, or coalesced file.");
+                        continue;
+                    }
+
                     string contentDir = AssetDBPlotUpdater.GetContentDirectoryName(fullPath);
                     if (string.IsNullOrWhiteSpace(contentDir))
                     {
@@ -190,8 +209,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         continue;
                     }
 
-                    bool isCnd = fullPath.EndsWith(".cnd", StringComparison.OrdinalIgnoreCase);
-                    bool isBin = !isCnd && fullPath.EndsWith(".bin", StringComparison.OrdinalIgnoreCase);
+                    bool isCnd = ext.Equals(".cnd", StringComparison.OrdinalIgnoreCase);
+                    bool isBin = !isCnd && ext.Equals(".bin", StringComparison.OrdinalIgnoreCase);
                     if (!isCnd && !isBin)
                     {
                         MELocalization fileLoc = fullPath.GetUnrealLocalization();
@@ -203,8 +222,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         }
                     }
 
-                    int fileKey = GetOrAddFileKey(fileName, contentDir);
-                    filesToScan.Add((fullPath, fileName, contentDir, fileKey));
+                    if (!seenFilePairs.Add((fileName, contentDir)))
+                    {
+                        skippedFileNames.Add(fileName);
+                        skippedReasons.Add($"{fileName} ({contentDir}) was already included in this update batch.");
+                        continue;
+                    }
+
+                    filesToScan.Add((fullPath, fileName, contentDir));
                 }
 
                 if (filesToScan.Count == 0)
@@ -223,21 +248,59 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 var rescannedFileKeys = new HashSet<int>();
                 var rescannedFilePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var rescannedFilePairs = new HashSet<(string FileName, string ContentDir)>(FilePairComparer.Instance);
+                var scannedFileNames = new List<string>(filesToScan.Count);
 
                 for (int i = 0; i < filesToScan.Count; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var (fullPath, fileName, contentDir, fileKey) = filesToScan[i];
+                    var (fullPath, fileName, contentDir) = filesToScan[i];
                     progress?.Invoke(filesToScan.Count == 1
                         ? $"Scanning {fileName}..."
                         : $"Scanning {fileName} ({i + 1}/{filesToScan.Count})...");
 
-                    var scanner = new SingleFileScanner(fullPath, fileKey, scanOptions);
-                    scanner.DumpPackageFile(game, freshConcurrentDb);
+                    bool existedBefore = fileKeyByPair.TryGetValue((fileName, contentDir), out int existingFileKey);
+                    int fileKey = existedBefore ? existingFileKey : GetOrAddFileKey(fileName, contentDir);
+                    int contentDirCountBefore = db.ContentDir.Count;
 
+                    var scanner = new SingleFileScanner(fullPath, fileKey, scanOptions);
+                    bool scanned;
+                    using (cancellationToken.Register(() => scanner.DumpCanceled = true))
+                    {
+                        scanned = scanner.DumpPackageFile(game, freshConcurrentDb);
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    if (!scanned)
+                    {
+                        // Roll back newly added FileList entry if this file was skipped (e.g., wrong game/localization).
+                        if (!existedBefore && fileKey == db.FileList.Count - 1)
+                        {
+                            db.FileList.RemoveAt(fileKey);
+                            fileKeyByPair.Remove((fileName, contentDir));
+                            if (db.ContentDir.Count > contentDirCountBefore)
+                            {
+                                db.ContentDir.RemoveAt(db.ContentDir.Count - 1);
+                            }
+                        }
+
+                        skippedFileNames.Add(fileName);
+                        skippedReasons.Add($"{fileName} was skipped because its game or localization did not match the {game} Asset Database.");
+                        continue;
+                    }
+
+                    scannedFileNames.Add(fileName);
                     rescannedFileKeys.Add(fileKey);
                     rescannedFilePaths.Add(fullPath);
                     rescannedFilePairs.Add((fileName, contentDir));
+                }
+
+                if (scannedFileNames.Count == 0)
+                {
+                    string reason = skippedReasons.Count > 0
+                        ? string.Join("\n", skippedReasons)
+                        : "No matching files were scanned.";
+                    return Fail(game, dbPath, reason);
                 }
 
                 progress?.Invoke($"Merging records into {game} Asset Database...");
@@ -257,7 +320,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     DatabasePath = dbPath,
                     Success = true,
                     UpdatedDatabase = db,
-                    ScannedFiles = filesToScan.Select(f => f.FileName).ToList(),
+                    ScannedFiles = scannedFileNames,
                     SkippedFiles = skippedFileNames,
                     AddedFileEntries = db.FileList.Count - beforeFileCount
                 };
@@ -281,6 +344,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             db.MaterialBoolSpecs = MergeMaterialBoolSpecs(db.MaterialBoolSpecs, freshDb.MaterialBoolSpecs);
             db.Animations = MergeAnimationRecords(db.Animations, freshDb.Animations, rescannedFileKeys);
             db.Meshes = MergeMeshRecords(db.Meshes, freshDb.Meshes, rescannedFileKeys);
+            db.FaceFXAssets = MergeFaceFXAssetRecords(db.FaceFXAssets, freshDb.FaceFXAssets, rescannedFileKeys);
             db.Particles = MergeParticleRecords(db.Particles, freshDb.Particles, rescannedFileKeys);
             db.Textures = MergeTextureRecords(db.Textures, freshDb.Textures, rescannedFileKeys);
             db.GUIElements = MergeGuiRecords(db.GUIElements, freshDb.GUIElements, rescannedFileKeys);
@@ -301,8 +365,20 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             List<ClassRecord> fresh,
             HashSet<int> rescannedFileKeys)
         {
-            var byName = new Dictionary<string, ClassRecord>(StringComparer.Ordinal);
-            var remainingUsageLists = new Dictionary<string, List<ClassUsage>>(StringComparer.Ordinal);
+            var freshByName = new Dictionary<string, ClassRecord>(fresh?.Count ?? 0, StringComparer.Ordinal);
+            if (fresh != null)
+            {
+                foreach (ClassRecord freshRec in fresh)
+                {
+                    if (!string.IsNullOrEmpty(freshRec?.Class))
+                    {
+                        freshByName[freshRec.Class] = freshRec;
+                    }
+                }
+            }
+
+            var result = new List<ClassRecord>((existing?.Count ?? 0) + freshByName.Count);
+            var seenNames = new HashSet<string>(existing?.Count ?? 0, StringComparer.Ordinal);
 
             if (existing != null)
             {
@@ -313,85 +389,171 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         continue;
                     }
 
-                    var keptUsages = (cr.Usages ?? []).Where(u => !rescannedFileKeys.Contains(u.FileKey)).ToList();
-                    if (rescannedFileKeys.Contains(cr.DefinitionFile))
+                    seenNames.Add(cr.Class);
+                    bool hasFresh = freshByName.TryGetValue(cr.Class, out ClassRecord freshRec);
+                    bool defRescanned = rescannedFileKeys.Contains(cr.DefinitionFile);
+
+                    ClassUsage[] existingUsages = cr.Usages ?? [];
+                    bool anyUsageRescanned = false;
+                    for (int i = 0; i < existingUsages.Length; i++)
+                    {
+                        if (rescannedFileKeys.Contains(existingUsages[i].FileKey))
+                        {
+                            anyUsageRescanned = true;
+                            break;
+                        }
+                    }
+
+                    // Fast path: untouched class record — keep existing array with zero allocations.
+                    if (!hasFresh && !defRescanned && !anyUsageRescanned)
+                    {
+                        if (existingUsages.Length > 0 || cr.DefinitionFile >= 0)
+                        {
+                            result.Add(cr);
+                        }
+                        continue;
+                    }
+
+                    if (defRescanned)
                     {
                         cr.DefinitionFile = -1;
                         cr.DefinitionUIndex = 0;
                         cr.SuperClass = null;
                     }
 
-                    byName[cr.Class] = cr;
-                    remainingUsageLists[cr.Class] = keptUsages;
-                }
-            }
-
-            if (fresh != null)
-            {
-                foreach (ClassRecord freshRec in fresh)
-                {
-                    if (string.IsNullOrEmpty(freshRec?.Class))
+                    int keptCount = existingUsages.Length;
+                    if (anyUsageRescanned)
                     {
-                        continue;
-                    }
-
-                    if (!byName.TryGetValue(freshRec.Class, out ClassRecord target))
-                    {
-                        byName[freshRec.Class] = freshRec;
-                        remainingUsageLists[freshRec.Class] = [.. freshRec.Usages ?? []];
-                        continue;
-                    }
-
-                    if (freshRec.DefinitionFile >= 0 && target.DefinitionFile < 0)
-                    {
-                        target.DefinitionFile = freshRec.DefinitionFile;
-                        target.DefinitionUIndex = freshRec.DefinitionUIndex;
-                        target.SuperClass = freshRec.SuperClass;
-                    }
-
-                    if (freshRec.PropertyRecords is { Length: > 0 })
-                    {
-                        if (target.PropertyRecords is not { Length: > 0 })
+                        keptCount = 0;
+                        for (int i = 0; i < existingUsages.Length; i++)
                         {
-                            target.PropertyRecords = freshRec.PropertyRecords;
-                        }
-                        else
-                        {
-                            var propsByName = new Dictionary<string, PropertyRecord>(target.PropertyRecords.Length + freshRec.PropertyRecords.Length, StringComparer.Ordinal);
-                            foreach (PropertyRecord prop in target.PropertyRecords)
+                            if (!rescannedFileKeys.Contains(existingUsages[i].FileKey))
                             {
-                                propsByName.TryAdd(prop.Property, prop);
+                                keptCount++;
                             }
-                            foreach (PropertyRecord prop in freshRec.PropertyRecords)
-                            {
-                                propsByName.TryAdd(prop.Property, prop);
-                            }
-                            target.PropertyRecords = propsByName.Values.ToArray();
                         }
                     }
 
-                    if (freshRec.Usages is { Length: > 0 })
+                    // If this class only existed in rescanned files, replace it completely with freshRec (avoiding stale PropertyRecords).
+                    if (keptCount == 0 && cr.DefinitionFile < 0)
                     {
-                        remainingUsageLists[freshRec.Class].AddRange(freshRec.Usages);
+                        if (hasFresh)
+                        {
+                            ClassUsage[] freshUsages = freshRec.Usages ?? [];
+                            if (freshUsages.Length > 0 || freshRec.DefinitionFile >= 0)
+                            {
+                                freshRec.IsModOnly = ComputeAllMod(freshUsages);
+                                result.Add(freshRec);
+                            }
+                        }
+                        continue;
                     }
+
+                    int freshUsageCount = hasFresh && freshRec.Usages is not null ? freshRec.Usages.Length : 0;
+                    ClassUsage[] mergedUsages;
+                    if (!anyUsageRescanned && freshUsageCount == 0)
+                    {
+                        mergedUsages = existingUsages;
+                    }
+                    else
+                    {
+                        mergedUsages = new ClassUsage[keptCount + freshUsageCount];
+                        int writeIdx = 0;
+                        if (anyUsageRescanned)
+                        {
+                            for (int i = 0; i < existingUsages.Length; i++)
+                            {
+                                if (!rescannedFileKeys.Contains(existingUsages[i].FileKey))
+                                {
+                                    mergedUsages[writeIdx++] = existingUsages[i];
+                                }
+                            }
+                        }
+                        else if (keptCount > 0)
+                        {
+                            Array.Copy(existingUsages, 0, mergedUsages, 0, keptCount);
+                            writeIdx = keptCount;
+                        }
+
+                        if (freshUsageCount > 0)
+                        {
+                            Array.Copy(freshRec.Usages, 0, mergedUsages, writeIdx, freshUsageCount);
+                        }
+                    }
+
+                    if (hasFresh)
+                    {
+                        if (freshRec.DefinitionFile >= 0 && cr.DefinitionFile < 0)
+                        {
+                            cr.DefinitionFile = freshRec.DefinitionFile;
+                            cr.DefinitionUIndex = freshRec.DefinitionUIndex;
+                            cr.SuperClass = freshRec.SuperClass;
+                        }
+
+                        if (freshRec.PropertyRecords is { Length: > 0 })
+                        {
+                            if (cr.PropertyRecords is not { Length: > 0 })
+                            {
+                                cr.PropertyRecords = freshRec.PropertyRecords;
+                            }
+                            else
+                            {
+                                var propsByName = new Dictionary<string, PropertyRecord>(cr.PropertyRecords.Length + freshRec.PropertyRecords.Length, StringComparer.Ordinal);
+                                foreach (PropertyRecord prop in cr.PropertyRecords)
+                                {
+                                    propsByName.TryAdd(prop.Property, prop);
+                                }
+                                foreach (PropertyRecord prop in freshRec.PropertyRecords)
+                                {
+                                    propsByName.TryAdd(prop.Property, prop);
+                                }
+                                cr.PropertyRecords = propsByName.Values.ToArray();
+                            }
+                        }
+                    }
+
+                    cr.Usages = mergedUsages;
+                    cr.IsModOnly = ComputeAllMod(mergedUsages);
+                    result.Add(cr);
                 }
             }
 
-            var result = new List<ClassRecord>(byName.Count);
-            foreach (var (className, rec) in byName)
+            foreach (var (className, freshRec) in freshByName)
             {
-                List<ClassUsage> usages = remainingUsageLists[className];
-                if (usages.Count == 0 && rec.DefinitionFile < 0)
+                if (!seenNames.Add(className))
                 {
                     continue;
                 }
 
-                rec.Usages = usages.ToArray();
-                rec.IsModOnly = rec.Usages.Length > 0 && rec.Usages.All(u => u.IsMod);
-                result.Add(rec);
+                ClassUsage[] freshUsages = freshRec.Usages ?? [];
+                if (freshUsages.Length == 0 && freshRec.DefinitionFile < 0)
+                {
+                    continue;
+                }
+
+                freshRec.Usages = freshUsages;
+                freshRec.IsModOnly = ComputeAllMod(freshUsages);
+                result.Add(freshRec);
             }
 
-            return result.OrderBy(x => x.Class).ToList();
+            result.Sort(static (a, b) => string.Compare(a.Class, b.Class, StringComparison.CurrentCulture));
+            return result;
+        }
+
+        private static bool ComputeAllMod(ClassUsage[] usages)
+        {
+            if (usages.Length == 0)
+            {
+                return false;
+            }
+            for (int i = 0; i < usages.Length; i++)
+            {
+                if (!usages[i].IsMod)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static string GetMaterialKey(MaterialRecord m) =>
@@ -436,6 +598,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     {
                         freshRec.Usages = freshUsages;
                         byKey[key] = freshRec;
+                        hadOtherUsages.Add(key);
                     }
                     else
                     {
@@ -474,10 +637,18 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private static void ResolveMaterialUsageTargets(Dictionary<string, MaterialRecord> materials)
         {
-            var resolvedTargets = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            var resolvedTargets = new Dictionary<string, string[]>(materials.Count, StringComparer.OrdinalIgnoreCase);
+            var visitedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (key, material) in materials)
             {
-                material.UsedOn = ResolveMaterialUsageTargets(key, material, materials, resolvedTargets, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                if (resolvedTargets.TryGetValue(key, out string[] cachedTargets))
+                {
+                    material.UsedOn = cachedTargets;
+                    continue;
+                }
+
+                visitedKeys.Clear();
+                material.UsedOn = ResolveMaterialUsageTargets(key, material, materials, resolvedTargets, visitedKeys);
             }
         }
 
@@ -498,23 +669,44 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return materialRecord.UsedOn ?? [];
             }
 
-            string[] localTargets = materialRecord.UsedOn ?? [];
-            if (string.IsNullOrWhiteSpace(materialRecord.ParentMaterialKey)
-                || !materials.TryGetValue(materialRecord.ParentMaterialKey, out MaterialRecord parentMaterial))
+            try
             {
-                return resolvedTargets[materialKey] = NormalizeMaterialUsageTargets(localTargets);
-            }
+                string[] localTargets = materialRecord.UsedOn ?? [];
+                if (string.IsNullOrWhiteSpace(materialRecord.ParentMaterialKey)
+                    || !materials.TryGetValue(materialRecord.ParentMaterialKey, out MaterialRecord parentMaterial))
+                {
+                    return resolvedTargets[materialKey] = NormalizeMaterialUsageTargets(localTargets);
+                }
 
-            string[] parentTargets = ResolveMaterialUsageTargets(materialRecord.ParentMaterialKey, parentMaterial, materials, resolvedTargets, visitedKeys);
-            return resolvedTargets[materialKey] = NormalizeMaterialUsageTargets(localTargets.Concat(parentTargets));
+                string[] parentTargets = ResolveMaterialUsageTargets(materialRecord.ParentMaterialKey, parentMaterial, materials, resolvedTargets, visitedKeys);
+                if (localTargets.Length == 0)
+                {
+                    return resolvedTargets[materialKey] = parentTargets;
+                }
+                if (parentTargets.Length == 0)
+                {
+                    return resolvedTargets[materialKey] = NormalizeMaterialUsageTargets(localTargets);
+                }
+                return resolvedTargets[materialKey] = NormalizeMaterialUsageTargets(localTargets.Concat(parentTargets));
+            }
+            finally
+            {
+                visitedKeys.Remove(materialKey);
+            }
         }
 
-        private static string[] NormalizeMaterialUsageTargets(IEnumerable<string> usageTargets) =>
-            (usageTargets ?? [])
+        private static string[] NormalizeMaterialUsageTargets(IEnumerable<string> usageTargets)
+        {
+            if (usageTargets is null || (usageTargets is string[] arr && arr.Length == 0))
+            {
+                return [];
+            }
+            return usageTargets
                 .Where(target => !string.IsNullOrWhiteSpace(target))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(target => target, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
+        }
 
         private static List<MaterialBoolSpec> MergeMaterialBoolSpecs(
             List<MaterialBoolSpec> existing,
@@ -595,6 +787,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     {
                         freshRec.Usages = freshUsages;
                         byKey[key] = freshRec;
+                        hadOtherUsages.Add(key);
                     }
                     else
                     {
@@ -653,6 +846,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     {
                         freshRec.Usages = freshUsages;
                         byKey[key] = freshRec;
+                        hadOtherUsages.Add(key);
                     }
                     else
                     {
@@ -665,6 +859,71 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             foreach (MeshRecord mesh in result)
             {
                 mesh.IsModOnly = mesh.Usages.All(u => u.IsInMod);
+            }
+            return result;
+        }
+
+        private static List<FaceFXAssetRecord> MergeFaceFXAssetRecords(
+            List<FaceFXAssetRecord> existing,
+            List<FaceFXAssetRecord> fresh,
+            HashSet<int> rescannedFileKeys)
+        {
+            var byKey = new Dictionary<string, FaceFXAssetRecord>(StringComparer.OrdinalIgnoreCase);
+            var hadOtherUsages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (existing != null)
+            {
+                foreach (FaceFXAssetRecord rec in existing)
+                {
+                    if (rec == null || string.IsNullOrEmpty(rec.InstancedFullPath)) continue;
+                    rec.Usages ??= new List<FaceFXAssetUsage>();
+                    rec.Usages.RemoveAll(u => rescannedFileKeys.Contains(u.FileKey));
+                    string key = rec.InstancedFullPath;
+                    if (rec.Usages.Count > 0)
+                    {
+                        if (!byKey.TryGetValue(key, out FaceFXAssetRecord existingForKey))
+                        {
+                            byKey[key] = rec;
+                        }
+                        else
+                        {
+                            existingForKey.Usages.AddRange(rec.Usages);
+                        }
+                        hadOtherUsages.Add(key);
+                    }
+                    else
+                    {
+                        byKey.TryAdd(key, rec);
+                    }
+                }
+            }
+
+            if (fresh != null)
+            {
+                foreach (FaceFXAssetRecord freshRec in fresh)
+                {
+                    if (freshRec == null || string.IsNullOrEmpty(freshRec.InstancedFullPath)) continue;
+                    var freshUsages = DeduplicateUsages(freshRec.Usages);
+                    if (freshUsages.Count == 0) continue;
+                    string key = freshRec.InstancedFullPath;
+
+                    if (!byKey.TryGetValue(key, out FaceFXAssetRecord target) || !hadOtherUsages.Contains(key))
+                    {
+                        freshRec.Usages = freshUsages;
+                        byKey[key] = freshRec;
+                        hadOtherUsages.Add(key);
+                    }
+                    else
+                    {
+                        target.Usages.AddRange(freshUsages);
+                    }
+                }
+            }
+
+            var result = byKey.Values.Where(f => f.Usages is { Count: > 0 }).OrderBy(x => x.InstancedFullPath).ToList();
+            foreach (FaceFXAssetRecord rec in result)
+            {
+                rec.IsModOnly = rec.Usages.All(u => u.IsInMod);
             }
             return result;
         }
@@ -711,6 +970,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     {
                         freshRec.Usages = freshUsages;
                         byKey[key] = freshRec;
+                        hadOtherUsages.Add(key);
                     }
                     else
                     {
@@ -770,6 +1030,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     {
                         freshRec.Usages = freshUsages;
                         byKey[key] = freshRec;
+                        hadOtherUsages.Add(key);
                     }
                     else
                     {
@@ -803,10 +1064,21 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     rec.Usages ??= new List<GUIUsage>();
                     rec.Usages.RemoveAll(u => rescannedFileKeys.Contains(u.FileKey));
                     string key = rec.GUIName ?? string.Empty;
-                    byKey[key] = rec;
                     if (rec.Usages.Count > 0)
                     {
+                        if (!byKey.TryGetValue(key, out GUIElement existingForKey))
+                        {
+                            byKey[key] = rec;
+                        }
+                        else
+                        {
+                            existingForKey.Usages.AddRange(rec.Usages);
+                        }
                         hadOtherUsages.Add(key);
+                    }
+                    else
+                    {
+                        byKey.TryAdd(key, rec);
                     }
                 }
             }
@@ -824,6 +1096,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     {
                         freshRec.Usages = freshUsages;
                         byKey[key] = freshRec;
+                        hadOtherUsages.Add(key);
                     }
                     else
                     {
@@ -1116,6 +1389,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     if (!byKey.TryGetValue(key, out ActorRecord target) || !hadOtherUsages.Contains(key))
                     {
                         byKey[key] = freshRec;
+                        hadOtherUsages.Add(key);
                     }
                     else
                     {
@@ -1141,6 +1415,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             HashSet<int> rescannedFileKeys)
         {
             var byTag = new Dictionary<string, TagRecord>(StringComparer.OrdinalIgnoreCase);
+            var modifiedTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             if (existing != null)
             {
@@ -1148,7 +1423,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 {
                     if (rec == null || string.IsNullOrEmpty(rec.Tag)) continue;
                     rec.Usages ??= new List<TagUsage>();
-                    rec.Usages.RemoveAll(u => rescannedFileKeys.Contains(u.FileKey));
+                    if (rec.Usages.RemoveAll(u => rescannedFileKeys.Contains(u.FileKey)) > 0)
+                    {
+                        modifiedTags.Add(rec.Tag);
+                    }
                     byTag[rec.Tag] = rec;
                 }
             }
@@ -1166,6 +1444,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     {
                         target.Usages.AddRange(freshRec.Usages);
                     }
+                    modifiedTags.Add(freshRec.Tag);
                 }
             }
 
@@ -1175,6 +1454,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 .ToList();
             foreach (TagRecord tag in result)
             {
+                if (!modifiedTags.Contains(tag.Tag))
+                {
+                    continue;
+                }
+
                 tag.Usages = tag.Usages
                     .OrderBy(usage => usage.FileKey)
                     .ThenBy(usage => usage.UIndex)
@@ -1300,11 +1584,34 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             HashSet<int> rescannedFileKeys,
             MEGame game)
         {
-            existing.Bools = MergePlotRecordList(existing.Bools, fresh?.Bools, PlotRecordType.Bool, rescannedFileKeys);
-            existing.Ints = MergePlotRecordList(existing.Ints, fresh?.Ints, PlotRecordType.Int, rescannedFileKeys);
-            existing.Floats = MergePlotRecordList(existing.Floats, fresh?.Floats, PlotRecordType.Float, rescannedFileKeys);
-            existing.Conditionals = MergePlotRecordList(existing.Conditionals, fresh?.Conditionals, PlotRecordType.Conditional, rescannedFileKeys);
-            existing.Transitions = MergePlotRecordList(existing.Transitions, fresh?.Transitions, PlotRecordType.Transition, rescannedFileKeys);
+            HashSet<int> modConditionalIds = null;
+            HashSet<int> modTransitionIds = null;
+            if (PlotDatabases.HasModPlotDatabase(game))
+            {
+                ModPlotContainer modContainer = PlotDatabases.GetModPlotContainerForGame(game);
+                if (modContainer?.Mods != null)
+                {
+                    modConditionalIds = new HashSet<int>();
+                    modTransitionIds = new HashSet<int>();
+                    foreach (ModPlotDatabase mod in modContainer.Mods)
+                    {
+                        foreach (int id in mod.Conditionals.Keys)
+                        {
+                            if (id >= 0) modConditionalIds.Add(id);
+                        }
+                        foreach (int id in mod.Transitions.Keys)
+                        {
+                            if (id >= 0) modTransitionIds.Add(id);
+                        }
+                    }
+                }
+            }
+
+            existing.Bools = MergePlotRecordList(existing.Bools, fresh?.Bools, PlotRecordType.Bool, rescannedFileKeys, preservedIds: null);
+            existing.Ints = MergePlotRecordList(existing.Ints, fresh?.Ints, PlotRecordType.Int, rescannedFileKeys, preservedIds: null);
+            existing.Floats = MergePlotRecordList(existing.Floats, fresh?.Floats, PlotRecordType.Float, rescannedFileKeys, preservedIds: null);
+            existing.Conditionals = MergePlotRecordList(existing.Conditionals, fresh?.Conditionals, PlotRecordType.Conditional, rescannedFileKeys, modConditionalIds);
+            existing.Transitions = MergePlotRecordList(existing.Transitions, fresh?.Transitions, PlotRecordType.Transition, rescannedFileKeys, modTransitionIds);
             existing.LoadPlotPaths(game);
         }
 
@@ -1312,7 +1619,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             List<PlotRecord> existing,
             List<PlotRecord> fresh,
             PlotRecordType type,
-            HashSet<int> rescannedFileKeys)
+            HashSet<int> rescannedFileKeys,
+            HashSet<int> preservedIds)
         {
             var byId = new Dictionary<int, PlotRecord>();
 
@@ -1356,7 +1664,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             return byId.Values
-                .Where(r => r.BaseUsage != null || r.Usages is { Count: > 0 })
+                .Where(r => r.BaseUsage != null
+                            || r.Usages is { Count: > 0 }
+                            || (preservedIds != null && preservedIds.Contains(r.ElementID)))
                 .OrderBy(r => r.ElementID)
                 .ToList();
         }

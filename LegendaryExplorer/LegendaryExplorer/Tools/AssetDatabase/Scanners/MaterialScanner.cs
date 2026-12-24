@@ -55,7 +55,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     }
 
                     var objectNameInstanced = e.ObjectNameInstanced;
-                    if (e.ClassName == "DecalMaterial" && !objectNameInstanced.Contains("Decal"))
+                    if (e.ClassName == "DecalMaterial" && !objectNameInstanced.Contains("Decal", StringComparison.OrdinalIgnoreCase))
                     {
                         objectNameInstanced += "_Decal";
                     }
@@ -96,7 +96,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 {
                     var (mSets, usedOn, parentMaterialKey) = GetMaterialSettings(e, db);
                     string parent;
-                    if (e.Export.Game == MEGame.ME1 && e.FileName.EndsWith(".upk"))
+                    if (e.Export.Game == MEGame.ME1 && e.FileName.EndsWith(".upk", StringComparison.OrdinalIgnoreCase))
                     {
                         parent = Path.GetFileNameWithoutExtension(e.FileName);
                     }
@@ -135,24 +135,22 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             var usedOn = GetMaterialUsageTargets(props.OfType<BoolProperty>());
             var parentMaterialKey = GetParentMaterialKey(e.Export, props);
 
-            if (e.ClassName == "Material" && !db.GeneratedMats.ContainsKey(e.ObjectNameInstanced) &&
-                !e.IsDefault) //Run material settings
+            if (e.ClassName is "Material" or "DecalMaterial" && !e.IsDefault) //Run material settings
             {
                 foreach (var p in props)
                 {
                     TryCreateMatFilter(p, e, db);
                     MatSetting pSet;
                     var matSet_name = p.Name;
-                    if (matSet_name == "Expressions")
+                    if (matSet_name == "Expressions" && p is ArrayProperty<ObjectProperty> expressionArray)
                     {
-                        foreach (var param in p as ArrayProperty<ObjectProperty>)
+                        foreach (var param in expressionArray)
                         {
-                            if (param.Value > 0)
+                            if (param.Value > 0 && e.Export.FileRef.TryGetUExport(param.Value, out var exprsn))
                             {
-                                var exprsn = e.Export.FileRef.GetUExport(param.Value);
                                 var exprsnProps = e.GetOtherExportProperties(exprsn);
                                 var paramName = "n/a";
-                                var paramNameProp = exprsnProps.GetProp<NameProperty>("ParameterName");
+                                var paramNameProp = exprsnProps?.GetProp<NameProperty>("ParameterName");
                                 if (paramNameProp != null)
                                 {
                                     paramName = paramNameProp.Value;
@@ -163,7 +161,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                                 switch (exprsn.ClassName)
                                 {
                                     case "MaterialExpressionScalarParameter":
-                                        var sValue = exprsnProps.GetProp<FloatProperty>("DefaultValue");
+                                        var sValue = exprsnProps?.GetProp<FloatProperty>("DefaultValue");
                                         string defscalar = "n/a";
                                         if (sValue != null)
                                         {
@@ -174,7 +172,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                                         break;
                                     case "MaterialExpressionVectorParameter":
                                         string linearColor = "n/a";
-                                        var vValue = exprsnProps.GetProp<StructProperty>("DefaultValue");
+                                        var vValue = exprsnProps?.GetProp<StructProperty>("DefaultValue");
                                         if (vValue != null)
                                         {
                                             var r = vValue.GetProp<FloatProperty>("R");
@@ -218,15 +216,20 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 var parent = props.GetProp<ObjectProperty>("Parent");
                 if (parent != null && e.Export.FileRef.TryGetEntry(parent.Value, out var entry))
                 {
-                    mSets.Add(new MatSetting("Parent", parent.Name, null));
+                    mSets.Add(new MatSetting("Parent", entry.ObjectName.Instanced, null));
                 }
 
                 if (props.GetProp<ArrayProperty<StructProperty>>("ScalarParameterValues") is { } scalarProps)
                 {
                     foreach (var sp in scalarProps)
                     {
-                        var scalarParameter = ScalarParameter.FromStruct(sp);
-                        mSets.Add(new MatSetting("ScalarParameter", scalarParameter.ParameterName, scalarParameter.ParameterValue.ToString()));
+                        if (sp is null) continue;
+                        string paramName = sp.GetProp<NameProperty>("ParameterName")?.Value.Instanced;
+                        FloatProperty valProp = sp.GetProp<FloatProperty>("ParameterValue");
+                        if (valProp is not null)
+                        {
+                            mSets.Add(new MatSetting("ScalarParameter", paramName, valProp.Value.ToString()));
+                        }
                     }
                 }
 
@@ -234,9 +237,18 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 {
                     foreach (var vp in vectorProps)
                     {
-                        var vectorParameter = VectorParameter.FromStruct(vp);
-                        var linearColor = $"R:{vectorParameter.ParameterValue.W} G:{vectorParameter.ParameterValue.X} B:{vectorParameter.ParameterValue.Y} A:{vectorParameter.ParameterValue.Z}";
-                        mSets.Add(new MatSetting("VectorParameter", vectorParameter.ParameterName, linearColor));
+                        if (vp is null) continue;
+                        string paramName = vp.GetProp<NameProperty>("ParameterName")?.Value.Instanced;
+                        StructProperty color = vp.GetProp<StructProperty>("ParameterValue");
+                        if (color is not null)
+                        {
+                            float r = color.GetProp<FloatProperty>("R")?.Value ?? 0f;
+                            float g = color.GetProp<FloatProperty>("G")?.Value ?? 0f;
+                            float b = color.GetProp<FloatProperty>("B")?.Value ?? 0f;
+                            float a = color.GetProp<FloatProperty>("A")?.Value ?? 0f;
+                            var linearColor = $"R:{r} G:{g} B:{b} A:{a}";
+                            mSets.Add(new MatSetting("VectorParameter", paramName, linearColor));
+                        }
                     }
                 }
 
@@ -244,8 +256,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 {
                     foreach (var tp in textureProps)
                     {
-                        var textureParameter = TextureParameter.FromStruct(tp);
-                        mSets.Add(new MatSetting("TextureParameterValue", textureParameter.ParameterName, GetReferencedTextureName(textureParameter.ParameterValue, e.Export.FileRef)));
+                        if (tp is null) continue;
+                        string paramName = tp.GetProp<NameProperty>("ParameterName")?.Value.Instanced;
+                        int texUIndex = tp.GetProp<ObjectProperty>("ParameterValue")?.Value ?? 0;
+                        mSets.Add(new MatSetting("TextureParameterValue", paramName, GetReferencedTextureName(texUIndex, e.Export.FileRef)));
                     }
                 }
 
@@ -381,9 +395,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                     break;
                 case DelegateProperty pdelg:
                     var pscrdel = pdelg.Value.ContainingObjectUIndex;
-                    if (pscrdel != 0)
+                    if (pscrdel != 0 && pcc.TryGetEntry(pscrdel, out var delEntry))
                     {
-                        pValue = pcc.GetEntry(pscrdel).ClassName;
+                        pValue = delEntry.ClassName;
                     }
                     break;
                 default:

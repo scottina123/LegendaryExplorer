@@ -59,17 +59,41 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
     /// </summary>
     public class FileListSpecification : AssetSpecification<IAssetRecord>
     {
-        public new bool ShowInUI { get; } = false;
         public ObservableDictionary<int, string> CustomFileList { get; set; } = new();
+
+        public FileListSpecification()
+        {
+            ShowInUI = false;
+        }
 
         public override bool MatchesSpecification(IAssetRecord item)
         {
-            if (!CustomFileList.IsEmpty())
+            if (CustomFileList is null || CustomFileList.Count == 0)
             {
-                return item.AssetUsages.Select(usage => usage.FileKey).Intersect(CustomFileList.Keys).Any();
+                return true;
             }
 
-            return true;
+            if (item is ClassRecord cr)
+            {
+                ClassUsage[] usages = cr.Usages;
+                for (int i = 0; i < usages.Length; i++)
+                {
+                    if (CustomFileList.ContainsKey(usages[i].FileKey))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            foreach (IAssetUsage usage in item.AssetUsages)
+            {
+                if (CustomFileList.ContainsKey(usage.FileKey))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -84,25 +108,42 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
         public bool IsSelected { get; set; }
         public bool ShowInUI { get; } = false;
 
-        private readonly IEnumerable<IAssetSpecification<T>> _specifications;
+        private readonly IAssetSpecification<T>[] _specifications;
 
         public OrSpecification(params IAssetSpecification<T>[] specs)
         {
-            _specifications = specs;
-            IsSelected = _specifications.Any();
+            _specifications = specs ?? [];
+            IsSelected = _specifications.Length > 0;
         }
 
         public OrSpecification(IEnumerable<IAssetSpecification<T>> specs)
         {
-            _specifications = specs;
-            IsSelected = _specifications.Any();
+            _specifications = specs?.ToArray() ?? [];
+            IsSelected = _specifications.Length > 0;
         }
 
         public bool MatchesSpecification(T item)
         {
-            var selectedSpecs = _specifications.Where(sp => sp.IsSelected).ToList();
-            if (!Enumerable.Any(selectedSpecs) || IsSelected == false) return true; // Fallthrough, accept all items
-            else return selectedSpecs.Any(sp => sp.MatchesSpecification(item));
+            if (!IsSelected || _specifications.Length == 0)
+            {
+                return true; // Fallthrough, accept all items
+            }
+
+            bool anySelected = false;
+            for (int i = 0; i < _specifications.Length; i++)
+            {
+                IAssetSpecification<T> sp = _specifications[i];
+                if (sp.IsSelected)
+                {
+                    anySelected = true;
+                    if (sp.MatchesSpecification(item))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return !anySelected;
         }
     }
 

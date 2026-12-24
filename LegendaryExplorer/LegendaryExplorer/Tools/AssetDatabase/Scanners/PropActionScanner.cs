@@ -36,12 +36,19 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
 
         private static void ScanRuntimeData(ExportScanInfo e, ConcurrentAssetDB db)
         {
-            e.EnsureFullExportLoaded();
-            BioGestureRuntimeData runtimeData = e.Export.GetBinaryData<BioGestureRuntimeData>();
-            if (e.Export.Game.IsGame1() || runtimeData?.m_mapMeshProps is null)
+            if (e.Export.Game.IsGame1())
             {
                 return;
             }
+
+            e.EnsureFullExportLoaded();
+            BioGestureRuntimeData runtimeData = e.Export.GetBinaryData<BioGestureRuntimeData>();
+            if (runtimeData?.m_mapMeshProps is null)
+            {
+                return;
+            }
+
+            System.Collections.Generic.Dictionary<string, IEntry> clientEffectCache = null;
 
             foreach ((NameReference propKey, BioGestureRuntimeData.BioMeshPropData propData) in runtimeData.m_mapMeshProps)
             {
@@ -62,14 +69,25 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                             continue;
                         }
 
+                        IEntry clientEffect = null;
+                        if (!string.IsNullOrWhiteSpace(actionData.sClientEffect))
+                        {
+                            clientEffectCache ??= new System.Collections.Generic.Dictionary<string, IEntry>(StringComparer.OrdinalIgnoreCase);
+                            if (!clientEffectCache.TryGetValue(actionData.sClientEffect, out clientEffect))
+                            {
+                                clientEffect = e.Export.FileRef.FindEntry(actionData.sClientEffect);
+                                clientEffectCache[actionData.sClientEffect] = clientEffect;
+                            }
+                        }
+
+                        int clientEffectUIndex = clientEffect?.UIndex ?? 0;
+                        bool hasEffect = !string.IsNullOrWhiteSpace(actionData.sClientEffect) || !string.IsNullOrWhiteSpace(actionData.sParticleSys);
+
                         string[] actionNames = [actionKey.Name, actionData.nmActionName.Name];
                         foreach (string actionName in actionNames
                                      .Where(IsUsableName)
                                      .Distinct(StringComparer.OrdinalIgnoreCase))
                         {
-                            IEntry clientEffect = string.IsNullOrWhiteSpace(actionData.sClientEffect)
-                                ? null
-                                : e.Export.FileRef.FindEntry(actionData.sClientEffect);
                             var record = new PropActionRecord(
                                 propName,
                                 actionName,
@@ -77,9 +95,9 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                                 0,
                                 -1,
                                 0,
-                                clientEffect?.UIndex ?? 0,
+                                clientEffectUIndex,
                                 actionData.sClientEffect,
-                                !string.IsNullOrWhiteSpace(actionData.sClientEffect) || !string.IsNullOrWhiteSpace(actionData.sParticleSys),
+                                hasEffect,
                                 e.IsMod);
                             AddRecord(db, record, $"runtime:{e.Export.UIndex}");
                         }

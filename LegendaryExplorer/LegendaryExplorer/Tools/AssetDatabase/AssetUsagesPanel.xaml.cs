@@ -125,17 +125,21 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(FilterText))
+            string filter = FilterText;
+            if (string.IsNullOrWhiteSpace(filter))
             {
-                view.Filter = null;
+                if (view.Filter != null)
+                {
+                    view.Filter = null;
+                }
             }
             else
             {
-                view.Filter = item => Window.GetWindow(this) is AssetDatabaseWindow window
-                    && window.UsageMatchesSearch(item, FilterText);
+                AssetDatabaseWindow window = Window.GetWindow(this) as AssetDatabaseWindow;
+                view.Filter = window is null
+                    ? null
+                    : item => window.UsageMatchesSearch(item, filter);
             }
-
-            view.Refresh();
         }
 
         private void SetDefaultContextMenu()

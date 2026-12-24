@@ -479,7 +479,8 @@ public sealed class VfxGameShaderRenderer : IDisposable
         {
             RibbonSegment segment = segments[segmentIndex];
             Vector3 direction = segment.End - segment.Start;
-            if (direction.LengthSquared() < 0.000001f)
+            float dirLenSq = direction.LengthSquared();
+            if (!float.IsFinite(dirLenSq) || dirLenSq < 0.000001f)
             {
                 direction = Vector3.UnitZ;
             }
@@ -490,15 +491,18 @@ public sealed class VfxGameShaderRenderer : IDisposable
             Vector3 midpoint = (segment.Start + segment.End) * 0.5f;
             Vector3 viewDirection = context.Camera.EyePosition - midpoint;
             Vector3 side = Vector3.Cross(direction, viewDirection);
-            if (side.LengthSquared() < 0.000001f)
+            float sideLenSq = side.LengthSquared();
+            if (!float.IsFinite(sideLenSq) || sideLenSq < 0.000001f)
             {
                 side = Vector3.Cross(direction, context.Camera.CameraUp);
+                sideLenSq = side.LengthSquared();
             }
-            if (side.LengthSquared() < 0.000001f)
+            if (!float.IsFinite(sideLenSq) || sideLenSq < 0.000001f)
             {
                 side = context.Camera.CameraRight;
+                sideLenSq = side.LengthSquared();
             }
-            side = Vector3.Normalize(side);
+            side = !float.IsFinite(sideLenSq) || sideLenSq < 0.000001f ? Vector3.UnitX : Vector3.Normalize(side);
 
             Vector3 startSide = side * (segment.StartWidth * 0.5f);
             Vector3 endSide = side * (segment.EndWidth * 0.5f);
@@ -554,7 +558,7 @@ public sealed class VfxGameShaderRenderer : IDisposable
             direction,
             new Vector4(u, v, 0, 0),
             rotation,
-            color == Vector4.Zero ? Vector4.One : color,
+            color,
             dynamicParameter);
     }
 
@@ -895,8 +899,9 @@ public sealed class VfxGameShaderRenderer : IDisposable
         {
             capacity = capacity <= int.MaxValue / 2 ? capacity * 2 : particleCount;
         }
+        Mesh<ParticleVertex> replacement = CreateSpriteMesh(context, capacity);
         resources.Mesh.Dispose();
-        resources.Mesh = CreateSpriteMesh(context, capacity);
+        resources.Mesh = replacement;
         resources.ParticleCapacity = capacity;
     }
 
@@ -931,8 +936,9 @@ public sealed class VfxGameShaderRenderer : IDisposable
         {
             capacity = capacity <= int.MaxValue / 2 ? capacity * 2 : segmentCount;
         }
+        Mesh<ParticleBeamTrailVertex> replacement = CreateBeamTrailMesh(context, capacity);
         resources.Mesh.Dispose();
-        resources.Mesh = CreateBeamTrailMesh(context, capacity);
+        resources.Mesh = replacement;
         resources.SegmentCapacity = capacity;
     }
 

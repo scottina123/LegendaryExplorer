@@ -21,18 +21,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             if (e.ClassName == "ParticleSystem" || e.ClassName == "RvrClientEffect" || e.ClassName == "BioVFXTemplate")
             {
                 var particleSysUsage = new ParticleSysUsage(e.FileKey, e.Export.UIndex, e.IsDlc, e.IsMod);
-                if (db.GeneratedPS.ContainsKey(e.AssetKey))
+                if (db.GeneratedPS.TryGetValue(e.AssetKey, out var existingPS))
                 {
-                    var ePS = db.GeneratedPS[e.AssetKey];
-                    lock (ePS)
+                    lock (existingPS)
                     {
-                        ePS.Usages.Add(particleSysUsage);
+                        existingPS.Usages.Add(particleSysUsage);
                     }
                 }
                 else
                 {
                     string parent = null;
-                    if (e.Export.Game == MEGame.ME1 && e.FileName.EndsWith(".upk"))
+                    if (e.Export.Game == MEGame.ME1 && e.FileName.EndsWith(".upk", StringComparison.OrdinalIgnoreCase))
                     {
                         parent = Path.GetFileNameWithoutExtension(e.FileName);
                     }

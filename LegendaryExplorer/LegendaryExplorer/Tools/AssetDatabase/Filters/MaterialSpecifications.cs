@@ -25,7 +25,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
 
         public override bool MatchesSpecification(MaterialRecord mr)
         {
-            var anyTrue = mr.MatSettings.Any(s => s.Name == PropertyName && s.Parm2 == "True");
+            var settings = mr.MatSettings;
+            bool anyTrue = false;
+            for (int i = 0; i < settings.Count; i++)
+            {
+                MatSetting s = settings[i];
+                if (s.Name == PropertyName && s.Parm2 == "True")
+                {
+                    anyTrue = true;
+                    break;
+                }
+            }
             return anyTrue ^ Inverted;
         }
     }
@@ -70,7 +80,17 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
 
         public override bool MatchesSpecification(MaterialRecord item)
         {
-            var isInstance = item.MatSettings.Any(x => x.Name == "IsInstance" && x.Parm1 == "true");
+            var settings = item.MatSettings;
+            bool isInstance = false;
+            for (int i = 0; i < settings.Count; i++)
+            {
+                MatSetting x = settings[i];
+                if (x.Name == "IsInstance" && x.Parm1 == "true")
+                {
+                    isInstance = true;
+                    break;
+                }
+            }
             // If this filter is for materials, and we have are looking at an instance, we return TRUE because we want it to show up, because
             // this filter is for hiding things. So we invert the result
             return !(IsMaterial ^ isInstance);
@@ -107,8 +127,30 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Filters
 
         public override bool MatchesSpecification(MaterialRecord mr)
         {
-            Func<MatSetting, bool> predicate = _customPredicate is not null ? PredicateMatches : ParametersMatch;
-            var specMatches = mr.MatSettings.Any(predicate);
+            var settings = mr.MatSettings;
+            bool specMatches = false;
+            if (_customPredicate is not null)
+            {
+                for (int i = 0; i < settings.Count; i++)
+                {
+                    if (PredicateMatches(settings[i]))
+                    {
+                        specMatches = true;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                for (int i = 0; i < settings.Count; i++)
+                {
+                    if (ParametersMatch(settings[i]))
+                    {
+                        specMatches = true;
+                        break;
+                    }
+                }
+            }
             return specMatches ^ Inverted;
         }
 

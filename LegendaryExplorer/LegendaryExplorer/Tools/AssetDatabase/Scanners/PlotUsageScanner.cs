@@ -244,7 +244,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                 }
                 case "Function" when e.Export.ParentName == "BioAutoConditionals":
                 {
-                    if (int.TryParse(e.Export.ObjectName.Name[1..], out int cndId))
+                    if (e.Export.ObjectName.Name is { Length: > 1 } funcName && int.TryParse(funcName.AsSpan(1), out int cndId))
                     {
                         AddBaseUsageToConditional(db, cndId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
 
@@ -252,21 +252,24 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                         if (e.FileLib is null) e.FileLib = new FileLib(e.Export.FileRef);
 
                         UnrealScriptOptionsPackage usop = new UnrealScriptOptionsPackage();
-                            var (node, text) = UnrealScriptCompiler.DecompileExport(e.Export, e.FileLib, usop);
-                        var spltFunc = text.Split(' ', '.', '(', ')');
-                        for(int i = 0; i < spltFunc.Length; i++)
+                        var (node, text) = UnrealScriptCompiler.DecompileExport(e.Export, e.FileLib, usop);
+                        if (node is not null && !string.IsNullOrEmpty(text))
                         {
-                            if (spltFunc[i].StartsWith("GetBool") && int.TryParse(spltFunc[i+1], out int boolId))
+                            var spltFunc = text.Split(' ', '.', '(', ')');
+                            for (int i = 0; i < spltFunc.Length - 1; i++)
                             {
-                                AddToBoolRecord(db, boolId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
-                            }
-                            else if (spltFunc[i].StartsWith("GetFloat") && int.TryParse(spltFunc[i+1], out int floatId))
-                            {
-                                AddToFloatRecord(db, floatId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
-                            }
-                            else if (spltFunc[i].StartsWith("GetInt") && int.TryParse(spltFunc[i+1], out int intId))
-                            {
-                                AddToIntRecord(db, intId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
+                                if (spltFunc[i].StartsWith("GetBool") && int.TryParse(spltFunc[i + 1], out int boolId))
+                                {
+                                    AddToBoolRecord(db, boolId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
+                                }
+                                else if (spltFunc[i].StartsWith("GetFloat") && int.TryParse(spltFunc[i + 1], out int floatId))
+                                {
+                                    AddToFloatRecord(db, floatId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
+                                }
+                                else if (spltFunc[i].StartsWith("GetInt") && int.TryParse(spltFunc[i + 1], out int intId))
+                                {
+                                    AddToIntRecord(db, intId, new PlotUsage(e.FileKey, e.Export.UIndex, e.IsMod, PlotUsageContext.Conditional, cndId));
+                                }
                             }
                         }
                     }
@@ -292,23 +295,23 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
         {
             if (!file.EndsWith(".cnd", StringComparison.InvariantCultureIgnoreCase)) return;
             var cndFile = sfarFileStream != null ? CNDFile.FromStream(sfarFileStream, file) : CNDFile.FromFile(file);
-            bool isMod = file.Contains("DLC_MOD");
+            bool isMod = file.Contains("DLC_MOD", StringComparison.OrdinalIgnoreCase);
             foreach (var cnd in cndFile.ConditionalEntries)
             {
                 AddBaseUsageToConditional(db, cnd.ID, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
                 var cndText = cnd.Decompile();
                 var spltFunc = cndText.Split(' ', '.', '(', ')', '[', ']');
-                for(int i = 0; i < spltFunc.Length; i++)
+                for (int i = 0; i < spltFunc.Length - 1; i++)
                 {
-                    if (spltFunc[i].Equals("bools") && int.TryParse(spltFunc[i+1], out int boolId))
+                    if (spltFunc[i].Equals("bools") && int.TryParse(spltFunc[i + 1], out int boolId))
                     {
                         AddToBoolRecord(db, boolId, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
                     }
-                    else if (spltFunc[i].Equals("floats") && int.TryParse(spltFunc[i+1], out int floatId))
+                    else if (spltFunc[i].Equals("floats") && int.TryParse(spltFunc[i + 1], out int floatId))
                     {
                         AddToFloatRecord(db, floatId, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
                     }
-                    else if (spltFunc[i].Equals("ints") && int.TryParse(spltFunc[i+1], out int intId))
+                    else if (spltFunc[i].Equals("ints") && int.TryParse(spltFunc[i + 1], out int intId))
                     {
                         AddToIntRecord(db, intId, new PlotUsage(fileKey, cnd.ID, isMod, PlotUsageContext.CndFile, cnd.ID));
                     }

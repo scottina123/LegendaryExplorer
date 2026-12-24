@@ -38,9 +38,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private static readonly object Gate = new();
         private static readonly Dictionary<CacheKey, WeakReference<CachedEntry>> Entries = new();
-        private static readonly Dictionary<CacheKey, Task<CachedEntry>> InFlight = new();
+        private static readonly Dictionary<CacheKey, (long RequestId, Task<CachedEntry> Task)> InFlight = new();
         private static CachedEntry _mostRecentEntry;
         private static long _plotMetadataVersion;
+        private static long _cacheEpoch;
+        private static long _nextRequestId;
         private static int _prewarmStarted;
 
         static AssetDBCache()
@@ -146,8 +148,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return false;
             }
 
-            EnsurePlotMetadataCurrent(entry, game);
-            CopyIntoTarget(entry.Database, target, game);
+            PopulateFromCachedEntry(entry, target, game);
             return true;
         }
 
@@ -182,7 +183,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     return false;
                 }
 
-                CopyIntoTarget(cached.Database, target, game);
+                PopulateFromCachedEntry(cached, target, game);
                 return true;
             }
 
@@ -205,8 +206,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             // Valid current-build DBs are cached; dummy outdated-build placeholders are returned directly without caching.
             if (loaded.Database.DatabaseVersion == AssetDatabaseWindow.dbCurrentBuild)
             {
-                EnsurePlotMetadataCurrent(loaded, game);
-                CopyIntoTarget(loaded.Database, target, game);
+                PopulateFromCachedEntry(loaded, target, game);
             }
             else
             {
@@ -235,12 +235,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             var snapshot = new AssetDB();
-            CopyIntoTarget(savedDb, snapshot, game);
-            long version = Volatile.Read(ref _plotMetadataVersion);
-            var entry = new CachedEntry(key, snapshot, version);
+            CopyIntoTarget(savedDb, snapshot);
+            // Leave PlotMetadataVersion as -1 so the next consumer refreshes plot paths/labels/custom IDs under PlotSync.
+            var entry = new CachedEntry(key, snapshot, -1);
 
             lock (Gate)
             {
+                _cacheEpoch++;
                 PruneAndRemovePathLocked(key.NormalizedPath);
                 Entries[key] = new WeakReference<CachedEntry>(entry);
                 _mostRecentEntry = entry;
@@ -260,6 +261,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             string normalized = NormalizePath(dbPath);
             lock (Gate)
             {
+                _cacheEpoch++;
                 PruneAndRemovePathLocked(normalized);
             }
         }
@@ -271,6 +273,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         {
             lock (Gate)
             {
+                _cacheEpoch++;
                 Entries.Clear();
                 InFlight.Clear();
                 _mostRecentEntry = null;
@@ -328,18 +331,20 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     return Task.FromResult(existing);
                 }
 
-                if (InFlight.TryGetValue(key, out Task<CachedEntry> existingTask))
+                if (InFlight.TryGetValue(key, out var existingEntry))
                 {
-                    return existingTask;
+                    return existingEntry.Task;
                 }
 
-                Task<CachedEntry> task = Task.Run(() => ParseAndCache(key));
-                InFlight[key] = task;
+                long epoch = _cacheEpoch;
+                long requestId = ++_nextRequestId;
+                Task<CachedEntry> task = Task.Run(() => ParseAndCache(key, epoch, requestId));
+                InFlight[key] = (requestId, task);
                 return task;
             }
         }
 
-        private static CachedEntry ParseAndCache(CacheKey key)
+        private static CachedEntry ParseAndCache(CacheKey key, long startEpoch, long requestId)
         {
             try
             {
@@ -357,9 +362,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
                     lock (Gate)
                     {
-                        PruneAndRemovePathLocked(key.NormalizedPath);
-                        Entries[key] = new WeakReference<CachedEntry>(entry);
-                        _mostRecentEntry = entry;
+                        if (_cacheEpoch == startEpoch)
+                        {
+                            PruneAndRemovePathLocked(key.NormalizedPath);
+                            Entries[key] = new WeakReference<CachedEntry>(entry);
+                            _mostRecentEntry = entry;
+                        }
                     }
 
                     return entry;
@@ -372,7 +380,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 lock (Gate)
                 {
-                    InFlight.Remove(key);
+                    if (InFlight.TryGetValue(key, out var active) && active.RequestId == requestId)
+                    {
+                        InFlight.Remove(key);
+                    }
                 }
             }
         }
@@ -435,7 +446,30 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
-        private static void CopyIntoTarget(AssetDB source, AssetDB target, MEGame game)
+        private static void PopulateFromCachedEntry(CachedEntry entry, AssetDB target, MEGame game)
+        {
+            CopyNonPlotData(entry.Database, target);
+
+            lock (entry.PlotSync)
+            {
+                long currentVersion = Volatile.Read(ref _plotMetadataVersion);
+                if (entry.PlotMetadataVersion != currentVersion)
+                {
+                    entry.Database.PlotUsages.LoadPlotPaths(game);
+                    Volatile.Write(ref entry.PlotMetadataVersion, currentVersion);
+                }
+
+                CopyPlotData(entry.Database.PlotUsages, target.PlotUsages);
+            }
+        }
+
+        private static void CopyIntoTarget(AssetDB source, AssetDB target)
+        {
+            CopyNonPlotData(source, target);
+            CopyPlotData(source.PlotUsages, target.PlotUsages);
+        }
+
+        private static void CopyNonPlotData(AssetDB source, AssetDB target)
         {
             target.Game = source.Game;
             target.GenerationDate = source.GenerationDate;
@@ -448,6 +482,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             target.Materials.AddRange(source.Materials);
             target.MaterialBoolSpecs.AddRange(source.MaterialBoolSpecs);
             target.Meshes.AddRange(source.Meshes);
+            target.FaceFXAssets.AddRange(source.FaceFXAssets);
             target.Particles.AddRange(source.Particles);
             target.Textures.AddRange(source.Textures);
             target.GUIElements.AddRange(source.GUIElements);
@@ -456,10 +491,26 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             target.TlkStrings.AddRange(source.TlkStrings);
             target.Actors.AddRange(source.Actors);
             target.Tags.AddRange(source.Tags);
-            target.GestureTracks.AddRange(source.GestureTracks);
             target.PropActions.AddRange(source.PropActions);
             target.MorphFaces.AddRange(source.MorphFaces);
             target.BioPlanetMaterials.AddRange(source.BioPlanetMaterials);
+
+            // Clone GestureTrackRecord shells so per-window NodeTlkString and PropertyChanged listeners never leak across windows.
+            target.GestureTracks.EnsureCapacity(target.GestureTracks.Count + source.GestureTracks.Count);
+            foreach (GestureTrackRecord track in source.GestureTracks)
+            {
+                target.GestureTracks.Add(new GestureTrackRecord
+                {
+                    TrackName = track.TrackName,
+                    NodeStrRef = track.NodeStrRef,
+                    NodeTlkString = track.NodeTlkString,
+                    StartingPoseSet = track.StartingPoseSet,
+                    StartingPoseAnim = track.StartingPoseAnim,
+                    Gestures = track.Gestures,
+                    IsModOnly = track.IsModOnly,
+                    Usages = track.Usages
+                });
+            }
 
             // Clone ConvoLine shells so per-window TLK text enrichment / empty-line pruning never mutates the shared cache.
             target.Lines.EnsureCapacity(target.Lines.Count + source.Lines.Count);
@@ -467,13 +518,16 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 target.Lines.Add(new ConvoLine(line.StrRef, line.Speaker, line.Convo) { Line = line.Line });
             }
+        }
 
-            // Clone PlotRecord shells so WPF PropertyChanged subscriptions and favorite/label UI state stay isolated per window.
-            CopyPlotRecords(source.PlotUsages.Bools, target.PlotUsages.Bools);
-            CopyPlotRecords(source.PlotUsages.Ints, target.PlotUsages.Ints);
-            CopyPlotRecords(source.PlotUsages.Floats, target.PlotUsages.Floats);
-            CopyPlotRecords(source.PlotUsages.Conditionals, target.PlotUsages.Conditionals);
-            CopyPlotRecords(source.PlotUsages.Transitions, target.PlotUsages.Transitions);
+        private static void CopyPlotData(PlotUsageDB source, PlotUsageDB target)
+        {
+            // Clone PlotRecord and PlotUsage shells so WPF PropertyChanged subscriptions and container-label updates stay isolated per window.
+            CopyPlotRecords(source.Bools, target.Bools);
+            CopyPlotRecords(source.Ints, target.Ints);
+            CopyPlotRecords(source.Floats, target.Floats);
+            CopyPlotRecords(source.Conditionals, target.Conditionals);
+            CopyPlotRecords(source.Transitions, target.Transitions);
         }
 
         private static void CopyPlotRecords(List<PlotRecord> source, List<PlotRecord> target)
@@ -481,14 +535,37 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             target.EnsureCapacity(target.Count + source.Count);
             foreach (PlotRecord rec in source)
             {
+                List<PlotUsage> copiedUsages = null;
+                if (rec.Usages is not null)
+                {
+                    copiedUsages = new List<PlotUsage>(rec.Usages.Count);
+                    foreach (PlotUsage usage in rec.Usages)
+                    {
+                        copiedUsages.Add(usage is null
+                            ? null
+                            : new PlotUsage(usage.FileKey, usage.UIndex, usage.IsMod, usage.Context, usage.ContainerID)
+                            {
+                                ContainerLabel = usage.ContainerLabel,
+                                ContainerFallbackLabel = usage.ContainerFallbackLabel
+                            });
+                    }
+                }
+
                 target.Add(new PlotRecord(rec.ElementType, rec.ElementID)
                 {
-                    Usages = rec.Usages,
-                    BaseUsage = rec.BaseUsage,
+                    Usages = copiedUsages ?? new List<PlotUsage>(),
+                    BaseUsage = rec.BaseUsage is null
+                        ? null
+                        : new PlotUsage(rec.BaseUsage.FileKey, rec.BaseUsage.UIndex, rec.BaseUsage.IsMod, rec.BaseUsage.Context, rec.BaseUsage.ContainerID)
+                        {
+                            ContainerLabel = rec.BaseUsage.ContainerLabel,
+                            ContainerFallbackLabel = rec.BaseUsage.ContainerFallbackLabel
+                        },
                     Path = rec.Path,
                     SemanticLabel = rec.SemanticLabel,
                     FallbackPath = rec.FallbackPath,
                     LoadedGame = rec.LoadedGame,
+                    LoadedLabelVersion = rec.LoadedLabelVersion,
                     IsFavorite = rec.IsFavorite
                 });
             }

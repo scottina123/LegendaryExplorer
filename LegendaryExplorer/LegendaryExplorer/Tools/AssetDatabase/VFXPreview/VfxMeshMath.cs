@@ -21,14 +21,14 @@ public static class VfxMeshMath
     {
         Vector3 localPosition = particle.Position + particle.OrbitOffset;
         Vector3 scale = particle.Size;
-        Quaternion preRotation = Quaternion.CreateFromYawPitchRoll(
-            DegreesToRadians(mesh.PreRotation.Y),
-            DegreesToRadians(mesh.PreRotation.X),
-            DegreesToRadians(mesh.PreRotation.Z));
-        Quaternion meshRotation = Quaternion.CreateFromYawPitchRoll(
-            particle.MeshRotation.Y,
-            particle.MeshRotation.X,
-            particle.MeshRotation.Z);
+        // UE3 Z-up rotation convention: Roll around X, Pitch around Y, Yaw around Z.
+        // PreRotation stores (X = Pitch, Y = Yaw, Z = Roll) in degrees; MeshRotation stores (X = Roll, Y = Pitch, Z = Yaw) in radians.
+        Matrix4x4 preRotation = Matrix4x4.CreateRotationX(DegreesToRadians(mesh.PreRotation.Z))
+            * Matrix4x4.CreateRotationY(DegreesToRadians(mesh.PreRotation.X))
+            * Matrix4x4.CreateRotationZ(DegreesToRadians(mesh.PreRotation.Y));
+        Matrix4x4 meshRotation = Matrix4x4.CreateRotationX(particle.MeshRotation.X)
+            * Matrix4x4.CreateRotationY(particle.MeshRotation.Y)
+            * Matrix4x4.CreateRotationZ(particle.MeshRotation.Z);
 
         Vector3 worldPosition = Vector3.Transform(localPosition, previewTransform);
         bool hasAlignment = TryCreateAlignmentBasis(
@@ -46,8 +46,8 @@ public static class VfxMeshMath
         if (!hasAlignment)
         {
             Matrix4x4 local = Matrix4x4.CreateScale(scale)
-                * Matrix4x4.CreateFromQuaternion(preRotation)
-                * Matrix4x4.CreateFromQuaternion(meshRotation)
+                * preRotation
+                * meshRotation
                 * Matrix4x4.CreateTranslation(localPosition);
             return local * previewTransform;
         }
@@ -59,8 +59,8 @@ public static class VfxMeshMath
             scale.Y * Vector3.TransformNormal(Vector3.UnitY, previewTransform).Length(),
             scale.Z * Vector3.TransformNormal(Vector3.UnitZ, previewTransform).Length());
         return Matrix4x4.CreateScale(worldScale)
-            * Matrix4x4.CreateFromQuaternion(preRotation)
-            * Matrix4x4.CreateFromQuaternion(meshRotation)
+            * preRotation
+            * meshRotation
             * alignment
             * Matrix4x4.CreateTranslation(worldPosition);
     }
@@ -129,10 +129,10 @@ public static class VfxMeshMath
             VfxMeshCameraFacing.XAxisFacingNegativeZUp => CreateBasis(toCamera, -Vector3.UnitZ),
             VfxMeshCameraFacing.XAxisFacingYUp => CreateBasis(toCamera, Vector3.UnitY),
             VfxMeshCameraFacing.XAxisFacingNegativeYUp => CreateBasis(toCamera, -Vector3.UnitY),
-            VfxMeshCameraFacing.LockedAxisZAxisFacing => CreateLockedAxisFacingBasis(lockedAxis, toCamera, Vector3.UnitZ),
-            VfxMeshCameraFacing.LockedAxisNegativeZAxisFacing => CreateLockedAxisFacingBasis(lockedAxis, -toCamera, Vector3.UnitZ),
-            VfxMeshCameraFacing.LockedAxisYAxisFacing => CreateLockedAxisFacingBasis(lockedAxis, toCamera, Vector3.UnitY),
-            VfxMeshCameraFacing.LockedAxisNegativeYAxisFacing => CreateLockedAxisFacingBasis(lockedAxis, -toCamera, Vector3.UnitY),
+            VfxMeshCameraFacing.LockedAxisZAxisFacing => CreateLockedAxisFacingBasis(lockedAxis, toCamera, Vector3.UnitZ, faceZAxis: true),
+            VfxMeshCameraFacing.LockedAxisNegativeZAxisFacing => CreateLockedAxisFacingBasis(lockedAxis, -toCamera, Vector3.UnitZ, faceZAxis: true),
+            VfxMeshCameraFacing.LockedAxisYAxisFacing => CreateLockedAxisFacingBasis(lockedAxis, toCamera, Vector3.UnitY, faceZAxis: false),
+            VfxMeshCameraFacing.LockedAxisNegativeYAxisFacing => CreateLockedAxisFacingBasis(lockedAxis, -toCamera, Vector3.UnitY, faceZAxis: false),
             VfxMeshCameraFacing.VelocityAlignedZAxisFacing => CreateBasis(velocity, toCamera),
             VfxMeshCameraFacing.VelocityAlignedNegativeZAxisFacing => CreateBasis(velocity, -toCamera),
             VfxMeshCameraFacing.VelocityAlignedYAxisFacing => CreateVelocityYAlignedBasis(velocity, toCamera),
@@ -141,13 +141,28 @@ public static class VfxMeshMath
         };
     }
 
-    private static Matrix4x4 CreateLockedAxisFacingBasis(Vector3 lockedAxis, Vector3 facingDirection, Vector3 fallbackUp)
+    private static Matrix4x4 CreateLockedAxisFacingBasis(Vector3 lockedAxis, Vector3 facingDirection, Vector3 fallbackUp, bool faceZAxis)
     {
         if (lockedAxis == Vector3.Zero)
         {
             return CreateBasis(facingDirection, fallbackUp);
         }
-        return CreateBasis(facingDirection, lockedAxis);
+
+        Vector3 x = SafeNormalize(lockedAxis, Vector3.UnitX);
+        Vector3 desiredFacing = SafeNormalize(facingDirection, faceZAxis ? Vector3.UnitZ : Vector3.UnitY);
+        if (faceZAxis)
+        {
+            // Lock local X to lockedAxis and project local Z toward facingDirection.
+            return CreateBasis(x, desiredFacing);
+        }
+
+        // Lock local X to lockedAxis and project local Y toward facingDirection (Z = X x Y).
+        Vector3 z = Vector3.Cross(x, desiredFacing);
+        if (!float.IsFinite(z.LengthSquared()) || z.LengthSquared() < 0.000001f)
+        {
+            return CreateBasis(x, fallbackUp);
+        }
+        return CreateBasis(x, SafeNormalize(z, fallbackUp));
     }
 
     private static Matrix4x4 CreateVelocityYAlignedBasis(Vector3 velocity, Vector3 facingDirection)
@@ -200,7 +215,10 @@ public static class VfxMeshMath
     };
 
     private static Vector3 SafeNormalize(Vector3 value, Vector3 fallback)
-        => value.LengthSquared() < 0.000001f ? fallback : Vector3.Normalize(value);
+    {
+        float lenSq = value.LengthSquared();
+        return !float.IsFinite(lenSq) || lenSq < 0.000001f ? fallback : Vector3.Normalize(value);
+    }
 
     private static float DegreesToRadians(float degrees) => degrees * (MathF.PI / 180f);
 }

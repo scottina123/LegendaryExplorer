@@ -64,22 +64,33 @@ public static class PreviewActorModelDefaults
     public static MeshRecord FindDefaultMesh(IEnumerable<MeshRecord> meshes, AssetDB database,
         PreviewActorModelComponent component, MEGame game)
     {
-        MeshRecord mesh = meshes.FirstOrDefault(candidate =>
-            string.Equals(candidate.MeshName, GetMeshName(component), StringComparison.OrdinalIgnoreCase)
-            && candidate.Usages.Any(usage => IsBaseGameUsage(database, usage)));
-        if (mesh is not null || component is not PreviewActorModelComponent.Body)
+        string preferredName = GetMeshName(component);
+        string fallbackName = component is PreviewActorModelComponent.Body
+            ? game switch
+            {
+                MEGame.LE1 or MEGame.ME1 => "QRN_FAC_ARM_LGTa_MDL",
+                MEGame.LE2 or MEGame.ME2 => "QRN_TLI_LGTa_MDL",
+                _ => "QRN_ARM_TLIa_MDL"
+            }
+            : null;
+
+        MeshRecord fallbackMatch = null;
+        foreach (MeshRecord candidate in meshes)
         {
-            return mesh;
+            if (string.Equals(candidate.MeshName, preferredName, StringComparison.OrdinalIgnoreCase)
+                && candidate.Usages.Any(usage => IsBaseGameUsage(database, usage)))
+            {
+                return candidate;
+            }
+
+            if (fallbackName is not null && fallbackMatch is null
+                && string.Equals(candidate.MeshName, fallbackName, StringComparison.OrdinalIgnoreCase))
+            {
+                fallbackMatch = candidate;
+            }
         }
 
-        string fallbackName = game switch
-        {
-            MEGame.LE1 or MEGame.ME1 => "QRN_FAC_ARM_LGTa_MDL",
-            MEGame.LE2 or MEGame.ME2 => "QRN_TLI_LGTa_MDL",
-            _ => "QRN_ARM_TLIa_MDL"
-        };
-        return meshes.FirstOrDefault(candidate =>
-            string.Equals(candidate.MeshName, fallbackName, StringComparison.OrdinalIgnoreCase));
+        return fallbackMatch;
     }
 
     public static IEnumerable<MeshUsage> GetUsages(MeshRecord mesh, AssetDB database, bool baseGameOnly)
@@ -103,6 +114,8 @@ public static class PreviewActorModelDefaults
         }
 
         string contentDirectory = database.ContentDir[directoryKey];
-        return !contentDirectory.Contains("DLC", StringComparison.OrdinalIgnoreCase);
+        return !string.IsNullOrEmpty(contentDirectory)
+               && !string.Equals(contentDirectory, "Unknown", StringComparison.OrdinalIgnoreCase)
+               && !contentDirectory.Contains("DLC", StringComparison.OrdinalIgnoreCase);
     }
 }
