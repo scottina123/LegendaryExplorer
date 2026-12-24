@@ -89,6 +89,8 @@ public partial class LevelEditor
         LevelLiveMaterialEditor.LiveMaterialPreviewChanged -= LevelLiveMaterialEditor_PreviewChanged;
         LevelLiveMaterialEditor.Dispose();
         LevelMorphEditor.Dispose();
+        LevelEditorMetadata?.Dispose();
+        LevelEditorInterpreter?.Dispose();
         DisposeForkLandingPage();
     }
 

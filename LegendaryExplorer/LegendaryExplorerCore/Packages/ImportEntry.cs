@@ -190,7 +190,7 @@ namespace LegendaryExplorerCore.Packages
             {
                 var reversedHeader = _header;
                 reversedHeader.ReverseEndianness();
-                MemoryMarshal.Write(buff, in _header);
+                MemoryMarshal.Write(buff, in reversedHeader);
             }
             return buff;
         }

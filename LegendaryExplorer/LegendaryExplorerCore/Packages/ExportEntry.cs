@@ -252,7 +252,7 @@ namespace LegendaryExplorerCore.Packages
             }
 
             int dataSize = _commonHeaderFields._dataSize;
-            DeserializeHeader(new EndianReader(value));
+            DeserializeHeader(new EndianReader(value) { Endian = _fileRef.Endian });
             _commonHeaderFields._dataSize = dataSize; //should never be altered by Header overwrite
 
             //new header may have changed link or name

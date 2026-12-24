@@ -10,6 +10,7 @@
     mc:Ignorable="d" 
     d:DataContext="{Binding RelativeSource={RelativeSource Self}}"
     Loaded="MetadataEditor_Loaded"
+    Unloaded="MetadataEditor_Unloaded"
     xmlns:packages="clr-namespace:LegendaryExplorerCore.Packages;assembly=LegendaryExplorerCore"
     xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
     xmlns:sharedUi="clr-namespace:LegendaryExplorer.SharedUI"
@@ -163,7 +164,6 @@
                          VerticalAlignment="Center"
                          Style="{StaticResource MetadataTextboxStyle}"
                          TextChanged="InfoTab_Objectname_TextBox_TextChanged"
-                         KeyUp="InfoTab_Objectname_TextBox_KeyUp"
                          PreviewKeyDown="InfoTab_Objectname_TextBox_PreviewKeyDown"
                          LostFocus="InfoTab_Objectname_TextBox_LostFocus"
                          GotFocus="InfoTab_Objectname_TextBox_GotFocus"
@@ -181,7 +181,8 @@
                         <ListBox Name="InfoTab_ObjectnameSuggestions_ListBox"
                                  ItemsSource="{Binding ObjectNameSuggestions}"
                                  PreviewMouseLeftButtonDown="InfoTab_ObjectnameSuggestions_ListBox_PreviewMouseLeftButtonDown"
-                                 SelectionChanged="InfoTab_ObjectnameSuggestions_ListBox_SelectionChanged"
+                                 PreviewMouseLeftButtonUp="InfoTab_ObjectnameSuggestions_ListBox_PreviewMouseLeftButtonUp"
+                                 LostMouseCapture="ClearSaveButtonClickFlags"
                                  ScrollViewer.CanContentScroll="True"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto"/>
                     </Border>
@@ -192,6 +193,7 @@
                     Padding="8,2"
                     VerticalAlignment="Center"
                     PreviewMouseLeftButtonDown="InfoTab_ObjectnameSave_Button_PreviewMouseLeftButtonDown"
+                    LostMouseCapture="ClearSaveButtonClickFlags"
                     Click="InfoTab_ObjectnameCommit_Button_Click"
                     ToolTip="Save the typed object name immediately">
                 Save
@@ -217,6 +219,7 @@
                     Padding="8,2"
                     VerticalAlignment="Center"
                     PreviewMouseLeftButtonDown="InfoTab_ObjectnameIndexCommit_Button_PreviewMouseLeftButtonDown"
+                    LostMouseCapture="ClearSaveButtonClickFlags"
                     Click="InfoTab_ObjectnameIndexCommit_Button_Click"
                     ToolTip="Save the typed object index immediately">
                 Save
@@ -245,13 +248,6 @@
                 <ColumnDefinition Width="8"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <ComboBox Name="InfoTab_Class_ComboBox" VerticalAlignment="Center" Grid.Column="0"
-                      ItemsPanel="{StaticResource VSP}" GotFocus="InfoTab_Class_ComboBox_GotFocus"
-                      SelectionChanged="Info_ClassComboBox_SelectionChanged" IsTextSearchEnabled="True" TextSearch.TextPath="UIndex"
-                      ToolTip="Class for this entry&#10;Type a UIndex value to automatically select it"
-                      ScrollViewer.CanContentScroll="True" ScrollViewer.IsDeferredScrollingEnabled="True"
-                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                       ItemsSource="{Binding AllClassesList, Mode=OneTime}" Visibility="Collapsed"/>
             <TextBox Name="InfoTab_ClassDisplay_TextBox"
                      Grid.Column="0"
                      VerticalAlignment="Center"
@@ -281,6 +277,7 @@
                     Padding="8,2"
                     VerticalAlignment="Center"
                     PreviewMouseLeftButtonDown="InfoTab_ClassUIndexCommit_Button_PreviewMouseLeftButtonDown"
+                    LostMouseCapture="ClearSaveButtonClickFlags"
                     Click="InfoTab_ClassUIndexCommit_Button_Click"
                     ToolTip="Save the typed class number immediately">
                 Save
@@ -306,14 +303,6 @@
                 <ColumnDefinition Width="8"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <ComboBox Name="InfoTab_Superclass_ComboBox" VerticalAlignment="Center" Grid.Column="0"
-                      ItemsPanel="{StaticResource VSP}" GotFocus="InfoTab_Superclass_ComboBox_GotFocus"
-                      SelectionChanged="Info_SuperClassComboBox_SelectionChanged"
-                      IsTextSearchEnabled="True" TextSearch.TextPath="UIndex"
-                      ToolTip="Superclass for this entry&#10;Type a UIndex value to automatically select it"
-                      ScrollViewer.CanContentScroll="True" ScrollViewer.IsDeferredScrollingEnabled="True"
-                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                       ItemsSource="{Binding AllSuperClassesList, Mode=OneTime}" Visibility="Collapsed"/>
             <TextBox Name="InfoTab_SuperclassDisplay_TextBox"
                      Grid.Column="0"
                      VerticalAlignment="Center"
@@ -343,6 +332,7 @@
                     Padding="8,2"
                     VerticalAlignment="Center"
                     PreviewMouseLeftButtonDown="InfoTab_SuperclassUIndexCommit_Button_PreviewMouseLeftButtonDown"
+                    LostMouseCapture="ClearSaveButtonClickFlags"
                     Click="InfoTab_SuperclassUIndexCommit_Button_Click"
                     ToolTip="Save the typed superclass number immediately">
                 Save
@@ -359,14 +349,6 @@
                 <ColumnDefinition Width="8"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <ComboBox Name="InfoTab_PackageLink_ComboBox" VerticalAlignment="Center" Grid.Column="0"
-                      ItemsPanel="{StaticResource VSP}" GotFocus="InfoTab_PackageLink_ComboBox_GotFocus"
-                      SelectionChanged="Info_PackageLinkClassComboBox_SelectionChanged"
-                      IsTextSearchEnabled="True" TextSearch.TextPath="UIndex"
-                      ToolTip="Parent for this entry&#10;Set to 0 to make this item a top level entry&#10;Type a UIndex value to automatically select it"
-                      ScrollViewer.CanContentScroll="True" ScrollViewer.IsDeferredScrollingEnabled="True"
-                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                       ItemsSource="{Binding AllEntriesList, Mode=OneTime}" Visibility="Collapsed"/>
             <TextBox Name="InfoTab_PackageLinkDisplay_TextBox"
                      Grid.Column="0"
                      VerticalAlignment="Center"
@@ -396,6 +378,7 @@
                     Padding="8,2"
                     VerticalAlignment="Center"
                     PreviewMouseLeftButtonDown="InfoTab_PackageLinkUIndexCommit_Button_PreviewMouseLeftButtonDown"
+                    LostMouseCapture="ClearSaveButtonClickFlags"
                     Click="InfoTab_PackageLinkUIndexCommit_Button_Click"
                     ToolTip="Save the typed link number immediately">
                 Save
@@ -421,14 +404,6 @@
                 <ColumnDefinition Width="8"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <ComboBox Name="InfoTab_Archetype_ComboBox" VerticalAlignment="Center" Grid.Column="0"
-                      ItemsPanel="{StaticResource VSP}"  GotFocus="InfoTab_Archetype_ComboBox_GotFocus"
-                      SelectionChanged="Info_ArchetypeComboBox_SelectionChanged"
-                      IsTextSearchEnabled="True" TextSearch.TextPath="UIndex"
-                      ToolTip="Archetype for this entry&#10;Set to 0 to indicate no archetype&#10;Type a UIndex value to automatically select it"
-                      ScrollViewer.CanContentScroll="True" ScrollViewer.IsDeferredScrollingEnabled="True"
-                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                       ItemsSource="{Binding AllEntriesList, Mode=OneTime}" Visibility="Collapsed"/>
             <TextBox Name="InfoTab_ArchetypeDisplay_TextBox"
                      Grid.Column="0"
                      VerticalAlignment="Center"
@@ -458,6 +433,7 @@
                     Padding="8,2"
                     VerticalAlignment="Center"
                     PreviewMouseLeftButtonDown="InfoTab_ArchetypeUIndexCommit_Button_PreviewMouseLeftButtonDown"
+                    LostMouseCapture="ClearSaveButtonClickFlags"
                     Click="InfoTab_ArchetypeUIndexCommit_Button_Click"
                     ToolTip="Save the typed archetype number immediately">
                 Save

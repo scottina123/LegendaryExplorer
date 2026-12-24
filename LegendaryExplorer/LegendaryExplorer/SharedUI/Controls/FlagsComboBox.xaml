@@ -24,8 +24,7 @@
             <ComboBox.ItemTemplate>
                 <DataTemplate>
                     <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                              Checked="CheckBox_CheckedChanged"
-                              Unchecked="CheckBox_CheckedChanged"
+                              Click="CheckBox_Click"
                               Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"
                               Background="Transparent"
                               Padding="4,2">

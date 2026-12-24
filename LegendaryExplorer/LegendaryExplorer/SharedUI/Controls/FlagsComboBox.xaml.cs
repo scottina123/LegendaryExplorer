@@ -114,9 +114,9 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private static void OnSelectedValueChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
-            if (d is FlagsComboBox control && e.NewValue is string newValue)
+            if (d is FlagsComboBox control && !control._isUpdatingSelection)
             {
-                control.SetSelectedFromString(newValue);
+                control.SetSelectedFromString(e.NewValue as string);
             }
         }
 
@@ -172,6 +172,32 @@ namespace LegendaryExplorer.SharedUI.Controls
             RefreshItems();
         }
 
+        /// <summary>
+        /// Updates selection directly from a predicate without string splitting or triggering <see cref="ItemSelectionChanged"/>.
+        /// </summary>
+        public void SetSelectedItems(Predicate<object> isSelected)
+        {
+            _isUpdatingSelection = true;
+            try
+            {
+                foreach (var item in _selectableItems)
+                {
+                    item.IsSelected = isSelected != null && isSelected(item.Item);
+                }
+
+                string selectedValue = SelectedText;
+                if (!string.Equals(SelectedValue, selectedValue, StringComparison.Ordinal))
+                {
+                    SetCurrentValue(SelectedValueProperty, selectedValue);
+                }
+                OnPropertyChanged(nameof(SelectedText));
+            }
+            finally
+            {
+                _isUpdatingSelection = false;
+            }
+        }
+
         private void SetSelectedFromString(string value)
         {
             _isUpdatingSelection = true;
@@ -206,6 +232,11 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private void SelectableItem_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
+            if (_isUpdatingSelection)
+            {
+                return;
+            }
+
             if (e.PropertyName == nameof(SelectableItem.IsSelected))
             {
                 UpdateSelectedValueFromItems();
@@ -213,16 +244,16 @@ namespace LegendaryExplorer.SharedUI.Controls
             }
         }
 
-        private void CheckBox_CheckedChanged(object sender, RoutedEventArgs e)
+        private void CheckBox_Click(object sender, RoutedEventArgs e)
         {
             if (_isUpdatingSelection) return;
-            
+
+            UpdateSelectedValueFromItems();
+            OnPropertyChanged(nameof(SelectedText));
             if (sender is CheckBox checkBox && checkBox.DataContext is SelectableItem selectableItem)
             {
                 ItemSelectionChanged?.Invoke(this, new ItemSelectionChangedEventArgs(selectableItem.Item, selectableItem.IsSelected));
             }
-            UpdateSelectedValueFromItems();
-            OnPropertyChanged(nameof(SelectedText));
         }
 
         private void UpdateSelectedValueFromItems()

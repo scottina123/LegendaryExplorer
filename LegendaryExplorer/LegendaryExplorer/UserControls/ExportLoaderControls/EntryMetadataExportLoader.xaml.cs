@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -10,8 +10,8 @@ using System.Windows.Threading;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
+using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.Tools.PackageEditor;
-using LegendaryExplorerCore.Gammtek.Extensions.Collections.Generic;
 using LegendaryExplorerCore.Gammtek.IO;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Kismet;
@@ -20,9 +20,6 @@ using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
 using LegendaryExplorerCore.Unreal;
-using LegendaryExplorerCore.UnrealScript.Documentation;
-using LegendaryExplorer.SharedUI.Controls;
-using System.Windows.Controls.Primitives;
 using static LegendaryExplorerCore.Unreal.UnrealFlags;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
@@ -33,9 +30,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
     /// </summary>
     public partial class EntryMetadataExportLoader : ExportLoaderControl
     {
-        //This is a ExportLoaderControl as it can technically function as one. It can also function as an ImportLoader. Given that there is really no other
-        //use for loading imports into an editor I am going to essentially just add the required load methods in this loader.
-
+        // This is an ExportLoaderControl as it can technically function as one. It can also function as an ImportLoader.
         private const int HEADER_OFFSET_EXP_IDXCLASS = 0x0;
         private const int HEADER_OFFSET_EXP_IDXSUPERCLASS = 0x4;
         private const int HEADER_OFFSET_EXP_IDXLINK = 0x8;
@@ -44,12 +39,20 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private const int HEADER_OFFSET_EXP_IDXARCHETYPE = 0x14;
         private const int HEADER_OFFSET_EXP_OBJECTFLAGS = 0x18;
 
-        private const int HEADER_OFFSET_EXP_UNKNOWN1 = 0x1C;
-
+        private const int HEADER_OFFSET_IMP_IDXPACKAGEFILE = 0x0;
         private const int HEADER_OFFSET_IMP_IDXCLASSNAME = 0x8;
         private const int HEADER_OFFSET_IMP_IDXLINK = 0x10;
         private const int HEADER_OFFSET_IMP_IDXOBJECTNAME = 0x14;
-        private const int HEADER_OFFSET_IMP_IDXPACKAGEFILE = 0x0;
+        private const int HEADER_OFFSET_IMP_INDEXVALUE = 0x18;
+
+        private const int MaxObjectNameSuggestions = 50;
+
+        private static readonly GridLength StandardRowHeight = new(24);
+        private static readonly GridLength CollapsedRowHeight = new(0);
+
+        private static readonly EObjectFlags[] AllObjectFlags = Enums.GetValues<EObjectFlags>().Distinct().ToArray();
+        private static readonly EExportFlags[] AllExportFlags = Enums.GetValues<EExportFlags>().Distinct().ToArray();
+        private static readonly EPackageFlags[] AllPackageFlags = Enums.GetValues<EPackageFlags>().Distinct().ToArray();
 
         private IEntry _currentLoadedEntry;
         public IEntry CurrentLoadedEntry
@@ -57,11 +60,20 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             get => _currentLoadedEntry;
             private set
             {
-                if (SetProperty(ref _currentLoadedEntry, value))
+                bool changed = SetProperty(ref _currentLoadedEntry, value);
+                CurrentLoadedExport = value as ExportEntry;
+                if (changed)
                 {
                     OnCurrentLoadedEntryChanged();
                 }
             }
+        }
+
+        private string _documentationString = "No entry loaded!";
+        public string DocumentationString
+        {
+            get => _documentationString;
+            set => SetProperty(ref _documentationString, value);
         }
 
         public void OnCurrentLoadedEntryChanged()
@@ -79,14 +91,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private byte[] OriginalHeader;
 
-        public ObservableCollectionExtended<object> AllEntriesList { get; } = new();
-        public ObservableCollectionExtended<object> AllClassesList { get; } = new();
-        /// <summary>
-        /// Functions can list other functions as superclass so you cannot only display a list of classes
-        /// </summary>
-        public ObservableCollectionExtended<object> AllSuperClassesList { get; } = new();
         public ObservableCollectionExtended<IndexedName> ObjectNameSuggestions { get; } = new();
-        public int CurrentObjectNameIndex { get; private set; }
+        public int CurrentObjectNameIndex { get; private set; } = -1;
+        private int _pendingImportClassNameIndex = -1;
+        private int _pendingImportPackageFileNameIndex = -1;
+
+        private ObservableCollectionExtended<IndexedName> _fallbackNamesList;
+        private IMEPackage _fallbackNamesPackage;
 
         private bool _isObjectNameSuggestionsOpen;
         public bool IsObjectNameSuggestionsOpen
@@ -97,10 +108,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private ReadOptimizedByteProvider headerByteProvider;
         private bool loadingNewData;
-        private TextBox ClassDisplayTextBox => (TextBox)FindName("InfoTab_ClassDisplay_TextBox");
-        private TextBox SuperclassDisplayTextBox => (TextBox)FindName("InfoTab_SuperclassDisplay_TextBox");
-        private TextBox PackageLinkDisplayTextBox => (TextBox)FindName("InfoTab_PackageLinkDisplay_TextBox");
-        private TextBox ArchetypeDisplayTextBox => (TextBox)FindName("InfoTab_ArchetypeDisplay_TextBox");
+        private bool? _isShowingExportLayout;
+        private bool _isShowingPackageFlags = true;
+        private Window _hostWindow;
+        private bool _isDisposed;
+
         private bool _objectNameSaveButtonClickInProgress;
         private bool _objectNameSuggestionClickInProgress;
         private bool _objectIndexSaveButtonClickInProgress;
@@ -114,6 +126,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             get => (bool)GetValue(SubstituteImageForHexBoxProperty);
             set => SetValue(SubstituteImageForHexBoxProperty, value);
         }
+
         public static readonly DependencyProperty SubstituteImageForHexBoxProperty = DependencyProperty.Register(
             nameof(SubstituteImageForHexBox), typeof(bool), typeof(EntryMetadataExportLoader), new PropertyMetadata(false, SubstituteImageForHexBoxChangedCallback));
 
@@ -134,6 +147,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private bool _hexChanged;
         private int _exportFlagsOffset;
+        private int _packageFlagsOffset = -1;
 
         public bool HexChanged
         {
@@ -158,27 +172,59 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void SaveHexChanges()
         {
+            if (CurrentLoadedEntry == null || headerByteProvider == null)
+            {
+                return;
+            }
+
+            ReadOnlySpan<byte> bytes = GetHeaderBytes();
+            if (!TryValidatePendingHeader(CurrentLoadedEntry, bytes, out string validationError))
+            {
+                MessageBox.Show(validationError);
+                return;
+            }
+
             var packageEditorWindow = FindAncestor<PackageEditorWindow>(this);
             TabControl activeTabControl = packageEditorWindow?.FindName("EditorTabs") as TabControl ?? FindAncestor<TabControl>(this);
             int? selectedTabIndex = activeTabControl?.SelectedIndex;
+            IEntry savedEntry = CurrentLoadedEntry;
 
-            var bytes = GetHeaderBytes();
-            ExportEntry oldParent = null;
-            if (CurrentLoadedEntry is ExportEntry currentExport)
+            ExportEntry oldParent = CurrentLoadedEntry is ExportEntry currentExport
+                ? currentExport.Parent as ExportEntry
+                : null;
+
+            try
             {
-                oldParent = currentExport.Parent as ExportEntry;
+                CurrentLoadedEntry.SetHeaderValuesFromByteArray(bytes.ToArray());
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to save header changes:\n\n{ex.Message}");
+                return;
             }
 
-            CurrentLoadedEntry.SetHeaderValuesFromByteArray(bytes.ToArray());
             switch (CurrentLoadedEntry)
             {
                 case ExportEntry exportEntry:
                     if (oldParent != exportEntry.Parent)
                     {
-                        foreach (ExportEntry movedExport in KismetHelper.MoveConnectedSequenceObjects(exportEntry, oldParent, exportEntry.Parent as ExportEntry))
+                        if (exportEntry.idxLink < 0)
                         {
-                            MatineeHelper.RemoveFromParentInterpList(movedExport, oldParent);
-                            MatineeHelper.AddToParentInterpList(movedExport);
+                            // Moving an export under an ImportEntry parent: detach from old export parent's
+                            // sequence/interp lists without letting MoveConnectedSequenceObjects overwrite idxLink to 0.
+                            if (oldParent != null)
+                            {
+                                KismetHelper.SynchronizeSequenceObjectMembership(exportEntry, oldParent, null);
+                                MatineeHelper.RemoveFromParentInterpList(exportEntry, oldParent);
+                            }
+                        }
+                        else
+                        {
+                            foreach (ExportEntry movedExport in KismetHelper.MoveConnectedSequenceObjects(exportEntry, oldParent, exportEntry.Parent as ExportEntry))
+                            {
+                                MatineeHelper.RemoveFromParentInterpList(movedExport, oldParent);
+                                MatineeHelper.AddToParentInterpList(movedExport);
+                            }
                         }
                     }
 
@@ -189,16 +235,273 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     break;
             }
 
-            if (activeTabControl != null && selectedTabIndex is int selectedIndex)
+            if (activeTabControl != null && selectedTabIndex is int selectedIndex && selectedIndex >= 0)
             {
                 activeTabControl.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
                 {
-                    if (activeTabControl.Items.Count > selectedIndex)
+                    if (!_isDisposed
+                        && ReferenceEquals(CurrentLoadedEntry, savedEntry)
+                        && selectedIndex < activeTabControl.Items.Count
+                        && activeTabControl.Items[selectedIndex] is TabItem tab
+                        && tab.IsEnabled
+                        && tab.Visibility == Visibility.Visible)
                     {
                         activeTabControl.SelectedIndex = selectedIndex;
                     }
                 }));
             }
+        }
+
+        private static bool TryValidatePendingHeader(IEntry entry, ReadOnlySpan<byte> bytes, out string error)
+        {
+            error = null;
+            IMEPackage pcc = entry.FileRef;
+            if (pcc == null)
+            {
+                error = "The loaded entry has no associated package.";
+                return false;
+            }
+
+            if (entry is ImportEntry)
+            {
+                if (bytes.Length != ImportEntry.HeaderLength)
+                {
+                    error = $"Import header must be exactly {ImportEntry.HeaderLength} bytes (currently {bytes.Length} bytes).";
+                    return false;
+                }
+
+                int idxPackageFile = EndianReader.ToInt32(bytes, HEADER_OFFSET_IMP_IDXPACKAGEFILE, pcc.Endian);
+                int idxClassName = EndianReader.ToInt32(bytes, HEADER_OFFSET_IMP_IDXCLASSNAME, pcc.Endian);
+                int idxLink = EndianReader.ToInt32(bytes, HEADER_OFFSET_IMP_IDXLINK, pcc.Endian);
+                int idxObjectName = EndianReader.ToInt32(bytes, HEADER_OFFSET_IMP_IDXOBJECTNAME, pcc.Endian);
+
+                if (!pcc.IsName(idxPackageFile))
+                {
+                    error = $"Package file name index {idxPackageFile} is out of range for this package's name table.";
+                    return false;
+                }
+
+                int noneNameIndex = pcc.findName("None");
+                if (noneNameIndex >= 0 && idxPackageFile == noneNameIndex)
+                {
+                    error = "Cannot set Package File to 'None', this is not allowed by the game engine.";
+                    return false;
+                }
+
+                if (!pcc.IsName(idxClassName))
+                {
+                    error = $"Class name index {idxClassName} is out of range for this package's name table.";
+                    return false;
+                }
+
+                if (!pcc.IsName(idxObjectName))
+                {
+                    error = $"Object name index {idxObjectName} is out of range for this package's name table.";
+                    return false;
+                }
+
+                if (WouldCreateLinkCycle(entry, idxLink))
+                {
+                    error = "Cannot link to self or a descendant, this would create an infinite parent cycle.";
+                    return false;
+                }
+
+                return true;
+            }
+
+            if (entry is ExportEntry exportEntry)
+            {
+                if (!TryGetExportDynamicOffsets(exportEntry, bytes, out _, out _, out int packageGuidOffset, out int packageFlagsOffset))
+                {
+                    error = "Export header length or internal counts (ComponentMap / GenerationNetObjectCount) are invalid.";
+                    return false;
+                }
+
+                int expectedLength = packageFlagsOffset >= 0 ? packageFlagsOffset + 4 : packageGuidOffset + 16;
+                if (bytes.Length != expectedLength)
+                {
+                    error = $"Export header must be exactly {expectedLength} bytes for its current counts (currently {bytes.Length} bytes).";
+                    return false;
+                }
+
+                int idxClass = EndianReader.ToInt32(bytes, HEADER_OFFSET_EXP_IDXCLASS, pcc.Endian);
+                int idxSuperClass = EndianReader.ToInt32(bytes, HEADER_OFFSET_EXP_IDXSUPERCLASS, pcc.Endian);
+                int idxLink = EndianReader.ToInt32(bytes, HEADER_OFFSET_EXP_IDXLINK, pcc.Endian);
+                int idxObjectName = EndianReader.ToInt32(bytes, HEADER_OFFSET_EXP_IDXOBJECTNAME, pcc.Endian);
+
+                if (!pcc.IsName(idxObjectName))
+                {
+                    error = $"Object name index {idxObjectName} is out of range for this package's name table.";
+                    return false;
+                }
+
+                if (idxClass == exportEntry.UIndex)
+                {
+                    error = "Cannot set class to self, this will cause infinite recursion in game.";
+                    return false;
+                }
+
+                if (WouldCreateSuperclassCycle(exportEntry, idxSuperClass))
+                {
+                    error = "Cannot set superclass to self or a subclass, this will cause infinite recursion in game.";
+                    return false;
+                }
+
+                if (WouldCreateLinkCycle(exportEntry, idxLink))
+                {
+                    error = "Cannot link to self or a descendant, this would create an infinite parent cycle.";
+                    return false;
+                }
+
+                return true;
+            }
+
+            return true;
+        }
+
+        private static bool TryGetExportDynamicOffsets(
+            ExportEntry exportEntry,
+            ReadOnlySpan<byte> header,
+            out int exportFlagsOffset,
+            out int generationNetObjectCount,
+            out int packageGuidOffset,
+            out int packageFlagsOffset)
+        {
+            exportFlagsOffset = 40;
+            generationNetObjectCount = 0;
+            packageGuidOffset = -1;
+            packageFlagsOffset = -1;
+
+            if (exportEntry?.FileRef == null || header.Length < 40)
+            {
+                return false;
+            }
+
+            Endian endian = exportEntry.FileRef.Endian;
+            if (exportEntry.HasComponentMap)
+            {
+                if (header.Length < 44)
+                {
+                    return false;
+                }
+
+                int componentCount = EndianReader.ToInt32(header, 40, endian);
+                if (componentCount < 0 || (long)componentCount * 12 > header.Length - 44)
+                {
+                    return false;
+                }
+
+                exportFlagsOffset = 44 + componentCount * 12;
+            }
+
+            if (exportFlagsOffset + 8 > header.Length)
+            {
+                return false;
+            }
+
+            int genCount = EndianReader.ToInt32(header, exportFlagsOffset + 4, endian);
+            if (genCount < 0 || (long)genCount * 4 > header.Length - (exportFlagsOffset + 8))
+            {
+                return false;
+            }
+
+            generationNetObjectCount = genCount;
+            packageGuidOffset = exportFlagsOffset + 8 + genCount * 4;
+            if (packageGuidOffset + 16 > header.Length)
+            {
+                return false;
+            }
+
+            bool hasPackageFlags = !(exportEntry.FileRef.Platform is MEPackage.GamePlatform.Xenon && exportEntry.FileRef.Game is MEGame.ME1);
+            if (hasPackageFlags)
+            {
+                if (packageGuidOffset + 20 > header.Length)
+                {
+                    return false;
+                }
+
+                packageFlagsOffset = packageGuidOffset + 16;
+            }
+
+            return true;
+        }
+
+        private static bool WouldCreateLinkCycle(IEntry entry, int newLinkUIndex)
+        {
+            if (entry == null || newLinkUIndex == 0)
+            {
+                return false;
+            }
+
+            if (newLinkUIndex == entry.UIndex)
+            {
+                return true;
+            }
+
+            IMEPackage pcc = entry.FileRef;
+            if (pcc == null)
+            {
+                return false;
+            }
+
+            int maxSteps = pcc.ImportCount + pcc.ExportCount + 1;
+            int current = newLinkUIndex;
+            int steps = 0;
+            while (current != 0 && steps++ < maxSteps)
+            {
+                if (current == entry.UIndex)
+                {
+                    return true;
+                }
+
+                if (!pcc.TryGetEntry(current, out IEntry ancestor))
+                {
+                    break;
+                }
+
+                current = ancestor.idxLink;
+            }
+
+            return false;
+        }
+
+        private static bool WouldCreateSuperclassCycle(ExportEntry exportEntry, int newSuperclassUIndex)
+        {
+            if (exportEntry == null || newSuperclassUIndex == 0)
+            {
+                return false;
+            }
+
+            if (newSuperclassUIndex == exportEntry.UIndex)
+            {
+                return true;
+            }
+
+            IMEPackage pcc = exportEntry.FileRef;
+            if (pcc == null)
+            {
+                return false;
+            }
+
+            int maxSteps = pcc.ExportCount + 1;
+            int current = newSuperclassUIndex;
+            int steps = 0;
+            while (current != 0 && steps++ < maxSteps)
+            {
+                if (current == exportEntry.UIndex)
+                {
+                    return true;
+                }
+
+                if (!pcc.TryGetUExport(current, out ExportEntry superExport))
+                {
+                    break;
+                }
+
+                current = superExport.idxSuperClass;
+            }
+
+            return false;
         }
 
         private static T FindAncestor<T>(DependencyObject dependencyObject) where T : DependencyObject
@@ -224,93 +527,25 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
-        public string DocumentationString { get; set; } = "No entry loaded!";
-
         public override bool CanParse(ExportEntry exportEntry) => true;
 
         public void RefreshAllEntriesList(IMEPackage pcc)
         {
             if (pcc is null)
             {
-                AllEntriesList.ClearEx();
-                AllClassesList.ClearEx();
+                ClearFallbackNamesList();
                 return;
             }
-            var allEntriesNew = new List<object>();
-            var allClassesNew = new List<object>();
-            for (int i = pcc.Imports.Count - 1; i >= 0; i--)
+
+            if (_fallbackNamesPackage == pcc && _fallbackNamesList != null)
             {
-                allEntriesNew.Add(pcc.Imports[i]);
-                if (pcc.Imports[i].IsClass)
-                {
-                    allClassesNew.Add(pcc.Imports[i]);
-                }
-            }
-            allEntriesNew.Add(ZeroUIndexClassEntry.Instance);
-            allClassesNew.Add(ZeroUIndexClassEntry.Instance);
-            foreach (ExportEntry exp in pcc.Exports)
-            {
-                allEntriesNew.Add(exp);
-                if (exp.IsClass)
-                {
-                    allClassesNew.Add(exp);
-                }
-            }
-            AllEntriesList.ReplaceAll(allEntriesNew);
-            AllClassesList.ReplaceAll(allClassesNew);
-        }
-
-        private void RefreshSuperclassOptions(ExportEntry export)
-        {
-            var allSuperclassesNew = new List<object>();
-            if (export != null && export.ClassName is "Class" or "State" or "Function") // Others cannot use SuperClass
-            {
-                var isClass = export.ClassName == "Class";
-                var isState = export.ClassName == "State";
-                var isFunc = export.ClassName == "Function";
-
-                var pcc = export.FileRef;
-                for (int i = pcc.Imports.Count - 1; i >= 0; i--)
-                {
-                    if (pcc.Imports[i].IsClass && isClass)
-                    {
-                        allSuperclassesNew.Add(pcc.Imports[i]);
-                    }
-                    if (pcc.Imports[i].ClassName == "State" && isState)
-                    {
-                        allSuperclassesNew.Add(pcc.Imports[i]);
-                    }
-                    if (pcc.Imports[i].ClassName == "Function" && isFunc)
-                    {
-                        allSuperclassesNew.Add(pcc.Imports[i]);
-                    }
-                }
-
-                allSuperclassesNew.Add(ZeroUIndexClassEntry.Instance);
-                foreach (ExportEntry exp in pcc.Exports)
-                {
-                    if (exp.IsClass && isClass)
-                    {
-                        allSuperclassesNew.Add(exp);
-                    }
-
-                    if (exp.ClassName is "State" && isState)
-                    {
-                        allSuperclassesNew.Add(exp);
-                    }
-
-                    if (exp.ClassName is "Function" && isFunc)
-                    {
-                        allSuperclassesNew.Add(exp);
-                    }
-                }
-            }
-            else
-            {
-                allSuperclassesNew.Add(ZeroUIndexClassEntry.Instance);
+                RebuildFallbackNamesList(pcc);
             }
 
-            AllSuperClassesList.ReplaceAll(allSuperclassesNew);
+            if (CurrentLoadedEntry?.FileRef == pcc && headerByteProvider != null)
+            {
+                UpdateAllEntryDisplayTexts();
+            }
         }
 
         public override void PopOut()
@@ -324,47 +559,108 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     Width = 780,
                     Title = $"{export.UIndex} {export.InstancedFullPath} - {export.FileRef.FilePath}"
                 };
-                mde.RefreshAllEntriesList(CurrentLoadedEntry.FileRef);
                 elhw.Show();
+            }
+        }
+
+        private void ApplyEntryLayout(bool isExport, bool showPackageFlags = true)
+        {
+            if (_isShowingExportLayout != isExport)
+            {
+                GridLength exportRow = isExport ? StandardRowHeight : CollapsedRowHeight;
+                GridLength importRow = isExport ? CollapsedRowHeight : StandardRowHeight;
+
+                Row_Archetype.Height = exportRow;
+                Row_ExpClass.Height = exportRow;
+                Row_Superclass.Height = exportRow;
+                Row_ImpClass.Height = importRow;
+                Row_Packagefile.Height = importRow;
+                Row_ObjectFlags.Height = exportRow;
+                Row_ExportDataSize.Height = exportRow;
+                Row_ExportDataOffsetDec.Height = exportRow;
+                Row_ExportDataOffsetHex.Height = exportRow;
+                Row_ExportExportFlags.Height = exportRow;
+                Row_ExportGenerationNetObjectCount.Height = exportRow;
+                Row_ExportGUID.Height = exportRow;
+
+                InfoTab_Link_TextBlock.Text = isExport ? "0x08 Link:" : "0x10 Link:";
+                InfoTab_ObjectName_TextBlock.Text = isExport ? "0x0C Object name:" : "0x14 Object name:";
+
+                _isShowingExportLayout = isExport;
+                _isShowingPackageFlags = !isExport || !showPackageFlags; // force update below
+            }
+
+            bool effectiveShowPackageFlags = isExport && showPackageFlags;
+            if (_isShowingPackageFlags != effectiveShowPackageFlags)
+            {
+                Row_ExportPackageFlags.Height = effectiveShowPackageFlags ? StandardRowHeight : CollapsedRowHeight;
+                _isShowingPackageFlags = effectiveShowPackageFlags;
+            }
+        }
+
+        private void EnsureFlagItemsSourcesInitialized(bool includePackageFlags)
+        {
+            if (!ReferenceEquals(InfoTab_Flags_ComboBox.ItemsSource, AllObjectFlags))
+            {
+                InfoTab_Flags_ComboBox.ItemsSource = AllObjectFlags;
+            }
+
+            if (!ReferenceEquals(InfoTab_ExportFlags_ComboBox.ItemsSource, AllExportFlags))
+            {
+                InfoTab_ExportFlags_ComboBox.ItemsSource = AllExportFlags;
+            }
+
+            if (includePackageFlags)
+            {
+                if (!ReferenceEquals(InfoTab_PackageFlags_ComboBox.ItemsSource, AllPackageFlags))
+                {
+                    InfoTab_PackageFlags_ComboBox.ItemsSource = AllPackageFlags;
+                }
+            }
+            else if (InfoTab_PackageFlags_ComboBox.ItemsSource != null)
+            {
+                InfoTab_PackageFlags_ComboBox.ItemsSource = null;
             }
         }
 
         public override void LoadExport(ExportEntry exportEntry)
         {
+            if (exportEntry == null)
+            {
+                UnloadEntry();
+                return;
+            }
+
+            bool wasSameEntry = ReferenceEquals(_currentLoadedEntry, exportEntry);
             loadingNewData = true;
-            byte[] header = exportEntry.GenerateHeader();
             try
             {
-                Row_Archetype.Height = new GridLength(24);
-                Row_ExpClass.Height = new GridLength(24);
-                Row_Superclass.Height = new GridLength(24);
-                Row_ImpClass.Height = new GridLength(0);
-                Row_ExpClass.Height = new GridLength(24);
-                Row_Packagefile.Height = new GridLength(0);
-                Row_ObjectFlags.Height = new GridLength(24);
-                Row_ExportDataSize.Height = new GridLength(24);
-                Row_ExportDataOffsetDec.Height = new GridLength(24);
-                Row_ExportDataOffsetHex.Height = new GridLength(24);
-                Row_ExportExportFlags.Height = new GridLength(24);
-                Row_ExportPackageFlags.Height = new GridLength(24);
-                Row_ExportGenerationNetObjectCount.Height = new GridLength(24);
-                Row_ExportGUID.Height = new GridLength(24);
-                InfoTab_Link_TextBlock.Text = "0x08 Link:";
-                InfoTab_ObjectName_TextBlock.Text = "0x0C Object name:";
+                ResetInteractionFlags();
+                IsObjectNameSuggestionsOpen = false;
+                ObjectNameSuggestions.ClearEx();
+
+                byte[] header = exportEntry.GenerateHeader();
+                EnsureHeaderByteProviderInitialized();
+                OriginalHeader = header;
+                headerByteProvider.ReplaceBytes(header);
+                CurrentLoadedEntry = exportEntry;
+                if (wasSameEntry)
+                {
+                    OnPropertyChanged(nameof(CurrentLoadedEntry));
+                    OnCurrentLoadedEntryChanged();
+                }
+
+                bool hasPackageFlags = !(exportEntry.FileRef.Platform is MEPackage.GamePlatform.Xenon && exportEntry.FileRef.Game is MEGame.ME1);
+                ApplyEntryLayout(isExport: true, showPackageFlags: hasPackageFlags);
 
                 SetDisplayedObjectNames(exportEntry.FileRef.findName(exportEntry.ObjectName.Name), exportEntry.ObjectName.Name);
-
-                LoadAllEntriesBindedItems(exportEntry);
 
                 InfoTab_Headersize_TextBox.Text = $"{header.Length} bytes";
                 InfoTab_ObjectnameIndex_TextBox.Text = exportEntry.indexValue.ToString();
 
-                var flagsList = Enums.GetValues<EObjectFlags>().Distinct().ToList();
-                //Don't even get me started on how dumb it is that SelectedItems is read only...
-                string selectedFlags = flagsList.Where(flag => exportEntry.ObjectFlags.Has(flag)).StringJoin(" ");
-
-                InfoTab_Flags_ComboBox.ItemsSource = flagsList;
-                InfoTab_Flags_ComboBox.SelectedValue = selectedFlags;
+                EnsureFlagItemsSourcesInitialized(hasPackageFlags);
+                EObjectFlags objectFlags = exportEntry.ObjectFlags;
+                InfoTab_Flags_ComboBox.SetSelectedItems(flag => objectFlags.Has((EObjectFlags)flag));
 
                 InfoTab_ExportDataSize_TextBox.Text =
                     $"{exportEntry.DataSize} bytes ({FileSize.FormatSize(exportEntry.DataSize)})";
@@ -374,219 +670,275 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 if (exportEntry.HasComponentMap)
                 {
                     var componentMap = exportEntry.ComponentMap;
-                    string components = $"ComponentMap: 0x{40:X2} {componentMap.Count} items\n";
+                    var sb = new StringBuilder(64 + componentMap.Count * 48);
+                    sb.Append("ComponentMap: 0x28 ").Append(componentMap.Count).Append(" items\n");
                     int pairOffset = 44;
                     foreach ((NameReference name, int index) in componentMap)
                     {
-                        components += $"0x{pairOffset:X2} {name.Instanced} => {index} {exportEntry.FileRef.GetEntryString(index + 1)}\n"; // +1 because it appears to be 0 based?
+                        sb.Append("0x").Append(pairOffset.ToString("X2"))
+                          .Append(' ').Append(name.Instanced)
+                          .Append(" => ").Append(index).Append(' ')
+                          .Append(exportEntry.FileRef.GetEntryString(index + 1))
+                          .Append('\n');
                         pairOffset += 12;
                     }
 
-                    Header_Hexbox_ComponentsLabel.Text = components;
+                    Header_Hexbox_ComponentsLabel.Text = sb.ToString();
                 }
                 else
                 {
-                    Header_Hexbox_ComponentsLabel.Text = "";
+                    Header_Hexbox_ComponentsLabel.Text = string.Empty;
                 }
-                _exportFlagsOffset = exportEntry.HasComponentMap ? 44 + EndianReader.ToInt32(header, 40, exportEntry.FileRef.Endian) * 12 : 40;
-                InfoTab_ExportFlags_TextBlock.Text = $"0x{_exportFlagsOffset:X2} ExportFlags:";
-                List<EExportFlags> exportFlagsList = Enums.GetValues<EExportFlags>().Distinct().ToList();
-                string selectedExportFlags = exportFlagsList.Where(flag => exportEntry.ExportFlags.Has(flag)).StringJoin(" ");
-                InfoTab_ExportFlags_ComboBox.ItemsSource = exportFlagsList;
-                InfoTab_ExportFlags_ComboBox.SelectedValue = selectedExportFlags;
 
-                InfoTab_GenerationNetObjectCount_TextBlock.Text =
-                    $"0x{_exportFlagsOffset + 4:X2} GenerationNetObjs:";
+                if (TryGetExportDynamicOffsets(exportEntry, header, out int exportFlagsOffset, out _, out int packageGuidOffset, out int packageFlagsOffset))
+                {
+                    _exportFlagsOffset = exportFlagsOffset;
+                    _packageFlagsOffset = packageFlagsOffset;
+                }
+                else
+                {
+                    _exportFlagsOffset = 40;
+                    packageGuidOffset = 48;
+                    _packageFlagsOffset = hasPackageFlags ? 64 : -1;
+                }
+
+                InfoTab_ExportFlags_TextBlock.Text = $"0x{_exportFlagsOffset:X2} ExportFlags:";
+                EExportFlags exportFlags = exportEntry.ExportFlags;
+                InfoTab_ExportFlags_ComboBox.SetSelectedItems(flag => exportFlags.Has((EExportFlags)flag));
+
+                InfoTab_GenerationNetObjectCount_TextBlock.Text = $"0x{_exportFlagsOffset + 4:X2} GenerationNetObjs:";
                 int[] generationNetObjectCount = exportEntry.GenerationNetObjectCount;
                 InfoTab_GenerationNetObjectCount_TextBox.Text =
                     $"{generationNetObjectCount.Length} counts: {string.Join(", ", generationNetObjectCount)}";
 
-                int packageGuidOffset = _exportFlagsOffset + 8 + generationNetObjectCount.Length * 4;
                 InfoTab_GUID_TextBlock.Text = $"0x{packageGuidOffset:X2} Package GUID:";
                 InfoTab_ExportGUID_TextBox.Text = exportEntry.PackageGUID.ToString();
-                if (exportEntry.FileRef.Platform is MEPackage.GamePlatform.Xenon && exportEntry.FileRef.Game is MEGame.ME1)
+
+                if (hasPackageFlags && _packageFlagsOffset >= 0)
                 {
-                    InfoTab_PackageFlags_TextBlock.Text = "";
-                    InfoTab_PackageFlags_ComboBox.ItemsSource = null;
+                    InfoTab_PackageFlags_TextBlock.Text = $"0x{_packageFlagsOffset:X2} PackageFlags:";
+                    EPackageFlags packageFlags = exportEntry.PackageFlags;
+                    InfoTab_PackageFlags_ComboBox.SetSelectedItems(flag => packageFlags.Has((EPackageFlags)flag));
                 }
                 else
                 {
-                    InfoTab_PackageFlags_TextBlock.Text = $"0x{packageGuidOffset + 16:X2} PackageFlags:";
-
-                    List<EPackageFlags> packageFlagsList = Enums.GetValues<EPackageFlags>().Distinct().ToList();
-                    string selectedPackageFlags = packageFlagsList.Where(flag => exportEntry.PackageFlags.Has(flag)).StringJoin(" ");
-                    InfoTab_PackageFlags_ComboBox.ItemsSource = packageFlagsList;
-                    InfoTab_PackageFlags_ComboBox.SelectedValue = selectedPackageFlags;
+                    InfoTab_PackageFlags_TextBlock.Text = string.Empty;
+                    InfoTab_PackageFlags_ComboBox.SetSelectedItems(null);
                 }
-            }
-            catch (Exception)
-            {
-                //MessageBox.Show("An error occurRed while attempting to read the header for this export. This indicates there is likely something wrong with the header or its parent header.\n\n" + e.Message);
-            }
 
-            CurrentLoadedEntry = exportEntry;
-            OriginalHeader = header;
-            EnsureHeaderByteProviderInitialized();
-            headerByteProvider.ReplaceBytes(header);
-            RestorePendingClassText();
-            RestorePendingSuperclassText();
-            RestorePendingLinkText();
-            RestorePendingArchetypeText();
-            HexChanged = false;
-            Header_Hexbox?.Refresh();
-            OnPropertyChanged(nameof(ObjectIndexOffsetText));
-            loadingNewData = false;
+                RestorePendingClassText();
+                RestorePendingSuperclassText();
+                RestorePendingLinkText();
+                RestorePendingArchetypeText();
+                HexChanged = false;
+                Header_Hexbox?.Refresh();
+                OnPropertyChanged(nameof(ObjectIndexOffsetText));
+            }
+            finally
+            {
+                loadingNewData = false;
+            }
         }
 
-        /// <summary>
-        /// Sets the dropdowns for the items binded to the AllEntries list. HandleUpdate() may fire in the parent control, refreshing the list of values, so we will refire this when that occurs.
-        /// </summary>
-        /// <param name="entry"></param>
-        private void LoadAllEntriesBindedItems(IEntry entry)
+        private void EnsureImportNamesSource(IMEPackage pcc)
         {
-            if (entry is ExportEntry exportEntry)
+            if (pcc == null)
             {
-                if (exportEntry.IsClass)
-                {
-                    InfoTab_Class_ComboBox.SelectedItem = ZeroUIndexClassEntry.Instance; //Class, 0
-                }
-                else
-                {
-                    InfoTab_Class_ComboBox.SelectedItem = exportEntry.Class; //make positive
-                }
-
-                RefreshSuperclassOptions(exportEntry);
-                if (exportEntry.HasSuperClass)
-                {
-                    InfoTab_Superclass_ComboBox.SelectedItem = exportEntry.SuperClass;
-                }
-                else
-                {
-                    InfoTab_Superclass_ComboBox.SelectedItem = ZeroUIndexClassEntry.Instance; //Class, 0
-                }
-
-                if (exportEntry.HasParent)
-                {
-                    InfoTab_PackageLink_ComboBox.SelectedItem = exportEntry.Parent;
-                }
-                else
-                {
-                    InfoTab_PackageLink_ComboBox.SelectedItem = ZeroUIndexClassEntry.Instance; //Class, 0
-                }
-
-                if (exportEntry.HasArchetype)
-                {
-                    InfoTab_Archetype_ComboBox.SelectedItem = exportEntry.Archetype;
-                }
-                else
-                {
-                    InfoTab_Archetype_ComboBox.SelectedItem = ZeroUIndexClassEntry.Instance; //Class, 0
-                }
-
-                UpdateClassDisplayText();
-                UpdateSuperclassDisplayText();
-                UpdatePackageLinkDisplayText();
-                UpdateArchetypeDisplayText();
+                return;
             }
-            else if (entry is ImportEntry importEntry)
-            {
-                if (importEntry.HasParent)
-                {
-                    InfoTab_PackageLink_ComboBox.SelectedItem = importEntry.Parent;
-                }
-                else
-                {
-                    InfoTab_PackageLink_ComboBox.SelectedItem = ZeroUIndexClassEntry.Instance; //Class, 0
-                }
 
-                UpdatePackageLinkDisplayText();
+            bool impClassBound = InfoTab_ImpClass_ComboBox.ItemsSource != null && !ReferenceEquals(InfoTab_ImpClass_ComboBox.ItemsSource, _fallbackNamesList);
+            bool packageFileBound = InfoTab_PackageFile_ComboBox.ItemsSource != null && !ReferenceEquals(InfoTab_PackageFile_ComboBox.ItemsSource, _fallbackNamesList);
+            if (impClassBound && packageFileBound)
+            {
+                return;
+            }
+
+            _fallbackNamesList ??= new ObservableCollectionExtended<IndexedName>();
+            if (_fallbackNamesPackage != pcc || _fallbackNamesList.Count != pcc.NameCount)
+            {
+                RebuildFallbackNamesList(pcc);
+            }
+
+            if (!impClassBound)
+            {
+                InfoTab_ImpClass_ComboBox.ItemsSource = _fallbackNamesList;
+            }
+
+            if (!packageFileBound)
+            {
+                InfoTab_PackageFile_ComboBox.ItemsSource = _fallbackNamesList;
+            }
+        }
+
+        private void RebuildFallbackNamesList(IMEPackage pcc)
+        {
+            if (_fallbackNamesList == null)
+            {
+                return;
+            }
+
+            _fallbackNamesPackage = pcc;
+            var names = new List<IndexedName>(pcc.Names.Count);
+            for (int i = 0; i < pcc.Names.Count; i++)
+            {
+                names.Add(new IndexedName(i, pcc.Names[i]));
+            }
+            _fallbackNamesList.ReplaceAll(names);
+        }
+
+        private void ClearFallbackNamesList()
+        {
+            if (_fallbackNamesList != null)
+            {
+                if (ReferenceEquals(InfoTab_ImpClass_ComboBox.ItemsSource, _fallbackNamesList))
+                {
+                    InfoTab_ImpClass_ComboBox.ItemsSource = null;
+                }
+                if (ReferenceEquals(InfoTab_PackageFile_ComboBox.ItemsSource, _fallbackNamesList))
+                {
+                    InfoTab_PackageFile_ComboBox.ItemsSource = null;
+                }
+                _fallbackNamesList.ClearEx();
+                _fallbackNamesPackage = null;
             }
         }
 
         public void LoadImport(ImportEntry importEntry)
         {
+            if (importEntry == null)
+            {
+                UnloadEntry();
+                return;
+            }
+
+            bool wasSameEntry = ReferenceEquals(_currentLoadedEntry, importEntry);
             loadingNewData = true;
-            InfoTab_Headersize_TextBox.Text = $"{ImportEntry.HeaderLength} bytes";
-            Row_Archetype.Height = new GridLength(0);
-            Row_ExpClass.Height = new GridLength(0);
-            Row_ImpClass.Height = new GridLength(24);
-            Row_ExportDataSize.Height = new GridLength(0);
-            Row_ExportDataOffsetDec.Height = new GridLength(0);
-            Row_ExportDataOffsetHex.Height = new GridLength(0);
-            Row_ExportExportFlags.Height = new GridLength(0);
-            Row_ExportPackageFlags.Height = new GridLength(0);
-            Row_ExportGenerationNetObjectCount.Height = new GridLength(0);
-            Row_ExportGUID.Height = new GridLength(0);
-            Row_Superclass.Height = new GridLength(0);
-            Row_ObjectFlags.Height = new GridLength(0);
-            Row_Packagefile.Height = new GridLength(24);
-            InfoTab_Link_TextBlock.Text = "0x10 Link:";
-            InfoTab_ObjectName_TextBlock.Text = "0x14 Object name:";
-            Header_Hexbox_ComponentsLabel.Text = "";
+            try
+            {
+                ResetInteractionFlags();
+                IsObjectNameSuggestionsOpen = false;
+                ObjectNameSuggestions.ClearEx();
 
-            SetDisplayedObjectNames(importEntry.FileRef.findName(importEntry.ObjectName.Name), importEntry.ObjectName.Name);
-            InfoTab_ImpClass_ComboBox.SelectedIndex = importEntry.FileRef.findName(importEntry.ClassName);
-            LoadAllEntriesBindedItems(importEntry);
+                byte[] header = importEntry.GenerateHeader();
+                EnsureHeaderByteProviderInitialized();
+                OriginalHeader = header;
+                headerByteProvider.ReplaceBytes(header);
+                CurrentLoadedEntry = importEntry;
+                if (wasSameEntry)
+                {
+                    OnPropertyChanged(nameof(CurrentLoadedEntry));
+                    OnCurrentLoadedEntryChanged();
+                }
 
-            InfoTab_PackageFile_ComboBox.SelectedIndex = importEntry.FileRef.findName(importEntry.PackageFile);
-            InfoTab_ObjectnameIndex_TextBox.Text = importEntry.indexValue.ToString();
-            CurrentLoadedEntry = importEntry;
-            OriginalHeader = CurrentLoadedEntry.GenerateHeader();
-            EnsureHeaderByteProviderInitialized();
-            headerByteProvider.ReplaceBytes(OriginalHeader);
-            RestorePendingLinkText();
-            InfoTab_ArchetypeUIndex_TextBox.Text = null;
-            Header_Hexbox?.Refresh();
-            HexChanged = false;
-            OnPropertyChanged(nameof(ObjectIndexOffsetText));
-            loadingNewData = false;
+                _exportFlagsOffset = 0;
+                _packageFlagsOffset = -1;
+                ApplyEntryLayout(isExport: false);
+
+                InfoTab_Headersize_TextBox.Text = $"{ImportEntry.HeaderLength} bytes";
+                Header_Hexbox_ComponentsLabel.Text = string.Empty;
+
+                EnsureImportNamesSource(importEntry.FileRef);
+
+                SetDisplayedObjectNames(importEntry.FileRef.findName(importEntry.ObjectName.Name), importEntry.ObjectName.Name);
+                InfoTab_ImpClass_ComboBox.SelectedIndex = importEntry.FileRef.findName(importEntry.ClassName);
+                InfoTab_PackageFile_ComboBox.SelectedIndex = importEntry.FileRef.findName(importEntry.PackageFile);
+                InfoTab_ObjectnameIndex_TextBox.Text = importEntry.indexValue.ToString();
+
+                RestorePendingLinkText();
+                InfoTab_ClassUIndex_TextBox.Text = null;
+                InfoTab_ClassDisplay_TextBox.Text = null;
+                InfoTab_SuperclassUIndex_TextBox.Text = null;
+                InfoTab_SuperclassDisplay_TextBox.Text = null;
+                InfoTab_ArchetypeUIndex_TextBox.Text = null;
+                InfoTab_ArchetypeDisplay_TextBox.Text = null;
+
+                Header_Hexbox?.Refresh();
+                HexChanged = false;
+                OnPropertyChanged(nameof(ObjectIndexOffsetText));
+            }
+            finally
+            {
+                loadingNewData = false;
+            }
         }
 
         internal void SetHexboxSelectedOffset(long v)
         {
-            if (Header_Hexbox != null)
+            SelectHeaderRange(v, 1);
+        }
+
+        private void SelectHeaderRange(long offset, long length)
+        {
+            if (Header_Hexbox == null || headerByteProvider == null || headerByteProvider.Length <= 0)
             {
-                Header_Hexbox.SelectionStart = v;
-                Header_Hexbox.SelectionLength = 1;
+                return;
             }
+
+            if (offset < 0 || offset >= headerByteProvider.Length)
+            {
+                return;
+            }
+
+            long clampedLength = Math.Min(Math.Max(0, length), headerByteProvider.Length - offset);
+            Header_Hexbox.SelectionStart = offset;
+            Header_Hexbox.SelectionLength = clampedLength;
         }
 
         private void hb1_SelectionChanged(object sender, EventArgs e)
         {
-            int start = (int)Header_Hexbox.SelectionStart;
-            int len = (int)Header_Hexbox.SelectionLength;
-            int size = (int)headerByteProvider.Length;
+            if (Header_Hexbox == null || headerByteProvider == null || CurrentLoadedEntry?.FileRef == null)
+            {
+                if (Header_Hexbox_SelectedBytesLabel != null)
+                {
+                    Header_Hexbox_SelectedBytesLabel.Text = "Nothing Selected";
+                }
+                return;
+            }
 
-            var currentData = headerByteProvider.Span;
             try
             {
-                if (start != -1 && start < size)
+                long rawStart = Header_Hexbox.SelectionStart;
+                long rawLen = Header_Hexbox.SelectionLength;
+                int size = (int)headerByteProvider.Length;
+
+                ReadOnlySpan<byte> currentData = headerByteProvider.Span;
+                if (rawStart >= 0 && rawStart < size)
                 {
-                    string s = $"Byte: {currentData[start]}"; //if selection is same as size this will crash.
+                    int start = (int)rawStart;
+                    int len = (int)Math.Clamp(rawLen, 0, size - start);
+                    IMEPackage pcc = CurrentLoadedEntry.FileRef;
+
+                    var sb = new StringBuilder(128);
+                    sb.Append("Byte: ").Append(currentData[start]);
                     if (start <= currentData.Length - 4)
                     {
-                        int val = EndianReader.ToInt32(currentData, start, CurrentLoadedEntry.FileRef.Endian);
-                        s += $", Int: {val}";
-                        if (CurrentLoadedEntry.FileRef.IsName(val))
+                        int val = EndianReader.ToInt32(currentData, start, pcc.Endian);
+                        sb.Append(", Int: ").Append(val);
+                        if (pcc.IsName(val))
                         {
-                            s += $", Name: {CurrentLoadedEntry.FileRef.GetNameEntry(val)}";
+                            sb.Append(", Name: ").Append(pcc.GetNameEntry(val));
                         }
-                        if (CurrentLoadedEntry.FileRef.GetEntry(val) is ExportEntry exp)
+
+                        switch (pcc.GetEntry(val))
                         {
-                            s += $", Export: {exp.ObjectName.Instanced}";
-                        }
-                        else if (CurrentLoadedEntry.FileRef.GetEntry(val) is ImportEntry imp)
-                        {
-                            s += $", Import: {imp.ObjectName.Instanced}";
+                            case ExportEntry exp:
+                                sb.Append(", Export: ").Append(exp.ObjectName.Instanced);
+                                break;
+                            case ImportEntry imp:
+                                sb.Append(", Import: ").Append(imp.ObjectName.Instanced);
+                                break;
                         }
                     }
-                    s += $" | Start=0x{start:X8} ";
+
+                    sb.Append(" | Start=0x").Append(start.ToString("X8")).Append(' ');
                     if (len > 0)
                     {
-                        s += $"Length=0x{len:X8} ";
-                        s += $"End=0x{start + len - 1:X8}";
+                        sb.Append("Length=0x").Append(len.ToString("X8")).Append(' ');
+                        sb.Append("End=0x").Append((start + len - 1).ToString("X8"));
                     }
-                    Header_Hexbox_SelectedBytesLabel.Text = s;
+
+                    Header_Hexbox_SelectedBytesLabel.Text = sb.ToString();
                 }
                 else
                 {
@@ -595,45 +947,73 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
             catch (Exception)
             {
-                // ignored
+                Header_Hexbox_SelectedBytesLabel.Text = "Nothing Selected";
             }
+        }
+
+        private void ResetInteractionFlags()
+        {
+            _objectNameSaveButtonClickInProgress = false;
+            _objectNameSuggestionClickInProgress = false;
+            _objectIndexSaveButtonClickInProgress = false;
+            _classSaveButtonClickInProgress = false;
+            _superclassSaveButtonClickInProgress = false;
+            _packageLinkSaveButtonClickInProgress = false;
+            _archetypeSaveButtonClickInProgress = false;
+        }
+
+        private void ClearSaveButtonClickFlags(object sender, MouseEventArgs e)
+        {
+            ResetInteractionFlags();
         }
 
         internal void ClearMetadataPane()
         {
             loadingNewData = true;
-            CurrentObjectNameIndex = -1;
-            IsObjectNameSuggestionsOpen = false;
-            ObjectNameSuggestions.ClearEx();
-            InfoTab_Objectname_TextBox.Text = null;
-            InfoTab_CurrentObjectname_TextBox.Text = null;
-            InfoTab_PackageLinkUIndex_TextBox.Text = null;
-            InfoTab_ArchetypeUIndex_TextBox.Text = null;
-            InfoTab_ClassUIndex_TextBox.Text = null;
-            InfoTab_SuperclassUIndex_TextBox.Text = null;
-            InfoTab_Class_ComboBox.SelectedItem = null;
-            InfoTab_Superclass_ComboBox.SelectedItem = null;
-            InfoTab_PackageLink_ComboBox.SelectedItem = null;
-            ClassDisplayTextBox.Text = null;
-            SuperclassDisplayTextBox.Text = null;
-            PackageLinkDisplayTextBox.Text = null;
-            InfoTab_Headersize_TextBox.Text = null;
-            InfoTab_ObjectnameIndex_TextBox.Text = null;
-            //InfoTab_Archetype_ComboBox.ItemsSource = null;
-            //InfoTab_Archetype_ComboBox.Items.Clear();
-            InfoTab_Archetype_ComboBox.SelectedItem = null;
-            ArchetypeDisplayTextBox.Text = null;
-            InfoTab_Flags_ComboBox.ItemsSource = null;
-            InfoTab_Flags_ComboBox.SelectedValue = null;
-            InfoTab_ExportFlags_ComboBox.ItemsSource = null;
-            InfoTab_ExportFlags_ComboBox.SelectedValue = null;
-            InfoTab_PackageFlags_ComboBox.ItemsSource = null;
-            InfoTab_PackageFlags_ComboBox.SelectedValue = null;
-            InfoTab_ExportDataSize_TextBox.Text = null;
-            InfoTab_ExportOffsetHex_TextBox.Text = null;
-            InfoTab_ExportOffsetDec_TextBox.Text = null;
-            headerByteProvider?.Clear();
-            loadingNewData = false;
+            try
+            {
+                ResetInteractionFlags();
+                CurrentObjectNameIndex = -1;
+                _pendingImportClassNameIndex = -1;
+                _pendingImportPackageFileNameIndex = -1;
+                _exportFlagsOffset = 0;
+                _packageFlagsOffset = -1;
+                OriginalHeader = null;
+                IsObjectNameSuggestionsOpen = false;
+                ObjectNameSuggestions.ClearEx();
+
+                InfoTab_Objectname_TextBox.Text = null;
+                InfoTab_CurrentObjectname_TextBox.Text = null;
+                InfoTab_PackageLinkUIndex_TextBox.Text = null;
+                InfoTab_ArchetypeUIndex_TextBox.Text = null;
+                InfoTab_ClassUIndex_TextBox.Text = null;
+                InfoTab_SuperclassUIndex_TextBox.Text = null;
+                InfoTab_ClassDisplay_TextBox.Text = null;
+                InfoTab_SuperclassDisplay_TextBox.Text = null;
+                InfoTab_PackageLinkDisplay_TextBox.Text = null;
+                InfoTab_ArchetypeDisplay_TextBox.Text = null;
+                InfoTab_ImpClass_ComboBox.SelectedIndex = -1;
+                InfoTab_PackageFile_ComboBox.SelectedIndex = -1;
+                InfoTab_Headersize_TextBox.Text = null;
+                InfoTab_ObjectnameIndex_TextBox.Text = null;
+                InfoTab_Flags_ComboBox.SetSelectedItems(null);
+                InfoTab_ExportFlags_ComboBox.SetSelectedItems(null);
+                InfoTab_PackageFlags_ComboBox.SetSelectedItems(null);
+                InfoTab_ExportDataSize_TextBox.Text = null;
+                InfoTab_ExportOffsetHex_TextBox.Text = null;
+                InfoTab_ExportOffsetDec_TextBox.Text = null;
+                InfoTab_GenerationNetObjectCount_TextBox.Text = null;
+                InfoTab_ExportGUID_TextBox.Text = null;
+                Header_Hexbox_ComponentsLabel.Text = string.Empty;
+                Header_Hexbox_SelectedBytesLabel.Text = "Selected item: ";
+
+                headerByteProvider?.Clear();
+                HexChanged = false;
+            }
+            finally
+            {
+                loadingNewData = false;
+            }
         }
 
         public override void UnloadExport()
@@ -646,6 +1026,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             CurrentLoadedEntry = null;
             ClearMetadataPane();
             Header_Hexbox?.Refresh();
+            OnPropertyChanged(nameof(ObjectIndexOffsetText));
         }
 
         internal void LoadPccData(IMEPackage pcc)
@@ -653,96 +1034,59 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             RefreshAllEntriesList(pcc);
         }
 
-        //Exports
-        private void Info_ClassComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (!loadingNewData && InfoTab_Class_ComboBox.SelectedIndex >= 0)
-            {
-                var selectedClassIndex = InfoTab_Class_ComboBox.SelectedIndex;
-                var unrealIndex = (AllClassesList[selectedClassIndex] as IEntry)?.UIndex ?? 0;
-                if (unrealIndex == CurrentLoadedEntry?.UIndex)
-                {
-                    var exp = (ExportEntry)CurrentLoadedEntry;
-                    var expClassUIndex = exp.Class?.UIndex ?? 0;
-                    loadingNewData = true;
-                    InfoTab_Class_ComboBox.SelectedIndex = expClassUIndex != 0
-                        ? AllClassesList.FindIndex(x => x is IEntry ie && ie.UIndex == expClassUIndex)
-                        : AllClassesList.IndexOf(ZeroUIndexClassEntry.Instance); // Set to 0
-                    loadingNewData = false;
-                    RestorePendingClassText();
-                    MessageBox.Show("Cannot set class to self, this will cause infinite recursion in game.");
-                    return;
-                }
-
-                headerByteProvider.WriteBytes(HEADER_OFFSET_EXP_IDXCLASS, BitConverter.GetBytes(unrealIndex));
-                InfoTab_ClassUIndex_TextBox.Text = unrealIndex.ToString();
-                Header_Hexbox?.Refresh();
-                UpdateClassDisplayText();
-            }
-        }
-
         private void InfoTab_Header_ByteProvider_InternalChanged(object sender, EventArgs e)
         {
-            if (OriginalHeader != null)
+            if (loadingNewData)
+            {
+                return;
+            }
+
+            if (OriginalHeader != null && headerByteProvider != null)
             {
                 HexChanged = !headerByteProvider.Span.SequenceEqual(OriginalHeader);
             }
-        }
-
-        private void Info_PackageLinkClassComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (!loadingNewData && InfoTab_PackageLink_ComboBox.SelectedIndex >= 0)
+            else
             {
-                var selectedImpExp = InfoTab_PackageLink_ComboBox.SelectedIndex;
-                var unrealIndex = selectedImpExp - CurrentLoadedEntry.FileRef.ImportCount; //get the actual UIndex
-                if (unrealIndex == CurrentLoadedEntry?.UIndex)
-                {
-                    MessageBox.Show("Cannot link to self, this will cause infinite recursion.");
-                    InfoTab_PackageLink_ComboBox.SelectedIndex = CurrentLoadedEntry.idxLink + CurrentLoadedEntry.FileRef.ImportCount;
-                    return;
-                }
-                headerByteProvider.WriteBytes(CurrentLoadedEntry is ExportEntry ? HEADER_OFFSET_EXP_IDXLINK : HEADER_OFFSET_IMP_IDXLINK, BitConverter.GetBytes(unrealIndex));
-                InfoTab_PackageLinkUIndex_TextBox.Text = unrealIndex.ToString();
-                Header_Hexbox?.Refresh();
-                UpdatePackageLinkDisplayText();
+                HexChanged = false;
             }
         }
 
-        private void Info_SuperClassComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private bool TryWriteHeaderInt32(int offset, int value)
         {
-            if (!loadingNewData && InfoTab_Superclass_ComboBox.SelectedIndex >= 0)
+            if (CurrentLoadedEntry?.FileRef == null || headerByteProvider == null || offset < 0 || offset + 4 > headerByteProvider.Length)
             {
-                var selectedClassIndex = InfoTab_Superclass_ComboBox.SelectedIndex;
-                var unrealIndex = (AllSuperClassesList[selectedClassIndex] as IEntry)?.UIndex ?? 0;
-                if (unrealIndex == CurrentLoadedEntry?.UIndex)
-                {
-                    MessageBox.Show("Cannot set superclass to self, this will cause infinite recursion in game.");
-                    var exp = (ExportEntry)CurrentLoadedEntry;
-
-                    if (exp.HasSuperClass)
-                    {
-                        var superclass = exp.SuperClass;
-                        InfoTab_Superclass_ComboBox.SelectedIndex = AllClassesList.FindIndex(x => x is IEntry ie && ie == superclass);
-                    }
-                    else
-                    {
-                        InfoTab_Superclass_ComboBox.SelectedIndex = AllSuperClassesList.IndexOf(ZeroUIndexClassEntry.Instance);
-                    }
-
-                    RestorePendingSuperclassText();
-                    return;
-                }
-
-                headerByteProvider.WriteBytes(HEADER_OFFSET_EXP_IDXSUPERCLASS, BitConverter.GetBytes(unrealIndex));
-                InfoTab_SuperclassUIndex_TextBox.Text = unrealIndex.ToString();
-                Header_Hexbox?.Refresh();
-                UpdateSuperclassDisplayText();
+                return false;
             }
+
+            headerByteProvider.WriteBytes(offset, EndianBitConverter.GetBytes(value, CurrentLoadedEntry.FileRef.Endian));
+            return true;
+        }
+
+        private bool TryWriteHeaderUInt32(int offset, uint value)
+        {
+            if (CurrentLoadedEntry?.FileRef == null || headerByteProvider == null || offset < 0 || offset + 4 > headerByteProvider.Length)
+            {
+                return false;
+            }
+
+            headerByteProvider.WriteBytes(offset, EndianBitConverter.GetBytes(value, CurrentLoadedEntry.FileRef.Endian));
+            return true;
+        }
+
+        private bool TryWriteHeaderUInt64(int offset, ulong value)
+        {
+            if (CurrentLoadedEntry?.FileRef == null || headerByteProvider == null || offset < 0 || offset + 8 > headerByteProvider.Length)
+            {
+                return false;
+            }
+
+            headerByteProvider.WriteBytes(offset, EndianBitConverter.GetBytes(value, CurrentLoadedEntry.FileRef.Endian));
+            return true;
         }
 
         private int GetPendingClassUIndex()
         {
-            if (CurrentLoadedEntry is not ExportEntry || headerByteProvider.Length < HEADER_OFFSET_EXP_IDXCLASS + 4)
+            if (CurrentLoadedEntry is not ExportEntry || headerByteProvider == null || headerByteProvider.Length < HEADER_OFFSET_EXP_IDXCLASS + 4)
             {
                 return 0;
             }
@@ -752,7 +1096,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private int GetPendingSuperclassUIndex()
         {
-            if (CurrentLoadedEntry is not ExportEntry || headerByteProvider.Length < HEADER_OFFSET_EXP_IDXSUPERCLASS + 4)
+            if (CurrentLoadedEntry is not ExportEntry || headerByteProvider == null || headerByteProvider.Length < HEADER_OFFSET_EXP_IDXSUPERCLASS + 4)
             {
                 return 0;
             }
@@ -762,83 +1106,154 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private int GetObjectNameHeaderOffset() => CurrentLoadedEntry is ExportEntry ? HEADER_OFFSET_EXP_IDXOBJECTNAME : HEADER_OFFSET_IMP_IDXOBJECTNAME;
 
-        private int GetObjectIndexHeaderOffset() => CurrentLoadedEntry is ExportEntry ? HEADER_OFFSET_EXP_INDEXVALUE : HEADER_OFFSET_IMP_IDXOBJECTNAME + 4;
+        private int GetObjectIndexHeaderOffset() => CurrentLoadedEntry is ExportEntry ? HEADER_OFFSET_EXP_INDEXVALUE : HEADER_OFFSET_IMP_INDEXVALUE;
 
         private int GetLinkHeaderOffset() => CurrentLoadedEntry is ExportEntry ? HEADER_OFFSET_EXP_IDXLINK : HEADER_OFFSET_IMP_IDXLINK;
 
-        private static int GetEntrySelectionIndex(IMEPackage package, int uIndex) => uIndex + package.ImportCount;
-
         private int GetPendingObjectNameIndex()
         {
-            if (CurrentLoadedEntry == null || headerByteProvider.Length < GetObjectNameHeaderOffset() + 4)
+            int offset = GetObjectNameHeaderOffset();
+            if (CurrentLoadedEntry?.FileRef == null || headerByteProvider == null || headerByteProvider.Length < offset + 4)
             {
                 return -1;
             }
 
-            return EndianReader.ToInt32(headerByteProvider.Span, GetObjectNameHeaderOffset(), CurrentLoadedEntry.FileRef.Endian);
+            return EndianReader.ToInt32(headerByteProvider.Span, offset, CurrentLoadedEntry.FileRef.Endian);
         }
 
         private int GetPendingObjectIndex()
         {
-            if (CurrentLoadedEntry == null || headerByteProvider.Length < GetObjectIndexHeaderOffset() + 4)
+            int offset = GetObjectIndexHeaderOffset();
+            if (CurrentLoadedEntry?.FileRef == null || headerByteProvider == null || headerByteProvider.Length < offset + 4)
             {
                 return 0;
             }
 
-            return EndianReader.ToInt32(headerByteProvider.Span, GetObjectIndexHeaderOffset(), CurrentLoadedEntry.FileRef.Endian);
+            return EndianReader.ToInt32(headerByteProvider.Span, offset, CurrentLoadedEntry.FileRef.Endian);
         }
 
-        private static object FindSelectionItem(IList<object> entries, int uIndex)
+        private int GetPendingImportNameIndex(int offset)
         {
-            int index = FindSelectionIndex(entries, uIndex);
-            return index >= 0 ? entries[index] : null;
-        }
-
-        private static string FormatEntrySelectionDisplay(object selectedItem, string zeroDisplay)
-        {
-            return selectedItem switch
+            if (CurrentLoadedEntry is not ImportEntry || headerByteProvider == null || headerByteProvider.Length < offset + 4)
             {
-                IEntry entry => $"{entry.UIndex} {entry.InstancedFullPath}",
-                ZeroUIndexClassEntry => zeroDisplay,
-                _ => string.Empty
+                return -1;
+            }
+
+            return EndianReader.ToInt32(headerByteProvider.Span, offset, CurrentLoadedEntry.FileRef.Endian);
+        }
+
+        private int GetPendingLinkUIndex()
+        {
+            int offset = GetLinkHeaderOffset();
+            if (CurrentLoadedEntry?.FileRef == null || headerByteProvider == null || headerByteProvider.Length < offset + 4)
+            {
+                return 0;
+            }
+
+            return EndianReader.ToInt32(headerByteProvider.Span, offset, CurrentLoadedEntry.FileRef.Endian);
+        }
+
+        private int GetPendingArchetypeUIndex()
+        {
+            if (CurrentLoadedEntry is not ExportEntry || headerByteProvider == null || headerByteProvider.Length < HEADER_OFFSET_EXP_IDXARCHETYPE + 4)
+            {
+                return 0;
+            }
+
+            return EndianReader.ToInt32(headerByteProvider.Span, HEADER_OFFSET_EXP_IDXARCHETYPE, CurrentLoadedEntry.FileRef.Endian);
+        }
+
+        private static string FormatUIndexDisplay(IMEPackage pcc, int uIndex, string zeroDisplay)
+        {
+            if (uIndex == 0)
+            {
+                return zeroDisplay;
+            }
+
+            if (pcc != null && pcc.TryGetEntry(uIndex, out IEntry entry))
+            {
+                return $"{entry.UIndex} {entry.InstancedFullPath}";
+            }
+
+            return $"{uIndex} (Invalid entry)";
+        }
+
+        private static bool IsValidSuperclassCandidate(ExportEntry exportEntry, IEntry candidate)
+        {
+            if (exportEntry == null || candidate == null)
+            {
+                return false;
+            }
+
+            return exportEntry.ClassName switch
+            {
+                "Class" => candidate.IsClass,
+                "State" => candidate.ClassName == "State",
+                "Function" => candidate.ClassName == "Function",
+                _ => false
             };
+        }
+
+        private void UpdateAllEntryDisplayTexts()
+        {
+            if (CurrentLoadedEntry is ExportEntry)
+            {
+                UpdateClassDisplayText();
+                UpdateSuperclassDisplayText();
+                UpdatePackageLinkDisplayText();
+                UpdateArchetypeDisplayText();
+            }
+            else if (CurrentLoadedEntry is ImportEntry)
+            {
+                UpdatePackageLinkDisplayText();
+            }
         }
 
         private void UpdateClassDisplayText()
         {
-            ClassDisplayTextBox.Text = FormatEntrySelectionDisplay(FindSelectionItem(AllClassesList, GetPendingClassUIndex()), ZeroUIndexClassEntry.Instance.ToString());
+            InfoTab_ClassDisplay_TextBox.Text = CurrentLoadedEntry is ExportEntry exportEntry
+                ? FormatUIndexDisplay(exportEntry.FileRef, GetPendingClassUIndex(), ZeroUIndexClassEntry.Instance.ToString())
+                : string.Empty;
         }
 
         private void UpdateSuperclassDisplayText()
         {
-            SuperclassDisplayTextBox.Text = FormatEntrySelectionDisplay(FindSelectionItem(AllSuperClassesList, GetPendingSuperclassUIndex()), ZeroUIndexClassEntry.Instance.ToString());
+            InfoTab_SuperclassDisplay_TextBox.Text = CurrentLoadedEntry is ExportEntry exportEntry
+                ? FormatUIndexDisplay(exportEntry.FileRef, GetPendingSuperclassUIndex(), ZeroUIndexClassEntry.Instance.ToString())
+                : string.Empty;
         }
 
         private void UpdatePackageLinkDisplayText()
         {
-            PackageLinkDisplayTextBox.Text = FormatEntrySelectionDisplay(FindSelectionItem(AllEntriesList, GetPendingLinkUIndex()), "0: Top Level");
+            InfoTab_PackageLinkDisplay_TextBox.Text = CurrentLoadedEntry != null
+                ? FormatUIndexDisplay(CurrentLoadedEntry.FileRef, GetPendingLinkUIndex(), "0: Top Level")
+                : string.Empty;
         }
 
         private void UpdateArchetypeDisplayText()
         {
-            ArchetypeDisplayTextBox.Text = FormatEntrySelectionDisplay(FindSelectionItem(AllEntriesList, GetPendingArchetypeUIndex()), "0: None");
+            InfoTab_ArchetypeDisplay_TextBox.Text = CurrentLoadedEntry is ExportEntry exportEntry
+                ? FormatUIndexDisplay(exportEntry.FileRef, GetPendingArchetypeUIndex(), "0: None")
+                : string.Empty;
         }
 
-        private void PickMetadataEntry(IList<object> sourceList, int currentUIndex, string directionsText, string noOptionLabel, Func<int, bool> commitAction)
+        private void PickMetadataEntry(Predicate<IEntry> predicate, int currentUIndex, string directionsText, string noOptionLabel, Func<int, bool> commitAction)
         {
             if (CurrentLoadedEntry?.FileRef == null)
             {
                 return;
             }
 
-            HashSet<int> allowedUIndexes = [.. sourceList.OfType<IEntry>().Select(entry => entry.UIndex)];
-            object defaultItem = FindSelectionItem(sourceList, currentUIndex) ?? ZeroUIndexClassEntry.Instance;
+            IMEPackage pcc = CurrentLoadedEntry.FileRef;
+            object defaultItem = currentUIndex != 0 && pcc.TryGetEntry(currentUIndex, out IEntry currentEntry)
+                ? currentEntry
+                : noOptionLabel;
 
             var (selectedNoOption, selectedEntry) = EntrySelector.GetEntryWithNoOption<IEntry>(
                 Window.GetWindow(this),
-                CurrentLoadedEntry.FileRef,
+                pcc,
                 directionsText,
-                predicate: entry => allowedUIndexes.Contains(entry.UIndex),
+                predicate: predicate,
                 defaultItem: defaultItem,
                 selectLastItemByDefault: true,
                 noOptionLabel: noOptionLabel);
@@ -853,20 +1268,38 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void SetDisplayedObjectNames(int objectNameIndex, string currentObjectName = null)
         {
-            CurrentObjectNameIndex = objectNameIndex;
-            InfoTab_Objectname_TextBox.Text = objectNameIndex >= 0 && CurrentLoadedEntry?.FileRef?.IsName(objectNameIndex) == true
-                ? CurrentLoadedEntry.FileRef.GetNameEntry(objectNameIndex)
-                : null;
-            InfoTab_CurrentObjectname_TextBox.Text = currentObjectName ?? CurrentLoadedEntry?.ObjectName.Name;
+            bool wasLoading = loadingNewData;
+            loadingNewData = true;
+            try
+            {
+                CurrentObjectNameIndex = objectNameIndex;
+                InfoTab_Objectname_TextBox.Text = objectNameIndex >= 0 && CurrentLoadedEntry?.FileRef?.IsName(objectNameIndex) == true
+                    ? CurrentLoadedEntry.FileRef.GetNameEntry(objectNameIndex)
+                    : null;
+                InfoTab_CurrentObjectname_TextBox.Text = currentObjectName ?? CurrentLoadedEntry?.ObjectName.Name;
+            }
+            finally
+            {
+                loadingNewData = wasLoading;
+            }
         }
 
         private void RestorePendingObjectNameText()
         {
+            IsObjectNameSuggestionsOpen = false;
+            ObjectNameSuggestions.ClearEx();
             if (CurrentLoadedEntry == null)
             {
-                IsObjectNameSuggestionsOpen = false;
-                ObjectNameSuggestions.ClearEx();
-                InfoTab_Objectname_TextBox.Text = null;
+                bool wasLoading = loadingNewData;
+                loadingNewData = true;
+                try
+                {
+                    InfoTab_Objectname_TextBox.Text = null;
+                }
+                finally
+                {
+                    loadingNewData = wasLoading;
+                }
                 return;
             }
 
@@ -876,26 +1309,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private void RestorePendingObjectIndexText()
         {
             InfoTab_ObjectnameIndex_TextBox.Text = GetPendingObjectIndex().ToString();
-        }
-
-        private int GetPendingLinkUIndex()
-        {
-            if (CurrentLoadedEntry == null || headerByteProvider.Length < GetLinkHeaderOffset() + 4)
-            {
-                return 0;
-            }
-
-            return EndianReader.ToInt32(headerByteProvider.Span, GetLinkHeaderOffset(), CurrentLoadedEntry.FileRef.Endian);
-        }
-
-        private int GetPendingArchetypeUIndex()
-        {
-            if (CurrentLoadedEntry is not ExportEntry || headerByteProvider.Length < HEADER_OFFSET_EXP_IDXARCHETYPE + 4)
-            {
-                return 0;
-            }
-
-            return EndianReader.ToInt32(headerByteProvider.Span, HEADER_OFFSET_EXP_IDXARCHETYPE, CurrentLoadedEntry.FileRef.Endian);
         }
 
         private void RestorePendingLinkText()
@@ -922,24 +1335,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             UpdateArchetypeDisplayText();
         }
 
-        private static int FindSelectionIndex(IList<object> entries, int uIndex)
-        {
-            for (int i = 0; i < entries.Count; i++)
-            {
-                if (entries[i] is IEntry entry && entry.UIndex == uIndex)
-                {
-                    return i;
-                }
-
-                if (uIndex == 0 && entries[i] is ZeroUIndexClassEntry)
-                {
-                    return i;
-                }
-            }
-
-            return -1;
-        }
-
         private bool TryCommitClassText(bool showError, bool saveImmediately = false)
         {
             if (loadingNewData || CurrentLoadedEntry is not ExportEntry exportEntry)
@@ -947,8 +1342,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
+            IMEPackage pcc = exportEntry.FileRef;
             if (!int.TryParse(InfoTab_ClassUIndex_TextBox.Text?.Trim(), out int uIndex)
-                || (uIndex != 0 && !CurrentLoadedEntry.FileRef.IsEntry(uIndex)))
+                || (uIndex != 0 && !pcc.IsEntry(uIndex)))
             {
                 if (showError)
                 {
@@ -959,12 +1355,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
-            int selectionIndex = FindSelectionIndex(AllClassesList, uIndex);
-            if (selectionIndex < 0)
+            if (uIndex != 0 && (!pcc.TryGetEntry(uIndex, out IEntry classEntry) || !classEntry.IsClass))
             {
                 if (showError)
                 {
-                    MessageBox.Show("Class must be one of the valid class entries in the dropdown.");
+                    MessageBox.Show("Class must be a valid Class entry or 0.");
                 }
 
                 RestorePendingClassText();
@@ -982,10 +1377,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
-            headerByteProvider.WriteBytes(HEADER_OFFSET_EXP_IDXCLASS, BitConverter.GetBytes(uIndex));
-            loadingNewData = true;
-            InfoTab_Class_ComboBox.SelectedIndex = selectionIndex;
-            loadingNewData = false;
+            if (!TryWriteHeaderInt32(HEADER_OFFSET_EXP_IDXCLASS, uIndex))
+            {
+                RestorePendingClassText();
+                return false;
+            }
+
             InfoTab_ClassUIndex_TextBox.Text = uIndex.ToString();
             Header_Hexbox?.Refresh();
             UpdateClassDisplayText();
@@ -1005,8 +1402,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
+            IMEPackage pcc = exportEntry.FileRef;
             if (!int.TryParse(InfoTab_SuperclassUIndex_TextBox.Text?.Trim(), out int uIndex)
-                || (uIndex != 0 && !CurrentLoadedEntry.FileRef.IsEntry(uIndex)))
+                || (uIndex != 0 && !pcc.IsEntry(uIndex)))
             {
                 if (showError)
                 {
@@ -1017,33 +1415,34 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
-            int selectionIndex = FindSelectionIndex(AllSuperClassesList, uIndex);
-            if (selectionIndex < 0)
+            if (uIndex != 0 && (!pcc.TryGetEntry(uIndex, out IEntry superEntry) || !IsValidSuperclassCandidate(exportEntry, superEntry)))
             {
                 if (showError)
                 {
-                    MessageBox.Show("Superclass must be one of the valid superclass entries in the dropdown.");
+                    MessageBox.Show("Superclass must be a valid superclass entry for this export.");
                 }
 
                 RestorePendingSuperclassText();
                 return false;
             }
 
-            if (uIndex == exportEntry.UIndex)
+            if (WouldCreateSuperclassCycle(exportEntry, uIndex))
             {
                 if (showError)
                 {
-                    MessageBox.Show("Cannot set superclass to self, this will cause infinite recursion in game.");
+                    MessageBox.Show("Cannot set superclass to self or a subclass, this will cause infinite recursion in game.");
                 }
 
                 RestorePendingSuperclassText();
                 return false;
             }
 
-            headerByteProvider.WriteBytes(HEADER_OFFSET_EXP_IDXSUPERCLASS, BitConverter.GetBytes(uIndex));
-            loadingNewData = true;
-            InfoTab_Superclass_ComboBox.SelectedIndex = selectionIndex;
-            loadingNewData = false;
+            if (!TryWriteHeaderInt32(HEADER_OFFSET_EXP_IDXSUPERCLASS, uIndex))
+            {
+                RestorePendingSuperclassText();
+                return false;
+            }
+
             InfoTab_SuperclassUIndex_TextBox.Text = uIndex.ToString();
             Header_Hexbox?.Refresh();
             UpdateSuperclassDisplayText();
@@ -1058,13 +1457,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private bool TryCommitPackageLinkText(bool showError, bool saveImmediately = false)
         {
-            if (loadingNewData || CurrentLoadedEntry == null)
+            if (loadingNewData || CurrentLoadedEntry?.FileRef == null)
             {
                 return false;
             }
 
+            IMEPackage pcc = CurrentLoadedEntry.FileRef;
             if (!int.TryParse(InfoTab_PackageLinkUIndex_TextBox.Text?.Trim(), out int uIndex)
-                || (uIndex != 0 && !CurrentLoadedEntry.FileRef.IsEntry(uIndex)))
+                || (uIndex != 0 && !pcc.IsEntry(uIndex)))
             {
                 if (showError)
                 {
@@ -1075,21 +1475,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
-            if (uIndex == CurrentLoadedEntry.UIndex)
+            if (WouldCreateLinkCycle(CurrentLoadedEntry, uIndex))
             {
                 if (showError)
                 {
-                    MessageBox.Show("Cannot link to self, this will cause infinite recursion.");
+                    MessageBox.Show("Cannot link to self or a descendant, this will cause infinite recursion.");
                 }
 
                 RestorePendingLinkText();
                 return false;
             }
 
-            headerByteProvider.WriteBytes(GetLinkHeaderOffset(), BitConverter.GetBytes(uIndex));
-            loadingNewData = true;
-            InfoTab_PackageLink_ComboBox.SelectedIndex = GetEntrySelectionIndex(CurrentLoadedEntry.FileRef, uIndex);
-            loadingNewData = false;
+            if (!TryWriteHeaderInt32(GetLinkHeaderOffset(), uIndex))
+            {
+                RestorePendingLinkText();
+                return false;
+            }
+
             InfoTab_PackageLinkUIndex_TextBox.Text = uIndex.ToString();
             Header_Hexbox?.Refresh();
             UpdatePackageLinkDisplayText();
@@ -1109,8 +1511,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
+            IMEPackage pcc = exportEntry.FileRef;
             if (!int.TryParse(InfoTab_ArchetypeUIndex_TextBox.Text?.Trim(), out int uIndex)
-                || (uIndex != 0 && !CurrentLoadedEntry.FileRef.IsEntry(uIndex)))
+                || (uIndex != 0 && !pcc.IsEntry(uIndex)))
             {
                 if (showError)
                 {
@@ -1132,10 +1535,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
-            headerByteProvider.WriteBytes(HEADER_OFFSET_EXP_IDXARCHETYPE, BitConverter.GetBytes(uIndex));
-            loadingNewData = true;
-            InfoTab_Archetype_ComboBox.SelectedIndex = GetEntrySelectionIndex(CurrentLoadedEntry.FileRef, uIndex);
-            loadingNewData = false;
+            if (!TryWriteHeaderInt32(HEADER_OFFSET_EXP_IDXARCHETYPE, uIndex))
+            {
+                RestorePendingArchetypeText();
+                return false;
+            }
+
             InfoTab_ArchetypeUIndex_TextBox.Text = uIndex.ToString();
             Header_Hexbox?.Refresh();
             UpdateArchetypeDisplayText();
@@ -1165,37 +1570,75 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            var startsWithMatches = new List<IndexedName>();
-            var containsMatches = new List<IndexedName>();
-            for (int i = 0; i < CurrentLoadedEntry.FileRef.Names.Count; i++)
+            IndexedName exactMatch = null;
+            var startsWithMatches = new List<IndexedName>(MaxObjectNameSuggestions);
+            var containsMatches = new List<IndexedName>(MaxObjectNameSuggestions);
+            IReadOnlyList<string> names = CurrentLoadedEntry.FileRef.Names;
+
+            for (int i = 0; i < names.Count; i++)
             {
-                string name = CurrentLoadedEntry.FileRef.Names[i];
-                if (name.StartsWith(filter, StringComparison.OrdinalIgnoreCase))
+                string name = names[i];
+                if (string.IsNullOrEmpty(name))
                 {
-                    startsWithMatches.Add(new IndexedName(i, name));
+                    continue;
                 }
-                else if (name.Contains(filter, StringComparison.OrdinalIgnoreCase))
+
+                if (exactMatch == null && string.Equals(name, filter, StringComparison.OrdinalIgnoreCase))
+                {
+                    exactMatch = new IndexedName(i, name);
+                }
+                else if (name.StartsWith(filter, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (startsWithMatches.Count < MaxObjectNameSuggestions)
+                    {
+                        startsWithMatches.Add(new IndexedName(i, name));
+                    }
+                }
+                else if (containsMatches.Count < MaxObjectNameSuggestions && name.Contains(filter, StringComparison.OrdinalIgnoreCase))
                 {
                     containsMatches.Add(new IndexedName(i, name));
                 }
 
-                if (startsWithMatches.Count + containsMatches.Count >= 50)
+                if (exactMatch != null && startsWithMatches.Count >= MaxObjectNameSuggestions - 1)
                 {
                     break;
                 }
             }
 
-            ObjectNameSuggestions.ReplaceAll(startsWithMatches.Concat(containsMatches));
-            IsObjectNameSuggestionsOpen = ObjectNameSuggestions.Count > 0;
-            if (!IsObjectNameSuggestionsOpen)
+            var suggestions = new List<IndexedName>(MaxObjectNameSuggestions);
+            if (exactMatch != null)
             {
-                InfoTab_ObjectnameSuggestions_ListBox.SelectedIndex = -1;
+                suggestions.Add(exactMatch);
             }
+
+            int remaining = MaxObjectNameSuggestions - suggestions.Count;
+            if (remaining > 0 && startsWithMatches.Count > 0)
+            {
+                int take = Math.Min(remaining, startsWithMatches.Count);
+                for (int i = 0; i < take; i++)
+                {
+                    suggestions.Add(startsWithMatches[i]);
+                }
+            }
+
+            remaining = MaxObjectNameSuggestions - suggestions.Count;
+            if (remaining > 0 && containsMatches.Count > 0)
+            {
+                int take = Math.Min(remaining, containsMatches.Count);
+                for (int i = 0; i < take; i++)
+                {
+                    suggestions.Add(containsMatches[i]);
+                }
+            }
+
+            ObjectNameSuggestions.ReplaceAll(suggestions);
+            IsObjectNameSuggestionsOpen = suggestions.Count > 0;
+            InfoTab_ObjectnameSuggestions_ListBox.SelectedIndex = -1;
         }
 
         private bool TryCommitObjectNameText(bool allowPromptForNewName, bool saveImmediately = false)
         {
-            if (loadingNewData || CurrentLoadedEntry == null)
+            if (loadingNewData || CurrentLoadedEntry?.FileRef == null)
             {
                 return false;
             }
@@ -1206,7 +1649,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
-            int selectedNameIndex = CurrentLoadedEntry.FileRef.findName(text);
+            IMEPackage pcc = CurrentLoadedEntry.FileRef;
+            int selectedNameIndex = pcc.findName(text);
             if (selectedNameIndex < 0)
             {
                 if (!allowPromptForNewName)
@@ -1214,45 +1658,33 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     return false;
                 }
 
-                selectedNameIndex = CurrentLoadedEntry.FileRef.FindNameOrAdd(text);
+                selectedNameIndex = pcc.FindNameOrAdd(text);
             }
+
+            IsObjectNameSuggestionsOpen = false;
+            if (!TryWriteHeaderInt32(GetObjectNameHeaderOffset(), selectedNameIndex))
+            {
+                RestorePendingObjectNameText();
+                return false;
+            }
+
+            Header_Hexbox?.Refresh();
+            SetDisplayedObjectNames(selectedNameIndex);
 
             if (saveImmediately)
             {
-                IsObjectNameSuggestionsOpen = false;
-                headerByteProvider.WriteBytes(GetObjectNameHeaderOffset(), BitConverter.GetBytes(selectedNameIndex));
-                Header_Hexbox?.Refresh();
-                SetDisplayedObjectNames(selectedNameIndex);
-                InfoTab_Objectname_TextBox.Text = text;
                 SaveHeaderChangesImmediatelyIfNeeded();
-                return true;
             }
 
-            headerByteProvider.WriteBytes(GetObjectNameHeaderOffset(), BitConverter.GetBytes(selectedNameIndex));
-            Header_Hexbox?.Refresh();
-            SetDisplayedObjectNames(selectedNameIndex);
-            InfoTab_Objectname_TextBox.Text = text;
-            IsObjectNameSuggestionsOpen = false;
             return true;
         }
 
         private void Info_ObjectNameTextBox_LostOrCancelled()
         {
+            IsObjectNameSuggestionsOpen = false;
             if (!TryCommitObjectNameText(false))
             {
                 RestorePendingObjectNameText();
-            }
-        }
-
-        private void Info_IndexTextBox_TextChanged(object sender, TextChangedEventArgs e)
-        {
-            if (!loadingNewData)
-            {
-                if (int.TryParse(InfoTab_ObjectnameIndex_TextBox.Text, out int x))
-                {
-                    headerByteProvider.WriteBytes(CurrentLoadedEntry is ExportEntry ? HEADER_OFFSET_EXP_INDEXVALUE : HEADER_OFFSET_IMP_IDXOBJECTNAME + 4, BitConverter.GetBytes(x));
-                    Header_Hexbox?.Refresh();
-                }
             }
         }
 
@@ -1274,7 +1706,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
-            headerByteProvider.WriteBytes(GetObjectIndexHeaderOffset(), BitConverter.GetBytes(objectIndex));
+            if (!TryWriteHeaderInt32(GetObjectIndexHeaderOffset(), objectIndex))
+            {
+                RestorePendingObjectIndexText();
+                return false;
+            }
+
             InfoTab_ObjectnameIndex_TextBox.Text = objectIndex.ToString();
             Header_Hexbox?.Refresh();
 
@@ -1284,35 +1721,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             return true;
-        }
-
-        private void Info_ArchetypeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (!loadingNewData && InfoTab_Archetype_ComboBox.SelectedIndex >= 0)
-            {
-                var selectedArchetTypeIndex = InfoTab_Archetype_ComboBox.SelectedIndex;
-                var unrealIndex = selectedArchetTypeIndex - CurrentLoadedEntry.FileRef.ImportCount;
-                if (unrealIndex == CurrentLoadedEntry?.UIndex)
-                {
-                    MessageBox.Show("Cannot set archetype to self, this will cause infinite recursion in game.");
-                    var exp = (ExportEntry)CurrentLoadedEntry;
-
-                    if (exp.HasArchetype)
-                    {
-                        InfoTab_Archetype_ComboBox.SelectedIndex = exp.Archetype.UIndex + CurrentLoadedEntry.FileRef.ImportCount;
-                    }
-                    else
-                    {
-                        InfoTab_Archetype_ComboBox.SelectedIndex = CurrentLoadedEntry.FileRef.ImportCount; //0
-                    }
-                    return;
-                }
-
-                headerByteProvider.WriteBytes(HEADER_OFFSET_EXP_IDXARCHETYPE, BitConverter.GetBytes(unrealIndex));
-                InfoTab_ArchetypeUIndex_TextBox.Text = unrealIndex.ToString();
-                Header_Hexbox?.Refresh();
-                UpdateArchetypeDisplayText();
-            }
         }
 
         private void InfoTab_ObjectnameIndex_TextBox_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -1353,12 +1761,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void InfoTab_ClassPick_Button_Click(object sender, RoutedEventArgs e)
         {
+            if (CurrentLoadedEntry is not ExportEntry exportEntry)
+            {
+                return;
+            }
+
             PickMetadataEntry(
-                AllClassesList,
+                entry => entry.IsClass && entry.UIndex != exportEntry.UIndex,
                 GetPendingClassUIndex(),
                 "Select a class for this entry.",
                 ZeroUIndexClassEntry.Instance.ToString(),
-                uIndex => TryCommitClassTextFromPicker(uIndex));
+                TryCommitClassTextFromPicker);
         }
 
         private void InfoTab_ClassDisplay_TextBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -1368,12 +1781,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void InfoTab_SuperclassPick_Button_Click(object sender, RoutedEventArgs e)
         {
+            if (CurrentLoadedEntry is not ExportEntry exportEntry)
+            {
+                return;
+            }
+
             PickMetadataEntry(
-                AllSuperClassesList,
+                entry => IsValidSuperclassCandidate(exportEntry, entry) && !WouldCreateSuperclassCycle(exportEntry, entry.UIndex),
                 GetPendingSuperclassUIndex(),
                 "Select a superclass for this entry.",
                 ZeroUIndexClassEntry.Instance.ToString(),
-                uIndex => TryCommitSuperclassTextFromPicker(uIndex));
+                TryCommitSuperclassTextFromPicker);
         }
 
         private void InfoTab_SuperclassDisplay_TextBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -1383,12 +1801,18 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void InfoTab_PackageLinkPick_Button_Click(object sender, RoutedEventArgs e)
         {
+            if (CurrentLoadedEntry == null)
+            {
+                return;
+            }
+
+            IEntry current = CurrentLoadedEntry;
             PickMetadataEntry(
-                AllEntriesList,
+                entry => !WouldCreateLinkCycle(current, entry.UIndex),
                 GetPendingLinkUIndex(),
                 "Select a parent link for this entry.",
                 "0: Top Level",
-                uIndex => TryCommitPackageLinkTextFromPicker(uIndex));
+                TryCommitPackageLinkTextFromPicker);
         }
 
         private void InfoTab_PackageLinkDisplay_TextBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -1398,12 +1822,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void InfoTab_ArchetypePick_Button_Click(object sender, RoutedEventArgs e)
         {
+            if (CurrentLoadedEntry is not ExportEntry exportEntry)
+            {
+                return;
+            }
+
             PickMetadataEntry(
-                AllEntriesList,
+                entry => entry.UIndex != exportEntry.UIndex,
                 GetPendingArchetypeUIndex(),
                 "Select an archetype for this entry.",
                 "0: None",
-                uIndex => TryCommitArchetypeTextFromPicker(uIndex));
+                TryCommitArchetypeTextFromPicker);
         }
 
         private void InfoTab_ArchetypeDisplay_TextBox_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -1437,135 +1866,187 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void Info_PackageFileComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (!loadingNewData && InfoTab_PackageFile_ComboBox.SelectedIndex >= 0)
+            if (!loadingNewData && CurrentLoadedEntry is ImportEntry importEntry && InfoTab_PackageFile_ComboBox.SelectedIndex >= 0)
             {
                 int selectedNameIndex = InfoTab_PackageFile_ComboBox.SelectedIndex;
-                if (selectedNameIndex == CurrentLoadedEntry.FileRef.findName("None"))
+                int noneIndex = importEntry.FileRef.findName("None");
+                if (noneIndex >= 0 && selectedNameIndex == noneIndex)
                 {
                     MessageBox.Show("Cannot set Package File to 'None', this is not allowed by the game engine.");
-                    InfoTab_PackageFile_ComboBox.SelectedIndex = CurrentLoadedEntry.FileRef.findName((CurrentLoadedEntry as ImportEntry).PackageFile);
+                    int restoreIndex = GetPendingImportNameIndex(HEADER_OFFSET_IMP_IDXPACKAGEFILE);
+                    if (restoreIndex < 0)
+                    {
+                        restoreIndex = importEntry.FileRef.findName(importEntry.PackageFile);
+                    }
+
+                    loadingNewData = true;
+                    try
+                    {
+                        InfoTab_PackageFile_ComboBox.SelectedIndex = restoreIndex;
+                    }
+                    finally
+                    {
+                        loadingNewData = false;
+                    }
                     return;
                 }
 
-                headerByteProvider.WriteBytes(HEADER_OFFSET_IMP_IDXPACKAGEFILE, BitConverter.GetBytes(selectedNameIndex));
-                Header_Hexbox?.Refresh();
+                if (TryWriteHeaderInt32(HEADER_OFFSET_IMP_IDXPACKAGEFILE, selectedNameIndex))
+                {
+                    Header_Hexbox?.Refresh();
+                }
             }
         }
 
         private void Info_ImpClassComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (!loadingNewData && InfoTab_ImpClass_ComboBox.SelectedIndex >= 0)
+            if (!loadingNewData && CurrentLoadedEntry is ImportEntry && InfoTab_ImpClass_ComboBox.SelectedIndex >= 0)
             {
-                var selectedNameIndex = InfoTab_ImpClass_ComboBox.SelectedIndex;
-                headerByteProvider.WriteBytes(HEADER_OFFSET_IMP_IDXCLASSNAME, BitConverter.GetBytes(selectedNameIndex));
-                Header_Hexbox?.Refresh();
+                int selectedNameIndex = InfoTab_ImpClass_ComboBox.SelectedIndex;
+                if (TryWriteHeaderInt32(HEADER_OFFSET_IMP_IDXCLASSNAME, selectedNameIndex))
+                {
+                    Header_Hexbox?.Refresh();
+                }
             }
         }
 
         private void InfoTab_Objectname_TextBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = GetObjectNameHeaderOffset();
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry != null)
+            {
+                SelectHeaderRange(GetObjectNameHeaderOffset(), 4);
+            }
         }
 
         private void InfoTab_Class_ComboBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = HEADER_OFFSET_EXP_IDXCLASS;
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry is ExportEntry)
+            {
+                SelectHeaderRange(HEADER_OFFSET_EXP_IDXCLASS, 4);
+            }
         }
 
         private void InfoTab_ClassUIndex_TextBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = HEADER_OFFSET_EXP_IDXCLASS;
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry is ExportEntry)
+            {
+                SelectHeaderRange(HEADER_OFFSET_EXP_IDXCLASS, 4);
+            }
         }
 
         private void InfoTab_ImpClass_ComboBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = HEADER_OFFSET_IMP_IDXCLASSNAME;
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry is ImportEntry)
+            {
+                SelectHeaderRange(HEADER_OFFSET_IMP_IDXCLASSNAME, 4);
+            }
         }
 
         private void InfoTab_Superclass_ComboBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = HEADER_OFFSET_EXP_IDXSUPERCLASS;
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry is ExportEntry)
+            {
+                SelectHeaderRange(HEADER_OFFSET_EXP_IDXSUPERCLASS, 4);
+            }
         }
 
         private void InfoTab_SuperclassUIndex_TextBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = HEADER_OFFSET_EXP_IDXSUPERCLASS;
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry is ExportEntry)
+            {
+                SelectHeaderRange(HEADER_OFFSET_EXP_IDXSUPERCLASS, 4);
+            }
         }
 
         private void InfoTab_PackageLink_ComboBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = CurrentLoadedEntry is ExportEntry ? HEADER_OFFSET_EXP_IDXLINK : HEADER_OFFSET_IMP_IDXLINK;
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry != null)
+            {
+                SelectHeaderRange(GetLinkHeaderOffset(), 4);
+            }
         }
 
         private void InfoTab_PackageLinkUIndex_TextBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = GetLinkHeaderOffset();
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry != null)
+            {
+                SelectHeaderRange(GetLinkHeaderOffset(), 4);
+            }
         }
 
         private void InfoTab_PackageFile_ComboBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = HEADER_OFFSET_IMP_IDXPACKAGEFILE;
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry is ImportEntry)
+            {
+                SelectHeaderRange(HEADER_OFFSET_IMP_IDXPACKAGEFILE, 4);
+            }
         }
 
         private void InfoTab_Archetype_ComboBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = HEADER_OFFSET_EXP_IDXARCHETYPE;
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry is ExportEntry)
+            {
+                SelectHeaderRange(HEADER_OFFSET_EXP_IDXARCHETYPE, 4);
+            }
         }
 
         private void InfoTab_ArchetypeUIndex_TextBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = HEADER_OFFSET_EXP_IDXARCHETYPE;
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry is ExportEntry)
+            {
+                SelectHeaderRange(HEADER_OFFSET_EXP_IDXARCHETYPE, 4);
+            }
         }
 
         private void InfoTab_Flags_ComboBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = HEADER_OFFSET_EXP_OBJECTFLAGS;
-            Header_Hexbox.SelectionLength = 8;
+            if (CurrentLoadedEntry is ExportEntry)
+            {
+                SelectHeaderRange(HEADER_OFFSET_EXP_OBJECTFLAGS, 8);
+            }
         }
 
         private void InfoTab_ExportFlags_ComboBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = _exportFlagsOffset;
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry is ExportEntry exportEntry
+                && headerByteProvider != null
+                && TryGetExportDynamicOffsets(exportEntry, headerByteProvider.Span, out int exportFlagsOffset, out _, out _, out _))
+            {
+                _exportFlagsOffset = exportFlagsOffset;
+                SelectHeaderRange(exportFlagsOffset, 4);
+            }
         }
 
         private void InfoTab_ObjectNameIndex_ComboBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            Header_Hexbox.SelectionStart = CurrentLoadedEntry is ExportEntry ? HEADER_OFFSET_EXP_IDXOBJECTNAME + 4 : HEADER_OFFSET_IMP_IDXOBJECTNAME + 4;
-            Header_Hexbox.SelectionLength = 4;
+            if (CurrentLoadedEntry != null)
+            {
+                SelectHeaderRange(GetObjectIndexHeaderOffset(), 4);
+            }
         }
 
         /// <summary>
-        /// Handler for when the objectflags combobox item changes value
+        /// Handler for when the objectflags combobox item changes value.
+        /// Toggles only the changed flag bit so undocumented/unknown bits are preserved.
         /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
         private void InfoTab_Flags_ComboBox_ItemSelectionChanged(object sender, ItemSelectionChangedEventArgs e)
         {
-            if (!loadingNewData)
+            if (loadingNewData
+                || CurrentLoadedEntry is not ExportEntry exportEntry
+                || headerByteProvider == null
+                || headerByteProvider.Length < HEADER_OFFSET_EXP_OBJECTFLAGS + 8
+                || e.Item is not EObjectFlags toggledFlag)
             {
-                EObjectFlags newFlags = 0U;
-                foreach (object flag in InfoTab_Flags_ComboBox.Items)
-                {
-                    if (InfoTab_Flags_ComboBox.ItemContainerGenerator.ContainerFromItem(flag) is ListBoxItem { IsSelected: true })
-                    {
-                        newFlags |= (EObjectFlags)flag;
-                    }
-                }
+                return;
+            }
 
-                //Debug.WriteLine(newFlags);
-                headerByteProvider.WriteBytes(HEADER_OFFSET_EXP_OBJECTFLAGS, BitConverter.GetBytes((ulong)newFlags));
+            ulong currentFlags = EndianReader.ToUInt64(headerByteProvider.Span, HEADER_OFFSET_EXP_OBJECTFLAGS, exportEntry.FileRef.Endian);
+            ulong updatedFlags = e.IsSelected
+                ? currentFlags | (ulong)toggledFlag
+                : currentFlags & ~(ulong)toggledFlag;
+
+            if (TryWriteHeaderUInt64(HEADER_OFFSET_EXP_OBJECTFLAGS, updatedFlags))
+            {
                 Header_Hexbox?.Refresh();
             }
         }
@@ -1643,24 +2124,46 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         }
 
         /// <summary>
-        /// Handler for when the exportflags combobox item changes value
+        /// Handler for when the exportflags combobox item changes value.
+        /// Uses the dynamically computed ExportFlags offset and preserves undocumented bits.
         /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
         private void InfoTab_ExportFlags_ComboBox_ItemSelectionChanged(object sender, ItemSelectionChangedEventArgs e)
         {
-            if (!loadingNewData)
+            if (loadingNewData
+                || CurrentLoadedEntry is not ExportEntry exportEntry
+                || headerByteProvider == null
+                || e.Item is not EExportFlags toggledFlag
+                || !TryGetExportDynamicOffsets(exportEntry, headerByteProvider.Span, out int exportFlagsOffset, out _, out _, out _))
             {
-                EExportFlags newFlags = 0U;
-                foreach (object flag in InfoTab_ExportFlags_ComboBox.Items)
-                {
-                    if (InfoTab_ExportFlags_ComboBox.ItemContainerGenerator.ContainerFromItem(flag) is ListBoxItem { IsSelected: true })
-                    {
-                        newFlags |= (EExportFlags)flag;
-                    }
-                }
-                //Debug.WriteLine(newFlags);
-                headerByteProvider.WriteBytes(_exportFlagsOffset, BitConverter.GetBytes((uint)newFlags));
+                return;
+            }
+
+            _exportFlagsOffset = exportFlagsOffset;
+            uint currentFlags = EndianReader.ToUInt32(headerByteProvider.Span, exportFlagsOffset, exportEntry.FileRef.Endian);
+            uint updatedFlags;
+            bool resyncFlagsUi = false;
+
+            if (toggledFlag == EExportFlags.AllFlags)
+            {
+                updatedFlags = e.IsSelected ? uint.MaxValue : 0u;
+                resyncFlagsUi = true;
+            }
+            else
+            {
+                updatedFlags = e.IsSelected
+                    ? currentFlags | (uint)toggledFlag
+                    : currentFlags & ~(uint)toggledFlag;
+                resyncFlagsUi = currentFlags == uint.MaxValue || updatedFlags == uint.MaxValue;
+            }
+
+            if (resyncFlagsUi)
+            {
+                EExportFlags finalFlags = (EExportFlags)updatedFlags;
+                InfoTab_ExportFlags_ComboBox.SetSelectedItems(flag => finalFlags.Has((EExportFlags)flag));
+            }
+
+            if (TryWriteHeaderUInt32(exportFlagsOffset, updatedFlags))
+            {
                 Header_Hexbox?.Refresh();
             }
         }
@@ -1680,50 +2183,86 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             headerByteProvider.Changed += InfoTab_Header_ByteProvider_InternalChanged;
         }
 
+        private void AttachHostWindowEvents()
+        {
+            Window hostWindow = Window.GetWindow(this);
+            if (ReferenceEquals(hostWindow, _hostWindow))
+            {
+                return;
+            }
+
+            DetachHostWindowEvents();
+            _hostWindow = hostWindow;
+            if (_hostWindow != null)
+            {
+                _hostWindow.Deactivated += HostWindow_DismissSuggestions;
+                _hostWindow.LocationChanged += HostWindow_DismissSuggestions;
+            }
+        }
+
+        private void DetachHostWindowEvents()
+        {
+            if (_hostWindow != null)
+            {
+                _hostWindow.Deactivated -= HostWindow_DismissSuggestions;
+                _hostWindow.LocationChanged -= HostWindow_DismissSuggestions;
+                _hostWindow = null;
+            }
+        }
+
+        private void HostWindow_DismissSuggestions(object sender, EventArgs e)
+        {
+            IsObjectNameSuggestionsOpen = false;
+        }
+
         private void MetadataEditor_Loaded(object sender, RoutedEventArgs e)
         {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            AttachHostWindowEvents();
             if (!ControlLoaded)
             {
                 EnsureHeaderByteProviderInitialized();
-                if (Header_Hexbox.ByteProvider == null)
+                if (Header_Hexbox != null)
                 {
-                    Header_Hexbox.ByteProvider = headerByteProvider;
+                    if (Header_Hexbox.ByteProvider == null)
+                    {
+                        Header_Hexbox.ByteProvider = headerByteProvider;
+                    }
+
+                    Header_Hexbox.SelectionStartChanged -= hb1_SelectionChanged;
+                    Header_Hexbox.SelectionLengthChanged -= hb1_SelectionChanged;
+                    Header_Hexbox.SelectionStartChanged += hb1_SelectionChanged;
+                    Header_Hexbox.SelectionLengthChanged += hb1_SelectionChanged;
                 }
+
                 if (CurrentLoadedEntry != null && headerByteProvider.Length == 0)
                 {
-                    headerByteProvider.ReplaceBytes(CurrentLoadedEntry.GenerateHeader());
+                    byte[] header = CurrentLoadedEntry.GenerateHeader();
+                    OriginalHeader = header;
+                    loadingNewData = true;
+                    try
+                    {
+                        headerByteProvider.ReplaceBytes(header);
+                    }
+                    finally
+                    {
+                        loadingNewData = false;
+                    }
                 }
+
                 ControlLoaded = true;
-
-                Header_Hexbox.SelectionStartChanged -= hb1_SelectionChanged;
-                Header_Hexbox.SelectionLengthChanged -= hb1_SelectionChanged;
-
-                Header_Hexbox.SelectionStartChanged += hb1_SelectionChanged;
-                Header_Hexbox.SelectionLengthChanged += hb1_SelectionChanged;
             }
         }
 
-        /// <summary>
-        /// Handles pressing the enter key when the class dropdown is active. Automatically will attempt to find the next object by class.
-        /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
-        private void InfoTab_Objectname_TextBox_KeyUp(object sender, KeyEventArgs e)
+        private void MetadataEditor_Unloaded(object sender, RoutedEventArgs e)
         {
-            if (e.Key == Key.Return)
-            {
-                TryCommitObjectNameText(true, true);
-                e.Handled = true;
-            }
-        }
-
-        private void InfoTab_PackageLinkUIndex_TextBox_KeyUp(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Return)
-            {
-                TryCommitPackageLinkText(true, true);
-                e.Handled = true;
-            }
+            IsObjectNameSuggestionsOpen = false;
+            ResetInteractionFlags();
+            DetachHostWindowEvents();
         }
 
         private void InfoTab_PackageLinkUIndex_TextBox_LostFocus(object sender, RoutedEventArgs e)
@@ -1813,16 +2352,39 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             RefreshObjectNameSuggestions(InfoTab_Objectname_TextBox.Text);
         }
 
-        private void InfoTab_Objectname_TextBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        private void ApplyObjectNameSuggestion(IndexedName selectedName)
         {
-            if (!IsObjectNameSuggestionsOpen || ObjectNameSuggestions.Count == 0)
+            if (selectedName == null)
             {
                 return;
             }
 
+            bool wasLoading = loadingNewData;
+            loadingNewData = true;
+            try
+            {
+                InfoTab_Objectname_TextBox.Text = selectedName.Name;
+                InfoTab_Objectname_TextBox.CaretIndex = InfoTab_Objectname_TextBox.Text.Length;
+            }
+            finally
+            {
+                loadingNewData = wasLoading;
+            }
+
+            IsObjectNameSuggestionsOpen = false;
+            InfoTab_Objectname_TextBox.Focus();
+        }
+
+        private void InfoTab_Objectname_TextBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
             switch (e.Key)
             {
                 case Key.Down:
+                    if (!IsObjectNameSuggestionsOpen || ObjectNameSuggestions.Count == 0)
+                    {
+                        return;
+                    }
+
                     if (InfoTab_ObjectnameSuggestions_ListBox.SelectedIndex < ObjectNameSuggestions.Count - 1)
                     {
                         InfoTab_ObjectnameSuggestions_ListBox.SelectedIndex++;
@@ -1835,6 +2397,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     e.Handled = true;
                     break;
                 case Key.Up:
+                    if (!IsObjectNameSuggestionsOpen || ObjectNameSuggestions.Count == 0)
+                    {
+                        return;
+                    }
+
                     if (InfoTab_ObjectnameSuggestions_ListBox.SelectedIndex > 0)
                     {
                         InfoTab_ObjectnameSuggestions_ListBox.SelectedIndex--;
@@ -1849,8 +2416,30 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     }
                     e.Handled = true;
                     break;
+                case Key.Tab:
+                    if (IsObjectNameSuggestionsOpen && InfoTab_ObjectnameSuggestions_ListBox.SelectedItem is IndexedName tabSelected)
+                    {
+                        ApplyObjectNameSuggestion(tabSelected);
+                        e.Handled = true;
+                    }
+                    break;
+                case Key.Return:
+                    if (IsObjectNameSuggestionsOpen && InfoTab_ObjectnameSuggestions_ListBox.SelectedItem is IndexedName enterSelected)
+                    {
+                        ApplyObjectNameSuggestion(enterSelected);
+                    }
+                    TryCommitObjectNameText(true, true);
+                    e.Handled = true;
+                    break;
                 case Key.Escape:
-                    IsObjectNameSuggestionsOpen = false;
+                    if (IsObjectNameSuggestionsOpen)
+                    {
+                        IsObjectNameSuggestionsOpen = false;
+                    }
+                    else
+                    {
+                        RestorePendingObjectNameText();
+                    }
                     e.Handled = true;
                     break;
             }
@@ -1863,24 +2452,31 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void InfoTab_ObjectnameSuggestions_ListBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            _objectNameSuggestionClickInProgress = true;
+            if (FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject) != null)
+            {
+                _objectNameSuggestionClickInProgress = true;
+            }
         }
 
-        private void InfoTab_ObjectnameSuggestions_ListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void InfoTab_ObjectnameSuggestions_ListBox_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
-            if (!_objectNameSuggestionClickInProgress || InfoTab_ObjectnameSuggestions_ListBox.SelectedItem is not IndexedName selectedName)
+            if (!_objectNameSuggestionClickInProgress)
             {
                 return;
             }
 
-            loadingNewData = true;
-            InfoTab_Objectname_TextBox.Text = selectedName.Name;
-            InfoTab_Objectname_TextBox.CaretIndex = InfoTab_Objectname_TextBox.Text.Length;
-            loadingNewData = false;
-            IsObjectNameSuggestionsOpen = false;
-            _objectNameSuggestionClickInProgress = false;
-
-            InfoTab_Objectname_TextBox.Focus();
+            try
+            {
+                ListBoxItem clickedItem = FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+                if (clickedItem?.DataContext is IndexedName selectedName)
+                {
+                    ApplyObjectNameSuggestion(selectedName);
+                }
+            }
+            finally
+            {
+                _objectNameSuggestionClickInProgress = false;
+            }
         }
 
         private void InfoTab_ObjectnameCommit_Button_Click(object sender, RoutedEventArgs e)
@@ -1898,27 +2494,93 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public override void SignalNamelistAboutToUpdate()
         {
             CurrentObjectNameIndex = GetPendingObjectNameIndex();
+            if (CurrentLoadedEntry is ImportEntry)
+            {
+                _pendingImportClassNameIndex = GetPendingImportNameIndex(HEADER_OFFSET_IMP_IDXCLASSNAME);
+                _pendingImportPackageFileNameIndex = GetPendingImportNameIndex(HEADER_OFFSET_IMP_IDXPACKAGEFILE);
+            }
+            else
+            {
+                _pendingImportClassNameIndex = -1;
+                _pendingImportPackageFileNameIndex = -1;
+            }
         }
 
         public override void SignalNamelistChanged()
         {
-            if (CurrentObjectNameIndex >= 0)
+            if (CurrentLoadedEntry?.FileRef == null)
             {
-                SetDisplayedObjectNames(CurrentObjectNameIndex);
+                return;
+            }
+
+            bool wasLoading = loadingNewData;
+            loadingNewData = true;
+            try
+            {
+                if (_fallbackNamesPackage == CurrentLoadedEntry.FileRef && _fallbackNamesList != null)
+                {
+                    RebuildFallbackNamesList(CurrentLoadedEntry.FileRef);
+                }
+
+                if (CurrentObjectNameIndex >= 0)
+                {
+                    SetDisplayedObjectNames(CurrentObjectNameIndex);
+                }
+
+                if (CurrentLoadedEntry is ImportEntry importEntry)
+                {
+                    int impClassIndex = _pendingImportClassNameIndex >= 0
+                        ? _pendingImportClassNameIndex
+                        : importEntry.FileRef.findName(importEntry.ClassName);
+                    int packageFileIndex = _pendingImportPackageFileNameIndex >= 0
+                        ? _pendingImportPackageFileNameIndex
+                        : importEntry.FileRef.findName(importEntry.PackageFile);
+
+                    InfoTab_ImpClass_ComboBox.SelectedIndex = impClassIndex;
+                    InfoTab_PackageFile_ComboBox.SelectedIndex = packageFileIndex;
+                }
+
+                UpdateAllEntryDisplayTexts();
+                OnPropertyChanged(nameof(CurrentLoadedEntry));
+            }
+            finally
+            {
+                loadingNewData = wasLoading;
             }
         }
 
         public override void Dispose()
         {
+            _isDisposed = true;
+            IsObjectNameSuggestionsOpen = false;
+            ResetInteractionFlags();
+            DetachHostWindowEvents();
+
+            if (headerByteProvider != null)
+            {
+                headerByteProvider.Changed -= InfoTab_Header_ByteProvider_InternalChanged;
+                headerByteProvider.Clear();
+                headerByteProvider = null;
+            }
+
             if (Header_Hexbox != null)
             {
                 Header_Hexbox.SelectionStartChanged -= hb1_SelectionChanged;
                 Header_Hexbox.SelectionLengthChanged -= hb1_SelectionChanged;
+                Header_Hexbox.ByteProvider = null;
+                Header_Hexbox = null;
             }
 
-            Header_Hexbox = null;
-            AllEntriesList.Clear();
+            ObjectNameSuggestions.ClearEx();
+            ClearFallbackNamesList();
+
+            InfoTab_Flags_ComboBox.ItemsSource = null;
+            InfoTab_ExportFlags_ComboBox.ItemsSource = null;
+            InfoTab_PackageFlags_ComboBox.ItemsSource = null;
+
+            OriginalHeader = null;
             _currentLoadedEntry = null;
+            CurrentLoadedExport = null;
         }
 
         /// <summary>
@@ -1935,40 +2597,60 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             public int UIndex => 0;
         }
 
-        private ReadOnlySpan<byte> GetHeaderBytes() => headerByteProvider.Span;
+        private ReadOnlySpan<byte> GetHeaderBytes() => headerByteProvider != null ? headerByteProvider.Span : ReadOnlySpan<byte>.Empty;
 
         private void GoToExportClass_Clicked(object sender, MouseButtonEventArgs e)
         {
-            var header = GetHeaderBytes();
+            if (CurrentLoadedEntry is not ExportEntry exportEntry)
+            {
+                return;
+            }
+
+            ReadOnlySpan<byte> header = GetHeaderBytes();
             if (header.Length >= HEADER_OFFSET_EXP_IDXCLASS + 4)
             {
-                var uindex = EndianReader.ToInt32(header, HEADER_OFFSET_EXP_IDXCLASS, CurrentLoadedEntry.FileRef.Endian);
+                int uindex = EndianReader.ToInt32(header, HEADER_OFFSET_EXP_IDXCLASS, exportEntry.FileRef.Endian);
                 GoToEntryUIndex(uindex);
             }
         }
 
         private void GoToSuperclass_Clicked(object sender, MouseButtonEventArgs e)
         {
-            var header = GetHeaderBytes();
-            if (header.Length >= HEADER_OFFSET_EXP_IDXCLASS + 4)
+            if (CurrentLoadedEntry is not ExportEntry exportEntry)
             {
-                int uindex = EndianReader.ToInt32(header, HEADER_OFFSET_EXP_IDXSUPERCLASS, CurrentLoadedEntry.FileRef.Endian);
+                return;
+            }
+
+            ReadOnlySpan<byte> header = GetHeaderBytes();
+            if (header.Length >= HEADER_OFFSET_EXP_IDXSUPERCLASS + 4)
+            {
+                int uindex = EndianReader.ToInt32(header, HEADER_OFFSET_EXP_IDXSUPERCLASS, exportEntry.FileRef.Endian);
                 GoToEntryUIndex(uindex);
             }
         }
 
         private void GoToArchetype_Clicked(object sender, MouseButtonEventArgs e)
         {
-            var header = GetHeaderBytes();
-            if (header.Length >= HEADER_OFFSET_EXP_IDXCLASS + 4)
+            if (CurrentLoadedEntry is not ExportEntry exportEntry)
             {
-                int uindex = EndianReader.ToInt32(header, HEADER_OFFSET_EXP_IDXARCHETYPE, CurrentLoadedEntry.FileRef.Endian);
+                return;
+            }
+
+            ReadOnlySpan<byte> header = GetHeaderBytes();
+            if (header.Length >= HEADER_OFFSET_EXP_IDXARCHETYPE + 4)
+            {
+                int uindex = EndianReader.ToInt32(header, HEADER_OFFSET_EXP_IDXARCHETYPE, exportEntry.FileRef.Endian);
                 GoToEntryUIndex(uindex);
             }
         }
 
         private void GoToEntryUIndex(int uIndex)
         {
+            if (CurrentLoadedEntry?.FileRef == null || uIndex == 0)
+            {
+                return;
+            }
+
             if (CurrentLoadedEntry.FileRef.TryGetEntry(uIndex, out IEntry entry))
             {
                 if (entry is ExportEntry exp)
@@ -1980,12 +2662,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 }
                 else if (entry is ImportEntry imp)
                 {
-                    if (EntryImporter.ResolveImport(imp, new PackageCache()) is ExportEntry resolved)
+                    string resolvedFilePath = null;
+                    int resolvedUIndex = 0;
+                    using (var packageCache = new PackageCache())
+                    {
+                        if (EntryImporter.ResolveImport(imp, packageCache) is ExportEntry resolved)
+                        {
+                            resolvedFilePath = resolved.FileRef.FilePath;
+                            resolvedUIndex = resolved.UIndex;
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(resolvedFilePath) && resolvedUIndex != 0)
                     {
                         var p = new PackageEditorWindow();
                         p.Show();
-                        p.LoadFile(resolved.FileRef.FilePath, resolved.UIndex);
-                        p.Activate(); //bring to front
+                        p.LoadFile(resolvedFilePath, resolvedUIndex);
+                        p.Activate(); // bring to front
                     }
                 }
             }
@@ -1993,34 +2686,41 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void InfoTab_PackageFlags_ComboBox_GotFocus(object sender, RoutedEventArgs e)
         {
-            if (CurrentLoadedExport != null)
+            if (CurrentLoadedEntry is ExportEntry exportEntry
+                && headerByteProvider != null
+                && TryGetExportDynamicOffsets(exportEntry, headerByteProvider.Span, out _, out _, out _, out int packageFlagsOffset)
+                && packageFlagsOffset >= 0)
             {
-                Header_Hexbox.SelectionStart = _exportFlagsOffset + 0x18;
-                Header_Hexbox.SelectionLength = 4;
+                _packageFlagsOffset = packageFlagsOffset;
+                SelectHeaderRange(packageFlagsOffset, 4);
             }
         }
 
-
         /// <summary>
-        /// Handler for when the packageflags combobox item changes value
+        /// Handler for when the packageflags combobox item changes value.
+        /// Uses the dynamically computed PackageFlags offset (accounting for GenerationNetObjectCount)
+        /// and preserves undocumented bits.
         /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
-
         private void InfoTab_PackageFlags_ComboBox_ItemSelectionChanged(object sender, ItemSelectionChangedEventArgs e)
         {
-            if (!loadingNewData)
+            if (loadingNewData
+                || CurrentLoadedEntry is not ExportEntry exportEntry
+                || headerByteProvider == null
+                || e.Item is not EPackageFlags toggledFlag
+                || !TryGetExportDynamicOffsets(exportEntry, headerByteProvider.Span, out _, out _, out _, out int packageFlagsOffset)
+                || packageFlagsOffset < 0)
             {
-                EPackageFlags newFlags = 0U;
-                foreach (object flag in InfoTab_PackageFlags_ComboBox.Items)
-                {
-                    if (InfoTab_PackageFlags_ComboBox.ItemContainerGenerator.ContainerFromItem(flag) is ListBoxItem { IsSelected: true })
-                    {
-                        newFlags |= (EPackageFlags)flag;
-                    }
-                }
-                //Debug.WriteLine(newFlags);
-                headerByteProvider.WriteBytes(_exportFlagsOffset + 0x18, BitConverter.GetBytes((uint)newFlags));
+                return;
+            }
+
+            _packageFlagsOffset = packageFlagsOffset;
+            uint currentFlags = EndianReader.ToUInt32(headerByteProvider.Span, packageFlagsOffset, exportEntry.FileRef.Endian);
+            uint updatedFlags = e.IsSelected
+                ? currentFlags | (uint)toggledFlag
+                : currentFlags & ~(uint)toggledFlag;
+
+            if (TryWriteHeaderUInt32(packageFlagsOffset, updatedFlags))
+            {
                 Header_Hexbox?.Refresh();
             }
         }
