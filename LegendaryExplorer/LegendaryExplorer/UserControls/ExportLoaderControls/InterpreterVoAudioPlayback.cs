@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using LegendaryExplorer.SharedUI;
@@ -26,8 +27,8 @@ public partial class InterpreterExportLoader
     public RelayCommand StopVoAudioPreviewCommand { get; private set; }
 
     private SoundpanelControl voAudioPreviewPlayer;
-    private PackageCache voAudioPreviewPackageCache;
     private VoTrackAudioImportResolver voTrackAudioImportResolver;
+    private readonly Dictionary<(UPropertyTreeViewEntry Node, bool IsFemale, bool Stream), IEntry> voTrackAudioEntryCache = [];
     private ContextMenu voAudioMenu;
 
     private void LoadVoAudioPlaybackCommands()
@@ -83,6 +84,7 @@ public partial class InterpreterExportLoader
         }
 
         voAudioMenu = new ContextMenu { PlacementTarget = button };
+        voAudioMenu.Closed += VoAudioMenu_Closed;
         voAudioMenu.Items.Add(new MenuItem
         {
             Header = "Play male audio", Command = PlayMaleVoAudioCommand, CommandParameter = node
@@ -109,10 +111,7 @@ public partial class InterpreterExportLoader
             ExportEntry audioExport = audio as ExportEntry;
             if (audio is ImportEntry import)
             {
-                voAudioPreviewPackageCache = new PackageCache();
-                string localization = import.FileRef.Localization == MELocalization.None
-                    ? "INT" : import.FileRef.Localization.ToString();
-                EntryImporter.TryResolveImport(import, out audioExport, cache: voAudioPreviewPackageCache, localization: localization);
+                audioExport = ResolveVoTrackAudioImport(import);
             }
 
             if (audioExport?.ClassName != "WwiseStream")
@@ -149,18 +148,28 @@ public partial class InterpreterExportLoader
         VoAudioPreviewStatus.Visibility = Visibility.Visible;
     }
 
+    private void VoAudioMenu_Closed(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, voAudioMenu))
+        {
+            CloseVoAudioMenu();
+        }
+    }
+
     private void CloseVoAudioMenu()
     {
         if (voAudioMenu != null)
         {
-            voAudioMenu.IsOpen = false;
-            if (voAudioMenu.PlacementTarget is Button button && ReferenceEquals(button.ContextMenu, voAudioMenu))
+            ContextMenu menu = voAudioMenu;
+            voAudioMenu = null;
+            menu.Closed -= VoAudioMenu_Closed;
+            menu.IsOpen = false;
+            if (menu.PlacementTarget is Button button && ReferenceEquals(button.ContextMenu, menu))
             {
                 button.ClearValue(ContextMenuProperty);
             }
-            voAudioMenu.PlacementTarget = null;
-            voAudioMenu.Items.Clear();
-            voAudioMenu = null;
+            menu.PlacementTarget = null;
+            menu.Items.Clear();
         }
     }
 
@@ -169,13 +178,16 @@ public partial class InterpreterExportLoader
         CloseVoAudioMenu();
         voAudioPreviewPlayer?.StopPlaying();
         voAudioPreviewPlayer?.UnloadExport();
-        voAudioPreviewPackageCache?.Dispose();
-        voAudioPreviewPackageCache = null;
         VoAudioPreviewBorder.Visibility = Visibility.Collapsed;
         VoAudioPreviewDescription.Text = string.Empty;
         VoAudioPreviewDescription.ToolTip = null;
         VoAudioPreviewStatus.Text = string.Empty;
         VoAudioPreviewStatus.Visibility = Visibility.Collapsed;
+    }
+
+    private void ClearVoTrackAudioEntryCache()
+    {
+        voTrackAudioEntryCache.Clear();
     }
 
     private ExportEntry ResolveVoTrackAudioImport(ImportEntry import) =>
@@ -184,6 +196,7 @@ public partial class InterpreterExportLoader
     private void ClearVoTrackAudio()
     {
         ClearVoAudioPreview();
+        voTrackAudioEntryCache.Clear();
         voTrackAudioImportResolver?.Dispose();
         voTrackAudioImportResolver = null;
     }

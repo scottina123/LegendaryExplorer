@@ -210,10 +210,15 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private IReadOnlyList<NameReference> stageSpecificCameraNames = [];
         private string stageSpecificCameraNamesResolutionMessage;
 
+        private long _scanGeneration;
+        private UPropertyTreeViewEntry _editorSelectedNode;
+        private IReadOnlyList<IndexedName> _cachedScanNameChoices;
+        private bool _hasPendingColorPickerChange;
+
         /// <summary>
         /// Reference to the package that the property we copied from is from
         /// </summary>
-        private WeakReference<IMEPackage> CopiedPropertyPackage { get; } = new(null); // Default to null but ensure weak reference is generated.
+        private static WeakReference<IMEPackage> CopiedPropertyPackage { get; } = new(null); // Default to null but ensure weak reference is generated.
 
         /// <summary>
         /// The currently copied property.
@@ -285,7 +290,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             if (ShouldRescanForOwnerFriendlyNamesSetting())
             {
-                StartScan();
+                LoadExport(CurrentLoadedExport);
             }
         }
 
@@ -351,12 +356,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             public IReadOnlyList<string> ConversationSpeakers { get; init; }
             public string ConversationOwnerDisplayName { get; init; }
             public bool ConversationOwnerNeedsAsync { get; init; }
+            public IReadOnlyList<IndexedName> SharedNameChoices { get; init; }
+            public Dictionary<int, string> ExportToStringCache { get; } = [];
+            public bool PersistentLevelResolved { get; set; }
+            public Level CachedPersistentLevel { get; set; }
             public List<UPropertyTreeViewEntry> PendingBioConversationOwnerIntNodes { get; } = [];
             public List<(UPropertyTreeViewEntry Node, ExportEntry BioConvExport)> PendingBioConversationObjectNodes { get; } = [];
             public List<UPropertyTreeViewEntry> PendingOwnerActorNameNodes { get; } = [];
         }
 
-        private void QueueAsyncOwnerFriendlyNameUpdates(ExportEntry loadedExport, OwnerFriendlyNameDisplayContext context)
+        private void QueueAsyncOwnerFriendlyNameUpdates(ExportEntry loadedExport, OwnerFriendlyNameDisplayContext context, long scanGeneration)
         {
             if (loadedExport == null || context == null || !context.Enabled || !Settings.Global_UseOwnerFriendlyNames)
             {
@@ -380,17 +389,22 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         string display = ConversationOwnerFriendlyNameResolver.FormatOwnerDisplayName(resolved);
                         Dispatcher.BeginInvoke(new Action(() =>
                         {
-                            if (!ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
+                            if (_scanGeneration != scanGeneration || !ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
                                 return;
 
+                            bool changed = false;
                             foreach (var node in pendingNodes)
                             {
-                                node.ParsedValue = display;
+                                if (node.Property is IntProperty { Value: -1 })
+                                {
+                                    node.ParsedValue = display;
+                                    changed = true;
+                                }
                             }
 
-                            if (HasPropertyFilterText)
+                            if (changed && HasPropertyFilterText)
                             {
-                                ApplyPropertyFilter();
+                                ApplyPropertyFilter(capturePreFilterStateIfNeeded: false);
                             }
                         }), DispatcherPriority.Background);
                     }, TaskScheduler.Default);
@@ -417,19 +431,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             string ownerSuffix = ConversationOwnerFriendlyNameResolver.FormatOwnerDisplayName(resolved);
                             Dispatcher.BeginInvoke(new Action(() =>
                             {
-                                if (!ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
+                                if (_scanGeneration != scanGeneration || !ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
                                     return;
 
+                                bool changed = false;
                                 foreach (var node in groupNodes)
                                 {
-                                    node.ParsedValue = displayText;
-                                    node.EditableValue = $"{bioConvExport.UIndex} ({ownerSuffix})";
-                                    node.InlineObjectDisplayValue = $"{bioConvExport.UIndex} {displayText}";
+                                    if (node.Property is ObjectProperty op && op.Value == bioConvExport.UIndex)
+                                    {
+                                        node.ParsedValue = displayText;
+                                        node.EditableValue = $"{bioConvExport.UIndex} ({ownerSuffix})";
+                                        node.InlineObjectDisplayValue = $"{bioConvExport.UIndex} {displayText}";
+                                        changed = true;
+                                    }
                                 }
 
-                                if (HasPropertyFilterText)
+                                if (changed && HasPropertyFilterText)
                                 {
-                                    ApplyPropertyFilter();
+                                    ApplyPropertyFilter(capturePreFilterStateIfNeeded: false);
                                 }
                             }), DispatcherPriority.Background);
                         }, TaskScheduler.Default);
@@ -453,20 +472,22 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         string display = $"Owner ({resolved})";
                         Dispatcher.BeginInvoke(new Action(() =>
                         {
-                            if (!ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
+                            if (_scanGeneration != scanGeneration || !ReferenceEquals(CurrentLoadedExport, loadedExport) || !Settings.Global_UseOwnerFriendlyNames)
                                 return;
 
+                            bool changed = false;
                             foreach (var node in pendingNameNodes)
                             {
                                 if (node.Property is NameProperty np && np.Value.Name == "Owner")
                                 {
                                     node.ParsedValue = display;
+                                    changed = true;
                                 }
                             }
 
-                            if (HasPropertyFilterText)
+                            if (changed && HasPropertyFilterText)
                             {
-                                ApplyPropertyFilter();
+                                ApplyPropertyFilter(capturePreFilterStateIfNeeded: false);
                             }
                         }), DispatcherPriority.Background);
                     }, TaskScheduler.Default);
@@ -830,26 +851,35 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void OpenTransition(int transitionId)
         {
+            string cookedPath = MEDirectories.GetCookedPath(Pcc.Game);
+            static IEnumerable<string> AppendIfPathAvailable(IEnumerable<string> paths, string baseDir, string relativePath) =>
+                string.IsNullOrEmpty(baseDir) ? paths : paths.Append(Path.Combine(baseDir, relativePath));
+
             IEnumerable<string> plotFiles = Pcc.Game switch
             {
-                MEGame.ME3 or MEGame.LE3 => MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
-                    .OrderByDescending(directory => MELoadedDLC.GetMountPriority(directory, Pcc.Game))
-                    .Select(directory => Path.Combine(directory, Pcc.Game.CookedDirName(), $"Startup_{MELoadedDLC.GetDLCNameFromDir(directory)}_INT.pcc"))
-                    .Append(Path.Combine(MEDirectories.GetCookedPath(Pcc.Game), "SFXGameInfoSP_SF.pcc"))
+                MEGame.ME3 or MEGame.LE3 => AppendIfPathAvailable(
+                    MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
+                        .OrderByDescending(directory => MELoadedDLC.GetMountPriority(directory, Pcc.Game))
+                        .Select(directory => Path.Combine(directory, Pcc.Game.CookedDirName(), $"Startup_{MELoadedDLC.GetDLCNameFromDir(directory)}_INT.pcc")),
+                    cookedPath, "SFXGameInfoSP_SF.pcc")
                     .Where(File.Exists),
-                MEGame.ME2 or MEGame.LE2 => MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
-                    .OrderByDescending(directory => MELoadedDLC.GetMountPriority(directory, Pcc.Game))
-                    .Select(directory => Path.Combine(directory, Pcc.Game.CookedDirName(), $"Startup_{MELoadedDLC.GetDLCNameFromDir(directory)}_INT.pcc"))
-                    .Append(Path.Combine(MEDirectories.GetCookedPath(Pcc.Game), "Startup_INT.pcc"))
+                MEGame.ME2 or MEGame.LE2 => AppendIfPathAvailable(
+                    MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
+                        .OrderByDescending(directory => MELoadedDLC.GetMountPriority(directory, Pcc.Game))
+                        .Select(directory => Path.Combine(directory, Pcc.Game.CookedDirName(), $"Startup_{MELoadedDLC.GetDLCNameFromDir(directory)}_INT.pcc")),
+                    cookedPath, "Startup_INT.pcc")
                     .Where(File.Exists),
-                MEGame.LE1 => MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
-                    .OrderByDescending(directory => MELoadedDLC.GetMountPriority(directory, Pcc.Game))
-                    .Append(Path.Combine(MEDirectories.GetCookedPath(Pcc.Game), "BIOC_Materials.pcc"))
+                MEGame.LE1 => AppendIfPathAvailable(
+                    MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
+                        .OrderByDescending(directory => MELoadedDLC.GetMountPriority(directory, Pcc.Game))
+                        .Select(directory => Path.Combine(directory, Pcc.Game.CookedDirName(), $"Startup_{MELoadedDLC.GetDLCNameFromDir(directory)}_INT.pcc")),
+                    cookedPath, "BIOC_Materials.pcc")
                     .Where(File.Exists),
-                MEGame.ME1 => MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
-                    .OrderByDescending(directory => MELoadedDLC.GetMountPriority(directory, Pcc.Game))
-                    .Select(directory => Path.Combine(directory, Pcc.Game.CookedDirName(), $@"Packages\PlotManagerAuto{MELoadedDLC.GetDLCNameFromDir(directory)}.upk"))
-                    .Append(Path.Combine(MEDirectories.GetCookedPath(Pcc.Game), @"Packages\PlotManagerAuto.upk"))
+                MEGame.ME1 => AppendIfPathAvailable(
+                    MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
+                        .OrderByDescending(directory => MELoadedDLC.GetMountPriority(directory, Pcc.Game))
+                        .Select(directory => Path.Combine(directory, Pcc.Game.CookedDirName(), $@"Packages\PlotManagerAuto{MELoadedDLC.GetDLCNameFromDir(directory)}.upk")),
+                    cookedPath, @"Packages\PlotManagerAuto.upk")
                     .Where(File.Exists),
                 _ => []
             };
@@ -880,7 +910,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void CopyProperty()
         {
-            if (Interpreter_TreeView?.SelectedItem is UPropertyTreeViewEntry tvi && tvi.UPParent != null && tvi.UPParent.Property == null && tvi.Property is not NoneProperty)
+            if ((SelectedItem ?? Interpreter_TreeView?.SelectedItem as UPropertyTreeViewEntry) is UPropertyTreeViewEntry tvi && tvi.UPParent != null && tvi.UPParent.Property == null && tvi.Property is not NoneProperty)
             {
                 CopiedProperty = tvi.Property.DeepClone();
                 CopiedProperties = null;
@@ -935,24 +965,18 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            List<Property> propertiesToPaste = CopiedProperties is not null
-                ? [.. CopiedProperties.Where(prop => prop is not NoneProperty).Select(prop => prop.DeepClone())]
-                : CopiedProperty is not null ? [CopiedProperty.DeepClone()] : [];
-
-            if (propertiesToPaste.Count == 0)
+            if (CopiedProperty is null)
             {
                 return;
             }
 
-            var existingProps = CurrentLoadedExport.GetProperties()
-                .Where(existingProp => propertiesToPaste.Any(prop => prop.Name == existingProp.Name && prop.StaticArrayIndex == existingProp.StaticArrayIndex))
-                .ToList();
+            Property propertyToPaste = CopiedProperty.DeepClone();
+            Property existingProp = (CurrentLoadedProperties ?? CurrentLoadedExport.GetProperties())
+                .FirstOrDefault(prop => prop.Name == propertyToPaste.Name && prop.StaticArrayIndex == propertyToPaste.StaticArrayIndex);
 
-            if (existingProps.Count > 0)
+            if (existingProp != null)
             {
-                string overwriteMessage = existingProps.Count == 1
-                    ? $"This export already has a property named {existingProps[0].Name}. Do you want to overwrite it?"
-                    : $"This export already has {existingProps.Count} properties with matching names. Do you want to overwrite them?";
+                string overwriteMessage = $"This export already has a property named {existingProp.Name}. Do you want to overwrite it?";
                 var overwrite = MessageBox.Show(Window.GetWindow(this), overwriteMessage, "Overwrite warning", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
                 if (!overwrite)
                 {
@@ -960,25 +984,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 }
             }
 
-            if (propertiesToPaste.Count == 1)
-            {
-                CurrentLoadedExport.WriteProperty(propertiesToPaste[0]);
-                return;
-            }
-
-            var targetProperties = (CurrentLoadedProperties ?? CurrentLoadedExport.GetProperties(includeNoneProperties: true)).DeepClone();
-            foreach (Property property in propertiesToPaste)
-            {
-                if (!targetProperties.TryReplaceProp(property))
-                {
-                    int insertIndex = targetProperties.Count > 0 && targetProperties[^1] is NoneProperty
-                        ? targetProperties.Count - 1
-                        : targetProperties.Count;
-                    targetProperties.Insert(insertIndex, property);
-                }
-            }
-
-            CurrentLoadedExport.WriteProperties(targetProperties);
+            CurrentLoadedExport.WriteProperty(propertyToPaste);
         }
 
         private bool CanPasteProperty()
@@ -993,7 +999,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private bool CanCopyProperty()
         {
-            if (CurrentLoadedExport != null && Interpreter_TreeView?.SelectedItem is UPropertyTreeViewEntry tvi)
+            if (CurrentLoadedExport != null && (SelectedItem ?? Interpreter_TreeView?.SelectedItem as UPropertyTreeViewEntry) is UPropertyTreeViewEntry tvi)
             {
                 if (tvi.Property is NoneProperty) return false; // You cannot copy NoneProperties
                 return tvi.UPParent != null && tvi.UPParent.Property == null; // Parent has no property, which means this is a root node
@@ -1006,8 +1012,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return CurrentLoadedExport != null
                    && CurrentLoadedExport.ClassName != @"Function"
                    && CurrentLoadedExport.ClassName != @"Class"
-                   && (CurrentLoadedProperties?.Any(prop => prop is not NoneProperty) == true
-                       || CurrentLoadedExport.GetProperties().Any());
+                   && CurrentLoadedProperties?.Any(prop => prop is not NoneProperty) == true;
         }
 
         private void CopyUnrealScriptPropValue()
@@ -1073,18 +1078,26 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
-        private bool CanCopyPropertyName() => Interpreter_TreeView?.SelectedItem is UPropertyTreeViewEntry;
+        private bool CanCopyPropertyName() => Interpreter_TreeView?.SelectedItem is UPropertyTreeViewEntry { Property: not null };
 
         private void AttemptOpenImport()
         {
             if (CurrentLoadedExport != null && SelectedItem?.Property is ObjectProperty op && CurrentLoadedExport.FileRef.IsImport(op.Value))
             {
-                var export = EntryImporter.ResolveImport(CurrentLoadedExport.FileRef.GetImport(op.Value), new PackageCache());
+                using var packageCache = new PackageCache();
+                var export = EntryImporter.ResolveImport(CurrentLoadedExport.FileRef.GetImport(op.Value), packageCache);
                 if (export != null)
                 {
                     var p = new PackageEditorWindow();
                     p.Show();
-                    p.LoadEntry(export);
+                    if (!export.FileRef.IsModified && !string.IsNullOrEmpty(export.FileRef.FilePath) && File.Exists(export.FileRef.FilePath))
+                    {
+                        p.LoadFile(export.FileRef.FilePath, export.UIndex);
+                    }
+                    else
+                    {
+                        p.LoadEntry(export);
+                    }
                     p.Activate(); //bring to front        
                 }
                 else
@@ -1134,7 +1147,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            var cache = new PackageCache();
+            using var cache = new PackageCache();
             var skeletalMeshExport = skeletalMeshProp.ResolveToExport(componentExport.FileRef, cache);
             if (skeletalMeshExport is null || !skeletalMeshExport.IsA("SkeletalMesh"))
             {
@@ -1160,23 +1173,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            var materialsProp = componentProps.GetProp<ArrayProperty<ObjectProperty>>("Materials") ?? new ArrayProperty<ObjectProperty>("Materials");
-            ExportEntry templateMic = materialsProp
-                .Select(prop => componentExport.FileRef.GetEntry(prop.Value))
-                .OfType<ExportEntry>()
-                .FirstOrDefault(entry => entry.ClassName == "MaterialInstanceConstant");
-
-            int matchedSlotCount = 0;
-            int updatedMicCount = 0;
-            int createdMicCount = 0;
-
+            var resolvedSlots = new (IEntry SourceMaterial, IEntry LocalMaterial)[slotCount];
             for (int slotIndex = 0; slotIndex < slotCount; slotIndex++)
             {
                 IEntry sourceMaterialEntry = skeletalMeshExport.FileRef.GetEntry(skeletalMeshBinary.Materials[slotIndex]);
                 if (sourceMaterialEntry is null)
                 {
-                    SetMaterialSlotReference(materialsProp, slotIndex, null);
-                    matchedSlotCount++;
                     continue;
                 }
 
@@ -1198,11 +1200,37 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     return;
                 }
 
+                resolvedSlots[slotIndex] = (sourceMaterialEntry, localMaterialEntry);
+            }
+
+            var materialsProp = componentProps.GetProp<ArrayProperty<ObjectProperty>>("Materials") ?? new ArrayProperty<ObjectProperty>("Materials");
+            ExportEntry templateMic = materialsProp
+                .Select(prop => componentExport.FileRef.GetEntry(prop.Value))
+                .OfType<ExportEntry>()
+                .FirstOrDefault(entry => entry.ClassName == "MaterialInstanceConstant");
+
+            int matchedSlotCount = 0;
+            int updatedMicCount = 0;
+            int createdMicCount = 0;
+            var usedMicUIndexes = new HashSet<int>();
+
+            for (int slotIndex = 0; slotIndex < slotCount; slotIndex++)
+            {
+                (IEntry sourceMaterialEntry, IEntry localMaterialEntry) = resolvedSlots[slotIndex];
+                if (sourceMaterialEntry is null)
+                {
+                    SetMaterialSlotReference(materialsProp, slotIndex, null);
+                    matchedSlotCount++;
+                    continue;
+                }
+
                 ExportEntry micExport;
                 if (slotIndex < materialsProp.Count
-                    && componentExport.FileRef.GetEntry(materialsProp[slotIndex].Value) is ExportEntry { ClassName: "MaterialInstanceConstant" } existingMic)
+                    && componentExport.FileRef.GetEntry(materialsProp[slotIndex].Value) is ExportEntry { ClassName: "MaterialInstanceConstant" } existingMic
+                    && usedMicUIndexes.Add(existingMic.UIndex))
                 {
                     micExport = existingMic;
+                    UpdateMaterialInstanceConstantParent(micExport, localMaterialEntry, sourceMaterialEntry as ExportEntry, regenerateGuid: false);
                     updatedMicCount++;
                 }
                 else
@@ -1210,13 +1238,18 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     micExport = templateMic is not null
                         ? CloneMaterialInstanceConstant(templateMic, componentExport, localMaterialEntry, sourceMaterialEntry as ExportEntry)
                         : CreateMaterialInstanceConstant(componentExport, localMaterialEntry, sourceMaterialEntry as ExportEntry);
+                    usedMicUIndexes.Add(micExport.UIndex);
                     templateMic ??= micExport;
                     createdMicCount++;
                 }
 
-                UpdateMaterialInstanceConstantParent(micExport, localMaterialEntry, sourceMaterialEntry as ExportEntry, regenerateGuid: false);
                 SetMaterialSlotReference(materialsProp, slotIndex, micExport);
                 matchedSlotCount++;
+            }
+
+            while (materialsProp.Count > slotCount)
+            {
+                materialsProp.RemoveAt(materialsProp.Count - 1);
             }
 
             componentProps.AddOrReplaceProp(materialsProp);
@@ -1408,9 +1441,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return null;
             }
 
+            var cacheKey = (node, isFemale, stream);
+            if (voTrackAudioEntryCache.TryGetValue(cacheKey, out IEntry cached))
+            {
+                return cached;
+            }
+
             // Navigation uses the confirmed reference, just like object-property Go to buttons.
-            return VoTrackAudioNavigation.FindAudioEntry(CurrentLoadedExport, node.Property, node.UPParent?.Property, isFemale, stream,
+            IEntry resolved = VoTrackAudioNavigation.FindAudioEntry(CurrentLoadedExport, node.Property, node.UPParent?.Property, isFemale, stream,
                 ResolveVoTrackAudioImport);
+            voTrackAudioEntryCache[cacheKey] = resolved;
+            return resolved;
         }
 
         private RelayCommand GetVoTrackNavigationCommand(IEntry entry, bool newWindow)
@@ -1469,6 +1510,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     araryProperty.Clear();
                 }
 
+                ResetPropertyFilterPreState();
                 CurrentLoadedExport.WriteProperties(CurrentLoadedProperties);
             }
         }
@@ -1728,13 +1770,29 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private bool CanSortArrayPropByValue()
         {
             return SelectedItem != null && !SelectedItem.HasTooManyChildrenToDisplay &&
-                   (SelectedItem.Property is ArrayProperty<NameProperty> ||
-                   SelectedItem.Property is ArrayProperty<ObjectProperty> ||
-                   SelectedItem.Property is ArrayProperty<IntProperty> ||
-                   SelectedItem.Property is ArrayProperty<FloatProperty>);
+                   (SelectedItem.Property is ArrayProperty<ObjectProperty> ||
+                    SelectedItem.Property is ArrayProperty<IntProperty> ||
+                    SelectedItem.Property is ArrayProperty<FloatProperty>);
         }
 
-        private void SortChildren() => SelectedItem?.ChildrenProperties.Sort(x => x.Property.Name.Name);
+        private void SortChildren()
+        {
+            if (SelectedItem == null)
+            {
+                return;
+            }
+
+            SelectedItem.ChildrenProperties.Sort(x => x.Property?.Name.Name ?? "");
+            if (SelectedItem.Property is ArrayPropertyBase)
+            {
+                for (int i = 0; i < SelectedItem.ChildrenProperties.Count; i++)
+                {
+                    SelectedItem.ChildrenProperties[i].ArrayIndex = i;
+                }
+            }
+
+            ResetPropertyFilterPreState();
+        }
 
         private void ExpandChildren()
         {
@@ -1754,7 +1812,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         }
 
         private bool CanExpandOrCollapseChildren() => SelectedItem is UPropertyTreeViewEntry tvi && tvi.ChildrenProperties.Count > 0;
-        private bool CanSortChildren() => SelectedItem is UPropertyTreeViewEntry { HasTooManyChildrenToDisplay: false } tvi && tvi.ChildrenProperties.Count > 0;
+        private bool CanSortChildren() => SelectedItem is UPropertyTreeViewEntry { HasTooManyChildrenToDisplay: false } tvi
+                                          && tvi.ChildrenProperties.Count > 0
+                                          && tvi.ChildrenProperties.All(c => c.Property != null);
 
         private void CollapseChildren()
         {
@@ -1766,7 +1826,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private bool CanAddProperty()
         {
-            if (CurrentLoadedExport == null)
+            if (CurrentLoadedExport == null || CurrentLoadedProperties == null)
             {
                 return false;
             }
@@ -1782,11 +1842,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private bool CanIncrementHenchmenFloatProperties()
         {
-            return CurrentLoadedExport?.ClassName is "SFXSeqAct_GetHenchmenInSquad" or "SFXSeqAct_GetHenchmenInSquad_Override";
+            return CurrentLoadedProperties != null
+                   && CurrentLoadedExport?.ClassName is "SFXSeqAct_GetHenchmenInSquad" or "SFXSeqAct_GetHenchmenInSquad_Override";
+        }
+
+        internal static bool TryParseFiniteFloat(string value, out float result)
+        {
+            bool parsed = float.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out result)
+                          || float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out result);
+            return parsed && float.IsFinite(result);
         }
 
         private void IncrementHenchmenFloatProperties()
         {
+            if (CurrentLoadedProperties == null || CurrentLoadedExport == null)
+            {
+                return;
+            }
+
             string result = PromptDialog.Prompt(
                 this,
                 "Enter the amount to add to every float property:",
@@ -1807,19 +1880,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 floatProperty.Value += increment;
             }
 
-            CurrentLoadedExport.WriteProperties(CurrentLoadedProperties);
-            StartScan();
-
-            static bool TryParseFiniteFloat(string value, out float result)
-            {
-                bool parsed = float.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out result)
-                              || float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out result);
-                return parsed && float.IsFinite(result);
-            }
+            WriteCurrentLoadedPropertiesAndReload();
         }
 
         private void AddProperty()
         {
+            if (CurrentLoadedExport == null || CurrentLoadedProperties == null)
+            {
+                return;
+            }
+
             var props = new List<PropNameStaticArrayIdxPair>();
             foreach (Property cProp in CurrentLoadedProperties)
             {
@@ -1856,6 +1926,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                 if (addedAnyProperty)
                 {
+                    ResetPropertyFilterPreState();
                     CurrentLoadedExport.WriteProperties(CurrentLoadedProperties);
                 }
 
@@ -1899,6 +1970,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     sp.Properties.Remove(tvi.Property);
                 }
+                ResetPropertyFilterPreState();
                 CurrentLoadedExport.WriteProperties(CurrentLoadedProperties);
             }
         }
@@ -2095,6 +2167,41 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         #endregion
 
+        private void SetHexboxByteProvider(ReadOptimizedByteProvider provider)
+        {
+            if (Interpreter_Hexbox == null)
+            {
+                return;
+            }
+
+            if (Interpreter_Hexbox.ByteProvider != null)
+            {
+                Interpreter_Hexbox.ByteProvider.Changed -= Interpreter_Hexbox_BytesChanged;
+            }
+
+            Interpreter_Hexbox.ByteProvider = provider;
+
+            if (provider != null)
+            {
+                provider.Changed += Interpreter_Hexbox_BytesChanged;
+            }
+        }
+
+        private IReadOnlyList<IndexedName> GetOrCreateSharedNameChoices(IMEPackage package)
+        {
+            if (ParentNameList != null)
+            {
+                return ParentNameList;
+            }
+
+            if (package?.Names == null)
+            {
+                return null;
+            }
+
+            return _cachedScanNameChoices ??= package.Names.Select((nr, i) => new IndexedName(i, nr)).ToList();
+        }
+
         /// <summary>
         /// Unloads the loaded export, if any
         /// </summary>
@@ -2105,17 +2212,31 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             pendingPropertyDataReload?.Abort();
             pendingPropertyDataReload = null;
             CancelPendingPropertyTreeRestores();
+            _scanGeneration++;
             CurrentLoadedExport = null;
+            CurrentLoadedProperties = null;
             OverrideLoadedProperties = null;
+            _cachedScanNameChoices = null;
+            _editorSelectedNode = null;
+            _hasPendingColorPickerChange = false;
+            CurrentObjectPropertyChoices = [];
             ExpandedNodePaths.Clear();
             SelectedNodePath = null;
+            RescanSelectionOffset = 0;
+            ForcedRescanOffset = 0;
+            ArrayElementJustAdded = false;
+            PendingAddedArrayNodePath = null;
+            PendingAddedArrayElementIndex = -1;
             SelectedItem = null;
             TreeSelectedItem = null;
+            Value_ComboBox.ItemsSource = null;
             EditorSetElements.ForEach(x => x.Visibility = Visibility.Collapsed);
             Set_Button.Visibility = Visibility.Collapsed;
             //EditorSet_Separator.Visibility = Visibility.Collapsed;
+            isLoadingNewData = true;
             ((ReadOptimizedByteProvider)Interpreter_Hexbox?.ByteProvider)?.Clear();
             Interpreter_Hexbox?.Refresh();
+            isLoadingNewData = false;
             HasUnsavedChanges = false;
             PropertyNodes.Clear();
             ClearPropertyFilterForUnload();
@@ -2145,6 +2266,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             stageSpecificCameraNamesResolutionAttempted = false;
             stageSpecificCameraNames = [];
             stageSpecificCameraNamesResolutionMessage = null;
+            _hasPendingColorPickerChange = false;
             EditorSetElements.ForEach(x => x.Visibility = Visibility.Collapsed);
             Set_Button.Visibility = Visibility.Collapsed;
             //EditorSet_Separator.Visibility = Visibility.Collapsed;
@@ -2155,24 +2277,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 ClearTextureSidePane();
                 ResetPropertyFilterPreState();
+                SelectedNodePath = null;
+                RescanSelectionOffset = 0;
+                ForcedRescanOffset = 0;
+                ArrayElementJustAdded = false;
+                PendingAddedArrayNodePath = null;
+                PendingAddedArrayElementIndex = -1;
             }
             Point? propertyTreeScrollOffset = isSameExportReload ? CapturePropertyTreeScrollOffset() : null;
             ExpandedNodePaths = isSameExportReload
                 ? (_hasPreFilterExpandedState ? new HashSet<string>(_preFilterExpandedNodePaths) : CaptureExpandedNodePaths())
                 : [];
-            SelectedNodePath ??= isSameExportReload ? CaptureSelectedNodePath() : null;
-            //set rescan offset
-            //TODO: Make this more reliable because it is recycling virtualization
             if (isSameExportReload)
             {
+                SelectedNodePath ??= CaptureSelectedNodePath();
                 if (SelectedItem is { Property: not null } tvi)
                 {
                     RescanSelectionOffset = tvi.Property.StartOffset;
                 }
-            }
-            else
-            {
-                RescanSelectionOffset = 0;
             }
             if (ForcedRescanOffset != 0)
             {
@@ -2183,7 +2305,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             CurrentLoadedExport = export;
             OverrideLoadedProperties = overrideProperties;
             isLoadingNewData = true;
-            Interpreter_Hexbox.ByteProvider = export.GetByteProvider();
+            SetHexboxByteProvider(export.GetByteProvider());
             hb1_SelectionChanged(null, null); //refresh bottom text
             Interpreter_Hexbox.Select(0, 1);
             Interpreter_Hexbox.ScrollByteIntoView();
@@ -2211,7 +2333,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void StartScanCore()
         {
+            long scanGeneration = ++_scanGeneration;
+            ClearVoTrackAudioEntryCache();
             PropertyNodes.Clear();
+            CurrentLoadedProperties = null;
+            _cachedScanNameChoices = null;
+            _editorSelectedNode = null;
+            SelectedItem = null;
+            TreeSelectedItem = null;
 
             if (CurrentLoadedExport.ClassName == "Class")
             {
@@ -2244,12 +2373,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 try
                 {
                     CurrentLoadedProperties = (OverrideLoadedProperties ?? CurrentLoadedExport.GetProperties(includeNoneProperties: true)).DeepClone();
-                    OwnerFriendlyNameDisplayContext ownerDisplayContext = CreateOwnerFriendlyNameDisplayContext(CurrentLoadedExport, CurrentLoadedProperties, UseAssetDatabaseOwnerFriendlyNames);
+                    OwnerFriendlyNameDisplayContext ownerDisplayContext = CreateOwnerFriendlyNameDisplayContext(
+                        CurrentLoadedExport,
+                        CurrentLoadedProperties,
+                        UseAssetDatabaseOwnerFriendlyNames,
+                        GetOrCreateSharedNameChoices(CurrentLoadedExport.FileRef));
                     foreach (Property prop in CurrentLoadedProperties)
                     {
                         GenerateUPropertyTreeForPropertyCore(prop, topLevelTree, CurrentLoadedExport, UseAssetDatabaseOwnerFriendlyNames, "", OnUPropertyTreeViewEntry_PropertyChanged, OnUPropertyTreeViewEntry_PropertyUpdated, ownerDisplayContext);
                     }
-                    QueueAsyncOwnerFriendlyNameUpdates(CurrentLoadedExport, ownerDisplayContext);
+                    QueueAsyncOwnerFriendlyNameUpdates(CurrentLoadedExport, ownerDisplayContext, scanGeneration);
                     ApplyBioEvtSysTrackPropActionChoices(topLevelTree);
                     ApplyGestureAnimationPickerButtons(topLevelTree);
                     ApplySwitchCameraStageBoneChoices(topLevelTree);
@@ -2258,6 +2391,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 }
                 catch (Exception ex)
                 {
+                    CurrentLoadedProperties = null;
                     var errorNode = new UPropertyTreeViewEntry
                     {
                         DisplayName = $"PARSE ERROR: {ex.Message}"
@@ -2267,56 +2401,74 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                 ApplyPropertyFilter();
 
-                if (PendingAddedArrayNodePath != null || SelectedNodePath != null || RescanSelectionOffset != 0)
+                bool hasPendingAddedArrayElement = PendingAddedArrayNodePath != null;
+                if (hasPendingAddedArrayElement || SelectedNodePath != null || RescanSelectionOffset != 0)
                 {
-                    UPropertyTreeViewEntry itemToSelect = null;
-                    if (PendingAddedArrayNodePath != null)
+                    try
                     {
-                        var arrayNode = FindNodeByPath(topLevelTree, PendingAddedArrayNodePath);
-                        if (arrayNode != null
-                            && PendingAddedArrayElementIndex >= 0
-                            && PendingAddedArrayElementIndex < arrayNode.ChildrenProperties.Count)
+                        UPropertyTreeViewEntry itemToSelect = null;
+                        if (PendingAddedArrayNodePath != null)
                         {
-                            itemToSelect = arrayNode.ChildrenProperties[PendingAddedArrayElementIndex];
-                        }
-                    }
-
-                    itemToSelect ??= FindNodeByPath(topLevelTree, SelectedNodePath)
-                        ?? topLevelTree.FlattenTree().LastOrDefault(x => x.Property != null && x.Property.StartOffset == RescanSelectionOffset);
-                    if (itemToSelect != null)
-                    {
-                        UPropertyTreeViewEntry cachedSelectedItem = itemToSelect;
-                        if (ArrayElementJustAdded && PendingAddedArrayNodePath == null)
-                        {
-                            //Ensure we are at array level so we can choose the last item
-                            if (!(itemToSelect.Property is ArrayPropertyBase))
+                            var arrayNode = FindNodeByPath(topLevelTree, PendingAddedArrayNodePath);
+                            if (arrayNode != null
+                                && PendingAddedArrayElementIndex >= 0
+                                && PendingAddedArrayElementIndex < arrayNode.ChildrenProperties.Count)
                             {
-                                itemToSelect = itemToSelect.UPParent;
+                                itemToSelect = arrayNode.ChildrenProperties[PendingAddedArrayElementIndex];
                             }
+                        }
 
-                            RescanSelectionOffset = 0;
-                            ArrayElementJustAdded = false;
-                            if (itemToSelect.ChildrenProperties.LastOrDefault() is UPropertyTreeViewEntry u)
+                        itemToSelect ??= FindNodeByPath(topLevelTree, SelectedNodePath)
+                            ?? topLevelTree.FlattenTree().LastOrDefault(x => x.Property != null && x.Property.StartOffset == RescanSelectionOffset);
+                        if (itemToSelect != null)
+                        {
+                            UPropertyTreeViewEntry cachedSelectedItem = itemToSelect;
+                            if (ArrayElementJustAdded && PendingAddedArrayNodePath == null)
                             {
-                                if (u.IsVisible)
+                                //Ensure we are at array level so we can choose the last item
+                                if (itemToSelect.Property is not ArrayPropertyBase)
                                 {
-                                    RestoreSelectedTreeItem(u);
+                                    itemToSelect = itemToSelect.UPParent;
                                 }
-                                return;
+
+                                if (itemToSelect?.ChildrenProperties.LastOrDefault() is UPropertyTreeViewEntry u)
+                                {
+                                    if (HasPropertyFilterText)
+                                    {
+                                        RevealNodeUnderActiveFilter(u);
+                                    }
+
+                                    if (IsEffectivelyVisible(u))
+                                    {
+                                        RestoreSelectedTreeItem(u);
+                                    }
+                                    return;
+                                }
+                            }
+
+                            if (hasPendingAddedArrayElement && HasPropertyFilterText)
+                            {
+                                RevealNodeUnderActiveFilter(cachedSelectedItem);
+                            }
+
+                            if (IsEffectivelyVisible(cachedSelectedItem))
+                            {
+                                RestoreSelectedTreeItem(cachedSelectedItem);
                             }
                         }
-                        //todo: select node using parent-first selection (from packageeditor)
-                        //due to tree view virtualization
-
-                        if (cachedSelectedItem.IsVisible)
-                        {
-                            RestoreSelectedTreeItem(cachedSelectedItem);
-                        }
                     }
-                    RescanSelectionOffset = 0;
-                    SelectedNodePath = null;
-                    PendingAddedArrayNodePath = null;
-                    PendingAddedArrayElementIndex = -1;
+                    finally
+                    {
+                        RescanSelectionOffset = 0;
+                        ArrayElementJustAdded = false;
+                        SelectedNodePath = null;
+                        PendingAddedArrayNodePath = null;
+                        PendingAddedArrayElementIndex = -1;
+                    }
+                }
+                else
+                {
+                    ArrayElementJustAdded = false;
                 }
             }
         }
@@ -2393,7 +2545,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private async Task<IReadOnlyList<PropActionPickerDialog.PropActionChoice>> GetBioEvtSysTrackPropChoicesAsync()
         {
-            MEGame game = Pcc.Game;
+            IMEPackage pcc = Pcc;
+            if (pcc is null)
+            {
+                return [];
+            }
+
+            MEGame game = pcc.Game;
             Task<IReadOnlyList<PropActionPickerDialog.PropActionChoice>> catalogTask = PropActionCatalogTasks.GetOrAdd(
                 game,
                 static requestedGame => LoadAssetDatabasePropActionChoicesAsync(requestedGame));
@@ -2413,17 +2571,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 PropActionCatalogTasks.TryRemove(new KeyValuePair<MEGame, Task<IReadOnlyList<PropActionPickerDialog.PropActionChoice>>>(game, catalogTask));
             }
 
+            if (!ReferenceEquals(Pcc, pcc))
+            {
+                return [];
+            }
+
             var choices = installedChoices.ToList();
 
-            foreach (ExportEntry export in Pcc.Exports.Where(export => export.IsA("BioEvtSysTrackProp")))
+            foreach (ExportEntry export in pcc.Exports.Where(export => export.IsA("BioEvtSysTrackProp")))
             {
                 if (export.GetProperty<ArrayProperty<StructProperty>>("m_aPropKeys") is not { } propKeys)
                 {
                     continue;
                 }
 
-                foreach (StructProperty propKey in propKeys)
+                for (int keyIndex = 0; keyIndex < propKeys.Count; keyIndex++)
                 {
+                    StructProperty propKey = propKeys[keyIndex];
                     NameProperty prop = propKey.Properties.GetProp<NameProperty>("nmProp");
                     NameProperty action = propKey.Properties.GetProp<NameProperty>("nmAction");
                     ObjectProperty weaponClass = propKey.Properties.GetProp<ObjectProperty>("pWeaponClass");
@@ -2436,13 +2600,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     choices.Add(new PropActionPickerDialog.PropActionChoice(
                         prop.Value.Name,
                         action.Value.Name,
-                        SourcePackagePath: Pcc.FilePath,
+                        SourcePackagePath: pcc.FilePath,
                         SourceTrackUIndex: export.UIndex,
-                        SourceKeyIndex: propKeys.IndexOf(propKey),
+                        SourceKeyIndex: keyIndex,
                         SourceWeaponUIndex: weaponClass?.Value ?? 0,
                         SourceClientEffectUIndex: clientEffect?.Value ?? 0,
-                        SourceClientEffectPackagePath: Pcc.FilePath,
-                        ClientEffectPath: Pcc.GetEntry(clientEffect?.Value ?? 0)?.InstancedFullPath,
+                        SourceClientEffectPackagePath: pcc.FilePath,
+                        ClientEffectPath: pcc.GetEntry(clientEffect?.Value ?? 0)?.InstancedFullPath,
                         HasEffects: propKey.Properties.Any(property =>
                             property is ObjectProperty && property.Name.Name.Contains("Effect", StringComparison.OrdinalIgnoreCase))));
                 }
@@ -2469,19 +2633,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return [];
             }
 
+            Dictionary<int, string> pathIndex = await AssetDatabaseFilePathResolver.BuildIndexAsync(database, game, CancellationToken.None);
+
             return await Task.Run<IReadOnlyList<PropActionPickerDialog.PropActionChoice>>(() =>
             {
-                var pathCache = new Dictionary<int, string>();
-                string ResolvePath(int fileKey)
-                {
-                    if (!pathCache.TryGetValue(fileKey, out string path))
-                    {
-                        path = ResolveAssetDatabaseFilePath(database, game, fileKey);
-                        pathCache[fileKey] = path;
-                    }
+                string ResolvePath(int fileKey) => pathIndex.TryGetValue(fileKey, out string path) ? path : null;
 
-                    return path;
-                }
                 var weaponsByProp = database.PropActions
                     .Where(record => record.SourceWeaponUIndex != 0 && record.ActionName == NameReference.None.Name)
                     .GroupBy(record => record.PropName, StringComparer.OrdinalIgnoreCase)
@@ -2509,9 +2666,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     })
                     .ToList();
 
+                var propsWithActions = new HashSet<string>(choices.Select(choice => choice.Prop), StringComparer.OrdinalIgnoreCase);
                 foreach (PropActionRecord weaponRecord in weaponsByProp.Values)
                 {
-                    if (!choices.Any(choice => choice.Prop.Equals(weaponRecord.PropName, StringComparison.OrdinalIgnoreCase)))
+                    if (propsWithActions.Add(weaponRecord.PropName))
                     {
                         choices.Add(new PropActionPickerDialog.PropActionChoice(
                             weaponRecord.PropName,
@@ -2523,30 +2681,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                 return choices;
             });
-        }
-
-        private static string ResolveAssetDatabaseFilePath(AssetDB database, MEGame game, int fileKey)
-        {
-            if (fileKey < 0 || fileKey >= database.FileList.Count)
-            {
-                return null;
-            }
-
-            (string fileName, int directoryKey) = database.FileList[fileKey];
-            if (directoryKey < 0 || directoryKey >= database.ContentDir.Count)
-            {
-                return null;
-            }
-
-            string rootPath = MEDirectories.GetDefaultGamePath(game);
-            string contentDirectory = database.ContentDir[directoryKey];
-            if (string.IsNullOrEmpty(rootPath) || !Directory.Exists(rootPath))
-            {
-                return null;
-            }
-
-            return Directory.EnumerateFiles(rootPath, fileName, SearchOption.AllDirectories)
-                .FirstOrDefault(path => path.Contains(contentDirectory, StringComparison.OrdinalIgnoreCase));
         }
 
         private static void AddPropTrackChoices(
@@ -2591,13 +2725,28 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private HashSet<string> CaptureExpandedNodePaths()
         {
-            if (PropertyNodes.Count == 0)
-                return [];
+            var expandedPaths = new HashSet<string>();
+            foreach (UPropertyTreeViewEntry root in PropertyNodes)
+            {
+                CaptureExpandedNodePathsRecursive(root, string.Empty, expandedPaths);
+            }
 
-            return [.. PropertyNodes
-                .SelectMany(node => node.FlattenTree())
-                .Where(node => node.IsExpanded)
-                .Select(GetNodePath)];
+            return expandedPaths;
+        }
+
+        private static void CaptureExpandedNodePathsRecursive(UPropertyTreeViewEntry node, string nodePath, HashSet<string> expandedPaths)
+        {
+            if (node.IsExpanded)
+            {
+                expandedPaths.Add(nodePath);
+            }
+
+            int childCount = node.ChildrenProperties.Count;
+            for (int i = 0; i < childCount; i++)
+            {
+                string childPath = nodePath.Length == 0 ? i.ToString() : $"{nodePath}.{i}";
+                CaptureExpandedNodePathsRecursive(node.ChildrenProperties[i], childPath, expandedPaths);
+            }
         }
 
         private string CaptureSelectedNodePath()
@@ -2643,9 +2792,15 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             if (ExpandedNodePaths.Count == 0)
                 return;
 
-            foreach (UPropertyTreeViewEntry node in root.FlattenTree())
+            foreach (string path in ExpandedNodePaths)
             {
-                if (ExpandedNodePaths.Contains(GetNodePath(node)))
+                if (string.IsNullOrEmpty(path))
+                {
+                    root.IsExpanded = true;
+                    continue;
+                }
+
+                if (FindNodeByPath(root, path) is { } node)
                 {
                     node.IsExpanded = true;
                 }
@@ -2758,7 +2913,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return current;
         }
 
-        private static OwnerFriendlyNameDisplayContext CreateOwnerFriendlyNameDisplayContext(ExportEntry export, PropertyCollection loadedProperties, bool useOwnerFriendlyNames)
+        private static OwnerFriendlyNameDisplayContext CreateOwnerFriendlyNameDisplayContext(
+            ExportEntry export,
+            PropertyCollection loadedProperties,
+            bool useOwnerFriendlyNames,
+            IReadOnlyList<IndexedName> sharedNameChoices = null)
         {
             if (export == null)
             {
@@ -2790,7 +2949,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 Enabled = enabled,
                 ConversationSpeakers = speakers,
                 ConversationOwnerDisplayName = ownerDisplayName,
-                ConversationOwnerNeedsAsync = needsAsync
+                ConversationOwnerNeedsAsync = needsAsync,
+                SharedNameChoices = sharedNameChoices
             };
         }
 
@@ -2800,7 +2960,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             GenerateUPropertyTreeForPropertyCore(prop, parent, export, useAssetDatabaseOwnerFriendlyNames, displayPrefix, PropertyChangedHandler, PropertyUpdatedHandler, ownerDisplayContext: null);
         }
 
-        private static void GenerateUPropertyTreeForPropertyCore(Property prop, UPropertyTreeViewEntry parent, ExportEntry export, bool useAssetDatabaseOwnerFriendlyNames, string displayPrefix, PropertyChangedEventHandler PropertyChangedHandler, EventHandler PropertyUpdatedHandler, OwnerFriendlyNameDisplayContext ownerDisplayContext)
+        private static UPropertyTreeViewEntry GenerateUPropertyTreeForPropertyCore(Property prop, UPropertyTreeViewEntry parent, ExportEntry export, bool useAssetDatabaseOwnerFriendlyNames, string displayPrefix, PropertyChangedEventHandler PropertyChangedHandler, EventHandler PropertyUpdatedHandler, OwnerFriendlyNameDisplayContext ownerDisplayContext)
         {
             var upropertyEntry = GenerateUPropertyTreeViewEntryCore(prop, parent, export, useAssetDatabaseOwnerFriendlyNames, displayPrefix, PropertyChangedHandler, PropertyUpdatedHandler, ownerDisplayContext);
             switch (prop)
@@ -2824,7 +2984,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         {
                             foreach (Property listProp in arrayProp.Properties)
                             {
-                                GenerateUPropertyTreeForPropertyCore(listProp, upropertyEntry, export, useAssetDatabaseOwnerFriendlyNames, $" Item {i++}:", PropertyChangedHandler, PropertyUpdatedHandler, ownerDisplayContext);
+                                int itemIndex = i++;
+                                UPropertyTreeViewEntry childEntry = GenerateUPropertyTreeForPropertyCore(listProp, upropertyEntry, export, useAssetDatabaseOwnerFriendlyNames, $" Item {itemIndex}:", PropertyChangedHandler, PropertyUpdatedHandler, ownerDisplayContext);
+                                childEntry.ArrayIndex = itemIndex;
                             }
                         }
                         break;
@@ -2838,6 +3000,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         break;
                     }
             }
+            return upropertyEntry;
         }
 
         internal void SetParentNameList(ObservableCollectionExtended<IndexedName> namesList)
@@ -2931,14 +3094,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             {
                                 parsedValue = entry.InstancedFullPath;
                             }
-                            if (index > 0
-                                && entry is ExportEntry referencedExport
-                                && (ExportToStringConverters.Contains(entry.ClassName)
-                                    || StaticMeshDisplayNameResolver.ResolveStaticMeshEntry(referencedExport) != null))
+                            if (index > 0 && entry is ExportEntry referencedExport)
                             {
-                                string extra = referencedExport.ClassName == "BioConversation" && !useAssetDatabaseOwnerFriendlyNames
-                                    ? string.Empty
-                                    : ExportToString(referencedExport);
+                                string extra = GetCachedExportToString(referencedExport, useAssetDatabaseOwnerFriendlyNames, ownerDisplayContext);
                                 if (!string.IsNullOrEmpty(extra))
                                 {
                                     editableValue = $"{index} {extra}";
@@ -3179,38 +3337,40 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         EnumProperty typeProp = sp.Properties.GetProp<EnumProperty>("Type");
                         FloatProperty timeIndex = sp.Properties.GetProp<FloatProperty>("TimeIndex");
                         string timelineEffectType = typeProp != null
-                            ? $"{typeProp.Value} @ {timeIndex.Value}s"
+                            ? $"{typeProp.Value} @ {timeIndex?.Value ?? 0f}s"
                             : "Unknown effect";
-                        switch (typeProp.Value)
+                        if (typeProp != null)
                         {
-                            case "TLT_InputOn":
-                                timelineEffectType += $" {sp.Properties.GetProp<StrProperty>("InputAlias")?.Value} {sp.Properties.GetProp<DelegateProperty>("InputHandle")?.Value.FunctionName.Instanced}";
-                                break;
-                            case "TLT_Function":
-                                timelineEffectType += $" {sp.Properties.GetProp<NameProperty>("Func")?.Value}()";
-                                break;
-                            case "TLT_ClientEffect":
-                                timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("RVR_CrustTemplate")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
-                                break;
-                            case "TLT_GameEffect":
-                                timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("GameEffectClass")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
-                                break;
-                            case "TLT_Sound":
-                                timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("Sound")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
-                                break;
-                            case "TLT_ScreenShake":
-                                timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("ScreenShakeClass")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
-                                break;
-                            case "TLT_Rumble":
-                                timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("RumbleClass")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
-                                break;
-                            case "TLT_Damage":
-                                timelineEffectType += $" {sp.Properties.GetProp<FloatProperty>("Damage")?.Value}";
-                                break;
-                            case "TLT_AOEVisiblePawns":
-                                timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("AOEImpactTimeline")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
-                                break;
-
+                            switch (typeProp.Value)
+                            {
+                                case "TLT_InputOn":
+                                    timelineEffectType += $" {sp.Properties.GetProp<StrProperty>("InputAlias")?.Value} {sp.Properties.GetProp<DelegateProperty>("InputHandle")?.Value.FunctionName.Instanced}";
+                                    break;
+                                case "TLT_Function":
+                                    timelineEffectType += $" {sp.Properties.GetProp<NameProperty>("Func")?.Value}()";
+                                    break;
+                                case "TLT_ClientEffect":
+                                    timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("RVR_CrustTemplate")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
+                                    break;
+                                case "TLT_GameEffect":
+                                    timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("GameEffectClass")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
+                                    break;
+                                case "TLT_Sound":
+                                    timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("Sound")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
+                                    break;
+                                case "TLT_ScreenShake":
+                                    timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("ScreenShakeClass")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
+                                    break;
+                                case "TLT_Rumble":
+                                    timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("RumbleClass")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
+                                    break;
+                                case "TLT_Damage":
+                                    timelineEffectType += $" {sp.Properties.GetProp<FloatProperty>("Damage")?.Value}";
+                                    break;
+                                case "TLT_AOEVisiblePawns":
+                                    timelineEffectType += $" {sp.Properties.GetProp<ObjectProperty>("AOEImpactTimeline")?.ResolveToEntry(parsingExport.FileRef)?.InstancedFullPath}";
+                                    break;
+                            }
                         }
                         parsedValue = $"({timelineEffectType})";
                     }
@@ -3276,9 +3436,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         var parmName = sp.GetProp<NameProperty>("nName");
                         var parmValue = sp.GetProp<ObjectProperty>("m_pTexture");
 
-                        if (parmName != null && parmValue != null && parmValue.Value != 0)
+                        if (parmName != null && parmValue != null && parmValue.Value != 0 && parsingExport.FileRef.TryGetEntry(parmValue.Value, out var entry))
                         {
-                            parsedValue = $" {parmName}: {parsingExport.FileRef.GetEntry(parmValue.Value).ObjectName.Instanced}";
+                            parsedValue = $" {parmName}: {entry.ObjectName.Instanced}";
                         }
                     }
                     else if (sp.StructType == "ScalarParameterValue")
@@ -3334,10 +3494,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         var powerClass = sp.GetProp<ObjectProperty>("PowerClass");
                         var rank = sp.GetProp<FloatProperty>("Rank");
                         var evolvedPowerClass = sp.GetProp<ObjectProperty>("EvolvedPowerClass");
-                        parsedValue = $" {powerClass.ResolveToEntry(parsingExport.FileRef).ObjectName} Rank {rank.Value}";
-                        if (evolvedPowerClass.Value != 0)
+                        string powerName = powerClass?.ResolveToEntry(parsingExport.FileRef)?.ObjectName.Instanced ?? "None";
+                        parsedValue = $" {powerName} Rank {rank?.Value ?? 0f}";
+                        if (evolvedPowerClass != null && evolvedPowerClass.Value != 0)
                         {
-                            parsedValue += $" => {evolvedPowerClass.ResolveToEntry(parsingExport.FileRef).ObjectName}";
+                            string evolvedName = evolvedPowerClass.ResolveToEntry(parsingExport.FileRef)?.ObjectName.Instanced ?? evolvedPowerClass.Value.ToString();
+                            parsedValue += $" => {evolvedName}";
                         }
                     }
                     else if (sp.StructType == "BioStageCamera")
@@ -3365,15 +3527,15 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     }
                     else if (sp.StructType == "FireLinkItem" && parsingExport.Game.IsLEGame())
                     {
-                        parsedValue = $"{sp.GetProp<EnumProperty>("SrcType").Value} {sp.GetProp<EnumProperty>("SrcAction").Value} -> {sp.GetProp<EnumProperty>("DestType").Value} {sp.GetProp<EnumProperty>("DestAction").Value}";
+                        parsedValue = $"{sp.GetProp<EnumProperty>("SrcType")?.Value} {sp.GetProp<EnumProperty>("SrcAction")?.Value} -> {sp.GetProp<EnumProperty>("DestType")?.Value} {sp.GetProp<EnumProperty>("DestAction")?.Value}";
                     }
                     else if (sp.StructType == "TerrainLayer")
                     {
-                        parsedValue = $"{sp.GetProp<StrProperty>("Name").Value}";
+                        parsedValue = $"{sp.GetProp<StrProperty>("Name")?.Value}";
                     }
                     else if (sp.StructType == "FilterLimit")
                     {
-                        parsedValue = $"Enabled={sp.GetProp<BoolProperty>("Enabled").Value}, Base={sp.GetProp<FloatProperty>("Base").Value}";
+                        parsedValue = $"Enabled={sp.GetProp<BoolProperty>("Enabled")?.Value ?? false}, Base={sp.GetProp<FloatProperty>("Base")?.Value ?? 0f}";
                     }
                     else if (sp.StructType == "ExpressionInput")
                     {
@@ -3382,7 +3544,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     }
                     else if (sp.StructType == "RvrMultiplexorEntry")
                     {
-                        parsedValue = $"{sp.GetProp<NameProperty>("m_nmTag").Value}";
+                        parsedValue = $"{sp.GetProp<NameProperty>("m_nmTag")?.Value}";
                     }
                     else if (sp.StructType == "BioPropertyInfo")
                     {
@@ -3392,7 +3554,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     }
                     else if (sp.StructType == "PropertyInfo")
                     {
-                        parsedValue = $"{sp.GetProp<NameProperty>("PropertyName").Value}";
+                        parsedValue = $"{sp.GetProp<NameProperty>("PropertyName")?.Value}";
                     }
                     else if (sp.StructType is "LightingChannelContainer" or "RBCollisionChannelContainer")
                     {
@@ -3409,33 +3571,33 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     }
                     else if (sp.StructType is "RvrCEParameterDistribution")
                     {
-                        parsedValue = $"Variable: {sp.GetProp<StructProperty>("Parameter").GetProp<NameProperty>("Variable")}";
+                        parsedValue = $"Variable: {sp.GetProp<StructProperty>("Parameter")?.GetProp<NameProperty>("Variable")?.Value}";
                     }
                     else if (sp.StructType is "SettingsPropertyPropertyMetaData")
                     {
-                        parsedValue = $"ID: {sp.GetProp<IntProperty>("Id").Value}, Name: {sp.GetProp<NameProperty>("Name").Value.Instanced} | {sp.GetProp<EnumProperty>(@"MappingType").Value.Instanced}";
+                        parsedValue = $"ID: {sp.GetProp<IntProperty>("Id")?.Value ?? 0}, Name: {sp.GetProp<NameProperty>("Name")?.Value.Instanced} | {sp.GetProp<EnumProperty>(@"MappingType")?.Value.Instanced}";
                     }
                     else if (sp.StructType is "ArmorTypes")
                     {
-                        parsedValue = $"{sp.GetProp<EnumProperty>("ArmorType").Value}, {sp.GetProp<ArrayProperty<StructProperty>>("Variations").Count} mesh variations";
+                        parsedValue = $"{sp.GetProp<EnumProperty>("ArmorType")?.Value}, {sp.GetProp<ArrayProperty<StructProperty>>("Variations")?.Count ?? 0} mesh variations";
                     }
                     else if (sp.StructType is "ModelVariation")
                     {
-                        parsedValue = $"{sp.GetProp<IntProperty>("NumVariations").Value} material variants | {sp.GetProp<IntProperty>("MaterialsPerVariation").Value} materials per variant";
+                        parsedValue = $"{sp.GetProp<IntProperty>("NumVariations")?.Value ?? 0} material variants | {sp.GetProp<IntProperty>("MaterialsPerVariation")?.Value ?? 0} materials per variant";
                     }
                     else if (sp.StructType is "SFXOnlineComponentDescription")
                     {
                         var className = sp.GetProp<ObjectProperty>("ClassName");
-                        var resolved = parsingExport.FileRef.GetEntry(className.Value);
+                        var resolved = className != null ? parsingExport.FileRef.GetEntry(className.Value) : null;
                         var componentType = sp.GetProp<EnumProperty>("ComponentType");
                         var platform = sp.GetProp<NameProperty>("PlatformName");
 
-                        parsedValue = $"({(platform.Value == "None" ? "All" : platform.Value)}) {componentType.Value} = {resolved?.ObjectName}";
+                        parsedValue = $"({(platform == null || platform.Value == "None" ? "All" : platform.Value)}) {componentType?.Value} = {resolved?.ObjectName}";
                     }
                     else if (sp.StructType is "SimpleVOEvent")
                     {
                         var eventName = sp.GetProp<NameProperty>("EventName");
-                        parsedValue = $"Event: {eventName.Value.Instanced}";
+                        parsedValue = $"Event: {eventName?.Value.Instanced}";
                     }
                     else
                     {
@@ -3455,7 +3617,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 DisplayName = displayName,
                 UPParent = parent,
                 AttachedExport = parsingExport,
-                IsExpanded = isExpanded
+                IsExpanded = isExpanded,
+                InlineNameChoicesOverride = prop is NameProperty ? ownerDisplayContext?.SharedNameChoices : null
             };
 
             //Auto expand items
@@ -3500,51 +3663,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             var uptvi = (UPropertyTreeViewEntry)sender;
             switch (e.PropertyName)
             {
-                case "ColorStructCode" when uptvi.Property is StructProperty { StructType: "Color" } colorStruct:
+                case "ColorStructCode" when uptvi.Property is StructProperty { StructType: "Color" or "LinearColor" }:
                     {
-                        uptvi.ChildrenProperties.ClearEx();
-                        foreach (var subProp in colorStruct.Properties)
+                        _hasPendingColorPickerChange = true;
+                        foreach (UPropertyTreeViewEntry child in uptvi.ChildrenProperties)
                         {
-                            GenerateUPropertyTreeForProperty(subProp, uptvi, uptvi.AttachedExport, UseAssetDatabaseOwnerFriendlyNames, PropertyChangedHandler: OnUPropertyTreeViewEntry_PropertyChanged, PropertyUpdatedHandler: OnUPropertyTreeViewEntry_PropertyUpdated);
+                            child.RefreshEditableValueFromProperty();
                         }
-                        var a = colorStruct.GetProp<ByteProperty>("A");
-                        var r = colorStruct.GetProp<ByteProperty>("R");
-                        var g = colorStruct.GetProp<ByteProperty>("G");
-                        var b = colorStruct.GetProp<ByteProperty>("B");
-
-                        var byteProvider = (ReadOptimizedByteProvider)Interpreter_Hexbox.ByteProvider;
-                        byteProvider.WriteByte(a.ValueOffset, a.Value);
-                        byteProvider.WriteByte(r.ValueOffset, r.Value);
-                        byteProvider.WriteByte(g.ValueOffset, g.Value);
-                        byteProvider.WriteByte(b.ValueOffset, b.Value);
-                        Interpreter_Hexbox.Refresh();
                         if (HasPropertyFilterText)
                         {
-                            ApplyPropertyFilter();
-                        }
-                        break;
-                    }
-                case "ColorStructCode" when uptvi.Property is StructProperty { StructType: "LinearColor" } linColStruct:
-                    {
-                        uptvi.ChildrenProperties.ClearEx();
-                        foreach (var subProp in linColStruct.Properties)
-                        {
-                            GenerateUPropertyTreeForProperty(subProp, uptvi, uptvi.AttachedExport, UseAssetDatabaseOwnerFriendlyNames, PropertyChangedHandler: OnUPropertyTreeViewEntry_PropertyChanged, PropertyUpdatedHandler: OnUPropertyTreeViewEntry_PropertyUpdated);
-                        }
-                        var a = linColStruct.GetProp<FloatProperty>("A");
-                        var r = linColStruct.GetProp<FloatProperty>("R");
-                        var g = linColStruct.GetProp<FloatProperty>("G");
-                        var b = linColStruct.GetProp<FloatProperty>("B");
-
-                        var byteProvider = (ReadOptimizedByteProvider)Interpreter_Hexbox.ByteProvider;
-                        byteProvider.WriteBytes(a.ValueOffset, BitConverter.GetBytes(a.Value));
-                        byteProvider.WriteBytes(r.ValueOffset, BitConverter.GetBytes(r.Value));
-                        byteProvider.WriteBytes(g.ValueOffset, BitConverter.GetBytes(g.Value));
-                        byteProvider.WriteBytes(b.ValueOffset, BitConverter.GetBytes(b.Value));
-                        Interpreter_Hexbox.Refresh();
-                        if (HasPropertyFilterText)
-                        {
-                            ApplyPropertyFilter();
+                            ApplyPropertyFilter(capturePreFilterStateIfNeeded: false);
                         }
                         break;
                     }
@@ -3559,7 +3687,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             entry.IsInlineEditing = false;
-            WriteCurrentLoadedProperties();
+            WriteCurrentLoadedProperties(editedNode: entry);
         }
 
         public bool ConsumePendingPropertyWrite(ExportEntry export)
@@ -3581,21 +3709,53 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return true;
         }
 
-        private void WriteCurrentLoadedProperties(bool reloadPropertyData = true)
+        private void WriteCurrentLoadedProperties(bool reloadPropertyData = true, UPropertyTreeViewEntry editedNode = null)
         {
-            if (CurrentLoadedExport is null)
+            if (CurrentLoadedExport is null || CurrentLoadedProperties is null)
             {
                 return;
             }
 
+            ClearVoTrackAudioEntryCache();
+            UPropertyTreeViewEntry targetNode = editedNode ?? SelectedItem;
             pendingPropertyWriteExportUIndex = CurrentLoadedExport.UIndex;
-            pendingPropertyWriteRequiresActorRebuild = SelectedItem?.AssetReferenceClass is
+            pendingPropertyWriteRequiresActorRebuild = targetNode?.AssetReferenceClass is
                 "StaticMesh" or "SkeletalMesh" or "ParticleSystem" or "BioMorphFace";
-            if (reloadPropertyData && ReloadPropertyDataAfterWrite)
+            bool willReload = reloadPropertyData && ReloadPropertyDataAfterWrite;
+            if (willReload)
             {
                 QueuePropertyDataReload(CurrentLoadedExport);
             }
             CurrentLoadedExport.WriteProperties(CurrentLoadedProperties);
+            if (!willReload)
+            {
+                RefreshHexboxFromCurrentExport();
+                if (HasPropertyFilterText)
+                {
+                    ApplyPropertyFilter(capturePreFilterStateIfNeeded: false);
+                }
+            }
+        }
+
+        private void RefreshHexboxFromCurrentExport()
+        {
+            if (Interpreter_Hexbox == null || CurrentLoadedExport == null)
+            {
+                return;
+            }
+
+            isLoadingNewData = true;
+            try
+            {
+                SetHexboxByteProvider(CurrentLoadedExport.GetByteProvider());
+                HasUnsavedChanges = false;
+                hb1_SelectionChanged(null, null);
+                Interpreter_Hexbox.Refresh();
+            }
+            finally
+            {
+                isLoadingNewData = false;
+            }
         }
 
         private void WriteCurrentLoadedPropertiesAndReload()
@@ -3699,27 +3859,27 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 var dynamicLinkInfoIndex = (value & 0xFFFF0000) >> 16;
                                 var covRefIdx = value & 0x0000FFFF;
 
-                                var level = ObjectBinary.From<Level>(export.FileRef.FindExport("TheWorld.PersistentLevel"));
-                                if (level.CoverIndexPairs.Count > covRefIdx)
+                                var level = GetCachedPersistentLevel(export.FileRef, ownerDisplayContext);
+                                if (level != null && covRefIdx >= 0 && covRefIdx < level.CoverIndexPairs.Count)
                                 {
                                     var cover = level.CoverIndexPairs[covRefIdx];
-                                    var coverRef = level.CoverLinkRefs[(int)cover.CoverIndexIdx];
-                                    if (coverRef > 0)
+                                    int coverIndexIdx = (int)cover.CoverIndexIdx;
+                                    if (coverIndexIdx >= 0 && coverIndexIdx < level.CoverLinkRefs.Count)
                                     {
-                                        return $"Cover Reference: {export.FileRef.GetUExport(coverRef).ObjectName.Instanced} slot {cover.SlotIdx}, DynamicLinkInfoIndex: {dynamicLinkInfoIndex}";
-                                    }
-                                    else
-                                    {
-                                        // It's likely a cross level reference.
-                                        var coverRefGuid = level.CrossLevelCoverGuidRefs[(int)cover.CoverIndexIdx];
-                                        if (coverRefGuid != Guid.Empty)
+                                        var coverRef = level.CoverLinkRefs[coverIndexIdx];
+                                        if (coverRef > 0 && export.FileRef.TryGetUExport(coverRef, out var coverExport))
                                         {
-                                            return $"Cross Level Cover Reference: {coverRefGuid} slot {cover.SlotIdx}, DynamicLinkInfoIndex: {dynamicLinkInfoIndex}";
+                                            return $"Cover Reference: {coverExport.ObjectName.Instanced} slot {cover.SlotIdx}, DynamicLinkInfoIndex: {dynamicLinkInfoIndex}";
                                         }
-                                        /*else
+                                        if (coverRef <= 0 && coverIndexIdx < level.CrossLevelCoverGuidRefs.Count)
                                         {
-                                            return $"Cover Reference: <Null>, slot {cover.SlotIdx}, DynamicLinkInfoIndex: {dynamicLinkInfoIndex}";
-                                        }*/
+                                            // It's likely a cross level reference.
+                                            var coverRefGuid = level.CrossLevelCoverGuidRefs[coverIndexIdx];
+                                            if (coverRefGuid != Guid.Empty)
+                                            {
+                                                return $"Cross Level Cover Reference: {coverRefGuid} slot {cover.SlotIdx}, DynamicLinkInfoIndex: {dynamicLinkInfoIndex}";
+                                            }
+                                        }
                                     }
                                 }
 
@@ -3730,19 +3890,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 var exposedScale = (value & 0xFFFF0000) >> 16;
                                 var covRefIdx = value & 0x0000FFFF;
 
-                                var level = ObjectBinary.From<Level>(export.FileRef.FindExport("TheWorld.PersistentLevel"));
-                                if (level.CoverIndexPairs.Count >= covRefIdx)
+                                var level = GetCachedPersistentLevel(export.FileRef, ownerDisplayContext);
+                                if (level != null && covRefIdx >= 0 && covRefIdx < level.CoverIndexPairs.Count)
                                 {
                                     var cover = level.CoverIndexPairs[covRefIdx];
-                                    var coverLinkRef = level.CoverLinkRefs[(int)cover.CoverIndexIdx];
-                                    if (coverLinkRef > 0)
+                                    int coverIndexIdx = (int)cover.CoverIndexIdx;
+                                    if (coverIndexIdx >= 0 && coverIndexIdx < level.CoverLinkRefs.Count)
                                     {
-                                        return $"Cover Reference: {export.FileRef.GetUExport(coverLinkRef).ObjectName.Instanced} slot {cover.SlotIdx}, ExposureScale: {exposedScale}";
-                                    }
-                                    else
-                                    {
-                                        // Not entirely sure what this means. Value is 0, this is not import or export.
-                                        return $"Cover Reference: <Null>, slot {cover.SlotIdx}, ExposureScale: {exposedScale}";
+                                        var coverLinkRef = level.CoverLinkRefs[coverIndexIdx];
+                                        if (coverLinkRef > 0 && export.FileRef.TryGetUExport(coverLinkRef, out var coverExport))
+                                        {
+                                            return $"Cover Reference: {coverExport.ObjectName.Instanced} slot {cover.SlotIdx}, ExposureScale: {exposedScale}";
+                                        }
+                                        else
+                                        {
+                                            // Not entirely sure what this means. Value is 0, this is not import or export.
+                                            return $"Cover Reference: <Null>, slot {cover.SlotIdx}, ExposureScale: {exposedScale}";
+                                        }
                                     }
                                 }
 
@@ -3753,13 +3917,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 var dangerCost = (value & 0xFFFF0000) >> 16;
                                 var navRefIdx = value & 0x0000FFFF;
 
-                                var level = ObjectBinary.From<Level>(export.FileRef.FindExport("TheWorld.PersistentLevel"));
-                                if (level.NavRefs.Count >= navRefIdx)
+                                var level = GetCachedPersistentLevel(export.FileRef, ownerDisplayContext);
+                                if (level != null && navRefIdx >= 0 && navRefIdx < level.NavRefs.Count)
                                 {
                                     var navRef = level.NavRefs[navRefIdx];
-                                    if (navRef > 0)
+                                    if (navRef > 0 && export.FileRef.TryGetUExport(navRef, out var navExport))
                                     {
-                                        return $"Nav Reference: {export.FileRef.GetUExport(navRef).ObjectName.Instanced}, Danger cost: {dangerCost}";
+                                        return $"Nav Reference: {navExport.ObjectName.Instanced}, Danger cost: {dangerCost}";
                                     }
                                     else
                                     {
@@ -3837,13 +4001,58 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return "";
         }
 
-        private static string ExportToString(ExportEntry exportEntry)
+        private static Level GetCachedPersistentLevel(IMEPackage package, OwnerFriendlyNameDisplayContext context)
         {
-            if (StaticMeshDisplayNameResolver.ResolveStaticMeshEntry(exportEntry) is { } staticMesh)
+            if (context != null && context.PersistentLevelResolved)
             {
-                return $"({staticMesh.ObjectName.Instanced})";
+                return context.CachedPersistentLevel;
             }
 
+            Level level = null;
+            if (package?.FindExport("TheWorld.PersistentLevel") is { } levelExport)
+            {
+                try
+                {
+                    level = ObjectBinary.From<Level>(levelExport);
+                }
+                catch
+                {
+                    level = null;
+                }
+            }
+
+            if (context != null)
+            {
+                context.CachedPersistentLevel = level;
+                context.PersistentLevelResolved = true;
+            }
+
+            return level;
+        }
+
+        private static string GetCachedExportToString(ExportEntry exportEntry, bool useAssetDatabaseOwnerFriendlyNames, OwnerFriendlyNameDisplayContext context)
+        {
+            if (exportEntry.ClassName == "BioConversation" && !useAssetDatabaseOwnerFriendlyNames)
+            {
+                return string.Empty;
+            }
+
+            if (context != null && context.ExportToStringCache.TryGetValue(exportEntry.UIndex, out string cached))
+            {
+                return cached;
+            }
+
+            string result = ExportToString(exportEntry);
+            if (context != null)
+            {
+                context.ExportToStringCache[exportEntry.UIndex] = result;
+            }
+
+            return result;
+        }
+
+        private static string ExportToString(ExportEntry exportEntry)
+        {
             switch (exportEntry.ClassName)
             {
                 case "LevelStreamingKismet":
@@ -3864,8 +4073,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 return $"({smEntry.ObjectName.Instanced})";
                             }
                         }
+                        return "";
                     }
-                    break;
                 case "LensFlareComponent":
                 case "ParticleSystemComponent":
                     {
@@ -3878,8 +4087,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 return $"({smEntry.ObjectName.Instanced})";
                             }
                         }
+                        return "";
                     }
-                    break;
                 case "DecalComponent":
                     {
                         ObjectProperty smprop = exportEntry.GetProperty<ObjectProperty>("DecalMaterial");
@@ -3891,8 +4100,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 return $"({smEntry.ObjectName.Instanced})";
                             }
                         }
+                        return "";
                     }
-                    break;
                 case "AnimNodeSequence":
                 case "BioAnimNodeSequence":
                     {
@@ -3905,6 +4114,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         return ownerDisplay == "owner" ? string.Empty : $"({ownerDisplay})";
                     }
             }
+
+            if (StaticMeshDisplayNameResolver.ResolveStaticMeshEntry(exportEntry) is { } staticMesh)
+            {
+                return $"({staticMesh.ObjectName.Instanced})";
+            }
+
             return "";
         }
 
@@ -3912,11 +4127,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void hb1_SelectionChanged(object sender, EventArgs e)
         {
+            if (Interpreter_Hexbox?.ByteProvider is not ReadOptimizedByteProvider byteProvider)
+            {
+                return;
+            }
+
             int start = (int)Interpreter_Hexbox.SelectionStart;
             int len = (int)Interpreter_Hexbox.SelectionLength;
-            int size = (int)Interpreter_Hexbox.ByteProvider.Length;
+            int size = (int)byteProvider.Length;
 
-            var currentData = ((ReadOptimizedByteProvider)Interpreter_Hexbox.ByteProvider).Span;
+            var currentData = byteProvider.Span;
             try
             {
                 if (start != -1 && start < size)
@@ -3992,7 +4212,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             SelectedItem = newSelectedItem;
             Value_ComboBox.ToolTip = "Value for this property";
             Value_ComboBox.IsReadOnly = false;
+            Value_ComboBox.IsEditable = false;
             Value_ComboBox.ItemTemplate = null;
+            TextSearch.SetTextPath(Value_ComboBox, string.Empty);
             //list of visible elements for editing
             var SupportedEditorSetElements = new List<FrameworkElement>();
             if (newSelectedItem?.Property != null)
@@ -4045,14 +4267,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     case DelegateProperty dp:
                         TextSearch.SetTextPath(Value_ComboBox, "Name");
                         Value_ComboBox.IsEditable = true;
-                        if (ParentNameList == null)
-                        {
-                            Value_ComboBox.ItemsSource = Pcc.Names.Select((nr, i) => new IndexedName(i, nr)).ToList();
-                        }
-                        else
-                        {
-                            Value_ComboBox.ItemsSource = ParentNameList;
-                        }
+                        Value_ComboBox.ItemsSource = GetOrCreateSharedNameChoices(Pcc);
                         Value_ComboBox.SelectedIndex = Pcc.findName(dp.Value.FunctionName.Name);
                         NameIndex_TextBox.Text = dp.Value.FunctionName.Number.ToString();
 
@@ -4097,14 +4312,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             TextSearch.SetTextPath(Value_ComboBox, "Name");
                             Value_ComboBox.IsEditable = true;
 
-                            if (ParentNameList == null)
-                            {
-                                Value_ComboBox.ItemsSource = Pcc.Names.Select((nr, i) => new IndexedName(i, nr)).ToList();
-                            }
-                            else
-                            {
-                                Value_ComboBox.ItemsSource = ParentNameList;
-                            }
+                            Value_ComboBox.ItemsSource = GetOrCreateSharedNameChoices(Pcc);
                             Value_ComboBox.SelectedIndex = Pcc.findName(np.Value.Name);
                             NameIndex_TextBox.Text = np.Value.Number.ToString();
 
@@ -4117,7 +4325,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     case EnumProperty ep:
                         {
                             SupportedEditorSetElements.Add(Value_ComboBox);
-                            List<NameReference> values = GlobalUnrealObjectInfo.GetEnumValues(Pcc.Game, ep.EnumType, true);
+                            List<NameReference> values = GlobalUnrealObjectInfo.GetEnumValues(Pcc.Game, ep.EnumType, true) ?? [];
+                            Value_ComboBox.IsEditable = false;
                             Value_ComboBox.ItemsSource = values;
                             int indexSelected = values.IndexOf(ep.Value);
                             Value_ComboBox.SelectedIndex = indexSelected;
@@ -4197,25 +4406,33 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             var choices = stageSpecificCameraNames.ToList();
-            if (!stageSpecificCameraNamesResolved)
+            if (choices.Count == 0)
             {
-                if (choices.Count == 0)
-                {
-                    choices.Add(new NameReference("None"));
-                }
-                if (!choices.Contains(currentProperty.Value))
-                {
-                    choices.Add(currentProperty.Value);
-                }
+                choices.Add(new NameReference("None"));
+            }
+            if (!choices.Contains(currentProperty.Value))
+            {
+                choices.Add(currentProperty.Value);
             }
             return choices;
         }
 
         private void UpdateEditorSelection(UPropertyTreeViewEntry selectedItem)
         {
-            foreach (UPropertyTreeViewEntry node in PropertyNodes.SelectMany(node => node.FlattenTree()))
+            if (ReferenceEquals(_editorSelectedNode, selectedItem))
             {
-                node.IsEditorSelected = ReferenceEquals(node, selectedItem);
+                return;
+            }
+
+            if (_editorSelectedNode != null)
+            {
+                _editorSelectedNode.IsEditorSelected = false;
+            }
+
+            _editorSelectedNode = selectedItem;
+            if (_editorSelectedNode != null)
+            {
+                _editorSelectedNode.IsEditorSelected = true;
             }
         }
 
@@ -4254,7 +4471,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     {
                         ApplySelectedTreeItem(node);
                     }
-                    WriteCurrentLoadedProperties(reloadPropertyData: false);
+                    WriteCurrentLoadedProperties(reloadPropertyData: false, editedNode: node);
                     e.Handled = true;
                     break;
                 case StrProperty when node.ShowEditableTextBlock && node.EditableType:
@@ -4604,7 +4821,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         if (tvi.UPParent?.Property is StructProperty property && property.StructType == "Rotator")
                         {
                             //yes it is a float - we convert raw value to floating point degrees so we use float to raw int
-                            if (float.TryParse(Value_TextBox.Text, out float degrees))
+                            if (TryParseFiniteFloat(Value_TextBox.Text, out float degrees))
                             {
                                 ParsedValue_TextBlock.Text = $"{degrees.DegreesToUnrealRotationUnits()} (raw value)";
                             }
@@ -4705,7 +4922,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void UpdateHexboxPosition(UPropertyTreeViewEntry newSelectedItem)
         {
-            if (newSelectedItem?.Property != null && Interpreter_Hexbox != null)
+            if (newSelectedItem?.Property != null
+                && Interpreter_Hexbox != null
+                && CurrentLoadedExport != null
+                && Pcc != null
+                && ReferenceEquals(newSelectedItem.AttachedExport, CurrentLoadedExport))
             {
                 var hexPos = newSelectedItem.Property.ValueOffset;
                 Interpreter_Hexbox.SelectionStart = hexPos;
@@ -4794,6 +5015,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                     Interpreter_Hexbox.Highlight(bp.ValueOffset, 1);
                                     return;
                                 }
+                                Interpreter_Hexbox.Highlight(bp.StartOffset, bp.GetLength(Pcc));
                                 break;
                             }
                         case BioMask4Property b4p:
@@ -4803,6 +5025,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                     Interpreter_Hexbox.Highlight(b4p.ValueOffset, 1);
                                     return;
                                 }
+                                Interpreter_Hexbox.Highlight(b4p.StartOffset, b4p.GetLength(Pcc));
                                 break;
                             }
                         case StrProperty sp:
@@ -4817,12 +5040,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             }
                         case BoolProperty boolp:
                             {
-                                if (newSelectedItem.UPParent.Property is StructProperty { IsImmutable: true })
+                                if (newSelectedItem.UPParent.Property is StructProperty { IsImmutable: true } or ArrayProperty<BoolProperty>)
                                 {
                                     Interpreter_Hexbox.Highlight(boolp.ValueOffset, 1);
                                     return;
                                 }
-                                Interpreter_Hexbox.Highlight(boolp.StartOffset, boolp.ValueOffset - boolp.StartOffset);
+                                Interpreter_Hexbox.Highlight(boolp.StartOffset, boolp.GetLength(Pcc));
                                 break;
                             }
                         case NameProperty np:
@@ -4929,10 +5152,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void Interpreter_Loaded(object sender, RoutedEventArgs e)
         {
-            Interpreter_Hexbox.ByteProvider ??= new ReadOptimizedByteProvider();
-            //remove in the event this object is reloaded again
-            Interpreter_Hexbox.ByteProvider.Changed -= Interpreter_Hexbox_BytesChanged;
-            Interpreter_Hexbox.ByteProvider.Changed += Interpreter_Hexbox_BytesChanged;
+            SetHexboxByteProvider(Interpreter_Hexbox.ByteProvider as ReadOptimizedByteProvider ?? new ReadOptimizedByteProvider());
 
             Interpreter_Hexbox.SelectionStartChanged -= hb1_SelectionChanged;
             Interpreter_Hexbox.SelectionLengthChanged -= hb1_SelectionChanged;
@@ -4967,7 +5187,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void Interpreter_SaveHexChanges()
         {
-            CurrentLoadedExport.Data = ((ReadOptimizedByteProvider)Interpreter_Hexbox.ByteProvider).Span.ToArray();
+            if (CurrentLoadedExport == null || Interpreter_Hexbox?.ByteProvider is not ReadOptimizedByteProvider byteProvider)
+            {
+                return;
+            }
+
+            HasUnsavedChanges = false;
+            CurrentLoadedExport.Data = byteProvider.Span.ToArray();
         }
 
         public override bool CanParse(ExportEntry exportEntry)
@@ -4992,16 +5218,20 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             if (tvi.UPParent?.Property is StructProperty structProperty && structProperty.StructType == "Rotator")
                             {
                                 //yes it is a float - we convert raw value to floating point degrees so we use float to raw int
-                                if (float.TryParse(Value_TextBox.Text, out float degrees))
+                                if (TryParseFiniteFloat(Value_TextBox.Text, out float degrees))
                                 {
-                                    ip.Value = degrees.DegreesToUnrealRotationUnits();
-                                    updated = true;
+                                    int newUnits = degrees.DegreesToUnrealRotationUnits();
+                                    if (newUnits != ip.Value)
+                                    {
+                                        ip.Value = newUnits;
+                                        updated = true;
+                                    }
                                 }
                             }
                             // WwiseEvents are unsigned integers, this allows entering the value
                             else if (CurrentLoadedExport != null && CurrentLoadedExport.ClassName is "WwiseEvent" or "WwiseBank"
                                                                    && uint.TryParse(Value_TextBox.Text, out uint ui)
-                                                                   && ui != ip.Value)
+                                                                   && (int)ui != ip.Value)
                             {
                                 ip.Value = (int)ui;
                                 updated = true;
@@ -5015,7 +5245,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         break;
                     case FloatProperty fp:
                         {
-                            if (float.TryParse(Value_TextBox.Text, out float f) && f != fp.Value)
+                            if (TryParseFiniteFloat(Value_TextBox.Text, out float f) && f != fp.Value)
                             {
                                 fp.Value = f;
                                 SyncInterpTrackMovePointTimesForEditedProperty(tvi, f);
@@ -5075,9 +5305,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         }
                         break;
                     case EnumProperty ep:
-                        if (ep.Value != (NameReference)Value_ComboBox.SelectedItem)
+                        if (Value_ComboBox.SelectedItem is NameReference selectedEnum && ep.Value != selectedEnum)
                         {
-                            ep.Value = (NameReference)Value_ComboBox.SelectedItem; //0 = true
+                            ep.Value = selectedEnum;
                             updated = true;
                         }
                         break;
@@ -5118,59 +5348,56 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                     break;
                                 }
 
-                                if (Pcc.findName(selectedBone.Name) == -1)
-                                {
-                                    Pcc.FindNameOrAdd(selectedBone.Name);
-                                    Dispatcher.Invoke(new Action(() => { }), DispatcherPriority.ContextIdle, null);
-                                }
-
                                 var selectedValue = new NameReference(selectedBone.Name, instanceIndex);
                                 if (namep.Value != selectedValue)
                                 {
+                                    Pcc.FindNameOrAdd(selectedBone.Name);
                                     namep.Value = selectedValue;
                                     updated = true;
                                 }
                                 break;
                             }
 
-                            //get string
-                            string input = Value_ComboBox.Text;
-                            var index = Pcc.findName(input);
-                            if (index == -1)
+                            string input = Value_ComboBox.Text?.Trim();
+                            if (string.IsNullOrWhiteSpace(input)
+                                || !int.TryParse(NameIndex_TextBox.Text, out int nameIndex)
+                                || nameIndex < 0)
                             {
-                                index = Pcc.FindNameOrAdd(input);
-                                //Wait for namelist to update. we may need to set a timer here.
-                                Dispatcher.Invoke(new Action(() => { }), DispatcherPriority.ContextIdle, null);
+                                break;
                             }
 
-                            bool nameindexok = int.TryParse(NameIndex_TextBox.Text, out int nameIndex);
-                            nameindexok &= nameIndex >= 0;
-                            if (index >= 0 && nameindexok)
+                            var newName = new NameReference(input, nameIndex);
+                            if (namep.Value != newName)
                             {
-                                namep.Value = new NameReference(input, nameIndex);
-                                updated = true;
+                                int index = Pcc.FindNameOrAdd(input);
+                                if (index >= 0)
+                                {
+                                    namep.Value = new NameReference(Pcc.GetNameEntry(index), nameIndex);
+                                    updated = true;
+                                }
                             }
                             break;
                         }
                     case DelegateProperty delp:
                         if (int.TryParse(Value_TextBox.Text, out int _o) && (Pcc.IsEntry(_o) || _o == 0))
                         {
-                            //get string
-                            string input = Value_ComboBox.Text;
-                            var index = Pcc.findName(input);
-                            if (index == -1)
+                            string input = Value_ComboBox.Text?.Trim();
+                            if (string.IsNullOrWhiteSpace(input)
+                                || !int.TryParse(NameIndex_TextBox.Text, out int nameIndex)
+                                || nameIndex < 0)
                             {
-                                index = Pcc.FindNameOrAdd(input);
-                                //Wait for namelist to update. we may need to set a timer here.
-                                Dispatcher.Invoke(new Action(() => { }), DispatcherPriority.ContextIdle, null);
+                                break;
                             }
 
-                            bool nameindexok = int.TryParse(NameIndex_TextBox.Text, out int nameIndex);
-                            nameindexok &= nameIndex >= 0;
-                            if (index >= 0 && nameindexok)
+                            var newDelegate = new ScriptDelegate(_o, new NameReference(input, nameIndex));
+                            if (delp.Value != newDelegate)
                             {
-                                delp.Value = new ScriptDelegate(_o, new NameReference(input, nameIndex));
-                                updated = true;
+                                int index = Pcc.FindNameOrAdd(input);
+                                if (index >= 0)
+                                {
+                                    delp.Value = new ScriptDelegate(_o, new NameReference(Pcc.GetNameEntry(index), nameIndex));
+                                    updated = true;
+                                }
                             }
                         }
                         break;
@@ -5183,9 +5410,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                 if (updated)
                 {
+                    tvi.ResetInlineEditorValues();
                     UpdateTextureSidePane(tvi);
                     //will cause a refresh from packageeditor
-                    WriteCurrentLoadedProperties(reloadPropertyData: property is not BoolProperty);
+                    WriteCurrentLoadedProperties(reloadPropertyData: property is not BoolProperty, editedNode: tvi);
                 }
                 //StartScan();
             }
@@ -5511,46 +5739,66 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private async void PropActionPickerButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not FrameworkElement { Tag: UPropertyTreeViewEntry node }
-                || node.UPParent?.Property is not StructProperty propKey)
+                || node.UPParent?.Property is not StructProperty propKey
+                || CurrentLoadedExport is not { } targetExport
+                || Pcc is not { } targetPcc)
             {
                 return;
             }
 
-            IReadOnlyList<PropActionPickerDialog.PropActionChoice> choices = await GetBioEvtSysTrackPropChoicesAsync();
-            if (choices.Count == 0)
-            {
-                MessageBox.Show(
-                    $"No prop/action catalog is available for {Pcc.Game}. Generate or rebuild that game's Asset Database, then open this picker again.",
-                    "Prop/action catalog unavailable",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-                return;
-            }
-
-            ObjectProperty currentClientEffect = propKey.Properties.GetProp<ObjectProperty>("pActionClientEffect");
-            var picker = new PropActionPickerDialog(
-                choices,
-                Window.GetWindow(this),
-                propKey.Properties.GetProp<NameProperty>("nmProp")?.Value.Name,
-                propKey.Properties.GetProp<NameProperty>("nmAction")?.Value.Name,
-                currentClientEffect?.Value ?? 0,
-                Pcc.GetEntry(currentClientEffect?.Value ?? 0)?.InstancedFullPath);
-            if (picker.ShowDialog() != true || picker.SelectedChoice is not { } choice)
-            {
-                return;
-            }
-
-            PropertyCollection destinationProperties = propKey.Properties;
-            FloatProperty destinationTime = destinationProperties.GetProp<FloatProperty>("fTime")?.DeepClone() as FloatProperty;
             IsEnabled = false;
             Mouse.OverrideCursor = Cursors.Wait;
             try
             {
+                IReadOnlyList<PropActionPickerDialog.PropActionChoice> choices = await GetBioEvtSysTrackPropChoicesAsync();
+                if (!ReferenceEquals(CurrentLoadedExport, targetExport) || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
+
+                Mouse.OverrideCursor = null;
+                if (choices.Count == 0)
+                {
+                    MessageBox.Show(
+                        $"No prop/action catalog is available for {targetPcc.Game}. Generate or rebuild that game's Asset Database, then open this picker again.",
+                        "Prop/action catalog unavailable",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    return;
+                }
+
+                ObjectProperty currentClientEffect = propKey.Properties.GetProp<ObjectProperty>("pActionClientEffect");
+                var picker = new PropActionPickerDialog(
+                    choices,
+                    Window.GetWindow(this),
+                    propKey.Properties.GetProp<NameProperty>("nmProp")?.Value.Name,
+                    propKey.Properties.GetProp<NameProperty>("nmAction")?.Value.Name,
+                    currentClientEffect?.Value ?? 0,
+                    targetPcc.GetEntry(currentClientEffect?.Value ?? 0)?.InstancedFullPath);
+                if (picker.ShowDialog() != true || picker.SelectedChoice is not { } choice)
+                {
+                    return;
+                }
+
+                if (!ReferenceEquals(CurrentLoadedExport, targetExport) || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
+
+                PropertyCollection destinationProperties = propKey.Properties;
+                FloatProperty destinationTime = destinationProperties.GetProp<FloatProperty>("fTime")?.DeepClone() as FloatProperty;
+                Mouse.OverrideCursor = Cursors.Wait;
+
                 using var packageCache = new PackageCache();
                 IMEPackage sourcePackage = string.IsNullOrWhiteSpace(choice.SourcePackagePath)
-                                           || string.Equals(choice.SourcePackagePath, Pcc.FilePath, StringComparison.OrdinalIgnoreCase)
-                    ? Pcc
+                                           || string.Equals(choice.SourcePackagePath, targetPcc.FilePath, StringComparison.OrdinalIgnoreCase)
+                    ? targetPcc
                     : await Task.Run(() => packageCache.GetCachedPackage(choice.SourcePackagePath));
+                if (!ReferenceEquals(CurrentLoadedExport, targetExport) || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
+
                 var relinkerOptions = new RelinkerOptionsPackage(packageCache)
                 {
                     ImportExportDependencies = true,
@@ -5572,9 +5820,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                     importedProperties.RemoveNamedProperty("pWeaponClass");
                     importedProperties.RemoveNamedProperty("pActionClientEffect");
-                    if (sourcePackage != Pcc)
+                    if (sourcePackage != targetPcc)
                     {
-                        Relinker.RelinkPropertyCollection(sourcePackage, Pcc, importedProperties, relinkerOptions, out _);
+                        Relinker.RelinkPropertyCollection(sourcePackage, targetPcc, importedProperties, relinkerOptions, out _);
                     }
                 }
 
@@ -5586,35 +5834,51 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     IMEPackage weaponPackage = string.IsNullOrWhiteSpace(choice.SourceWeaponPackagePath)
                                                || string.Equals(choice.SourceWeaponPackagePath, sourcePackage?.FilePath, StringComparison.OrdinalIgnoreCase)
                         ? sourcePackage
-                        : string.Equals(choice.SourceWeaponPackagePath, Pcc.FilePath, StringComparison.OrdinalIgnoreCase)
-                            ? Pcc
+                        : string.Equals(choice.SourceWeaponPackagePath, targetPcc.FilePath, StringComparison.OrdinalIgnoreCase)
+                            ? targetPcc
                             : await Task.Run(() => packageCache.GetCachedPackage(choice.SourceWeaponPackagePath));
+                    if (!ReferenceEquals(CurrentLoadedExport, targetExport) || !ReferenceEquals(Pcc, targetPcc))
+                    {
+                        return;
+                    }
 
                     if (weaponPackage?.GetEntry(choice.SourceWeaponUIndex) is { } sourceWeapon)
                     {
                         IEntry targetWeapon = sourceWeapon;
-                        if (weaponPackage != Pcc)
+                        if (weaponPackage != targetPcc)
                         {
-                            IEntry targetParent = EntryExporter.PortParents(sourceWeapon, Pcc, cache: packageCache, customROP: relinkerOptions);
+                            IEntry targetParent = EntryExporter.PortParents(sourceWeapon, targetPcc, cache: packageCache, customROP: relinkerOptions);
                             EntryImporter.ImportAndRelinkEntries(
                                 EntryImporter.PortingOption.CloneAllDependencies,
                                 sourceWeapon,
-                                Pcc,
+                                targetPcc,
                                 targetParent,
                                 true,
                                 relinkerOptions,
                                 out targetWeapon);
                         }
 
-                        importedProperties.AddOrReplaceProp(new ObjectProperty(targetWeapon.UIndex, "pWeaponClass"));
+                        if (targetWeapon != null)
+                        {
+                            importedProperties.AddOrReplaceProp(new ObjectProperty(targetWeapon.UIndex, "pWeaponClass"));
+                        }
                     }
                 }
 
-                await ApplyClientEffectChoiceAsync(importedProperties, picker.SelectedClientEffectChoice, packageCache, relinkerOptions);
+                await ApplyClientEffectChoiceAsync(importedProperties, picker.SelectedClientEffectChoice, packageCache, relinkerOptions, targetExport, targetPcc);
+                if (!ReferenceEquals(CurrentLoadedExport, targetExport) || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
 
                 NormalizeBioPropTrackDataPropertyOrder(importedProperties);
                 propKey.Properties = importedProperties;
-                CurrentLoadedExport.WriteProperties(CurrentLoadedProperties);
+                WriteCurrentLoadedProperties(editedNode: node);
+            }
+            catch (Exception ex)
+            {
+                Mouse.OverrideCursor = null;
+                MessageBox.Show(Window.GetWindow(this), $"Could not apply prop/action choice:{Environment.NewLine}{ex.Message}", "Prop/action picker error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
@@ -5628,33 +5892,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             if (sender is not FrameworkElement { Tag: UPropertyTreeViewEntry node }
                 || node.Property is not ObjectProperty currentClientEffect
                 || node.UPParent?.Property is not StructProperty propKey
-                || propKey.Properties.GetProp<NameProperty>("nmProp") is not { } prop)
-            {
-                return;
-            }
-
-            IReadOnlyList<PropActionPickerDialog.PropActionChoice> allChoices = await GetBioEvtSysTrackPropChoicesAsync();
-            List<PropActionPickerDialog.PropActionChoice> choices = allChoices
-                .Where(choice => choice.Prop.Equals(prop.Value.Name, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (!choices.Any(choice => choice.SourceClientEffectUIndex != 0))
-            {
-                MessageBox.Show(
-                    $"No compatible pActionClientEffect catalog entries are available for {prop.Value.Name}. Rebuild the {Pcc.Game} Asset Database, then open this picker again.",
-                    "Client-effect catalog unavailable",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-                return;
-            }
-
-            var picker = new PropActionPickerDialog(
-                choices,
-                Window.GetWindow(this),
-                prop.Value.Name,
-                propKey.Properties.GetProp<NameProperty>("nmAction")?.Value.Name,
-                currentClientEffect.Value,
-                Pcc.GetEntry(currentClientEffect.Value)?.InstancedFullPath);
-            if (picker.ShowDialog() != true || picker.SelectedClientEffectChoice is not { } selectedEffect)
+                || propKey.Properties.GetProp<NameProperty>("nmProp") is not { } prop
+                || CurrentLoadedExport is not { } targetExport
+                || Pcc is not { } targetPcc)
             {
                 return;
             }
@@ -5663,15 +5903,63 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             Mouse.OverrideCursor = Cursors.Wait;
             try
             {
+                IReadOnlyList<PropActionPickerDialog.PropActionChoice> allChoices = await GetBioEvtSysTrackPropChoicesAsync();
+                if (!ReferenceEquals(CurrentLoadedExport, targetExport) || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
+
+                Mouse.OverrideCursor = null;
+                List<PropActionPickerDialog.PropActionChoice> choices = allChoices
+                    .Where(choice => choice.Prop.Equals(prop.Value.Name, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (!choices.Any(choice => choice.SourceClientEffectUIndex != 0))
+                {
+                    MessageBox.Show(
+                        $"No compatible pActionClientEffect catalog entries are available for {prop.Value.Name}. Rebuild the {targetPcc.Game} Asset Database, then open this picker again.",
+                        "Client-effect catalog unavailable",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    return;
+                }
+
+                var picker = new PropActionPickerDialog(
+                    choices,
+                    Window.GetWindow(this),
+                    prop.Value.Name,
+                    propKey.Properties.GetProp<NameProperty>("nmAction")?.Value.Name,
+                    currentClientEffect.Value,
+                    targetPcc.GetEntry(currentClientEffect.Value)?.InstancedFullPath);
+                if (picker.ShowDialog() != true || picker.SelectedClientEffectChoice is not { } selectedEffect)
+                {
+                    return;
+                }
+
+                if (!ReferenceEquals(CurrentLoadedExport, targetExport) || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
+
+                Mouse.OverrideCursor = Cursors.Wait;
                 using var packageCache = new PackageCache();
                 var relinkerOptions = new RelinkerOptionsPackage(packageCache)
                 {
                     ImportExportDependencies = true,
                     PortImportsMemorySafe = true
                 };
-                await ApplyClientEffectChoiceAsync(propKey.Properties, selectedEffect, packageCache, relinkerOptions);
+                await ApplyClientEffectChoiceAsync(propKey.Properties, selectedEffect, packageCache, relinkerOptions, targetExport, targetPcc);
+                if (!ReferenceEquals(CurrentLoadedExport, targetExport) || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
+
                 NormalizeBioPropTrackDataPropertyOrder(propKey.Properties);
-                CurrentLoadedExport.WriteProperties(CurrentLoadedProperties);
+                WriteCurrentLoadedProperties(editedNode: node);
+            }
+            catch (Exception ex)
+            {
+                Mouse.OverrideCursor = null;
+                MessageBox.Show(Window.GetWindow(this), $"Could not apply client effect choice:{Environment.NewLine}{ex.Message}", "Client-effect picker error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
@@ -5684,7 +5972,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             PropertyCollection properties,
             PropActionPickerDialog.ClientEffectChoice selectedEffect,
             PackageCache packageCache,
-            RelinkerOptionsPackage relinkerOptions)
+            RelinkerOptionsPackage relinkerOptions,
+            ExportEntry targetExport,
+            IMEPackage targetPcc)
         {
             if (selectedEffect is null)
             {
@@ -5698,29 +5988,37 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             IMEPackage sourcePackage = string.IsNullOrWhiteSpace(selectedEffect.SourcePackagePath)
-                                       || string.Equals(selectedEffect.SourcePackagePath, Pcc.FilePath, StringComparison.OrdinalIgnoreCase)
-                ? Pcc
+                                       || string.Equals(selectedEffect.SourcePackagePath, targetPcc.FilePath, StringComparison.OrdinalIgnoreCase)
+                ? targetPcc
                 : await Task.Run(() => packageCache.GetCachedPackage(selectedEffect.SourcePackagePath));
+            if (!ReferenceEquals(CurrentLoadedExport, targetExport) || !ReferenceEquals(Pcc, targetPcc))
+            {
+                return;
+            }
+
             if (sourcePackage?.GetEntry(selectedEffect.SourceUIndex) is not { } sourceEffect)
             {
                 return;
             }
 
             IEntry targetEffect = sourceEffect;
-            if (sourcePackage != Pcc)
+            if (sourcePackage != targetPcc)
             {
-                IEntry targetParent = EntryExporter.PortParents(sourceEffect, Pcc, cache: packageCache, customROP: relinkerOptions);
+                IEntry targetParent = EntryExporter.PortParents(sourceEffect, targetPcc, cache: packageCache, customROP: relinkerOptions);
                 EntryImporter.ImportAndRelinkEntries(
                     EntryImporter.PortingOption.CloneAllDependencies,
                     sourceEffect,
-                    Pcc,
+                    targetPcc,
                     targetParent,
                     true,
                     relinkerOptions,
                     out targetEffect);
             }
 
-            properties.AddOrReplaceProp(new ObjectProperty(targetEffect.UIndex, "pActionClientEffect"));
+            if (targetEffect != null)
+            {
+                properties.AddOrReplaceProp(new ObjectProperty(targetEffect.UIndex, "pActionClientEffect"));
+            }
         }
 
         private static void NormalizeBioPropTrackDataPropertyOrder(PropertyCollection properties)
@@ -5757,7 +6055,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void PlotPickerButton_Click(object sender, RoutedEventArgs e)
         {
-            UPropertyTreeViewEntry node = (sender as FrameworkElement)?.Tag as UPropertyTreeViewEntry ?? TreeSelectedItem;
+            UPropertyTreeViewEntry node = (sender as FrameworkElement)?.Tag as UPropertyTreeViewEntry ?? SelectedItem ?? TreeSelectedItem;
             if (CurrentLoadedExport is null || node?.Property is not IntProperty intProp)
             {
                 return;
@@ -5797,7 +6095,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void StringRefTextLookupButton_Click(object sender, RoutedEventArgs e)
         {
-            UPropertyTreeViewEntry node = (sender as FrameworkElement)?.Tag as UPropertyTreeViewEntry ?? TreeSelectedItem;
+            UPropertyTreeViewEntry node = (sender as FrameworkElement)?.Tag as UPropertyTreeViewEntry ?? SelectedItem ?? TreeSelectedItem;
             if (!IsTlkStringRefProperty(node?.Property, node?.UPParent?.Property) || CurrentLoadedExport is null)
             {
                 return;
@@ -5923,7 +6221,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 ApplySelectedTreeItem(node);
             }
-            WriteCurrentLoadedProperties();
+            WriteCurrentLoadedProperties(editedNode: node);
             return true;
         }
 
@@ -6058,7 +6356,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void AddArrayElementsInternal(int count, bool cloneSelectedElement = false, bool insertAboveSelectedElement = false, UPropertyTreeViewEntry targetItem = null)
         {
-            if ((targetItem ?? Interpreter_TreeView.SelectedItem) is UPropertyTreeViewEntry tvi && tvi.Property != null)
+            if ((targetItem ?? SelectedItem ?? Interpreter_TreeView.SelectedItem) is UPropertyTreeViewEntry tvi && tvi.Property != null)
             {
                 string containingType = CurrentLoadedExport.ClassName;
                 ArrayPropertyBase propertyToAddItemTo;
@@ -6076,11 +6374,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 else if (tvi.UPParent?.Property is ArrayPropertyBase parentArray)
                 {
                     propertyToAddItemTo = parentArray;
-                    insertIndex = tvi.UPParent.ChildrenProperties.IndexOf(tvi);
-                    if (!insertAboveSelectedElement)
+                    int existingIndex = tvi.UPParent.ChildrenProperties.IndexOf(tvi);
+                    if (existingIndex < 0)
                     {
-                        insertIndex++;
+                        return;
                     }
+
+                    insertIndex = insertAboveSelectedElement ? existingIndex : existingIndex + 1;
+                    insertIndex = Math.Clamp(insertIndex, 0, parentArray.Count);
                     ForcedRescanOffset = (int)tvi.Property.StartOffset;
                     if (tvi.UPParent.UPParent?.Property is StructProperty structProp)
                     {
@@ -6092,23 +6393,35 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     return;
                 }
 
+                void ClearPendingAddedState()
+                {
+                    ArrayElementJustAdded = false;
+                    PendingAddedArrayNodePath = null;
+                    PendingAddedArrayElementIndex = -1;
+                }
+
                 PendingAddedArrayNodePath = GetNodePath(tvi.Property is ArrayPropertyBase ? tvi : tvi.UPParent);
                 PendingAddedArrayElementIndex = insertIndex + count - 1;
 
                 if (TryGetSynchronizedStructArrays(tvi, propertyToAddItemTo, out var syncedArrays))
                 {
                     bool isInImmutable = IsInImmutable(tvi);
+                    var plannedInsertions = new List<(ArrayProperty<StructProperty> Array, int Index, StructProperty Element)>();
                     for (int i = 0; i < count; i++)
                     {
                         int currentInsertIndex = insertIndex + i;
                         int sourceIndex = cloneSelectedElement ? insertIndex - 1 : currentInsertIndex - 1;
                         foreach (var syncedArray in syncedArrays)
                         {
+                            int effectiveInsertIndex = Math.Clamp(currentInsertIndex, 0, syncedArray.Count + i);
+                            string syncedContainingType = syncedArray.Name.Name == "Points" ? containingType : CurrentLoadedExport.ClassName;
                             var syncedElement = cloneSelectedElement
                                 ? CloneArrayElementValue(syncedArray, sourceIndex)
-                                : CreateStructArrayElement(syncedArray, containingType, isInImmutable, GetFallbackStructType(syncedArray, tvi), sourceIndex);
+                                  ?? CreateStructArrayElement(syncedArray, syncedContainingType, isInImmutable, GetFallbackStructType(syncedArray, tvi), sourceIndex)
+                                : CreateStructArrayElement(syncedArray, syncedContainingType, isInImmutable, GetFallbackStructType(syncedArray, tvi), sourceIndex);
                             if (syncedElement is null)
                             {
+                                ClearPendingAddedState();
                                 return;
                             }
 
@@ -6117,10 +6430,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 InitializeSyncedStructArrayElement(syncedElement, syncedArray, sourceIndex);
                             }
 
-                            syncedArray.Insert(currentInsertIndex, syncedElement);
+                            plannedInsertions.Add((syncedArray, effectiveInsertIndex, syncedElement));
                         }
                     }
 
+                    foreach (var (syncedArray, effectiveInsertIndex, syncedElement) in plannedInsertions)
+                    {
+                        syncedArray.Insert(Math.Clamp(effectiveInsertIndex, 0, syncedArray.Count), syncedElement);
+                    }
+
+                    ResetPropertyFilterPreState();
                     WriteCurrentLoadedPropertiesAndReload();
                     return;
                 }
@@ -6145,9 +6464,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                 var enumProperty = CloneArrayElementValue(aep, sourceIndex);
                                 if (enumProperty is null)
                                 {
-                                    PropertyInfo p = GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, aep.Name, containingType);
-                                    string typeName = p.Reference;
-                                    enumProperty = new EnumProperty(typeName, Pcc.Game);
+                                    PropertyInfo p = GlobalUnrealObjectInfo.GetPropertyInfo(Pcc.Game, aep.Name, containingType, containingExport: CurrentLoadedExport);
+                                    if (string.IsNullOrEmpty(p?.Reference))
+                                    {
+                                        ClearPendingAddedState();
+                                        return;
+                                    }
+                                    enumProperty = new EnumProperty(p.Reference, Pcc.Game);
                                 }
 
                                 aep.Insert(currentInsertIndex, enumProperty);
@@ -6191,11 +6514,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             break;
                         default:
                             MessageBox.Show("Can't add this property type yet.\nPlease pester Mgamerz to get it implemented");
-                            ArrayElementJustAdded = false;
+                            ClearPendingAddedState();
                             return;
                     }
                 }
 
+                ResetPropertyFilterPreState();
                 WriteCurrentLoadedPropertiesAndReload();
             }
         }
@@ -6233,7 +6557,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             var vectorTrack = CurrentLoadedProperties.GetProp<StructProperty>("VectorTrack");
             var points = GetOrCreateChildStructArray(vectorTrack, "Points", "InterpCurvePointVector");
-            var sounds = GetOrCreateRootStructArray("Sounds", null);
+            var sounds = GetOrCreateRootStructArray("Sounds", "SoundTrackKey");
             if (points is null || sounds is null)
             {
                 return false;
@@ -6384,11 +6708,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            var timeProperty = pointsArray[pointIndex].GetProp<FloatProperty>(propertyName);
-            if (timeProperty != null)
-            {
-                timeProperty.Value = newValue;
-            }
+            pointsArray[pointIndex].Properties.AddOrReplaceProp(new FloatProperty(newValue, propertyName));
         }
 
         private ArrayProperty<StructProperty> GetOrCreateRootStructArray(string arrayName, string reference)
@@ -6446,6 +6766,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 "m_aGestures" => "BioGestureData",
                 "m_aTrackKeys" => "BioTrackKey",
+                "Sounds" => "SoundTrackKey",
                 "Points" when GetOwningStructProperty(tvi, arrayProperty)?.Name.Name == "LookupTrack" => "InterpLookupPoint",
                 "Points" => "InterpCurvePointVector",
                 _ => null,
@@ -6568,6 +6889,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         arrayProperty.RemoveAt(index);
                     }
 
+                    ResetPropertyFilterPreState();
                     WriteCurrentLoadedPropertiesAndReload();
                 }
                 else
@@ -6585,21 +6907,38 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             pendingPropertyDataReload = null;
             CancelPendingPropertyTreeRestores();
             Settings.StaticPropertyChanged -= SettingChanged;
+            _scanGeneration++;
 
             if (Interpreter_Hexbox != null)
             {
                 if (Interpreter_Hexbox.ByteProvider != null)
                 {
                     Interpreter_Hexbox.ByteProvider.Changed -= Interpreter_Hexbox_BytesChanged;
+                    Interpreter_Hexbox.ByteProvider = null;
                 }
+                Interpreter_Hexbox.SelectionStartChanged -= hb1_SelectionChanged;
                 Interpreter_Hexbox.SelectionLengthChanged -= hb1_SelectionChanged;
+                Interpreter_Hexbox.InsertActiveChanged -= Interpreter_Hexbox_InsertActiveChanged;
             }
 
             Interpreter_Hexbox = null;
             CurrentLoadedExport = null;
+            CurrentLoadedProperties = null;
+            OverrideLoadedProperties = null;
+            _cachedScanNameChoices = null;
+            _editorSelectedNode = null;
+            SelectedItem = null;
+            TreeSelectedItem = null;
+            ParentNameList = null;
+            CurrentObjectPropertyChoices = [];
+            if (Value_ComboBox != null)
+            {
+                Value_ComboBox.ItemsSource = null;
+            }
             //needed because wpf controls can take a loong time to get garbage collected,
             //so we need to sever all links to the IMEPackage immediately if we want it to be cleaned up in a timely fashion
             ClearTree(PropertyNodes);
+            PropertyNodes.Clear();
             Interpreter_TreeView = null;
 
             static void ClearTree(ObservableCollectionExtended<UPropertyTreeViewEntry> treeViewEntries)
@@ -6607,6 +6946,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 foreach (UPropertyTreeViewEntry tve in treeViewEntries)
                 {
                     tve.AttachedExport = null;
+                    tve.InlineNameChoicesOverride = null;
+                    tve.LinkedNode = null;
+                    tve.SecondLinkedNode = null;
                     if (tve.ChildrenProperties.Count > 0)
                     {
                         ClearTree(tve.ChildrenProperties);
@@ -6644,7 +6986,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     foreach (var syncedArray in syncedArrays)
                     {
-                        syncedArray.SwapElements(index, swapIndex);
+                        if (index < syncedArray.Count && swapIndex < syncedArray.Count)
+                        {
+                            syncedArray.SwapElements(index, swapIndex);
+                        }
                     }
 
                     if (TryGetInterpTrackMoveSynchronizedStructArrays(tvi, arrayProperty, out _)
@@ -6657,6 +7002,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     arrayProperty.SwapElements(index, swapIndex);
                 }
+                ResetPropertyFilterPreState();
                 WriteCurrentLoadedPropertiesAndReload();
             }
         }
@@ -6682,7 +7028,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         {
                             foreach (var syncedArray in syncedArrays)
                             {
-                                syncedArray.SwapElements(i, i - 1);
+                                if (i < syncedArray.Count && i - 1 >= 0)
+                                {
+                                    syncedArray.SwapElements(i, i - 1);
+                                }
                             }
                         }
 
@@ -6708,7 +7057,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         {
                             foreach (var syncedArray in syncedArrays)
                             {
-                                syncedArray.SwapElements(i, i + 1);
+                                if (i >= 0 && i + 1 < syncedArray.Count)
+                                {
+                                    syncedArray.SwapElements(i, i + 1);
+                                }
                             }
                         }
 
@@ -6727,6 +7079,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     }
                 }
 
+                ResetPropertyFilterPreState();
                 WriteCurrentLoadedPropertiesAndReload();
             }
         }
@@ -6746,17 +7099,20 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     continue;
                 }
 
-                float? syncedValue = sourceArray[pointIndex].GetProp<FloatProperty>(sourcePropertyName)?.Value;
-                if (syncedValue.HasValue)
-                {
-                    SyncInterpTrackMovePointTimes(pointIndex, syncedValue.Value);
-                }
+                float syncedValue = sourceArray[pointIndex].GetProp<FloatProperty>(sourcePropertyName)?.Value ?? 0f;
+                SyncInterpTrackMovePointTimes(pointIndex, syncedValue);
             }
         }
 
         private void ColorPicker_Closed(object sender, RoutedEventArgs e)
         {
-            Interpreter_SaveHexChanges();
+            if (!_hasPendingColorPickerChange)
+            {
+                return;
+            }
+
+            _hasPendingColorPickerChange = false;
+            WriteCurrentLoadedProperties(reloadPropertyData: false);
         }
 
         private void MergeLinkedTrackRows(UPropertyTreeViewEntry topLevelTree)
@@ -6877,24 +7233,26 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     {
                         if (_colorStructCode != null) return _colorStructCode;
 
-                        var a = colorStruct.GetProp<ByteProperty>("A").Value;
-                        var r = colorStruct.GetProp<ByteProperty>("R").Value;
-                        var g = colorStruct.GetProp<ByteProperty>("G").Value;
-                        var b = colorStruct.GetProp<ByteProperty>("B").Value;
+                        var a = colorStruct.GetProp<ByteProperty>("A");
+                        var r = colorStruct.GetProp<ByteProperty>("R");
+                        var g = colorStruct.GetProp<ByteProperty>("G");
+                        var b = colorStruct.GetProp<ByteProperty>("B");
+                        if (a == null || r == null || g == null || b == null) return null;
 
-                        return _colorStructCode = $"#{a:X2}{r:X2}{g:X2}{b:X2}";
+                        return _colorStructCode = $"#{a.Value:X2}{r.Value:X2}{g.Value:X2}{b.Value:X2}";
                     }
                     if (colorStruct.StructType == "LinearColor")
                     {
                         if (_colorStructCode != null) return _colorStructCode;
 
-                        var a = colorStruct.GetProp<FloatProperty>("A").Value;
-                        var r = colorStruct.GetProp<FloatProperty>("R").Value;
-                        var g = colorStruct.GetProp<FloatProperty>("G").Value;
-                        var b = colorStruct.GetProp<FloatProperty>("B").Value;
+                        var a = colorStruct.GetProp<FloatProperty>("A");
+                        var r = colorStruct.GetProp<FloatProperty>("R");
+                        var g = colorStruct.GetProp<FloatProperty>("G");
+                        var b = colorStruct.GetProp<FloatProperty>("B");
+                        if (a == null || r == null || g == null || b == null) return null;
 
                         //The picker edits it as linear floats, without quantizing or clamping them
-                        return _colorStructCode = Color.FromScRgb(a, r, g, b).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        return _colorStructCode = Color.FromScRgb(a.Value, r.Value, g.Value, b.Value).ToString(System.Globalization.CultureInfo.InvariantCulture);
                     }
                 }
 
@@ -6902,36 +7260,56 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
             set
             {
-                if (_colorStructCode != value && new ColorConverter().ConvertFromString(null, System.Globalization.CultureInfo.InvariantCulture, value) is Color newColor)
+                if (_colorStructCode == value || string.IsNullOrWhiteSpace(value))
                 {
-                    if (Property is StructProperty { StructType: "Color" } colorStruct)
-                    {
-                        var a = colorStruct.GetProp<ByteProperty>("A");
-                        var r = colorStruct.GetProp<ByteProperty>("R");
-                        var g = colorStruct.GetProp<ByteProperty>("G");
-                        var b = colorStruct.GetProp<ByteProperty>("B");
-                        a.Value = newColor.A;
-                        r.Value = newColor.R;
-                        g.Value = newColor.G;
-                        b.Value = newColor.B;
+                    return;
+                }
 
-                        _colorStructCode = value;
-                        OnPropertyChanged();
-                    }
-                    else if (Property is StructProperty { StructType: "LinearColor" } linColStruct)
+                Color newColor;
+                try
+                {
+                    if (new ColorConverter().ConvertFromString(null, System.Globalization.CultureInfo.InvariantCulture, value) is not Color parsedColor)
                     {
-                        var a = linColStruct.GetProp<FloatProperty>("A");
-                        var r = linColStruct.GetProp<FloatProperty>("R");
-                        var g = linColStruct.GetProp<FloatProperty>("G");
-                        var b = linColStruct.GetProp<FloatProperty>("B");
-                        a.Value = newColor.ScA;
-                        r.Value = newColor.ScR;
-                        g.Value = newColor.ScG;
-                        b.Value = newColor.ScB;
-
-                        _colorStructCode = value;
-                        OnPropertyChanged();
+                        return;
                     }
+                    newColor = parsedColor;
+                }
+                catch (FormatException)
+                {
+                    return;
+                }
+
+                if (Property is StructProperty { StructType: "Color" } colorStruct)
+                {
+                    var a = colorStruct.GetProp<ByteProperty>("A");
+                    var r = colorStruct.GetProp<ByteProperty>("R");
+                    var g = colorStruct.GetProp<ByteProperty>("G");
+                    var b = colorStruct.GetProp<ByteProperty>("B");
+                    if (a == null || r == null || g == null || b == null) return;
+
+                    a.Value = newColor.A;
+                    r.Value = newColor.R;
+                    g.Value = newColor.G;
+                    b.Value = newColor.B;
+
+                    _colorStructCode = value;
+                    OnPropertyChanged();
+                }
+                else if (Property is StructProperty { StructType: "LinearColor" } linColStruct)
+                {
+                    var a = linColStruct.GetProp<FloatProperty>("A");
+                    var r = linColStruct.GetProp<FloatProperty>("R");
+                    var g = linColStruct.GetProp<FloatProperty>("G");
+                    var b = linColStruct.GetProp<FloatProperty>("B");
+                    if (a == null || r == null || g == null || b == null) return;
+
+                    a.Value = newColor.ScA;
+                    r.Value = newColor.ScR;
+                    g.Value = newColor.ScG;
+                    b.Value = newColor.ScB;
+
+                    _colorStructCode = value;
+                    OnPropertyChanged();
                 }
             }
         }
@@ -6992,6 +7370,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             get => _linkedNode;
             set
             {
+                if (ReferenceEquals(_linkedNode, value))
+                {
+                    return;
+                }
+
                 if (_linkedNode is not null)
                 {
                     _linkedNode.PropertyChanged -= LinkedNodeOnPropertyChanged;
@@ -7205,6 +7588,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             get => _secondLinkedNode;
             set
             {
+                if (ReferenceEquals(_secondLinkedNode, value))
+                {
+                    return;
+                }
+
                 if (_secondLinkedNode is not null)
                 {
                     _secondLinkedNode.PropertyChanged -= SecondLinkedNodeOnPropertyChanged;
@@ -7464,16 +7852,21 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private bool IsObjectProperty => Property is ObjectProperty;
         private bool IsEnumProperty => Property is EnumProperty;
         public bool IsStringRefProperty => InterpreterExportLoader.IsTlkStringRefProperty(Property, UPParent?.Property);
-        public bool ShowVoTrackAudioNavigation => VoTrackAudioNavigation.IsTrackAudioProperty(AttachedExport, Property, UPParent?.Property)
-                                                  && (AttachedExport.ClassName != "BioEvtSysTrackVOElements" || UPParent?.Property == null);
+        private bool? _showVoTrackAudioNavigation;
+        public bool ShowVoTrackAudioNavigation => _showVoTrackAudioNavigation ??=
+            AttachedExport != null
+            && VoTrackAudioNavigation.IsTrackAudioProperty(AttachedExport, Property, UPParent?.Property)
+            && (AttachedExport.ClassName != "BioEvtSysTrackVOElements" || UPParent?.Property == null);
         public string VoTrackSubtitle { get; set; } = "";
 
         public bool IsInlineEditable => Property is FloatProperty or IntProperty or StringRefProperty or StrProperty or NameProperty or EnumProperty;
         public bool IsGuidProperty => Property is StructProperty { IsImmutable: true, StructType: "Guid" };
         public bool IsArrayProperty => Property is ArrayPropertyBase;
         public bool IsArrayElement => UPParent?.Property is ArrayPropertyBase;
-        public bool CanMoveArrayElementUp => IsArrayElement && UPParent.ChildrenProperties.IndexOf(this) > 0;
-        public bool CanMoveArrayElementDown => IsArrayElement && UPParent.ChildrenProperties.IndexOf(this) < UPParent.ChildrenProperties.Count - 1;
+        internal int ArrayIndex { get; set; } = -1;
+        private int ResolveArrayIndex() => ArrayIndex >= 0 ? ArrayIndex : (UPParent?.ChildrenProperties.IndexOf(this) ?? -1);
+        public bool CanMoveArrayElementUp => IsArrayElement && ResolveArrayIndex() > 0;
+        public bool CanMoveArrayElementDown => IsArrayElement && ResolveArrayIndex() is int idx && idx >= 0 && idx < UPParent.ChildrenProperties.Count - 1;
         public bool IsRemovableProperty => UPParent != null && Property is not null and not NoneProperty &&
                                            (UPParent.UPParent == null || UPParent.Property is StructProperty { IsImmutable: false });
         public bool ShowNumericInlineEditor => Property is FloatProperty or IntProperty or StringRefProperty or StrProperty;
@@ -7499,15 +7892,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             GestureAnimationTarget.StartingPose => "Choose starting pose animation...",
             _ => "Choose animation..."
         };
+        private bool _assetReferenceClassResolved;
+        private string _assetReferenceClass;
         public string AssetReferenceClass
         {
             get
             {
+                if (_assetReferenceClassResolved)
+                {
+                    return _assetReferenceClass;
+                }
+
                 if (Property is not ObjectProperty objectProperty || AttachedExport is null)
                 {
                     return null;
                 }
 
+                _assetReferenceClassResolved = true;
                 NameReference propertyName;
                 string container;
                 if (objectProperty.Name.Name is not null)
@@ -7535,9 +7936,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     propertyName,
                     container,
                     containingExport: AttachedExport)?.Reference;
-                return reference is "StaticMesh" or "SkeletalMesh" or "ParticleSystem" or "BioMorphFace"
+                _assetReferenceClass = reference is "StaticMesh" or "SkeletalMesh" or "ParticleSystem" or "BioMorphFace"
                     ? reference
                     : null;
+                return _assetReferenceClass;
             }
         }
         public bool ShowAssetPicker => AssetReferenceClass is not null;
@@ -7700,7 +8102,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private IReadOnlyList<IndexedName> _inlineNameChoices;
         public IReadOnlyList<IndexedName> InlineNameChoicesOverride { get; set; }
-        public IReadOnlyList<IndexedName> InlineNameChoices => InlineNameChoicesOverride ?? (_inlineNameChoices ??= AttachedExport?.FileRef?.Names?.Select((nr, i) => new IndexedName(i, nr)).ToList());
+        public IReadOnlyList<IndexedName> InlineNameChoices =>
+            Property is NameProperty && ShowStandardNamePicker
+                ? InlineNameChoicesOverride ?? (_inlineNameChoices ??= AttachedExport?.FileRef?.Names?.Select((nr, i) => new IndexedName(i, nr)).ToList())
+                : null;
 
         private IReadOnlyList<NameReference> _inlineStageBoneNameChoices;
         public IReadOnlyList<NameReference> InlineStageBoneNameChoices
@@ -7712,6 +8117,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     OnPropertyChanged(nameof(ShowStageBoneNamePicker));
                     OnPropertyChanged(nameof(ShowStandardNamePicker));
+                    OnPropertyChanged(nameof(InlineNameChoices));
                 }
             }
         }
@@ -7760,10 +8166,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                 if (objectProperty.Value == 0)
                 {
-                    return "0 Null";
+                    return _inlineObjectDisplayValue = "0 Null";
                 }
 
-                return package.GetEntry(objectProperty.Value) is IEntry entry
+                return _inlineObjectDisplayValue = package.GetEntry(objectProperty.Value) is IEntry entry
                     ? $"{objectProperty.Value} {ConversationOwnerFriendlyNameResolver.GetEntryDisplayText(entry)}"
                     : "Index out of bounds of entry list";
             }
@@ -7778,27 +8184,34 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 if (SetProperty(ref _inlineObjectIndexValue, value))
                 {
+                    _streamingLevelPackageName = null;
                     OnPropertyChanged(nameof(StreamingLevelPackageName));
                     OnPropertyChanged(nameof(HasStreamingLevelPackageName));
                 }
             }
         }
 
+        private string _streamingLevelPackageName;
         public string StreamingLevelPackageName
         {
             get
             {
+                if (_streamingLevelPackageName != null)
+                {
+                    return _streamingLevelPackageName;
+                }
+
                 if (Property is not ObjectProperty
                     || UPParent?.Property is not ArrayProperty<ObjectProperty> { Name.Name: "StreamingLevels" }
                     || !int.TryParse(InlineObjectIndexValue, out int index)
                     || AttachedExport?.FileRef.GetEntry(index) is not ExportEntry streamingLevel
                     || !streamingLevel.IsA("LevelStreaming"))
                 {
-                    return "";
+                    return _streamingLevelPackageName = "";
                 }
 
                 NameProperty packageName = streamingLevel.GetProperty<NameProperty>("PackageName");
-                return string.IsNullOrWhiteSpace(packageName?.Value.Name) || packageName.Value.Name.Equals("None", StringComparison.OrdinalIgnoreCase)
+                return _streamingLevelPackageName = string.IsNullOrWhiteSpace(packageName?.Value.Name) || packageName.Value.Name.Equals("None", StringComparison.OrdinalIgnoreCase)
                     ? ""
                     : packageName.Value.Instanced;
             }
@@ -7860,6 +8273,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 _inlineObjectIndexValue = objectProperty.Value.ToString();
                 _inlineObjectDisplayValue = null;
+                _streamingLevelPackageName = null;
                 OnPropertyChanged(nameof(InlineObjectIndexValue));
                 OnPropertyChanged(nameof(InlineObjectDisplayValue));
                 OnPropertyChanged(nameof(StreamingLevelPackageName));
@@ -7891,7 +8305,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public bool TryGetInlineIntValue(out int value)
         {
-            if (IsRotatorIntProperty && float.TryParse(InlineEditorValue, out float degrees))
+            if (IsRotatorIntProperty && InterpreterExportLoader.TryParseFiniteFloat(InlineEditorValue, out float degrees))
             {
                 value = degrees.DegreesToUnrealRotationUnits();
                 return true;
@@ -7900,7 +8314,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return int.TryParse(InlineEditorValue, out value);
         }
 
-        public bool TryGetInlineFloatValue(out float value) => float.TryParse(InlineEditorValue, out value);
+        public bool TryGetInlineFloatValue(out float value) => InterpreterExportLoader.TryParseFiniteFloat(InlineEditorValue, out value);
 
         public bool CommitInlineNameEdit()
         {
@@ -7958,7 +8372,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 resolvedName = package.GetNameEntry(foundNameIndex);
             }
 
-            nameProperty.Value = new NameReference(resolvedName, instanceIndex);
+            var newName = new NameReference(resolvedName, instanceIndex);
+            if (newName == nameProperty.Value)
+            {
+                ResetInlineEditorValues();
+                return false;
+            }
+
+            nameProperty.Value = newName;
             _editableValue = $"{package.findName(nameProperty.Value.Name)}_{nameProperty.Value.Number}";
             ParsedValue = nameProperty.Value.Instanced;
             ResetInlineEditorValues();
@@ -7995,7 +8416,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         case IntProperty intProp:
                             if (IsRotatorIntProperty)
                             {
-                                if (float.TryParse(value, out float parsedDegreesVal))
+                                if (InterpreterExportLoader.TryParseFiniteFloat(value, out float parsedDegreesVal))
                                 {
                                     intProp.Value = parsedDegreesVal.DegreesToUnrealRotationUnits();
                                     PropertyUpdated?.Invoke(this, EventArgs.Empty);
@@ -8018,7 +8439,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             }
                             break;
                         case FloatProperty floatProp:
-                            if (float.TryParse(value, out float parsedFloatVal))
+                            if (InterpreterExportLoader.TryParseFiniteFloat(value, out float parsedFloatVal))
                             {
                                 floatProp.Value = parsedFloatVal;
                                 PropertyUpdated?.Invoke(this, EventArgs.Empty);
@@ -8063,9 +8484,15 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             string value = Property switch
             {
                 IntProperty intProperty => intProperty.Value.ToString(),
+                FloatProperty floatProperty => floatProperty.Value.ToString("0.########"),
+                ByteProperty byteProperty => byteProperty.Value.ToString(),
                 _ => _editableValue
             };
             SetProperty(ref _editableValue, value, nameof(EditableValue));
+            if (Property is ByteProperty bp)
+            {
+                ParsedValue = bp.Value.ToString();
+            }
             ResetInlineEditorValues();
         }
 
@@ -8180,63 +8607,52 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
+        private string _propertyType;
         public string PropertyType
         {
             get
             {
                 if (Property != null)
                 {
-                    switch (Property)
+                    if (_propertyType != null && Property is not ArrayPropertyBase)
                     {
-                        case ArrayPropertyBase arrayProp:
-                            {
-                                //we don't have reference to current pcc so we cannot look this up at this time.
-                                //return $"ArrayProperty({(Property as ArrayProperty).arrayType})";
-                                int count = arrayProp.Count;
-                                return $"ArrayProperty - {count} item{(count != 1 ? "s" : "")}";
-                            }
-                        case StructProperty sp:
-                            return $"{(sp.IsImmutable ? "Immutable " : "")}StructProperty({sp.StructType})";
-                        case ObjectProperty op:
-                            string propType = op.InternalPropType.ToString();
-                            if (op.Name.Name != null)
-                            {
-                                string container = AttachedExport.ClassName;
-                                if (UPParent?.Property is StructProperty psp)
-                                {
-                                    container = psp.StructType;
-                                }
-
-                                var type = GlobalUnrealObjectInfo.GetPropertyInfo(AttachedExport.Game, op.Name, container, containingExport: AttachedExport);
-                                if (type != null)
-                                {
-                                    return $"{propType} ({type.Reference})";
-                                }
-                                else
-                                {
-                                    return $"{propType} (???)";
-                                }
-                            }
-                            else
-                            {
-                                return propType;
-                            }
-
-                        case EnumProperty ep:
-                            return $"EnumProperty ({ep.EnumType})";
-                        default:
-                            return Property.PropType.ToString();
+                        return _propertyType;
                     }
+
+                    string computed = Property switch
+                    {
+                        ArrayPropertyBase arrayProp => $"ArrayProperty - {arrayProp.Count} item{(arrayProp.Count != 1 ? "s" : "")}",
+                        StructProperty sp => $"{(sp.IsImmutable ? "Immutable " : "")}StructProperty({sp.StructType})",
+                        ObjectProperty op => FormatObjectPropertyType(op),
+                        EnumProperty ep => $"EnumProperty ({ep.EnumType})",
+                        _ => Property.PropType.ToString()
+                    };
+
+                    if (Property is not ArrayPropertyBase)
+                    {
+                        _propertyType = computed;
+                    }
+                    return computed;
                 }
                 if (AdvancedModeText != null)
                 {
                     return AdvancedModeText;
                 }
                 return "Currently loaded export";
-                //string type = UIndex < 0 ? "Imp" : "Exp";
-                //return $"({type}) {UIndex} {Entry.ObjectName}({Entry.ClassName})"; */
             }
-            //set { _displayName = value; }
+        }
+
+        private string FormatObjectPropertyType(ObjectProperty op)
+        {
+            string propType = op.InternalPropType.ToString();
+            if (op.Name.Name != null && AttachedExport != null)
+            {
+                string container = UPParent?.Property is StructProperty psp ? psp.StructType : AttachedExport.ClassName;
+                var type = GlobalUnrealObjectInfo.GetPropertyInfo(AttachedExport.Game, op.Name, container, containingExport: AttachedExport);
+                return type != null ? $"{propType} ({type.Reference})" : $"{propType} (???)";
+            }
+
+            return propType;
         }
 
         private string _advancedModeText;

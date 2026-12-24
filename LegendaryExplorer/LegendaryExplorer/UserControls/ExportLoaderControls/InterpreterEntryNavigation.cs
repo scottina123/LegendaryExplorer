@@ -1,3 +1,4 @@
+using System.IO;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.PackageEditor;
@@ -8,7 +9,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls;
 internal static class InterpreterEntryNavigation
 {
     private static readonly RelayCommand OpenInNewWindowCommand = new(OpenInNewWindow,
-        parameter => parameter is IEntry entry && entry.FileRef.GetEntry(entry.UIndex) == entry);
+        parameter => parameter is IEntry entry && entry.FileRef?.GetEntry(entry.UIndex) == entry);
 
     public static RelayCommand GetCommand(RelayCommand navigateToEntry, RelayCommand openEntryInNewWindow, bool newWindow)
     {
@@ -30,7 +31,14 @@ internal static class InterpreterEntryNavigation
 
         var editor = new PackageEditorWindow();
         editor.Show();
-        editor.LoadPackage(entry.FileRef, entry.UIndex);
+        if (!entry.FileRef.IsModified && !string.IsNullOrEmpty(entry.FileRef.FilePath) && File.Exists(entry.FileRef.FilePath))
+        {
+            editor.LoadFile(entry.FileRef.FilePath, entry.UIndex);
+        }
+        else
+        {
+            editor.LoadPackage(entry.FileRef, entry.UIndex);
+        }
         editor.RestoreAndBringToFront();
     }
 }

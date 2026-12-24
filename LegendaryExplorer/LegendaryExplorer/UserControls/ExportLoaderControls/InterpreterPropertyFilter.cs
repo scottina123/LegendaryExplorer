@@ -65,6 +65,36 @@ public partial class InterpreterExportLoader
         PropertyFilterStatusText = string.Empty;
     }
 
+    internal static bool IsEffectivelyVisible(UPropertyTreeViewEntry node)
+    {
+        for (UPropertyTreeViewEntry current = node; current != null; current = current.UPParent)
+        {
+            if (!current.IsVisible)
+            {
+                return false;
+            }
+        }
+
+        return node != null;
+    }
+
+    internal void RevealNodeUnderActiveFilter(UPropertyTreeViewEntry node)
+    {
+        if (node == null || !HasPropertyFilterText)
+        {
+            return;
+        }
+
+        for (UPropertyTreeViewEntry current = node; current != null; current = current.UPParent)
+        {
+            current.IsVisibleByFilter = true;
+            if (!ReferenceEquals(current, node))
+            {
+                current.IsExpanded = true;
+            }
+        }
+    }
+
     internal void ApplyPropertyFilter(bool capturePreFilterStateIfNeeded = true)
     {
         string query = _propertyFilterText?.Trim();
@@ -73,7 +103,7 @@ public partial class InterpreterExportLoader
             HashSet<string> restorePaths = _hasPreFilterExpandedState ? _preFilterExpandedNodePaths : null;
             foreach (UPropertyTreeViewEntry root in PropertyNodes)
             {
-                ResetFilterVisibilityAndExpansion(root, restorePaths, isRoot: true);
+                ResetFilterVisibilityAndExpansion(root, restorePaths, isRoot: true, nodePath: string.Empty);
             }
 
             ResetPropertyFilterPreState();
@@ -101,19 +131,43 @@ public partial class InterpreterExportLoader
         {
             root.IsVisibleByFilter = true;
             root.IsExpanded = true;
-            foreach (UPropertyTreeViewEntry child in root.ChildrenProperties)
+            for (int i = 0; i < root.ChildrenProperties.Count; i++)
             {
-                ApplyPropertyFilterRecursive(child, tokens, preFilterPaths, ref matchCount);
+                ApplyPropertyFilterRecursive(root.ChildrenProperties[i], tokens, preFilterPaths, i.ToString(), ref matchCount);
             }
         }
 
         PropertyFilterStatusText = matchCount == 1 ? "1 match" : $"{matchCount} matches";
+        ClearSelectionIfHiddenByFilter();
     }
 
-    private bool ApplyPropertyFilterRecursive(
+    private void ClearSelectionIfHiddenByFilter()
+    {
+        bool treeSelectedHidden = TreeSelectedItem != null && !IsEffectivelyVisible(TreeSelectedItem);
+        bool selectedHidden = SelectedItem != null && !IsEffectivelyVisible(SelectedItem);
+        if (!treeSelectedHidden && !selectedHidden)
+        {
+            return;
+        }
+
+        if (TreeSelectedItem != null)
+        {
+            TreeSelectedItem.IsSelected = false;
+            TreeSelectedItem = null;
+        }
+
+        if (SelectedItem != null)
+        {
+            SelectedItem.IsSelected = false;
+            ApplySelectedTreeItem(null);
+        }
+    }
+
+    private static bool ApplyPropertyFilterRecursive(
         UPropertyTreeViewEntry node,
         string[] tokens,
         HashSet<string> preFilterExpandedPaths,
+        string nodePath,
         ref int matchCount)
     {
         if (!node.IsBaseVisible)
@@ -128,9 +182,11 @@ public partial class InterpreterExportLoader
         }
 
         bool anyChildMatches = false;
-        foreach (UPropertyTreeViewEntry child in node.ChildrenProperties)
+        int childCount = node.ChildrenProperties.Count;
+        for (int i = 0; i < childCount; i++)
         {
-            if (ApplyPropertyFilterRecursive(child, tokens, preFilterExpandedPaths, ref matchCount))
+            string childPath = $"{nodePath}.{i}";
+            if (ApplyPropertyFilterRecursive(node.ChildrenProperties[i], tokens, preFilterExpandedPaths, childPath, ref matchCount))
             {
                 anyChildMatches = true;
             }
@@ -146,26 +202,28 @@ public partial class InterpreterExportLoader
         if (selfMatches)
         {
             node.IsVisibleByFilter = true;
-            if (node.ChildrenProperties.Count > 0)
+            if (childCount > 0)
             {
-                node.IsExpanded = preFilterExpandedPaths != null && preFilterExpandedPaths.Contains(GetNodePath(node));
-                ShowSubtreeAndRestoreExpansion(node, preFilterExpandedPaths);
+                node.IsExpanded = preFilterExpandedPaths != null && preFilterExpandedPaths.Contains(nodePath);
+                ShowSubtreeAndRestoreExpansion(node, preFilterExpandedPaths, nodePath);
             }
             return true;
         }
 
         node.IsVisibleByFilter = false;
-        if (node.ChildrenProperties.Count > 0)
+        if (childCount > 0)
         {
-            node.IsExpanded = preFilterExpandedPaths != null && preFilterExpandedPaths.Contains(GetNodePath(node));
+            node.IsExpanded = preFilterExpandedPaths != null && preFilterExpandedPaths.Contains(nodePath);
         }
         return false;
     }
 
-    private void ShowSubtreeAndRestoreExpansion(UPropertyTreeViewEntry parent, HashSet<string> preFilterExpandedPaths)
+    private static void ShowSubtreeAndRestoreExpansion(UPropertyTreeViewEntry parent, HashSet<string> preFilterExpandedPaths, string parentPath)
     {
-        foreach (UPropertyTreeViewEntry child in parent.ChildrenProperties)
+        int childCount = parent.ChildrenProperties.Count;
+        for (int i = 0; i < childCount; i++)
         {
+            UPropertyTreeViewEntry child = parent.ChildrenProperties[i];
             if (!child.IsBaseVisible)
             {
                 continue;
@@ -174,13 +232,14 @@ public partial class InterpreterExportLoader
             child.IsVisibleByFilter = true;
             if (child.ChildrenProperties.Count > 0)
             {
-                child.IsExpanded = preFilterExpandedPaths != null && preFilterExpandedPaths.Contains(GetNodePath(child));
-                ShowSubtreeAndRestoreExpansion(child, preFilterExpandedPaths);
+                string childPath = $"{parentPath}.{i}";
+                child.IsExpanded = preFilterExpandedPaths != null && preFilterExpandedPaths.Contains(childPath);
+                ShowSubtreeAndRestoreExpansion(child, preFilterExpandedPaths, childPath);
             }
         }
     }
 
-    private void ResetFilterVisibilityAndExpansion(UPropertyTreeViewEntry node, HashSet<string> preFilterExpandedPaths, bool isRoot)
+    private static void ResetFilterVisibilityAndExpansion(UPropertyTreeViewEntry node, HashSet<string> preFilterExpandedPaths, bool isRoot, string nodePath)
     {
         if (!node.IsBaseVisible)
         {
@@ -188,21 +247,23 @@ public partial class InterpreterExportLoader
         }
 
         node.IsVisibleByFilter = true;
+        int childCount = node.ChildrenProperties.Count;
         if (preFilterExpandedPaths != null)
         {
             if (isRoot)
             {
                 node.IsExpanded = true;
             }
-            else if (node.ChildrenProperties.Count > 0)
+            else if (childCount > 0)
             {
-                node.IsExpanded = preFilterExpandedPaths.Contains(GetNodePath(node));
+                node.IsExpanded = preFilterExpandedPaths.Contains(nodePath);
             }
         }
 
-        foreach (UPropertyTreeViewEntry child in node.ChildrenProperties)
+        for (int i = 0; i < childCount; i++)
         {
-            ResetFilterVisibilityAndExpansion(child, preFilterExpandedPaths, isRoot: false);
+            string childPath = isRoot ? i.ToString() : $"{nodePath}.{i}";
+            ResetFilterVisibilityAndExpansion(node.ChildrenProperties[i], preFilterExpandedPaths, isRoot: false, childPath);
         }
     }
 
@@ -276,22 +337,8 @@ public partial class InterpreterExportLoader
                     return true;
                 }
                 break;
-            case StructProperty { StructType: "Color" } colorStruct:
-                if (colorStruct.GetProp<ByteProperty>("A") != null
-                    && colorStruct.GetProp<ByteProperty>("R") != null
-                    && colorStruct.GetProp<ByteProperty>("G") != null
-                    && colorStruct.GetProp<ByteProperty>("B") != null
-                    && ContainsToken(node.ColorStructCode, token))
-                {
-                    return true;
-                }
-                break;
-            case StructProperty { StructType: "LinearColor" } linearColorStruct:
-                if (linearColorStruct.GetProp<FloatProperty>("A") != null
-                    && linearColorStruct.GetProp<FloatProperty>("R") != null
-                    && linearColorStruct.GetProp<FloatProperty>("G") != null
-                    && linearColorStruct.GetProp<FloatProperty>("B") != null
-                    && ContainsToken(node.ColorStructCode, token))
+            case StructProperty { StructType: "Color" or "LinearColor" }:
+                if (ContainsToken(node.ColorStructCode, token))
                 {
                     return true;
                 }
@@ -303,9 +350,7 @@ public partial class InterpreterExportLoader
             return true;
         }
 
-        if (node.Property != null
-            && (node.AttachedExport != null || node.Property is not ObjectProperty)
-            && ContainsToken(node.PropertyType, token))
+        if (node.Property != null && ContainsToken(node.PropertyType, token))
         {
             return true;
         }

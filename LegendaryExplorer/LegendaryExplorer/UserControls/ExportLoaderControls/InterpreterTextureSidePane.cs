@@ -3,8 +3,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Media3D;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI.Interfaces;
 using LegendaryExplorerCore.Helpers;
@@ -69,6 +71,13 @@ public partial class InterpreterExportLoader
             return;
         }
 
+        if (selectedNode != null && !ReferenceEquals(selectedNode.AttachedExport, CurrentLoadedExport))
+        {
+            _textureSidePaneDismissedEntry = null;
+            HideTextureSidePane();
+            return;
+        }
+
         IEntry targetEntry = ResolveSelectedTextureSidePaneEntry(selectedNode);
         if (targetEntry == null)
         {
@@ -111,62 +120,89 @@ public partial class InterpreterExportLoader
             TextureSidePanePopOutButton.Visibility = Visibility.Collapsed;
             _textureSidePaneViewer.IsReadOnly = true;
             _textureSidePaneViewer.ShowStatusMessage("Resolving imported texture…");
+            DisposeTextureSidePaneImportCache();
 
-            Task.Run(() =>
+            Task<(ExportEntry Resolved, PackageCache Cache, string Error)> resolveTask = Task.Run(() =>
             {
+                if (Volatile.Read(ref _textureSidePaneDisposed)
+                    || requestVersion != Volatile.Read(ref _textureSidePaneRequestVersion))
+                {
+                    return (Resolved: (ExportEntry)null, Cache: (PackageCache)null, Error: (string)null);
+                }
+
                 var cache = new PackageCache();
                 try
                 {
                     ExportEntry resolved = EntryImporter.ResolveImport(importEntry, cache);
-                    return (resolved, cache, error: (string)null);
+                    if (Volatile.Read(ref _textureSidePaneDisposed)
+                        || requestVersion != Volatile.Read(ref _textureSidePaneRequestVersion))
+                    {
+                        cache.Dispose();
+                        return (Resolved: (ExportEntry)null, Cache: (PackageCache)null, Error: (string)null);
+                    }
+                    return (Resolved: resolved, Cache: cache, Error: (string)null);
                 }
                 catch (Exception ex)
                 {
                     cache.Dispose();
-                    return (resolved: (ExportEntry)null, cache: (PackageCache)null, error: ex.Message);
+                    return (Resolved: (ExportEntry)null, Cache: (PackageCache)null, Error: ex.Message);
                 }
-            }).ContinueWithOnUIThread(task =>
+            });
+
+            resolveTask.ContinueWith(task =>
             {
-                if (task.IsFaulted)
+                if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
                 {
-                    if (!_textureSidePaneDisposed
-                        && requestVersion == Volatile.Read(ref _textureSidePaneRequestVersion)
-                        && TextureSidePaneBorder?.Visibility == Visibility.Visible)
+                    if (task.Status == TaskStatus.RanToCompletion)
                     {
-                        _textureSidePaneViewer?.ShowStatusMessage(
-                            $"Could not resolve imported texture: {task.Exception?.GetBaseException().Message}");
+                        task.Result.Cache?.Dispose();
                     }
                     return;
                 }
 
-                var (resolved, cache, error) = task.Result;
-                if (_textureSidePaneDisposed
-                    || requestVersion != Volatile.Read(ref _textureSidePaneRequestVersion)
-                    || TextureSidePaneBorder?.Visibility != Visibility.Visible)
+                Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    cache?.Dispose();
-                    return;
-                }
+                    if (task.IsFaulted)
+                    {
+                        if (!_textureSidePaneDisposed
+                            && requestVersion == Volatile.Read(ref _textureSidePaneRequestVersion)
+                            && TextureSidePaneBorder?.Visibility == Visibility.Visible)
+                        {
+                            _textureSidePaneViewer?.ShowStatusMessage(
+                                $"Could not resolve imported texture: {task.Exception?.GetBaseException().Message}");
+                        }
+                        return;
+                    }
 
-                if (error != null)
-                {
-                    cache?.Dispose();
-                    _textureSidePaneViewer?.ShowStatusMessage($"Could not resolve imported texture: {error}");
-                    return;
-                }
+                    var (resolved, cache, error) = task.Result;
+                    if (_textureSidePaneDisposed
+                        || requestVersion != Volatile.Read(ref _textureSidePaneRequestVersion)
+                        || TextureSidePaneBorder?.Visibility != Visibility.Visible)
+                    {
+                        cache?.Dispose();
+                        return;
+                    }
 
-                if (!IsPreviewableTextureEntry(resolved))
-                {
-                    cache?.Dispose();
-                    _textureSidePaneViewer?.ShowStatusMessage($"Could not resolve imported texture {importEntry.InstancedFullPath}.");
-                    return;
-                }
+                    if (error != null)
+                    {
+                        cache?.Dispose();
+                        _textureSidePaneViewer?.ShowStatusMessage($"Could not resolve imported texture: {error}");
+                        return;
+                    }
 
-                DisposeTextureSidePaneImportCache();
-                _textureSidePaneImportPackageCache = cache;
-                _textureSidePaneViewer.IsReadOnly = true;
-                _textureSidePaneViewer.LoadExport(resolved);
-            });
+                    if (!IsPreviewableTextureEntry(resolved))
+                    {
+                        cache?.Dispose();
+                        _textureSidePaneViewer?.ShowStatusMessage($"Could not resolve imported texture {importEntry.InstancedFullPath}.");
+                        return;
+                    }
+
+                    DisposeTextureSidePaneImportCache();
+                    _textureSidePaneImportPackageCache = cache;
+                    _textureSidePaneViewer.IsReadOnly = true;
+                    _textureSidePaneViewer.LoadExport(resolved);
+                }));
+            }, TaskScheduler.Default);
         }
     }
 
@@ -302,11 +338,12 @@ public partial class InterpreterExportLoader
     {
         for (DependencyObject current = originalSource as DependencyObject; current != null;)
         {
-            if (current is Button)
+            if (current is ButtonBase)
             {
                 return true;
             }
-            current = VisualTreeHelper.GetParent(current) ?? LogicalTreeHelper.GetParent(current);
+            DependencyObject visualParent = current is Visual or Visual3D ? VisualTreeHelper.GetParent(current) : null;
+            current = visualParent ?? LogicalTreeHelper.GetParent(current);
         }
         return false;
     }
