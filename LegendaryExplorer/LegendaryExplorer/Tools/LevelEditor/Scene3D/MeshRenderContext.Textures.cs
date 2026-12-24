@@ -110,13 +110,15 @@ public partial class MeshRenderContext
         return LECTexture2D.GetTextureData(mip, mip.Export.Game);
     }
 
-    public LoadedTexture LoadUnrealTexture(ExportEntry texture2DExport)
+    public LoadedTexture LoadUnrealTexture(ExportEntry texture2DExport) => LoadUnrealTexture(texture2DExport, null);
+
+    internal LoadedTexture LoadUnrealTexture(ExportEntry texture2DExport, PropertyCollection props)
     {
         if (texture2DExport.ClassName is "TextureRenderTarget2D" or "TextureMovie")
         {
             return new LoadedTexture(CreateWhiteTexture(), Format.R8G8B8A8_UNorm, null);
         }
-        return LoadUnrealTexture(new LECTexture2D(texture2DExport));
+        return LoadUnrealTexture(new LECTexture2D(texture2DExport, props));
     }
 
     /// <summary>Loads an already parsed texture, for callers that had to parse it to decide how to load it.</summary>
@@ -139,11 +141,12 @@ public partial class MeshRenderContext
         for (int i = 0; i < facePropNames.Length; i++)
         {
             ObjectProperty faceProp = props.GetProp<ObjectProperty>(facePropNames[i]);
-            if (faceProp is null)
+            ExportEntry faceExport = faceProp?.ResolveToExport(textureCubeExport.FileRef, packageCache);
+            if (faceExport is null)
             {
                 return new LoadedTexture(CreateWhiteTextureCube(), Format.R8G8B8A8_UNorm, null);
             }
-            faceTextures[i] = new(faceProp.ResolveToExport(textureCubeExport.FileRef, packageCache));
+            faceTextures[i] = new(faceExport);
         }
         var (texture, linearFormat, srgbFormat) = this.LoadUnrealCubemapFaces(
             faceTextures, textureCubeExport.InstancedFullPath, useSrgbViews: true);

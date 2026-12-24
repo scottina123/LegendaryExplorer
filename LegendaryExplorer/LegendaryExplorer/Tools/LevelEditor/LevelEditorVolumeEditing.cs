@@ -145,7 +145,7 @@ public partial class LevelEditor
     {
         if (!CanFinishVolume || _volumeEdit == null || _volumeDrawFile is not { IsReadOnly: false } file || !OpenFiles.Contains(file)) return;
         var edit = _volumeEdit;
-        IsBusy = true; BusyText = "Creating replacement Model and cooking collision...";
+        SetBusy("Creating replacement Model and cooking collision...");
         try
         {
             await Task.Yield();
@@ -154,15 +154,15 @@ public partial class LevelEditor
             if (actor == null || actor.LocalToWorld != _volumeEditActorTransform)
                 throw new InvalidOperationException("The actor's transform changed during editing. Cancel and reopen the volume edit.");
             edit.Commit();
-            file.IsDirty = true;
+            file.RecalculateDirty();
+            UpdateGlobalDirtyState();
             CancelVolumeDrawing();
             RefreshActorInViewport(actor);
-            UndoHistory.Clear();
+            ClearUndoHistory();
             PruneSelectionHistory();
-            _preEditSnapshot = null;
         }
         catch (Exception exception) { VolumeDrawStatus = $"Could not commit volume edit: {exception.Message}"; }
-        finally { IsBusy = false; BusyText = null; OnPropertyChanged(nameof(CanFinishVolume)); SceneViewer.MarkRenderDirty(); }
+        finally { EndBusy(); OnPropertyChanged(nameof(CanFinishVolume)); SceneViewer.MarkRenderDirty(); }
     }
 
     private void RenderVolumeEdit()

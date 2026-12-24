@@ -62,7 +62,7 @@ public static class RenderContextExtensions
             Height = (int)height,
             ArraySize = isCube ? 6 : 1,
             BindFlags = BindFlags.ShaderResource,
-            Usage = isCube ? ResourceUsage.Default : ResourceUsage.Immutable,
+            Usage = ResourceUsage.Immutable,
 
             CpuAccessFlags = CpuAccessFlags.None,
             Format = format,
@@ -87,19 +87,23 @@ public static class RenderContextExtensions
         }
         Texture2DDescription texture2DDescription = GetTextureDescription(size, size, format, true, out int pitch);
         texture2DDescription.Format = resourceFormat ?? format;
-        var tex = new Texture2D(renderContext.Device, texture2DDescription);
+        var handles = new System.Runtime.InteropServices.GCHandle[faceData.Length];
+        var rects = new SharpDX.DataRectangle[faceData.Length];
         try
         {
             for (int i = 0; i < faceData.Length; i++)
             {
-                renderContext.Device.ImmediateContext.UpdateSubresource(faceData[i], tex, i, pitch);
+                handles[i] = System.Runtime.InteropServices.GCHandle.Alloc(faceData[i], System.Runtime.InteropServices.GCHandleType.Pinned);
+                rects[i] = new SharpDX.DataRectangle(handles[i].AddrOfPinnedObject(), pitch);
             }
-            return tex;
+            return new Texture2D(renderContext.Device, texture2DDescription, rects);
         }
-        catch
+        finally
         {
-            tex.Dispose();
-            throw;
+            foreach (var handle in handles)
+            {
+                if (handle.IsAllocated) handle.Free();
+            }
         }
     }
 

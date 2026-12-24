@@ -187,7 +187,7 @@ public sealed class MeshStaticLighting : IDisposable
     /// </summary>
     internal bool BlocksVisibilityTraceTo(SceneLight light) => CanBlockVisibilityTraces
         && (!UsesLightEnvironment || light.BypassesLightEnvironments)
-        && AffectsPrimitive(light, GetBounds(), compareLightingChannels: light.Export.Game is MEGame.LE1);
+        && AffectsPrimitive(light, GetBounds(), compareLightingChannels: light.Game is MEGame.LE1);
 
     /// <summary>
     /// CastShadow and bCastDynamicShadow, including inherited values: whether the mesh casts dynamic shadows, if something renders them (a light, or its light environment)
@@ -374,7 +374,7 @@ public sealed class MeshStaticLighting : IDisposable
         StaticMeshComponent component;
         try
         {
-            component = unbakedPreview ? StaticMeshComponent.Create() : baked.GetBinaryData<StaticMeshComponent>();
+            component = unbakedPreview ? StaticMeshComponent.Create() : context.StaticMeshes.GetComponentBinary(baked);
         }
         catch
         {
@@ -421,30 +421,42 @@ public sealed class MeshStaticLighting : IDisposable
         bool usesPrecomputedShadows = LightAssignment.HasStaticShadowing(baked, condensedProps, component, ownerClass);
         staticLighting.HasStaticShadowing = usesPrecomputedShadows;
         //(the buffers hold LegendaryExplorerCore's Color, not SharpDX's)
-        staticLighting.HasNonWhiteVertexColors = mesh.LODModels[lod].ColorVertexBuffer?.VertexData?.Any(c => c != OpaqueWhite) == true
+        staticLighting.HasNonWhiteVertexColors = context.StaticMeshes.HasNonWhiteVertexColors(mesh, lod)
             || (lod < component.LODData.Length && component.LODData[lod].OverrideVertexColors?.VertexData?.Any(c => c != OpaqueWhite) == true);
         staticLighting.CastsDynamicShadow = staticLighting.CastsShadow && condensedProps.GetProp<BoolProperty>("bCastDynamicShadow") is not { Value: false };
         //(shadow groups, a shadow parent's children casting with it, aren't supported: see IsDynamicShadowCaster)
         staticLighting.castsOwnDynamicShadow = staticLighting.CastsDynamicShadow && !staticLighting.UsesLightEnvironment;
-        if (lod < component.LODData.Length)
+        int coordinateIndex = context.StaticMeshes.GetCoordinateIndex(mesh.Export);
+        try
         {
-            staticLighting.Load(component.LODData[lod], baked.FileRef, mesh, lod);
+            if (lod < component.LODData.Length)
+            {
+                staticLighting.Load(component.LODData[lod], baked.FileRef, mesh, lod, coordinateIndex);
+            }
+            staticLighting.HasCompatibleBakeMapping = staticLighting.ReceivesStaticLighting && HasCompatibleMapping(baked, component, mesh, coordinateIndex);
+            context.RegisterStaticLighting(staticLighting);
+            return staticLighting;
         }
-        staticLighting.HasCompatibleBakeMapping = staticLighting.ReceivesStaticLighting && HasCompatibleMapping(baked, component, mesh);
-        context.RegisterStaticLighting(staticLighting);
-        return staticLighting;
+        catch
+        {
+            staticLighting.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
     /// Whether the component has a bake mapping that fits <paramref name="mesh"/>: a lightmap made for its UVs and vertices, or a shadow-only layout.
     /// Judged on LOD 0, whichever LOD is shown: it's the one other meshes are shadowed by, and the one a receiver is seen with up close
     /// </summary>
-    internal static bool HasCompatibleMapping(ExportEntry componentExport, StaticMeshComponent component, StaticMesh mesh) =>
-        component.LODData.Length > 0 && mesh.LODModels.Length > 0
-        && (LightmapMapping.IsCompatible(componentExport.FileRef, component.LODData[0].LightMap, mesh.LODModels[0], ComponentGeometry.CoordinateIndex(mesh.Export))
+    internal static bool HasCompatibleMapping(ExportEntry componentExport, StaticMeshComponent component, StaticMesh mesh, int? cachedCoordinateIndex = null)
+    {
+        if (component.LODData.Length == 0 || mesh.LODModels.Length == 0) return false;
+        int coordinateIndex = cachedCoordinateIndex ?? ComponentGeometry.CoordinateIndex(mesh.Export);
+        return LightmapMapping.IsCompatible(componentExport.FileRef, component.LODData[0].LightMap, mesh.LODModels[0], coordinateIndex)
             || component.LODData[0].LightMap.LightMapType == ELightMapType.LMT_None
                 && LightmapMapping.ShadowAllocation(new LightmapRef(componentExport, "LOD0", component.LODData[0].LightMap, component),
-                    mesh.LODModels[0], ComponentGeometry.CoordinateIndex(mesh.Export)) != null);
+                    mesh.LODModels[0], coordinateIndex) != null;
+    }
 
     /// <summary>
     /// Whether the game draws the component's LOD 0 baked lighting on its mesh: a lightmap that fits it, whether or not a bake could replace it, or none and
@@ -510,9 +522,17 @@ public sealed class MeshStaticLighting : IDisposable
         lighting.HasStaticShadowing = true;
         lighting.CastsDynamicShadow = lighting.CastsShadow && props.GetProp<BoolProperty>("bCastDynamicShadow") is not { Value: false };
         lighting.castsOwnDynamicShadow = lighting.CastsDynamicShadow;
-        lighting.Load(element.LightMap, element.ShadowMaps ?? [], [], componentExport.FileRef, lightMapCoordinates.Length, lightMapCoordinates);
-        context.RegisterStaticLighting(lighting);
-        return lighting;
+        try
+        {
+            lighting.Load(element.LightMap, element.ShadowMaps ?? [], [], componentExport.FileRef, lightMapCoordinates.Length, lightMapCoordinates);
+            context.RegisterStaticLighting(lighting);
+            return lighting;
+        }
+        catch
+        {
+            lighting.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -539,9 +559,17 @@ public sealed class MeshStaticLighting : IDisposable
         lighting.CastsDynamicShadow = lighting.CastsShadow && settings.GetProp<BoolProperty>("bCastDynamicShadow") is not { Value: false };
         lighting.castsOwnDynamicShadow = lighting.CastsDynamicShadow;
         int[] shadowMaps = settings.GetProp<ArrayProperty<ObjectProperty>>("ShadowMaps")?.Select(o => o.Value).ToArray() ?? [];
-        lighting.Load(lightMap ?? new LightMap(), shadowMaps, [], componentExport.FileRef, 0, null, shaderComputesCoordinates: true);
-        context.RegisterStaticLighting(lighting);
-        return lighting;
+        try
+        {
+            lighting.Load(lightMap ?? new LightMap(), shadowMaps, [], componentExport.FileRef, 0, null, shaderComputesCoordinates: true);
+            context.RegisterStaticLighting(lighting);
+            return lighting;
+        }
+        catch
+        {
+            lighting.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -563,11 +591,10 @@ public sealed class MeshStaticLighting : IDisposable
         HasSelfContainedLighting = componentExport.FileRef.Flags.Has(UnrealFlags.EPackageFlags.SelfContainedLighting);
     }
 
-    private void Load(StaticMeshComponentLODInfo lodInfo, IMEPackage pcc, StaticMesh mesh, int lod)
+    private void Load(StaticMeshComponentLODInfo lodInfo, IMEPackage pcc, StaticMesh mesh, int lod, int lightMapCoordinateIndex)
     {
         StaticMeshRenderData lodModel = mesh.LODModels[lod];
         //Like the game's vertex factory, light-map UVs are only available if the mesh has that UV channel
-        int lightMapCoordinateIndex = ComponentGeometry.CoordinateIndex(mesh.Export);
         StaticMeshVertexBuffer vertexBuffer = lodModel.VertexBuffer;
         Vector2[] lightMapCoordinates = null;
         if (lightMapCoordinateIndex >= 0 && lightMapCoordinateIndex < vertexBuffer.NumTexCoords)

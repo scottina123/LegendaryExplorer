@@ -13,7 +13,7 @@ public sealed class ViewFrustum
 
     public void Update(Matrix4x4 m, bool depthClipEnabled = true)
     {
-        planeCount = depthClipEnabled ? 6 : 4;
+        int rawCount = depthClipEnabled ? 6 : 4;
         // System.Numerics uses row vectors. Clip space is -w <= x,y <= w and 0 <= z <= w.
         // The two depth planes also work with reversed depth and orthographic projections.
         planes[0] = new Plane(m.M14 + m.M11, m.M24 + m.M21, m.M34 + m.M31, m.M44 + m.M41);
@@ -23,16 +23,28 @@ public sealed class ViewFrustum
         planes[4] = new Plane(m.M13, m.M23, m.M33, m.M43);
         planes[5] = new Plane(m.M14 - m.M13, m.M24 - m.M23, m.M34 - m.M33, m.M44 - m.M43);
         valid = true;
-        for (int i = 0; i < planeCount; i++)
+        int active = 0;
+        for (int i = 0; i < rawCount; i++)
         {
             float length = planes[i].Normal.Length();
-            if (!(length > 0) || !float.IsFinite(length) || !float.IsFinite(planes[i].D))
+            if (!float.IsFinite(length) || !float.IsFinite(planes[i].D))
             {
                 valid = false;
+                planeCount = 0;
                 return;
             }
-            planes[i] = new Plane(planes[i].Normal / length, planes[i].D / length);
+            if (!(length > 0))
+            {
+                // Infinite reversed-Z perspective projection produces an always-satisfied far plane (0, 0, 0, ZNear >= 0).
+                // Skip that plane while retaining the remaining finite planes (including the near plane).
+                if (i >= 4 && planes[i].D >= 0) continue;
+                valid = false;
+                planeCount = 0;
+                return;
+            }
+            planes[active++] = new Plane(planes[i].Normal / length, planes[i].D / length);
         }
+        planeCount = active;
     }
 
     /// <summary>Returns true for intersecting or invalid bounds, so uncertain geometry stays visible.</summary>

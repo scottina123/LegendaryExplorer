@@ -80,11 +80,19 @@ public static class LevelScan
         try { await CheckBakedLighting(files, lights, lightActors, records, context, problems, pause, token); }
         catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException))
         {
-            problems.Add(CouldntFinish(LevelCheck.ChangedSinceBake, files[0].Package, null, e));
+            if (files.FirstOrDefault(f => !f.IsDisposed) is { } liveFile)
+                problems.Add(CouldntFinish(LevelCheck.ChangedSinceBake, liveFile.Package, null, e));
         }
-        Guard(LevelCheck.SharedLightGuids, files[0].Package, null, problems, () => CheckLightGuids(lights, lightActors, problems));
-        foreach (var file in files)
+        var liveFiles = files.Where(f => !f.IsDisposed).ToList();
+        if (liveFiles.Count == 0) return problems;
+        var liveLights = liveFiles.SelectMany(f => f.Lights).ToList();
+        var liveLightActors = new Dictionary<ExportEntry, ActorProxy>();
+        foreach (var actor in liveFiles.SelectMany(f => f.Actors))
+            if (!actor.IsDisposed && actor is ILightProxy { Light.Component: { } component }) liveLightActors.TryAdd(component, actor);
+        Guard(LevelCheck.SharedLightGuids, liveFiles[0].Package, null, problems, () => CheckLightGuids(liveLights, liveLightActors, problems));
+        foreach (var file in liveFiles)
         {
+            if (file.IsDisposed) continue;
             Guard(LevelCheck.DecalMaterial, file.Package, file.FileName, problems, () => CheckDecalMaterials(file, context, problems));
             Guard(LevelCheck.DecalReceivers, file.Package, file.FileName, problems, () => CheckDecalReceivers(file, context, problems));
         }
@@ -113,9 +121,11 @@ public static class LevelScan
         int checkedMeshes = 0;
         foreach (var file in files)
         {
+            if (file.IsDisposed) continue;
             // (A copy of the list: the views can change while the UI thread runs)
             foreach (var actor in file.Actors.ToList())
             {
+                if (file.IsDisposed || actor.IsDisposed) break;
                 foreach (var mesh in actor.Components.OfType<StaticMeshComponentProxy>().Where(BakeInputs.IsBakedMesh).ToList())
                 {
                     if (pause is not null && ++checkedMeshes % 50 == 0)
@@ -123,7 +133,7 @@ public static class LevelScan
                         await pause();
                         token.ThrowIfCancellationRequested();
                     }
-                    if (actor.IsDisposed || unmapped.Contains(actor) || failed.Contains(actor)) break;
+                    if (file.IsDisposed || actor.IsDisposed || unmapped.Contains(actor) || failed.Contains(actor)) break;
                     try
                     {
                         if (UnbakedLights(actor, mesh, staticLights, context) is not var (lightsOnIt, mapped, lightMap, misfit, isNew)) continue;
@@ -160,6 +170,7 @@ public static class LevelScan
         var changed = new HashSet<ActorProxy>();
         foreach (var file in files)
         {
+            if (file.IsDisposed) continue;
             if (StaticLightingChanges.IsMarked(file.LevelExport))
                 problems.Add(new(LevelCheck.ChangedSinceBake, ProblemSeverity.Warning, file.Package, file.FileName,
                     "A light or an actor that affected the baked lighting (e.g. by casting a shadow) was deleted from it since it was last baked: this may cause visual inconsistencies until rebaking."));

@@ -177,13 +177,18 @@ public sealed partial class SplineActorProxy : ActorProxy
     {
         var points = LoadedPoints.ToList();
         var network = new List<SplineActorProxy> { this };
+        var visited = new HashSet<SplineActorProxy> { this };
         for (int i = 0; i < network.Count; i++)
         {
             var point = network[i];
             foreach (var next in points)
             {
-                if (network.Contains(next)) continue;
-                if (point.connections.Any(c => c.Target == next.Id) || next.connections.Any(c => c.Target == point.Id)) network.Add(next);
+                if (visited.Contains(next)) continue;
+                if (point.connections.Any(c => c.Target == next.Id) || next.connections.Any(c => c.Target == point.Id))
+                {
+                    visited.Add(next);
+                    network.Add(next);
+                }
             }
         }
         return network;
@@ -206,7 +211,10 @@ public sealed partial class SplineActorProxy : ActorProxy
     internal IEnumerable<SplineActorProxy> LoadedPoints =>
         Editor?.RenderContext.DrawList_3D.OfType<SplineActorProxy>().Where(a => !a.IsDisposed && a.Pcc == Pcc) ?? [];
 
-    private SplineActorProxy FindPoint(ActorId id) => id.IsEmpty ? null : LoadedPoints.FirstOrDefault(a => a.Id == id);
+    private SplineActorProxy FindPoint(ActorId id) =>
+        !id.IsEmpty && Editor?.RenderContext.FindActor(id) is SplineActorProxy point && point.Pcc == Pcc
+            ? point
+            : null;
 
     /// <summary>The loaded points with a connection to this one</summary>
     public IEnumerable<SplineActorProxy> IncomingPoints => LoadedPoints.Where(a => a != this && a.connections.Any(c => c.Target == Id));

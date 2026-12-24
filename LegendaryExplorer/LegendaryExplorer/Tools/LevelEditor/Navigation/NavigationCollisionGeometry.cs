@@ -15,7 +15,7 @@ internal static class NavigationCollisionGeometry
         // runtime cover/fire traces both ignore non-colliding meshes, so a decorative or skybox mesh must never
         // produce a slot Shepard can "hide" behind while pawns and bullets pass straight through it.
         LevelCollisionFlags flags = LevelCollisionFlags.None;
-        PropertyCollection actorProperties = component.Actor.Export.GetCondensedProperties();
+        PropertyCollection actorProperties = component.Actor.Export?.GetCondensedProperties() ?? component.Actor.GetPropertiesForInterpreter();
         if (IsNoCollision(component.Properties) || IsNoCollision(actorProperties) ||
             IsFalse(component.Properties, "CollideActors", "bCollideActors") ||
             IsFalse(actorProperties, "CollideActors", "bCollideActors"))

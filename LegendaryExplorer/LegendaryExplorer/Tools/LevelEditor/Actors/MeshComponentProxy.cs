@@ -622,6 +622,10 @@ public abstract partial class MeshComponentProxy : PrimitiveComponentProxy
         StaticLighting = null;
         Mesh?.Dispose();
         Mesh = null;
+        if (RenderContext is LevelEditorRenderContext levelContext)
+        {
+            levelContext.NotifySceneGeometryChanged();
+        }
     }
 
     // Retained undo views keep their GPU resources, but detached meshes must leave lighting and visibility-trace registries just as they leave the

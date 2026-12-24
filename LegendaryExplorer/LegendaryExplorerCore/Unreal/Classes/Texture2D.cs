@@ -42,10 +42,12 @@ namespace LegendaryExplorerCore.Unreal.Classes
 
         //public static Func<string> GetLocalizedCouldNotFetchTextureDataMessage { get; set; }
 
-        public Texture2D(ExportEntry export)
+        public Texture2D(ExportEntry export) : this(export, null) { }
+
+        public Texture2D(ExportEntry export, PropertyCollection properties)
         {
             Export = export;
-            PropertyCollection properties = export.GetProperties();
+            properties ??= export.GetProperties();
 
             TextureFormat = properties.GetProp<EnumProperty>(@"Format")?.Value.Name;
             var cache = properties.GetProp<NameProperty>(@"TextureFileCacheName");

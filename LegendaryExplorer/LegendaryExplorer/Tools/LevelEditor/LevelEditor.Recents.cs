@@ -212,8 +212,15 @@ public partial class LevelEditor
 
     private void SaveRecentSets()
     {
-        var json = JsonConvert.SerializeObject(RecentSets.ToList(), Formatting.Indented);
-        File.WriteAllText(RecentSetsFile, json);
+        try
+        {
+            var json = JsonConvert.SerializeObject(RecentSets.ToList(), Formatting.Indented);
+            File.WriteAllText(RecentSetsFile, json);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not save recent sets: {ex.Message}");
+        }
         RefreshRecentsMenu(RecentSets.FirstOrDefault());
     }
 

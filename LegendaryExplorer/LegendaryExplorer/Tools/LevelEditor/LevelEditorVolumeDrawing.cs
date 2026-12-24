@@ -251,8 +251,7 @@ public partial class LevelEditor
         var plane = VolumeDrawing.GetPlane(_volumeSurfaceNormal);
         string name = VolumeDrawing.Name, kind = VolumeDrawing.KindIndex == 0 ? "BlockingVolume" : "TriggerVolume";
         float height = VolumeDrawing.Height;
-        IsBusy = true;
-        BusyText = "Creating volume model and cooking collision...";
+        SetBusy("Creating volume model and cooking collision...");
         try
         {
             // Package edits stay on the UI thread, matching the other actor creation tools.
@@ -267,14 +266,14 @@ public partial class LevelEditor
                 AddActor(actor);
             }
             SelectActor(actor, false);
-            file.IsDirty = true;
-            UndoHistory.Clear();
+            file.RecalculateDirty();
+            UpdateGlobalDirtyState();
+            ClearUndoHistory();
             PruneSelectionHistory();
-            _preEditSnapshot = null;
             CancelVolumeDrawing();
         }
         catch (Exception exception) { VolumeDrawStatus = $"Could not create volume: {exception.Message}"; }
-        finally { IsBusy = false; BusyText = null; OnPropertyChanged(nameof(CanFinishVolume)); SceneViewer.MarkRenderDirty(); }
+        finally { EndBusy(); OnPropertyChanged(nameof(CanFinishVolume)); SceneViewer.MarkRenderDirty(); }
     }
 
     private void RenderVolumeDrawing()

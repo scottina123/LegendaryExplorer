@@ -312,6 +312,9 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
     private readonly List<TimeVaryingParameter<Vector3>> VectorCurves = [];
     private uint CurvesFrameNumber = uint.MaxValue;
     private readonly List<string> Uniform2DTextureExpressions = [];
+    // Textures actually referenced by effective TextureParameterValues and the ShaderMapOwner's UniformExpressionTextures,
+    // avoiding GPU loads of overridden parent textures or unreferenced ReferencedTextures.
+    internal readonly HashSet<IEntry> ShaderTextures = [];
     public Dictionary<string, PreviewTextureCache.TextureEntry> TextureMap;
     private MaterialShaderMap ShaderMap;
     /// <summary>
@@ -483,11 +486,19 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
         {
             IEntry texture = package.GetEntry(uIndex);
             Uniform2DTextureExpressions.Add(texture?.InstancedFullPath);
-            if (texture is not null) Textures.Add(texture);
+            if (texture is not null)
+            {
+                Textures.Add(texture);
+                ShaderTextures.Add(texture);
+            }
         }
         foreach ((string parameterName, IEntry texture) in textureParameters)
         {
-            if (TextureParameterValues.TryAdd(parameterName, texture.InstancedFullPath)) Textures.Add(texture);
+            if (TextureParameterValues.TryAdd(parameterName, texture.InstancedFullPath))
+            {
+                Textures.Add(texture);
+                ShaderTextures.Add(texture);
+            }
         }
         ReadsParametersOnly = true;
         foreach (ExportEntry material in parameterMaterials)
@@ -606,7 +617,12 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
             FoundShaderMapOwner = true;
             foreach (int uIndex in parsedMaterial.SM3MaterialResource.UniformExpressionTextures)
             {
-                Uniform2DTextureExpressions.Add(mat.FileRef.GetEntry(uIndex)?.InstancedFullPath);
+                IEntry texEntry = mat.FileRef.GetEntry(uIndex);
+                Uniform2DTextureExpressions.Add(texEntry?.InstancedFullPath);
+                if (texEntry is not null)
+                {
+                    ShaderTextures.Add(texEntry);
+                }
             }
         }
 
@@ -616,7 +632,13 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
             foreach (ObjectProperty expressionProp in expressionsProp)
             {
                 ExportEntry expressionExport = expressionProp.ResolveToExport(mat.FileRef, assetCache);
-                var expressionProps = expressionExport?.GetProperties(packageCache: assetCache);
+                // Only parameter expression classes declare ParameterName (e.g. MaterialExpressionScalarParameter,
+                // VectorParameter, TextureSampleParameter2D/Cube/SubUV/MeshSubUV/Movie, FontSampleParameter, etc.).
+                if (expressionExport is null || !expressionExport.ClassName.Contains("Parameter", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                var expressionProps = expressionExport.GetProperties(packageCache: assetCache);
                 if (expressionProps?.GetProp<NameProperty>("ParameterName") is {} paramNameProp)
                 {
                     //this will run after ReadMaterialInstanceConstant, so we don't want to overwrite any values specified there
@@ -635,6 +657,7 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
                             && mat.FileRef.GetEntry(textureProp.Value) is {} texEntry)
                         {
                             Textures.Add(texEntry);
+                            ShaderTextures.Add(texEntry);
                             TextureParameterValues.Add(paramNameProp.Value.Instanced, texEntry.InstancedFullPath);
                         }
                     }
@@ -656,7 +679,7 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
             string[] shadowShaderTypes = !CastsShadowDepth ? [] : CastsMaskedShadow ? [ShadowDepthVertexShaderType, ShadowDepthPixelShaderType]
                 : HasUndisplacedVertices ? [] : [ShadowDepthVertexShaderType];
             string[] requestedShaderTypes = [.. GetShaderTypeNames(LightMapType), .. shadowShaderTypes];
-            (ShaderMap, Shader[] shaders) = ShaderCacheManipulator.GetMaterialShaderMapAndShaders(mat.Package, mat.Id, Context.GetSeekFreeShaderCache,
+            (ShaderMap, Shader[] shaders) = Context.GetMaterialShaderMapAndShaders(mat.Package, mat.Id,
                 vertexFactoryShaders: true, requestedShaderTypes, VertexFactoryType);
             (UnrealVertexShader, UnrealPixelShader) = SelectShaders(shaders, IsUnlit, LightMapType, out bool usesLightMap);
             // Some cooked skeletal-only materials (e.g. CombinedEffect_* materials) lack FLocalVertexFactory shaders; fall back to GPU skin factories
@@ -668,7 +691,7 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
                     {
                         continue;
                     }
-                    (_, Shader[] fallbackShaders) = ShaderCacheManipulator.GetMaterialShaderMapAndShaders(mat.Package, mat.Id, Context.GetSeekFreeShaderCache,
+                    (_, Shader[] fallbackShaders) = Context.GetMaterialShaderMapAndShaders(mat.Package, mat.Id,
                         vertexFactoryShaders: true, requestedShaderTypes, fallbackFactory);
                     (Shader fallbackVs, Shader fallbackPs) = SelectShaders(fallbackShaders, IsUnlit, LightMapType, out bool fallbackUsesLightMap);
                     if (fallbackVs is not null && fallbackPs is not null)
@@ -918,8 +941,8 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
         }
         try
         {
-            (_, Shader[] shaders) = ShaderCacheManipulator.GetMaterialShaderMapAndShaders(LightShaderMapOwner.Package, LightShaderMapOwner.Id,
-                Context.GetSeekFreeShaderCache, vertexFactoryShaders: true, [vertexShaderType, pixelShaderType], VertexFactoryType);
+            (_, Shader[] shaders) = Context.GetMaterialShaderMapAndShaders(LightShaderMapOwner.Package, LightShaderMapOwner.Id,
+                vertexFactoryShaders: true, [vertexShaderType, pixelShaderType], VertexFactoryType);
             Shader vertexShader = shaders.FirstOrDefault(shader => shader?.ShaderType.Name == vertexShaderType);
             Shader pixelShader = shaders.FirstOrDefault(shader => shader?.ShaderType.Name == pixelShaderType);
             if (vertexShader is null || pixelShader is null)
@@ -960,8 +983,8 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
                 {
                     try
                     {
-                        (_, Shader[] shaders) = ShaderCacheManipulator.GetMaterialShaderMapAndShaders(LightShaderMapOwner.Package, LightShaderMapOwner.Id,
-                            Context.GetSeekFreeShaderCache, vertexFactoryShaders: false, [LightFunctionShaderType]);
+                        (_, Shader[] shaders) = Context.GetMaterialShaderMapAndShaders(LightShaderMapOwner.Package, LightShaderMapOwner.Id,
+                            vertexFactoryShaders: false, [LightFunctionShaderType]);
                         LightFunctionPixelShader = shaders[0];
                     }
                     catch (Exception e)
@@ -1020,7 +1043,10 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
                     && textureValue.GetProp<ObjectProperty>("ParameterValue") is { } valProp
                     && valProp.ResolveToEntry(matInst.FileRef) is { } texEntry)
                 {
-                    TextureParameterValues.TryAdd(paramNameProp.Value.Instanced, texEntry.InstancedFullPath);
+                    if (TextureParameterValues.TryAdd(paramNameProp.Value.Instanced, texEntry.InstancedFullPath))
+                    {
+                        ShaderTextures.Add(texEntry);
+                    }
                 }
             }
         }
@@ -1047,6 +1073,7 @@ public partial class MaterialRenderProxy : MaterialInstanceConstantLevelEditor
                 if (texEntry is not null)
                 {
                     Textures.Add(texEntry);
+                    ShaderTextures.Add(texEntry);
                 }
             }
             ShaderMapOwner = new ShaderMapSource(matInst.FileRef, binary.SM3StaticParameterSet, matInst.InstancedFullPath);

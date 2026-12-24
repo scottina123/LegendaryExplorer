@@ -150,6 +150,11 @@ internal sealed class VolumeGeometryEdit
                     }
             }
             Rewire(properties);
+            // Strip any terminating NoneProperty carried over from GetPropertiesForInterpreter so added props precede the terminator.
+            for (int i = properties.Count - 1; i >= 0; i--)
+            {
+                if (properties[i] is NoneProperty) properties.RemoveAt(i);
+            }
             if (properties.ContainsNamedProp("Brush") || Actor.IsA("Brush")) properties.AddOrReplaceProp(new ObjectProperty(model, "Brush"));
             Actor.WriteProperties(properties); // The only write to an existing export; all replacement data is ready.
             return model;

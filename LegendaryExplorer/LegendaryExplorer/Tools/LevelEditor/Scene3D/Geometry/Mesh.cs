@@ -142,27 +142,22 @@ public class Mesh<TVertex> : IDisposable, IShaderPrimitive, ISharedGeometry wher
         indexBuffer = SharpDX.Direct3D11.Buffer.Create(device, BindFlags.IndexBuffer, Triangles.ToArray());
 
         int stride = TVertex.Stride;
+        int floatsPerVertex = stride / 4;
+        float[] vertexdata = new float[floatsPerVertex * Vertices.Count];
+        Span<float> vertexDataSpan = vertexdata.AsSpan();
+        for (int vertIdx = 0, floatIdx = 0; vertIdx < Vertices.Count; vertIdx++, floatIdx += floatsPerVertex)
+        {
+            Vertices[vertIdx].ToFloats(vertexDataSpan[floatIdx..]);
+        }
         if (!_isDynamic)
         {
-            int floatsPerVertex = stride / 4;
-            float[] vertexdata = new float[floatsPerVertex * Vertices.Count];
-            Span<float> vertexDataSpan = vertexdata.AsSpan();
-            for (int vertIdx = 0, floatIdx = 0; vertIdx < Vertices.Count; vertIdx++, floatIdx += floatsPerVertex)
-            {
-                Vertices[vertIdx].ToFloats(vertexDataSpan[floatIdx..]);
-            }
             vertexBuffer = SharpDX.Direct3D11.Buffer.Create(device, BindFlags.VertexBuffer, vertexdata);
         }
         else
         {
-            vertexBuffer = new SharpDX.Direct3D11.Buffer(device, new BufferDescription(
-                stride * Vertices.Count,
-                ResourceUsage.Dynamic,
-                BindFlags.VertexBuffer,
-                CpuAccessFlags.Write,
-                ResourceOptionFlags.None,
-                stride));
-            UpdateVertices(device.ImmediateContext);
+            // Initialize dynamic buffers with initial data on the thread-safe ID3D11Device rather than mapping ImmediateContext.
+            vertexBuffer = SharpDX.Direct3D11.Buffer.Create(device, BindFlags.VertexBuffer, vertexdata,
+                usage: ResourceUsage.Dynamic, accessFlags: CpuAccessFlags.Write);
         }
     }
 
@@ -348,7 +343,7 @@ public struct LEVertex : IVertexBase
         //Vertex color defaults to white, which matches the engine's null color vertex buffer.
         return new LEVertex(new Vector4(position, 1), tangent * 0.5f + new Vector3(0.5f), normal * 0.5f + new Vector4(0.5f), Vector4.One, uvs);
     }
-    public static unsafe int Stride => sizeof(Vector4) + sizeof(Vector3) + sizeof(Vector4) + sizeof(Vector4) + sizeof(Vector4) * 3 + sizeof(Vector2);
+    public static unsafe int Stride => sizeof(LEVertex);
 
 
     public static InputElement[] InputElements { get; } =

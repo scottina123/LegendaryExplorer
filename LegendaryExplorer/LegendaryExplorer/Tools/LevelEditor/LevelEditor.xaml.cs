@@ -169,6 +169,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         {
             UseGameShaders = true,
             TextureStreamingEnabled = true,
+            SharePreviewMaterials = true,
             CameraSpeed = Math.Max(1, Settings.LevelEditor_CameraSpeed)
         };
         // Not Background: continuous rendering of a slow scene (such as preview lighting) never leaves the dispatcher idle,
@@ -318,8 +319,8 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         {
             RefreshLightingDiagnostics();
         }
-        // Match MeshRenderContext.CreateRasterizerState, which disables near/far depth clipping.
-        if (UseFrustumCulling) viewFrustum.Update(RenderContext.Camera.ViewProjectionMatrix, depthClipEnabled: false);
+        // Match MeshRenderContext.CreateRasterizerState, which enables depth clipping (infinite far plane is handled by ViewFrustum).
+        if (UseFrustumCulling) viewFrustum.Update(RenderContext.Camera.ViewProjectionMatrix, depthClipEnabled: true);
         RenderContext.CullingFrustum = UseFrustumCulling ? viewFrustum : null;
         RenderContext.ShowHidden = ShowHidden;
         PrepareForkVisibility();
@@ -987,13 +988,13 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
     {
         SetAssignmentPolicyCommand = new RelayCommand(policy => AssignmentPolicy = (LightAssignmentPolicy)policy);
         SetLightingModeCommand = new RelayCommand(mode => LightingMode = (ViewportLightingMode)mode);
-        OpenFileCommand = new GenericCommand(OpenFile, () => CanEditScene);
-        AddFilesCommand = new GenericCommand(AddFiles, () => CanEditScene);
-        SaveAllCommand = new GenericCommand(SaveAllFiles, () => CanEditScene && PackageIsLoaded());
+        OpenFileCommand = new GenericCommand(OpenFile, () => CanEditScene && CanChangeFiles);
+        AddFilesCommand = new GenericCommand(AddFiles, () => CanEditScene && CanChangeFiles);
+        SaveAllCommand = new GenericCommand(SaveAllFiles, () => CanEditScene && CanChangeFiles && !IsMaterialEditing && PackageIsLoaded());
         UpdateAssetDBCommand = new GenericCommand(UpdateAssetDatabase, CanUpdateAssetDatabase);
-        SaveAsCommand = new GenericCommand(SaveFileAs, () => CanEditScene && PackageIsLoaded());
-        SaveSingleFileCommand = new RelayCommand(SaveSingleFileExecute, _ => CanEditScene && PackageIsLoaded());
-        CloseFileCommand = new RelayCommand(CloseFileExecute, _ => CanEditScene);
+        SaveAsCommand = new GenericCommand(SaveFileAs, () => CanEditScene && CanChangeFiles && !IsMaterialEditing && PackageIsLoaded());
+        SaveSingleFileCommand = new RelayCommand(SaveSingleFileExecute, _ => CanEditScene && CanChangeFiles && !IsMaterialEditing && PackageIsLoaded());
+        CloseFileCommand = new RelayCommand(CloseFileExecute, _ => CanEditScene && CanChangeFiles && !IsMaterialEditing);
         ToggleTranslateCommand = new GenericCommand(() => SetWidgetMode(EWidgetMode.Translate, "Translate"), PackageIsLoaded);
         ToggleRotateCommand = new GenericCommand(() => SetWidgetMode(EWidgetMode.Rotate, "Rotate"), PackageIsLoaded);
         ToggleScaleCommand = new GenericCommand(() => SetWidgetMode(EWidgetMode.Scale, "Scale"), PackageIsLoaded);
@@ -1001,7 +1002,7 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
         // Commit, undo and redo are enabled by notifying properties (IsDirty, CanUndo, CanRedo), which a command's CanExecute would override: WPF asks it
         // only when it chooses to, and leaves the buttons as it last found them. What they run checks that the scene can change
         CommitChangesCommand = new GenericCommand(() => CommitChanges());
-        LoadRelatedLevelsCommand = new GenericCommand(LoadRelatedLevels, () => CanEditScene && PackageIsLoaded());
+        LoadRelatedLevelsCommand = new GenericCommand(LoadRelatedLevels, () => CanEditScene && CanChangeFiles && PackageIsLoaded());
         FocusSelectedCommand = new GenericCommand(() =>
         {
             if (PrimarySelectedActor is { } primary)
@@ -1670,15 +1671,20 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
 
     private void ResetUncommittedChanges_Click(object sender, RoutedEventArgs e)
     {
-        if (IsMaterialEditing)
+        if (!CanMutateScene)
         {
-            MessageBox.Show(this, MaterialEditingRefusal, "Reset confirmation");
+            MessageBox.Show(this, SceneMutationRefusal, "Reset confirmation");
             return;
         }
         if (IsDirty && MessageBox.Show("Are you sure you want to reset uncommitted changes?", "Reset confirmation", MessageBoxButton.YesNo) is MessageBoxResult.Yes)
         {
+            if (!CanMutateScene)
+            {
+                MessageBox.Show(this, SceneMutationRefusal, "Reset confirmation");
+                return;
+            }
             var selectionReplacements = new Dictionary<ActorId, ActorId>();
-            foreach (var file in OpenFiles)
+            foreach (var file in OpenFiles.ToList())
             {
                 //(first, so what's reloaded is drawn without them; its material sessions' undo steps are orphaned with them)
                 DiscardMaterialsOf(file);

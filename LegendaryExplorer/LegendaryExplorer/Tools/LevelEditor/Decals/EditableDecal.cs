@@ -188,6 +188,24 @@ public sealed class EditableDecal : NotifyPropertyChangedBase
         owner.RefreshDecalDirty();
     }
     internal void MarkClean(DecalSettings settings) { clean = settings; Restore(settings); }
+    internal void ForgetDeletedFilterActors(IReadOnlySet<IEntry> deleted)
+    {
+        bool cleanHas = clean.Filter.Actors.Any(deleted.Contains);
+        bool currentHas = Settings.Filter.Actors.Any(deleted.Contains);
+        if (!cleanHas && !currentHas) return;
+        if (cleanHas)
+        {
+            clean = clean with { Filter = new DecalFilterSettings(clean.Filter.Mode, clean.Filter.Actors.Where(a => !deleted.Contains(a))) };
+        }
+        if (currentHas)
+        {
+            Restore(Settings with { Filter = new DecalFilterSettings(Settings.Filter.Mode, Settings.Filter.Actors.Where(a => !deleted.Contains(a))) });
+        }
+        else
+        {
+            owner.RefreshDecalDirty();
+        }
+    }
     private void NotifyMaterial()
     {
         OnPropertyChanged(nameof(MaterialName));

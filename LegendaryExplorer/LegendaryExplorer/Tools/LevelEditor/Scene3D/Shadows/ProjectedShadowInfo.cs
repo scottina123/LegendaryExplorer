@@ -172,15 +172,13 @@ internal sealed class ProjectedShadowInfo
                     silhouetteRadius = 1;
                 }
                 Matrix4x4 worldToLight = InverseRotationTo(lightVector / lightDistance) * Matrix4x4.CreateScale(1, 1 / silhouetteRadius, 1 / silhouetteRadius);
-                CalcTransforms(-lightPosition, worldToLight, bounds.Origin - lightPosition, radius, new Vector4(0, 0, 1, 0), 0.1f, Light.Radius);
-                return true;
+                return CalcTransforms(-lightPosition, worldToLight, bounds.Origin - lightPosition, radius, new Vector4(0, 0, 1, 0), 0.1f, Light.Radius);
             }
             case SceneLightType.Directional:
             {
                 //an orthographic projection along the light's direction, centered on the subject
                 Matrix4x4 worldToLight = InverseRotationTo(Light.Direction) * Matrix4x4.CreateScale(1, 1 / radius, 1 / radius);
-                CalcTransforms(-bounds.Origin, worldToLight, Vector3.Zero, radius, new Vector4(0, 0, 0, 1), -262144, 262144);
-                return true;
+                return CalcTransforms(-bounds.Origin, worldToLight, Vector3.Zero, radius, new Vector4(0, 0, 0, 1), -262144, 262144);
             }
             default:
                 return false;
@@ -191,7 +189,7 @@ internal sealed class ProjectedShadowInfo
     /// <param name="worldToLight">Rotation (and scale) from translated world space to the light's space, where +X points at the subject</param>
     /// <param name="subjectOrigin">The subject's bounds origin in translated world space</param>
     /// <param name="wAxis">(0,0,1,0) for a perspective projection, (0,0,0,1) for orthographic</param>
-    private void CalcTransforms(Vector3 preShadowTranslation, Matrix4x4 worldToLight, Vector3 subjectOrigin, float subjectRadius, Vector4 wAxis, float minLightW, float maxLightW)
+    private bool CalcTransforms(Vector3 preShadowTranslation, Matrix4x4 worldToLight, Vector3 subjectOrigin, float subjectRadius, Vector4 wAxis, float minLightW, float maxLightW)
     {
         PreShadowTranslation = preShadowTranslation;
         //FBasisVectorMatrix(-XAxis, YAxis, FaceDirection), where XAxis and YAxis are FaceDirection.FindBestAxisVectors(). The face direction is +X
@@ -203,12 +201,19 @@ internal sealed class ProjectedShadowInfo
         Matrix4x4 worldToFace = worldToLight * faceBasis;
         float maxSubjectZ = Vector3.Transform(subjectOrigin, worldToFace).Z + subjectRadius;
         float minSubjectZ = MathF.Max(maxSubjectZ - subjectRadius * 2, minLightW);
+        float receiverMaxZ = MathF.Max(maxLightW, maxSubjectZ);
+        if (!(maxSubjectZ > minSubjectZ) || !(receiverMaxZ > minSubjectZ))
+        {
+            return false;
+        }
         SubjectMatrix = worldToFace * ShadowProjectionMatrix(minSubjectZ, maxSubjectZ, wAxis);
-        ReceiverMatrix = worldToFace * ShadowProjectionMatrix(minSubjectZ, maxLightW, wAxis);
+        ReceiverMatrix = worldToFace * ShadowProjectionMatrix(minSubjectZ, receiverMaxZ, wAxis);
         //the depth of the subject's far side
         Matrix4x4.Invert(worldToLight, out Matrix4x4 lightToWorld);
         Vector3 faceDirection = Vector3.TransformNormal(Vector3.UnitX, lightToWorld);
         MaxSubjectDepth = Vector4.Transform(new Vector4(subjectOrigin + faceDirection * subjectRadius, 1), SubjectMatrix).Z;
+        cachedReceiverCorners = null;
+        return float.IsFinite(MaxSubjectDepth) && MaxSubjectDepth > 0;
     }
 
     //FShadowProjectionMatrix
@@ -267,6 +272,8 @@ internal sealed class ProjectedShadowInfo
         return screenToClip * invViewProjection * Matrix4x4.CreateTranslation(PreShadowTranslation) * SubjectMatrix * clipToTexture;
     }
 
+    private Vector3[] cachedReceiverCorners;
+
     /// <summary>
     /// Whether the shadow could be seen: the receiver frustum isn't entirely outside one of the view's side planes, or behind the camera
     /// </summary>
@@ -275,6 +282,7 @@ internal sealed class ProjectedShadowInfo
         int allOutside = 0b11111;
         foreach (Vector3 corner in GetReceiverFrustumCorners())
         {
+            if (!float.IsFinite(corner.X) || !float.IsFinite(corner.Y) || !float.IsFinite(corner.Z)) return false;
             Vector4 clip = Vector4.Transform(new Vector4(corner, 1), viewProjection);
             int outside = (clip.X < -clip.W ? 1 : 0) | (clip.X > clip.W ? 2 : 0) | (clip.Y < -clip.W ? 4 : 0) | (clip.Y > clip.W ? 8 : 0) | (clip.W <= 0 ? 16 : 0);
             allOutside &= outside;
@@ -304,6 +312,7 @@ internal sealed class ProjectedShadowInfo
     /// </summary>
     public Vector3[] GetReceiverFrustumCorners()
     {
+        if (cachedReceiverCorners is not null) return cachedReceiverCorners;
         Matrix4x4.Invert(ReceiverMatrix, out Matrix4x4 invReceiver);
         var corners = new Vector3[8];
         for (int i = 0; i < 8; i++)
@@ -312,6 +321,6 @@ internal sealed class ProjectedShadowInfo
             Vector4 translated = Vector4.Transform(clip, invReceiver);
             corners[i] = new Vector3(translated.X, translated.Y, translated.Z) / translated.W - PreShadowTranslation;
         }
-        return corners;
+        return cachedReceiverCorners = corners;
     }
 }

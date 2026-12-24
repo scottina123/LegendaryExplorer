@@ -4,17 +4,21 @@ using LegendaryExplorerCore.Gammtek;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Shaders;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
+using LegendaryExplorerCore.Unreal.BinaryConverters.Shaders;
 using SharpDX.D3DCompiler;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
 using SharpDX.Mathematics.Interop;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Input;
 using Color = System.Windows.Media.Color;
 using D2D = SharpDX.Direct2D1;
@@ -27,6 +31,75 @@ public partial class MeshRenderContext
 {
     //parsing a package's ShaderCache is expensive, and every material in the package needs it
     private readonly Dictionary<IMEPackage, ShaderCache> SeekFreeShaderCaches = [];
+
+    // Per-context caches for reference shader cache lookups, avoiding repeated disk opens and deserializations
+    // across materials and dynamic light passes. Cleared on EmptyCaches().
+    private readonly ConcurrentDictionary<(MEGame Game, StaticParameterSet Id), MaterialShaderMap> RefShaderMapCache = new();
+    private readonly ConcurrentDictionary<(MEGame Game, Guid Id), Shader> RefShaderCache = new();
+
+    /// <summary>
+    /// Opt-in for interactive level views: share immutable <see cref="LEShaderPreviewMaterial"/> instances across
+    /// static meshes, BSP surfaces, and decals that reference the exact same material export and light-map policy.
+    /// Skeletal meshes and live-edited previews always create unshared material instances.
+    /// </summary>
+    public bool SharePreviewMaterials { get; init; }
+
+    private readonly ConcurrentDictionary<(ExportEntry Material, ELightMapType LightMapType, bool Decal, IMEPackage Level), Lazy<LEShaderPreviewMaterial>> SharedMaterials = new();
+
+    internal LEShaderPreviewMaterial GetOrCreateSharedMaterial(ExportEntry export, ELightMapType lightMapType, bool decal, IMEPackage level)
+    {
+        var key = (export, lightMapType, decal, level);
+        if (SharedMaterials.TryGetValue(key, out var existing))
+        {
+            return existing.Value;
+        }
+        var created = new Lazy<LEShaderPreviewMaterial>(() =>
+            new LEShaderPreviewMaterial(this, export, lightMapType, decal, level) { IsShared = true },
+            LazyThreadSafetyMode.ExecutionAndPublication);
+        var winner = SharedMaterials.GetOrAdd(key, created);
+        try
+        {
+            return winner.Value;
+        }
+        catch
+        {
+            SharedMaterials.TryRemove(new KeyValuePair<(ExportEntry, ELightMapType, bool, IMEPackage), Lazy<LEShaderPreviewMaterial>>(key, winner));
+            throw;
+        }
+    }
+
+    internal void ClearSharedMaterials() => SharedMaterials.Clear();
+
+    internal void ClearSharedMaterialsForPackage(IMEPackage package)
+    {
+        foreach (var key in SharedMaterials.Keys)
+        {
+            if (key.Level == package || key.Material.FileRef == package)
+            {
+                SharedMaterials.TryRemove(key, out _);
+            }
+        }
+    }
+
+    internal (MaterialShaderMap ShaderMap, Shader[] Shaders) GetMaterialShaderMapAndShaders(
+        IMEPackage package,
+        StaticParameterSet sps,
+        bool vertexFactoryShaders,
+        string[] shaderTypes,
+        string vertexFactoryType = MaterialRenderProxy.VERTEX_FACTORY_TYPE_NAME)
+    {
+        return ShaderCacheManipulator.GetMaterialShaderMapAndShaders(
+            package,
+            sps,
+            GetSeekFreeShaderCache,
+            vertexFactoryShaders,
+            shaderTypes,
+            vertexFactoryType,
+            getCachedRefShaderMap: (game, id) => RefShaderMapCache.TryGetValue((game, id), out var map) ? (true, map) : (false, null),
+            cacheRefShaderMap: (game, id, map) => RefShaderMapCache.TryAdd((game, id), map),
+            getCachedRefShader: (game, id) => RefShaderCache.TryGetValue((game, id), out var shader) ? shader : null,
+            cacheRefShader: (game, id, shader) => RefShaderCache.TryAdd((game, id), shader));
+    }
 
     /// <summary>
     /// Render meshes with the game's shaders. Materials that can't be rendered with them fall back to LEX's shader.
@@ -138,11 +211,12 @@ public partial class MeshRenderContext
         {
             if (mode is not (ViewportLightingMode.Level or ViewportLightingMode.Preview)) staticLightings = [];
             int total = materials.Length + staticLightings.Length;
+            int completed = 0;
             //one material failing doesn't stop the others, which were taken off the queue: its failure is reported after them
-            List<Exception> failures = null;
-            for (int i = 0; i < materials.Length; i++)
+            ConcurrentBag<Exception> failures = null;
+
+            void LoadOneMaterial(MaterialRenderProxy material)
             {
-                MaterialRenderProxy material = materials[i];
                 try
                 {
                     material.LoadGameShaders();
@@ -165,16 +239,39 @@ public partial class MeshRenderContext
                 catch (Exception e)
                 {
                     //usually creating its D3D shaders failed, after its shadow shaders were prepared. (If loading them threw, they stay pending until they're tried again, when it's drawn)
-                    (failures ??= []).Add(new Exception($"{material.InstancedFullPath}: {e.Message}", e));
+                    (Volatile.Read(ref failures) ?? Interlocked.CompareExchange(ref failures, [], null) ?? failures)
+                        .Add(new Exception($"{material.InstancedFullPath}: {e.Message}", e));
                 }
-                reportProgress?.Invoke(i + 1, total);
+                int count = Interlocked.Increment(ref completed);
+                reportProgress?.Invoke(count, total);
             }
-            for (int i = 0; i < staticLightings.Length; i++)
+
+            if (materials.Length > 1)
             {
-                staticLightings[i].PrepareLightShaders(mode == ViewportLightingMode.Preview);
-                reportProgress?.Invoke(materials.Length + i + 1, total);
+                Parallel.ForEach(materials, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8) }, LoadOneMaterial);
             }
-            if (failures is not null)
+            else if (materials.Length == 1)
+            {
+                LoadOneMaterial(materials[0]);
+            }
+
+            bool previewMode = mode == ViewportLightingMode.Preview;
+            if (staticLightings.Length > 1)
+            {
+                Parallel.ForEach(staticLightings, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8) }, lighting =>
+                {
+                    lighting.PrepareLightShaders(previewMode);
+                    int count = Interlocked.Increment(ref completed);
+                    reportProgress?.Invoke(count, total);
+                });
+            }
+            else if (staticLightings.Length == 1)
+            {
+                staticLightings[0].PrepareLightShaders(previewMode);
+                reportProgress?.Invoke(Interlocked.Increment(ref completed), total);
+            }
+
+            if (failures is { IsEmpty: false })
             {
                 throw new AggregateException("Some materials couldn't load their game shaders", failures);
             }

@@ -104,10 +104,12 @@ public static class CollectionMemberUpgrade
         var collectionBinary = (StaticCollectionActor)ObjectBinary.From(collection);
         var placement = Placement.OfMember(collectionBinary, collectionBinary.Components.IndexOf(component.UIndex));
         var level = levelExport.GetBinaryData<Level>();
+        using var scope = PackageEditScope.Begin(component.FileRef);
         var actor = MakeActor(component, collection, levelExport, level, actorClass, component.IsA("LightComponent"), placement);
         levelExport.WriteBinary(level);
         ActorDeletionPlan.RemoveMembers(collection, new HashSet<int> { component.UIndex });
         UpdateFilters(component.FileRef, [(component, collection)]);
+        scope.Complete();
         return actor;
     }
 

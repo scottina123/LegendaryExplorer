@@ -97,6 +97,7 @@ public sealed partial class SplineActorProxy
             }
             catch
             {
+                source.Registry.Discard(Copy.Id);
                 Copy.Dispose();
                 throw;
             }
@@ -163,6 +164,7 @@ public sealed partial class SplineActorProxy
                 edit.Reselect(selection);
                 edit.Complete();
             }
+            source.Registry.Discard(Copy.Id);
             Copy.Dispose();
         }
     }

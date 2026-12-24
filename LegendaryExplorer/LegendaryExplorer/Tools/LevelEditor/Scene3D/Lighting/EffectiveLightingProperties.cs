@@ -27,6 +27,7 @@ internal static class EffectiveLightingProperties
     {
         public readonly Dictionary<IEntry, ExportEntry> Objects = [];
         public readonly Dictionary<ExportEntry, PropertyCollection> Properties = [];
+        public readonly Dictionary<ExportEntry, PropertyCollection> ForeignArchetypeProperties = [];
         //how many times they were forgotten, so that what was read before isn't added back after
         public int Generation;
     }
@@ -41,6 +42,7 @@ internal static class EffectiveLightingProperties
         {
             defaults.Objects.Clear();
             defaults.Properties.Clear();
+            defaults.ForeignArchetypeProperties.Clear();
             defaults.Generation++;
         }
     }
@@ -57,6 +59,7 @@ internal static class EffectiveLightingProperties
             foreach (var type in defaults.Objects.Where(p => p.Key.FileRef == package || p.Value?.FileRef == package).Select(p => p.Key).ToList())
                 defaults.Objects.Remove(type);
             foreach (var cdo in defaults.Properties.Keys.Where(cdo => cdo.FileRef == package).ToList()) defaults.Properties.Remove(cdo);
+            foreach (var arch in defaults.ForeignArchetypeProperties.Keys.Where(a => a.FileRef == package).ToList()) defaults.ForeignArchetypeProperties.Remove(arch);
             defaults.Generation++;
         }
     }
@@ -132,24 +135,60 @@ internal static class EffectiveLightingProperties
             or "bUsePrecomputedShadows" or "CastShadow" or "bCastDynamicShadow" or "bCastHiddenShadow"
             or "bCastShadowAsTwoSided" or "bSelfShadowOnly" or "LightmassSettings" or "HiddenGame");
 
+    private static PropertyCollection ForeignArchetypeCondensedProperties(ExportEntry archetype, PackageCache cache) =>
+        Cached(cache, d => d.ForeignArchetypeProperties, archetype, () =>
+        {
+            var condensed = archetype.GetCondensedProperties(cache, resolveImports: true, mergeStructs: true);
+            FilterForeignProperties(condensed);
+            return condensed;
+        });
+
+    private static void FilterForeignProperties(PropertyCollection collection)
+    {
+        collection.RemoveAll(FilterForeign);
+        static bool FilterForeign(Property prop)
+        {
+            if (prop is StructProperty { IsImmutable: false } structProp)
+            {
+                structProp.Properties.RemoveAll(FilterForeign);
+                return false;
+            }
+            return ContainsReference(prop);
+        }
+    }
+
     private static PropertyCollection Read(ExportEntry export, PackageCache cache, Func<Property, bool> inherited)
     {
-        var props = export.GetCondensedProperties(cache, resolveImports: true, mergeStructs: true);
+        PropertyCollection props;
+        // Fast path: most level components inherit directly from a foreign archetype (e.g. Engine.Default__StaticMeshComponent).
+        // Caching the foreign archetype's filtered condensed properties avoids re-parsing it for every component in the level.
+        if (export.Archetype is ImportEntry archetypeImport && cache is not null)
+        {
+            props = export.GetProperties(packageCache: cache);
+            if (Resolve(archetypeImport, cache) is { } archetype && archetype != export && archetype.FileRef != export.FileRef)
+            {
+                Merge(props, ForeignArchetypeCondensedProperties(archetype, cache), static _ => true, checkReferences: false);
+            }
+        }
+        else
+        {
+            props = export.GetCondensedProperties(cache, resolveImports: true, mergeStructs: true);
+        }
         if (ClassDefault(export, cache) is { } cdo && cdo != export)
-            Merge(props, ClassDefaultProperties(cdo, cache), inherited);
+            Merge(props, ClassDefaultProperties(cdo, cache), inherited, checkReferences: true);
         return props;
     }
 
     //Defaults are copied in, since they're cached and callers may modify what they get
-    private static void Merge(PropertyCollection target, PropertyCollection defaults, Func<Property, bool> inherited)
+    private static void Merge(PropertyCollection target, PropertyCollection defaults, Func<Property, bool> inherited, bool checkReferences = true)
     {
         foreach (var prop in defaults)
         {
             if (!inherited(prop)) continue;
             var existing = target.GetProp<Property>(prop.Name, prop.StaticArrayIndex);
             if (existing is StructProperty { IsImmutable: false } t && prop is StructProperty { IsImmutable: false } d && t.StructType == d.StructType)
-                Merge(t.Properties, d.Properties, static _ => true);
-            else if (existing == null && !ContainsReference(prop)) target.Add(prop.DeepClone());
+                Merge(t.Properties, d.Properties, static _ => true, checkReferences);
+            else if (existing == null && (!checkReferences || !ContainsReference(prop))) target.Add(prop.DeepClone());
         }
     }
 

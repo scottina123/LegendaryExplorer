@@ -251,6 +251,25 @@ public partial class LevelEditor
         return bounds.Top >= -0.5 && bounds.Bottom <= MeshExportsList.ActualHeight + 0.5;
     }
 
+    private sealed class OutlinerActorComparer : System.Collections.IComparer
+    {
+        public static readonly OutlinerActorComparer Instance = new();
+
+        public int Compare(object x, object y)
+        {
+            if (ReferenceEquals(x, y)) return 0;
+            if (x is not ActorProxy a) return -1;
+            if (y is not ActorProxy b) return 1;
+            int cmp = StringComparer.CurrentCulture.Compare(a.Category, b.Category);
+            if (cmp != 0) return cmp;
+            cmp = StringComparer.CurrentCulture.Compare(a.DisplayText, b.DisplayText);
+            if (cmp != 0) return cmp;
+            cmp = StringComparer.CurrentCulture.Compare(a.OwningFileName, b.OwningFileName);
+            if (cmp != 0) return cmp;
+            return a.SortIndex.CompareTo(b.SortIndex);
+        }
+    }
+
     private void UpdateOutlinerGrouping()
     {
         var selection = RenderContext.SelectedActors.ToArray();
@@ -262,10 +281,17 @@ public partial class LevelEditor
                 ActorsView.GroupDescriptions.Clear();
                 ActorsView.SortDescriptions.Clear();
                 ActorsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(ActorProxy.Category)));
-                ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.Category), ListSortDirection.Ascending));
-                ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.DisplayText), ListSortDirection.Ascending));
-                ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.OwningFileName), ListSortDirection.Ascending));
-                ActorsView.SortDescriptions.Add(new SortDescription("Export.UIndex", ListSortDirection.Ascending));
+                if (ActorsView is ListCollectionView listView)
+                {
+                    listView.CustomSort = OutlinerActorComparer.Instance;
+                }
+                else
+                {
+                    ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.Category), ListSortDirection.Ascending));
+                    ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.DisplayText), ListSortDirection.Ascending));
+                    ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.OwningFileName), ListSortDirection.Ascending));
+                    ActorsView.SortDescriptions.Add(new SortDescription(nameof(ActorProxy.SortIndex), ListSortDirection.Ascending));
+                }
             }
         }
         finally
@@ -346,20 +372,26 @@ public partial class LevelEditor
         // moved to, which ListBoxItem focuses before it's selected. Without Ctrl, Extended mode replaces selection rather than toggling, so drop any actors
         // hidden by an active filter.
         var ordered = RenderContext.SelectedActors.ToList();
+        var addedList = e.AddedItems.OfType<ActorProxy>().ToList();
+        var removedSet = e.RemovedItems.OfType<ActorProxy>().ToHashSet();
+        var addedSet = addedList.ToHashSet();
         if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
         {
             var visibleSelected = MeshExportsList.SelectedItems.OfType<ActorProxy>().ToHashSet();
-            ordered.RemoveAll(a => !visibleSelected.Contains(a));
+            ordered.RemoveAll(a => !visibleSelected.Contains(a) || removedSet.Contains(a) || addedSet.Contains(a));
         }
-        foreach (var removed in e.RemovedItems.OfType<ActorProxy>())
+        else if (removedSet.Count > 0 || addedSet.Count > 0)
         {
-            ordered.Remove(removed);
+            ordered.RemoveAll(a => removedSet.Contains(a) || addedSet.Contains(a));
         }
         var chosen = (Keyboard.FocusedElement as ListBoxItem)?.DataContext as ActorProxy;
-        foreach (var added in e.AddedItems.OfType<ActorProxy>().OrderBy(a => a == chosen))
+        foreach (var added in addedList)
         {
-            ordered.Remove(added);
-            ordered.Add(added);
+            if (added != chosen) ordered.Add(added);
+        }
+        if (chosen is not null && addedSet.Contains(chosen))
+        {
+            ordered.Add(chosen);
         }
         // Only focus camera on an unmodified single-actor click in the Outliner (not while building a multi-selection).
         bool focus = ordered.Count == 1 && e.AddedItems.Count == 1 && Keyboard.Modifiers == ModifierKeys.None;

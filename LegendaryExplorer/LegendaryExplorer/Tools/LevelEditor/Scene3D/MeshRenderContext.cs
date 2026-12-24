@@ -282,8 +282,18 @@ public partial class MeshRenderContext : RenderContext
     /// imports, say) is drawn in its place only in that level. Replaced whole, never changed; read as materials are read, on any thread. Meshes already made
     /// keep what they read until they're refreshed
     /// </summary>
-    internal IReadOnlyDictionary<(IMEPackage Level, ExportEntry Material), MaterialSubstitute> MaterialSubstitutes { get; set; } =
+    private IReadOnlyDictionary<(IMEPackage Level, ExportEntry Material), MaterialSubstitute> materialSubstitutes =
         new Dictionary<(IMEPackage Level, ExportEntry Material), MaterialSubstitute>();
+
+    internal IReadOnlyDictionary<(IMEPackage Level, ExportEntry Material), MaterialSubstitute> MaterialSubstitutes
+    {
+        get => materialSubstitutes;
+        set
+        {
+            materialSubstitutes = value;
+            ClearSharedMaterials();
+        }
+    }
 
     /// <summary>
     /// Terrains' cached materials drawn in place of their own, compiled for the substitutes of their layers' materials (<see cref="MaterialSubstitutes"/>),
@@ -354,6 +364,7 @@ public partial class MeshRenderContext : RenderContext
     /// </summary>
     internal void ForgetMaterialPackage(IMEPackage package, IReadOnlyList<IMEPackage> homes)
     {
+        ClearSharedMaterials();
         lock (SeekFreeShaderCaches)
         {
             SeekFreeShaderCaches.Remove(package);
@@ -367,6 +378,7 @@ public partial class MeshRenderContext : RenderContext
     /// </summary>
     internal void ForgetPackage(IMEPackage level)
     {
+        ClearSharedMaterialsForPackage(level);
         ClearForkCompatCaches(level);
         StaticMeshes.Forget(level);
         //the level's classes and imports key class defaults, and its materials' shaders its shader cache (or none), which would keep it loaded
@@ -505,9 +517,9 @@ public partial class MeshRenderContext : RenderContext
                     ErrorText = e.FlattenException();
                 }
                 //left over if the lighting pass failed, or the scene renderer doesn't call EndLightingPass. They'd draw out of order, so they're dropped
-                System.Diagnostics.Debug.Assert(PendingLightPasses.Count + PendingPostModulatedShadowPasses.Count == 0 || ErrorText is not null,
+                System.Diagnostics.Debug.Assert(PendingLightOrder.Count + PendingPostModulatedShadowPasses.Count == 0 || ErrorText is not null,
                     "Light passes were queued, but EndLightingPass wasn't called");
-                PendingLightPasses.Clear();
+                ClearPendingLightPasses();
                 PendingPostModulatedShadowPasses.Clear();
             }
 
@@ -874,6 +886,7 @@ public partial class MeshRenderContext : RenderContext
     public bool InvalidatePreviewResources(IMEPackage package, IReadOnlySet<int> exports, out PreviewRebuild rebuild)
     {
         //before the affected meshes are refreshed, so that they follow their materials' new dependencies
+        ClearSharedMaterials();
         PackageCache.MaterialDependencies.Invalidate(package, exports);
         ClearForkCompatCaches(package);
         StaticMeshes.Invalidate(package, exports);
@@ -897,16 +910,7 @@ public partial class MeshRenderContext : RenderContext
             DepthPixelShaderByteCodes.Clear();
             LightAttenuations.ClearDepthPixelShaders();
             lock (SeekFreeShaderCaches) SeekFreeShaderCaches.Remove(package);
-            lock (VertexShaderCache)
-            {
-                foreach (var cached in VertexShaderCache.Values)
-                {
-                    cached.Shader.Dispose();
-                    cached.InputLayout.Dispose();
-                }
-                VertexShaderCache.Clear();
-            }
-            lock (PixelShaderCache) PixelShaderCache.DisposeValuesAndClear();
+            ClearCachedGpuShaders(markDisposed: false);
         }
         if (environments)
         {
@@ -928,6 +932,7 @@ public partial class MeshRenderContext : RenderContext
 
     public override void EmptyCaches()
     {
+        ClearSharedMaterials();
         ClearForkCompatCaches();
         StaticMeshes.Clear();
         PackageCache?.ReleasePackages();
@@ -940,6 +945,8 @@ public partial class MeshRenderContext : RenderContext
         {
             SeekFreeShaderCaches.Clear();
         }
+        RefShaderMapCache.Clear();
+        RefShaderCache.Clear();
         lock (PendingGameShaderLoads)
         {
             foreach (MaterialRenderProxy material in PendingGameShaderLoads) material.Dequeued();
@@ -962,19 +969,7 @@ public partial class MeshRenderContext : RenderContext
         InvalidateLevelGeometry();
         TextureCache?.ExpungeStaleCacheItems();
         BlendStateCache.DisposeValuesAndClear();
-        lock (VertexShaderCache)
-        {
-            foreach (var cached in VertexShaderCache.Values)
-            {
-                cached.Shader.Dispose();
-                cached.InputLayout.Dispose();
-            }
-            VertexShaderCache.Clear();
-        }
-        lock (PixelShaderCache)
-        {
-            PixelShaderCache.DisposeValuesAndClear();
-        }
+        ClearCachedGpuShaders(markDisposed: false);
     }
 
     public Vector4 WorldToScreen(Vector3 point)

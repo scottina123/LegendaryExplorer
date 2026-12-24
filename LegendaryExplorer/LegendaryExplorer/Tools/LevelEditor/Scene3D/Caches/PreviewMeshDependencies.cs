@@ -60,13 +60,24 @@ public sealed class PreviewMeshDependencies
                 _ => null
             };
             if (export is null || Exports.Contains(export)) return;
-            if (Materials is not null && export != Root && export.IsA("MaterialInterface"))
+            if (Materials is not null && export != Root
+                && (export.IsA("MaterialInterface") || export.ClassName is "StaticMesh" or "SkeletalMesh"))
             {
-                PreviewMeshDependencies material = Materials.Get(export, Cache);
-                if (!SharedMaterials.Contains(material)) SharedMaterials.Add(material);
+                PreviewMeshDependencies shared = Materials.Get(export, Cache);
+                if (!SharedMaterials.Contains(shared)) SharedMaterials.Add(shared);
                 return;
             }
             Exports.Add(export);
+            // Material expressions are subobjects of a Material: editing the expression export itself already triggers
+            // IsAffectedBy via Exports above, and only texture-sampling expressions can reference external texture imports.
+            if (export.ClassName.StartsWith("MaterialExpression", StringComparison.Ordinal))
+            {
+                if (export.ClassName.Contains("Texture", StringComparison.Ordinal))
+                {
+                    TrackImport(export.GetProperty<ObjectProperty>("Texture")?.ResolveToEntry(export.FileRef));
+                }
+                return;
+            }
             Track(export.Archetype);
             Track(export.Class);
             if (EffectiveLightingProperties.ClassDefault(export, Cache) is { } cdo) Track(cdo);

@@ -17,6 +17,11 @@ internal sealed class StaticMeshPreviewCache
     private readonly Lock sync = new();
     //by export, as a parsed mesh holds its package's UIndexes, which differ between copies. It holds its export anyway, and is only kept during a load
     private readonly Dictionary<ExportEntry, StaticMesh> parsed = [];
+    // Load-scoped caches avoiding redundant binary/property deserialization across LightAssignmentHistory and MeshStaticLighting
+    private readonly Dictionary<ExportEntry, StaticMeshComponent> parsedComponents = [];
+    private readonly Dictionary<ExportEntry, int> coordinateIndices = [];
+    private readonly Dictionary<(ExportEntry Mesh, int Lod), bool> nonWhiteVertexColors = [];
+    private static readonly LegendaryExplorerCore.SharpDX.Color OpaqueWhite = new(255, 255, 255, 255);
     private bool loading;
     //not by export, which would keep a closed package alive as long as another level uses geometry it imported
     private readonly Dictionary<(string File, string Mesh, int Lod, Type Vertex), ISharedGeometry> geometry = [];
@@ -28,10 +33,66 @@ internal sealed class StaticMeshPreviewCache
         lock (sync)
         {
             if (parsed.TryGetValue(export, out var mesh)) return mesh;
-            mesh = export.GetBinaryData<StaticMesh>();
-            if (loading) parsed.Add(export, mesh);
-            return mesh;
         }
+        var loaded = export.GetBinaryData<StaticMesh>();
+        lock (sync)
+        {
+            if (loading)
+            {
+                return parsed.TryAdd(export, loaded) ? loaded : parsed[export];
+            }
+            return loaded;
+        }
+    }
+
+    /// <summary>Shares parsed StaticMeshComponent binaries between LightAssignmentHistory and MeshStaticLighting during a load.</summary>
+    public StaticMeshComponent GetComponentBinary(ExportEntry export)
+    {
+        lock (sync)
+        {
+            if (parsedComponents.TryGetValue(export, out var component)) return component;
+        }
+        var loaded = export.GetBinaryData<StaticMeshComponent>();
+        lock (sync)
+        {
+            if (loading)
+            {
+                return parsedComponents.TryAdd(export, loaded) ? loaded : parsedComponents[export];
+            }
+            return loaded;
+        }
+    }
+
+    /// <summary>Caches a static mesh's LightMapCoordinateIndex during a load to avoid repeated GetCondensedProperties calls.</summary>
+    public int GetCoordinateIndex(ExportEntry meshExport)
+    {
+        lock (sync)
+        {
+            if (coordinateIndices.TryGetValue(meshExport, out int cached)) return cached;
+        }
+        int index = Lightmaps.Game.ComponentGeometry.CoordinateIndex(meshExport);
+        lock (sync)
+        {
+            if (loading) coordinateIndices[meshExport] = index;
+        }
+        return index;
+    }
+
+    /// <summary>Caches whether a static mesh LOD has non-white vertex colors during a load.</summary>
+    public bool HasNonWhiteVertexColors(StaticMesh mesh, int lod)
+    {
+        var key = (mesh.Export, lod);
+        lock (sync)
+        {
+            if (nonWhiteVertexColors.TryGetValue(key, out bool cached)) return cached;
+        }
+        bool hasColors = lod < mesh.LODModels.Length
+            && mesh.LODModels[lod].ColorVertexBuffer?.VertexData?.Any(c => c != OpaqueWhite) == true;
+        lock (sync)
+        {
+            if (loading) nonWhiteVertexColors[key] = hasColors;
+        }
+        return hasColors;
     }
 
     /// <summary>Parsed meshes are large, and a load is what reads the same ones repeatedly, so they're only kept during one.</summary>
@@ -42,6 +103,9 @@ internal sealed class StaticMeshPreviewCache
             loading = isLoading;
             if (loading) return;
             parsed.Clear();
+            parsedComponents.Clear();
+            coordinateIndices.Clear();
+            nonWhiteVertexColors.Clear();
             //not before: a load may be about to reuse what it released
             ReleaseUnused();
         }
@@ -99,6 +163,12 @@ internal sealed class StaticMeshPreviewCache
         {
             foreach (var export in parsed.Keys.Where(e => e.FileRef == package && affected(e.MemoryFullPath)).ToArray())
                 parsed.Remove(export);
+            foreach (var export in parsedComponents.Keys.Where(e => e.FileRef == package && affected(e.MemoryFullPath)).ToArray())
+                parsedComponents.Remove(export);
+            foreach (var export in coordinateIndices.Keys.Where(e => e.FileRef == package && affected(e.MemoryFullPath)).ToArray())
+                coordinateIndices.Remove(export);
+            foreach (var key in nonWhiteVertexColors.Keys.Where(k => k.Mesh.FileRef == package && affected(k.Mesh.MemoryFullPath)).ToArray())
+                nonWhiteVertexColors.Remove(key);
             foreach (var key in geometry.Keys.Where(k => k.File == package.FilePath && affected(k.Mesh)).ToArray())
             {
                 geometry[key].Dispose();
@@ -121,6 +191,9 @@ internal sealed class StaticMeshPreviewCache
             geometry.Clear();
             collision.Clear();
             parsed.Clear();
+            parsedComponents.Clear();
+            coordinateIndices.Clear();
+            nonWhiteVertexColors.Clear();
         }
     }
 }

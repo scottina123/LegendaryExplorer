@@ -89,7 +89,7 @@ public partial class LevelEditor
     private static string FileLoadProgress(string path, int fileNumber, int fileCount) =>
         $"File {fileNumber} of {fileCount} — {Path.GetFileName(path)}";
 
-    private async Task AddLevelFile(string path, int fileNumber = 1, int fileCount = 1)
+    private async Task AddLevelFile(string path, int fileNumber = 1, int fileCount = 1, bool loadShaders = true)
     {
         path = Path.GetFullPath(path);
 
@@ -101,11 +101,11 @@ public partial class LevelEditor
 
         BusyText = $"{FileLoadProgress(path, fileNumber, fileCount)}\nOpening package...";
         await Dispatcher.Yield(DispatcherPriority.Background);
-        using IMEPackage pcc = MEPackageHandler.OpenMEPackage(path);
-        await AddLevelPackage(pcc, fileNumber, fileCount);
+        using IMEPackage pcc = await Task.Run(() => MEPackageHandler.OpenMEPackage(path)).ConfigureAwait(true);
+        await AddLevelPackage(pcc, fileNumber, fileCount, loadShaders).ConfigureAwait(true);
     }
 
-    private async Task AddLevelPackage(IMEPackage pcc, int fileNumber = 1, int fileCount = 1)
+    private async Task AddLevelPackage(IMEPackage pcc, int fileNumber = 1, int fileCount = 1, bool loadShaders = true)
     {
         string path = pcc.FilePath;
         if (!pcc.Game.IsLEGame())
@@ -118,7 +118,6 @@ public partial class LevelEditor
             MessageBox.Show(this, $"Cannot mix games. The open files are {Game}, but {Path.GetFileName(path)} is {pcc.Game}.");
             return;
         }
-        Game = pcc.Game;
         ExportEntry levelExport = pcc.Exports.FirstOrDefault(exp => exp.ClassName == "Level");
         if (levelExport is null)
         {
@@ -126,65 +125,104 @@ public partial class LevelEditor
             return;
         }
 
+        MEGame previousGame = Game;
+        Game = pcc.Game;
         var openFile = new OpenLevelFile(this, pcc, levelExport);
-        // Register the OpenLevelFile as a user of the package for update notifications
-        pcc.RegisterTool(openFile);
-        RenderContext.PackageCache.UsePackage(pcc);
-        OpenFiles.Add(openFile);
-        HasAnyFileOpen = true;
-
-        if (!IsBakePreview) RecordCurrentFilesAsRecent();
-
-        Level levelBin = levelExport.GetBinaryData<Level>();
-        bool isFirstFile = OpenFiles.Count == 1;
-        //(files added to an open set leave what's shown and hidden as it is)
-        if (isFirstFile) SetStartingVisibility();
-
-        // Callers hold a RenderGuard, which keeps the editor busy until every file is loaded
-        string fileProgress = FileLoadProgress(path, fileNumber, fileCount);
-        BusyText = $"{fileProgress}\nLoading actors...";
-
-        var (actors, ignoredClasses) = await Task.Run(() =>
+        bool registered = false;
+        bool addedToOpenFiles = false;
+        List<ActorProxy> loadedActors = null;
+        try
         {
-            RenderContext.CaptureAssignments(pcc, opening: true);
-            var result = LoadActors(levelBin, openFile);
-            try
+            // Register the OpenLevelFile as a user of the package for update notifications
+            pcc.RegisterTool(openFile);
+            registered = true;
+            RenderContext.PackageCache.UsePackage(pcc);
+            OpenFiles.Add(openFile);
+            addedToOpenFiles = true;
+            HasAnyFileOpen = true;
+
+            bool isFirstFile = OpenFiles.Count == 1;
+            //(files added to an open set leave what's shown and hidden as it is)
+            if (isFirstFile) SetStartingVisibility();
+
+            // Callers hold a RenderGuard, which keeps the editor busy until every file is loaded
+            string fileProgress = FileLoadProgress(path, fileNumber, fileCount);
+            BusyText = $"{fileProgress}\nLoading actors...";
+
+            var (actors, ignoredClasses) = await Task.Run(() =>
             {
-                RenderContext.LoadPendingGameShaders((loaded, total) => ReportGameShaderLoadProgress(loaded, total, fileProgress));
-            }
-            catch (AggregateException e)
+                Level levelBin = levelExport.GetBinaryData<Level>();
+                RenderContext.CaptureAssignments(pcc, opening: true);
+                var result = LoadActors(levelBin, openFile);
+                if (loadShaders)
+                {
+                    try
+                    {
+                        RenderContext.LoadPendingGameShaders((loaded, total) => ReportGameShaderLoadProgress(loaded, total, fileProgress));
+                    }
+                    catch (AggregateException e)
+                    {
+                        //the level still loads: those materials are retried when rendered, falling back to LEX's shader
+                        RecordGameShaderLoadFailures(e);
+                    }
+                }
+                return result;
+            }).ConfigureAwait(true);
+            loadedActors = actors;
+
+            var sorted = actors.OrderBy(actor => actor.SortIndex).ToList();
+            openFile.Actors.AddRange(sorted);
+            MutateActors(() => Actors.AddRange(sorted));
+            RenderContext.LoadActors(sorted);
+
+            if (!IsBakePreview) RecordCurrentFilesAsRecent();
+
+            if (isFirstFile)
             {
-                //the level still loads: those materials are retried when rendered, falling back to LEX's shader
-                RecordGameShaderLoadFailures(e);
+                PlaceStartingCamera(levelExport);
             }
-            return result;
-        }).ConfigureAwait(true);
-        var sorted = actors.OrderBy(actor => actor.SortIndex).ToList();
-        openFile.Actors.AddRange(sorted);
-        MutateActors(() => Actors.AddRange(sorted));
-        RenderContext.LoadActors(sorted);
 
-        if (isFirstFile)
-        {
-            PlaceStartingCamera(levelExport);
-        }
-
-        if (ignoredClasses.Count > 0)
-        {
-            string existing = string.IsNullOrEmpty(TextBelowActors) ? "" : TextBelowActors + "\n";
-            TextBelowActors = existing + $"{Path.GetFileName(path)} unsupported (retained in outliner): {string.Join(", ", ignoredClasses.Order())}";
-        }
-
-        if (ExportQueuedForFocusing > 0)
-        {
-            if (sorted.FirstOrDefault(a => a.Export?.UIndex == ExportQueuedForFocusing) is { } proxy)
+            if (ignoredClasses.Count > 0)
             {
-                SelectedActor = proxy;
-                ExportQueuedForFocusing = 0;
+                string existing = string.IsNullOrEmpty(TextBelowActors) ? "" : TextBelowActors + "\n";
+                TextBelowActors = existing + $"{Path.GetFileName(path)} unsupported (retained in outliner): {string.Join(", ", ignoredClasses.Order())}";
             }
-        }
 
-        UpdateTitle();
+            if (ExportQueuedForFocusing > 0)
+            {
+                if (sorted.FirstOrDefault(a => a.Export?.UIndex == ExportQueuedForFocusing) is { } proxy)
+                {
+                    SelectedActor = proxy;
+                    ExportQueuedForFocusing = 0;
+                }
+            }
+
+            UpdateTitle();
+        }
+        catch
+        {
+            if (loadedActors is not null)
+            {
+                foreach (var actor in loadedActors) actor.Dispose();
+            }
+            if (addedToOpenFiles)
+            {
+                RenderContext.RemoveLights(openFile.Lights);
+                RenderContext.ForgetLevel(pcc);
+                OpenFiles.Remove(openFile);
+                RenderContext.PackageCache.StopUsingPackage(pcc.FilePath);
+                RenderContext.Registry.Forget(pcc);
+            }
+            if (registered)
+            {
+                openFile.Dispose();
+                StopTrackingSave(openFile);
+            }
+            HasAnyFileOpen = OpenFiles.Count > 0;
+            Game = OpenFiles.Count > 0 ? OpenFiles[0].Package.Game : previousGame;
+            UpdateTitle();
+            throw;
+        }
     }
 
     /// <summary>
@@ -327,6 +365,9 @@ public partial class LevelEditor
         if (question is not null && MessageBox.Show(this, question, unsaved is not null ? "Unsaved Changes" : "Clear undo history", MessageBoxButton.YesNo,
                 MessageBoxImage.Warning, clearsHistory ? MessageBoxResult.No : MessageBoxResult.Yes) != MessageBoxResult.Yes) return;
 
+        // State can change while the confirmation dialog is open (e.g. a preview refresh starting).
+        if (!OpenFiles.Contains(file) || !CanChangeFiles || IsMaterialEditing) return;
+
         CloseFileCore(file);
     }
 
@@ -390,6 +431,7 @@ public partial class LevelEditor
             // No scene still references the caches. This also joins the texture worker and releases its uploads/readers.
             ForgetCaptureViews();
             RenderContext.UnloadLevel();
+            DropTerrainPreviews();
             TextBelowActors = "";
             UndoHistory.Clear();
             _preEditSnapshot = null;
@@ -399,6 +441,7 @@ public partial class LevelEditor
         }
         else
         {
+            DropTerrainPreviewsOf(file.Package);
             PruneSelectionHistory();
         }
         //(a dialog keeps dispatching, so it comes once the file's gone)
@@ -503,14 +546,10 @@ public partial class LevelEditor
             if (dialog.ShowDialog() != true) return;
 
             var selectedPaths = dialog.GetSelectedItems().Select(i => (string)i.Tag).ToList();
-            if (selectedPaths.Count is 0) return;
+            if (selectedPaths.Count is 0 || !CanChangeFiles) return;
 
             using var guard = new RenderGuard(this);
-
-            for (int i = 0; i < selectedPaths.Count; i++)
-            {
-                await AddLevelFile(selectedPaths[i], i + 1, selectedPaths.Count).ConfigureAwait(true);
-            }
+            await AddLevelFiles(selectedPaths).ConfigureAwait(true);
         }
     }
 
@@ -535,7 +574,12 @@ public partial class LevelEditor
 
     private async void SaveFileAs()
     {
-        if (IsBakePreview || OpenFiles.Count == 0) return;
+        if (IsBakePreview || OpenFiles.Count == 0 || !CanChangeFiles) return;
+        if (IsMaterialEditing)
+        {
+            MessageBox.Show(this, MaterialEditingRefusal, "Save As");
+            return;
+        }
 
         // Save As applies to the first file when only one is open,
         // otherwise prompt which file to save
@@ -571,6 +615,7 @@ public partial class LevelEditor
         var d = new SaveFileDialog { Filter = $"*{extension}|*{extension}" };
         if (DirectoryMemory.ShowDialog(d) == true)
         {
+            if (!CanChangeFiles || IsMaterialEditing || !OpenFiles.Contains(fileToSave)) return;
             var filesToSave = LinkedEdits.GetLinkedFiles(fileToSave).ToList();
             if (!CanSaveLinkedFiles(filesToSave)) return;
             IReadOnlyList<LinkedFileSaveTarget> targets;
@@ -585,6 +630,7 @@ public partial class LevelEditor
             if (companionOverwrites.Count > 0 && MessageBox.Show(this,
                     "Also overwrite these linked files?\n" + string.Join("\n", companionOverwrites.Select(t => t.Path)),
                     "Save linked files", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (!CanChangeFiles || IsMaterialEditing) return;
             SetBusy("Saving...");
             try
             {
@@ -595,6 +641,10 @@ public partial class LevelEditor
                 }
                 LinkedEdits.RemoveSavedGroups();
             }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                MessageBox.Show(this, $"Could not save file:\n{ex.Message}", "Save As");
+            }
             finally
             {
                 EndBusy();
@@ -604,9 +654,11 @@ public partial class LevelEditor
 
     private async void OpenFile()
     {
+        if (!CanChangeFiles) return;
         var d = AppDirectories.GetOpenPackageDialog();
         if (DirectoryMemory.ShowDialog(d) == true)
         {
+            if (!CanChangeFiles) return;
 #if !DEBUG
             try
             {
@@ -624,10 +676,12 @@ public partial class LevelEditor
 
     private async void AddFiles()
     {
+        if (!CanChangeFiles) return;
         var d = AppDirectories.GetOpenPackageDialog("Add level files");
         d.Multiselect = true;
         if (DirectoryMemory.ShowDialog(d) == true)
         {
+            if (!CanChangeFiles) return;
             using var guard = new RenderGuard(this);
             await AddLevelFiles(d.FileNames).ConfigureAwait(true);
         }
@@ -636,17 +690,33 @@ public partial class LevelEditor
     /// <summary>Adds <paramref name="files"/> to the view in turn. One that fails to load is reported, and the rest still load. Callers hold a RenderGuard</summary>
     private async Task AddLevelFiles(IReadOnlyList<string> files)
     {
+        bool deferShaders = files.Count > 1;
         for (int i = 0; i < files.Count; i++)
         {
             try
             {
-                await AddLevelFile(files[i], i + 1, files.Count).ConfigureAwait(true);
+                await AddLevelFile(files[i], i + 1, files.Count, loadShaders: !deferShaders).ConfigureAwait(true);
             }
             catch (Exception ex)
             {
                 StatusBar_LeftMostText.Text = "Failed to load " + Path.GetFileName(files[i]);
                 MessageBox.Show(this, $"Error loading {Path.GetFileName(files[i])}:\n{ex.Message}", "Load level");
             }
+        }
+        if (deferShaders && OpenFiles.Count > 0 && RenderContext.NeedsGameShaderPreparation(LightingMode))
+        {
+            BusyText = "Loading game shaders...";
+            await Task.Run(() =>
+            {
+                try
+                {
+                    RenderContext.LoadPendingGameShaders(ReportGameShaderLoadProgress);
+                }
+                catch (AggregateException e)
+                {
+                    RecordGameShaderLoadFailures(e);
+                }
+            }).ConfigureAwait(true);
         }
     }
 
@@ -663,9 +733,9 @@ public partial class LevelEditor
         }
         else if (e.Data.GetDataPresent(DataFormats.FileDrop))
         {
-            var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-            string ext = Path.GetExtension(files[0]).ToLower();
-            if (ext != ".upk" && ext != ".pcc" && ext != ".sfm")
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files is not { Length: > 0 }
+                || !files.Any(f => Path.GetExtension(f)?.ToLowerInvariant() is ".upk" or ".pcc" or ".sfm"))
             {
                 e.Effects = DragDropEffects.None;
                 e.Handled = true;
@@ -722,7 +792,7 @@ public partial class LevelEditor
         public readonly void Dispose()
         {
             load.Dispose();
-            levelEditor.SceneViewer.SetShouldRender(true);
+            levelEditor.SceneViewer.SetShouldRender(!levelEditor.PreviewClosed && levelEditor.OpenFiles.Count > 0);
             levelEditor.EndBusy();
         }
     }

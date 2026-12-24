@@ -285,14 +285,19 @@ public partial class LevelEditor
         }
         // (and those of terrains no longer drawn)
         foreach (var terrain in terrainCompiles.Keys.Where(t => !drawn.Contains(t)).ToList()) StopTerrainCompile(terrain);
+        var retiredForClosed = new List<(IMEPackage Package, IMEPackage Level, IDisposable Owner)>();
         foreach (var terrain in terrainPreviews.Keys.Where(t => !drawn.Contains(t)).ToList())
         {
             // (let go of at the next preview refresh, which the redraw starts. Not Retire: that refreshes the substitutes, and so this, again)
             terrainPreviews.Remove(terrain, out var old);
-            retiredMaterialPackages.Add((old.Build.Package, terrain.FileRef, old.Build));
+            if (OpenFiles.Any(f => f.Package == terrain.FileRef))
+                retiredMaterialPackages.Add((old.Build.Package, terrain.FileRef, old.Build));
+            else
+                retiredForClosed.Add((old.Build.Package, terrain.FileRef, old.Build));
             previewsChanged = true;
         }
         if (previewsChanged) RenderContext.TerrainSubstitutes = terrainPreviews.ToDictionary(p => p.Key, p => p.Value.Substitute);
+        if (retiredForClosed.Count > 0) ReleaseMaterialPackages(retiredForClosed);
         // Those edited since are drawn again now, unless a compile draws them once it's done
         redraw.AddRange(terrainsToRedraw.Where(t => drawn.Contains(t) && !terrainCompiles.ContainsKey(t)));
         terrainsToRedraw.Clear();
@@ -300,6 +305,24 @@ public partial class LevelEditor
         // (once none fails, what it said of the last that did is cleared)
         if (problem is not null) StatusBar_LeftMostText.Text = terrainProblemShown = problem;
         else if (terrainProblemShown is not null && StatusBar_LeftMostText.Text == terrainProblemShown) StatusBar_LeftMostText.Text = terrainProblemShown = null;
+    }
+
+    /// <summary>Stops and disposes terrain preview compiles/builds belonging to a closed file so they cannot leak when no preview refresh runs.</summary>
+    private void DropTerrainPreviewsOf(IMEPackage package)
+    {
+        foreach (var terrain in terrainCompiles.Keys.Where(t => t.FileRef == package).ToList()) StopTerrainCompile(terrain);
+        var retired = new List<(IMEPackage Package, IMEPackage Level, IDisposable Owner)>();
+        foreach (var terrain in terrainPreviews.Keys.Where(t => t.FileRef == package).ToList())
+        {
+            if (terrainPreviews.Remove(terrain, out var old))
+                retired.Add((old.Build.Package, package, old.Build));
+        }
+        terrainsToRedraw.RemoveWhere(t => t.FileRef == package);
+        if (retired.Count > 0)
+        {
+            RenderContext.TerrainSubstitutes = terrainPreviews.ToDictionary(p => p.Key, p => p.Value.Substitute);
+            ReleaseMaterialPackages(retired);
+        }
     }
 
     //compiles terrain's preview from build, in the background, after those before it; once it's done, it's drawn with it, unless it was stopped

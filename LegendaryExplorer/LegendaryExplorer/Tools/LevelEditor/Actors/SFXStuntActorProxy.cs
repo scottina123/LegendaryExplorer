@@ -32,7 +32,7 @@ public class SFXStuntActorProxy : ActorProxy
 
     private void ApplyDefaultBodyTranslation()
     {
-        if (BodyMesh.Translation == Vector3.Zero)
+        if (BodyMesh is not null && BodyMesh.Translation == Vector3.Zero)
         {
             //from the defaultproperties, which condenseproperties currently does not fetch
             BodyMesh.Translation = new Vector3(0, 0, -88);

@@ -262,31 +262,36 @@ namespace LegendaryExplorerCore.Shaders
             }
         }
 
+        private static readonly object[] OffsetLocks = Enumerable.Range(0, 9).Select(_ => new object()).ToArray();
+
         private static void PopulateOffsets(MEGame game, int offsetOfShaderCacheOffset)
         {
             string filePath = ShaderFilePath(game);
             if (File.Exists(filePath))
             {
-                Dictionary<Guid, int> offsetDict = game switch
+                int gameIndex = (int)game;
+                if ((uint)gameIndex >= OffsetLocks.Length) return;
+                lock (OffsetLocks[gameIndex])
                 {
-                    MEGame.ME3 => ME3ShaderOffsets ??= [],
-                    MEGame.ME2 => ME2ShaderOffsets ??= [],
-                    MEGame.ME1 => ME1ShaderOffsets ??= [],
-                    MEGame.LMP => LMPShaderOffsets ??= [],
-                    MEGame.LE3 => LE3ShaderOffsets ??= [],
-                    MEGame.LE2 => LE2ShaderOffsets ??= [],
-                    MEGame.LE1 => LE1ShaderOffsets ??= [],
-                    _ => null
-                };
-                if (offsetDict == null) return;
-                lock (offsetDict)
-                {
+                    Dictionary<Guid, int> offsetDict = game switch
+                    {
+                        MEGame.ME3 => ME3ShaderOffsets ??= [],
+                        MEGame.ME2 => ME2ShaderOffsets ??= [],
+                        MEGame.ME1 => ME1ShaderOffsets ??= [],
+                        MEGame.LMP => LMPShaderOffsets ??= [],
+                        MEGame.LE3 => LE3ShaderOffsets ??= [],
+                        MEGame.LE2 => LE2ShaderOffsets ??= [],
+                        MEGame.LE1 => LE1ShaderOffsets ??= [],
+                        _ => null
+                    };
+                    if (offsetDict == null) return;
                     long fileSize = File.GetSize(filePath);
 
-                    if (offsetDict.Count > 0 && fileSize == CachedRefShaderCacheSize[(int)game])
+                    if (offsetDict.Count > 0 && fileSize == CachedRefShaderCacheSize[gameIndex])
                     {
                         return;
                     }
+                    offsetDict.Clear();
                     //do not change the filestream creation options without testing what effect it has on the runtime of this method
                     //default File.OpenRead is 10x slower than this. (keep in mind OS file caching when testing)
                     using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 100, FileOptions.SequentialScan);
@@ -294,14 +299,14 @@ namespace LegendaryExplorerCore.Shaders
                     int binaryOffset = fs.ReadInt32() + 12;
                     fs.JumpTo(binaryOffset);
                     fs.Skip(1);
-                    OffsetOfShaderTypeCRCMap[(int)game] = (int)fs.Position;
+                    OffsetOfShaderTypeCRCMap[gameIndex] = (int)fs.Position;
                     int nameCount = fs.ReadInt32();
                     fs.Skip(nameCount * 12);
                     if (game is not MEGame.ME2)
                     {
                         if (game is MEGame.ME1)
                         {
-                            OffsetOfVertexFactoryTypeCRCMap[(int)game] = (int)fs.Position;
+                            OffsetOfVertexFactoryTypeCRCMap[gameIndex] = (int)fs.Position;
                         }
                         nameCount = fs.ReadInt32();
                         fs.Skip(nameCount * 12);
@@ -313,13 +318,13 @@ namespace LegendaryExplorerCore.Shaders
                         fs.Skip(8);
                         Guid shaderGuid = fs.ReadGuid();
                         int shaderEndOffset = fs.ReadInt32();
-                        offsetDict.Add(shaderGuid, (int)fs.Position + 2);
+                        offsetDict.TryAdd(shaderGuid, (int)fs.Position + 2);
                         fs.Skip(shaderEndOffset - fs.Position);
                     }
 
                     if (game != MEGame.ME1)
                     {
-                        OffsetOfVertexFactoryTypeCRCMap[(int)game] = (int)fs.Position;
+                        OffsetOfVertexFactoryTypeCRCMap[gameIndex] = (int)fs.Position;
                         nameCount = fs.ReadInt32();
                         fs.Skip(nameCount * 12);
                     }
@@ -347,7 +352,7 @@ namespace LegendaryExplorerCore.Shaders
                             LE1MaterialShaderMapsOffset = (int)fs.Position;
                             break;
                     }
-                    CachedRefShaderCacheSize[(int)game] = fileSize;
+                    CachedRefShaderCacheSize[gameIndex] = fileSize;
                 }
             }
         }
@@ -707,6 +712,125 @@ namespace LegendaryExplorerCore.Shaders
                 return shaders;
             }
             return null;
+        }
+
+        /// <summary>
+        /// Reads a material shader map and its requested shaders from the reference shader cache in a single file open,
+        /// skipping the unused CRC maps. Optional callbacks allow callers to reuse already-parsed maps and shaders.
+        /// </summary>
+        public static (MaterialShaderMap ShaderMap, Shader[] Shaders) GetMaterialShaderMapAndShaders(
+            MEGame game,
+            StaticParameterSet staticParameterSet,
+            bool vertexFactoryShaders,
+            string[] shaderTypes,
+            string vertexFactoryType = "FLocalVertexFactory",
+            MaterialShaderMap cachedShaderMap = null,
+            Func<Guid, Shader> getCachedShader = null,
+            Action<Guid, Shader> cacheShader = null)
+        {
+            var shaders = new Shader[shaderTypes.Length];
+            if (staticParameterSet is null && cachedShaderMap is null)
+            {
+                return (null, shaders);
+            }
+
+            // Fast path: if the caller already cached the shader map and every requested shader, skip opening the file entirely.
+            if (cachedShaderMap is not null)
+            {
+                var cachedRefs = FindShaderRefs(cachedShaderMap, vertexFactoryShaders, vertexFactoryType);
+                if (cachedRefs is null)
+                {
+                    return (cachedShaderMap, shaders);
+                }
+                if (getCachedShader is not null)
+                {
+                    bool allFound = true;
+                    for (int i = 0; i < shaderTypes.Length; i++)
+                    {
+                        if (cachedRefs.TryGetValue(shaderTypes[i], out ShaderReference shaderRef))
+                        {
+                            if (getCachedShader(shaderRef.Id) is { } cached)
+                            {
+                                shaders[i] = cached;
+                            }
+                            else
+                            {
+                                allFound = false;
+                            }
+                        }
+                    }
+                    if (allFound)
+                    {
+                        return (cachedShaderMap, shaders);
+                    }
+                }
+            }
+
+            string filePath = ShaderFilePath(game);
+            if (!File.Exists(filePath))
+            {
+                return (cachedShaderMap, shaders);
+            }
+
+            using FileStream fs = File.OpenRead(filePath);
+            IMEPackage shaderCachePackage = GetShaderCachePackage(game, fs);
+            int offsetOfShaderCacheOffset = shaderCachePackage.ExportOffset + 36;
+            PopulateOffsets(game, offsetOfShaderCacheOffset);
+
+            var sc = new SerializingContainer(fs, shaderCachePackage, true);
+            MaterialShaderMap msm = cachedShaderMap;
+            if (msm is null)
+            {
+                if (GetMaterialShaderMapOffsets(game, sc, fs.Length, null).TryGetValue(staticParameterSet, out int msmOffset))
+                {
+                    sc.ms.JumpTo(msmOffset);
+                    sc.Serialize(ref msm);
+                }
+            }
+
+            if (FindShaderRefs(msm, vertexFactoryShaders, vertexFactoryType) is { } refs)
+            {
+                Dictionary<Guid, int> offsets = ShaderOffsets(game);
+                for (int i = 0; i < shaderTypes.Length; i++)
+                {
+                    if (shaders[i] is not null) continue;
+                    if (refs.TryGetValue(shaderTypes[i], out ShaderReference shaderRef))
+                    {
+                        if (getCachedShader?.Invoke(shaderRef.Id) is { } cached)
+                        {
+                            shaders[i] = cached;
+                            continue;
+                        }
+                        if (offsets is not null && offsets.TryGetValue(shaderRef.Id, out int offset))
+                        {
+                            sc.ms.JumpTo(offset - 0x1E); // offset is to the bytecode, not the start of the shader structure.
+                            Shader shader = null;
+                            sc.Serialize(ref shader);
+                            shaders[i] = shader;
+                            if (shader is not null)
+                            {
+                                cacheShader?.Invoke(shaderRef.Id, shader);
+                            }
+                        }
+                    }
+                }
+            }
+
+            return (msm, shaders);
+
+            static UMultiMap<NameReference, ShaderReference> FindShaderRefs(MaterialShaderMap shaderMap, bool vfShaders, string vfType)
+            {
+                if (shaderMap is null) return null;
+                if (!vfShaders) return shaderMap.Shaders;
+                foreach (MeshShaderMap meshShaderMap in shaderMap.MeshShaderMaps)
+                {
+                    if (meshShaderMap.VertexFactoryType.Name == vfType)
+                    {
+                        return meshShaderMap.Shaders;
+                    }
+                }
+                return null;
+            }
         }
     }
 }

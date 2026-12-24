@@ -41,9 +41,17 @@ namespace LegendaryExplorerCore.Unreal.Classes
         /// <summary>Reads a material and the chain of materials it inherits from, most derived first</summary>
         /// <param name="child">The instance it's read as the parent of, as it is in its package (not what's read in its place); null for the first</param>
         protected void ReadMaterial(ExportEntry export, PackageCache assetCache, bool resolveImports, ExportEntry child = null)
+            => ReadMaterialCore(export, assetCache, resolveImports, child, null);
+
+        private void ReadMaterialCore(ExportEntry export, PackageCache assetCache, bool resolveImports, ExportEntry child, HashSet<ExportEntry> visited)
         {
+            if (export is null) return;
             var own = export;
             if (substitute is not null) export = substitute(export, child);
+            if (export is null) return;
+            visited ??= [];
+            if (!visited.Add(export)) return;
+
             if (export.ClassName is "Material" or "DecalMaterial")
             {
                 var parsedMaterial = ObjectBinary.From<Material>(export);
@@ -58,9 +66,9 @@ namespace LegendaryExplorerCore.Unreal.Classes
                     if (baseProp.Value > 0)
                     {
                         // Local export
-                        ReadMaterial(export.FileRef.GetUExport(baseProp.Value), assetCache, resolveImports, own);
+                        ReadMaterialCore(export.FileRef.GetUExport(baseProp.Value), assetCache, resolveImports, own, visited);
                     }
-                    else
+                    else if (baseProp.Value < 0)
                     {
                         ImportEntry ie = export.FileRef.GetImport(baseProp.Value);
                         if (resolveImports)
@@ -68,7 +76,7 @@ namespace LegendaryExplorerCore.Unreal.Classes
                             var externalEntry = EntryImporter.ResolveImport(ie, assetCache);
                             if (externalEntry != null)
                             {
-                                ReadMaterial(externalEntry, assetCache, resolveImports, own);
+                                ReadMaterialCore(externalEntry, assetCache, resolveImports, own, visited);
                             }
                         }
                         else
@@ -94,9 +102,9 @@ namespace LegendaryExplorerCore.Unreal.Classes
                     if (parentObjProp.Value > 0)
                     {
                         // Local export
-                        ReadMaterial(export.FileRef.GetUExport(parentObjProp.Value), assetCache, resolveImports, own);
+                        ReadMaterialCore(export.FileRef.GetUExport(parentObjProp.Value), assetCache, resolveImports, own, visited);
                     }
-                    else
+                    else if (parentObjProp.Value < 0)
                     {
                         ImportEntry ie = export.FileRef.GetImport(parentObjProp.Value);
                         if (resolveImports)
@@ -104,7 +112,7 @@ namespace LegendaryExplorerCore.Unreal.Classes
                             var externalEntry = EntryImporter.ResolveImport(ie, assetCache);
                             if (externalEntry != null)
                             {
-                                ReadMaterial(externalEntry, assetCache, resolveImports, own);
+                                ReadMaterialCore(externalEntry, assetCache, resolveImports, own, visited);
                             }
                         }
                         else
@@ -135,8 +143,7 @@ namespace LegendaryExplorerCore.Unreal.Classes
                 foreach (var param in textureparams)
                 {
                     var paramValue = param.GetProp<ObjectProperty>("ParameterValue");
-                    var texntry = matInst.FileRef.GetEntry(paramValue.Value);
-                    if (texntry is not null)
+                    if (paramValue is { Value: not 0 } && matInst.FileRef.GetEntry(paramValue.Value) is { } texntry)
                     {
                         Textures.Add(texntry);
                     }
@@ -147,8 +154,7 @@ namespace LegendaryExplorerCore.Unreal.Classes
             {
                 foreach (var obj in textures)
                 {
-                    var texntry = matInst.FileRef.GetEntry(obj.Value);
-                    if (texntry is not null)
+                    if (obj.Value != 0 && matInst.FileRef.GetEntry(obj.Value) is { } texntry)
                     {
                         Textures.Add(texntry);
                     }

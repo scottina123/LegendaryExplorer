@@ -108,10 +108,12 @@ public partial class LevelEditor
             await previous;
             await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
             if (!Current()) return;
-            // A save writes the offsets that copying a package does
-            if (SavingFiles.Count > 0)
+            // A save writes the offsets that copying a package does, and background loads/refreshes read packages concurrently
+            if (SavingFiles.Count > 0 || IsBusy || PreviewRefreshInProgress)
             {
-                ScanSummary = "A level is being saved. Scan again once it's saved.";
+                ScanSummary = SavingFiles.Count > 0
+                    ? "A level is being saved. Scan again once it's saved."
+                    : "The Level Editor is busy. Scan again once the current operation finishes.";
                 return;
             }
             copies = LevelScan.Copy(OpenFiles.ToList());

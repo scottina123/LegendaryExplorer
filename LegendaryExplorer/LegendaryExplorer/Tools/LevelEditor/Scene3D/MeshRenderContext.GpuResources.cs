@@ -189,8 +189,9 @@ public partial class MeshRenderContext
         return samplerState;
     }
 
-    private readonly ConcurrentDictionary<Guid, (VertexShader Shader, InputLayout InputLayout)> VertexShaderCache = new();
-    private readonly ConcurrentDictionary<Guid, PixelShader> PixelShaderCache = new();
+    private readonly ConcurrentDictionary<Guid, Lazy<(VertexShader Shader, InputLayout InputLayout)>> VertexShaderCache = new();
+    private readonly ConcurrentDictionary<Guid, Lazy<PixelShader>> PixelShaderCache = new();
+    private volatile bool gpuShadersDisposed;
     //compiled for shadow depth vertex shaders, which material instances without a static permutation share with their parent. A null value is one that can't be matched
     private readonly ConcurrentDictionary<Guid, Lazy<byte[]>> DepthPixelShaderByteCodes = new();
 
@@ -229,6 +230,7 @@ public partial class MeshRenderContext
 
     public override void CreateResources()
     {
+        gpuShadersDisposed = false;
         base.CreateResources();
 
         SampleCount = GetSupportedSampleCount();
@@ -371,7 +373,8 @@ public partial class MeshRenderContext
 
 
         using var factory = new D2D.Factory(D2D.FactoryType.SingleThreaded, App.IsDebug ? D2D.DebugLevel.Information : D2D.DebugLevel.None);
-        RenderTarget2D = new D2D.RenderTarget(factory, newBackBuffer.QueryInterface<Surface>(), new D2D.RenderTargetProperties(new D2D.PixelFormat(Format.Unknown, D2D.AlphaMode.Premultiplied)));
+        using var backBufferSurface = newBackBuffer.QueryInterface<Surface>();
+        RenderTarget2D = new D2D.RenderTarget(factory, backBufferSurface, new D2D.RenderTargetProperties(new D2D.PixelFormat(Format.Unknown, D2D.AlphaMode.Premultiplied)));
         statsTextBrush = new D2D.SolidColorBrush(RenderTarget2D, new RawColor4(1, 1, 1, 1), new D2D.BrushProperties { Opacity = 1 });
         statsShadowBrush = new D2D.SolidColorBrush(RenderTarget2D, new RawColor4(0, 0, 0, 1), new D2D.BrushProperties { Opacity = 1 });
         errorTextBrush = new D2D.SolidColorBrush(RenderTarget2D, GetErrorTextColor(ThemeManager.IsDarkTheme), new D2D.BrushProperties { Opacity = 1 });
@@ -398,8 +401,8 @@ public partial class MeshRenderContext
 
     public override void DisposeSizeDependentResources()
     {
-        ImmediateContext.OutputMerger.SetRenderTargets((RenderTargetView)null);
-        BackbufferView.Dispose();
+        ImmediateContext?.OutputMerger.SetRenderTargets((RenderTargetView)null);
+        BackbufferView?.Dispose();
         BackbufferView = null;
         SceneColorCopyTarget?.Dispose();
         SceneColorCopyTarget = null;
@@ -414,13 +417,13 @@ public partial class MeshRenderContext
         SceneColorView = null;
         SceneColor?.Dispose();
         SceneColor = null;
-        LightAttenuations.DisposeSizeDependentResources();
+        LightAttenuations?.DisposeSizeDependentResources();
         DisposeEffectsDepthCopy();
         DepthBufferResourceView?.Dispose();
         DepthBufferResourceView = null;
-        DepthBufferView.Dispose();
+        DepthBufferView?.Dispose();
         DepthBufferView = null;
-        DepthBuffer.Dispose();
+        DepthBuffer?.Dispose();
         DepthBuffer = null;
         HitBufferView?.Dispose();
         HitBufferView = null;
@@ -432,15 +435,25 @@ public partial class MeshRenderContext
         HitBufferResolvedView = null;
         HitBuffer?.Dispose();
         HitBuffer = null;
-        RenderTarget2D.Dispose();
+        RenderTarget2D?.Dispose();
+        RenderTarget2D = null;
         statsTextFormat?.Dispose();
+        statsTextFormat = null;
         errorTextFormat?.Dispose();
+        errorTextFormat = null;
         labelTextFormat?.Dispose();
+        labelTextFormat = null;
         statsTextBrush?.Dispose();
+        statsTextBrush = null;
         statsShadowBrush?.Dispose();
+        statsShadowBrush = null;
         errorTextBrush?.Dispose();
+        errorTextBrush = null;
         labelTextBrush?.Dispose();
+        labelTextBrush = null;
         labelBackgroundBrush?.Dispose();
+        labelBackgroundBrush = null;
+        DisposeLetterboxBrush();
         base.DisposeSizeDependentResources();
     }
 
@@ -496,6 +509,7 @@ public partial class MeshRenderContext
         LightAttenuations.Dispose();
         FillRasterizerState?.Dispose();
         WireframeRasterizerState?.Dispose();
+        ClearCachedGpuShaders(markDisposed: true);
         EmptyCaches();
         base.DisposeResources();
     }
@@ -528,47 +542,115 @@ public partial class MeshRenderContext
             _ => new Lazy<byte[]>(() => LightAttenuationRenderer.DepthPixelShaderByteCode(vertexShader.ShaderByteCode))).Value;
     }
 
-    // Cache hits do not take a lock. Creation is serialized to avoid duplicate D3D resources
-    // when the background shader loader and render thread request the same shader.
+    private void ClearCachedGpuShaders(bool markDisposed)
+    {
+        if (markDisposed) gpuShadersDisposed = true;
+        foreach (var kvp in VertexShaderCache.ToArray())
+        {
+            if (VertexShaderCache.TryRemove(kvp.Key, out var lazy) && lazy.IsValueCreated)
+            {
+                try
+                {
+                    var (shader, layout) = lazy.Value;
+                    shader?.Dispose();
+                    layout?.Dispose();
+                }
+                catch { }
+            }
+        }
+        foreach (var kvp in PixelShaderCache.ToArray())
+        {
+            if (PixelShaderCache.TryRemove(kvp.Key, out var lazy) && lazy.IsValueCreated)
+            {
+                try
+                {
+                    lazy.Value?.Dispose();
+                }
+                catch { }
+            }
+        }
+    }
+
+    // Cache hits do not take a lock. Per-key Lazy allows distinct shaders to compile in parallel across threads
+    // while preventing duplicate D3D resources for the same shader GUID.
     /// <param name="inputElements">The vertex streams the shader reads. By default <see cref="LEVertex"/> and <see cref="MeshStaticLighting"/>'s streams,
     /// which FLocalVertexFactory shaders take. A shader is always given the layout it was first cached with</param>
     public (VertexShader, InputLayout) GetCachedVertexShader(Guid id, byte[] shaderBytecode, InputElement[] inputElements = null)
     {
-        if (VertexShaderCache.TryGetValue(id, out var cached)) return cached;
-        lock (VertexShaderCache)
+        ObjectDisposedException.ThrowIf(gpuShadersDisposed || Device is null, this);
+        if (VertexShaderCache.TryGetValue(id, out var existing)) return existing.Value;
+
+        var device = Device;
+        var created = new Lazy<(VertexShader, InputLayout)>(() =>
         {
-            if (!VertexShaderCache.TryGetValue(id, out cached))
+            ObjectDisposedException.ThrowIf(gpuShadersDisposed || device.IsDisposed, this);
+            var shader = new VertexShader(device, shaderBytecode);
+            InputLayout inputLayout;
+            try
             {
-                var shader = new VertexShader(Device, shaderBytecode);
-                InputLayout inputLayout;
-                try
-                {
-                    inputLayout = new InputLayout(Device, shaderBytecode, inputElements ?? [.. LEVertex.InputElements, .. MeshStaticLighting.InputElements]);
-                }
-                catch
-                {
-                    shader.Dispose();
-                    throw;
-                }
-                cached = (shader, inputLayout);
-                VertexShaderCache[id] = cached;
+                inputLayout = new InputLayout(device, shaderBytecode, inputElements ?? [.. LEVertex.InputElements, .. MeshStaticLighting.InputElements]);
             }
-            return cached;
+            catch
+            {
+                shader.Dispose();
+                throw;
+            }
+            return (shader, inputLayout);
+        }, LazyThreadSafetyMode.ExecutionAndPublication);
+
+        var entry = VertexShaderCache.GetOrAdd(id, created);
+        try
+        {
+            var result = entry.Value;
+            if (gpuShadersDisposed)
+            {
+                if (VertexShaderCache.TryRemove(new KeyValuePair<Guid, Lazy<(VertexShader, InputLayout)>>(id, entry)))
+                {
+                    result.Shader.Dispose();
+                    result.InputLayout.Dispose();
+                }
+                throw new ObjectDisposedException(nameof(MeshRenderContext));
+            }
+            return result;
+        }
+        catch
+        {
+            VertexShaderCache.TryRemove(new KeyValuePair<Guid, Lazy<(VertexShader, InputLayout)>>(id, entry));
+            throw;
         }
     }
 
     public PixelShader GetCachedPixelShader(Guid id, byte[] shaderBytecode)
     {
-        if (PixelShaderCache.TryGetValue(id, out PixelShader shader)) return shader;
-        lock (PixelShaderCache)
+        ObjectDisposedException.ThrowIf(gpuShadersDisposed || Device is null, this);
+        if (PixelShaderCache.TryGetValue(id, out var existing)) return existing.Value;
+
+        var device = Device;
+        var created = new Lazy<PixelShader>(() =>
         {
-            if (!PixelShaderCache.TryGetValue(id, out shader))
+            ObjectDisposedException.ThrowIf(gpuShadersDisposed || device.IsDisposed, this);
+            //The game's bytecode is used as-is. Base pass shaders write 0 to alpha; materials mask that out with their blend state.
+            return new PixelShader(device, shaderBytecode);
+        }, LazyThreadSafetyMode.ExecutionAndPublication);
+
+        var entry = PixelShaderCache.GetOrAdd(id, created);
+        try
+        {
+            var result = entry.Value;
+            if (gpuShadersDisposed)
             {
-                //The game's bytecode is used as-is. Base pass shaders write 0 to alpha; materials mask that out with their blend state.
-                shader = new PixelShader(Device, shaderBytecode);
-                PixelShaderCache[id] = shader;
+                if (PixelShaderCache.TryRemove(new KeyValuePair<Guid, Lazy<PixelShader>>(id, entry)))
+                {
+                    result.Dispose();
+                }
+                throw new ObjectDisposedException(nameof(MeshRenderContext));
             }
-            return shader;
+            return result;
+        }
+        catch
+        {
+            PixelShaderCache.TryRemove(new KeyValuePair<Guid, Lazy<PixelShader>>(id, entry));
+            throw;
         }
     }
 
@@ -587,12 +669,21 @@ public partial class MeshRenderContext
         return entry;
     }
 
-    private Texture2D CreateWhiteTexture()
+    private unsafe Texture2D CreateWhiteTexture()
     {
-        var tex = new Texture2D(Device, new Texture2DDescription { Width = 1, Height = 1, MipLevels = 1, ArraySize = 1, Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0), BindFlags = BindFlags.ShaderResource });
         int white = -1;
-        ImmediateContext.UpdateSubresource(ref white, tex, rowPitch: 4);
-        return tex;
+        var desc = new Texture2DDescription
+        {
+            Width = 1,
+            Height = 1,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.R8G8B8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Immutable,
+            BindFlags = BindFlags.ShaderResource
+        };
+        return new Texture2D(Device, desc, new SharpDX.DataRectangle((IntPtr)(&white), 4));
     }
 
     private Texture2D CreateWhiteTextureCube()

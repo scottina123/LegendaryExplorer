@@ -105,9 +105,11 @@ public partial class LevelEditor
 
     private void UnloadPropertyTabs()
     {
-        if (_selectedPropertiesExport is null && PropertiesExportList.Count == 0) return;
+        if (_selectedPropertiesExport is null && _selectedPropertiesExportPackage is null && PropertiesExportList.Count == 0) return;
         PropertiesExportList.Clear();
         _selectedPropertiesExport = null;
+        _selectedPropertiesExportPackage = null;
+        _selectedPropertiesExportUIndex = 0;
         OnPropertyChanged(nameof(SelectedPropertiesExport));
         LevelEditorInterpreter?.UnloadExport();
         LevelEditorMetadata?.UnloadExport();
@@ -374,7 +376,7 @@ public partial class LevelEditor
 
     private void LightRadiusScrubThumb_DragStarted(object sender, DragStartedEventArgs e)
     {
-        if (SelectedActor is null || SelectedActor.IsReadOnly || !SelectedActor.HasLightRadius)
+        if (!CanMutateScene || SelectedActor is null || SelectedActor.IsReadOnly || !SelectedActor.HasLightRadius)
         {
             e.Handled = true;
             return;
@@ -386,7 +388,7 @@ public partial class LevelEditor
 
     private void LightRadiusScrubThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
-        if (SelectedActor is null || SelectedActor.IsReadOnly || !double.IsFinite(e.HorizontalChange)) return;
+        if (!CanMutateScene || SelectedActor is null || SelectedActor.IsReadOnly || !double.IsFinite(e.HorizontalChange)) return;
 
         double horizontalChange = e.HorizontalChange - _lightRadiusScrubPreviousHorizontalChange;
         _lightRadiusScrubPreviousHorizontalChange = e.HorizontalChange;
@@ -404,7 +406,7 @@ public partial class LevelEditor
 
     private void LightBrightnessScrubThumb_DragStarted(object sender, DragStartedEventArgs e)
     {
-        if (SelectedActor is null || SelectedActor.IsReadOnly || !SelectedActor.HasLightSettings)
+        if (!CanMutateScene || SelectedActor is null || SelectedActor.IsReadOnly || !SelectedActor.HasLightSettings)
         {
             e.Handled = true;
             return;
@@ -416,7 +418,7 @@ public partial class LevelEditor
 
     private void LightBrightnessScrubThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
-        if (SelectedActor is null || SelectedActor.IsReadOnly || !SelectedActor.HasLightSettings || !double.IsFinite(e.HorizontalChange)) return;
+        if (!CanMutateScene || SelectedActor is null || SelectedActor.IsReadOnly || !SelectedActor.HasLightSettings || !double.IsFinite(e.HorizontalChange)) return;
 
         double horizontalChange = e.HorizontalChange - _lightBrightnessScrubPreviousHorizontalChange;
         _lightBrightnessScrubPreviousHorizontalChange = e.HorizontalChange;
@@ -433,7 +435,7 @@ public partial class LevelEditor
 
     private void LightValueDial_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (SelectedActor is null || SelectedActor.IsReadOnly || !SelectedActor.HasConeAngles) return;
+        if (!CanMutateScene || SelectedActor is null || SelectedActor.IsReadOnly || !SelectedActor.HasConeAngles) return;
 
         _lightValueDialPreviousAngle = GetActorRotationDialPointerAngle(e.GetPosition(LightValueDial));
         _lightValueDialAccumulator = 0;
@@ -443,7 +445,7 @@ public partial class LevelEditor
 
     private void LightValueDial_MouseMove(object sender, MouseEventArgs e)
     {
-        if (!_lightValueDialDragging || SelectedActor is null || e.LeftButton != MouseButtonState.Pressed) return;
+        if (!_lightValueDialDragging || !CanMutateScene || SelectedActor is null || SelectedActor.IsReadOnly || e.LeftButton != MouseButtonState.Pressed) return;
 
         double pointerAngle = GetActorRotationDialPointerAngle(e.GetPosition(LightValueDial));
         double angleDelta = NormalizeActorRotationDialAngle(pointerAngle - _lightValueDialPreviousAngle);
@@ -501,7 +503,7 @@ public partial class LevelEditor
 
     private void AddOtherLevel_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedActor is null) return;
+        if (!CanMutateScene || SelectedActor is null) return;
         string levelName = NewOtherLevel_TextBox.Text?.Trim();
         if (string.IsNullOrEmpty(levelName)) return;
         SelectedActor.AddOtherLevelToAffect(levelName);
@@ -510,7 +512,7 @@ public partial class LevelEditor
 
     private void RemoveOtherLevel_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedActor is null || OtherLevelsListBox.SelectedItem is not string selectedLevel) return;
+        if (!CanMutateScene || SelectedActor is null || OtherLevelsListBox.SelectedItem is not string selectedLevel) return;
         SelectedActor.RemoveOtherLevelFromAffect(selectedLevel);
     }
 

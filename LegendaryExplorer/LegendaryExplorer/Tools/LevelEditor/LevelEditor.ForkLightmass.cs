@@ -248,7 +248,7 @@ public partial class LevelEditor
 
     private async Task GenerateStaticLightingForActor(ActorProxy actor, int textureResolution, StaticLightingMappingMode mappingMode)
     {
-        if (actor is null || actor.IsReadOnly || IsBusy) return;
+        if (actor is null || actor.IsDraft || actor.Export is null || actor.IsReadOnly || !CanMutateScene) return;
 
         StaticMeshComponentProxy[] components = GetStaticLightingComponents(actor);
         if (components.Length == 0)
@@ -359,6 +359,11 @@ public partial class LevelEditor
                                   storageDescription + "\n\nThe packages remain unsaved until you use Save, but TFC data is appended during generation.";
             if (MessageBox.Show(this, confirmation, dialogTitle, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
+            if (!CanMutateScene || PreviewClosed) return;
+            if (isSingleActor && (targetActor.IsDisposed || targetActor.IsDraft || targetActor.Export is null || targetActor.OwningFile is not { IsReadOnly: false, IsDisposed: false } liveFile || !OpenFiles.Contains(liveFile)))
+                return;
+            targetFiles = targetFiles.Where(file => !file.IsDisposed && !file.IsReadOnly && OpenFiles.Contains(file)).ToArray();
+            if (targetFiles.Length == 0) return;
 
             SetBusy("Collecting static meshes and lights from loaded levels...");
             busy = true;

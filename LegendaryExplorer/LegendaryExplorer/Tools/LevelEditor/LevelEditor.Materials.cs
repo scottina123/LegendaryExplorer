@@ -780,7 +780,8 @@ public partial class LevelEditor
     {
         if (PreviewClosed || ActiveMaterialSession is not { } session) return;
         int request = ++livePreviewRequest;
-        if (preview is not { Edited: { } edited, Preview: { } shown })
+        if (preview is not { Edited: { } edited, Preview: { } shown }
+            || (session.Drawn is null && session.Workspace.PublishedCopyOf(edited) is null))
         {
             SetLivePreview(null, null, null);
             return;

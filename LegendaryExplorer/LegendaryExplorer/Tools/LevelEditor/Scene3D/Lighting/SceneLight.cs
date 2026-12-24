@@ -525,9 +525,14 @@ public sealed partial class SceneLight
                 }
                 else
                 {
+                    bool isLightClass = GlobalUnrealObjectInfo.IsA(actor.ClassName, "Light", pcc.Game);
+                    if (!isLightClass && GlobalUnrealObjectInfo.GetPropertyInfo(pcc.Game, "LightComponent", actor.ClassName) is null)
+                    {
+                        continue;
+                    }
                     var lightReference = actor.GetProperty<ObjectProperty>("LightComponent");
                     // Remember even an empty/disabled light actor, so assigning or enabling its component refreshes it.
-                    if (lightReference is not null || GlobalUnrealObjectInfo.IsA(actor.ClassName, "Light", pcc.Game))
+                    if (lightReference is not null || isLightClass)
                         trackDependency?.Invoke(actor);
                     if (lightReference?.ResolveToEntry(pcc) is ExportEntry lightComponent)
                         TryAdd(lightComponent, actor.ClassName, ActorUtils.GetLocalToWorld(actor));

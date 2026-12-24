@@ -69,14 +69,14 @@ public sealed class LightAssignmentHistory
     }
 
     /// <summary>Reads a package's source records. Parses every primitive, so callers shouldn't hold locks around it.</summary>
-    public static PackageRecords Read(IMEPackage package)
+    public static PackageRecords Read(IMEPackage package, Func<ExportEntry, StaticMeshComponent> getStaticMeshComponent = null)
     {
         var records = new PackageRecords(package);
         foreach (var export in package.Exports)
         {
             try
             {
-                foreach (var source in Sources(export))
+                foreach (var source in Sources(export, getStaticMeshComponent))
                 {
                     var record = PrimitiveLightAssignments.From(source);
                     records.Primitives[(source.Owner, source.Slot)] = record;
@@ -95,13 +95,13 @@ public sealed class LightAssignmentHistory
         return records;
     }
 
-    private static IEnumerable<LightmapRef> Sources(ExportEntry component)
+    private static IEnumerable<LightmapRef> Sources(ExportEntry component, Func<ExportEntry, StaticMeshComponent> getStaticMeshComponent)
     {
         switch (component.ClassName)
         {
             case "StaticMeshComponent":
             case "SplineMeshComponent":
-                var smc = component.GetBinaryData<StaticMeshComponent>();
+                var smc = getStaticMeshComponent is not null ? getStaticMeshComponent(component) : component.GetBinaryData<StaticMeshComponent>();
                 for (int i = 0; i < smc.LODData.Length; i++) yield return new(component, $"LOD{i}", smc.LODData[i].LightMap, smc);
                 break;
             case "ModelComponent":

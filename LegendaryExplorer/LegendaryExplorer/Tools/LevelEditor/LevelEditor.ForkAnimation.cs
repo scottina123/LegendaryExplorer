@@ -20,7 +20,37 @@ public partial class LevelEditor
 {
     //actors whose configured animation was looked for (each view once; a rebuilt view is a new one)
     private readonly ConditionalWeakTable<ActorProxy, object> animationConfiguredActors = new();
+    private static readonly ConditionalWeakTable<IMEPackage, AnimationChildLookup> AnimationChildLookups = new();
     private bool previewAnimationPassQueued;
+
+    private sealed class AnimationChildLookup(int exportCount, Dictionary<int, List<ExportEntry>> childrenByLink)
+    {
+        public int ExportCount { get; } = exportCount;
+        public Dictionary<int, List<ExportEntry>> ChildrenByLink { get; } = childrenByLink;
+    }
+
+    private static IReadOnlyList<ExportEntry> GetAnimationChildren(IMEPackage package, int parentUIndex)
+    {
+        if (package is null) return [];
+        if (!AnimationChildLookups.TryGetValue(package, out AnimationChildLookup lookup) || lookup.ExportCount != package.ExportCount)
+        {
+            var map = new Dictionary<int, List<ExportEntry>>();
+            foreach (ExportEntry export in package.Exports)
+            {
+                if (export.ClassName is "AnimNodeSequence" or "BioAnimNodeSequence" or "AnimSet" or "BioDynamicAnimSet" or "SFXModule_Gestures")
+                {
+                    if (!map.TryGetValue(export.idxLink, out List<ExportEntry> list))
+                    {
+                        map[export.idxLink] = list = [];
+                    }
+                    list.Add(export);
+                }
+            }
+            lookup = new AnimationChildLookup(package.ExportCount, map);
+            AnimationChildLookups.AddOrUpdate(package, lookup);
+        }
+        return lookup.ChildrenByLink.TryGetValue(parentUIndex, out List<ExportEntry> children) ? children : [];
+    }
 
     private void ForkActors_CollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
     {
@@ -96,8 +126,9 @@ public partial class LevelEditor
         ExportEntry animationNode = componentProperties.GetProp<ObjectProperty>("Animations") is { Value: not 0 } nodeReference
             ? nodeReference.ResolveToEntry(package) as ExportEntry
             : null;
-        animationNode ??= package.Exports.FirstOrDefault(export =>
-            export.idxLink == componentExport.UIndex && export.ClassName is "AnimNodeSequence" or "BioAnimNodeSequence");
+        IReadOnlyList<ExportEntry> componentChildren = GetAnimationChildren(package, componentExport.UIndex);
+        animationNode ??= componentChildren.FirstOrDefault(export =>
+            export.ClassName is "AnimNodeSequence" or "BioAnimNodeSequence");
         NameReference animationName = animationNode?.GetCondensedProperties().GetProp<NameProperty>("AnimSeqName")?.Value ?? NameReference.None;
 
         List<int> animSetReferences = componentProperties.GetProp<ArrayProperty<ObjectProperty>>("AnimSets")?
@@ -106,8 +137,8 @@ public partial class LevelEditor
             .ToList() ?? [];
         if (animSetReferences.Count == 0)
         {
-            animSetReferences.AddRange(package.Exports
-                .Where(export => export.idxLink == componentExport.UIndex && export.ClassName is "AnimSet" or "BioDynamicAnimSet")
+            animSetReferences.AddRange(componentChildren
+                .Where(export => export.ClassName is "AnimSet" or "BioDynamicAnimSet")
                 .Select(export => export.UIndex));
         }
         return CreatePreviewAnimation(package, animationName, animSetReferences);
@@ -128,7 +159,8 @@ public partial class LevelEditor
                 }
             }
         }
-        gestureModule ??= package.Exports.FirstOrDefault(export => export.idxLink == actorExport.UIndex && export.ClassName == "SFXModule_Gestures");
+        gestureModule ??= GetAnimationChildren(package, actorExport.UIndex)
+            .FirstOrDefault(export => export.ClassName == "SFXModule_Gestures");
 
         PropertyCollection gestureProperties = gestureModule?.GetCondensedProperties();
         NameReference animationName = gestureProperties?.GetProp<NameProperty>("m_nmDefaultPoseAnim")?.Value ?? NameReference.None;
@@ -139,8 +171,8 @@ public partial class LevelEditor
         }
         if (animSetReferences.Count == 0 && gestureModule is not null)
         {
-            animSetReferences.AddRange(package.Exports
-                .Where(export => export.idxLink == gestureModule.UIndex && export.ClassName is "AnimSet" or "BioDynamicAnimSet")
+            animSetReferences.AddRange(GetAnimationChildren(package, gestureModule.UIndex)
+                .Where(export => export.ClassName is "AnimSet" or "BioDynamicAnimSet")
                 .Select(export => export.UIndex));
         }
         return CreatePreviewAnimation(package, animationName, animSetReferences);

@@ -330,6 +330,7 @@ public partial class LevelEditor
 
     private async void SaveAllFiles()
     {
+        if (!CanChangeFiles) return;
         //(every file is read-only meanwhile, which a save would skip)
         if (IsMaterialEditing)
         {
@@ -351,20 +352,29 @@ public partial class LevelEditor
                     return;
             }
         }
+        if (!CanChangeFiles || IsMaterialEditing) return;
         if (!CanSaveLinkedFiles(LinkedEdits.FilesWithPendingEdits)) return;
-        foreach (var file in OpenFiles)
+        try
         {
-            if (!file.IsReadOnly && file.Package.IsModified)
+            foreach (var file in OpenFiles.ToList())
             {
-                //fork: warns when this isn't the highest mounted copy of the file
-                if (!await file.Package.SaveWithMountWarningAsync(this)) return;
+                if (!file.IsDisposed && !file.IsReadOnly && file.Package.IsModified)
+                {
+                    //fork: warns when this isn't the highest mounted copy of the file
+                    if (!await file.Package.SaveWithMountWarningAsync(this)) return;
+                }
             }
+            LinkedEdits.RemoveSavedGroups();
         }
-        LinkedEdits.RemoveSavedGroups();
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            MessageBox.Show(this, $"Could not save files:\n{ex.Message}", "Save All");
+        }
     }
 
     private async void SaveSingleFileExecute(object parameter)
     {
+        if (!CanChangeFiles) return;
         OpenLevelFile file = ResolveFileParameter(parameter);
         if (file is null) return;
         if (IsMaterialEditing)
@@ -388,13 +398,22 @@ public partial class LevelEditor
                     return;
             }
         }
+        if (!CanChangeFiles || IsMaterialEditing || !OpenFiles.Contains(file)) return;
         var filesToSave = LinkedEdits.GetLinkedFiles(file).ToList();
         if (!CanSaveLinkedFiles(filesToSave)) return;
-        foreach (var related in filesToSave)
+        try
         {
-            //fork: warns when this isn't the highest mounted copy of the file
-            if (!await related.Package.SaveWithMountWarningAsync(this)) return;
+            foreach (var related in filesToSave)
+            {
+                if (related.IsDisposed) continue;
+                //fork: warns when this isn't the highest mounted copy of the file
+                if (!await related.Package.SaveWithMountWarningAsync(this)) return;
+            }
+            LinkedEdits.RemoveSavedGroups();
         }
-        LinkedEdits.RemoveSavedGroups();
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            MessageBox.Show(this, $"Could not save {file.FileName}:\n{ex.Message}", $"Save {file.FileName}");
+        }
     }
 }

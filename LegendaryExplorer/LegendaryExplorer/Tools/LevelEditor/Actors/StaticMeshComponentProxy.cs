@@ -18,6 +18,8 @@ namespace LegendaryExplorer.Tools.LevelEditor;
 public partial class StaticMeshComponentProxy : MeshComponentProxy
 {
     private Mesh<WorldVertex> CollisionMesh;
+    private bool collisionMeshLoaded;
+    private bool isDeformed;
     private PreviewMeshDependencies Dependencies;
     private readonly ExportEntry bakedLighting;
 
@@ -350,7 +352,7 @@ public partial class StaticMeshComponentProxy : MeshComponentProxy
                     staticLighting.IsDeleted = IsDeleted;
                     //only light environments trace against the level's geometry. (UpdateSelfLocalToWorld adds it to the geometry)
                     //USplineMeshComponent::LineCheck never hits, so spline meshes don't block those traces
-                    if (MeshRenderContext.SupportsLightEnvironments(Export.Game) && deformation is null)
+                    if (MeshRenderContext.SupportsLightEnvironments(Export.Game) && deformation is null && staticLighting.CanBlockVisibilityTraces)
                     {
                         staticLighting.GeometryMesh = context.GetLevelGeometryMesh($"{meshExport.FileRef.FilePath}|{meshExport.UIndex}",
                             () => ReadLineCheckTriangles(stm), stm.kDOPTreeME3UDKLE);
@@ -363,9 +365,9 @@ public partial class StaticMeshComponentProxy : MeshComponentProxy
                     IsVolumetric = true;
                 }
             }
-            //a spline mesh's collision isn't deformed (and UE3 doesn't collide with it)
-            if (deformation is null)
-                CollisionMesh = context.GetStaticMeshCollision(stm);
+            // Collision geometry is only rendered in RenderPass.Collision, so defer building it until needed.
+            isDeformed = deformation is not null;
+            collisionMeshLoaded = false;
             UpdateSelfLocalToWorld();
         }
     }
@@ -384,6 +386,7 @@ public partial class StaticMeshComponentProxy : MeshComponentProxy
         ReleaseMesh();
         CollisionMesh?.Dispose();
         CollisionMesh = null;
+        collisionMeshLoaded = false;
         MeshIFP = null;
         IsVolumetric = false;
         ReadProperties();
@@ -427,6 +430,15 @@ public partial class StaticMeshComponentProxy : MeshComponentProxy
         if (!context.IsComponentVisible(this)) return;
         if (pass is RenderPass.Collision)
         {
+            if (!collisionMeshLoaded && !isDeformed && StaticMeshExport is { } meshExport)
+            {
+                collisionMeshLoaded = true;
+                CollisionMesh = context.GetStaticMeshCollision(context.GetStaticMesh(meshExport));
+                if (CollisionMesh is not null)
+                {
+                    CollisionMesh.LocalToWorld = LocalToWorld;
+                }
+            }
             if (CollisionMesh is not null)
             {
                 context.RenderMeshAsWireframe(CollisionMesh);
@@ -451,6 +463,10 @@ public partial class StaticMeshComponentProxy : MeshComponentProxy
         if (Mesh is not null)
         {
             Mesh.UpdateLocalToWorld(LocalToWorld);
+            if (RenderContext is LevelEditorRenderContext levelContext)
+            {
+                levelContext.NotifySceneGeometryChanged();
+            }
             if (StaticLighting is { GeometryMesh: not null, CanBlockVisibilityTraces: true })
             {
                 //it blocks light environments' visibility traces in its new place

@@ -33,10 +33,11 @@ public partial class LevelEditorRenderContext : IVfxDepthStateProvider
 
     public void RemoveHitProxy(IHitProxy hitProxy)
     {
-        if (hitProxy.HitID > 0)
+        if (hitProxy is not null && hitProxy.HitID >= 0
+            && HitProxies.TryGetAt(hitProxy.HitID, out var current) && ReferenceEquals(current, hitProxy))
         {
             HitProxies.RemoveAt(hitProxy.HitID);
-            hitProxy.HitID = 0;
+            hitProxy.HitID = BatchedPrimitives.NoHitId;
         }
     }
 

@@ -65,9 +65,17 @@ public sealed class TerrainStroke
     /// and TERRAIN_ZSCALE
     /// </summary>
     public static (float Inner, float Outer, float Strength) LocalBrush(float radius, float falloff, float strength, float deltaTime, float drawScale,
-        Vector3 drawScale3D) =>
-        (radius / MathF.Abs(drawScale3D.X) / drawScale, (radius + falloff) / MathF.Abs(drawScale3D.X) / drawScale,
-            strength * deltaTime / drawScale3D.Z / TerrainHeightField.ZScale);
+        Vector3 drawScale3D)
+    {
+        float scale = MathF.Abs(drawScale);
+        if (scale <= 1e-6f) scale = 1f;
+        float scaleX = MathF.Abs(drawScale3D.X);
+        if (scaleX <= 1e-6f) scaleX = 1f;
+        float scaleZ = MathF.Abs(drawScale3D.Z);
+        if (scaleZ <= 1e-6f) scaleZ = 1f;
+        return (radius / scaleX / scale, (radius + falloff) / scaleX / scale,
+            strength * deltaTime / scaleZ / TerrainHeightField.ZScale);
+    }
 
     /// <summary>
     /// Applies the tool once with the brush at <paramref name="localPosition"/> (terrain-local space), as FModeTool_Terrain::Tick and the tool's

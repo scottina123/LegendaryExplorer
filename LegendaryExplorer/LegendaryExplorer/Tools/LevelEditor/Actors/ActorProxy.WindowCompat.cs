@@ -81,7 +81,7 @@ public partial class ActorProxy
     #region Fork light settings
 
     private EditableLight WindowLight => (this as ILightProxy)?.Light;
-    private ExportEntry WindowLightComponent => WindowLight?.Component;
+    private ExportEntry WindowLightComponent => IsDraft ? null : WindowLight?.Component;
 
     /// <summary>Fork: whether the light has a bounced modulation color (LightEnv_BouncedModulationColor) to edit</summary>
     public virtual bool HasBouncedModulationColor => WindowLightComponent is not null;

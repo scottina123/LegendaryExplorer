@@ -311,6 +311,7 @@ public partial class LevelEditor
         }
 
         // Lights: their channels, shadows and Enabled are edited through upstream's EditableLight (undoable, committed with the other changes)
+        PropertyCollection lightingTargetProps = null;
         if (actor is ILightProxy { Light: { } light })
         {
             contextMenu.Items.Add(new Separator());
@@ -329,15 +330,19 @@ public partial class LevelEditor
         }
         else if (GetLightingChannelsTargetExport(actor) is { } lightingTargetExport)
         {
+            lightingTargetProps = lightingTargetExport.GetProperties();
             contextMenu.Items.Add(new Separator());
-            contextMenu.Items.Add(BuildLightingChannelsMenu(actor, lightingTargetExport, canEdit));
+            contextMenu.Items.Add(BuildLightingChannelsMenu(actor, lightingTargetExport, lightingTargetProps, canEdit));
         }
 
         ExportEntry smcExport = GetStaticMeshComponentExport(actor);
         if (smcExport is not null)
         {
-            if (GetCollisionMenu(actor, smcExport, canEdit) is { } collisionMenu) contextMenu.Items.Add(collisionMenu);
-            contextMenu.Items.Add(BuildShadowMenu(actor, smcExport, canEdit));
+            PropertyCollection smcProps = smcExport == GetLightingChannelsTargetExport(actor) && lightingTargetProps is not null
+                ? lightingTargetProps
+                : smcExport.GetProperties();
+            if (GetCollisionMenu(actor, smcExport, smcProps, canEdit) is { } collisionMenu) contextMenu.Items.Add(collisionMenu);
+            contextMenu.Items.Add(BuildShadowMenu(actor, smcExport, smcProps, canEdit));
 
             if (GetStaticLightingComponents(actor).Length > 0)
             {
@@ -540,9 +545,10 @@ public partial class LevelEditor
     }
 
     /// <summary>A mesh component's channels, written to its export (the preview refresh rereads it)</summary>
-    private MenuItem BuildLightingChannelsMenu(ActorProxy actor, ExportEntry componentExport, bool canEdit)
+    private MenuItem BuildLightingChannelsMenu(ActorProxy actor, ExportEntry componentExport, PropertyCollection props, bool canEdit)
     {
         var lightingChannelsMenu = new MenuItem { Header = "Lighting Channels", IsEnabled = canEdit };
+        StructProperty lightingChannels = props.GetProp<StructProperty>("LightingChannels");
 
         foreach ((string propertyName, string displayName) in LightingChannelMenuItems)
         {
@@ -550,7 +556,7 @@ public partial class LevelEditor
             {
                 Header = displayName,
                 IsCheckable = true,
-                IsChecked = GetLightingChannelValue(componentExport, propertyName),
+                IsChecked = GetLightingChannelValue(lightingChannels, propertyName),
                 IsEnabled = canEdit,
                 StaysOpenOnClick = true
             };
@@ -567,7 +573,7 @@ public partial class LevelEditor
                 {
                     Header = displayName,
                     IsCheckable = true,
-                    IsChecked = GetBoolPropertyValue(componentExport, propertyName),
+                    IsChecked = GetBoolPropertyValue(props, propertyName),
                     IsEnabled = canEdit,
                     StaysOpenOnClick = true
                 };
@@ -582,7 +588,7 @@ public partial class LevelEditor
         return lightingChannelsMenu;
     }
 
-    private MenuItem GetCollisionMenu(ActorProxy actor, ExportEntry componentExport, bool canEdit)
+    private MenuItem GetCollisionMenu(ActorProxy actor, ExportEntry componentExport, PropertyCollection props, bool canEdit)
     {
         var collisionMenu = new MenuItem { Header = "Collision", IsEnabled = canEdit };
         foreach ((string propertyName, string displayName) in CollisionMenuItems)
@@ -592,7 +598,7 @@ public partial class LevelEditor
             {
                 Header = displayName,
                 IsCheckable = true,
-                IsChecked = GetBoolPropertyValue(componentExport, propertyName),
+                IsChecked = GetBoolPropertyValue(props, propertyName),
                 IsEnabled = canEdit,
                 StaysOpenOnClick = true
             };
@@ -602,7 +608,7 @@ public partial class LevelEditor
         return collisionMenu.Items.Count > 0 ? collisionMenu : null;
     }
 
-    private MenuItem BuildShadowMenu(ActorProxy actor, ExportEntry componentExport, bool canEdit)
+    private MenuItem BuildShadowMenu(ActorProxy actor, ExportEntry componentExport, PropertyCollection props, bool canEdit)
     {
         var shadowMenu = new MenuItem { Header = "Shadow", IsEnabled = canEdit };
         foreach ((string propertyName, string displayName) in ShadowMenuItems)
@@ -611,7 +617,7 @@ public partial class LevelEditor
             {
                 Header = displayName,
                 IsCheckable = true,
-                IsChecked = GetBoolPropertyValue(componentExport, propertyName),
+                IsChecked = GetBoolPropertyValue(props, propertyName),
                 IsEnabled = canEdit,
                 StaysOpenOnClick = true
             };
@@ -635,9 +641,8 @@ public partial class LevelEditor
         write();
     }
 
-    private static bool GetLightingChannelValue(ExportEntry export, string propertyName)
+    private static bool GetLightingChannelValue(StructProperty lightingChannels, string propertyName)
     {
-        var lightingChannels = export.GetProperty<StructProperty>("LightingChannels");
         if (lightingChannels is null) return false;
 
         if (propertyName == "bInitialized")
@@ -650,7 +655,7 @@ public partial class LevelEditor
         return lightingChannels.Properties.GetProp<BoolProperty>(NameReference.FromInstancedString(propertyName))?.Value ?? false;
     }
 
-    private static bool GetBoolPropertyValue(ExportEntry export, string propertyName) => export.GetProperty<BoolProperty>(propertyName)?.Value ?? false;
+    private static bool GetBoolPropertyValue(PropertyCollection props, string propertyName) => props.GetProp<BoolProperty>(propertyName)?.Value ?? false;
 
     private static bool ComponentSupportsBoolProperty(ExportEntry export, string propertyName) =>
         GlobalUnrealObjectInfo.GetPropertyInfo(export.Game, NameReference.FromInstancedString(propertyName), export.ClassName, containingExport: export)?.Type == PropertyType.BoolProperty;

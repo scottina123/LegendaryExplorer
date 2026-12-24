@@ -100,7 +100,17 @@ public static class LevelStaticLightingStripper
         }
 
         if (strippedLightMap || strippedShadowMap)
-            export.WriteBinary(smc);
+        {
+            PropertyCollection props = export.GetProperties();
+            if (props.RemoveNamedProperty("IrrelevantLights"))
+            {
+                export.WritePropertiesAndBinary(props, smc);
+            }
+            else
+            {
+                export.WriteBinary(smc);
+            }
+        }
     }
 
     private static void StripModelComponent(

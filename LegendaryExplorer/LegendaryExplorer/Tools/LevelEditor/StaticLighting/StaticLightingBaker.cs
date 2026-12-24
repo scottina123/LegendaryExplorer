@@ -438,6 +438,7 @@ public sealed partial class StaticLightingBaker
         }
 
         ActorProxy[] meshActors = actorArray.Where(actor =>
+            !actor.IsDraft && actor.Export is not null &&
             !actor.IsVolumetricMesh && actor is not (EmitterActorProxy or PawnProxy)).ToArray();
         int meshItemCount = meshActors.Sum(actor =>
             actor.Components.OfType<StaticMeshComponentProxy>().Count());
@@ -468,7 +469,7 @@ public sealed partial class StaticLightingBaker
 
                 bool isStaticCandidate = IsStaticLightingCandidate(component);
                 bool castsShadow = CastsStaticShadow(component.Properties) &&
-                                   CastsStaticShadow(component.Actor.Export.GetCondensedProperties());
+                                   (component.Actor.Export is null || CastsStaticShadow(component.Actor.Export.GetCondensedProperties()));
                 if (castsShadow)
                 {
                     foreach (StaticLightingTriangle triangle in triangles)
@@ -639,6 +640,7 @@ public sealed partial class StaticLightingBaker
         }
 
         ActorProxy[] meshActors = actorArray.Where(actor =>
+            !actor.IsDraft && actor.Export is not null &&
             !actor.IsVolumetricMesh && actor is not (EmitterActorProxy or PawnProxy)).ToArray();
         int meshItemCount = meshActors.Sum(actor =>
             actor.Components.OfType<StaticMeshComponentProxy>().Count());
@@ -650,7 +652,7 @@ public sealed partial class StaticLightingBaker
                 ReportBuildProgress(progress, scanMode, "Resolving mesh exports", ++meshItemIndex,
                     meshItemCount, component.Export);
                 bool mayCastShadow = CastsStaticShadow(component.Properties) &&
-                                     CastsStaticShadow(component.Actor.Export.GetCondensedProperties());
+                                     (component.Actor.Export is null || CastsStaticShadow(component.Actor.Export.GetCondensedProperties()));
                 bool mayEmit = StaticLightingEmissive.TryGetSettings(component.Properties, out _);
                 bool mayReceive = component.Actor.OwningFile is { } owningFile && targetFiles.Contains(owningFile) &&
                                   (exactTargetComponents is null
@@ -1911,6 +1913,8 @@ public sealed partial class StaticLightingBaker
 
     public static bool IsStaticLightingCandidate(StaticMeshComponentProxy component)
     {
+        if (component?.Actor is null || component.Actor.IsDraft || component.Actor.Export is null || component.IsStandIn)
+            return false;
         string actorClass = component.Actor.Export.ClassName;
         if (actorClass.Contains("Dynamic", StringComparison.OrdinalIgnoreCase) ||
             actorClass.Contains("InterpActor", StringComparison.OrdinalIgnoreCase) ||
@@ -2614,57 +2618,126 @@ public sealed partial class StaticLightingBaker
                secondEndpointDistance > UvBoundaryDistanceTolerance;
     }
 
-    private static bool TryCreateLight(ActorProxy actor, out StaticLightingLight light)
+    internal static bool TryCreateLight(ActorProxy actor, out StaticLightingLight light)
     {
-        PrimitiveComponentProxy component = actor.Components.FirstOrDefault(candidate => candidate.Export.IsA("LightComponent"));
-        if (component is null ||
-            actor.Export.GetCondensedProperties().GetProp<BoolProperty>("bEnabled")?.Value == false ||
-            component.Properties.GetProp<BoolProperty>("bEnabled")?.Value == false)
+        if (actor is null || actor.IsDraft || actor.Export is null)
         {
             light = default;
             return false;
         }
-        Guid guid = component?.Properties.GetProp<StructProperty>("LightGuid") is { } guidProperty
-            ? CommonStructs.GetGuid(guidProperty)
-            : CreateStableGuid(actor.Export.FileRef.FilePath, component?.Export.UIndex ?? actor.Export.UIndex);
-        bool castsStaticShadow = component.Properties.GetProp<BoolProperty>("CastShadows")?.Value != false &&
-                                 component.Properties.GetProp<BoolProperty>("CastStaticShadows")?.Value != false;
-        float sourceRadius = MathF.Max(0f,
-            component.Properties.GetProp<FloatProperty>("SourceRadius")?.Value ??
-            component.Properties.GetProp<FloatProperty>("LightSourceRadius")?.Value ?? 0f);
 
-        if (actor.TryGetSceneLight(out SceneLight sceneLight))
+        ExportEntry componentExport;
+        PropertyCollection componentProps;
+        SceneLightType? knownLightType = null;
+        uint fallbackChannelMask = 0;
+
+        if (actor is ILightProxy { Light: { } editable })
         {
-            light = new StaticLightingLight(guid,
-                sceneLight.IsSpot ? StaticLightingLightType.Spot : StaticLightingLightType.Point,
-                sceneLight.Position, sceneLight.Direction, sceneLight.Color, sceneLight.Intensity,
-                sceneLight.Radius, sceneLight.InnerConeAngleDegrees, sceneLight.OuterConeAngleDegrees,
-                sceneLight.LightingChannelMask, castsStaticShadow, sourceRadius);
-            return true;
+            componentExport = editable.Component;
+            if (componentExport is null)
+            {
+                light = default;
+                return false;
+            }
+            knownLightType = editable.Type;
+            componentProps = EffectiveLightingProperties.Read(componentExport, actor.Editor?.PackageCache);
+            fallbackChannelMask = (LightingChannels.FromProperty(componentProps.GetProp<StructProperty>("LightingChannels"),
+                LightingChannels.LightDefault, isInitialized: true, LightingChannels.LightDefault).Channels << 1) | 1u;
         }
-        if (actor is SkyLightActorProxy && component is not null)
+        else
         {
-            Vector3 upperColor = ReadColor(component.Properties, "LightColor", Vector3.One);
-            Vector3 lowerColor = ReadColor(component.Properties, "LowerColor", upperColor);
-            float upperBrightness = component.Properties.GetProp<FloatProperty>("Brightness")?.Value ?? 1f;
-            float lowerBrightness = component.Properties.GetProp<FloatProperty>("LowerBrightness")?.Value ?? upperBrightness;
-            Vector3 hemisphericalRadiance =
-                (upperColor * MathF.Max(0f, upperBrightness) + lowerColor * MathF.Max(0f, lowerBrightness)) * 0.5f;
-            light = new StaticLightingLight(guid, StaticLightingLightType.Sky,
-                actor.LocalToWorld.Translation, Vector3.UnitZ, hemisphericalRadiance, 1f,
-                float.MaxValue, 0f, 0f, component.LightingChannelMask, false);
-            return true;
+            PrimitiveComponentProxy component = actor.Components.FirstOrDefault(candidate => candidate.Export?.IsA("LightComponent") == true);
+            if (component is null)
+            {
+                light = default;
+                return false;
+            }
+            componentExport = component.Export;
+            componentProps = component.Properties;
+            fallbackChannelMask = component.LightingChannelMask;
         }
-        if (actor is DirectionalLightActorProxy or DirectionalLightComponentActorProxy)
+
+        if (actor.Export.GetCondensedProperties().GetProp<BoolProperty>("bEnabled")?.Value == false ||
+            componentProps.GetProp<BoolProperty>("bEnabled")?.Value == false)
         {
-            Vector3 color = new(actor.LightColor.R / 255f, actor.LightColor.G / 255f, actor.LightColor.B / 255f);
-            light = new StaticLightingLight(guid, StaticLightingLightType.Directional,
-                actor.LocalToWorld.Translation, actor.LocalToWorld.GetAxis(0).Normal(), color,
-                actor.Brightness, float.MaxValue, 0f, 0f, component.LightingChannelMask, castsStaticShadow);
-            return true;
+            light = default;
+            return false;
         }
-        light = default;
-        return false;
+
+        Guid guid = componentProps.GetProp<StructProperty>("LightGuid") is { } guidProperty
+            ? CommonStructs.GetGuid(guidProperty)
+            : CreateStableGuid(componentExport.FileRef.FilePath, componentExport.UIndex);
+        bool castsStaticShadow = componentProps.GetProp<BoolProperty>("CastShadows")?.Value != false &&
+                                 componentProps.GetProp<BoolProperty>("CastStaticShadows")?.Value != false;
+        float sourceRadius = MathF.Max(0f,
+            componentProps.GetProp<FloatProperty>("SourceRadius")?.Value ??
+            componentProps.GetProp<FloatProperty>("LightSourceRadius")?.Value ?? 0f);
+
+        bool hasSceneLight = actor.TryGetSceneLight(out SceneLight sceneLight);
+        SceneLightType? lightType = knownLightType ?? sceneLight?.Type ?? (actor switch
+        {
+            SkyLightActorProxy => SceneLightType.Sky,
+            DirectionalLightActorProxy or DirectionalLightComponentActorProxy => SceneLightType.Directional,
+            _ => null
+        });
+
+        switch (lightType)
+        {
+            case SceneLightType.Sky:
+            {
+                Vector3 upperColor = ReadColor(componentProps, "LightColor", Vector3.One);
+                Vector3 lowerColor = ReadColor(componentProps, "LowerColor", upperColor);
+                float upperBrightness = componentProps.GetProp<FloatProperty>("Brightness")?.Value ?? 1f;
+                float lowerBrightness = componentProps.GetProp<FloatProperty>("LowerBrightness")?.Value ?? upperBrightness;
+                Vector3 hemisphericalRadiance =
+                    (upperColor * MathF.Max(0f, upperBrightness) + lowerColor * MathF.Max(0f, lowerBrightness)) * 0.5f;
+                light = new StaticLightingLight(guid, StaticLightingLightType.Sky,
+                    actor.LocalToWorld.Translation, Vector3.UnitZ, hemisphericalRadiance, 1f,
+                    float.MaxValue, 0f, 0f, hasSceneLight ? sceneLight.LightingChannelMask : fallbackChannelMask, false);
+                return true;
+            }
+            case SceneLightType.Directional:
+            {
+                Vector3 color = ReadColor(componentProps, "LightColor", Vector3.One);
+                float brightness = componentProps.GetProp<FloatProperty>("Brightness")?.Value ?? 1f;
+                Vector3 direction = hasSceneLight
+                    ? sceneLight.Direction
+                    : SafeNormal(actor.LocalToWorld.GetAxis(0), Vector3.UnitX);
+                light = new StaticLightingLight(guid, StaticLightingLightType.Directional,
+                    actor.LocalToWorld.Translation, direction, color,
+                    brightness, float.MaxValue, 0f, 0f, hasSceneLight ? sceneLight.LightingChannelMask : fallbackChannelMask, castsStaticShadow);
+                return true;
+            }
+            case SceneLightType.Point:
+            case SceneLightType.Spot:
+            {
+                if (hasSceneLight)
+                {
+                    light = new StaticLightingLight(guid,
+                        lightType == SceneLightType.Spot ? StaticLightingLightType.Spot : StaticLightingLightType.Point,
+                        sceneLight.Position, sceneLight.Direction, sceneLight.Color, sceneLight.Intensity,
+                        sceneLight.Radius, sceneLight.InnerConeAngleDegrees, sceneLight.OuterConeAngleDegrees,
+                        sceneLight.LightingChannelMask, castsStaticShadow, sourceRadius);
+                    return true;
+                }
+                Vector3 color = ReadColor(componentProps, "LightColor", Vector3.One);
+                float brightness = componentProps.GetProp<FloatProperty>("Brightness")?.Value ?? 1f;
+                float radius = componentProps.GetProp<FloatProperty>("Radius")?.Value ?? 1024f;
+                float innerCone = componentProps.GetProp<FloatProperty>("InnerConeAngle")?.Value ?? 0f;
+                float outerCone = componentProps.GetProp<FloatProperty>("OuterConeAngle")?.Value ?? 44f;
+                (Vector3 position, Vector3 direction) = actor is ILightProxy { Light: { } proxyLight }
+                    ? proxyLight.GetPlacement(actor.LocalToWorld)
+                    : (actor.LocalToWorld.Translation, SafeNormal(actor.LocalToWorld.GetAxis(0), Vector3.UnitX));
+                light = new StaticLightingLight(guid,
+                    lightType == SceneLightType.Spot ? StaticLightingLightType.Spot : StaticLightingLightType.Point,
+                    position, direction, color, brightness, radius, innerCone, outerCone,
+                    fallbackChannelMask, castsStaticShadow, sourceRadius);
+                return true;
+            }
+            default:
+                light = default;
+                return false;
+        }
     }
 
     private static Vector3 ReadColor(PropertyCollection properties, NameReference propertyName, Vector3 fallback)

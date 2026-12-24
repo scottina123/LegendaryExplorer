@@ -30,6 +30,7 @@ public sealed class DecalComponentProxy : PrimitiveComponentProxy
     private string reprojectionError;
     private TransformSnapshot? projectedTransform;
     private DecalSettings projectedSettings;
+    private int projectedSceneGeometryRevision = -1;
     //reprojection reads parsed meshes on every move, long after any load has ended
     private readonly Dictionary<ExportEntry, StaticMesh> sourceMeshes = [];
     //(collections' members, and uncommitted copies of them)
@@ -286,15 +287,23 @@ public sealed class DecalComponentProxy : PrimitiveComponentProxy
         }
         var transform = owner.SnapshotTransform();
         var settings = owner.Decal.Settings;
+        int sceneGeometryRevision = context.SceneGeometryRevision;
+        if (projectedTransform == transform && projectedSettings == settings && projectedSceneGeometryRevision == sceneGeometryRevision)
+            return;
         // A mesh pending deletion has no say in a reprojection, as a receiver pending deletion has none: its deletion's commit would take it out again.
         // A new mesh actor's is drawn from a stand-in until its commit makes the component (ComponentOf)
         var sources = context.DrawList_3D.SelectMany(a => a.Components).OfType<StaticMeshComponentProxy>()
             .Where(s => (s.IsStandIn || s.Export.ClassName == "StaticMeshComponent") && s.Actor.Editor is not null && s.Actor.PendingDeletion is null).ToList();
         if (projectedTransform == transform && projectedSettings == settings && sources.Count == projectedSources.Count
             && sources.Select((source, i) => ReferenceEquals(source, projectedSources[i].Source) && source.LocalToWorld == projectedSources[i].Transform
-                && SameMesh(source.StaticMeshExport, projectedSources[i].Mesh)).All(x => x)) return;
+                && SameMesh(source.StaticMeshExport, projectedSources[i].Mesh)).All(x => x))
+        {
+            projectedSceneGeometryRevision = sceneGeometryRevision;
+            return;
+        }
         projectedTransform = transform;
         projectedSettings = settings;
+        projectedSceneGeometryRevision = sceneGeometryRevision;
         projectedSources = sources.Select(s => ((MeshComponentProxy)s, s.LocalToWorld, s.StaticMeshExport)).ToList();
         reprojectionError = null;
         try
@@ -535,9 +544,8 @@ public sealed class DecalComponentProxy : PrimitiveComponentProxy
         bool same = ReferenceEquals(receivers, originalReceivers);
         originalReceivers.RemoveAll(r => deleted.Contains(r.Export));
         if (!same) receivers.RemoveAll(r => deleted.Contains(r.Export));
-        var settings = owner.Decal.Settings;
-        if (settings.Filter.Actors.Any(deleted.Contains))
-            owner.Decal.MarkClean(settings with { Filter = new DecalFilterSettings(settings.Filter.Mode, settings.Filter.Actors.Where(a => !deleted.Contains(a))) });
+        owner.Decal?.ForgetDeletedFilterActors(deleted);
+        projectedSceneGeometryRevision = -1;
     }
     internal void AcceptProjection()
     {
@@ -553,7 +561,7 @@ public sealed class DecalComponentProxy : PrimitiveComponentProxy
             Filter = owner.Decal.Settings.Filter.WithExports(owner.Decal.NewActorOf).WithActors() };
         settings.Write(Properties); projection.WriteFrame(Properties);
         owner.Decal.MarkClean(settings);
-        projectedTransform = null; projectedSources.Clear();
+        projectedTransform = null; projectedSceneGeometryRevision = -1; projectedSources.Clear();
     }
 
     internal void DrawProjector(LevelEditorRenderContext context, Matrix4x4 delta)

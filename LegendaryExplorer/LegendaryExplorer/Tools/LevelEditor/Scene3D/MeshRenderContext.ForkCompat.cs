@@ -349,17 +349,37 @@ public partial class MeshRenderContext
         return new Vector2((x - viewportX) / viewportWidth * 2f - 1f, 1f - (y - viewportY) / viewportHeight * 2f);
     }
 
+    private D2D.RenderTarget letterboxBrushTarget;
+    private D2D.SolidColorBrush letterboxBrush;
+
     /// <summary>Covers what's outside the letterboxed scene with the background, on the resolved image (inside the D2D overlay's BeginDraw)</summary>
     private void DrawLetterboxBars()
     {
         if (constrainedAspectRatio is null || RenderTarget2D is null) return;
         float right = SceneViewportX + SceneViewportWidth, bottom = SceneViewportY + SceneViewportHeight;
         if (SceneViewportX < 0.5f && SceneViewportY < 0.5f && right > Width - 0.5f && bottom > Height - 0.5f) return;
-        using var brush = new D2D.SolidColorBrush(RenderTarget2D, new RawColor4(BackgroundColor.R / 255f, BackgroundColor.G / 255f, BackgroundColor.B / 255f, 1));
-        if (SceneViewportX > 0) RenderTarget2D.FillRectangle(new RawRectangleF(0, 0, SceneViewportX, Height), brush);
-        if (right < Width) RenderTarget2D.FillRectangle(new RawRectangleF(right, 0, Width, Height), brush);
-        if (SceneViewportY > 0) RenderTarget2D.FillRectangle(new RawRectangleF(0, 0, Width, SceneViewportY), brush);
-        if (bottom < Height) RenderTarget2D.FillRectangle(new RawRectangleF(0, bottom, Width, Height), brush);
+        var color = new RawColor4(BackgroundColor.R / 255f, BackgroundColor.G / 255f, BackgroundColor.B / 255f, 1);
+        if (letterboxBrush is null || !ReferenceEquals(letterboxBrushTarget, RenderTarget2D))
+        {
+            letterboxBrush?.Dispose();
+            letterboxBrush = new D2D.SolidColorBrush(RenderTarget2D, color);
+            letterboxBrushTarget = RenderTarget2D;
+        }
+        else
+        {
+            letterboxBrush.Color = color;
+        }
+        if (SceneViewportX > 0) RenderTarget2D.FillRectangle(new RawRectangleF(0, 0, SceneViewportX, Height), letterboxBrush);
+        if (right < Width) RenderTarget2D.FillRectangle(new RawRectangleF(right, 0, Width, Height), letterboxBrush);
+        if (SceneViewportY > 0) RenderTarget2D.FillRectangle(new RawRectangleF(0, 0, Width, SceneViewportY), letterboxBrush);
+        if (bottom < Height) RenderTarget2D.FillRectangle(new RawRectangleF(0, bottom, Width, Height), letterboxBrush);
+    }
+
+    private void DisposeLetterboxBrush()
+    {
+        letterboxBrush?.Dispose();
+        letterboxBrush = null;
+        letterboxBrushTarget = null;
     }
 
     #endregion

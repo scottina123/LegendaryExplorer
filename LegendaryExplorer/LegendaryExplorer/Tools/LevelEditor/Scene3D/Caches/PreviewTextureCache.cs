@@ -142,9 +142,10 @@ public partial class PreviewTextureCache : IDisposable
 
         private void Load(MeshRenderContext renderContext)
         {
+            PropertyCollection props = null;
             if (!IsTextureCube)
             {
-                PropertyCollection props = Export.GetProperties();
+                props = Export.GetProperties();
                 AddressU = GetAddressMode(props.GetProp<EnumProperty>("AddressX"));
                 AddressV = GetAddressMode(props.GetProp<EnumProperty>("AddressY"));
             }
@@ -152,7 +153,7 @@ public partial class PreviewTextureCache : IDisposable
             UnrealTexture parsed = null;
             if (renderContext.TextureStreamingEnabled && renderContext.TextureDataOverride is null)
             {
-                StreamingSource = StreamedTextureSource.TryCreate(Export, out parsed);
+                StreamingSource = StreamedTextureSource.TryCreate(Export, props, out parsed);
             }
             if (StreamingSource is { } source)
             {
@@ -169,8 +170,8 @@ public partial class PreviewTextureCache : IDisposable
                     StreamingSource = null;
                 }
             }
-            MeshRenderContext.LoadedTexture loaded = IsTextureCube ? renderContext.LoadUnrealTextureCube(Export)
-                : parsed is null ? renderContext.LoadUnrealTexture(Export) : renderContext.LoadUnrealTexture(parsed);
+            MeshRenderContext.LoadedTexture loaded = IsTextureCube ? renderContext.LoadUnrealTextureCube(Export, renderContext.PackageCache)
+                : parsed is null ? renderContext.LoadUnrealTexture(Export, props) : renderContext.LoadUnrealTexture(parsed);
             resources = TextureResources.Create(renderContext.Device, loaded, IsTextureCube);
             ResidentMip = 0;
         }
@@ -258,8 +259,8 @@ public partial class PreviewTextureCache : IDisposable
         {
             var props = Export.GetProperties();
             FrameRate = props.GetProp<FloatProperty>("FrameRate")?.Value ?? 4f;
-            HorizontalImages = props.GetProp<IntProperty>("HorizontalImages")?.Value ?? 1;
-            VerticalImages = props.GetProp<IntProperty>("VerticalImages")?.Value ?? 1;
+            HorizontalImages = Math.Max(1, props.GetProp<IntProperty>("HorizontalImages")?.Value ?? 1);
+            VerticalImages = Math.Max(1, props.GetProp<IntProperty>("VerticalImages")?.Value ?? 1);
             if (!Enum.TryParse(props.GetProp<EnumProperty>("FBMethod")?.Value ?? "TFBM_UL_ROW", out FBMethod))
             {
                 FBMethod = TextureFlipBookMethod.TFBM_UL_ROW;

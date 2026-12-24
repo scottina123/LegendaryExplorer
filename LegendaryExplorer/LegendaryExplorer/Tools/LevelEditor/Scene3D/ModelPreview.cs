@@ -26,15 +26,23 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
 
     public readonly Dictionary<string, PreviewTextureCache.TextureEntry> TextureMap = [];
 
-    //used when the material can't be rendered with the game's shaders
-    private readonly PreviewTextureCache.TextureEntry FallbackDiffTexture;
+    //used when the material can't be rendered with the game's shaders; resolved lazily on first fallback draw
+    private PreviewTextureCache.TextureEntry FallbackDiffTexture;
+    private bool fallbackDiffResolved;
+    private readonly ExportEntry fallbackExport;
+
+    /// <summary>Whether this material instance is owned by <see cref="MeshRenderContext"/>'s shared preview cache</summary>
+    internal bool IsShared { get; set; }
 
     /// <param name="lightMapType">The type of static light-map the mesh has. Determines which of the material's shaders are used</param>
     /// <param name="level">The level it's drawn in, whose uncommitted materials are drawn in their originals' places; null for none</param>
     public LEShaderPreviewMaterial(MeshRenderContext renderContext, ExportEntry export, ELightMapType lightMapType, bool decal = false, IMEPackage level = null)
         : base(renderContext, export, level)
     {
-        foreach (IEntry textureEntry in Material.Textures)
+        fallbackExport = export;
+        var mat = (MaterialRenderProxy)Material;
+        IEnumerable<IEntry> texturesToLoad = mat.ShaderTextures.Count > 0 ? mat.ShaderTextures : Material.Textures;
+        foreach (IEntry textureEntry in texturesToLoad)
         {
             if (!TextureMap.ContainsKey(textureEntry.InstancedFullPath))
             {
@@ -45,14 +53,9 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
                 }
             }
         }
-        var mat = (MaterialRenderProxy)Material;
         if (decal) mat.VertexFactoryType = MaterialRenderProxy.DecalVertexFactoryTypeName;
         mat.TextureMap = TextureMap;
         mat.QueueGameShaderLoad(lightMapType);
-        if (TexturedPreviewMaterial.FindDiffuse(export, Material) is IEntry diffEntry)
-        {
-            TextureMap.TryGetValue(diffEntry.InstancedFullPath, out FallbackDiffTexture);
-        }
         // Translucent/soft-masked hair does not write depth, so it must composite in RenderPass.Translucent
         // after opaque lighting, modulated shadows, and SH passes finish; opaque/masked hair keeps RenderPass.Hair.
         Pass = DrawsInTranslucentPass ? RenderPass.Translucent
@@ -136,14 +139,13 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
                 DestinationBlend = BlendOption.InverseSourceAlpha,
                 SourceAlphaBlend = BlendOption.One,
                 DestinationAlphaBlend = BlendOption.InverseSourceAlpha,
-                IsBlendEnabled = false
+                IsBlendEnabled = true
             },
             _ => throw new ArgumentOutOfRangeException(),
         };
         //The game's base pass shaders write 0 to the alpha channel of the color target.
         //Don't let that through to the backbuffer, or the scene will be transparent when composited.
         BlendDescription.RenderTargetWriteMask = ColorWriteMaskFlags.Red | ColorWriteMaskFlags.Green | ColorWriteMaskFlags.Blue;
-        if (decal && mat.BlendMode == EBlendMode.BLEND_AlphaComposite) BlendDescription.IsBlendEnabled = true;
     }
 
     private bool LoggedFallback;
@@ -202,7 +204,26 @@ internal partial class LEShaderPreviewMaterial : ModelPreviewMaterial<LEVertex>
         }
         // A diffuse-only rectangle is not a valid fallback for a decal's opacity/projection.
         if (!context.RequireGameShaders && lod.Mesh.Decal is null)
-            context.RenderMeshWithDefaultEffect(lod.Mesh, s, FallbackDiffTexture?.GetView(context.TexturePixels(lod.Mesh.TransformedBounds)));
+        {
+            var fallback = GetFallbackDiffuseTexture(context);
+            context.RenderMeshWithDefaultEffect(lod.Mesh, s, fallback?.GetView(context.TexturePixels(lod.Mesh.TransformedBounds)));
+        }
+    }
+
+    private PreviewTextureCache.TextureEntry GetFallbackDiffuseTexture(MeshRenderContext context)
+    {
+        if (!fallbackDiffResolved)
+        {
+            fallbackDiffResolved = true;
+            if (fallbackExport is not null && TexturedPreviewMaterial.FindDiffuse(fallbackExport, Material) is IEntry diffEntry)
+            {
+                if (!TextureMap.TryGetValue(diffEntry.InstancedFullPath, out FallbackDiffTexture))
+                {
+                    FallbackDiffTexture = context.TextureCache.LoadTexture(diffEntry, context.PackageCache);
+                }
+            }
+        }
+        return FallbackDiffTexture;
     }
 
     /// <summary>
@@ -488,8 +509,12 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
     internal static ModelPreview<LEVertex> CreateDecal(MeshRenderContext context, Mesh<LEVertex> mesh, ExportEntry material, MeshStaticLighting lighting, IMEPackage level)
     {
         var result = new ModelPreview<LEVertex>(context, mesh);
-        result.Materials.Add(material.InstancedFullPath, new LEShaderPreviewMaterial(context, material, lighting?.LightMapType ?? ELightMapType.LMT_None, decal: true, level)
-            { Pass = RenderPass.Decals });
+        var lightMapType = lighting?.LightMapType ?? ELightMapType.LMT_None;
+        var previewMaterial = context.SharePreviewMaterials
+            ? context.GetOrCreateSharedMaterial(material, lightMapType, decal: true, level)
+            : new LEShaderPreviewMaterial(context, material, lightMapType, decal: true, level);
+        previewMaterial.Pass = RenderPass.Decals;
+        result.Materials.Add(material.InstancedFullPath, previewMaterial);
         result.LODs[0].StaticLighting = lighting;
         result.LODs[0].Sections.Add(new(material.InstancedFullPath, 0, (uint)mesh.Triangles.Count, castsShadow: false));
         return result;
@@ -506,7 +531,7 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
         string materialName = null;
         if (material is not null)
         {
-            result.AddMaterial(context, material, lighting?.LightMapType ?? ELightMapType.LMT_None, level);
+            result.AddMaterial(context, material, lighting?.LightMapType ?? ELightMapType.LMT_None, level, allowShared: true);
             if (result.Materials.ContainsKey(material.InstancedFullPath)) materialName = material.InstancedFullPath;
         }
         var sections = result.LODs[0].Sections;
@@ -669,7 +694,7 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
             }
             else
             {
-                AddMaterial(renderContext, matEntry, staticLighting?.LightMapType ?? ELightMapType.LMT_None, level);
+                AddMaterial(renderContext, matEntry, staticLighting?.LightMapType ?? ELightMapType.LMT_None, level, allowShared: true);
                 sections.Add(new ModelPreviewSection(matEntry.InstancedFullPath, element.FirstIndex, element.NumTriangles, element.bEnableShadowCasting));
             }
         }
@@ -858,7 +883,7 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
     /// </summary>
     /// <returns>Fork: false if the material couldn't be found</returns>
     //(level: the one it's drawn in, whose uncommitted materials are drawn in their originals' places; null for none)
-    internal bool AddMaterial(MeshRenderContext renderContext, IEntry matEntry, ELightMapType lightMapType = ELightMapType.LMT_None, IMEPackage level = null)
+    internal bool AddMaterial(MeshRenderContext renderContext, IEntry matEntry, ELightMapType lightMapType = ELightMapType.LMT_None, IMEPackage level = null, bool allowShared = false)
     {
         if (matEntry is null) return false;
         string ifp = matEntry.InstancedFullPath;
@@ -880,7 +905,9 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
                     worldVertMats.Add(ifp, new TexturedPreviewMaterial(renderContext, matExport));
                     break;
                 case Dictionary<string, ModelPreviewMaterial<LEVertex>> leVertMats:
-                    leVertMats.Add(ifp, new LEShaderPreviewMaterial(renderContext, matExport, lightMapType, level: level));
+                    leVertMats.Add(ifp, allowShared && renderContext.SharePreviewMaterials
+                        ? renderContext.GetOrCreateSharedMaterial(matExport, lightMapType, decal: false, level)
+                        : new LEShaderPreviewMaterial(renderContext, matExport, lightMapType, level: level));
                     break;
             }
         }
@@ -974,7 +1001,7 @@ public partial class ModelPreview<TVertex> : IDisposable where TVertex : IVertex
     {
         foreach (var material in Materials.Values)
         {
-            if (material is LEShaderPreviewMaterial shaderMaterial)
+            if (material is LEShaderPreviewMaterial { IsShared: false } shaderMaterial)
                 shaderMaterial.RenderProxy.CancelPendingShaderLoad();
         }
         Materials.Clear();

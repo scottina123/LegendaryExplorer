@@ -104,6 +104,9 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
         }
     }
 
+    private Window _ownerWindow;
+    private CancelEventHandler _ownerWindowClosingHandler;
+
     private void EnsureViewportInitializedAndActive()
     {
         bool createdNow = false;
@@ -114,13 +117,15 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
             //this will obviously always be true at runtime, but is NOT true in the designer.
             if (window is not null)
             {
-                window.Closing += (s1, e1) =>
+                _ownerWindow = window;
+                _ownerWindowClosingHandler = (s1, e1) =>
                 {
                     if (!e1.Cancel)
                     {
                         Dispose();
                     }
                 };
+                window.Closing += _ownerWindowClosingHandler;
             }
             lock (D3DImageCreationDeletionLock)
             {
@@ -221,6 +226,12 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
         {
             IsVisibleChanged -= SceneRenderControl_IsVisibleChanged;
             Unloaded -= SceneRenderControlWPF_Unloaded;
+            if (_ownerWindow is not null && _ownerWindowClosingHandler is not null)
+            {
+                _ownerWindow.Closing -= _ownerWindowClosingHandler;
+                _ownerWindow = null;
+                _ownerWindowClosingHandler = null;
+            }
         }
 
         //(a control disposed before it was given a context has nothing to release)
@@ -529,11 +540,7 @@ public sealed partial class SceneRenderControl : ContentControl, IDisposable, IN
     }
     #endregion
 
-    // MEMORY GC
-    ~SceneRenderControl()
-    {
-        Dispose();
-    }
+    // Deterministic cleanup happens via Dispose() / window Closing; do not touch WPF/D3D11/D2D objects on the GC finalizer thread.
 
     public event PropertyChangedEventHandler PropertyChanged;
 

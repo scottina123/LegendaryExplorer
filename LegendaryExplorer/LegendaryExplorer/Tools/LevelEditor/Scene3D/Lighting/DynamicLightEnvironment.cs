@@ -83,6 +83,8 @@ public sealed class DynamicLightEnvironment
         AllowLightEnvSphericalHarmonicLights = allowLightEnvSphericalHarmonicLights;
     }
 
+    private uint cachedLightingFrame = uint.MaxValue;
+
     /// <summary>
     /// Use <see cref="MeshRenderContext.AddLightEnvironmentPrimitive"/>, which keeps track of the light environments that have primitives
     /// </summary>
@@ -92,6 +94,7 @@ public sealed class DynamicLightEnvironment
         {
             Primitives.Add(primitive);
             CachedLightsVersion = -1;
+            cachedLightingFrame = uint.MaxValue;
         }
     }
 
@@ -105,6 +108,7 @@ public sealed class DynamicLightEnvironment
         {
             Primitives.Remove(primitive);
             CachedLightsVersion = -1;
+            cachedLightingFrame = uint.MaxValue;
             return Primitives.Count;
         }
     }
@@ -127,6 +131,7 @@ public sealed class DynamicLightEnvironment
         {
             HasCachedLighting = false;
             CachedLightsVersion = -1;
+            cachedLightingFrame = uint.MaxValue;
         }
     }
 
@@ -136,14 +141,20 @@ public sealed class DynamicLightEnvironment
     /// <returns>Null if they couldn't be computed</returns>
     public LightEnvironmentLighting GetLighting()
     {
+        uint frame = Context.NumFrames;
         lock (CacheLock)
         {
+            if (HasCachedLighting && frame > 0 && cachedLightingFrame == frame)
+            {
+                return CachedLighting;
+            }
             (BoxSphereBounds bounds, LightingChannels channels) = GetOwnerBoundsAndChannels();
             SceneLight[] lights = Context.GetLights(out int lightsVersion);
             LevelGeometry geometry = Context.GetLevelGeometry(out int geometryVersion);
             if (HasCachedLighting && lightsVersion == CachedLightsVersion && geometryVersion == CachedGeometryVersion
                 && bounds.Origin == CachedBounds.Origin && bounds.SphereRadius == CachedBounds.SphereRadius)
             {
+                cachedLightingFrame = frame;
                 return CachedLighting;
             }
             //a failure is cached too, so it isn't retried every frame
@@ -160,6 +171,7 @@ public sealed class DynamicLightEnvironment
             CachedLightsVersion = lightsVersion;
             CachedGeometryVersion = geometryVersion;
             CachedBounds = bounds;
+            cachedLightingFrame = frame;
             return CachedLighting;
         }
     }

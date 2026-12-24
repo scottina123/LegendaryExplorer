@@ -93,6 +93,9 @@ internal sealed class LevelLensFlareRenderer(LevelEditorRenderContext context) :
                     Debug.WriteLine($"Lens flare {materialEntry.InstancedFullPath}: {exception.Message}");
                 }
             }
+            // Dispose superseded versions for this template so repeated edits do not leak GPU buffers.
+            foreach (PreparedFlare stale in versions) stale.Dispose();
+            versions.Clear();
             versions.Add(prepared);
             return prepared;
         }

@@ -523,7 +523,7 @@ public sealed class LightAttenuationRenderer : IDisposable
             CasterLights.Clear();
             (CasterLightsVersion, CasterLightsPreview) = (lightsVersion, previewLighting);
         }
-        var current = new HashSet<MeshStaticLighting>();
+        currentShadowCastersScratch.Clear();
         foreach (MeshStaticLighting staticLighting in Context.GetStaticLightings())
         {
             bool castsShadow = previewLighting ? staticLighting.IsPreviewShadowCaster : staticLighting.IsDynamicShadowCaster;
@@ -532,7 +532,7 @@ public sealed class LightAttenuationRenderer : IDisposable
             {
                 continue;
             }
-            current.Add(staticLighting);
+            currentShadowCastersScratch.Add(staticLighting);
             BoxSphereBounds bounds = staticLighting.GetBounds();
             bool inScene = staticLighting.IsInScene();
             if (!CasterLights.TryGetValue(staticLighting, out var cached) || cached.InScene != inScene || !SameBounds(cached.Bounds, bounds))
@@ -566,9 +566,9 @@ public sealed class LightAttenuationRenderer : IDisposable
                 }
             }
         }
-        if (CasterLights.Count > current.Count)
+        if (CasterLights.Count > currentShadowCastersScratch.Count)
         {
-            foreach (MeshStaticLighting removed in CasterLights.Keys.Where(caster => !current.Contains(caster)).ToArray())
+            foreach (MeshStaticLighting removed in CasterLights.Keys.Where(caster => !currentShadowCastersScratch.Contains(caster)).ToArray())
             {
                 CasterLights.Remove(removed);
             }
@@ -1009,18 +1009,24 @@ public sealed class LightAttenuationRenderer : IDisposable
         Context.RestoreDefaultSamplers();
     }
 
+    private readonly HashSet<MeshStaticLighting> currentShadowCastersScratch = [];
+    private readonly HashSet<DynamicLightEnvironment> modShadowEnvironmentSetScratch = [];
+
     /// <summary>
     /// The shown primitives that mask LightShadow_ModulateBetter shadows off themselves. The games add those in each shadow's receiver frustum, and the
     /// shadow's own parent primitive, so the subject's primitives are included (RVAs: LE1 0x89e650, LE2 0x36cf70, LE3 0x384cc0 and 0x384640)
     /// </summary>
     private List<ModShadowReceiver> GetModShadowReceivers(IReadOnlyCollection<DynamicLightEnvironment> lightEnvironments)
     {
+        modShadowEnvironmentSetScratch.Clear();
+        modShadowEnvironmentSetScratch.UnionWith(lightEnvironments);
         var receivers = new List<ModShadowReceiver>();
         foreach (MeshStaticLighting staticLighting in Context.GetStaticLightings())
         {
             //an environment's static meshes are its primitives
             if (staticLighting is { DrawModShadowReceiver: { } draw, GetBounds: { } bounds, ModShadowCulling: not ModulatedShadowCulling.None }
-                && !lightEnvironments.Contains(staticLighting.LightEnvironment) && staticLighting.IsInScene() && staticLighting.IsShown())
+                && (staticLighting.LightEnvironment is null || !modShadowEnvironmentSetScratch.Contains(staticLighting.LightEnvironment))
+                && staticLighting.IsInScene() && staticLighting.IsShown())
             {
                 receivers.Add(new ModShadowReceiver(bounds, draw, staticLighting.ModShadowCulling));
             }

@@ -83,7 +83,7 @@ public partial class MeshRenderContext
             (clears, generation) = (LightsClears, state.Generation);
         }
         //parsing the package's primitives takes a while, so it's done outside the lock
-        var records = LightAssignmentHistory.Read(package);
+        var records = LightAssignmentHistory.Read(package, StaticMeshes.GetComponentBinary);
         lock (LightsLock)
         {
             //closed (and maybe reopened) meanwhile, or captured by another thread
@@ -180,8 +180,22 @@ public partial class MeshRenderContext
 
     internal readonly LightAttenuationRenderer LightAttenuations;
 
-    //light passes queued during RenderPass.Lighting, drawn by EndLightingPass
-    private readonly List<(SceneLight Light, Action<ShaderResourceView> Draw)> PendingLightPasses = [];
+    //light passes queued during RenderPass.Lighting, bucketed by light in insertion order to avoid per-frame GroupBy and wrapper closure allocations
+    private readonly Dictionary<SceneLight, List<(Action<ShaderResourceView> Draw, ShaderFlags Tint)>> PendingLightPassesByLight = [];
+    private readonly List<SceneLight> PendingLightOrder = [];
+    private readonly Stack<List<(Action<ShaderResourceView> Draw, ShaderFlags Tint)>> LightPassListPool = [];
+
+    private void ClearPendingLightPasses()
+    {
+        foreach (SceneLight light in PendingLightOrder)
+        {
+            var list = PendingLightPassesByLight[light];
+            list.Clear();
+            LightPassListPool.Push(list);
+        }
+        PendingLightPassesByLight.Clear();
+        PendingLightOrder.Clear();
+    }
 
     /// <summary>
     /// For <see cref="RenderPass.Lighting"/>: queues a light pass, which <see cref="EndLightingPass"/> draws with the light's attenuation (null if it has none).
@@ -190,7 +204,13 @@ public partial class MeshRenderContext
     internal void QueueLightPass(SceneLight light, Action<ShaderResourceView> draw)
     {
         ShaderFlags tint = RenderFlags & SelectionTintFlags;
-        PendingLightPasses.Add((light, attenuation => DrawTinted(tint, () => draw(attenuation))));
+        if (!PendingLightPassesByLight.TryGetValue(light, out var list))
+        {
+            list = LightPassListPool.Count > 0 ? LightPassListPool.Pop() : [];
+            PendingLightPassesByLight[light] = list;
+            PendingLightOrder.Add(light);
+        }
+        list.Add((draw, tint));
     }
 
     //a queued pass is drawn after its mesh's flags are cleared, so it's drawn with the selection tint it was queued with
@@ -208,12 +228,26 @@ public partial class MeshRenderContext
         }
     }
 
+    private void DrawTinted(ShaderFlags tint, Action<ShaderResourceView> draw, ShaderResourceView attenuation)
+    {
+        ShaderFlags flags = RenderFlags;
+        RenderFlags = (flags & ~SelectionTintFlags) | tint;
+        try
+        {
+            draw(attenuation);
+        }
+        finally
+        {
+            RenderFlags = flags;
+        }
+    }
+
     /// <summary>Draw a decal's light immediately after its base pass, before the next sorted decal.
     /// Attenuation uses the opaque receiver's scene depth; decals never write depth or cast shadows.</summary>
     internal void DrawDecalLightPass(SceneLight light, Action<ShaderResourceView> draw) => draw(GetLightAttenuation(light));
 
     //light passes that the modulated shadows don't darken, drawn after them by EndLightingPass
-    private readonly List<Action> PendingPostModulatedShadowPasses = [];
+    private readonly List<(Action Draw, ShaderFlags Tint)> PendingPostModulatedShadowPasses = [];
 
     /// <summary>
     /// Queues a light pass to be drawn by <see cref="EndLightingPass"/> after the modulated shadows, so that they don't darken it. Only call if
@@ -221,8 +255,7 @@ public partial class MeshRenderContext
     /// </summary>
     internal void QueuePostModulatedShadowPass(Action draw)
     {
-        ShaderFlags tint = RenderFlags & SelectionTintFlags;
-        PendingPostModulatedShadowPasses.Add(() => DrawTinted(tint, draw));
+        PendingPostModulatedShadowPasses.Add((draw, RenderFlags & SelectionTintFlags));
     }
 
     /// <summary>
@@ -240,24 +273,33 @@ public partial class MeshRenderContext
     {
         try
         {
-            //GroupBy keeps the order lights were first queued in, and each light's passes in order
-            foreach (IGrouping<SceneLight, (SceneLight Light, Action<ShaderResourceView> Draw)> lightPasses in PendingLightPasses.GroupBy(pass => pass.Light))
+            for (int i = 0; i < PendingLightOrder.Count; i++)
             {
-                ShaderResourceView attenuation = GetLightAttenuation(lightPasses.Key);
-                foreach ((_, Action<ShaderResourceView> draw) in lightPasses)
+                SceneLight light = PendingLightOrder[i];
+                var passes = PendingLightPassesByLight[light];
+                ShaderResourceView attenuation = GetLightAttenuation(light);
+                for (int j = 0; j < passes.Count; j++)
                 {
-                    draw(attenuation);
+                    var (draw, tint) = passes[j];
+                    DrawTinted(tint, draw, attenuation);
                 }
             }
             RenderModulatedShadows();
-            foreach (Action draw in PendingPostModulatedShadowPasses)
+            for (int i = 0; i < PendingPostModulatedShadowPasses.Count; i++)
             {
-                draw();
+                var (draw, tint) = PendingPostModulatedShadowPasses[i];
+                DrawTinted(tint, draw);
             }
         }
         finally
         {
-            PendingLightPasses.Clear();
+            foreach (var list in PendingLightPassesByLight.Values)
+            {
+                list.Clear();
+                LightPassListPool.Push(list);
+            }
+            PendingLightPassesByLight.Clear();
+            PendingLightOrder.Clear();
             PendingPostModulatedShadowPasses.Clear();
         }
     }

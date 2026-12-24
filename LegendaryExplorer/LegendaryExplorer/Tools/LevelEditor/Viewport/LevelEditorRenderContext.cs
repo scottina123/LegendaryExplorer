@@ -902,12 +902,20 @@ public partial class LevelEditorRenderContext : MeshRenderContext
         return best;
     }
 
+    private Texture2D hitTestStagingTex;
+    internal int SceneGeometryRevision { get; private set; }
+    internal void NotifySceneGeometryChanged() => SceneGeometryRevision++;
+
     /// <summary>The hit IDs within the pick radius of a pixel, whose own is at <paramref name="center"/></summary>
     private int[] ReadHitIds(int x, int y, out int center)
     {
         center = 0;
-        //fork: nothing is picked in ConstrainedAspectRatio's letterbox bars
-        if (!IsInSceneViewport(x, y)) return [];
+        //fork: nothing is picked in ConstrainedAspectRatio's letterbox bars or outside the viewport bounds
+        if (HitBuffer is null || Device is null || Width <= 0 || Height <= 0
+            || x < 0 || y < 0 || x >= Width || y >= Height || !IsInSceneViewport(x, y))
+        {
+            return [];
+        }
         int minX = Math.Max(x - HitTestSize, 0);
         int maxX = Math.Min(x + HitTestSize, Width - 1);
         int minY = Math.Max(y - HitTestSize, 0);
@@ -948,39 +956,43 @@ public partial class LevelEditorRenderContext : MeshRenderContext
     {
         int sizeX = maxX - minX + 1;
         int sizeY = maxY - minY + 1;
+        if (sizeX <= 0 || sizeY <= 0) return [];
 
         var data = new SharpDX.Color[sizeX * sizeY];
-
-
-        using var tempTex = new Texture2D(Device, new Texture2DDescription
+        int stagingSize = HitTestSize * 2 + 1;
+        hitTestStagingTex ??= new Texture2D(Device, new Texture2DDescription
         {
             ArraySize = 1,
             BindFlags = BindFlags.None,
             CpuAccessFlags = CpuAccessFlags.Read,
             Format = Format.B8G8R8A8_UNorm,
-            Height = sizeY,
-            Width = sizeX,
+            Height = stagingSize,
+            Width = stagingSize,
             MipLevels = 1,
             OptionFlags = ResourceOptionFlags.None,
             SampleDescription = new SampleDescription(1, 0),
             Usage = ResourceUsage.Staging
         });
 
-        ImmediateContext.CopySubresourceRegion(HitBuffer, 0, new ResourceRegion(minX, minY, 0, maxX + 1, maxY + 1, 1), tempTex, 0);
-        var lockedData = ImmediateContext.MapSubresource(tempTex, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
-
-        for (int y = 0; y < sizeY; y++)
+        ImmediateContext.CopySubresourceRegion(HitBuffer, 0, new ResourceRegion(minX, minY, 0, maxX + 1, maxY + 1, 1), hitTestStagingTex, 0);
+        var lockedData = ImmediateContext.MapSubresource(hitTestStagingTex, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+        try
         {
-            var srcSpan = new Span<SharpDX.Color>((lockedData.DataPointer + y * lockedData.RowPitch).ToPointer(), sizeX);
-            var destSpan = data.AsSpan(sizeX * y, sizeX);
-            for (int x = 0; x < sizeX; x++)
+            for (int y = 0; y < sizeY; y++)
             {
-                var srcColor = srcSpan[x];
-                destSpan[x] = new(srcColor.B, srcColor.G, srcColor.R, (byte)0);
+                var srcSpan = new Span<SharpDX.Color>((lockedData.DataPointer + y * lockedData.RowPitch).ToPointer(), sizeX);
+                var destSpan = data.AsSpan(sizeX * y, sizeX);
+                for (int x = 0; x < sizeX; x++)
+                {
+                    var srcColor = srcSpan[x];
+                    destSpan[x] = new(srcColor.B, srcColor.G, srcColor.R, (byte)0);
+                }
             }
         }
-
-        ImmediateContext.UnmapSubresource(tempTex, 0);
+        finally
+        {
+            ImmediateContext.UnmapSubresource(hitTestStagingTex, 0);
+        }
 
         return data;
     }
@@ -1110,6 +1122,8 @@ public partial class LevelEditorRenderContext : MeshRenderContext
     {
         LightSprites.Dispose();
         HelperSprites.Dispose();
+        hitTestStagingTex?.Dispose();
+        hitTestStagingTex = null;
         //its batches are keyed by the sprite textures just disposed
         Sprites.Clear();
         DisposeForkRenderers();
@@ -1123,6 +1137,7 @@ public partial class LevelEditorRenderContext : MeshRenderContext
         if (removed is not { Count: > 0 }) return;
         actorViews = null;
         decalReceivers = null;
+        SceneGeometryRevision++;
         DrawList_3D.RemoveAll(removed.Contains);
         if (HoveredPick is var (hovered, _) && removed.Contains(hovered)) ForgetHoveredPick();
         foreach (var actor in removed)
@@ -1154,6 +1169,7 @@ public partial class LevelEditorRenderContext : MeshRenderContext
         if (adding is not { Length: > 0 }) return;
         actorViews = null;
         decalReceivers = null;
+        SceneGeometryRevision++;
         DrawList_3D.AddRange(adding);
         ActivateAddedActors(adding);
     }
@@ -1168,6 +1184,7 @@ public partial class LevelEditorRenderContext : MeshRenderContext
         if (adding is not { Length: > 0 }) return;
         actorViews = null;
         decalReceivers = null;
+        SceneGeometryRevision++;
         //(merged with the list in one pass: inserting each would move the rest of the list each time)
         var merged = new List<ActorProxy>(DrawList_3D.Count + adding.Length);
         int next = 0;

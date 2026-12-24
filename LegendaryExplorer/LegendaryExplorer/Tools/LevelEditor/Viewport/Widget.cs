@@ -761,7 +761,7 @@ public class Widget : UIElement
             if (degrees != Vector3.Zero) next = MultiTransformMath.RotateAroundPivot(next, _dragStartPivotLocation, rotation);
             actor.RestoreTransform(next with { Location = next.Location + move });
         }
-        _currentDragOrigin = PivotActor.LocalToWorld.Translation;
+        _currentDragOrigin = PivotTarget.LocalToWorld.Translation;
     }
 
     /// <summary>

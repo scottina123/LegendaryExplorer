@@ -77,6 +77,7 @@ public class OpenLevelFile : NotifyPropertyChangedBase, IPackageUser, IDisposabl
         deletion.Retain();
         pendingDeletions.Add(deletion);
         deletion.Actor.PendingDeletion = deletion;
+        deletion.Actor.Editor?.RenderContext?.NotifySceneGeometryChanged();
         RecalculateDirty();
         Owner?.ShowPendingDeletion(deletion.Actor, true);
     }
@@ -96,6 +97,7 @@ public class OpenLevelFile : NotifyPropertyChangedBase, IPackageUser, IDisposabl
     {
         if (!pendingDeletions.Remove(deletion)) return;
         deletion.Actor.PendingDeletion = null;
+        deletion.Actor.Editor?.RenderContext?.NotifySceneGeometryChanged();
         //unlisted before it's let go, which disposes the view if nothing else holds it
         Owner?.ShowPendingDeletion(deletion.Actor, false);
         deletion.Release();

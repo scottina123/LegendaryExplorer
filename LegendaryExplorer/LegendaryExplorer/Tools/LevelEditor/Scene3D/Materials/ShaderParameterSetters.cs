@@ -194,7 +194,8 @@ internal static class ShaderParameterSetters
     {
         SceneLight light = interaction.Light;
         //FPointLightPolicy and FSpotLightPolicy: (Position + PreViewTranslation, InvRadius)
-        var lightPositionAndInvRadius = new Vector4(light.Position + context.LEEffect.PreViewTranslation, 1 / light.Radius);
+        float invRadius = light.Radius > 0 ? 1f / light.Radius : 0f;
+        var lightPositionAndInvRadius = new Vector4(light.Position + context.LEEffect.PreViewTranslation, invRadius);
         //FDirectionalLightPolicy: the direction towards the light
         Vector3 lightDirection = -light.Direction;
         //FShadowTexturePolicy (and FSignedDistanceFieldShadowTexturePolicy, which shares its vertex parameters) binds this to LightmapCoordinateScaleBias
@@ -312,8 +313,8 @@ internal static class ShaderParameterSetters
         //FSignedDistanceFieldShadowTexturePolicy::ElementDataType, with the material's DistanceFieldPenumbraScale at its default of 1
         static Vector3 GetDistanceFieldParameters(SceneLight light)
         {
-            float penumbraSize = Math.Min(light.DistanceFieldShadowMapPenumbraSize, 1);
-            return new Vector3(-0.5f + penumbraSize * 0.5f, 1 / penumbraSize, light.DistanceFieldShadowMapShadowExponent);
+            float penumbraSize = Math.Clamp(light.DistanceFieldShadowMapPenumbraSize, 1e-4f, 1f);
+            return new Vector3(-0.5f + penumbraSize * 0.5f, 1f / penumbraSize, light.DistanceFieldShadowMapShadowExponent);
         }
 
         static void SetShadowTexture(MeshRenderContext context, FShaderResourceParameter param, LightInteraction interaction)

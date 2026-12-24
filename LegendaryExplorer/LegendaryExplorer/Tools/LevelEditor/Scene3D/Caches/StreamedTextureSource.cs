@@ -41,11 +41,16 @@ internal sealed class StreamedTextureSource
 
     /// <param name="texture">The parsed texture, if it had to be parsed to decide. A full load can reuse it.</param>
     public static StreamedTextureSource TryCreate(ExportEntry export, out UnrealTexture texture)
+        => TryCreate(export, null, out texture);
+
+    /// <param name="props">Optional already-parsed export properties to avoid re-reading them.</param>
+    /// <param name="texture">The parsed texture, if it had to be parsed to decide. A full load can reuse it.</param>
+    public static StreamedTextureSource TryCreate(ExportEntry export, PropertyCollection props, out UnrealTexture texture)
     {
         texture = null;
         // Flipbook atlases, cube faces and non-streamable textures retain their existing loading behavior.
         if (export.ClassName is not ("Texture2D" or "LightMapTexture2D")) return null;
-        texture = new UnrealTexture(export);
+        texture = new UnrealTexture(export, props);
         if (texture.NeverStream) return null;
         var top = texture.GetTopMip();
         if (top is null || top.IsPackageStored) return null;

@@ -103,7 +103,7 @@ public sealed partial class InterpData : IDisposable
         var actorExport = Export.FileRef.FindActorByTag(tag, true);
         if (actorExport != null)
         {
-            GetOrCreateActor(actorExport);
+            return GetOrCreateActor(actorExport);
         }
         return null;
     }
@@ -266,7 +266,7 @@ public partial class InterpGroup
                     var animSeqsProp = animSet.GetProperty<ArrayProperty<ObjectProperty>>("Sequences");
                     if (animSeqsProp is not null)
                     {
-                        foreach (ExportEntry animSeqExport in animSeqsProp.ResolveToExports(Export.FileRef, cache))
+                        foreach (ExportEntry animSeqExport in animSeqsProp.ResolveToExports(animSet.FileRef, cache))
                         {
                             if (animSeqExport.GetProperty<NameProperty>("SequenceName")?.Value is NameReference seqName
                                 && ObjectBinary.From(animSeqExport, cache) is AnimSequence animSeq)
@@ -417,8 +417,8 @@ public partial class InterpTrackAnimControl
             actor.SetAnimation(null, 0);
             return;
         }
-        float animLength = anim.SequenceLength - current.AnimStartOffset + current.AnimEndOffset;
-        float animEnd = anim.SequenceLength + current.AnimEndOffset;
+        float animLength = anim.SequenceLength - current.AnimStartOffset - current.AnimEndOffset;
+        float animEnd = anim.SequenceLength - current.AnimEndOffset;
         float animTime = (newTime - current.StartTime) * current.AnimPlayRate;
         float animPos;
         if (animLength <= 0)

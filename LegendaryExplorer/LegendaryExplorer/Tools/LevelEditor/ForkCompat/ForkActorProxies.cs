@@ -346,8 +346,11 @@ public class LensFlareSourceProxy : EditorActorProxy
             ? component
             : Export.GetChildren<ExportEntry>().FirstOrDefault(child => child.IsA("LensFlareComponent"));
 
+    private System.Collections.Generic.HashSet<int> cachedPropertyUIndexes;
+
     private void AttachLensFlareComponent()
     {
+        cachedPropertyUIndexes = null;
         LensFlareComponent = null;
         if (effectContext?.RenderContext is not LevelEditorRenderContext levelContext || !HasSpatialRepresentation
             || LensFlareComponentExport is not { } componentExport || componentExport.FileRef != Pcc) return;
@@ -398,11 +401,17 @@ public class LensFlareSourceProxy : EditorActorProxy
     }
 
     /// <summary>An edit of any export the inspector offers for it refreshes the actor</summary>
-    public override bool TestUIndexes(System.Collections.Generic.HashSet<int> uIndexes) =>
-        base.TestUIndexes(uIndexes) || GetPropertyExports().Any(export => uIndexes.Contains(export.UIndex));
+    public override bool TestUIndexes(System.Collections.Generic.HashSet<int> uIndexes)
+    {
+        if (base.TestUIndexes(uIndexes)) return true;
+        if (IsDraft) return false;
+        cachedPropertyUIndexes ??= GetPropertyExports().Select(export => export.UIndex).ToHashSet();
+        return cachedPropertyUIndexes.Overlaps(uIndexes);
+    }
 
     public override bool TryRefreshPreview(IMEPackage package, System.Collections.Generic.HashSet<int> updatedExports, bool force = false)
     {
+        cachedPropertyUIndexes = null;
         LensFlareComponent?.OnPackageUpdated(package, updatedExports, force);
         bool refreshed = base.TryRefreshPreview(package, updatedExports, force);
         if (refreshed)

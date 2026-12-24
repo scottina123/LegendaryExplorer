@@ -191,9 +191,10 @@ public static class NavigationSerializer
         }
         AppendNavigationChain(level, package, navigationChain);
         AppendCoverChain(level, package, coverLinks);
+        var existingActors = new HashSet<int>(level.Actors);
         foreach (ExportEntry actor in navigationChain)
         {
-            if (!level.Actors.Contains(actor.UIndex)) level.Actors.Add(actor.UIndex);
+            if (existingActors.Add(actor.UIndex)) level.Actors.Add(actor.UIndex);
             if (!writer.NavRefIndex.ContainsKey(actor.UIndex))
             {
                 writer.NavRefIndex[actor.UIndex] = level.NavRefs.Count;
@@ -201,14 +202,20 @@ public static class NavigationSerializer
                 level.NavRefs.Add(actor.UIndex);
             }
         }
+        var coverLinkRefIndices = new Dictionary<int, int>(level.CoverLinkRefs.Count);
+        for (int index = 0; index < level.CoverLinkRefs.Count; index++)
+        {
+            coverLinkRefIndices.TryAdd(level.CoverLinkRefs[index], index);
+        }
         var linkRefIndex = new int[coverLinks.Count];
         for (int index = 0; index < coverLinks.Count; index++)
         {
-            int existing = level.CoverLinkRefs.IndexOf(coverLinks[index].UIndex);
-            if (existing < 0)
+            int uIndex = coverLinks[index].UIndex;
+            if (!coverLinkRefIndices.TryGetValue(uIndex, out int existing))
             {
                 existing = level.CoverLinkRefs.Count;
-                level.CoverLinkRefs.Add(coverLinks[index].UIndex);
+                level.CoverLinkRefs.Add(uIndex);
+                coverLinkRefIndices[uIndex] = existing;
             }
             linkRefIndex[index] = existing;
         }

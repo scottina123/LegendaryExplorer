@@ -647,6 +647,19 @@ namespace LegendaryExplorerCore.Shaders
         /// <param name="vertexFactoryShaders">Whether <paramref name="shaderTypes"/> are in the <paramref name="vertexFactoryType"/> mesh shader map, rather than the material shader map itself</param>
         public static (MaterialShaderMap, Shader[]) GetMaterialShaderMapAndShaders(IMEPackage package, StaticParameterSet sps, Func<IMEPackage, ShaderCache> getSeekFreeShaderCache,
             bool vertexFactoryShaders, string[] shaderTypes, string vertexFactoryType = "FLocalVertexFactory")
+            => GetMaterialShaderMapAndShaders(package, sps, getSeekFreeShaderCache, vertexFactoryShaders, shaderTypes, vertexFactoryType,
+                getCachedRefShaderMap: null, cacheRefShaderMap: null, getCachedRefShader: null, cacheRefShader: null);
+
+        /// <summary>
+        /// Looks up the shader map cached under <paramref name="sps"/>: in <paramref name="package"/>'s SeekFreeShaderCache, then the game's reference shader cache.
+        /// Accepts optional callbacks so callers can reuse already-parsed reference shader maps and shaders across materials and light passes.
+        /// </summary>
+        public static (MaterialShaderMap, Shader[]) GetMaterialShaderMapAndShaders(IMEPackage package, StaticParameterSet sps, Func<IMEPackage, ShaderCache> getSeekFreeShaderCache,
+            bool vertexFactoryShaders, string[] shaderTypes, string vertexFactoryType,
+            Func<MEGame, StaticParameterSet, (bool Found, MaterialShaderMap Map)> getCachedRefShaderMap,
+            Action<MEGame, StaticParameterSet, MaterialShaderMap> cacheRefShaderMap,
+            Func<MEGame, Guid, Shader> getCachedRefShader,
+            Action<MEGame, Guid, Shader> cacheRefShader)
         {
             var shaders = new Shader[shaderTypes.Length];
             ShaderCache seekFreeShaderCache = getSeekFreeShaderCache is not null
@@ -672,20 +685,33 @@ namespace LegendaryExplorerCore.Shaders
                 }
             }
 
-            var shaderGuids = new Guid[shaderTypes.Length];
-            MaterialShaderMap materialShaderMap = RefShaderCacheReader.GetMaterialShaderMap(package.Game, sps, out _);
-            if (GetShaderRefs(materialShaderMap) is { } refs)
+            MEGame game = package.Game;
+            MaterialShaderMap cachedMap = null;
+            bool hadCachedMap = false;
+            if (getCachedRefShaderMap is not null)
             {
-                for (int i = 0; i < shaderTypes.Length; i++)
+                (hadCachedMap, cachedMap) = getCachedRefShaderMap(game, sps);
+                if (hadCachedMap && cachedMap is null)
                 {
-                    if (refs.TryGetValue(shaderTypes[i], out ShaderReference shaderRef))
-                    {
-                        shaderGuids[i] = shaderRef.Id;
-                    }
+                    return (null, shaders);
                 }
-                RefShaderCacheReader.GetShaders(package.Game, shaderGuids, out _, out _)?.CopyTo(shaders, 0);
             }
-            return (materialShaderMap, shaders);
+
+            (MaterialShaderMap materialShaderMap, Shader[] refShaders) = RefShaderCacheReader.GetMaterialShaderMapAndShaders(
+                game,
+                sps,
+                vertexFactoryShaders,
+                shaderTypes,
+                vertexFactoryType,
+                cachedShaderMap: cachedMap,
+                getCachedShader: getCachedRefShader is not null ? id => getCachedRefShader(game, id) : null,
+                cacheShader: cacheRefShader is not null ? (id, shader) => cacheRefShader(game, id, shader) : null);
+
+            if (!hadCachedMap && cacheRefShaderMap is not null)
+            {
+                cacheRefShaderMap(game, sps, materialShaderMap);
+            }
+            return (materialShaderMap, refShaders);
 
             UMultiMap<NameReference, ShaderReference> GetShaderRefs(MaterialShaderMap shaderMap)
             {
