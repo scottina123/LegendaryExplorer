@@ -47,7 +47,7 @@
 		/// <param name="useParam"></param>
 		/// <param name="instanceVersion"></param>
 		public BioStateEventElementLocalBool(int functionName = DefaultFunctionName, int functionNameFlags = DefaultFunctionNameFlags,
-			int objectType = DefaultObjectTag, bool newValue = DefaultNewValue, int objectTag = DefaultObjectTag, int objectTagFlags = DefaultObjectTagFlags,
+			int objectType = DefaultObjectType, bool newValue = DefaultNewValue, int objectTag = DefaultObjectTag, int objectTagFlags = DefaultObjectTagFlags,
 			bool useParam = DefaultUseParam, int instanceVersion = DefaultInstanceVersion)
 			: base(functionName, functionNameFlags, objectType, objectTag, objectTagFlags, useParam, instanceVersion)
 		{

@@ -110,7 +110,7 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap
 		/// </summary>
 		public bool HasElements
 		{
-			get { return Elements.Any(); }
+			get { return Elements != null && Elements.Count > 0; }
 		}
 
         private string _plotPath;

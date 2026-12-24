@@ -129,18 +129,18 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.CodexMap
 
 			rootElement.Add(sectionsElement);
 
-			foreach (var section in Pages)
+			foreach (var page in Pages)
 			{
-				sectionsElement.Add(new XElement("Section",
-					new XAttribute("Id", section.Key),
-					new XAttribute("Title", section.Value.Title),
-					new XAttribute("Description", section.Value.Description),
-					new XAttribute("Section", section.Value.Section),
-					new XAttribute("TextureIndex", section.Value.TextureIndex),
-					new XAttribute("Priority", section.Value.Priority),
-					new XAttribute("CodexSound", section.Value.CodexSound),
-                    new XAttribute("CodexSoundString", section.Value.CodexSoundString),
-                    new XAttribute("InstanceVersion", section.Value.InstanceVersion)));
+				pagesElement.Add(new XElement("Page",
+					new XAttribute("Id", page.Key),
+					new XAttribute("Title", page.Value.Title),
+					new XAttribute("Description", page.Value.Description),
+					new XAttribute("Section", page.Value.Section),
+					new XAttribute("TextureIndex", page.Value.TextureIndex),
+					new XAttribute("Priority", page.Value.Priority),
+					new XAttribute("CodexSound", page.Value.CodexSound),
+                    new XAttribute("CodexSoundString", page.Value.CodexSoundString ?? string.Empty),
+                    new XAttribute("InstanceVersion", page.Value.InstanceVersion)));
 			}
 
 			rootElement.Add(pagesElement);

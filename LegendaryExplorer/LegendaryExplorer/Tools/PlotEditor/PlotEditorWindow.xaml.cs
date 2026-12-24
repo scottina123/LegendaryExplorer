@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -157,7 +158,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
             string le3Path = MEDirectories.GetDefaultGamePath(MEGame.LE3);
             if (string.IsNullOrWhiteSpace(le3Path))
             {
-                MessageBox.Show(this,
+                ThemedMessageBox.Show(this,
                     "Vanilla plot files require a configured Mass Effect Legendary Edition 3 install path.",
                     "Plot Editor",
                     MessageBoxButton.OK,
@@ -168,7 +169,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
             string filePath = FindVanillaPlotFile(fileName, le3Path);
             if (filePath == null)
             {
-                MessageBox.Show(this,
+                ThemedMessageBox.Show(this,
                     $"Could not locate '{fileName}' in the configured Mass Effect Legendary Edition 3 installation.",
                     "Plot Editor",
                     MessageBoxButton.OK,
@@ -228,13 +229,16 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
             ConsequenceMapControl?.Open(Pcc, "ConsequenceMap");
 
+            FindObjectUsagesControl?.RefreshSearch();
+
             RecentsController.AddRecent(path, false, Pcc?.Game);
             RecentsController.SaveRecentList(true);
             Title = path;
             OnPropertyChanged(nameof(CurrentFile));
 
-            //Hiding "Recents" panel
-            if (MainTabControl.SelectedIndex == 0)
+            //Hiding "Recents" panel or switching away from a tab that is now collapsed (e.g. Consequence Map on ME3/LE3)
+            if (MainTabControl.SelectedIndex == 0
+                || (MainTabControl.SelectedItem is TabItem selectedTab && selectedTab.Visibility != Visibility.Visible))
             {
                 MainTabControl.SelectedIndex = 1;
             }
@@ -311,65 +315,75 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
-            if (CodexMapControl != null)
+            StateEventMapControl?.CommitPendingStateEventLabelEdit();
+            ConsequenceMapControl?.CommitPendingStateEventLabelEdit();
+
+            try
             {
-                if (CodexMapView.TryFindCodexMap(Pcc, out ExportEntry export, out int _))
+                if (CodexMapControl != null)
                 {
-                    using var stream = new MemoryStream();
-                    var codexMap = CodexMapControl.ToCodexMap();
-                    var binaryCodexMap = new BinaryBioCodexMap(codexMap.Sections, codexMap.Pages);
+                    if (CodexMapView.TryFindCodexMap(Pcc, out ExportEntry export, out int _))
+                    {
+                        using var stream = new MemoryStream();
+                        var codexMap = CodexMapControl.ToCodexMap();
+                        var binaryCodexMap = new BinaryBioCodexMap(codexMap.Sections, codexMap.Pages);
 
-                    binaryCodexMap.Save(stream);
+                        binaryCodexMap.Save(stream, Pcc.Game is MEGame.ME3 or MEGame.LE3 ? Encoding.UTF8 : Encoding.Latin1);
 
-                    export.WriteBinary(stream.ToArray());
+                        export.WriteBinary(stream.ToArray());
+                    }
                 }
-            }
 
-            if (QuestMapControl != null)
+                if (QuestMapControl != null)
+                {
+                    if (QuestMapControl.TryFindQuestMap(Pcc, out ExportEntry export, out int _))
+                    {
+                        using var stream = new MemoryStream();
+                        var questMap = QuestMapControl.ToQuestMap();
+                        var binaryQuestMap = new BinaryBioQuestMap(questMap.Quests, questMap.BoolTaskEvals, questMap.IntTaskEvals, questMap.FloatTaskEvals);
+
+                        binaryQuestMap.Save(stream);
+
+                        export.WriteBinary(stream.ToArray());
+                    }
+                }
+
+                if (StateEventMapControl != null)
+                {
+                    if (StateEventMapView.TryFindStateEventMap(Pcc, out ExportEntry export))
+                    {
+                        using var stream = new MemoryStream();
+                        var stateEventMap = StateEventMapControl.ToStateEventMap();
+                        var binaryStateEventMap = new BinaryBioStateEventMap(stateEventMap.StateEvents);
+
+                        binaryStateEventMap.Save(stream, Pcc.Game);
+
+                        export.WriteBinary(stream.ToArray());
+                    }
+                }
+
+                if (ConsequenceMapControl != null)
+                {
+                    if (StateEventMapView.TryFindStateEventMap(Pcc, out ExportEntry export, "ConsequenceMap"))
+                    {
+                        using var stream = new MemoryStream();
+                        var consequenceMap = ConsequenceMapControl.ToStateEventMap();
+                        var binaryConsequenceMap = new BinaryBioStateEventMap(consequenceMap.StateEvents);
+
+                        binaryConsequenceMap.Save(stream, Pcc.Game);
+
+                        export.WriteBinary(stream.ToArray());
+                    }
+                }
+
+                filepath ??= Pcc.FilePath;
+
+                await Pcc.SaveWithMountWarningAsync(this, filepath);
+            }
+            catch (Exception ex)
             {
-                if (QuestMapControl.TryFindQuestMap(Pcc, out ExportEntry export, out int _))
-                {
-                    using var stream = new MemoryStream();
-                    var questMap = QuestMapControl.ToQuestMap();
-                    var binaryQuestMap = new BinaryBioQuestMap(questMap.Quests, questMap.BoolTaskEvals, questMap.IntTaskEvals, questMap.FloatTaskEvals);
-
-                    binaryQuestMap.Save(stream);
-
-                    export.WriteBinary(stream.ToArray());
-                }
+                ThemedMessageBox.Show(this, $"Failed to save package:\n\n{ex.FlattenException()}", "Save Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
-
-            if (StateEventMapControl != null)
-            {
-                if (StateEventMapView.TryFindStateEventMap(Pcc, out ExportEntry export))
-                {
-                    using var stream = new MemoryStream();
-                    var stateEventMap = StateEventMapControl.ToStateEventMap();
-                    var binaryStateEventMap = new BinaryBioStateEventMap(stateEventMap.StateEvents);
-
-                    binaryStateEventMap.Save(stream, Pcc.Game);
-
-                    export.WriteBinary(stream.ToArray());
-                }
-            }
-
-            if (ConsequenceMapControl != null)
-            {
-                if (StateEventMapView.TryFindStateEventMap(Pcc, out ExportEntry export, "ConsequenceMap"))
-                {
-                    using var stream = new MemoryStream();
-                    var consequenceMap = ConsequenceMapControl.ToStateEventMap();
-                    var binaryConsequenceMap = new BinaryBioStateEventMap(consequenceMap.StateEvents);
-
-                    binaryConsequenceMap.Save(stream, Pcc.Game);
-
-                    export.WriteBinary(stream.ToArray());
-                }
-            }
-
-            filepath ??= Pcc.FilePath;
-
-            await Pcc.SaveWithMountWarningAsync(this, filepath);
         }
 
         public void SaveFileAs()
@@ -401,88 +415,81 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
-            HashSet<int> plotMapExports = [];
-            if (CodexMapView.TryFindCodexMap(Pcc, out ExportEntry codexMapExport, out _))
-            {
-                plotMapExports.Add(codexMapExport.UIndex);
-            }
+            bool codexUpdated = CodexMapView.TryFindCodexMap(Pcc, out ExportEntry codexMapExport, out _)
+                && updatedExports.Contains(codexMapExport.UIndex);
+            bool questUpdated = QuestMapControl?.TryFindQuestMap(Pcc, out ExportEntry questMapExport, out _) == true
+                && updatedExports.Contains(questMapExport.UIndex);
+            bool stateEventUpdated = StateEventMapView.TryFindStateEventMap(Pcc, out ExportEntry stateEventMapExport)
+                && updatedExports.Contains(stateEventMapExport.UIndex);
+            bool consequenceUpdated = StateEventMapView.TryFindStateEventMap(Pcc, out ExportEntry consequenceMapExport, "ConsequenceMap")
+                && updatedExports.Contains(consequenceMapExport.UIndex);
 
-            if (QuestMapControl?.TryFindQuestMap(Pcc, out ExportEntry questMapExport, out _) == true)
-            {
-                plotMapExports.Add(questMapExport.UIndex);
-            }
-
-            if (StateEventMapView.TryFindStateEventMap(Pcc, out ExportEntry stateEventMapExport))
-            {
-                plotMapExports.Add(stateEventMapExport.UIndex);
-            }
-
-            if (StateEventMapView.TryFindStateEventMap(Pcc, out ExportEntry consequenceMapExport, "ConsequenceMap"))
-            {
-                plotMapExports.Add(consequenceMapExport.UIndex);
-            }
-
-            if (!updatedExports.Overlaps(plotMapExports))
+            if (!codexUpdated && !questUpdated && !stateEventUpdated && !consequenceUpdated)
             {
                 return;
             }
 
             int selectedTabIndex = MainTabControl.SelectedIndex;
-            int selectedCodexTreeTabIndex = CodexMapControl?.SelectedCodexTreeTabIndex ?? 0;
-            int? selectedCodexPageId = CodexMapControl?.SelectedCodexPage.Value != null ? CodexMapControl.SelectedCodexPage.Key : null;
-            int? selectedCodexSectionId = CodexMapControl?.SelectedCodexSection.Value != null ? CodexMapControl.SelectedCodexSection.Key : null;
-            string codexSearchText = CodexMapControl?.SearchText;
-            int? selectedQuestId = QuestMapControl?.SelectedQuest.Value != null ? QuestMapControl.SelectedQuest.Key : null;
-            string questSearchText = QuestMapControl?.QuestSearchText;
-            int? selectedStateEventId = StateEventMapControl?.SelectedStateEvent.Value != null ? StateEventMapControl.SelectedStateEvent.Key : null;
-            string stateEventSearchText = StateEventMapControl?.StateEventSearchText;
-            int? selectedConsequenceId = ConsequenceMapControl?.SelectedStateEvent.Value != null ? ConsequenceMapControl.SelectedStateEvent.Key : null;
-            string consequenceSearchText = ConsequenceMapControl?.StateEventSearchText;
 
-            CodexMapControl?.Open(Pcc);
-            QuestMapControl?.Open(Pcc);
-            StateEventMapControl?.Open(Pcc);
-            ConsequenceMapControl?.Open(Pcc, "ConsequenceMap");
-
-            if (CodexMapControl != null)
+            if (codexUpdated && CodexMapControl != null)
             {
+                int selectedCodexTreeTabIndex = CodexMapControl.SelectedCodexTreeTabIndex;
+                int? selectedCodexPageId = CodexMapControl.SelectedCodexPage.Value != null ? CodexMapControl.SelectedCodexPage.Key : null;
+                int? selectedCodexSectionId = CodexMapControl.SelectedCodexSection.Value != null ? CodexMapControl.SelectedCodexSection.Key : null;
+                string codexSearchText = CodexMapControl.SearchText;
+
+                CodexMapControl.Open(Pcc);
                 CodexMapControl.SearchText = codexSearchText;
                 CodexMapControl.SelectedCodexTreeTabIndex = selectedCodexTreeTabIndex;
                 if (selectedCodexPageId is int codexPageId)
                 {
-                    CodexMapControl.SelectedCodexPage = CodexMapControl.CodexPages?.FirstOrDefault(pair => pair.Key == codexPageId) ?? default;
                     CodexMapControl.SelectedCodexSection = default;
+                    CodexMapControl.SelectedCodexPage = CodexMapControl.CodexPages?.FirstOrDefault(pair => pair.Key == codexPageId) ?? default;
                 }
                 else if (selectedCodexSectionId is int codexSectionId)
                 {
-                    CodexMapControl.SelectedCodexSection = CodexMapControl.CodexSections?.FirstOrDefault(pair => pair.Key == codexSectionId) ?? default;
                     CodexMapControl.SelectedCodexPage = default;
+                    CodexMapControl.SelectedCodexSection = CodexMapControl.CodexSections?.FirstOrDefault(pair => pair.Key == codexSectionId) ?? default;
                 }
             }
 
-            if (QuestMapControl != null)
+            if (questUpdated && QuestMapControl != null)
             {
+                int? selectedQuestId = QuestMapControl.SelectedQuest.Value != null ? QuestMapControl.SelectedQuest.Key : null;
+                string questSearchText = QuestMapControl.QuestSearchText;
+
+                QuestMapControl.Open(Pcc);
                 QuestMapControl.QuestSearchText = questSearchText;
                 QuestMapControl.SelectedQuest = selectedQuestId is int questId
                     ? QuestMapControl.Quests?.FirstOrDefault(pair => pair.Key == questId) ?? default
                     : default;
             }
 
-            if (StateEventMapControl != null)
+            if (stateEventUpdated && StateEventMapControl != null)
             {
+                int? selectedStateEventId = StateEventMapControl.SelectedStateEvent.Value != null ? StateEventMapControl.SelectedStateEvent.Key : null;
+                string stateEventSearchText = StateEventMapControl.StateEventSearchText;
+
+                StateEventMapControl.Open(Pcc);
                 StateEventMapControl.StateEventSearchText = stateEventSearchText;
                 StateEventMapControl.SelectedStateEvent = selectedStateEventId is int stateEventId
                     ? StateEventMapControl.StateEvents?.FirstOrDefault(pair => pair.Key == stateEventId) ?? default
                     : default;
             }
 
-            if (ConsequenceMapControl != null)
+            if (consequenceUpdated && ConsequenceMapControl != null)
             {
+                int? selectedConsequenceId = ConsequenceMapControl.SelectedStateEvent.Value != null ? ConsequenceMapControl.SelectedStateEvent.Key : null;
+                string consequenceSearchText = ConsequenceMapControl.StateEventSearchText;
+
+                ConsequenceMapControl.Open(Pcc, "ConsequenceMap");
                 ConsequenceMapControl.StateEventSearchText = consequenceSearchText;
                 ConsequenceMapControl.SelectedStateEvent = selectedConsequenceId is int consequenceId
                     ? ConsequenceMapControl.StateEvents?.FirstOrDefault(pair => pair.Key == consequenceId) ?? default
                     : default;
             }
+
+            FindObjectUsagesControl?.RefreshSearch();
 
             if (selectedTabIndex >= 0 && selectedTabIndex < MainTabControl.Items.Count)
             {
@@ -517,11 +524,10 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private void Window_DragOver(object sender, DragEventArgs e)
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            if (e.Data.GetDataPresent(DataFormats.FileDrop)
+                && e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files)
             {
-                // Note that you can have more than one file.
-                var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                string ext = Path.GetExtension(files[0]).ToLower();
+                string ext = Path.GetExtension(files[0])?.ToLowerInvariant();
                 if (ext != ".upk" && ext != ".pcc")
                 {
                     e.Effects = DragDropEffects.None;
@@ -537,11 +543,10 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private void Window_Drop(object sender, DragEventArgs e)
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            if (e.Data.GetDataPresent(DataFormats.FileDrop)
+                && e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files)
             {
-                // Note that you can have more than one file.
-                var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                string ext = Path.GetExtension(files[0]).ToLower();
+                string ext = Path.GetExtension(files[0])?.ToLowerInvariant();
                 if (ext == ".upk" || ext == ".pcc")
                 {
                     LoadFile(files[0]);
@@ -551,8 +556,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void GoToCodex(int id)
         {
+            if (CodexMapControl?.CodexPages == null)
+            {
+                return;
+            }
+
             var targetCodex = CodexMapControl.CodexPages.FirstOrDefault(kvp => kvp.Key == id);
-            if (!targetCodex.Equals(default(KeyValuePair<int, BioCodexPage>)))
+            if (targetCodex.Value != null)
             {
                 MainTabControl.SelectedValue = CodexMapControl;
                 CodexMapControl.GoToCodexPage(targetCodex);
@@ -561,8 +571,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void GoToQuest(int id)
         {
+            if (QuestMapControl?.Quests == null)
+            {
+                return;
+            }
+
             var targetQuest = QuestMapControl.Quests.FirstOrDefault(kvp => kvp.Key == id);
-            if (!targetQuest.Equals(default(KeyValuePair<int, BioQuest>)))
+            if (targetQuest.Value != null)
             {
                 MainTabControl.SelectedValue = QuestMapControl;
                 QuestMapControl.GoToQuest(targetQuest);
@@ -571,25 +586,33 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void GoToStateEvent(int id)
         {
-            var targetEvent = StateEventMapControl.StateEvents.FirstOrDefault(kvp => kvp.Key == id);
+            KeyValuePair<int, BioStateEvent> targetEvent = StateEventMapControl?.StateEvents?.FirstOrDefault(kvp => kvp.Key == id) ?? default;
 
-            // If the ID is the default, try the consequence map
-            if (targetEvent.Equals(default(KeyValuePair<int, BioStateEvent>)))
+            // If not found in StateEventMap, try ConsequenceMap
+            if (targetEvent.Value == null)
             {
-                targetEvent = ConsequenceMapControl.StateEvents.FirstOrDefault(kvp => kvp.Key == id);
+                targetEvent = ConsequenceMapControl?.StateEvents?.FirstOrDefault(kvp => kvp.Key == id) ?? default;
             }
 
-            GoToStateEvent(targetEvent);
+            if (targetEvent.Value != null)
+            {
+                GoToStateEvent(targetEvent);
+            }
         }
 
         public void GoToStateEvent(KeyValuePair<int, BioStateEvent> targetEvent)
         {
-            if ((bool)ConsequenceMapControl?.StateEvents.Contains(targetEvent))
+            if (targetEvent.Value == null)
+            {
+                return;
+            }
+
+            if (ConsequenceMapControl?.StateEvents?.Contains(targetEvent) == true)
             {
                 MainTabControl.SelectedValue = ConsequenceMapControl;
                 ConsequenceMapControl.SelectStateEvent(targetEvent);
             }
-            else
+            else if (StateEventMapControl?.StateEvents?.Contains(targetEvent) == true)
             {
                 MainTabControl.SelectedValue = StateEventMapControl;
                 StateEventMapControl.SelectStateEvent(targetEvent);
@@ -652,6 +675,8 @@ namespace LegendaryExplorer.Tools.PlotEditor
             }
             StateEventMapControl?.CommitPendingStateEventLabelEdit();
             ConsequenceMapControl?.CommitPendingStateEventLabelEdit();
+            CodexMapControl?.NotifyParentClosing();
+            QuestMapControl?.NotifyParentClosing();
             StateEventMapControl?.NotifyParentClosing();
             ConsequenceMapControl?.NotifyParentClosing();
             RecentsController?.Dispose();

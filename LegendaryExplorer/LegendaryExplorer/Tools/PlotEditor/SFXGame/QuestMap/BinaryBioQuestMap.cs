@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using LegendaryExplorerCore.Gammtek.Extensions;
 using LegendaryExplorerCore.Gammtek.IO;
 
@@ -32,7 +33,12 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 				throw new ArgumentNullException(nameof(path));
 			}
 
-			return !File.Exists(path) ? null : Load(File.Open(path, FileMode.Open));
+			if (!File.Exists(path))
+			{
+				return null;
+			}
+			using var fs = File.OpenRead(path);
+			return Load(fs);
 		}
 
 		public static BioQuestMap Load(Stream stream)
@@ -42,7 +48,7 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 				throw new ArgumentNullException(nameof(stream));
 			}
 
-			using (var reader = new BioQuestMapReader(stream))
+			using (var reader = new BioQuestMapReader(stream, leaveOpen: true))
 			{
 				var map = new BinaryBioQuestMap();
 
@@ -132,7 +138,8 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 				throw new ArgumentNullException(nameof(path));
 			}
 
-			Save(File.Open(path, FileMode.Create));
+			using var fs = File.Open(path, FileMode.Create);
+			Save(fs);
 		}
 
 		public void Save(Stream stream)
@@ -142,7 +149,7 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 				throw new ArgumentNullException(nameof(stream));
 			}
 
-			using (var writer = new BioQuestMapWriter(stream))
+			using (var writer = new BioQuestMapWriter(stream, leaveOpen: true))
 			{
 				// Quests
 				writer.Write(Quests.Count);
@@ -184,8 +191,8 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 
 		public class BioQuestMapReader : DataReader
 		{
-			public BioQuestMapReader(Stream stream)
-				: base(stream) { }
+			public BioQuestMapReader(Stream stream, bool leaveOpen = false)
+				: base(stream, leaveOpen: leaveOpen) { }
 
 			public BioQuest ReadQuest()
 			{
@@ -285,6 +292,15 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 
 				if (waypointTagSize < 0)
 				{
+					int charCount = -waypointTagSize;
+					byte[] bytes = ReadBytes(charCount * 2);
+					task.WaypointTag = Encoding.Unicode.GetString(bytes);
+					return task;
+				}
+
+				if (waypointTagSize == 0)
+				{
+					task.WaypointTag = string.Empty;
 					return task;
 				}
 
@@ -333,8 +349,8 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 
 			protected BioQuestMapWriter() { }
 
-			public BioQuestMapWriter(Stream output)
-				: base(output) { }
+			public BioQuestMapWriter(Stream output, bool leaveOpen = false)
+				: base(output, leaveOpen: leaveOpen) { }
 
 			public void Write(BioQuest quest)
 			{
@@ -423,11 +439,12 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 				Write(task.PlanetName);
 
 				// Waypoint Tag
-				Write(task.WaypointTag.Length);
+				string waypointTag = task.WaypointTag ?? string.Empty;
+				Write(waypointTag.Length);
 
-				if (task.WaypointTag.Length > 0)
+				if (waypointTag.Length > 0)
 				{
-                    Write(task.WaypointTag.ToCharArray(), 0, task.WaypointTag.Length);
+                    Write(waypointTag.ToCharArray(), 0, waypointTag.Length);
 				}
 			}
 

@@ -27,7 +27,8 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap
 				throw new ArgumentNullException(nameof(export));
 			}
 
-            return Load(export.GetReadOnlyBinaryStream(), export.Game);
+            using var stream = export.GetReadOnlyBinaryStream();
+            return Load(stream, export.Game);
 		}
 
 		public static BinaryBioStateEventMap Load(Stream stream, MEGame game)
@@ -37,7 +38,7 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap
 				throw new ArgumentNullException(nameof(stream));
 			}
 
-            using var reader = new BioStateEventMapReader(stream);
+            using var reader = new BioStateEventMapReader(stream, leaveOpen: true);
             var map = new BinaryBioStateEventMap();
 
             var eventsCount = reader.ReadInt32();
@@ -68,7 +69,7 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap
 				throw new ArgumentNullException(nameof(stream));
 			}
 
-			using (var writer = new BioStateEventMapWriter(stream))
+			using (var writer = new BioStateEventMapWriter(stream, leaveOpen: true))
 			{
 				// Sections
 				writer.Write(StateEvents.Count);
@@ -83,8 +84,8 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap
 
 		public class BioStateEventMapReader : DataReader
 		{
-			public BioStateEventMapReader(Stream stream)
-				: base(stream) { }
+			public BioStateEventMapReader(Stream stream, bool leaveOpen = false)
+				: base(stream, leaveOpen: leaveOpen) { }
 
 			public BioStateEvent ReadStateEvent(MEGame game)
 			{
@@ -343,8 +344,8 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap
 
 			protected BioStateEventMapWriter() { }
 
-			public BioStateEventMapWriter(Stream output)
-				: base(output) { }
+			public BioStateEventMapWriter(Stream output, bool leaveOpen = false)
+				: base(output, leaveOpen: leaveOpen) { }
 
 			public void Write(BioStateEvent stateEvent, MEGame game)
 			{

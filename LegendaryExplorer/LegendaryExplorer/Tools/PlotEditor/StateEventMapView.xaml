@@ -642,7 +642,7 @@
 
                                 <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=FunctionPackageName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
-								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.package.NameCount, ElementName=SelectedStateEventElementContent}"
+								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.MaxNameIndex, ElementName=SelectedStateEventElementContent}"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
 
                                 <TextBlock Grid.Column="2" Grid.Row="0" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
@@ -661,7 +661,7 @@
 
                                 <lexui:IntegerUpDown Grid.Column="1" Grid.Row="1"
 								Text="{Binding Path=FunctionClassName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
-								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.package.NameCount, ElementName=SelectedStateEventElementContent}"
+								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.MaxNameIndex, ElementName=SelectedStateEventElementContent}"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
 
                                 <TextBlock Grid.Column="2" Grid.Row="1" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
@@ -680,7 +680,7 @@
 
                                 <lexui:IntegerUpDown Grid.Column="1" Grid.Row="2"
 								Text="{Binding Path=FunctionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
-								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.package.NameCount, ElementName=SelectedStateEventElementContent}"
+								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.MaxNameIndex, ElementName=SelectedStateEventElementContent}"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
 
                                 <TextBlock Grid.Column="2" Grid.Row="2" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
@@ -790,6 +790,7 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>
@@ -807,8 +808,18 @@
 
                                 <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=FunctionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
-								Margin="5,5" Minimum="0"
+								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.MaxNameIndex, ElementName=SelectedStateEventElementContent}"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
+
+                                <TextBlock Grid.Column="2" Grid.Row="0" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{StaticResource NameConverter}">
+                                            <Binding Path="DataContext.package" ElementName="SelectedStateEventElementContent"/>
+                                            <Binding Path="FunctionName"/>
+                                            <Binding Path="FunctionNameFlags" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
 
                                 <!---->
                                 <Label Grid.Column="0" Grid.Row="1"
@@ -821,10 +832,20 @@
                                 <Label Grid.Column="0" Grid.Row="2"
 								Content="Object Tag (Index)" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <CheckBox Grid.Column="1" Grid.Row="2"
-								IsChecked="{Binding Path=ObjectTag, Mode=TwoWay}" Width="150"
-								Margin="5,5"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="2"
+								Text="{Binding Path=ObjectTag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
+								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.MaxNameIndex, ElementName=SelectedStateEventElementContent}"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
+
+                                <TextBlock Grid.Column="2" Grid.Row="2" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{StaticResource NameConverter}">
+                                            <Binding Path="DataContext.package" ElementName="SelectedStateEventElementContent"/>
+                                            <Binding Path="ObjectTag"/>
+                                            <Binding Path="ObjectTagFlags" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
 
                                 <!---->
                                 <Label Grid.Column="0" Grid.Row="3"
@@ -860,6 +881,7 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>
@@ -877,8 +899,18 @@
 
                                 <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=FunctionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
-								Margin="5,5" Minimum="0"
+								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.MaxNameIndex, ElementName=SelectedStateEventElementContent}"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
+
+                                <TextBlock Grid.Column="2" Grid.Row="0" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{StaticResource NameConverter}">
+                                            <Binding Path="DataContext.package" ElementName="SelectedStateEventElementContent"/>
+                                            <Binding Path="FunctionName"/>
+                                            <Binding Path="FunctionNameFlags" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
 
                                 <!---->
                                 <Label Grid.Column="0" Grid.Row="1"
@@ -892,10 +924,20 @@
                                 <Label Grid.Column="0" Grid.Row="2"
 								Content="Object Tag (Index)" Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <CheckBox Grid.Column="1" Grid.Row="2"
-								IsChecked="{Binding Path=ObjectTag, Mode=TwoWay}" Width="150"
-								Margin="5,5"
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="2"
+								Text="{Binding Path=ObjectTag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150"
+								Margin="5,5" Minimum="0" Maximum="{Binding DataContext.MaxNameIndex, ElementName=SelectedStateEventElementContent}"
 								HorizontalAlignment="Left" VerticalAlignment="Center" />
+
+                                <TextBlock Grid.Column="2" Grid.Row="2" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{StaticResource NameConverter}">
+                                            <Binding Path="DataContext.package" ElementName="SelectedStateEventElementContent"/>
+                                            <Binding Path="ObjectTag"/>
+                                            <Binding Path="ObjectTagFlags" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
 
                                 <!---->
                                 <Label Grid.Column="0" Grid.Row="3"
@@ -931,6 +973,7 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>
@@ -949,7 +992,17 @@
 
                                 <lexui:IntegerUpDown Grid.Column="1" Grid.Row="0"
 								Text="{Binding Path=FunctionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-								Width="150" Margin="5,5" Minimum="0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+								Width="150" Margin="5,5" Minimum="0" Maximum="{Binding DataContext.MaxNameIndex, ElementName=SelectedStateEventElementContent}" HorizontalAlignment="Left" VerticalAlignment="Center" />
+
+                                <TextBlock Grid.Column="2" Grid.Row="0" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{StaticResource NameConverter}">
+                                            <Binding Path="DataContext.package" ElementName="SelectedStateEventElementContent"/>
+                                            <Binding Path="FunctionName"/>
+                                            <Binding Path="FunctionNameFlags" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
 
                                 <!---->
                                 <Label Grid.Column="0" Grid.Row="1"
@@ -965,9 +1018,19 @@
 								Content="Object Tag (Index)"
 								Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <CheckBox Grid.Column="1" Grid.Row="2"
-								IsChecked="{Binding Path=ObjectTag, Mode=TwoWay}"
-								Width="150" Margin="5,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                <lexui:IntegerUpDown Grid.Column="1" Grid.Row="2"
+								Text="{Binding Path=ObjectTag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+								Width="150" Margin="5,5" Minimum="0" Maximum="{Binding DataContext.MaxNameIndex, ElementName=SelectedStateEventElementContent}" HorizontalAlignment="Left" VerticalAlignment="Center" />
+
+                                <TextBlock Grid.Column="2" Grid.Row="2" TextAlignment="Left" TextWrapping="Wrap" VerticalAlignment="Center" Padding="3,0">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{StaticResource NameConverter}">
+                                            <Binding Path="DataContext.package" ElementName="SelectedStateEventElementContent"/>
+                                            <Binding Path="ObjectTag"/>
+                                            <Binding Path="ObjectTagFlags" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
 
                                 <!---->
                                 <Label Grid.Column="0" Grid.Row="3"
@@ -1084,9 +1147,9 @@
 								IsChecked="{Binding Path=ParentTypeOr, Mode=TwoWay}"
 								Margin="5,5" Width="150" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
-                                <!-- Sibling Indicies -->
+                                <!-- Sibling Indices -->
                                 <Label Grid.Column="0" Grid.Row="4"
-								Content="Sibling Indicies"
+								Content="Sibling Indices"
 								Margin="0,5" HorizontalAlignment="Left" VerticalAlignment="Center" />
 
                                 <Grid Grid.Column="1" Grid.Row="4" Margin="0,5,0,0">

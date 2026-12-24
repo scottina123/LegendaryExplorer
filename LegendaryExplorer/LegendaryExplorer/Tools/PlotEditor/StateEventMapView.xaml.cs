@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,10 +13,12 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Media3D;
 using Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
+using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorerCore.Gammtek;
 using LegendaryExplorerCore.Misc;
@@ -44,7 +47,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
         private BioStateEventElement _subscribedElement;
         private bool _propagatingChanges;
         private ObservableCollection<KeyValuePair<int, BioStateEvent>> _stateEvents;
-        private ObservableCollection<KeyValuePair<int, BioStateEvent>> _visibleStateEvents;
+        private ObservableCollectionExtended<KeyValuePair<int, BioStateEvent>> _visibleStateEvents = new();
         private string _stateEventSearchText;
         private bool _searchStateEventIds = true;
         private bool _searchPlotBools = true;
@@ -55,6 +58,9 @@ namespace LegendaryExplorer.Tools.PlotEditor
         private bool _hasUserStateEventLabel;
         private string _selectedStateEventLabelWatermark = "Add semantic label...";
         private string _selectedStateEventLabelToolTip;
+        private MEGame _plotPathCacheGame = MEGame.Unknown;
+        private readonly Dictionary<(PlotElementType Type, int Id), string> _plotBasePathCache = new();
+        private IMEPackage _package;
 
         private enum PlotReferenceScope
         {
@@ -280,7 +286,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 CommitPendingStateEventLabelEdit();
                 if (_selectedStateEvent.Value != value.Value)
                 {
-                    StateEventElementSearchBox.Clear();
+                    StateEventElementSearchBox?.Clear();
                 }
                 SetProperty(ref _selectedStateEvent, value);
                 SyncSelectedStateEventLabel();
@@ -375,7 +381,18 @@ namespace LegendaryExplorer.Tools.PlotEditor
         public ObservableCollection<KeyValuePair<int, BioStateEvent>> VisibleStateEvents
         {
             get => _visibleStateEvents;
-            set => SetProperty(ref _visibleStateEvents, value);
+            set
+            {
+                if (value is ObservableCollectionExtended<KeyValuePair<int, BioStateEvent>> extended)
+                {
+                    SetProperty(ref _visibleStateEvents, extended);
+                }
+                else
+                {
+                    _visibleStateEvents.ReplaceAll(value ?? Enumerable.Empty<KeyValuePair<int, BioStateEvent>>());
+                    OnPropertyChanged();
+                }
+            }
         }
 
         public string StateEventSearchText
@@ -395,14 +412,22 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 StateEvents = InitCollection<KeyValuePair<int, BioStateEvent>>();
             }
 
+            int maxId = GetMaxStateEventId();
             var dlg = new NewObjectDialog
             {
                 ContentText = "New state event",
-                ObjectId = GetMaxStateEventId() + 1
+                ObjectId = maxId < int.MaxValue ? maxId + 1 : int.MaxValue
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0)
             {
+                return;
+            }
+
+            if (StateEvents.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                ThemedMessageBox.Show(Window.GetWindow(this), $"State event #{dlg.ObjectId} already exists.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -421,27 +446,41 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
-            if (stateEvent == null)
-            {
-                stateEvent = new BioStateEvent(InitCollection<BioStateEventElement>());
-            }
-
-            if (!(stateEvent.Elements is ObservableCollection<BioStateEventElement>))
-            {
-                stateEvent.Elements = InitCollection(stateEvent.Elements);
-            }
-
-            if (package != null)
-            {
-                stateEvent.PlotPath = PlotDatabases.FindPlotTransitionPathByID(id, package.Game);
-            }
-            var stateEventPair = new KeyValuePair<int, BioStateEvent>(id, stateEvent);
+            var stateEventPair = PrepareStateEventPair(id, stateEvent);
 
             StateEvents.Add(stateEventPair);
 
             ApplyStateEventSearchFilter();
 
             SelectedStateEvent = stateEventPair;
+        }
+
+        private KeyValuePair<int, BioStateEvent> PrepareStateEventPair(int id, BioStateEvent stateEvent)
+        {
+            if (stateEvent == null)
+            {
+                stateEvent = new BioStateEvent(InitCollection<BioStateEventElement>());
+            }
+
+            if (stateEvent.Elements is not ObservableCollection<BioStateEventElement>)
+            {
+                stateEvent.Elements = InitCollection(stateEvent.Elements ?? Enumerable.Empty<BioStateEventElement>());
+            }
+
+            foreach (var substate in stateEvent.Elements.OfType<BioStateEventElementSubstate>())
+            {
+                if (substate.SiblingIndices is not ObservableCollection<int>)
+                {
+                    substate.SiblingIndices = InitCollection(substate.SiblingIndices ?? Enumerable.Empty<int>());
+                }
+            }
+
+            if (package != null)
+            {
+                stateEvent.PlotPath = PlotDatabases.FindPlotTransitionPathByID(id, package.Game);
+            }
+
+            return new KeyValuePair<int, BioStateEvent>(id, stateEvent);
         }
 
         public void AddStateEventElement(BioStateEventElementType elementType)
@@ -524,15 +563,22 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 StartingValue = 0,
                 Count = 1
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.Count <= 0)
+            if (dlg.ShowDialog() != true || dlg.Count <= 0)
             {
                 return;
             }
 
-            StateEventElementSearchBox.Clear();
             int startValue = dlg.StartingValue;
             int count = dlg.Count;
+            if ((long)startValue + count - 1 > int.MaxValue)
+            {
+                ThemedMessageBox.Show(Window.GetWindow(this), "The specified starting value and count exceed the maximum 32-bit integer value.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            StateEventElementSearchBox.Clear();
 
             for (int i = 0; i < count; i++)
             {
@@ -594,8 +640,9 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 ContentText = "New substate sibling index",
                 ObjectId = 0
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0)
             {
                 return;
             }
@@ -610,14 +657,22 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
+            int maxId = GetMaxStateEventId();
             var dlg = new CopyObjectDialog
             {
                 ContentText = $"Copy state event #{SelectedStateEvent.Key}",
-                ObjectId = SelectedStateEvent.Key
+                ObjectId = maxId < int.MaxValue ? maxId + 1 : SelectedStateEvent.Key
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0)
             {
+                return;
+            }
+
+            if (StateEvents.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                ThemedMessageBox.Show(Window.GetWindow(this), $"State event #{dlg.ObjectId} already exists.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -631,7 +686,14 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
-            var newId = GetMaxStateEventId() + 1;
+            int maxId = GetMaxStateEventId();
+            if (maxId >= int.MaxValue)
+            {
+                ThemedMessageBox.Show(Window.GetWindow(this), "Cannot clone state event: maximum ID reached.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var newId = maxId + 1;
             AddStateEvent(newId, new BioStateEvent(SelectedStateEvent.Value));
         }
 
@@ -652,8 +714,9 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 StartingValue = maxStateEventId < int.MaxValue ? maxStateEventId + 1 : int.MaxValue,
                 Count = 1
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.Count <= 0 || dlg.StartingValue < 0)
+            if (dlg.ShowDialog() != true || dlg.Count <= 0 || dlg.StartingValue < 0)
             {
                 return;
             }
@@ -661,12 +724,14 @@ namespace LegendaryExplorer.Tools.PlotEditor
             long lastId = (long)dlg.StartingValue + dlg.Count - 1;
             if (lastId > int.MaxValue)
             {
+                ThemedMessageBox.Show(Window.GetWindow(this), "The requested clone ID range exceeds the maximum 32-bit integer value.", "Clone Multiple State Events", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             HashSet<int> existingIds = StateEvents.Select(pair => pair.Key).ToHashSet();
             if (Enumerable.Range(dlg.StartingValue, dlg.Count).Any(existingIds.Contains))
             {
+                ThemedMessageBox.Show(Window.GetWindow(this), "One or more state event IDs in the requested range already exist.", "Clone Multiple State Events", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -678,17 +743,24 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 {
                     var clone = new BioStateEvent(sourceStateEvent);
                     IncrementStateEventProperties(clone, i + 1);
-                    clones.Add(new KeyValuePair<int, BioStateEvent>(dlg.StartingValue + i, clone));
+                    clones.Add(PrepareStateEventPair(dlg.StartingValue + i, clone));
                 }
             }
             catch (OverflowException)
             {
+                ThemedMessageBox.Show(Window.GetWindow(this), "Incrementing plot properties overflowed the 32-bit integer range.", "Clone Multiple State Events", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
-            foreach ((int id, BioStateEvent clone) in clones)
+            foreach (KeyValuePair<int, BioStateEvent> clonePair in clones)
             {
-                AddStateEvent(id, clone);
+                StateEvents.Add(clonePair);
+            }
+
+            ApplyStateEventSearchFilter();
+            if (clones.Count > 0)
+            {
+                SelectedStateEvent = clones[^1];
             }
         }
 
@@ -784,7 +856,9 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     }
                 case BioStateEventElementType.Substate:
                     {
-                        SelectedStateEvent.Value.Elements.Add(new BioStateEventElementSubstate(SelectedStateEventElement as BioStateEventElementSubstate));
+                        var copiedSubstate = new BioStateEventElementSubstate(SelectedStateEventElement as BioStateEventElementSubstate);
+                        copiedSubstate.SiblingIndices = InitCollection(copiedSubstate.SiblingIndices);
+                        SelectedStateEvent.Value.Elements.Add(copiedSubstate);
 
                         break;
                     }
@@ -803,23 +877,58 @@ namespace LegendaryExplorer.Tools.PlotEditor
             return export != null;
         }
 
-        public IMEPackage package { get; private set; }
+        public IMEPackage package
+        {
+            get => _package;
+            private set
+            {
+                if (SetProperty(ref _package, value))
+                {
+                    OnPropertyChanged(nameof(MaxNameIndex));
+                }
+            }
+        }
+
+        public int MaxNameIndex => package != null && package.NameCount > 0 ? package.NameCount - 1 : int.MaxValue;
 
         public void Open(IMEPackage pcc, string objectName = "StateTransitionMap")
         {
-            if (!TryFindStateEventMap(pcc, out ExportEntry export, objectName))
+            package = pcc;
+            if (pcc == null || _plotPathCacheGame != pcc.Game)
             {
+                _plotBasePathCache.Clear();
+                _plotPathCacheGame = pcc?.Game ?? MEGame.Unknown;
+            }
+
+            SelectedStateEventElement = null;
+            _selectedStateEvent = default;
+
+            if (pcc == null || !TryFindStateEventMap(pcc, out ExportEntry export, objectName))
+            {
+                StateEvents = InitCollection<KeyValuePair<int, BioStateEvent>>();
+                SelectedStateEvent = default;
+                SyncSelectedStateEventLabel();
+                if (ShowReferencesPane)
+                {
+                    EnsureReferencesLoadedForCurrentPackage(forceReload: false);
+                }
                 return;
             }
 
             var stateEventMap = BinaryBioStateEventMap.Load(export);
-            package = pcc;
-            StateEvents = InitCollection(stateEventMap.StateEvents.OrderBy(stateEvent => stateEvent.Key));
-            foreach (var stateEvent in StateEvents)
+            var orderedEvents = new ObservableCollection<KeyValuePair<int, BioStateEvent>>();
+            foreach (var stateEvent in stateEventMap.StateEvents.OrderBy(stateEvent => stateEvent.Key))
             {
                 stateEvent.Value.PlotPath = PlotDatabases.FindPlotTransitionPathByID(stateEvent.Key, pcc.Game);
+                stateEvent.Value.Elements = InitCollection(stateEvent.Value.Elements);
+                foreach (var substate in stateEvent.Value.Elements.OfType<BioStateEventElementSubstate>())
+                {
+                    substate.SiblingIndices = InitCollection(substate.SiblingIndices);
+                }
+                orderedEvents.Add(stateEvent);
             }
-            SetListsAsBindable();
+
+            StateEvents = orderedEvents;
             SyncSelectedStateEventLabel();
             if (ShowReferencesPane)
             {
@@ -840,28 +949,34 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void ChangeStateEventId()
         {
-            if (SelectedStateEvent.Value == null)
+            if (StateEvents == null || SelectedStateEvent.Value == null)
             {
                 return;
             }
 
             var dlg = new ChangeObjectIdDialog
             {
-                ContentText = $"Change id of codex page #{SelectedStateEvent.Key}",
+                ContentText = $"Change id of state event #{SelectedStateEvent.Key}",
                 ObjectId = SelectedStateEvent.Key
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0 || dlg.ObjectId == SelectedStateEvent.Key)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0 || dlg.ObjectId == SelectedStateEvent.Key)
             {
                 return;
             }
 
-            var codexSection = SelectedStateEvent.Value;
+            if (StateEvents.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                ThemedMessageBox.Show(Window.GetWindow(this), $"State event #{dlg.ObjectId} already exists.", "Change Object Id", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var stateEvent = SelectedStateEvent.Value;
 
             StateEvents.Remove(SelectedStateEvent);
 
-            AddStateEvent(dlg.ObjectId, codexSection);
-            ApplyStateEventSearchFilter();
+            AddStateEvent(dlg.ObjectId, stateEvent);
         }
 
         public void RemoveStateEvent()
@@ -871,7 +986,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
-            var index = StateEvents.IndexOf(SelectedStateEvent);
+            int visibleIndex = VisibleStateEvents.IndexOf(SelectedStateEvent);
 
             if (!StateEvents.Remove(SelectedStateEvent))
             {
@@ -880,30 +995,63 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
             ApplyStateEventSearchFilter();
 
-            if (VisibleStateEvents.Any())
+            if (VisibleStateEvents.Count > 0)
             {
-                SelectedStateEvent = VisibleStateEvents.FirstOrDefault(pair => pair.Key == SelectedStateEvent.Key)
-                    is var matchingPair && matchingPair.Value != null
-                        ? matchingPair
-                        : VisibleStateEvents.First();
+                int nextIndex = visibleIndex >= 0
+                    ? Math.Clamp(visibleIndex - 1, 0, VisibleStateEvents.Count - 1)
+                    : 0;
+                SelectedStateEvent = VisibleStateEvents[nextIndex];
+            }
+            else
+            {
+                SelectedStateEvent = default;
             }
         }
 
         public void RemoveStateEventElement()
         {
-            if (StateEvents == null || SelectedStateEvent.Value == null || SelectedStateEventElement == null)
+            if (StateEvents == null || SelectedStateEvent.Value == null)
             {
                 return;
             }
 
-            int index = StateEventElementsListBox.SelectedIndex;
+            var toRemove = StateEventElementsListBox?.SelectedItems.OfType<BioStateEventElement>().ToList() ?? [];
+            if (toRemove.Count == 0 && SelectedStateEventElement != null)
+            {
+                toRemove.Add(SelectedStateEventElement);
+            }
 
-            if (!SelectedStateEvent.Value.Elements.Remove(SelectedStateEventElement))
+            if (toRemove.Count == 0)
             {
                 return;
             }
 
-            StateEventElementsListBox.SelectedIndex = StateEventElementsListBox.HasItems ? Math.Max(0, index - 1) : -1;
+            int index = StateEventElementsListBox?.SelectedIndex ?? -1;
+
+            bool removedAny = false;
+            foreach (BioStateEventElement element in toRemove)
+            {
+                if (SelectedStateEvent.Value.Elements.Remove(element))
+                {
+                    removedAny = true;
+                }
+            }
+
+            if (!removedAny)
+            {
+                return;
+            }
+
+            if (StateEventElementsListBox != null)
+            {
+                StateEventElementsListBox.SelectedIndex = StateEventElementsListBox.HasItems
+                    ? Math.Clamp(index - 1, 0, StateEventElementsListBox.Items.Count - 1)
+                    : -1;
+            }
+            else
+            {
+                SelectedStateEventElement = SelectedStateEvent.Value.Elements.FirstOrDefault();
+            }
         }
 
         public void RemoveSubstateSiblingIndex(int siblingIndex)
@@ -919,6 +1067,16 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void SelectStateEvent(KeyValuePair<int, BioStateEvent> stateEvent)
         {
+            if (stateEvent.Value == null)
+            {
+                return;
+            }
+
+            if (!VisibleStateEvents.Contains(stateEvent) && !string.IsNullOrWhiteSpace(StateEventSearchText))
+            {
+                StateEventSearchText = string.Empty;
+            }
+
             SelectedStateEvent = stateEvent;
             StateEventMapListBox.ScrollIntoView(SelectedStateEvent);
             StateEventMapListBox.Focus();
@@ -961,36 +1119,39 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private void SelectedElement_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
-            if (_propagatingChanges)
+            if (_propagatingChanges || e == null || string.IsNullOrEmpty(e.PropertyName))
                 return;
 
-            _propagatingChanges = true;
-            try
+            if (StateEventElementsListBox != null && StateEventElementsListBox.SelectedItems.Count > 1)
             {
-                var sourceElement = (BioStateEventElement)sender;
-                var sourceType = sourceElement.GetType();
-                System.Reflection.PropertyInfo propertyInfo = sourceType.GetProperty(e.PropertyName);
-
-                if (propertyInfo == null || !propertyInfo.CanRead || !propertyInfo.CanWrite)
-                    return;
-
-                Type propType = propertyInfo.PropertyType;
-                if (propType != typeof(int) && propType != typeof(float) && propType != typeof(bool) && propType != typeof(string))
-                    return;
-
-                object newValue = propertyInfo.GetValue(sourceElement);
-
-                foreach (BioStateEventElement element in StateEventElementsListBox.SelectedItems)
+                _propagatingChanges = true;
+                try
                 {
-                    if (element != sourceElement && element.GetType() == sourceType)
+                    var sourceElement = (BioStateEventElement)sender;
+                    var sourceType = sourceElement.GetType();
+                    System.Reflection.PropertyInfo propertyInfo = sourceType.GetProperty(e.PropertyName);
+
+                    if (propertyInfo != null && propertyInfo.CanRead && propertyInfo.CanWrite)
                     {
-                        propertyInfo.SetValue(element, newValue);
+                        Type propType = propertyInfo.PropertyType;
+                        if (propType == typeof(int) || propType == typeof(float) || propType == typeof(bool) || propType == typeof(string))
+                        {
+                            object newValue = propertyInfo.GetValue(sourceElement);
+
+                            foreach (BioStateEventElement element in StateEventElementsListBox.SelectedItems)
+                            {
+                                if (element != sourceElement && element.GetType() == sourceType)
+                                {
+                                    propertyInfo.SetValue(element, newValue);
+                                }
+                            }
+                        }
                     }
                 }
-            }
-            finally
-            {
-                _propagatingChanges = false;
+                finally
+                {
+                    _propagatingChanges = false;
+                }
             }
 
             if (e.PropertyName is nameof(BioStateEventElementBool.GlobalBool)
@@ -1011,33 +1172,53 @@ namespace LegendaryExplorer.Tools.PlotEditor
         {
             if (StateEvents == null)
             {
-                VisibleStateEvents = InitCollection<KeyValuePair<int, BioStateEvent>>();
+                _visibleStateEvents.ClearEx();
+                SelectedStateEvent = default;
                 return;
             }
 
-            IEnumerable<KeyValuePair<int, BioStateEvent>> filteredStateEvents = StateEvents;
-            if (!string.IsNullOrWhiteSpace(StateEventSearchText))
+            if (string.IsNullOrWhiteSpace(StateEventSearchText))
+            {
+                _visibleStateEvents.ReplaceAll(StateEvents);
+            }
+            else
             {
                 string searchText = StateEventSearchText.Trim();
-                filteredStateEvents = filteredStateEvents.Where(stateEvent => StateEventMatchesSearch(stateEvent, searchText));
+                bool canMatchInt = IsNumericSearch(searchText);
+                MEGame game = GetCurrentGame();
+                var filtered = new List<KeyValuePair<int, BioStateEvent>>();
+                foreach (KeyValuePair<int, BioStateEvent> stateEvent in StateEvents)
+                {
+                    if (StateEventMatchesSearch(stateEvent, searchText, canMatchInt, game))
+                    {
+                        filtered.Add(stateEvent);
+                    }
+                }
+                _visibleStateEvents.ReplaceAll(filtered);
             }
 
-            VisibleStateEvents = InitCollection(filteredStateEvents);
-
-            if (VisibleStateEvents.Any(stateEvent => stateEvent.Key == SelectedStateEvent.Key))
+            if (SelectedStateEvent.Value != null
+                && _visibleStateEvents.Any(stateEvent => stateEvent.Key == SelectedStateEvent.Key && ReferenceEquals(stateEvent.Value, SelectedStateEvent.Value)))
             {
                 return;
             }
 
-            SelectedStateEvent = VisibleStateEvents.FirstOrDefault();
+            SelectedStateEvent = _visibleStateEvents.FirstOrDefault();
         }
 
         private void StateEventElementSearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
             string searchText = StateEventElementSearchBox.Text.Trim();
-            StateEventElementsListBox.Items.Filter = searchText.Length == 0
-                ? null
-                : item => StateEventElementMatchesSearch((BioStateEventElement)item, searchText, withinEvent: true);
+            if (searchText.Length == 0)
+            {
+                StateEventElementsListBox.Items.Filter = null;
+            }
+            else
+            {
+                bool canMatchInt = IsNumericSearch(searchText);
+                MEGame game = GetCurrentGame();
+                StateEventElementsListBox.Items.Filter = item => item is BioStateEventElement el && StateEventElementMatchesSearch(el, searchText, canMatchInt, game, withinEvent: true);
+            }
 
             if (StateEventElementsListBox.SelectedIndex < 0 && StateEventElementsListBox.HasItems)
             {
@@ -1045,23 +1226,44 @@ namespace LegendaryExplorer.Tools.PlotEditor
             }
         }
 
-        private bool StateEventMatchesSearch(KeyValuePair<int, BioStateEvent> stateEventPair, string searchText)
+        private bool StateEventMatchesSearch(KeyValuePair<int, BioStateEvent> stateEventPair, string searchText, bool canMatchInt, MEGame game)
         {
             BioStateEvent stateEvent = stateEventPair.Value;
-            return (SearchStateEventIds && SearchTextMatches(stateEventPair.Key, searchText))
-                   || (SearchPlotNames && (SearchTextMatches(stateEvent?.PlotPath, searchText)
-                       || PlotNameMatchesSearch(stateEventPair.Key, PlotElementType.Transition, searchText)))
-                   || stateEvent?.Elements.Any(element => StateEventElementMatchesSearch(element, searchText)) == true;
+            if (SearchStateEventIds && canMatchInt && SearchTextMatches(stateEventPair.Key, searchText))
+            {
+                return true;
+            }
+
+            if (SearchPlotNames && (SearchTextMatches(stateEvent?.PlotPath, searchText)
+                || PlotNameMatchesSearch(stateEventPair.Key, PlotElementType.Transition, searchText, game)))
+            {
+                return true;
+            }
+
+            if (stateEvent?.Elements == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < stateEvent.Elements.Count; i++)
+            {
+                if (StateEventElementMatchesSearch(stateEvent.Elements[i], searchText, canMatchInt, game))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
-        private bool StateEventElementMatchesSearch(BioStateEventElement element, string searchText, bool withinEvent = false)
+        private bool StateEventElementMatchesSearch(BioStateEventElement element, string searchText, bool canMatchInt, MEGame game, bool withinEvent = false)
         {
             // The element filter is independent of the map's search checkboxes.
             bool PlotMatches(int id, PlotElementType type, bool searchIds) =>
-                ((withinEvent || searchIds) && SearchTextMatches(id, searchText))
-                || ((withinEvent || SearchPlotNames) && PlotNameMatchesSearch(id, type, searchText));
+                (canMatchInt && (withinEvent || searchIds) && SearchTextMatches(id, searchText))
+                || ((withinEvent || SearchPlotNames) && PlotNameMatchesSearch(id, type, searchText, game));
 
-            bool ValueMatches(object value) => withinEvent && searchText.Equals(value.ToString(), StringComparison.OrdinalIgnoreCase);
+            bool ValueMatches(object value) => withinEvent && value != null && searchText.Equals(value.ToString(), StringComparison.OrdinalIgnoreCase);
 
             return element switch
             {
@@ -1071,7 +1273,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 BioStateEventElementConsequence c => PlotMatches(c.Consequence, PlotElementType.Transition, SearchStateEventIds),
                 BioStateEventElementSubstate s => PlotMatches(s.GlobalBool, PlotElementType.State, SearchPlotBools)
                     || PlotMatches(s.ParentIndex, PlotElementType.State, SearchPlotBools)
-                    || s.SiblingIndices.Any(id => PlotMatches(id, PlotElementType.State, SearchPlotBools))
+                    || (s.SiblingIndices != null && s.SiblingIndices.Any(id => PlotMatches(id, PlotElementType.State, SearchPlotBools)))
                     || ValueMatches(s.NewState),
                 BioStateEventElementLocalBool b => ValueMatches(b.NewValue),
                 BioStateEventElementLocalInt i => ValueMatches(i.NewValue),
@@ -1081,12 +1283,52 @@ namespace LegendaryExplorer.Tools.PlotEditor
             };
         }
 
-        private bool PlotNameMatchesSearch(int id, PlotElementType type, string searchText)
+        private bool PlotNameMatchesSearch(int id, PlotElementType type, string searchText, MEGame game)
         {
-            MEGame game = GetCurrentGame();
             // A semantic label replaces the displayed path, but both names should still find the plot.
-            return (PlotDatabases.TryGetUserPlotLabel(id, type, game, out string label) && SearchTextMatches(label, searchText))
-                || SearchTextMatches(PlotDatabases.FindPlotElementFromID(id, type, game)?.Path, searchText);
+            if (PlotDatabases.TryGetUserPlotLabel(id, type, game, out string label) && SearchTextMatches(label, searchText))
+            {
+                return true;
+            }
+
+            if (_plotPathCacheGame != game)
+            {
+                _plotBasePathCache.Clear();
+                _plotPathCacheGame = game;
+            }
+
+            var key = (type, id);
+            if (!_plotBasePathCache.TryGetValue(key, out string basePath))
+            {
+                basePath = PlotDatabases.FindPlotElementFromID(id, type, game)?.Path;
+                _plotBasePathCache[key] = basePath;
+            }
+
+            return SearchTextMatches(basePath, searchText);
+        }
+
+        private static bool IsNumericSearch(string searchText)
+        {
+            if (string.IsNullOrEmpty(searchText))
+            {
+                return false;
+            }
+
+            int start = searchText[0] == '-' ? 1 : 0;
+            if (start == searchText.Length)
+            {
+                return false;
+            }
+
+            for (int i = start; i < searchText.Length; i++)
+            {
+                if (!char.IsAsciiDigit(searchText[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private static bool SearchTextMatches(string value, string searchText)
@@ -1098,7 +1340,19 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private static bool SearchTextMatches(int value, string searchText)
         {
-            return value.ToString().Contains(searchText, StringComparison.OrdinalIgnoreCase);
+            Span<char> buffer = stackalloc char[16];
+            return value.TryFormat(buffer, out int written)
+                   && buffer[..written].Contains(searchText, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void SetDialogOwner(Window dialog)
+        {
+            Window owner = Window.GetWindow(this);
+            if (owner != null && owner.IsLoaded)
+            {
+                dialog.Owner = owner;
+                dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
         }
 
         private void SetFromStateEventMap(BioStateEventMap bioStateEventMap)
@@ -1155,12 +1409,18 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private void AddStateEventElement_Click(object sender, System.Windows.RoutedEventArgs e)
         {
-            AddStateEventElement((BioStateEventElementType)NewStateEventElementComboBox.Tag);
+            if (NewStateEventElementComboBox.Tag is BioStateEventElementType elementType)
+            {
+                AddStateEventElement(elementType);
+            }
         }
 
         private void AddMultipleStateEventElements_Click(object sender, System.Windows.RoutedEventArgs e)
         {
-            AddMultipleStateEventElements((BioStateEventElementType)NewStateEventElementComboBox.Tag);
+            if (NewStateEventElementComboBox.Tag is BioStateEventElementType elementType)
+            {
+                AddMultipleStateEventElements(elementType);
+            }
         }
 
         private void AddSubstateSiblingIndex_Click(object sender, System.Windows.RoutedEventArgs e)
@@ -1170,8 +1430,10 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private void RemoveSubstateSiblingIndex_Click(object sender, System.Windows.RoutedEventArgs e)
         {
-            var button = (Button)sender;
-            RemoveSubstateSiblingIndex((int)button.Tag);
+            if (sender is Button { Tag: int siblingIndex })
+            {
+                RemoveSubstateSiblingIndex(siblingIndex);
+            }
         }
 
         private void BooleanNewValue_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -1411,6 +1673,12 @@ namespace LegendaryExplorer.Tools.PlotEditor
         public void NotifyParentClosing()
         {
             _isParentClosing = true;
+            if (_subscribedElement != null)
+            {
+                _subscribedElement.PropertyChanged -= SelectedElement_PropertyChanged;
+                _subscribedElement = null;
+            }
+            package = null;
         }
 
         internal void ApplyExternalReferencesUpdate(PlotReferencesLoadResult updatedResult)
@@ -1574,7 +1842,20 @@ namespace LegendaryExplorer.Tools.PlotEditor
             OnPropertyChanged(nameof(CanRefreshReferences));
             UpdateReferencesPresentation();
 
-            PlotReferencesLoadResult result = await PlotReferencesStore.LoadAsync(targetGame, forceReload);
+            PlotReferencesLoadResult result;
+            try
+            {
+                result = await PlotReferencesStore.LoadAsync(targetGame, forceReload);
+            }
+            catch (Exception ex)
+            {
+                if (_isParentClosing || loadVersion != _referencesLoadVersion)
+                {
+                    return;
+                }
+                result = new PlotReferencesLoadResult(targetGame, null, $"Failed to load Asset Database references: {ex.Message}", IsDatabaseMissingOrOutdated: false);
+            }
+
             if (_isParentClosing || loadVersion != _referencesLoadVersion)
             {
                 return;
@@ -1892,7 +2173,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
         {
             if (SelectedPlotReference != null)
             {
-                Clipboard.SetText(SelectedPlotReference.ClipboardText);
+                try
+                {
+                    Clipboard.SetText(SelectedPlotReference.ClipboardText);
+                }
+                catch (ExternalException)
+                {
+                }
             }
         }
 
@@ -1908,7 +2195,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
             {
                 sb.AppendLine(reference.ClipboardText);
             }
-            Clipboard.SetText(sb.ToString().TrimEnd());
+            try
+            {
+                Clipboard.SetText(sb.ToString().TrimEnd());
+            }
+            catch (ExternalException)
+            {
+            }
         }
 
         private void RefreshReferences_Click(object sender, RoutedEventArgs e)
@@ -1935,7 +2228,9 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     return typedSource;
                 }
 
-                source = VisualTreeHelper.GetParent(source);
+                source = source is Visual or Visual3D
+                    ? VisualTreeHelper.GetParent(source)
+                    : LogicalTreeHelper.GetParent(source);
             }
 
             return null;
@@ -1951,7 +2246,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
     {
         public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
         {
-            if (values[0] is IMEPackage pcc && values[1] is int index && values[2] is int instanceNum)
+            if (values != null && values.Length >= 3 && values[0] is IMEPackage pcc && values[1] is int index && values[2] is int instanceNum && pcc.IsName(index))
             {
                 return new LegendaryExplorerCore.Unreal.NameReference(pcc.GetNameEntry(index), instanceNum).Instanced;
 
@@ -1972,7 +2267,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
     {
         public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
         {
-            if (values[0] is MEGame game && values[1] is int index)
+            if (values != null && values.Length >= 2 && values[0] is MEGame game && values[1] is int index)
             {
                 switch((string)parameter)
                 {

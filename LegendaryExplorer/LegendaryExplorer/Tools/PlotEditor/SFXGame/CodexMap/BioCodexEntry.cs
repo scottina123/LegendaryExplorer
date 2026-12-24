@@ -51,6 +51,8 @@
 			int priority = DefaultPriority, int codexSound = DefaultCodexSound, string codexSoundString = DefaultCodexSoundString, int instanceVersion = DefaultInstanceVersion)
 			: base(instanceVersion)
 		{
+			CodexSound = codexSound;
+			CodexSoundString = codexSoundString;
 			Description = description;
 			Priority = priority;
 			TextureIndex = textureIndex;
@@ -63,10 +65,13 @@
 		protected BioCodexEntry(BioCodexEntry other)
 			: base(other)
 		{
+			CodexSound = other.CodexSound;
+			CodexSoundString = other.CodexSoundString;
 			Description = other.Description;
 			Priority = other.Priority;
 			TextureIndex = other.TextureIndex;
 			Title = other.Title;
+			TitleAsString = other.TitleAsString;
 		}
 
         /// <summary>

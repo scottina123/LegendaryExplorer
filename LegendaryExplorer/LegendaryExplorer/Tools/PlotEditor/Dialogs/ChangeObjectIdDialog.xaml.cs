@@ -65,6 +65,10 @@ namespace LegendaryExplorer.Tools.PlotEditor.Dialogs
 
 		private void OkButton_OnClick(object sender, RoutedEventArgs e)
 		{
+			if (!IdSpinner.CommitInput())
+			{
+				return;
+			}
 			DialogResult = true;
 		}
 	}

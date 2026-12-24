@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Gammtek.Conduit.MassEffect3.SFXGame.QuestMap;
 using LegendaryExplorer.Misc;
+using LegendaryExplorer.SharedUI;
 using LegendaryExplorerCore.Gammtek;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.PlotDatabase;
@@ -182,6 +183,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void AddStateTaskList()
         {
+            int maxId = GetMaxStateTaskListId();
             if (FilteredStateTaskListId is int filteredId)
             {
                 if (AllStateTaskLists.Any(pair => pair.Value.TaskEvals.Any(taskEval => taskEval.Quest == filteredId)))
@@ -190,21 +192,39 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     return;
                 }
 
+                if (maxId >= int.MaxValue)
+                {
+                    ThemedMessageBox.Show(Window.GetWindow(this), "Cannot add StateTaskList: maximum ID reached.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
                 var stateTaskList = new BioStateTaskList();
                 stateTaskList.TaskEvals = InitCollection<BioTaskEval>();
-                stateTaskList.TaskEvals.Add(new BioTaskEval { Quest = filteredId });
-                AddStateTaskList(GetMaxStateTaskListId() + 1, stateTaskList);
+                var newEval = new BioTaskEval { Quest = filteredId };
+                if (_questNamesById != null && _questNamesById.TryGetValue(filteredId, out string questName))
+                {
+                    newEval.QuestName = questName;
+                }
+                stateTaskList.TaskEvals.Add(newEval);
+                AddStateTaskList(maxId + 1, stateTaskList);
                 return;
             }
 
             var dlg = new NewObjectDialog
             {
                 ContentText = "New StateTaskList",
-                ObjectId = (GetMaxStateTaskListId() + 1)
+                ObjectId = maxId < int.MaxValue ? maxId + 1 : int.MaxValue
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0)
             {
+                return;
+            }
+
+            if (AllStateTaskLists.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                ThemedMessageBox.Show(Window.GetWindow(this), $"StateTaskList #{dlg.ObjectId} already exists.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -266,6 +286,11 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 taskEval.Quest = filteredId;
             }
 
+            if (_questNamesById != null && _questNamesById.TryGetValue(taskEval.Quest, out string questName))
+            {
+                taskEval.QuestName = questName;
+            }
+
             SelectedStateTaskList.Value.TaskEvals.Add(taskEval);
 
             RefreshVisibleTaskEvals();
@@ -274,7 +299,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void ChangeStateTaskListId()
         {
-            if (SelectedStateTaskList.Value == null)
+            if (_allStateTaskLists == null || SelectedStateTaskList.Value == null)
             {
                 return;
             }
@@ -284,9 +309,16 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 ContentText = $"Change id of StateTaskList #{SelectedStateTaskList.Key}",
                 ObjectId = SelectedStateTaskList.Key
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0 || dlg.ObjectId == SelectedStateTaskList.Key)
             {
+                return;
+            }
+
+            if (_allStateTaskLists.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                ThemedMessageBox.Show(Window.GetWindow(this), $"StateTaskList #{dlg.ObjectId} already exists.", "Change Object Id", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -304,14 +336,22 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
+            int maxId = GetMaxStateTaskListId();
             var dlg = new CopyObjectDialog
             {
                 ContentText = $"Copy StateTaskList {SelectedStateTaskList.Key}",
-                ObjectId = SelectedStateTaskList.Key
+                ObjectId = maxId < int.MaxValue ? maxId + 1 : SelectedStateTaskList.Key
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0 || SelectedStateTaskList.Key == dlg.ObjectId)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0 || SelectedStateTaskList.Key == dlg.ObjectId)
             {
+                return;
+            }
+
+            if (AllStateTaskLists.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                ThemedMessageBox.Show(Window.GetWindow(this), $"StateTaskList #{dlg.ObjectId} already exists.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -378,7 +418,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
             if (VisibleTaskEvals.Any())
             {
                 SelectedTaskEval = ((index - 1) >= 0)
-                    ? VisibleTaskEvals[index - 1]
+                    ? VisibleTaskEvals[Math.Min(index - 1, VisibleTaskEvals.Count - 1)]
                     : VisibleTaskEvals.First();
             }
             else
@@ -403,6 +443,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 }
             }
 
+            RefreshTaskEvalQuestNames();
             ApplyFilter();
         }
 
@@ -428,6 +469,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
+            RefreshTaskEvalQuestNames();
             ApplyFilter();
         }
 
@@ -439,7 +481,6 @@ namespace LegendaryExplorer.Tools.PlotEditor
         private void ApplyFilter()
         {
             EnsureAllStateTaskLists();
-            RefreshTaskEvalQuestNames();
 
             IEnumerable<KeyValuePair<int, BioStateTaskList>> filteredStateTaskLists = _allStateTaskLists;
             if (FilteredStateTaskListId is int filteredId)
@@ -569,7 +610,18 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 ? questName
                 : null;
             RefreshVisibleTaskEvals();
-            SelectedTaskEval = VisibleTaskEvals.FirstOrDefault(taskEval => ReferenceEquals(taskEval, SelectedTaskEval)) ?? SelectedTaskEval;
+            SelectedTaskEval = VisibleTaskEvals.FirstOrDefault(taskEval => ReferenceEquals(taskEval, SelectedTaskEval))
+                ?? VisibleTaskEvals.FirstOrDefault();
+        }
+
+        private void SetDialogOwner(Window dialog)
+        {
+            Window owner = Window.GetWindow(this);
+            if (owner != null && owner.IsLoaded)
+            {
+                dialog.Owner = owner;
+                dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
         }
 
         private void StateTaskListSubtitle_Loaded(object sender, RoutedEventArgs e)

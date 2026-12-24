@@ -37,7 +37,11 @@ namespace LegendaryExplorer.Tools.PlotEditor
 	/// </summary>
 	public partial class CodexMapView : NotifyPropertyChangedControlBase
 	{
-        public static IMEPackage package;
+        public IMEPackage package { get; private set; }
+        private static readonly object VanillaCodexCacheLock = new();
+        private static string _cachedVanillaCodexKey;
+        private static Dictionary<int, (KeyValuePair<int, BioCodexSection> CodexSection, string SourceFileName)> _cachedVanillaCodexSections;
+        private static HashSet<string> _cachedVanillaPlotFilePaths;
         private static readonly string[] VanillaPlotFiles =
         [
             "SFXGameInfoSP_SF.pcc",
@@ -81,6 +85,8 @@ namespace LegendaryExplorer.Tools.PlotEditor
         private string _searchText;
         private bool _isRefreshingCodexHierarchy;
         private bool _isRefreshingSelectedText;
+        private bool _isUpdatingSelection;
+        private readonly Dictionary<int, string> _strRefCache = [];
         private SoundpanelAudioPlayer _codexAudioPlayer;
         private bool _applyCodexAudioEffects;
         public bool ApplyCodexAudioEffects
@@ -121,6 +127,8 @@ namespace LegendaryExplorer.Tools.PlotEditor
         }
 
         public bool CanRemoveSelectedCodexItem => SelectedCodexPage.Value != null || (SelectedCodexSection.Value != null && !IsSelectedCodexSectionReadOnly);
+
+        public bool HasSelectedCodexItem => SelectedCodexPage.Value != null || SelectedCodexSection.Value != null;
 
         public bool IsCodexPageSelected => SelectedCodexPage.Value != null;
 
@@ -166,7 +174,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public bool HasCodexPageAudioReference => SelectedCodexPage.Value != null && SelectedCodexPage.Value.CodexSound != 0;
 
-        public bool CanStopCodexPageAudio => HasCodexPageAudioReference;
+        public bool CanStopCodexPageAudio => _codexAudioPlayer != null;
 
         public string CurrentCodexPageWwiseEventDisplay
         {
@@ -250,13 +258,24 @@ namespace LegendaryExplorer.Tools.PlotEditor
             get => _selectedCodexPage;
             set
             {
-                SetProperty(ref _selectedCodexPage, value);
-                OnPropertyChanged(nameof(CanRemoveCodexPage));
-                OnPropertyChanged(nameof(CanRemoveSelectedCodexItem));
-                OnPropertyChanged(nameof(IsCodexPageSelected));
-                StopCodexAudioPlayback();
-                RefreshCodexPageAudioState();
-                RefreshCodexSectionState();
+                bool previousUpdating = _isUpdatingSelection;
+                _isUpdatingSelection = true;
+                try
+                {
+                    SetProperty(ref _selectedCodexPage, value);
+                    OnPropertyChanged(nameof(CanRemoveCodexPage));
+                    OnPropertyChanged(nameof(CanRemoveSelectedCodexItem));
+                    OnPropertyChanged(nameof(HasSelectedCodexItem));
+                    OnPropertyChanged(nameof(IsCodexPageSelected));
+                    StopCodexAudioPlayback();
+                    RefreshCodexPageAudioState();
+                    RefreshCodexSectionState();
+                    RefreshSelectedText();
+                }
+                finally
+                {
+                    _isUpdatingSelection = previousUpdating;
+                }
             }
         }
 
@@ -265,13 +284,24 @@ namespace LegendaryExplorer.Tools.PlotEditor
             get => _selectedCodexSection;
             set
             {
-                SetProperty(ref _selectedCodexSection, value);
-                OnPropertyChanged(nameof(CanRemoveCodexSection));
-                OnPropertyChanged(nameof(CanRemoveSelectedCodexItem));
-                OnPropertyChanged(nameof(IsCodexSectionSelected));
-                StopCodexAudioPlayback();
-                RefreshCodexPageAudioState();
-                RefreshCodexSectionState();
+                bool previousUpdating = _isUpdatingSelection;
+                _isUpdatingSelection = true;
+                try
+                {
+                    SetProperty(ref _selectedCodexSection, value);
+                    OnPropertyChanged(nameof(CanRemoveCodexSection));
+                    OnPropertyChanged(nameof(CanRemoveSelectedCodexItem));
+                    OnPropertyChanged(nameof(HasSelectedCodexItem));
+                    OnPropertyChanged(nameof(IsCodexSectionSelected));
+                    StopCodexAudioPlayback();
+                    RefreshCodexPageAudioState();
+                    RefreshCodexSectionState();
+                    RefreshSelectedText();
+                }
+                finally
+                {
+                    _isUpdatingSelection = previousUpdating;
+                }
             }
         }
 
@@ -282,14 +312,22 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 CodexPages = InitCollection<KeyValuePair<int, BioCodexPage>>();
             }
 
+            int maxId = GetMaxCodexPageId();
             var dlg = new NewObjectDialog
             {
                 ContentText = "New codex page",
-                ObjectId = GetMaxCodexPageId() + 1
+                ObjectId = maxId < int.MaxValue ? maxId + 1 : int.MaxValue
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0)
             {
+                return;
+            }
+
+            if (CodexPages.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                MessageBox.Show(Window.GetWindow(this), $"Codex page #{dlg.ObjectId} already exists.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -303,7 +341,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 CodexPages = InitCollection<KeyValuePair<int, BioCodexPage>>();
             }
 
-            if (id < 0)
+            if (id < 0 || CodexPages.Any(pair => pair.Key == id))
             {
                 return;
             }
@@ -316,8 +354,8 @@ namespace LegendaryExplorer.Tools.PlotEditor
             
             CodexPages.Add(codexPagePair);
 
-            SelectedCodexPage = codexPagePair;
             SelectedCodexSection = default;
+            SelectedCodexPage = codexPagePair;
             RefreshCodexHierarchy();
         }
 
@@ -328,14 +366,22 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 CodexSections = InitCollection<KeyValuePair<int, BioCodexSection>>();
             }
 
+            int maxId = GetMaxCodexSectionId();
             var dlg = new NewObjectDialog
             {
                 ContentText = "New codex section",
-                ObjectId = GetMaxCodexSectionId() + 1
+                ObjectId = maxId < int.MaxValue ? maxId + 1 : int.MaxValue
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0)
             {
+                return;
+            }
+
+            if (CodexSections.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                MessageBox.Show(Window.GetWindow(this), $"Codex section #{dlg.ObjectId} already exists.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -350,7 +396,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 CodexSections = InitCollection<KeyValuePair<int, BioCodexSection>>();
             }
 
-            if (CodexSections.Any(pair => pair.Key == id))
+            if (id < 0 || CodexSections.Any(pair => pair.Key == id))
             {
                 return;
             }
@@ -359,14 +405,14 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
             CodexSections.Add(codexSectionPair);
 
-            SelectedCodexSection = codexSectionPair;
             SelectedCodexPage = default;
+            SelectedCodexSection = codexSectionPair;
             RefreshCodexHierarchy();
         }
 
         public void ChangeCodexPageId()
         {
-            if (SelectedCodexPage.Value == null)
+            if (CodexPages == null || SelectedCodexPage.Value == null)
             {
                 return;
             }
@@ -376,22 +422,29 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 ContentText = $"Change id of codex page #{SelectedCodexPage.Key}",
                 ObjectId = SelectedCodexPage.Key
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0 || dlg.ObjectId == SelectedCodexPage.Key)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0 || dlg.ObjectId == SelectedCodexPage.Key)
             {
                 return;
             }
 
-            var codexSection = SelectedCodexPage.Value;
+            if (CodexPages.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                MessageBox.Show(Window.GetWindow(this), $"Codex page #{dlg.ObjectId} already exists.", "Change Object Id", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var codexPage = SelectedCodexPage.Value;
 
             CodexPages.Remove(SelectedCodexPage);
 
-            AddCodexPage(dlg.ObjectId, codexSection);
+            AddCodexPage(dlg.ObjectId, codexPage);
         }
 
         public void ChangeCodexSectionId()
         {
-            if (SelectedCodexSection.Value == null || IsSelectedCodexSectionReadOnly)
+            if (CodexSections == null || SelectedCodexSection.Value == null || IsSelectedCodexSectionReadOnly)
             {
                 return;
             }
@@ -401,9 +454,16 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 ContentText = $"Change id of codex section #{SelectedCodexSection.Key}",
                 ObjectId = SelectedCodexSection.Key
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0 || dlg.ObjectId == SelectedCodexSection.Key)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0 || dlg.ObjectId == SelectedCodexSection.Key)
             {
+                return;
+            }
+
+            if (CodexSections.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                MessageBox.Show(Window.GetWindow(this), $"Codex section #{dlg.ObjectId} already exists.", "Change Object Id", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -416,19 +476,27 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void CopyCodexPage()
         {
-            if (SelectedCodexPage.Value == null)
+            if (CodexPages == null || SelectedCodexPage.Value == null)
             {
                 return;
             }
 
+            int maxId = GetMaxCodexPageId();
             var dlg = new CopyObjectDialog
             {
                 ContentText = $"Copy codex page #{SelectedCodexPage.Key}",
-                ObjectId = GetMaxCodexPageId() + 1
+                ObjectId = maxId < int.MaxValue ? maxId + 1 : SelectedCodexPage.Key
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0 || SelectedCodexPage.Key == dlg.ObjectId)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0 || SelectedCodexPage.Key == dlg.ObjectId)
             {
+                return;
+            }
+
+            if (CodexPages.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                MessageBox.Show(Window.GetWindow(this), $"Codex page #{dlg.ObjectId} already exists.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -437,19 +505,27 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void CopyCodexSection()
         {
-            if (SelectedCodexSection.Value == null || IsSelectedCodexSectionReadOnly)
+            if (CodexSections == null || SelectedCodexSection.Value == null || IsSelectedCodexSectionReadOnly)
             {
                 return;
             }
 
+            int maxId = GetMaxCodexSectionId();
             var dlg = new CopyObjectDialog
             {
                 ContentText = $"Copy codex section #{SelectedCodexSection.Key}",
-                ObjectId = GetMaxCodexSectionId() + 1
+                ObjectId = maxId < int.MaxValue ? maxId + 1 : SelectedCodexSection.Key
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0 || SelectedCodexSection.Key == dlg.ObjectId)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0 || SelectedCodexSection.Key == dlg.ObjectId)
             {
+                return;
+            }
+
+            if (CodexSections.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                MessageBox.Show(Window.GetWindow(this), $"Codex section #{dlg.ObjectId} already exists.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -458,9 +534,20 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void GoToCodexPage(KeyValuePair<int, BioCodexPage> codexPage)
         {
-            SelectedCodexPage = codexPage;
-            SelectedCodexSection = default;
+            if (codexPage.Value == null)
+            {
+                return;
+            }
+
             var treeItem = FindPageTreeItem(codexPage.Key);
+            if (treeItem == null && !string.IsNullOrWhiteSpace(SearchText))
+            {
+                SearchText = string.Empty;
+                treeItem = FindPageTreeItem(codexPage.Key);
+            }
+
+            SelectedCodexSection = default;
+            SelectedCodexPage = codexPage;
             SelectTabForTreeItem(treeItem);
             SelectTreeItem(treeItem);
             GetSelectedCodexTreeView()?.Focus();
@@ -468,12 +555,30 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void GoToCodexSection(KeyValuePair<int, BioCodexSection> codexSection)
         {
-            SelectedCodexSection = codexSection;
-            SelectedCodexPage = default;
+            if (codexSection.Value == null)
+            {
+                return;
+            }
+
             var treeItem = FindSectionTreeItem(codexSection.Key);
+            if (treeItem == null && !string.IsNullOrWhiteSpace(SearchText))
+            {
+                SearchText = string.Empty;
+                treeItem = FindSectionTreeItem(codexSection.Key);
+            }
+
+            SelectedCodexPage = default;
+            SelectedCodexSection = codexSection;
             SelectTabForTreeItem(treeItem);
             SelectTreeItem(treeItem);
             GetSelectedCodexTreeView()?.Focus();
+        }
+
+        public void NotifyParentClosing()
+        {
+            StopCodexAudioPlayback();
+            package = null;
+            _strRefCache.Clear();
         }
 
         public static bool TryFindCodexMap(IMEPackage pcc, out ExportEntry export, out int dataOffset)
@@ -481,11 +586,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
             export = null;
             dataOffset = -1;
 
-            try
+            if (pcc == null)
             {
-                export = pcc.Exports.First(exp => exp.ClassName == "BioCodexMap");
+                return false;
             }
-            catch
+
+            export = pcc.Exports.FirstOrDefault(exp => exp.ClassName == "BioCodexMap");
+            if (export == null)
             {
                 return false;
             }
@@ -497,32 +604,51 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void Open(IMEPackage pcc)
         {
-            if (!TryFindCodexMap(pcc, out ExportEntry export, out int dataOffset))
-            {
-                return;
-            }
-
-            using (var stream = new MemoryStream(export.Data))
-            {
-                stream.Seek(dataOffset, SeekOrigin.Begin);
-                var codexMap = BinaryBioCodexMap.Load(stream, pcc.Game is MEGame.ME3 or MEGame.LE3 ? Encoding.UTF8 : Encoding.Latin1);
-
-                CodexPages = InitCollection(codexMap.Pages.OrderBy(pair => pair.Key));
-                CodexSections = InitCollection(codexMap.Sections.OrderBy(pair => pair.Key));
-            }
-
-            foreach (var page in CodexPages)
-            {
-                page.Value.TitleAsString = StripWrappingQuotes(GlobalFindStrRefbyID(page.Value.Title, pcc.Game, null));
-            }
-
-            foreach (var section in CodexSections)
-            {
-                section.Value.TitleAsString = StripWrappingQuotes(GlobalFindStrRefbyID(section.Value.Title, pcc.Game, null));
-            }
-
+            StopCodexAudioPlayback();
             package = pcc;
-            LoadVanillaCodexSections();
+            _strRefCache.Clear();
+
+            _isRefreshingCodexHierarchy = true;
+            try
+            {
+                SelectedCodexPage = default;
+                SelectedCodexSection = default;
+
+                if (pcc == null || !TryFindCodexMap(pcc, out ExportEntry export, out int dataOffset))
+                {
+                    CodexPages = InitCollection<KeyValuePair<int, BioCodexPage>>();
+                    CodexSections = InitCollection<KeyValuePair<int, BioCodexSection>>();
+                    LoadVanillaCodexSections();
+                }
+                else
+                {
+                    using (var stream = new MemoryStream(export.Data))
+                    {
+                        stream.Seek(dataOffset, SeekOrigin.Begin);
+                        var codexMap = BinaryBioCodexMap.Load(stream, pcc.Game is MEGame.ME3 or MEGame.LE3 ? Encoding.UTF8 : Encoding.Latin1);
+
+                        CodexPages = InitCollection(codexMap.Pages.OrderBy(pair => pair.Key));
+                        CodexSections = InitCollection(codexMap.Sections.OrderBy(pair => pair.Key));
+                    }
+
+                    foreach (var page in CodexPages)
+                    {
+                        page.Value.TitleAsString = ResolveStrRefText(page.Value.Title);
+                    }
+
+                    foreach (var section in CodexSections)
+                    {
+                        section.Value.TitleAsString = ResolveStrRefText(section.Value.Title);
+                    }
+
+                    LoadVanillaCodexSections();
+                }
+            }
+            finally
+            {
+                _isRefreshingCodexHierarchy = false;
+            }
+
             RefreshCodexPageAudioState();
             RefreshCodexSectionState();
             RefreshCodexHierarchy();
@@ -607,13 +733,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
             var codexMapDataOffset = export.propsEnd();
 
             byte[] bytes;
-            var codexMap = new BioCodexMap(CodexSections.ToDictionary(pair => pair.Key, pair => pair.Value),
+            var codexMap = new BinaryBioCodexMap(CodexSections.ToDictionary(pair => pair.Key, pair => pair.Value),
                 CodexPages.ToDictionary(pair => pair.Key, pair => pair.Value));
 
             // CodexMap
             using (var stream = new MemoryStream())
             {
-                ((BinaryBioCodexMap)codexMap).Save(stream);
+                codexMap.Save(stream, pcc.Game is MEGame.ME3 or MEGame.LE3 ? Encoding.UTF8 : Encoding.Latin1);
 
                 bytes = stream.ToArray();
             }
@@ -691,16 +817,33 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 var pages = CodexPages?.OrderBy(pair => pair.Key).ToList() ?? new List<KeyValuePair<int, BioCodexPage>>();
                 var displayedSections = BuildDisplayedCodexSections(sections, pages);
                 var displayedSectionIds = new HashSet<int>(displayedSections.Select(section => section.CodexSection.Key));
-                var standalonePages = pages.Where(pair => !displayedSectionIds.Contains(pair.Value.Section)).ToList();
+                var pagesBySection = new Dictionary<int, List<KeyValuePair<int, BioCodexPage>>>();
+                var standalonePages = new List<KeyValuePair<int, BioCodexPage>>();
+                foreach (var page in pages)
+                {
+                    if (displayedSectionIds.Contains(page.Value.Section))
+                    {
+                        if (!pagesBySection.TryGetValue(page.Value.Section, out var sectionPages))
+                        {
+                            sectionPages = [];
+                            pagesBySection[page.Value.Section] = sectionPages;
+                        }
+                        sectionPages.Add(page);
+                    }
+                    else
+                    {
+                        standalonePages.Add(page);
+                    }
+                }
 
                 PrimaryCodexTreeItems = BuildCodexTreeItems(
                     displayedSections.Where(section => section.CodexSection.Value.IsPrimary),
-                    pages,
+                    pagesBySection,
                     Enumerable.Empty<KeyValuePair<int, BioCodexPage>>());
 
                 SecondaryCodexTreeItems = BuildCodexTreeItems(
                     displayedSections.Where(section => !section.CodexSection.Value.IsPrimary),
-                    pages,
+                    pagesBySection,
                     standalonePages);
 
                 if (selectedPageId.HasValue)
@@ -722,22 +865,38 @@ namespace LegendaryExplorer.Tools.PlotEditor
             }
         }
 
-        private ObservableCollection<object> BuildCodexTreeItems(IEnumerable<(KeyValuePair<int, BioCodexSection> CodexSection, bool IsReadOnly, string ReadOnlyMessage)> sections, IEnumerable<KeyValuePair<int, BioCodexPage>> pages, IEnumerable<KeyValuePair<int, BioCodexPage>> standalonePages)
+        private ObservableCollection<object> BuildCodexTreeItems(
+            IEnumerable<(KeyValuePair<int, BioCodexSection> CodexSection, bool IsReadOnly, string ReadOnlyMessage)> sections,
+            Dictionary<int, List<KeyValuePair<int, BioCodexPage>>> pagesBySection,
+            IEnumerable<KeyValuePair<int, BioCodexPage>> standalonePages)
         {
             var treeItems = new List<object>();
             var hasSearchText = !string.IsNullOrWhiteSpace(SearchText);
 
             foreach (var section in sections)
             {
-                var matchingPages = pages.Where(pair => pair.Value.Section == section.CodexSection.Key && MatchesSearch(pair.Value)).ToList();
-                if (hasSearchText && !MatchesSearch(section.CodexSection.Value) && matchingPages.Count == 0)
+                pagesBySection.TryGetValue(section.CodexSection.Key, out var sectionPages);
+                IEnumerable<KeyValuePair<int, BioCodexPage>> pagesToAdd;
+
+                if (hasSearchText)
                 {
-                    continue;
+                    var matchingPages = sectionPages != null
+                        ? sectionPages.Where(pair => MatchesSearch(pair.Value)).ToList()
+                        : [];
+                    if (!MatchesSearch(section.CodexSection.Value) && matchingPages.Count == 0)
+                    {
+                        continue;
+                    }
+                    pagesToAdd = matchingPages;
+                }
+                else
+                {
+                    pagesToAdd = sectionPages ?? Enumerable.Empty<KeyValuePair<int, BioCodexPage>>();
                 }
 
                 var sectionItem = new CodexSectionTreeItem(section.CodexSection, section.IsReadOnly, section.ReadOnlyMessage);
 
-                foreach (var page in hasSearchText ? matchingPages : pages.Where(pair => pair.Value.Section == section.CodexSection.Key))
+                foreach (var page in pagesToAdd)
                 {
                     sectionItem.Pages.Add(new CodexPageTreeItem(page, sectionItem));
                 }
@@ -837,47 +996,86 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
-            foreach (var vanillaPlotFilePath in FindVanillaPlotFilePaths())
+            var cookedPath = MEDirectories.GetCookedPath(MEGame.LE3) ?? string.Empty;
+            var dlcPath = MEDirectories.GetDLCPath(MEGame.LE3) ?? string.Empty;
+            var cacheKey = $"{cookedPath}|{dlcPath}";
+
+            Dictionary<int, (KeyValuePair<int, BioCodexSection> CodexSection, string SourceFileName)> cachedSections;
+            HashSet<string> cachedPaths;
+
+            lock (VanillaCodexCacheLock)
             {
-                _vanillaPlotFilePaths.Add(vanillaPlotFilePath);
-
-                IMEPackage vanillaPackage = null;
-                try
+                if (string.Equals(_cachedVanillaCodexKey, cacheKey, StringComparison.OrdinalIgnoreCase)
+                    && _cachedVanillaCodexSections != null
+                    && _cachedVanillaPlotFilePaths != null)
                 {
-                    vanillaPackage = MEPackageHandler.OpenMEPackage(vanillaPlotFilePath);
-                    if (!TryFindCodexMap(vanillaPackage, out var export, out var dataOffset))
-                    {
-                        continue;
-                    }
+                    cachedSections = _cachedVanillaCodexSections;
+                    cachedPaths = _cachedVanillaPlotFilePaths;
+                }
+                else
+                {
+                    cachedSections = [];
+                    cachedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                    using var stream = new MemoryStream(export.Data);
-                    stream.Seek(dataOffset, SeekOrigin.Begin);
-                    var codexMap = BinaryBioCodexMap.Load(stream, vanillaPackage.Game is MEGame.ME3 or MEGame.LE3 ? Encoding.UTF8 : Encoding.Latin1);
-
-                    foreach (var section in codexMap.Sections.OrderBy(pair => pair.Key))
+                    foreach (var vanillaPlotFilePath in FindVanillaPlotFilePaths())
                     {
-                        if (_vanillaCodexSections.ContainsKey(section.Key))
+                        cachedPaths.Add(vanillaPlotFilePath);
+
+                        IMEPackage vanillaPackage = null;
+                        try
                         {
-                            continue;
+                            vanillaPackage = MEPackageHandler.OpenMEPackage(vanillaPlotFilePath);
+                            if (!TryFindCodexMap(vanillaPackage, out var export, out var dataOffset))
+                            {
+                                continue;
+                            }
+
+                            using var stream = new MemoryStream(export.Data);
+                            stream.Seek(dataOffset, SeekOrigin.Begin);
+                            var codexMap = BinaryBioCodexMap.Load(stream, vanillaPackage.Game is MEGame.ME3 or MEGame.LE3 ? Encoding.UTF8 : Encoding.Latin1);
+
+                            foreach (var section in codexMap.Sections.OrderBy(pair => pair.Key))
+                            {
+                                if (cachedSections.ContainsKey(section.Key))
+                                {
+                                    continue;
+                                }
+
+                                var displaySection = new BioCodexSection(section.Value)
+                                {
+                                    TitleAsString = StripWrappingQuotes(GlobalFindStrRefbyID(section.Value.Title, vanillaPackage.Game, null))
+                                };
+
+                                cachedSections[section.Key] = (
+                                    CodexSection: new KeyValuePair<int, BioCodexSection>(section.Key, displaySection),
+                                    SourceFileName: Path.GetFileName(vanillaPlotFilePath));
+                            }
                         }
-
-                        var displaySection = new BioCodexSection(section.Value)
+                        catch
                         {
-                            TitleAsString = StripWrappingQuotes(GlobalFindStrRefbyID(section.Value.Title, vanillaPackage.Game, null))
-                        };
-
-                        _vanillaCodexSections[section.Key] = (
-                            CodexSection: new KeyValuePair<int, BioCodexSection>(section.Key, displaySection),
-                            SourceFileName: Path.GetFileName(vanillaPlotFilePath));
+                        }
+                        finally
+                        {
+                            vanillaPackage?.Release();
+                        }
                     }
+
+                    _cachedVanillaCodexKey = cacheKey;
+                    _cachedVanillaCodexSections = cachedSections;
+                    _cachedVanillaPlotFilePaths = cachedPaths;
                 }
-                catch
-                {
-                }
-                finally
-                {
-                    vanillaPackage?.Release();
-                }
+            }
+
+            foreach (var path in cachedPaths)
+            {
+                _vanillaPlotFilePaths.Add(path);
+            }
+
+            foreach (var kvp in cachedSections)
+            {
+                _vanillaCodexSections[kvp.Key] = (
+                    CodexSection: new KeyValuePair<int, BioCodexSection>(kvp.Key, new BioCodexSection(kvp.Value.CodexSection.Value)),
+                    SourceFileName: kvp.Value.SourceFileName);
             }
 
             RefreshVanillaCodexSectionOptions();
@@ -953,15 +1151,26 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private string ResolveStrRefText(int strRef)
         {
-            return package != null
-                ? StripWrappingQuotes(GlobalFindStrRefbyID(strRef, package))
-                : string.Empty;
+            if (package == null || strRef <= 0)
+            {
+                return string.Empty;
+            }
+
+            if (_strRefCache.TryGetValue(strRef, out string cached))
+            {
+                return cached;
+            }
+
+            string resolved = StripWrappingQuotes(GlobalFindStrRefbyID(strRef, package));
+            _strRefCache[strRef] = resolved;
+            return resolved;
         }
 
         private void RefreshCodexPageAudioState()
         {
             OnPropertyChanged(nameof(CanAddCodexPageAudio));
             OnPropertyChanged(nameof(HasCodexPageAudioReference));
+            OnPropertyChanged(nameof(CanStopCodexPageAudio));
             CurrentCodexPageWwiseEventDisplay = GetCurrentCodexPageWwiseEventDisplay();
         }
 
@@ -1024,11 +1233,11 @@ namespace LegendaryExplorer.Tools.PlotEditor
             RefreshCodexPageAudioState();
         }
 
-        private bool TryResolveCodexPageWwiseEvent(out ExportEntry wwiseEventExport, out IMEPackage sourcePackage, out bool releasePackage, out string errorMessage)
+        private bool TryResolveCodexPageWwiseEvent(out ExportEntry wwiseEventExport, out IMEPackage sourcePackage, out PackageCache resolveCache, out string errorMessage)
         {
             wwiseEventExport = null;
             sourcePackage = null;
-            releasePackage = false;
+            resolveCache = null;
             errorMessage = null;
 
             if (package == null || SelectedCodexPage.Value == null)
@@ -1068,23 +1277,25 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     ? "INT"
                     : package.Localization.ToString();
 
-                wwiseEventExport = EntryImporter.ResolveImport(import, new PackageCache(), localization);
+                var cache = new PackageCache();
+                wwiseEventExport = EntryImporter.ResolveImport(import, cache, localization);
                 if (wwiseEventExport != null)
                 {
                     sourcePackage = wwiseEventExport.FileRef;
-                    releasePackage = !ReferenceEquals(sourcePackage, package);
+                    resolveCache = cache;
                     return true;
                 }
+                cache.Dispose();
             }
 
             errorMessage = $"Could not locate source package for imported WwiseEvent '{entry.InstancedFullPath}'.";
             return false;
         }
 
-        private bool TryResolveCodexPageWwiseStream(out ExportEntry wwiseStreamExport, out IMEPackage sourcePackage, out bool releasePackage, out string errorMessage)
+        private bool TryResolveCodexPageWwiseStream(out ExportEntry wwiseStreamExport, out IMEPackage sourcePackage, out PackageCache resolveCache, out string errorMessage)
         {
             wwiseStreamExport = null;
-            if (!TryResolveCodexPageWwiseEvent(out var wwiseEventExport, out sourcePackage, out releasePackage, out errorMessage))
+            if (!TryResolveCodexPageWwiseEvent(out var wwiseEventExport, out sourcePackage, out resolveCache, out errorMessage))
             {
                 return false;
             }
@@ -1094,12 +1305,9 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return true;
             }
 
-            if (releasePackage)
-            {
-                sourcePackage.Release();
-                sourcePackage = null;
-                releasePackage = false;
-            }
+            resolveCache?.Dispose();
+            resolveCache = null;
+            sourcePackage = null;
 
             errorMessage = $"Could not resolve a linked WwiseStream for '{wwiseEventExport.InstancedFullPath}'.";
             return false;
@@ -1288,12 +1496,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
             var audioBaseName = GetCodexPageAudioBaseName();
             var audioPackageName = GetPreferredCodexAudioPackageName();
             var tempDir = Path.Combine(Path.GetTempPath(), $"LEX_CodexPageAudio_{Guid.NewGuid():N}");
-            Directory.CreateDirectory(tempDir);
-            var stagedWavPath = Path.Combine(tempDir, audioBaseName + ".wav");
-            File.Copy(wavDialog.FileName, stagedWavPath, true);
 
             try
             {
+                Directory.CreateDirectory(tempDir);
+                var stagedWavPath = Path.Combine(tempDir, audioBaseName + ".wav");
+                File.Copy(wavDialog.FileName, stagedWavPath, true);
+
                 var dialog = new BulkAudioImportDialog(
                     package,
                     bankPackageName: audioPackageName,
@@ -1346,13 +1555,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
-            if (!TryResolveCodexPageWwiseStream(out var wwiseStreamExport, out var sourcePackage, out var releasePackage, out var errorMessage))
+            if (!TryResolveCodexPageWwiseStream(out var wwiseStreamExport, out var sourcePackage, out var resolveCache, out var errorMessage))
             {
                 MessageBox.Show(Window.GetWindow(this), errorMessage, "Codex Audio", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
-            try
+            using (resolveCache)
             {
                 if (!ReferenceEquals(sourcePackage, package))
                 {
@@ -1388,13 +1597,6 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     Mouse.OverrideCursor = null;
                 }
             }
-            finally
-            {
-                if (releasePackage)
-                {
-                    sourcePackage.Release();
-                }
-            }
         }
 
         private static void ReplaceCodexPageAudioFromEncodedFile(ExportEntry wwiseStreamExport, string filePath, WwiseConversionSettingsPackage conversionSettings)
@@ -1405,13 +1607,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private void PlayCodexPageAudio()
         {
-            if (!TryResolveCodexPageWwiseStream(out var wwiseStreamExport, out var sourcePackage, out var releasePackage, out var errorMessage))
+            if (!TryResolveCodexPageWwiseStream(out var wwiseStreamExport, out _, out var resolveCache, out var errorMessage))
             {
                 MessageBox.Show(Window.GetWindow(this), errorMessage, "Codex Audio", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
-            try
+            using (resolveCache)
             {
                 Stream stream;
                 try
@@ -1429,32 +1631,40 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 }
 
                 StopCodexAudioPlayback();
-                Func<NAudio.Wave.ISampleProvider, NAudio.Wave.ISampleProvider> effectTransform = null;
-                if (ApplyCodexAudioEffects)
+                SoundpanelAudioPlayer player = null;
+                try
                 {
-                    var resolved = Audio.BankAudioEffects.Resolve(wwiseStreamExport);
-                    if (resolved.HasEffects)
-                        effectTransform = s => Audio.BankAudioEffects.ApplyToPlayback(s, resolved);
-                }
-                _codexAudioPlayer = new SoundpanelAudioPlayer(stream, 1f, effectTransform);
-                _codexAudioPlayer.PlaybackStopped += () =>
-                {
-                    Dispatcher.Invoke(() =>
+                    Func<NAudio.Wave.ISampleProvider, NAudio.Wave.ISampleProvider> effectTransform = null;
+                    if (ApplyCodexAudioEffects)
                     {
-                        _codexAudioPlayer?.Dispose();
-                        _codexAudioPlayer = null;
-                        RefreshCodexPageAudioState();
+                        var resolved = Audio.BankAudioEffects.Resolve(wwiseStreamExport);
+                        if (resolved.HasEffects)
+                            effectTransform = s => Audio.BankAudioEffects.ApplyToPlayback(s, resolved);
+                    }
+                    player = new SoundpanelAudioPlayer(stream, 1f, effectTransform);
+                }
+                catch (Exception ex)
+                {
+                    stream.Dispose();
+                    MessageBox.Show(Window.GetWindow(this), $"Could not initialize audio playback.\n{ex.Message}", "Codex Audio", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                _codexAudioPlayer = player;
+                player.PlaybackStopped += () =>
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (ReferenceEquals(_codexAudioPlayer, player))
+                        {
+                            _codexAudioPlayer = null;
+                            player.Dispose();
+                            RefreshCodexPageAudioState();
+                        }
                     });
                 };
-                _codexAudioPlayer.Play(NAudio.Wave.PlaybackState.Stopped, 1f);
+                player.Play(NAudio.Wave.PlaybackState.Stopped, 1f);
                 RefreshCodexPageAudioState();
-            }
-            finally
-            {
-                if (releasePackage)
-                {
-                    sourcePackage.Release();
-                }
             }
         }
 
@@ -1472,13 +1682,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private void ExtractCodexPageAudio()
         {
-            if (!TryResolveCodexPageWwiseStream(out var wwiseStreamExport, out var sourcePackage, out var releasePackage, out var errorMessage))
+            if (!TryResolveCodexPageWwiseStream(out var wwiseStreamExport, out _, out var resolveCache, out var errorMessage))
             {
                 MessageBox.Show(Window.GetWindow(this), errorMessage, "Codex Audio", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
-            try
+            using (resolveCache)
             {
                 var saveFileDialog = new SaveFileDialog
                 {
@@ -1501,13 +1711,6 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 catch (Exception exception)
                 {
                     MessageBox.Show(Window.GetWindow(this), $"Could not extract the linked WwiseStream.\n{exception.Message}", "Codex Audio", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
-            }
-            finally
-            {
-                if (releasePackage)
-                {
-                    sourcePackage.Release();
                 }
             }
         }
@@ -1715,7 +1918,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private void CodexPageSection_ValueChanged(object sender, System.Windows.RoutedPropertyChangedEventArgs<object> e)
         {
-            if (_isRefreshingCodexHierarchy)
+            if (_isRefreshingCodexHierarchy || _isUpdatingSelection)
             {
                 return;
             }
@@ -1731,7 +1934,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private void CodexSectionIsPrimary_Changed(object sender, System.Windows.RoutedEventArgs e)
         {
-            if (_isRefreshingCodexHierarchy)
+            if (_isRefreshingCodexHierarchy || _isUpdatingSelection)
             {
                 return;
             }
@@ -1742,12 +1945,22 @@ namespace LegendaryExplorer.Tools.PlotEditor
         private void txt_ValueChanged(object sender, System.Windows.RoutedPropertyChangedEventArgs<object> e)
         {
             RefreshSelectedText();
-            RefreshCodexHierarchy();
+            if (!_isUpdatingSelection && !string.IsNullOrWhiteSpace(SearchText))
+            {
+                RefreshCodexHierarchy();
+            }
         }
 
         private async void AddCodexPageAudio_Click(object sender, RoutedEventArgs e)
         {
-            await AddCodexPageAudio();
+            try
+            {
+                await AddCodexPageAudio();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Window.GetWindow(this), $"Failed to add codex audio.\n{ex.Message}", "Codex Audio", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         private void PlayCodexPageAudio_Click(object sender, RoutedEventArgs e)
@@ -1757,7 +1970,24 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private async void ReplaceCodexPageAudio_Click(object sender, RoutedEventArgs e)
         {
-            await ReplaceCodexPageAudio();
+            try
+            {
+                await ReplaceCodexPageAudio();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Window.GetWindow(this), $"Failed to replace codex audio.\n{ex.Message}", "Codex Audio", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void SetDialogOwner(Window dialog)
+        {
+            Window owner = Window.GetWindow(this);
+            if (owner != null && owner.IsLoaded)
+            {
+                dialog.Owner = owner;
+                dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
         }
 
         private void ExtractCodexPageAudio_Click(object sender, RoutedEventArgs e)

@@ -36,7 +36,12 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.CodexMap
                 throw new ArgumentNullException(nameof(path));
             }
             //This does not account for encoding. We will default to UTF8.
-            return !File.Exists(path) ? null : Load(File.Open(path, FileMode.Open), Encoding.UTF8);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+            using var fs = File.OpenRead(path);
+            return Load(fs, Encoding.UTF8);
         }
 
         public static BioCodexMap Load(Stream stream, Encoding encoding)
@@ -46,7 +51,7 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.CodexMap
                 throw new ArgumentNullException(nameof(stream));
             }
 
-            using (var reader = new BioCodexMapReader(stream, encoding))
+            using (var reader = new BioCodexMapReader(stream, encoding, leaveOpen: true))
             {
                 var map = new BinaryBioCodexMap();
 
@@ -99,17 +104,18 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.CodexMap
                 throw new ArgumentNullException(nameof(path));
             }
 
-            Save(File.Open(path, FileMode.Create));
+            using var fs = File.Open(path, FileMode.Create);
+            Save(fs);
         }
 
-        public void Save(Stream stream)
+        public void Save(Stream stream, Encoding encoding = null)
         {
             if (stream == null)
             {
                 throw new ArgumentNullException(nameof(stream));
             }
 
-            using (var writer = new BioCodexMapWriter(stream))
+            using (var writer = new BioCodexMapWriter(stream, encoding, leaveOpen: true))
             {
                 // Sections
                 writer.Write(Sections.Count);
@@ -133,8 +139,24 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.CodexMap
 
         public class BioCodexMapReader : DataReader
         {
-            public BioCodexMapReader(Stream stream, Encoding encoding)
-                : base(stream, encoding: encoding) { }
+            public BioCodexMapReader(Stream stream, Encoding encoding, bool leaveOpen = false)
+                : base(stream, encoding: encoding, leaveOpen: leaveOpen) { }
+
+            private string ReadUnrealString()
+            {
+                int strLength = ReadInt32();
+                if (strLength == 0)
+                {
+                    return string.Empty;
+                }
+                if (strLength < 0)
+                {
+                    int charCount = -strLength;
+                    byte[] bytes = ReadBytes(charCount * 2);
+                    return Encoding.Unicode.GetString(bytes);
+                }
+                return new string(ReadChars(strLength));
+            }
 
             protected void ReadCodexEntry(BioCodexEntry entry)
             {
@@ -172,8 +194,7 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.CodexMap
                     {
                         page.IsLE1 = true;
                         page.Section = ReadInt32();
-                        int strLength = ReadInt32();
-                        page.CodexSoundString = new string(ReadChars(strLength));
+                        page.CodexSoundString = ReadUnrealString();
                     }
                     else
                     {
@@ -183,8 +204,7 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.CodexMap
                 else if (page.InstanceVersion == 2) //if 2 read section then string else just section
                 {
                     page.Section = ReadInt32();
-                    int strLength = ReadInt32();
-                    page.CodexSoundString = new string(ReadChars(strLength));
+                    page.CodexSoundString = ReadUnrealString();
                 }
                 else
                 { page.Section = ReadInt32(); }
@@ -213,8 +233,8 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.CodexMap
 
             protected BioCodexMapWriter() { }
 
-            public BioCodexMapWriter(Stream output)
-                : base(output) { }
+            public BioCodexMapWriter(Stream output, Encoding encoding = null, bool leaveOpen = false)
+                : base(output, encoding: encoding, leaveOpen: leaveOpen) { }
 
             protected void WriteCodexEntry(BioCodexEntry entry)
             {

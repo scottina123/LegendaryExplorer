@@ -90,7 +90,7 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 			set => SetProperty(ref _questName, value);
 		}
 
-		public int QuestNameTlkId => _goals.FirstOrDefault()?.Name ?? default;
+		public int QuestNameTlkId => _goals?.FirstOrDefault()?.Name ?? -1;
 		public override string ToString() { return "BioQuest"; }
 	}
 }

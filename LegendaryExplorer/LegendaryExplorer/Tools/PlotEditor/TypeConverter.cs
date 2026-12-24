@@ -126,7 +126,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
         /// </returns>
         public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
         {
-            if (TargetType == null)
+            if (SourceType == null)
             {
                 throw new InvalidOperationException("NoSourceType");
             }

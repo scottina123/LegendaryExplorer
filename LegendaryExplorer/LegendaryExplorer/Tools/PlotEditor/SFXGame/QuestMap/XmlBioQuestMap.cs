@@ -123,13 +123,13 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 				// Quest Tasks
 				foreach (var task in quest.Value.Tasks)
 				{
-					var questTaskElement = new XElement("PlotItem",
+					var questTaskElement = new XElement("Task",
 						new XAttribute("Name", task.Name),
 						new XAttribute("Description", task.Description),
 						new XAttribute("QuestCompleteTask", task.QuestCompleteTask),
 						new XAttribute("PlanetName", task.PlanetName),
 						new XAttribute("PlanetNameFlags", task.PlanetNameFlags),
-						new XAttribute("WaypointTag", task.WaypointTag),
+						new XAttribute("WaypointTag", task.WaypointTag ?? string.Empty),
 						new XAttribute("InstanceVersion", task.InstanceVersion));
 
 					var plotItemIndicesElement = new XElement("PlotItemIndices");
@@ -186,13 +186,13 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 					IsMission = (bool?) xQuest.Attribute("IsMission") ?? BioQuest.DefaultIsMission
 				};
 
-				var questGoalsElement = questsElement.Element("Goals");
-				var questPlotItemsElement = questsElement.Element("PlotItems");
-				var questTasksElement = questsElement.Element("Tasks");
+				var questGoalsElement = xQuest.Element("Goals");
+				var questPlotItemsElement = xQuest.Element("PlotItems");
+				var questTasksElement = xQuest.Element("Tasks");
 
 				if (questGoalsElement != null)
 				{
-					var xQuestGoals = from el in questsElement.Elements("Goal") select el;
+					var xQuestGoals = from el in questGoalsElement.Elements("Goal") select el;
 
 					foreach (var questGoal in xQuestGoals
 						.Select(xQuestGoal => new BioQuestGoal
@@ -210,7 +210,7 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 
 				if (questPlotItemsElement != null)
 				{
-					var xQuestPlotItems = from el in questsElement.Elements("PlotItem") select el;
+					var xQuestPlotItems = from el in questPlotItemsElement.Elements("PlotItem") select el;
 
 					foreach (var questPlotItem in xQuestPlotItems
 						.Select(xQuestPlotItem => new BioQuestPlotItem
@@ -229,28 +229,26 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.QuestMap
 
 				if (questTasksElement != null)
 				{
-					var xQuestTasks = from el in questsElement.Elements("Task") select el;
+					var xQuestTasks = from el in questTasksElement.Elements("Task") select el;
 
 					foreach (var xQuestTask in xQuestTasks)
 					{
 						var questTask = new BioQuestTask
 						{
-							Description = (int?) xQuestTask.Attribute("Conditional") ?? BioQuestTask.DefaultDescription,
+							Description = (int?) xQuestTask.Attribute("Description") ?? BioQuestTask.DefaultDescription,
 							Name = (int?) xQuestTask.Attribute("Name") ?? BioQuestTask.DefaultName,
 							InstanceVersion = (int?) xQuestTask.Attribute("InstanceVersion") ?? BioQuestTask.DefaultInstanceVersion,
-							PlanetName = (int?) xQuestTask.Attribute("IconIndex") ?? BioQuestTask.DefaultPlanetName,
-							PlanetNameFlags = (int?) xQuestTask.Attribute("IconIndex") ?? BioQuestTask.DefaultPlanetNameFlags,
-							QuestCompleteTask = (bool?) xQuestTask.Attribute("State") ?? BioQuestTask.DefaultQuestCompleteTask,
-
-							// ReSharper disable once ConstantNullCoalescingCondition
-							WaypointTag = (string) xQuestTask.Attribute("TargetItems") ?? BioQuestTask.DefaultWaypointTag
+							PlanetName = (int?) xQuestTask.Attribute("PlanetName") ?? BioQuestTask.DefaultPlanetName,
+							PlanetNameFlags = (int?) xQuestTask.Attribute("PlanetNameFlags") ?? BioQuestTask.DefaultPlanetNameFlags,
+							QuestCompleteTask = (bool?) xQuestTask.Attribute("QuestCompleteTask") ?? BioQuestTask.DefaultQuestCompleteTask,
+							WaypointTag = (string) xQuestTask.Attribute("WaypointTag") ?? BioQuestTask.DefaultWaypointTag
 						};
 
-						var questTaskPlotItemIndicesElement = questsElement.Element("PlotItemIndices");
+						var questTaskPlotItemIndicesElement = xQuestTask.Element("PlotItemIndices");
 
 						if (questTaskPlotItemIndicesElement != null)
 						{
-							var xQuestTaskPlotItemIndices = from el in questsElement.Elements("PlotItemIndex") select el;
+							var xQuestTaskPlotItemIndices = from el in questTaskPlotItemIndicesElement.Elements("PlotItemIndex") select el;
 
 							foreach (var xQuestTaskPlotItemIndex in
 								xQuestTaskPlotItemIndices.Where(xQuestTaskPlotItemIndex => !string.IsNullOrEmpty(xQuestTaskPlotItemIndex.Value)))

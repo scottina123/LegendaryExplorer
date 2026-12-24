@@ -69,7 +69,7 @@ namespace Gammtek.Conduit.MassEffect3.SFXGame.StateEventMap
 			NewState = other.NewState;
 			ParentIndex = other.ParentIndex;
 			ParentTypeOr = other.ParentTypeOr;
-			SiblingIndices = other.SiblingIndices ?? new List<int>();
+			SiblingIndices = other.SiblingIndices != null ? new List<int>(other.SiblingIndices) : new List<int>();
 			UseParam = other.UseParam;
 		}
 

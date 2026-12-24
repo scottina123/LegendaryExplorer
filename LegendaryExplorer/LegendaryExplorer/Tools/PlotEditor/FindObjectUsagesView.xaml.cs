@@ -28,7 +28,42 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
             set
             {
-                SetProperty(ref _searchTerm, value);
+                if (SetProperty(ref _searchTerm, value))
+                {
+                    _hasValidSearchTerm = true;
+                    _searchTermText = value.ToString();
+                    OnPropertyChanged(nameof(SearchTermText));
+                    UpdateSearch();
+                }
+            }
+        }
+
+        private bool _hasValidSearchTerm;
+        private string _searchTermText = string.Empty;
+        public string SearchTermText
+        {
+            get => _searchTermText;
+            set
+            {
+                if (!SetProperty(ref _searchTermText, value ?? string.Empty))
+                {
+                    return;
+                }
+
+                if (int.TryParse(_searchTermText.Trim(), out int parsed))
+                {
+                    _hasValidSearchTerm = true;
+                    if (_searchTerm != parsed)
+                    {
+                        _searchTerm = parsed;
+                        OnPropertyChanged(nameof(SearchTerm));
+                    }
+                }
+                else
+                {
+                    _hasValidSearchTerm = false;
+                }
+
                 UpdateSearch();
             }
         }
@@ -83,6 +118,31 @@ namespace LegendaryExplorer.Tools.PlotEditor
             }
 
             ObjectSectionCombo.SelectedIndex = 0;
+            UpdateSearch();
+        }
+
+        public void RefreshSearch()
+        {
+            UpdateSearch();
+        }
+
+        private IEnumerable<KeyValuePair<int, BioStateEvent>> GetAllStateEvents()
+        {
+            var primary = parentRef?.StateEventMapControl?.StateEvents ?? Enumerable.Empty<KeyValuePair<int, BioStateEvent>>();
+            var consequences = parentRef?.ConsequenceMapControl?.StateEvents ?? Enumerable.Empty<KeyValuePair<int, BioStateEvent>>();
+            return primary.Concat(consequences);
+        }
+
+        private IEnumerable<KeyValuePair<int, BioStateTaskList>> GetAllTaskEvalLists()
+        {
+            if (parentRef?.QuestMapControl == null)
+            {
+                return Enumerable.Empty<KeyValuePair<int, BioStateTaskList>>();
+            }
+
+            return parentRef.QuestMapControl.BoolStateTaskListsControl.AllStateTaskLists
+                .Concat(parentRef.QuestMapControl.FloatStateTaskListsControl.AllStateTaskLists)
+                .Concat(parentRef.QuestMapControl.IntStateTaskListsControl.AllStateTaskLists);
         }
 
         /// <summary>
@@ -90,7 +150,21 @@ namespace LegendaryExplorer.Tools.PlotEditor
 		/// </summary>
         private void UpdateSearch()
         {
-            if (parentRef == null) return;
+            if (SearchResults == null)
+            {
+                return;
+            }
+
+            if (parentRef == null || !_hasValidSearchTerm)
+            {
+                SearchResults.ItemsSource = null;
+                return;
+            }
+
+            var quests = parentRef.QuestMapControl?.Quests ?? Enumerable.Empty<KeyValuePair<int, BioQuest>>();
+            var codexPages = parentRef.CodexMapControl?.CodexPages ?? Enumerable.Empty<KeyValuePair<int, BioCodexPage>>();
+            var codexSections = parentRef.CodexMapControl?.CodexSections ?? Enumerable.Empty<KeyValuePair<int, BioCodexSection>>();
+
             switch (TypeToFind)
             {
                 case "Plot Bool":
@@ -98,51 +172,48 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     switch (ObjectSectionCombo.SelectedItem)
                     {
                         case "State Events":
-                            SearchResults.ItemsSource = parentRef.StateEventMapControl.StateEvents.Where(x =>
+                            SearchResults.ItemsSource = GetAllStateEvents().Where(x =>
                                 x.Value.HasElements && x.Value.Elements.Any(y =>
-                                   (y.ElementType == BioStateEventElementType.Bool && (y as BioStateEventElementBool)?.GlobalBool == boolId)
-                                || (y.ElementType == BioStateEventElementType.Substate &&
-                                        (((y as BioStateEventElementSubstate)?.GlobalBool == boolId)
-                                        || (y as BioStateEventElementSubstate)?.ParentIndex == boolId)
-                                        /*|| (y as BioStateEventElementSubstate).SiblingIndices.Contains(boolId)*/)
+                                   (y is BioStateEventElementBool b && b.GlobalBool == boolId)
+                                || (y is BioStateEventElementSubstate s &&
+                                        (s.GlobalBool == boolId
+                                        || s.ParentIndex == boolId
+                                        || (s.SiblingIndices != null && s.SiblingIndices.Contains(boolId))))
                                    )
-                            );
+                            ).ToList();
                             break;
                         case "Quest Goals":
-                            SearchResults.ItemsSource = parentRef.QuestMapControl.Quests.Where(x =>
-                                x.Value.Goals.Any(y => y.State == boolId));
+                            SearchResults.ItemsSource = quests.Where(x =>
+                                x.Value.Goals.Any(y => y.State == boolId)).ToList();
                             break;
-
-                        case "Plot Item":
-                            SearchResults.ItemsSource = parentRef.QuestMapControl.Quests.Where(x =>
-                                x.Value.PlotItems.Any(y => y.State == boolId));
+                        case "Plot Items":
+                            SearchResults.ItemsSource = quests.Where(x =>
+                                x.Value.PlotItems.Any(y => y.State == boolId)).ToList();
                             break;
                         case "Task Evals":
-                            var taskEvals = parentRef.QuestMapControl.BoolStateTaskListsControl.StateTaskLists.Concat(
-                                            parentRef.QuestMapControl.FloatStateTaskListsControl.StateTaskLists).Concat(
-                                            parentRef.QuestMapControl.IntStateTaskListsControl.StateTaskLists);
-                            SearchResults.ItemsSource = taskEvals.Where(x =>
-                                x.Value.TaskEvals.Any(y => y.State == boolId));
+                            SearchResults.ItemsSource = GetAllTaskEvalLists().Where(x =>
+                                x.Value.TaskEvals.Any(y => y.State == boolId)).ToList();
                             break;
-                        default: break;
-
+                        default:
+                            SearchResults.ItemsSource = null;
+                            break;
                     }
                     break;
                 case "Plot Float":
                     int floatId = SearchTerm;
-                    SearchResults.ItemsSource = parentRef.StateEventMapControl.StateEvents.Where(x =>
+                    SearchResults.ItemsSource = GetAllStateEvents().Where(x =>
                         x.Value.HasElements && x.Value.Elements.Any(y =>
-                            y.ElementType == BioStateEventElementType.Float && (y as BioStateEventElementFloat)?.GlobalFloat == floatId
+                            y is BioStateEventElementFloat f && f.GlobalFloat == floatId
                         )
-                    );
+                    ).ToList();
                     break;
                 case "Plot Int":
                     int intId = SearchTerm;
-                    SearchResults.ItemsSource = parentRef.StateEventMapControl.StateEvents.Concat(parentRef.ConsequenceMapControl?.StateEvents)
+                    SearchResults.ItemsSource = GetAllStateEvents()
                         .Where(x => x.Value.HasElements && x.Value.Elements.Any(y =>
-                            y.ElementType == BioStateEventElementType.Int && (y as BioStateEventElementInt)?.GlobalInt == intId
+                            y is BioStateEventElementInt i && i.GlobalInt == intId
                         )
-                    );
+                    ).ToList();
                     break;
 
                 case "TLK String":
@@ -151,27 +222,29 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     switch (ObjectSectionCombo.SelectedItem)
                     {
                         case "Codex Pages":
-                            SearchResults.ItemsSource = parentRef.CodexMapControl.CodexPages.Where(x => 
-                                x.Value.Title == stringId || x.Value.Description == stringId);
+                            SearchResults.ItemsSource = codexPages.Where(x => 
+                                x.Value.Title == stringId || x.Value.Description == stringId).ToList();
                             break;
                         case "Codex Sections":
-                            SearchResults.ItemsSource = parentRef.CodexMapControl.CodexSections.Where(x => 
-                                x.Value.Title == stringId || x.Value.Description == stringId);
+                            SearchResults.ItemsSource = codexSections.Where(x => 
+                                x.Value.Title == stringId || x.Value.Description == stringId).ToList();
                             break;
                         case "Quest Goals":
-                            SearchResults.ItemsSource = parentRef.QuestMapControl.Quests.Where(x => 
-                                x.Value.Goals.Any(y => y.Description == stringId || y.Name == stringId));
+                            SearchResults.ItemsSource = quests.Where(x => 
+                                x.Value.Goals.Any(y => y.Description == stringId || y.Name == stringId)).ToList();
                             break;
                         case "Plot Items":
-                            SearchResults.ItemsSource = parentRef.QuestMapControl.Quests.Where(x =>
-                                x.Value.PlotItems.Any(y => y.Name == stringId));
+                            SearchResults.ItemsSource = quests.Where(x =>
+                                x.Value.PlotItems.Any(y => y.Name == stringId)).ToList();
                             break;
                         case "Tasks":
-                            SearchResults.ItemsSource = parentRef.QuestMapControl.Quests.Where(x =>
-                                x.Value.Tasks.Any(y => y.Description == stringId || y.Name == stringId));
+                            SearchResults.ItemsSource = quests.Where(x =>
+                                x.Value.Tasks.Any(y => y.Description == stringId || y.Name == stringId)).ToList();
                             break;
 
-                        default: break;
+                        default:
+                            SearchResults.ItemsSource = null;
+                            break;
                     }
 
                     break;
@@ -181,42 +254,38 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     switch (ObjectSectionCombo.SelectedItem)
                     {
                         case "Quest Goals":
-                            SearchResults.ItemsSource = parentRef.QuestMapControl.Quests.Where(x =>
-                                x.Value.Goals.Any(y => y.Conditional == conditionalId));
+                            SearchResults.ItemsSource = quests.Where(x =>
+                                x.Value.Goals.Any(y => y.Conditional == conditionalId)).ToList();
                             break;
-
-                        case "Plot Item":
-                            SearchResults.ItemsSource = parentRef.QuestMapControl.Quests.Where(x =>
-                                x.Value.PlotItems.Any(y => y.Conditional == conditionalId));
+                        case "Plot Items":
+                            SearchResults.ItemsSource = quests.Where(x =>
+                                x.Value.PlotItems.Any(y => y.Conditional == conditionalId)).ToList();
                             break;
                         case "Task Evals":
-                            var taskEvals = parentRef.QuestMapControl.BoolStateTaskListsControl.StateTaskLists.Concat(
-                                            parentRef.QuestMapControl.FloatStateTaskListsControl.StateTaskLists).Concat(
-                                            parentRef.QuestMapControl.IntStateTaskListsControl.StateTaskLists);
-                            SearchResults.ItemsSource = taskEvals.Where(x =>
-                                x.Value.TaskEvals.Any(y => y.Conditional == conditionalId));
+                            SearchResults.ItemsSource = GetAllTaskEvalLists().Where(x =>
+                                x.Value.TaskEvals.Any(y => y.Conditional == conditionalId)).ToList();
                             break;
-                        default: break;
+                        default:
+                            SearchResults.ItemsSource = null;
+                            break;
                     }
                     break;
 
                 case "Quest":
                     int questId = SearchTerm;
-                    var taskEvals2 = parentRef.QuestMapControl.BoolStateTaskListsControl.StateTaskLists.Concat(
-                                    parentRef.QuestMapControl.FloatStateTaskListsControl.StateTaskLists).Concat(
-                                    parentRef.QuestMapControl.IntStateTaskListsControl.StateTaskLists);
-                    SearchResults.ItemsSource = taskEvals2.Where(x =>
-                        x.Value.TaskEvals.Any(y => y.Quest == questId));
+                    SearchResults.ItemsSource = GetAllTaskEvalLists().Where(x =>
+                        x.Value.TaskEvals.Any(y => y.Quest == questId)).ToList();
                     break;
 
                 default:
+                    SearchResults.ItemsSource = null;
                     break;
             }
         }
         
         private void SearchResults_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
-            if (SearchResults.SelectedIndex == -1)
+            if (parentRef == null || SearchResults.SelectedIndex == -1)
             {
                 return;
             }
@@ -238,6 +307,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 case KeyValuePair<int, BioQuest> quest:
                     parentRef.MainTabControl.SelectedValue = parentRef.QuestMapControl;
                     parentRef.QuestMapControl.GoToQuest(quest);
+                    break;
+                case KeyValuePair<int, BioStateTaskList> taskList:
+                    BioTaskEval firstEval = taskList.Value?.TaskEvals?.FirstOrDefault();
+                    if (firstEval != null)
+                    {
+                        parentRef.GoToQuest(firstEval.Quest);
+                    }
                     break;
                 default: break;
             }

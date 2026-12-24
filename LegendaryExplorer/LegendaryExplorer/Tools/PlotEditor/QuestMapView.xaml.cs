@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Windows;
 using System.Windows.Input;
 using Gammtek.Conduit.MassEffect3.SFXGame.QuestMap;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.PlotEditor;
 using LegendaryExplorerCore.Gammtek;
+using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.PlotDatabase;
 using LegendaryExplorer.Tools.PlotEditor.Dialogs;
@@ -33,8 +35,8 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private void FindTlkString_Click(object sender, System.Windows.RoutedEventArgs e)
         {
-            int? selectedStringRef = CodexMapView.package != null
-                ? TlkStringRefSelector.SelectStringRef(System.Windows.Window.GetWindow(this), CodexMapView.package)
+            int? selectedStringRef = _package != null
+                ? TlkStringRefSelector.SelectStringRef(System.Windows.Window.GetWindow(this), _package)
                 : TlkStringRefSelector.SelectStringRef(System.Windows.Window.GetWindow(this), _currentGame);
 
             if (selectedStringRef is int stringRef
@@ -45,8 +47,11 @@ namespace LegendaryExplorer.Tools.PlotEditor
             }
         }
 
+        private IMEPackage _package;
         private ObservableCollection<KeyValuePair<int, BioQuest>> _quests;
-        private ObservableCollection<KeyValuePair<int, BioQuest>> _visibleQuests;
+        private ObservableCollectionExtended<KeyValuePair<int, BioQuest>> _visibleQuests = new();
+        private readonly Dictionary<int, string> _tlkCache = new();
+        private bool _isUpdatingSelection;
         private string _questSearchText;
         private KeyValuePair<int, BioQuest> _selectedQuest;
         private BioQuestGoal _selectedQuestGoal;
@@ -156,98 +161,136 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private bool CanMoveQuestTaskUp()
         {
-            if (SelectedQuest.Value?.Tasks == null || !SelectedQuest.Value.Tasks.Any())
+            var tasks = SelectedQuest.Value?.Tasks;
+            if (tasks == null || tasks.Count <= 1 || SelectedQuestTask == null)
             {
                 return false;
             }
-            return SelectedQuest.Value?.Tasks.IndexOf(SelectedQuestTask) > 0;
+            return tasks.IndexOf(SelectedQuestTask) > 0;
         }
 
         private void MoveQuestTaskUp()
         {
             var tasks = SelectedQuest.Value?.Tasks;
-            if (tasks is null) return;
+            if (tasks is null || SelectedQuestTask is null) return;
             var currentTaskIndex = tasks.IndexOf(SelectedQuestTask);
+            if (currentTaskIndex <= 0) return;
             var taskIndexToSwap = currentTaskIndex - 1;
-            var taskToSwap = tasks[taskIndexToSwap];
-            tasks[taskIndexToSwap] = SelectedQuestTask;
-            tasks[currentTaskIndex] = taskToSwap;
-            SelectedQuestTask = tasks[taskIndexToSwap];
-            OnPropertyChanged(nameof(SelectedQuest.Value.Tasks));
-            OnPropertyChanged(nameof(SelectedQuestTask));
+            var movedTask = SelectedQuestTask;
+            if (tasks is ObservableCollection<BioQuestTask> observableTasks)
+            {
+                observableTasks.Move(currentTaskIndex, taskIndexToSwap);
+            }
+            else
+            {
+                var taskToSwap = tasks[taskIndexToSwap];
+                tasks[taskIndexToSwap] = movedTask;
+                tasks[currentTaskIndex] = taskToSwap;
+            }
+            SelectedQuestTask = movedTask;
+            CommandManager.InvalidateRequerySuggested();
         }
         
         private void MoveQuestTaskDown()
         {
             var tasks = SelectedQuest.Value?.Tasks;
-            if (tasks is null) return;
+            if (tasks is null || SelectedQuestTask is null) return;
             var currentTaskIndex = tasks.IndexOf(SelectedQuestTask);
+            if (currentTaskIndex < 0 || currentTaskIndex + 1 >= tasks.Count) return;
             var taskIndexToSwap = currentTaskIndex + 1;
-            var taskToSwap = tasks[taskIndexToSwap];
-            tasks[taskIndexToSwap] = SelectedQuestTask;
-            tasks[currentTaskIndex] = taskToSwap;
-            SelectedQuestTask = tasks[taskIndexToSwap];
-            OnPropertyChanged(nameof(SelectedQuest.Value.Tasks));
-            OnPropertyChanged(nameof(SelectedQuestTask));
+            var movedTask = SelectedQuestTask;
+            if (tasks is ObservableCollection<BioQuestTask> observableTasks)
+            {
+                observableTasks.Move(currentTaskIndex, taskIndexToSwap);
+            }
+            else
+            {
+                var taskToSwap = tasks[taskIndexToSwap];
+                tasks[taskIndexToSwap] = movedTask;
+                tasks[currentTaskIndex] = taskToSwap;
+            }
+            SelectedQuestTask = movedTask;
+            CommandManager.InvalidateRequerySuggested();
         }
 
         public bool CanMoveQuestTaskDown()
         {
-            if (SelectedQuest.Value?.Tasks == null || !SelectedQuest.Value.Tasks.Any())
+            var tasks = SelectedQuest.Value?.Tasks;
+            if (tasks == null || tasks.Count <= 1 || SelectedQuestTask == null)
             {
                 return false;
             }
 
-            var taskLength = SelectedQuest.Value?.Tasks.Count ?? 0;
-            return SelectedQuest.Value?.Tasks.IndexOf(SelectedQuestTask) + 1 < taskLength;
+            int currentIndex = tasks.IndexOf(SelectedQuestTask);
+            return currentIndex >= 0 && currentIndex + 1 < tasks.Count;
         }
 
         private bool CanMoveQuestGoalUp()
         {
-            if (SelectedQuest.Value?.Goals == null || !SelectedQuest.Value.Goals.Any())
+            var goals = SelectedQuest.Value?.Goals;
+            if (goals == null || goals.Count <= 1 || SelectedQuestGoal == null)
             {
                 return false;
             }
-            return SelectedQuest.Value?.Goals.IndexOf(SelectedQuestGoal) > 0;
+            return goals.IndexOf(SelectedQuestGoal) > 0;
         }
 
         private void MoveQuestGoalUp()
         {
             var goals = SelectedQuest.Value?.Goals;
-            if (goals is null) return;
+            if (goals is null || SelectedQuestGoal is null) return;
             var currentGoalIndex = goals.IndexOf(SelectedQuestGoal);
+            if (currentGoalIndex <= 0) return;
             var goalIndexToSwap = currentGoalIndex - 1;
-            var goalToSwap = goals[goalIndexToSwap];
-            goals[goalIndexToSwap] = SelectedQuestGoal;
-            goals[currentGoalIndex] = goalToSwap;
-            SelectedQuestGoal = goals[goalIndexToSwap];
-            OnPropertyChanged(nameof(SelectedQuest.Value.Goals));
-            OnPropertyChanged(nameof(SelectedQuestGoal));
+            var movedGoal = SelectedQuestGoal;
+            if (goals is ObservableCollection<BioQuestGoal> observableGoals)
+            {
+                observableGoals.Move(currentGoalIndex, goalIndexToSwap);
+            }
+            else
+            {
+                var goalToSwap = goals[goalIndexToSwap];
+                goals[goalIndexToSwap] = movedGoal;
+                goals[currentGoalIndex] = goalToSwap;
+            }
+            SelectedQuestGoal = movedGoal;
+            UpdateSelectedQuestNameFromFirstGoal();
+            CommandManager.InvalidateRequerySuggested();
         }
 
         private void MoveQuestGoalDown()
         {
             var goals = SelectedQuest.Value?.Goals;
-            if (goals is null) return;
+            if (goals is null || SelectedQuestGoal is null) return;
             var currentGoalIndex = goals.IndexOf(SelectedQuestGoal);
+            if (currentGoalIndex < 0 || currentGoalIndex + 1 >= goals.Count) return;
             var goalIndexToSwap = currentGoalIndex + 1;
-            var goalToSwap = goals[goalIndexToSwap];
-            goals[goalIndexToSwap] = SelectedQuestGoal;
-            goals[currentGoalIndex] = goalToSwap;
-            SelectedQuestGoal = goals[goalIndexToSwap];
-            OnPropertyChanged(nameof(SelectedQuest.Value.Goals));
-            OnPropertyChanged(nameof(SelectedQuestGoal));
+            var movedGoal = SelectedQuestGoal;
+            if (goals is ObservableCollection<BioQuestGoal> observableGoals)
+            {
+                observableGoals.Move(currentGoalIndex, goalIndexToSwap);
+            }
+            else
+            {
+                var goalToSwap = goals[goalIndexToSwap];
+                goals[goalIndexToSwap] = movedGoal;
+                goals[currentGoalIndex] = goalToSwap;
+            }
+            SelectedQuestGoal = movedGoal;
+            UpdateSelectedQuestNameFromFirstGoal();
+            CommandManager.InvalidateRequerySuggested();
         }
 
         public bool CanMoveQuestGoalDown()
         {
-            if (SelectedQuest.Value?.Goals == null || !SelectedQuest.Value.Goals.Any())
+            var goals = SelectedQuest.Value?.Goals;
+            if (goals == null || goals.Count <= 1 || SelectedQuestGoal == null)
             {
                 return false;
             }
 
-            var taskLength = SelectedQuest.Value?.Goals.Count ?? 0;
-            return SelectedQuest.Value?.Goals.IndexOf(SelectedQuestGoal) + 1 < taskLength;
+            int currentIndex = goals.IndexOf(SelectedQuestGoal);
+            return currentIndex >= 0 && currentIndex + 1 < goals.Count;
         }
 
         public ObservableCollection<KeyValuePair<int, BioQuest>> Quests
@@ -267,7 +310,18 @@ namespace LegendaryExplorer.Tools.PlotEditor
         public ObservableCollection<KeyValuePair<int, BioQuest>> VisibleQuests
         {
             get => _visibleQuests;
-            set => SetProperty(ref _visibleQuests, value);
+            set
+            {
+                if (value is ObservableCollectionExtended<KeyValuePair<int, BioQuest>> extended)
+                {
+                    SetProperty(ref _visibleQuests, extended);
+                }
+                else
+                {
+                    _visibleQuests.ReplaceAll(value ?? Enumerable.Empty<KeyValuePair<int, BioQuest>>());
+                    OnPropertyChanged();
+                }
+            }
         }
 
         public string QuestSearchText
@@ -325,17 +379,25 @@ namespace LegendaryExplorer.Tools.PlotEditor
             get => _selectedQuest;
             set
             {
-                SetProperty(ref _selectedQuest, value);
-                OnPropertyChanged(nameof(CanAddQuestGoal));
-                OnPropertyChanged(nameof(CanAddQuestPlotItem));
-                OnPropertyChanged(nameof(CanAddQuestTask));
-                OnPropertyChanged(nameof(CanRemoveQuest));
-                OnPropertyChanged(nameof(CanRemoveQuestGoal));
-                OnPropertyChanged(nameof(CanRemoveQuestPlotItem));
-                OnPropertyChanged(nameof(CanRemoveQuestTask));
-                OnPropertyChanged(nameof(CanRemoveQuestTask));
-                OnPropertyChanged(nameof(CanMoveQuestTaskDown));
-                UpdateQuestTaskEvalFilters();
+                _isUpdatingSelection = true;
+                try
+                {
+                    SetProperty(ref _selectedQuest, value);
+                    OnPropertyChanged(nameof(CanAddQuestGoal));
+                    OnPropertyChanged(nameof(CanAddQuestPlotItem));
+                    OnPropertyChanged(nameof(CanAddQuestTask));
+                    OnPropertyChanged(nameof(CanRemoveQuest));
+                    OnPropertyChanged(nameof(CanRemoveQuestGoal));
+                    OnPropertyChanged(nameof(CanRemoveQuestPlotItem));
+                    OnPropertyChanged(nameof(CanRemoveQuestTask));
+                    OnPropertyChanged(nameof(CanMoveQuestTaskDown));
+                    UpdateQuestTaskEvalFilters(refreshQuestNames: false);
+                    CommandManager.InvalidateRequerySuggested();
+                }
+                finally
+                {
+                    _isUpdatingSelection = false;
+                }
             }
         }
 
@@ -344,11 +406,20 @@ namespace LegendaryExplorer.Tools.PlotEditor
             get => _selectedQuestGoal;
             set
             {
-                SetProperty(ref _selectedQuestGoal, value);
-                RefreshGoalText();
-                OnPropertyChanged(nameof(SelectedQuestGoalConditionalText));
-                OnPropertyChanged(nameof(SelectedQuestGoalStateText));
-                OnPropertyChanged(nameof(CanRemoveQuestGoal));
+                _isUpdatingSelection = true;
+                try
+                {
+                    SetProperty(ref _selectedQuestGoal, value);
+                    RefreshGoalText();
+                    OnPropertyChanged(nameof(SelectedQuestGoalConditionalText));
+                    OnPropertyChanged(nameof(SelectedQuestGoalStateText));
+                    OnPropertyChanged(nameof(CanRemoveQuestGoal));
+                    CommandManager.InvalidateRequerySuggested();
+                }
+                finally
+                {
+                    _isUpdatingSelection = false;
+                }
             }
         }
 
@@ -361,9 +432,18 @@ namespace LegendaryExplorer.Tools.PlotEditor
             get => _selectedQuestPlotItem;
             set
             {
-                SetProperty(ref _selectedQuestPlotItem, value);
-                OnPropertyChanged(nameof(SelectedQuestPlotItemConditionalText));
-                OnPropertyChanged(nameof(CanRemoveQuestPlotItem));
+                _isUpdatingSelection = true;
+                try
+                {
+                    SetProperty(ref _selectedQuestPlotItem, value);
+                    RefreshPlotItemText();
+                    OnPropertyChanged(nameof(SelectedQuestPlotItemConditionalText));
+                    OnPropertyChanged(nameof(CanRemoveQuestPlotItem));
+                }
+                finally
+                {
+                    _isUpdatingSelection = false;
+                }
             }
         }
 
@@ -374,10 +454,19 @@ namespace LegendaryExplorer.Tools.PlotEditor
             get => _selectedQuestTask;
             set
             {
-                SetProperty(ref _selectedQuestTask, value);
-                OnPropertyChanged(nameof(SelectedQuestTask));
-                OnPropertyChanged(nameof(CanRemoveQuestTask));
-                OnPropertyChanged(nameof(CanMoveQuestTaskDown));
+                _isUpdatingSelection = true;
+                try
+                {
+                    SetProperty(ref _selectedQuestTask, value);
+                    RefreshTaskText();
+                    OnPropertyChanged(nameof(CanRemoveQuestTask));
+                    OnPropertyChanged(nameof(CanMoveQuestTaskDown));
+                    CommandManager.InvalidateRequerySuggested();
+                }
+                finally
+                {
+                    _isUpdatingSelection = false;
+                }
             }
         }
 
@@ -388,14 +477,22 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
+            int maxId = GetMaxQuestId();
             var dlg = new NewObjectDialog
             {
-                ContentText = "New codex section",
-                ObjectId = GetMaxQuestId() + 1
+                ContentText = "New quest",
+                ObjectId = maxId < int.MaxValue ? maxId + 1 : int.MaxValue
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0)
             {
+                return;
+            }
+
+            if (Quests.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                ThemedMessageBox.Show(Window.GetWindow(this), $"Quest #{dlg.ObjectId} already exists.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -422,11 +519,18 @@ namespace LegendaryExplorer.Tools.PlotEditor
             quest.Goals = InitCollection(quest.Goals);
             quest.PlotItems = InitCollection(quest.PlotItems);
             quest.Tasks = InitCollection(quest.Tasks);
+            foreach (var questTask in quest.Tasks)
+            {
+                questTask.PlotItemIndices = questTask.PlotItemIndices != null
+                    ? InitCollection(questTask.PlotItemIndices)
+                    : InitCollection<int>();
+            }
 
             var questPair = new KeyValuePair<int, BioQuest>(id, quest);
 
             Quests.Add(questPair);
 
+            RefreshTaskEvalQuestNames();
             ApplyQuestSearchFilter();
             SelectedQuest = questPair;
         }
@@ -528,13 +632,15 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 SelectedQuestTask.PlotItemIndices = InitCollection<int>();
             }
 
+            int nextIdx = SelectedQuestTask.PlotItemIndices.Any() ? SelectedQuestTask.PlotItemIndices.Max(i => i) : -1;
             var dlg = new NewObjectDialog
             {
                 ContentText = "New quest task plot item index",
-                ObjectId = SelectedQuestTask.PlotItemIndices.Any() ? SelectedQuestTask.PlotItemIndices.Max(i => i) + 1 : 0
+                ObjectId = nextIdx < int.MaxValue ? nextIdx + 1 : int.MaxValue
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0)
             {
                 return;
             }
@@ -549,14 +655,22 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
+            int maxId = GetMaxQuestId();
             var dlg = new CopyObjectDialog
             {
                 ContentText = $"Copy quest #{SelectedQuest.Key}",
-                ObjectId = GetMaxQuestId() + 1
+                ObjectId = maxId < int.MaxValue ? maxId + 1 : SelectedQuest.Key
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0 || SelectedQuest.Key == dlg.ObjectId)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0 || SelectedQuest.Key == dlg.ObjectId)
             {
+                return;
+            }
+
+            if (Quests.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                ThemedMessageBox.Show(Window.GetWindow(this), $"Quest #{dlg.ObjectId} already exists.", "Plot Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -595,9 +709,25 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void GoToQuest(KeyValuePair<int, BioQuest> quest)
         {
+            if (quest.Value == null)
+            {
+                return;
+            }
+
+            if (!VisibleQuests.Contains(quest) && !string.IsNullOrWhiteSpace(QuestSearchText))
+            {
+                QuestSearchText = string.Empty;
+            }
+
             SelectedQuest = quest;
             QuestsListBox.ScrollIntoView(SelectedQuest);
             QuestsListBox.Focus();
+        }
+
+        public void NotifyParentClosing()
+        {
+            _package = null;
+            _tlkCache.Clear();
         }
 
         public bool TryFindQuestMap(IMEPackage pcc, out ExportEntry export, out int dataOffset)
@@ -605,11 +735,13 @@ namespace LegendaryExplorer.Tools.PlotEditor
             export = null;
             dataOffset = -1;
 
-            try
+            if (pcc == null)
             {
-                export = pcc.Exports.First(exp => exp.ClassName == "BioQuestMap");
+                return false;
             }
-            catch
+
+            export = pcc.Exports.FirstOrDefault(exp => exp.ClassName == "BioQuestMap");
+            if (export == null)
             {
                 return false;
             }
@@ -621,8 +753,12 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void Open(IMEPackage pcc)
         {
-            if (!TryFindQuestMap(pcc, out ExportEntry export, out int dataOffset))
+            _package = pcc;
+            _tlkCache.Clear();
+
+            if (pcc == null || !TryFindQuestMap(pcc, out ExportEntry export, out int dataOffset))
             {
+                SetFromQuestMap(new BioQuestMap(), pcc?.Game ?? MEGame.Unknown);
                 return;
             }
 
@@ -652,19 +788,26 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         public void ChangeQuestId()
         {
-            if (SelectedQuest.Value == null)
+            if (Quests == null || SelectedQuest.Value == null)
             {
                 return;
             }
 
             var dlg = new ChangeObjectIdDialog
             {
-                ContentText = $"Change id of codex page #{SelectedQuest.Key}",
+                ContentText = $"Change id of quest #{SelectedQuest.Key}",
                 ObjectId = SelectedQuest.Key
             };
+            SetDialogOwner(dlg);
 
-            if (dlg.ShowDialog() == false || dlg.ObjectId < 0 || dlg.ObjectId == SelectedQuest.Key)
+            if (dlg.ShowDialog() != true || dlg.ObjectId < 0 || dlg.ObjectId == SelectedQuest.Key)
             {
+                return;
+            }
+
+            if (Quests.Any(pair => pair.Key == dlg.ObjectId))
+            {
+                ThemedMessageBox.Show(Window.GetWindow(this), $"Quest #{dlg.ObjectId} already exists.", "Change Object Id", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -673,9 +816,8 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
             Quests.Remove(SelectedQuest);
 
-            AddQuest(dlg.ObjectId, quest);
             RenameQuestTaskEvalLists(oldQuestId, dlg.ObjectId);
-            ApplyQuestSearchFilter();
+            AddQuest(dlg.ObjectId, quest);
         }
 
         public void RemoveQuest()
@@ -685,26 +827,32 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
-            var index = Quests.IndexOf(SelectedQuest);
+            int visibleIndex = VisibleQuests.IndexOf(SelectedQuest);
 
             if (!Quests.Remove(SelectedQuest))
             {
                 return;
             }
 
-            if (Quests.Any())
-            {
-                SelectedQuest = index - 1 >= 0
-                    ? Quests[index - 1]
-                    : Quests.First();
-            }
-
+            RefreshTaskEvalQuestNames();
             ApplyQuestSearchFilter();
+
+            if (VisibleQuests.Count > 0)
+            {
+                int nextIndex = visibleIndex >= 0
+                    ? Math.Clamp(visibleIndex - 1, 0, VisibleQuests.Count - 1)
+                    : 0;
+                SelectedQuest = VisibleQuests[nextIndex];
+            }
+            else
+            {
+                SelectedQuest = default;
+            }
         }
 
         public void RemoveQuestGoal()
         {
-            if (Quests == null || SelectedQuest.Value?.PlotItems == null || SelectedQuestGoal == null)
+            if (Quests == null || SelectedQuest.Value?.Goals == null || SelectedQuestGoal == null)
             {
                 return;
             }
@@ -719,9 +867,15 @@ namespace LegendaryExplorer.Tools.PlotEditor
             if (SelectedQuest.Value.Goals.Any())
             {
                 SelectedQuestGoal = index - 1 >= 0
-                    ? SelectedQuest.Value.Goals[index - 1]
+                    ? SelectedQuest.Value.Goals[Math.Min(index - 1, SelectedQuest.Value.Goals.Count - 1)]
                     : SelectedQuest.Value.Goals.First();
             }
+            else
+            {
+                SelectedQuestGoal = null;
+            }
+
+            UpdateSelectedQuestNameFromFirstGoal();
         }
 
         public void RemoveQuestPlotItem()
@@ -741,8 +895,12 @@ namespace LegendaryExplorer.Tools.PlotEditor
             if (SelectedQuest.Value.PlotItems.Any())
             {
                 SelectedQuestPlotItem = index - 1 >= 0
-                    ? SelectedQuest.Value.PlotItems[index - 1]
+                    ? SelectedQuest.Value.PlotItems[Math.Min(index - 1, SelectedQuest.Value.PlotItems.Count - 1)]
                     : SelectedQuest.Value.PlotItems.First();
+            }
+            else
+            {
+                SelectedQuestPlotItem = null;
             }
         }
 
@@ -760,11 +918,15 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
-            if (SelectedQuest.Value.Goals.Any())
+            if (SelectedQuest.Value.Tasks.Any())
             {
                 SelectedQuestTask = index - 1 >= 0
-                    ? SelectedQuest.Value.Tasks[index - 1]
+                    ? SelectedQuest.Value.Tasks[Math.Min(index - 1, SelectedQuest.Value.Tasks.Count - 1)]
                     : SelectedQuest.Value.Tasks.First();
+            }
+            else
+            {
+                SelectedQuestTask = null;
             }
         }
 
@@ -780,7 +942,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
-            if (index < 0 || index > SelectedQuestTask.PlotItemIndices.Count)
+            if (index < 0 || index >= SelectedQuestTask.PlotItemIndices.Count)
             {
                 return;
             }
@@ -795,6 +957,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
                 return;
             }
 
+            _tlkCache.Clear();
             _currentGame = game;
             OnPropertyChanged(nameof(SelectedQuestGoalConditionalText));
             OnPropertyChanged(nameof(SelectedQuestPlotItemConditionalText));
@@ -802,20 +965,22 @@ namespace LegendaryExplorer.Tools.PlotEditor
             BoolStateTaskListsControl.CurrentGame = game;
             BoolStateTaskListsControl.StateTaskListSubtitleLookupType = "bool";
             FloatStateTaskListsControl.CurrentGame = game;
+            FloatStateTaskListsControl.StateTaskListSubtitleLookupType = "float";
             IntStateTaskListsControl.CurrentGame = game;
+            IntStateTaskListsControl.StateTaskListSubtitleLookupType = "int";
 
             BoolStateTaskListsControl.SetStateTaskLists(questMap.BoolTaskEvals.OrderBy(pair => pair.Key));
             FloatStateTaskListsControl.SetStateTaskLists(questMap.FloatTaskEvals.OrderBy(pair => pair.Key));
             IntStateTaskListsControl.SetStateTaskLists(questMap.IntTaskEvals.OrderBy(pair => pair.Key));
-            Quests = InitCollection(questMap.Quests.OrderBy(quest => quest.Key));
 
-            foreach (var quest in Quests)
+            var orderedQuests = new ObservableCollection<KeyValuePair<int, BioQuest>>();
+            foreach (var quest in questMap.Quests.OrderBy(quest => quest.Key))
             {
                 quest.Value.Goals = InitCollection(quest.Value.Goals);
                 quest.Value.PlotItems = InitCollection(quest.Value.PlotItems);
                 quest.Value.Tasks = InitCollection(quest.Value.Tasks);
-                var name = GlobalFindStrRefbyID(quest.Value.QuestNameTlkId, game);
-                if(name != "No Data")
+                var name = ResolveTlk(quest.Value.QuestNameTlkId);
+                if (!string.IsNullOrEmpty(name) && !name.Equals("No Data", StringComparison.OrdinalIgnoreCase))
                 {
                     quest.Value.QuestName = name;
                 }
@@ -827,84 +992,113 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
                 foreach (var questGoal in quest.Value.Goals)
                 {
-                    questGoal.DescriptionText = GlobalFindStrRefbyID(questGoal.Description, game);
+                    questGoal.DescriptionText = ResolveTlk(questGoal.Description);
                 }
+
+                orderedQuests.Add(quest);
             }
 
+            _selectedQuest = default;
+            SelectedQuestGoal = null;
+            SelectedQuestPlotItem = null;
+            SelectedQuestTask = null;
+
+            Quests = orderedQuests;
             RefreshTaskEvalQuestNames();
-            UpdateQuestTaskEvalFilters();
+            UpdateQuestTaskEvalFilters(refreshQuestNames: false);
         }
 
         private void ApplyQuestSearchFilter()
         {
             if (Quests == null)
             {
-                VisibleQuests = InitCollection<KeyValuePair<int, BioQuest>>();
+                _visibleQuests.ClearEx();
+                SelectedQuest = default;
                 return;
             }
 
-            IEnumerable<KeyValuePair<int, BioQuest>> filteredQuests = Quests;
-            if (!string.IsNullOrWhiteSpace(QuestSearchText))
+            if (string.IsNullOrWhiteSpace(QuestSearchText))
+            {
+                _visibleQuests.ReplaceAll(Quests);
+            }
+            else
             {
                 string searchText = QuestSearchText.Trim();
-                filteredQuests = filteredQuests.Where(quest => QuestMatchesSearch(quest, searchText));
+                bool canMatchInt = IsNumericSearch(searchText);
+                var filtered = new List<KeyValuePair<int, BioQuest>>();
+                foreach (KeyValuePair<int, BioQuest> quest in Quests)
+                {
+                    if (QuestMatchesSearch(quest, searchText, canMatchInt))
+                    {
+                        filtered.Add(quest);
+                    }
+                }
+                _visibleQuests.ReplaceAll(filtered);
             }
 
-            VisibleQuests = InitCollection(filteredQuests);
-
-            if (VisibleQuests.Any(quest => quest.Key == SelectedQuest.Key))
+            if (SelectedQuest.Value != null
+                && _visibleQuests.Any(quest => quest.Key == SelectedQuest.Key && ReferenceEquals(quest.Value, SelectedQuest.Value)))
             {
                 return;
             }
 
-            SelectedQuest = VisibleQuests.FirstOrDefault();
+            SelectedQuest = _visibleQuests.FirstOrDefault();
         }
 
-        private bool QuestMatchesSearch(KeyValuePair<int, BioQuest> questPair, string searchText)
+        private bool QuestMatchesSearch(KeyValuePair<int, BioQuest> questPair, string searchText, bool canMatchInt)
         {
             BioQuest quest = questPair.Value;
-            return (SearchQuestIds && SearchTextMatches(questPair.Key, searchText))
+            return (SearchQuestIds && canMatchInt && SearchTextMatches(questPair.Key, searchText))
                    || (SearchQuestNames && SearchTextMatches(quest?.QuestName, searchText))
-                   || quest?.Goals.Any(goal => GoalMatchesSearch(goal, searchText)) == true
-                   || quest?.Tasks.Any(task => TaskMatchesSearch(task, searchText)) == true
-                   || quest?.PlotItems.Any(plotItem => PlotItemMatchesSearch(plotItem, searchText)) == true;
+                   || quest?.Goals.Any(goal => GoalMatchesSearch(goal, searchText, canMatchInt)) == true
+                   || quest?.Tasks.Any(task => TaskMatchesSearch(task, searchText, canMatchInt)) == true
+                   || quest?.PlotItems.Any(plotItem => PlotItemMatchesSearch(plotItem, searchText, canMatchInt)) == true;
         }
 
-        private bool GoalMatchesSearch(BioQuestGoal goal, string searchText)
+        private bool GoalMatchesSearch(BioQuestGoal goal, string searchText, bool canMatchInt)
         {
-            return (SearchQuestNames && (SearchTextMatches(goal.Name, searchText)
+            return (SearchQuestNames && ((canMatchInt && SearchTextMatches(goal.Name, searchText))
                                          || SearchTextMatches(ResolveTlk(goal.Name), searchText)
                                          || SearchTextMatches(ResolvePlotBoolLabel(goal.State), searchText)))
-                   || (SearchQuestDescriptions && (SearchTextMatches(goal.Description, searchText)
+                   || (SearchQuestDescriptions && ((canMatchInt && SearchTextMatches(goal.Description, searchText))
                                                   || SearchTextMatches(goal.DescriptionText, searchText)
                                                   || SearchTextMatches(ResolveTlk(goal.Description), searchText)))
-                   || (SearchQuestStates && SearchTextMatches(goal.State, searchText));
+                   || (SearchQuestStates && canMatchInt && SearchTextMatches(goal.State, searchText));
         }
 
-        private bool TaskMatchesSearch(BioQuestTask task, string searchText)
+        private bool TaskMatchesSearch(BioQuestTask task, string searchText, bool canMatchInt)
         {
-            return (SearchQuestNames && (SearchTextMatches(task.Name, searchText)
+            return (SearchQuestNames && ((canMatchInt && SearchTextMatches(task.Name, searchText))
                                          || SearchTextMatches(ResolveTlk(task.Name), searchText)))
-                   || (SearchQuestDescriptions && (SearchTextMatches(task.Description, searchText)
+                   || (SearchQuestDescriptions && ((canMatchInt && SearchTextMatches(task.Description, searchText))
                                                   || SearchTextMatches(ResolveTlk(task.Description), searchText)));
         }
 
-        private bool PlotItemMatchesSearch(BioQuestPlotItem plotItem, string searchText)
+        private bool PlotItemMatchesSearch(BioQuestPlotItem plotItem, string searchText, bool canMatchInt)
         {
-            return (SearchQuestNames && (SearchTextMatches(plotItem.Name, searchText)
+            return (SearchQuestNames && ((canMatchInt && SearchTextMatches(plotItem.Name, searchText))
                                          || SearchTextMatches(ResolveTlk(plotItem.Name), searchText)
                                          || SearchTextMatches(ResolvePlotBoolLabel(plotItem.State), searchText)))
-                   || (SearchQuestStates && SearchTextMatches(plotItem.State, searchText));
+                   || (SearchQuestStates && canMatchInt && SearchTextMatches(plotItem.State, searchText));
         }
 
         private string ResolveTlk(int tlkId)
         {
-            if (tlkId < 0)
+            if (tlkId <= 0 || (_package == null && _currentGame == MEGame.Unknown))
             {
                 return null;
             }
 
-            return GlobalFindStrRefbyID(tlkId, _currentGame);
+            if (_tlkCache.TryGetValue(tlkId, out string cached))
+            {
+                return cached;
+            }
+
+            string resolved = _package != null
+                ? GlobalFindStrRefbyID(tlkId, _package)
+                : GlobalFindStrRefbyID(tlkId, _currentGame);
+            _tlkCache[tlkId] = resolved;
+            return resolved;
         }
 
         private string ResolvePlotBoolLabel(int plotId)
@@ -929,6 +1123,30 @@ namespace LegendaryExplorer.Tools.PlotEditor
             return PlotDatabases.FindPlotConditionalPathByID(conditionalId, _currentGame);
         }
 
+        private static bool IsNumericSearch(string searchText)
+        {
+            if (string.IsNullOrEmpty(searchText))
+            {
+                return false;
+            }
+
+            int start = searchText[0] == '-' ? 1 : 0;
+            if (start == searchText.Length)
+            {
+                return false;
+            }
+
+            for (int i = start; i < searchText.Length; i++)
+            {
+                if (!char.IsAsciiDigit(searchText[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         private static bool SearchTextMatches(string value, string searchText)
         {
             return !string.IsNullOrWhiteSpace(value)
@@ -938,32 +1156,85 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private static bool SearchTextMatches(int value, string searchText)
         {
-            return value.ToString().Contains(searchText, StringComparison.OrdinalIgnoreCase);
+            Span<char> buffer = stackalloc char[16];
+            return value.TryFormat(buffer, out int written)
+                   && buffer[..written].Contains(searchText, StringComparison.OrdinalIgnoreCase);
         }
 
         private void RefreshGoalText()
         {
             if (SelectedQuestGoal == null)
             {
-                txt_goalName.Text = txt_goalDesc.Text = "";
+                txt_goalName.Text = txt_goalDesc.Text = string.Empty;
                 return;
             }
 
-            if (CodexMapView.package != null)
+            txt_goalName.Text = ResolveTlk(SelectedQuestGoal.Name) ?? string.Empty;
+            txt_goalDesc.Text = ResolveTlk(SelectedQuestGoal.Description) ?? string.Empty;
+            SelectedQuestGoal.DescriptionText = txt_goalDesc.Text;
+        }
+
+        private void RefreshTaskText()
+        {
+            if (SelectedQuestTask == null)
             {
-                txt_goalName.Text = GlobalFindStrRefbyID(SelectedQuestGoal.Name, CodexMapView.package);
-                txt_goalDesc.Text = GlobalFindStrRefbyID(SelectedQuestGoal.Description, CodexMapView.package);
-                SelectedQuestGoal.DescriptionText = txt_goalDesc.Text;
+                txt_taskName.Text = txt_taskDesc.Text = string.Empty;
+                return;
+            }
+
+            txt_taskName.Text = ResolveTlk(SelectedQuestTask.Name) ?? string.Empty;
+            txt_taskDesc.Text = ResolveTlk(SelectedQuestTask.Description) ?? string.Empty;
+        }
+
+        private void RefreshPlotItemText()
+        {
+            if (SelectedQuestPlotItem == null)
+            {
+                txt_PlotitmDesc.Text = string.Empty;
+                return;
+            }
+
+            txt_PlotitmDesc.Text = ResolveTlk(SelectedQuestPlotItem.Name) ?? string.Empty;
+        }
+
+        private void UpdateSelectedQuestNameFromFirstGoal()
+        {
+            if (SelectedQuest.Value == null)
+            {
+                return;
+            }
+
+            string resolved = ResolveTlk(SelectedQuest.Value.QuestNameTlkId);
+            string newName = !string.IsNullOrEmpty(resolved) && !resolved.Equals("No Data", StringComparison.OrdinalIgnoreCase)
+                ? resolved
+                : null;
+            if (!string.Equals(SelectedQuest.Value.QuestName, newName, StringComparison.Ordinal))
+            {
+                SelectedQuest.Value.QuestName = newName;
+                RefreshTaskEvalQuestNames();
             }
         }
 
-        private void UpdateQuestTaskEvalFilters()
+        private void UpdateQuestTaskEvalFilters(bool refreshQuestNames = true)
         {
-            RefreshTaskEvalQuestNames();
+            if (refreshQuestNames)
+            {
+                RefreshTaskEvalQuestNames();
+            }
             int? selectedQuestId = SelectedQuest.Value != null ? SelectedQuest.Key : null;
             BoolStateTaskListsControl.FilteredStateTaskListId = selectedQuestId;
             FloatStateTaskListsControl.FilteredStateTaskListId = selectedQuestId;
             IntStateTaskListsControl.FilteredStateTaskListId = selectedQuestId;
+        }
+
+        private void SetDialogOwner(Window dialog)
+        {
+            Window owner = Window.GetWindow(this);
+            if (owner != null && owner.IsLoaded)
+            {
+                dialog.Owner = owner;
+                dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
         }
 
         private void RefreshTaskEvalQuestNames()
@@ -1079,30 +1350,33 @@ namespace LegendaryExplorer.Tools.PlotEditor
 
         private void txt_ValueChanged(object sender, System.Windows.RoutedPropertyChangedEventArgs<object> e)
         {
-            if (CodexMapView.package != null)
+            RefreshGoalText();
+            RefreshTaskText();
+            RefreshPlotItemText();
+
+            if (_isUpdatingSelection)
             {
-                RefreshGoalText();
+                return;
+            }
+
+            if (ReferenceEquals(sender, QuestGoalNameTlk))
+            {
+                UpdateSelectedQuestNameFromFirstGoal();
+            }
+
+            if (!string.IsNullOrWhiteSpace(QuestSearchText))
+            {
                 ApplyQuestSearchFilter();
-
-                if (SelectedQuestTask != null)
-                {
-                    txt_taskName.Text = GlobalFindStrRefbyID(SelectedQuestTask.Name, CodexMapView.package);
-                    txt_taskDesc.Text = GlobalFindStrRefbyID(SelectedQuestTask.Description, CodexMapView.package);
-                }
-                else txt_taskName.Text = txt_taskDesc.Text = "";
-
-                if (SelectedQuestPlotItem != null)
-                {
-                    txt_PlotitmDesc.Text = GlobalFindStrRefbyID(SelectedQuestPlotItem.Name, CodexMapView.package);
-                }
-                else txt_PlotitmDesc.Text = "";
             }
         }
 
         private void QuestSearchField_ValueChanged(object sender, System.Windows.RoutedPropertyChangedEventArgs<object> e)
         {
             OnPropertyChanged(nameof(SelectedQuestGoalStateText));
-            ApplyQuestSearchFilter();
+            if (!_isUpdatingSelection && !string.IsNullOrWhiteSpace(QuestSearchText))
+            {
+                ApplyQuestSearchFilter();
+            }
         }
 
         private void QuestConditionalField_ValueChanged(object sender, System.Windows.RoutedPropertyChangedEventArgs<object> e)

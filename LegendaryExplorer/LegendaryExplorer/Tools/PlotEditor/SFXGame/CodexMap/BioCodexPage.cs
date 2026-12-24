@@ -62,6 +62,7 @@
 			: base(other)
 		{
 			Section = other.Section;
+			IsLE1 = other.IsLE1;
 		}
 
 		/// <summary>

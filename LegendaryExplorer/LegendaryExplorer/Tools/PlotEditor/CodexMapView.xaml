@@ -223,7 +223,7 @@
                        VerticalAlignment="Center"
                        HorizontalAlignment="Center"
                        Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
-                       Visibility="{Binding CanRemoveSelectedCodexItem, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Not}" />
+                       Visibility="{Binding HasSelectedCodexItem, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Not}" />
 
             <Grid Visibility="{Binding IsCodexSectionSelected, Converter={StaticResource BoolToVisibilityConverter}}">
                 <Grid.ColumnDefinitions>
