@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Numerics;
+using System.Text;
 using LegendaryExplorer.SharedUI.Interfaces;
 using LegendaryExplorerCore.Gammtek.IO;
 using LegendaryExplorerCore.Helpers;
@@ -21,28 +23,30 @@ public partial class BinaryInterpreterWPF
             bin.Skip(binarystart);
             subnodes.AddRange(MakeUStructNodes(bin));
 
+            int flagsPos = (int)bin.Position;
             UnrealFlags.ScriptStructFlags flags = (UnrealFlags.ScriptStructFlags)bin.ReadUInt32();
             BinInterpNode objectFlagsNode;
-            subnodes.Add(objectFlagsNode = new BinInterpNode(bin.Position - 4, $"Struct Flags: 0x{(uint)flags:X8}")
+            subnodes.Add(objectFlagsNode = new BinInterpNode(flagsPos, $"Struct Flags: 0x{(uint)flags:X8}")
             {
+                Length = 4,
                 IsExpanded = true
             });
 
             foreach (var flag in Enums.GetValues<UnrealFlags.ScriptStructFlags>())
             {
-                if (flags.HasFlag(flag))
+                if (flag != 0 && flags.HasFlag(flag))
                 {
                     objectFlagsNode.Items.Add(new BinInterpNode
                     {
-                        Header = $"{(ulong)flag:X16} {flag}",
-                        Offset = (int)bin.Position
+                        Header = $"{(uint)flag:X8} {flag}",
+                        Offset = flagsPos,
+                        Length = 4
                     });
                 }
             }
 
             MemoryStream ms = new MemoryStream(data) { Position = bin.Position };
-            var containingClass = CurrentLoadedExport.FileRef.GetUExport(CurrentLoadedExport.idxLink);
-            var scriptStructProperties = PropertyCollection.ReadProps(CurrentLoadedExport, ms, "ScriptStruct", includeNoneProperty: true, entry: containingClass);
+            var scriptStructProperties = PropertyCollection.ReadProps(CurrentLoadedExport, ms, CurrentLoadedExport.ObjectName, includeNoneProperty: true, entry: CurrentLoadedExport);
 
             UPropertyTreeViewEntry topLevelTree = new UPropertyTreeViewEntry(); //not used, just for holding and building data.
             foreach (Property prop in scriptStructProperties)
@@ -69,23 +73,27 @@ public partial class BinaryInterpreterWPF
             subnodes.AddRange(MakeUFieldNodes(bin));
             subnodes.Add(MakeInt32Node(bin, "ArraySize"));
 
+            int propFlagsPos = (int)bin.Position;
             UnrealFlags.EPropertyFlags ObjectFlagsMask = (UnrealFlags.EPropertyFlags)bin.ReadUInt64();
             BinInterpNode objectFlagsNode;
-            subnodes.Add(objectFlagsNode = new BinInterpNode(bin.Position - 8, $"PropertyFlags: 0x{(ulong)ObjectFlagsMask:X16}")
+            subnodes.Add(objectFlagsNode = new BinInterpNode(propFlagsPos, $"PropertyFlags: 0x{(ulong)ObjectFlagsMask:X16}")
             {
+                Length = 8,
                 IsExpanded = true
             });
 
             //Create objectflags tree
             foreach (UnrealFlags.EPropertyFlags flag in Enums.GetValues<UnrealFlags.EPropertyFlags>())
             {
-                if ((ObjectFlagsMask & flag) != UnrealFlags.EPropertyFlags.None)
+                ulong flagBits = (ulong)flag;
+                if (BitOperations.IsPow2(flagBits) && ((ulong)ObjectFlagsMask & flagBits) != 0)
                 {
-                    string reason = UnrealFlags.propertyflagsdesc[flag];
+                    string reason = UnrealFlags.propertyflagsdesc.GetValueOrDefault(flag, "");
                     objectFlagsNode.Items.Add(new BinInterpNode
                     {
-                        Header = $"{(ulong)flag:X16} {flag} {reason}",
-                        Offset = (int)(bin.Position - 8)
+                        Header = $"{flagBits:X16} {flag} {reason}",
+                        Offset = propFlagsPos,
+                        Length = 8
                     });
                 }
             }
@@ -171,20 +179,25 @@ public partial class BinaryInterpreterWPF
 
         int pos = (int)bin.Position;
         int count = bin.ReadInt32();
-        var scriptNode = new BinInterpNode(pos, $"Script ({count} bytes)") { Length = 4 + count };
+        if (count < 0 || count > bin.Length - bin.Position)
+        {
+            throw new EndOfStreamException($"Invalid script bytecode length {count} at offset 0x{pos:X8}.");
+        }
+        var scriptNode = new BinInterpNode(pos, $"Script ({count} bytes)") { Length = (int)Math.Min(int.MaxValue, 4L + count) };
 
         byte[] scriptBytes = bin.ReadBytes(count);
 
-        if (Pcc.Game == MEGame.ME3 && count > 0)
+        if ((Pcc.Game == MEGame.ME3 || Pcc.Game.IsLEGame() || Pcc.Game is MEGame.UDK) && count > 0)
         {
             try
             {
                 (List<Token> tokens, _) = Bytecode.ParseBytecode(scriptBytes, CurrentLoadedExport);
-                string scriptText = "";
+                var scriptTextBuilder = new StringBuilder(tokens.Count * 32);
                 foreach (Token t in tokens)
                 {
-                    scriptText += $"0x{t.pos:X4} {t.text}\n";
+                    scriptTextBuilder.Append($"0x{t.pos:X4} {t.text}\n");
                 }
+                string scriptText = scriptTextBuilder.ToString();
 
                 scriptNode.Items.Add(new BinInterpNode
                 {
@@ -239,10 +252,12 @@ public partial class BinaryInterpreterWPF
         }
 
         int probeMaskPos = (int)bin.Position;
+        int probeMaskLength = Pcc.Game is MEGame.UDK ? 4 : 8;
         var probeFuncs = (UnrealFlags.EProbeFunctions)(Pcc.Game is MEGame.UDK ? bin.ReadUInt32() : bin.ReadUInt64());
-        var probeMaskNode = new BinInterpNode(probeMaskPos, $"ProbeMask: {(ulong)probeFuncs:X16}")
+        string probeMaskHex = Pcc.Game is MEGame.UDK ? $"{(uint)probeFuncs:X8}" : $"{(ulong)probeFuncs:X16}";
+        var probeMaskNode = new BinInterpNode(probeMaskPos, $"ProbeMask: {probeMaskHex}")
         {
-            Length = 8,
+            Length = probeMaskLength,
             IsExpanded = true
         };
         foreach (UnrealFlags.EProbeFunctions flag in probeFuncs.MaskToList())
@@ -251,7 +266,7 @@ public partial class BinaryInterpreterWPF
             {
                 Header = $"{(ulong)flag:X16} {flag}",
                 Offset = probeMaskPos,
-                Length = Pcc.Game is MEGame.UDK ? 4 : 8
+                Length = probeMaskLength
             });
         }
         yield return probeMaskNode;
@@ -276,7 +291,7 @@ public partial class BinaryInterpreterWPF
             }
             yield return ignoreMaskNode;
         }
-        yield return MakeInt16Node(bin, "Label Table Offset");
+        yield return MakeUInt16Node(bin, "Label Table Offset");
         yield return new BinInterpNode(bin.Position, $"StateFlags: {getStateFlagsStr((UnrealFlags.EStateFlags)bin.ReadUInt32())}") { Length = 4 };
         yield return MakeArrayNode(bin, "Local Functions", i =>
         {

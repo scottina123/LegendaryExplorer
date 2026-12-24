@@ -12,23 +12,70 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls;
 
 public partial class BinaryInterpreterWPF
 {
+    private static readonly string[] UniformExpressionArrayNames =
+    [
+        "UniformPixelVectorExpressions",
+        "UniformPixelScalarExpressions",
+        "Uniform2DTextureExpressions",
+        "UniformCubeTextureExpressions",
+        "UniformVertexVectorExpressions",
+        "UniformVertexScalarExpressions"
+    ];
+
+    private static readonly string[] ShaderCacheMapNames = ["ShaderTypeCRCMap", "CompressedCacheMap"];
+
+    private static void AddPreBytecodeBinkShaderParameters(EndianReader bin, BinInterpNode shaderNode, string shaderTypeName)
+    {
+        BinInterpNode MakeParam(string name, bool isResource)
+        {
+            long pos = bin.Position;
+            return new BinInterpNode(pos, $"{name}: {(isResource ? "FShaderResourceParameter" : "FShaderParameter")}")
+            {
+                Items =
+                {
+                    MakeUInt16Node(bin, "BaseIndex"),
+                    MakeUInt16Node(bin, isResource ? "NumResources" : "NumBytes"),
+                    MakeUInt16Node(bin, isResource ? "SamplerIndex" : "BufferIndex"),
+                },
+                Length = 6
+            };
+        }
+
+        if (shaderTypeName == "FBinkYCrCbAToRGBAPixelShader")
+        {
+            shaderNode.Items.Add(MakeParam("tex3", isResource: true));
+        }
+        else if (shaderTypeName == "FBinkYCrCbToRGBNoPixelAlphaPixelShader")
+        {
+            shaderNode.Items.Add(MakeParam("tex0", isResource: true));
+            shaderNode.Items.Add(MakeParam("tex1", isResource: true));
+            shaderNode.Items.Add(MakeParam("tex2", isResource: true));
+            shaderNode.Items.Add(MakeParam("crc", isResource: false));
+            shaderNode.Items.Add(MakeParam("cbc", isResource: false));
+            shaderNode.Items.Add(MakeParam("adj", isResource: false));
+            shaderNode.Items.Add(MakeParam("yscale", isResource: false));
+            shaderNode.Items.Add(MakeParam("consts", isResource: false));
+        }
+    }
 
     private List<ITreeItem> StartShaderCacheScanStream(ref int binarystart)
     {
         var subnodes = new List<ITreeItem>();
         try
         {
-            bool isRefShaderCache = Pcc.FileNameNoExtension.StartsWith("RefShaderCache");
-            int dataOffset = CurrentLoadedExport.DataOffset;
-            var bin = new EndianReader(CurrentLoadedExport.GetReadOnlyDataStream()) { Endian = CurrentLoadedExport.FileRef.Endian };
+            var export = CurrentLoadedExport;
+            var pcc = export.FileRef;
+            bool isRefShaderCache = pcc.FileNameNoExtension?.StartsWith("RefShaderCache", StringComparison.OrdinalIgnoreCase) == true;
+            int dataOffset = export.DataOffset;
+            var bin = new EndianReader(export.GetReadOnlyDataStream()) { Endian = pcc.Endian };
             bin.JumpTo(binarystart);
 
-            if (CurrentLoadedExport.Game == MEGame.UDK)
+            if (export.Game == MEGame.UDK)
             {
                 subnodes.Add(new BinInterpNode(bin.Position, $"Shader Cache Priority: {bin.ReadInt32()}"));
             }
 
-            if (CurrentLoadedExport.Game.IsLEGame())
+            if (export.Game.IsLEGame())
             {
                 subnodes.Add(new BinInterpNode(bin.Position, $"Platform: {(EShaderPlatformLE)bin.ReadByte()}")
                 { Length = 1 });
@@ -39,36 +86,41 @@ public partial class BinaryInterpreterWPF
                 { Length = 1 });
             }
 
-            int mapCount = Pcc.Game is MEGame.ME3 || Pcc.Game.IsLEGame() ? 2 : 1;
-            var nameMappings = new[] { "CompressedCacheMap", "ShaderTypeCRCMap" }; // hack...
-            while (mapCount > 0)
+            int mapCount = pcc.Game is MEGame.ME3 || pcc.Game.IsLEGame() ? 2 : 1;
+            for (int m = 0; m < mapCount; m++)
             {
-                mapCount--;
                 int vertexMapCount = bin.ReadInt32();
-                var mappingNode = new BinInterpNode(bin.Position - 4, $"{nameMappings[mapCount]}, {vertexMapCount} items");
+                if (vertexMapCount < 0 || vertexMapCount > 5097152)
+                {
+                    throw new System.IO.InvalidDataException($"Invalid {ShaderCacheMapNames[m]} count: {vertexMapCount}");
+                }
+                var mappingNode = new BinInterpNode(bin.Position - 4, $"{ShaderCacheMapNames[m]}, {vertexMapCount} items");
                 subnodes.Add(mappingNode);
 
                 for (int i = 0; i < vertexMapCount; i++)
                 {
-                    //if (i > 1000)
-                    //    continue;
-                    NameReference shaderName = bin.ReadNameReference(Pcc);
+                    NameReference shaderName = bin.ReadNameReference(pcc);
                     int shaderCRC = bin.ReadInt32();
                     mappingNode.Items.Add(new BinInterpNode(bin.Position - 12, $"CRC:{shaderCRC:X8} {shaderName.Instanced}") { Length = 12 });
                 }
             }
 
-            if (Pcc.Game == MEGame.ME1)
+            if (pcc.Game == MEGame.ME1)
             {
                 ReadVertexFactoryMap();
             }
 
             int embeddedShaderFileCount = bin.ReadInt32();
+            if (embeddedShaderFileCount < 0 || embeddedShaderFileCount > 5097152)
+            {
+                throw new System.IO.InvalidDataException($"Invalid embedded shader count: {embeddedShaderFileCount}");
+            }
+            bool lazyShaderParams = isRefShaderCache || embeddedShaderFileCount > 256;
             var embeddedShaderCount = new BinInterpNode(bin.Position - 4, $"Embedded Shader File Count: {embeddedShaderFileCount}");
             subnodes.Add(embeddedShaderCount);
             for (int i = 0; i < embeddedShaderFileCount; i++)
             {
-                NameReference shaderName = bin.ReadNameReference(Pcc);
+                NameReference shaderName = bin.ReadNameReference(pcc);
                 var shaderNode = new BinInterpNode(bin.Position - 8, $"Shader {i} {shaderName.Instanced}");
                 embeddedShaderCount.Items.Add(shaderNode);
 
@@ -76,7 +128,7 @@ public partial class BinaryInterpreterWPF
                 { Length = 8 });
                 shaderNode.Items.Add(new BinInterpNode(bin.Position, $"Shader GUID {bin.ReadGuid()}")
                 { Length = 16 });
-                if (Pcc.Game == MEGame.UDK)
+                if (pcc.Game == MEGame.UDK)
                 {
                     shaderNode.Items.Add(MakeSHANode(bin, "Shader source SHA", out _));
                 }
@@ -85,11 +137,15 @@ public partial class BinaryInterpreterWPF
                 shaderNode.Items.Add(new BinInterpNode(bin.Position - 4, $"Shader End Offset: {shaderEndOffset}")
                 { Length = 4 });
 
-                if (CurrentLoadedExport.Game == MEGame.UDK)
+                if (export.Game == MEGame.UDK)
                 {
                     // UDK seems to serialize some sort of history on shaders, probably to speed up recompilation.
 
                     int udkCount = bin.ReadInt32();
+                    if (udkCount < 0 || udkCount > 5097152)
+                    {
+                        throw new System.IO.InvalidDataException($"Invalid UDK serialization count: {udkCount}");
+                    }
                     var udkCountNode = new BinInterpNode(bin.Position - 4, $"UDK Serializations (versioning data): {udkCount}");
                     shaderNode.Items.Add(udkCountNode);
 
@@ -99,7 +155,7 @@ public partial class BinaryInterpreterWPF
                     }
                 }
 
-                if (CurrentLoadedExport.Game.IsLEGame())
+                if (export.Game.IsLEGame())
                 {
                     shaderNode.Items.Add(new BinInterpNode(bin.Position, $"Platform: {(EShaderPlatformLE)bin.ReadByte()}") { Length = 1 });
                 }
@@ -110,13 +166,15 @@ public partial class BinaryInterpreterWPF
 
                 shaderNode.Items.Add(new BinInterpNode(bin.Position, $"Frequency: {(EShaderFrequency)bin.ReadByte()}") { Length = 1 });
 
+                // Bink YCrCb shaders serialize their parameters between Frequency and ShaderByteCode.
+                AddPreBytecodeBinkShaderParameters(bin, shaderNode, shaderName.Name);
 
                 int shaderSize = bin.ReadInt32();
                 shaderNode.Items.Add(new BinInterpNode(bin.Position - 4, $"Shader File Size: {shaderSize}")
                 { Length = 4 });
 
-                shaderNode.Items.Add(new BinInterpNode(bin.Position, "Shader File") { Length = shaderSize });
-                bin.Skip(shaderSize);
+                shaderNode.Items.Add(new BinInterpNode(bin.Position, "Shader File") { Length = Math.Max(0, shaderSize) });
+                SafeSkip(bin, shaderSize);
 
                 shaderNode.Items.Add(MakeInt32Node(bin, "ParameterMap CRC"));
 
@@ -124,35 +182,47 @@ public partial class BinaryInterpreterWPF
                 { Length = 16 });
 
                 string shaderType;
-                shaderNode.Items.Add(new BinInterpNode(bin.Position, $"Shader Type: {shaderType = bin.ReadNameReference(Pcc)}") { Length = 8 });
+                shaderNode.Items.Add(new BinInterpNode(bin.Position, $"Shader Type: {shaderType = bin.ReadNameReference(pcc)}") { Length = 8 });
 
-                if (Pcc.Game == MEGame.UDK)
+                if (pcc.Game == MEGame.UDK)
                 {
                     shaderNode.Items.Add(MakeSHANode(bin, "Shader SHA", out _));
                 }
 
                 shaderNode.Items.Add(MakeInt32Node(bin, "Number of Instructions"));
 
-                //lazy loading the params reduces memory usage for the LE3 refshadercache by 7GB
-                if (isRefShaderCache)
+                long targetEndPos = (long)shaderEndOffset - dataOffset;
+                //lazy loading the params reduces memory usage for large shader caches (e.g. LE3 refshadercache by 7GB)
+                if (lazyShaderParams)
                 {
+                    long capturedTargetEnd = targetEndPos;
+                    string capturedShaderType = shaderType;
                     shaderNode.Items.Add(new BinInterpNodeLazy(bin.Position, "ShaderParameters", pos =>
                     {
                         try
                         {
-                            var bin = new EndianReader(CurrentLoadedExport.GetReadOnlyDataStream()) { Endian = CurrentLoadedExport.FileRef.Endian };
-                            bin.JumpTo(pos);
-                            if (ReadShaderParameters(bin, shaderType, out Exception e) is BinInterpNode paramsNode)
+                            var lazyBin = new EndianReader(export.GetReadOnlyDataStream()) { Endian = pcc.Endian };
+                            lazyBin.JumpTo(pos);
+                            if (ReadShaderParameters(lazyBin, capturedShaderType, out _) is BinInterpNode paramsNode)
                             {
-                                if (e is not null) throw e;
+                                long trailing = capturedTargetEnd - lazyBin.Position;
+                                if (trailing > 0)
+                                {
+                                    paramsNode.Items.Add(new BinInterpNode(lazyBin.Position,
+                                        $"Unparsed Shader Parameters ({trailing} bytes)")
+                                    { Length = (int)Math.Min(int.MaxValue, trailing) });
+                                }
                                 return paramsNode.Items;
                             }
-                            if (e is not null) throw e;
+                            long remaining = capturedTargetEnd - pos;
+                            if (remaining <= 0)
+                            {
+                                return [];
+                            }
                             return
                             [
-                                new BinInterpNode(pos,
-                                        $"Unparsed Shader Parameters ({shaderEndOffset - dataOffset - pos} bytes)")
-                                    { Length = (shaderEndOffset - dataOffset) - pos }
+                                new BinInterpNode(pos, $"Unparsed Shader Parameters ({remaining} bytes)")
+                                { Length = (int)Math.Min(int.MaxValue, remaining) }
                             ];
                         }
                         catch (Exception ex)
@@ -163,48 +233,56 @@ public partial class BinaryInterpreterWPF
                 }
                 else
                 {
-                    if (ReadShaderParameters(bin, shaderType, out Exception e) is BinInterpNode paramsNode)
+                    if (ReadShaderParameters(bin, shaderType, out _) is BinInterpNode paramsNode)
                     {
                         shaderNode.Items.Add(paramsNode);
                     }
-                    if (e is not null)
-                    {
-                        throw e;
-                    }
 
-                    if (bin.Position != shaderEndOffset - dataOffset)
+                    long remaining = targetEndPos - bin.Position;
+                    if (remaining > 0)
                     {
                         var unparsedShaderParams =
-                            new BinInterpNode(bin.Position,
-                                    $"Unparsed Shader Parameters ({shaderEndOffset - dataOffset - bin.Position} bytes)")
-                            { Length = (shaderEndOffset - dataOffset) - (int)bin.Position };
+                            new BinInterpNode(bin.Position, $"Unparsed Shader Parameters ({remaining} bytes)")
+                            { Length = (int)Math.Min(int.MaxValue, remaining) };
                         shaderNode.Items.Add(unparsedShaderParams);
                     }
                 }
 
-                bin.JumpTo(shaderEndOffset - dataOffset);
+                if (targetEndPos < 0 || targetEndPos > bin.Length)
+                {
+                    throw new System.IO.EndOfStreamException($"Invalid Shader End Offset {shaderEndOffset} (relative {targetEndPos}, stream length {bin.Length}).");
+                }
+                bin.JumpTo(targetEndPos);
             }
 
             void ReadVertexFactoryMap()
             {
                 int vertexFactoryMapCount = bin.ReadInt32();
+                if (vertexFactoryMapCount < 0 || vertexFactoryMapCount > 5097152)
+                {
+                    throw new System.IO.InvalidDataException($"Invalid vertex factory map count: {vertexFactoryMapCount}");
+                }
                 var factoryMapNode = new BinInterpNode(bin.Position - 4, $"Vertex Factory Name Mapping, {vertexFactoryMapCount} items");
                 subnodes.Add(factoryMapNode);
 
                 for (int i = 0; i < vertexFactoryMapCount; i++)
                 {
-                    NameReference shaderName = bin.ReadNameReference(Pcc);
+                    NameReference shaderName = bin.ReadNameReference(pcc);
                     int shaderCRC = bin.ReadInt32();
                     factoryMapNode.Items.Add(new BinInterpNode(bin.Position - 12, $"{shaderCRC:X8} {shaderName.Instanced}") { Length = 12 });
                 }
             }
 
-            if (Pcc.Game is MEGame.ME2 or MEGame.ME3 or MEGame.LE1 or MEGame.LE2 or MEGame.LE3 or MEGame.LMP)
+            if (pcc.Game is MEGame.ME2 or MEGame.ME3 or MEGame.LE1 or MEGame.LE2 or MEGame.LE3 or MEGame.LMP)
             {
                 ReadVertexFactoryMap();
             }
 
             int materialShaderMapcount = bin.ReadInt32();
+            if (materialShaderMapcount < 0 || materialShaderMapcount > 5097152)
+            {
+                throw new System.IO.InvalidDataException($"Invalid material shader map count: {materialShaderMapcount}");
+            }
             var materialShaderMaps = new BinInterpNode(bin.Position - 4, $"Material Shader Maps, {materialShaderMapcount} items");
             subnodes.Add(materialShaderMaps);
             for (int i = 0; i < materialShaderMapcount; i++)
@@ -214,7 +292,7 @@ public partial class BinaryInterpreterWPF
                 materialShaderMaps.Items.Add(rootNode);
                 nodes.Add(ReadFStaticParameterSet(bin));
 
-                if (Pcc.Game >= MEGame.ME3)
+                if (pcc.Game >= MEGame.ME3)
                 {
                     nodes.Add(new BinInterpNode(bin.Position, $"Unreal Version {bin.ReadInt32()}") { Length = 4 });
                     nodes.Add(new BinInterpNode(bin.Position, $"Licensee Version {bin.ReadInt32()}") { Length = 4 });
@@ -228,9 +306,9 @@ public partial class BinaryInterpreterWPF
                 nodes.Add(new BinInterpNode(bin.Position - 4, $"Shaders {unkCount}") { Length = 4, Items = unkNodes });
                 for (int j = 0; j < unkCount; j++)
                 {
-                    unkNodes.Add(new BinInterpNode(bin.Position, $"Shader Type: {bin.ReadNameReference(Pcc).Instanced}") { Length = 8 });
+                    unkNodes.Add(new BinInterpNode(bin.Position, $"Shader Type: {bin.ReadNameReference(pcc).Instanced}") { Length = 8 });
                     unkNodes.Add(new BinInterpNode(bin.Position, $"GUID: {bin.ReadGuid()}") { Length = 16 });
-                    unkNodes.Add(new BinInterpNode(bin.Position, $"Shader Type: {bin.ReadNameReference(Pcc).Instanced}") { Length = 8 });
+                    unkNodes.Add(new BinInterpNode(bin.Position, $"Shader Type: {bin.ReadNameReference(pcc).Instanced}") { Length = 8 });
                 }
 
                 int meshShaderMapsCount = bin.ReadInt32();
@@ -249,12 +327,12 @@ public partial class BinaryInterpreterWPF
                         var nodes3 = new List<ITreeItem>();
                         shaders.Items.Add(new BinInterpNode(bin.Position, $"Shader {k}") { Items = nodes3 });
 
-                        nodes3.Add(new BinInterpNode(bin.Position, $"Shader Type: {bin.ReadNameReference(Pcc)}") { Length = 8 });
+                        nodes3.Add(new BinInterpNode(bin.Position, $"Shader Type: {bin.ReadNameReference(pcc)}") { Length = 8 });
                         nodes3.Add(new BinInterpNode(bin.Position, $"GUID: {bin.ReadGuid()}") { Length = 16 });
-                        nodes3.Add(new BinInterpNode(bin.Position, $"Shader Type: {bin.ReadNameReference(Pcc)}") { Length = 8 });
+                        nodes3.Add(new BinInterpNode(bin.Position, $"Shader Type: {bin.ReadNameReference(pcc)}") { Length = 8 });
                     }
-                    nodes2.Add(new BinInterpNode(bin.Position, $"Vertex Factory Type: {bin.ReadNameReference(Pcc)}") { Length = 8 });
-                    if (Pcc.Game == MEGame.ME1)
+                    nodes2.Add(new BinInterpNode(bin.Position, $"Vertex Factory Type: {bin.ReadNameReference(pcc)}") { Length = 8 });
+                    if (pcc.Game == MEGame.ME1)
                     {
                         nodes2.Add(MakeUInt32Node(bin, "Unk"));
                     }
@@ -269,19 +347,9 @@ public partial class BinaryInterpreterWPF
 
                 nodes.Add(ReadFStaticParameterSet(bin));
 
-                if (Pcc.Game >= MEGame.ME3)
+                if (pcc.Game >= MEGame.ME3)
                 {
-                    string[] uniformExpressionArrays =
-                    [
-                        "UniformPixelVectorExpressions",
-                        "UniformPixelScalarExpressions",
-                        "Uniform2DTextureExpressions",
-                        "UniformCubeTextureExpressions",
-                        "UniformVertexVectorExpressions",
-                        "UniformVertexScalarExpressions"
-                    ];
-
-                    foreach (string uniformExpressionArrayName in uniformExpressionArrays)
+                    foreach (string uniformExpressionArrayName in UniformExpressionArrayNames)
                     {
                         int expressionCount = bin.ReadInt32();
                         nodes.Add(new BinInterpNode(bin.Position - 4, $"{uniformExpressionArrayName}, {expressionCount} expressions")
@@ -290,34 +358,40 @@ public partial class BinaryInterpreterWPF
                         });
                     }
 
-                    if (Pcc.Game == MEGame.UDK)
+                    if (pcc.Game == MEGame.UDK)
                     {
                         nodes.Add(new BinInterpNode(bin.Position, $"UDK Unknown 0x1C bytes: {bin.ReadInt32()} {bin.ReadInt32()} {bin.ReadInt32()} {bin.ReadInt32()} {bin.ReadInt32()} {bin.ReadInt32()} {bin.ReadInt32()}") { Length = 0x1C });
                     }
-                    if (Pcc.Game.IsLEGame())
-                    {
-                        nodes.Add(new BinInterpNode(bin.Position, $"Platform: {(EShaderPlatformLE)bin.ReadInt32()}") { Length = 4 });
-                    }
-                    else if (Pcc.Game is not MEGame.ME1)
-                    {
-                        nodes.Add(new BinInterpNode(bin.Position, $"Platform: {(EShaderPlatformOT)bin.ReadInt32()}") { Length = 4 });
-                    }
                 }
 
-                bin.JumpTo(shaderMapEndOffset - dataOffset);
+                if (pcc.Game.IsLEGame())
+                {
+                    nodes.Add(new BinInterpNode(bin.Position, $"Platform: {(EShaderPlatformLE)bin.ReadInt32()}") { Length = 4 });
+                }
+                else if (pcc.Game is not MEGame.ME1)
+                {
+                    nodes.Add(new BinInterpNode(bin.Position, $"Platform: {(EShaderPlatformOT)bin.ReadInt32()}") { Length = 4 });
+                }
+
+                long targetMapEnd = (long)shaderMapEndOffset - dataOffset;
+                if (targetMapEnd < 0 || targetMapEnd > bin.Length)
+                {
+                    throw new System.IO.EndOfStreamException($"Invalid Material Shader Map end offset {shaderMapEndOffset} (relative {targetMapEnd}, stream length {bin.Length}).");
+                }
+                bin.JumpTo(targetMapEnd);
             }
 
-            if (CurrentLoadedExport.Game is MEGame.ME3 && CurrentLoadedExport.FileRef.Platform != MEPackage.GamePlatform.Xenon)
+            if (export.Game.IsGame3() && pcc.Platform != MEPackage.GamePlatform.Xenon)
             {
                 int numShaderCachePayloads = bin.ReadInt32();
                 var shaderCachePayloads = new BinInterpNode(bin.Position - 4, $"Shader Cache Payloads, {numShaderCachePayloads} items");
                 subnodes.Add(shaderCachePayloads);
                 for (int i = 0; i < numShaderCachePayloads; i++)
                 {
-                    shaderCachePayloads.Items.Add(MakeEntryNode(bin, $"Payload {i}", Pcc));
+                    shaderCachePayloads.Items.Add(MakeEntryNode(bin, $"Payload {i}", pcc));
                 }
             }
-            else if (CurrentLoadedExport.Game == MEGame.ME1 && CurrentLoadedExport.FileRef.Platform != MEPackage.GamePlatform.PS3)
+            else if (export.Game == MEGame.ME1 && pcc.Platform != MEPackage.GamePlatform.PS3)
             {
                 int numSomething = bin.ReadInt32();
                 var somethings = new BinInterpNode(bin.Position - 4, $"Something, {numSomething} items");
@@ -403,14 +477,14 @@ public partial class BinaryInterpreterWPF
                 case "FGFxVertexShader<GFx_VS_XY16iC32>":
                     node.Items.Add(FShaderParameter("Transform")); // Verified LE2
 
-                    // LE2 has different parameter names but same number
-                    if (CurrentLoadedExport.Game == MEGame.LE2)
+                    // LE1/LE2 have different parameter names from LE3 but same count (2)
+                    if (CurrentLoadedExport.Game is MEGame.LE1 or MEGame.LE2)
                     {
                         // Verified LE2 - 0x7ff7c696e15 FGFxVertexShaderTemplate constructor
                         node.Items.Add(FShaderParameter("TextureMatrix"));
                         node.Items.Add(FShaderParameter("TextureMatrix2"));
                     }
-                    else if (CurrentLoadedExport.Game.IsLEGame3())
+                    else
                     {
                         node.Items.Add(FShaderParameter("TextureMatrixParams[0]"));
                         node.Items.Add(FShaderParameter("TextureMatrixParams[1]"));
@@ -1067,6 +1141,8 @@ public partial class BinaryInterpreterWPF
                     node.Items.Add(FShaderParameter("rcpFrameOpt"));
                     break;
                 case "FSimpleElementDistanceFieldGammaPixelShader":
+                    FSimpleElementGammaPixelShader();
+                    node.Items.Add(FShaderParameter("ClipRef"));
                     node.Items.Add(FShaderParameter("SmoothWidth"));
                     node.Items.Add(FShaderParameter("EnableShadow"));
                     node.Items.Add(FShaderParameter("ShadowDirection"));
@@ -1175,19 +1251,10 @@ public partial class BinaryInterpreterWPF
                     node.Items.Add(FShaderParameter("hdr"));
                     node.Items.Add(FShaderParameter("ctcp"));
                     break;
-                case "FBinkYCrCbAToRGBAPixelShader": // Verified LE2. SErialization method seems to show it << parameters before shader?
-                    node.Items.Add(FShaderResourceParameter("tex3"));
-                    break;
-                case "FBinkYCrCbToRGBNoPixelAlphaPixelShader": // Verified LE2
-                    node.Items.Add(FShaderResourceParameter("tex0"));
-                    node.Items.Add(FShaderResourceParameter("tex1"));
-                    node.Items.Add(FShaderResourceParameter("tex2"));
-                    node.Items.Add(FShaderParameter("crc"));
-                    node.Items.Add(FShaderParameter("cbc"));
-                    node.Items.Add(FShaderParameter("adj"));
-                    node.Items.Add(FShaderParameter("yscale"));
-                    node.Items.Add(FShaderParameter("consts"));
-                    break;
+                case "FBinkYCrCbAToRGBAPixelShader":
+                case "FBinkYCrCbToRGBNoPixelAlphaPixelShader":
+                    // Parameters are serialized before ShaderByteCode (parsed in AddPreBytecodeBinkShaderParameters).
+                    return null;
                 case "TLightPixelShaderFSpotLightPolicyFNoStaticShadowingPolicy":
                 case "TLightPixelShaderFSpotLightPolicyFShadowVertexBufferPolicy":
                     FSpotLightPolicy_PixelParametersType();
@@ -1520,10 +1587,9 @@ public partial class BinaryInterpreterWPF
                 case "FUberPostProcessBlendPixelShader0100": // LE2 - Not in LE3
                 case "FUberPostProcessBlendPixelShader0001": // LE2 - Not in LE3
                 case "FUberPostProcessBlendPixelShader0000": // LE2 - Not in LE3
-                    FDOFAndBloomBlendPixelShader();
+                    FUberPostProcessBlendPixelShader();
                     break;
                 default:
-                    Debugger.Break();
                     node = null;
                     break;
             }
@@ -1692,34 +1758,43 @@ public partial class BinaryInterpreterWPF
             {
                 super.Items.AddRange(
                 [
-                    MakeArrayNode(bin, "UniformVertexScalarShaderParameters", _ => TUniformParameter(FShaderParameter)),
-                    MakeArrayNode(bin, "UniformVertexVectorShaderParameters", _ => TUniformParameter(FShaderParameter)),
+                    MakeArrayNode(bin, "UniformVertexScalarShaderParameters", _ => TUniformParameter(FShaderParameter, isVertex: true)),
+                    MakeArrayNode(bin, "UniformVertexVectorShaderParameters", _ => TUniformParameter(FShaderParameter, isVertex: true)),
                 ]);
             }
             else
             {
-                super.Items.Add(MakeArrayNode(bin, "UniformVertexShaderParameters", _ => TUniformParameter(FShaderParameter)));
+                super.Items.Add(MakeArrayNode(bin, "UniformVertexShaderParameters", _ => TUniformParameter(FShaderParameter, isVertex: true)));
             }
             return super;
         }
 
-        BinInterpNode TUniformParameter(Func<string, BinInterpNode> parameter)
+        BinInterpNode TUniformParameter(Func<string, BinInterpNode> parameter, bool isVertex = false)
         {
+            long startPos = bin.Position;
+            BinInterpNode result;
             if (Pcc.Game.IsLEGame3())
             {
-                return parameter($"[{bin.ReadInt32()}]");
+                result = parameter($"[{bin.ReadInt32()}]");
             }
             else
             {
                 byte paramType = bin.ReadByte();
-                string paramTypePretty = $"(Type {paramType})";
-                if (paramType == 8) { paramTypePretty = "UniformPixelVectorShaderParameter"; }
-                else if (paramType == 15) { paramTypePretty = "UniformPixelScalarShaderParameter"; }
-                else if (paramType == 16) { paramTypePretty = "UniformPixel2DShaderResourceParameter"; }
-                else if (paramType == 32) { paramTypePretty = "UniformPixelCubeShaderResourceParameter"; }
+                string scope = isVertex ? "Vertex" : "Pixel";
+                string paramTypePretty = paramType switch
+                {
+                    8 => $"Uniform{scope}VectorShaderParameter",
+                    15 => $"Uniform{scope}ScalarShaderParameter",
+                    16 => $"Uniform{scope}2DShaderResourceParameter",
+                    32 => $"Uniform{scope}CubeShaderResourceParameter",
+                    _ => $"(Type {paramType})"
+                };
 
-                return parameter($"{paramTypePretty} [{bin.ReadInt32()}]");
+                result = parameter($"{paramTypePretty} [{bin.ReadInt32()}]");
             }
+            result.Offset = (int)startPos;
+            result.Length = (int)(bin.Position - startPos);
+            return result;
         }
 
         IEnumerable<ITreeItem> FVertexFactoryShaderParameters(string vertexFactor)
@@ -1735,6 +1810,7 @@ public partial class BinaryInterpreterWPF
                         FShaderParameter("WorldToLocal"),
                     ];
                 case "FFluidTessellationVertexFactory":
+                case "FFluidVertexFactory":
                     return
                     [
                         .. FVertexFactoryShaderParameters("FLocalVertexFactory"),
@@ -1897,7 +1973,6 @@ public partial class BinaryInterpreterWPF
                         FShaderParameter("TessInterpDistanceValues"),
                     ];
             }
-            Debugger.Break();
             return Array.Empty<BinInterpNode>();
         }
 
@@ -2344,55 +2419,48 @@ public partial class BinaryInterpreterWPF
         try
         {
             var export = CurrentLoadedExport; //Prevents losing the reference
+            var pcc = export.FileRef;
             int dataOffset = export.DataOffset;
-            var bin = new EndianReader(CurrentLoadedExport.GetReadOnlyDataStream()) { Endian = CurrentLoadedExport.FileRef.Endian };
+            var bin = new EndianReader(export.GetReadOnlyDataStream()) { Endian = pcc.Endian };
             bin.JumpTo(binarystart);
 
-            var platformByte = bin.ReadByte();
-            if (export.Game.IsLEGame())
-            {
-                var platform = (EShaderPlatformOT)bin.ReadByte();
-                subnodes.Add(new BinInterpNode(bin.Position, $"Platform: {platform}") { Length = 1 });
-            }
-            else
-            {
-                var platform = (EShaderPlatformLE)bin.ReadByte();
-                subnodes.Add(new BinInterpNode(bin.Position, $"Platform: {platform}") { Length = 1 });
-            }
+            long platformPos = bin.Position;
+            byte platformByte = bin.ReadByte();
+            string platformName = export.Game.IsLEGame()
+                ? ((EShaderPlatformLE)platformByte).ToString()
+                : ((EShaderPlatformOT)platformByte).ToString();
+            subnodes.Add(new BinInterpNode(platformPos, $"Platform: {platformName}") { Length = 1 });
 
-            //if (platform != EShaderPlatform.XBOXDirect3D){
-            int mapCount = (Pcc.Game == MEGame.ME3 || Pcc.Game == MEGame.UDK) ? 2 : 1;
+            int mapCount = (export.Game == MEGame.ME3 || export.Game.IsLEGame()) ? 2 : 1;
             if (platformByte == (byte)EShaderPlatformOT.XBOXDirect3D && !export.Game.IsLEGame()) mapCount = 1;
-            var nameMappings = new[] { "CompressedCacheMap", "ShaderTypeCRCMap" };
-            while (mapCount > 0)
+            for (int m = 0; m < mapCount; m++)
             {
-                mapCount--;
                 int vertexMapCount = bin.ReadInt32();
-                var mappingNode = new BinInterpNode(bin.Position - 4, $"{nameMappings[mapCount]}, {vertexMapCount} items");
+                if (vertexMapCount < 0 || vertexMapCount > 5097152)
+                {
+                    throw new System.IO.InvalidDataException($"Invalid {ShaderCacheMapNames[m]} count: {vertexMapCount}");
+                }
+                var mappingNode = new BinInterpNode(bin.Position - 4, $"{ShaderCacheMapNames[m]}, {vertexMapCount} items");
                 subnodes.Add(mappingNode);
 
                 for (int i = 0; i < vertexMapCount; i++)
                 {
-                    NameReference shaderName = bin.ReadNameReference(Pcc);
+                    NameReference shaderName = bin.ReadNameReference(pcc);
                     int shaderCRC = bin.ReadInt32();
                     mappingNode.Items.Add(new BinInterpNode(bin.Position - 12, $"CRC:{shaderCRC:X8} {shaderName.Instanced}") { Length = 12 });
                 }
             }
 
-            //if (export.FileRef.Platform != MEPackage.GamePlatform.Xenon && export.FileRef.Game == MEGame.ME3)
-            //{
-            //    subnodes.Add(MakeInt32Node(bin, "PS3/WiiU Count of something??"));
-            //}
-
-            //subnodes.Add(MakeInt32Node(bin, "???"));
-            //subnodes.Add(MakeInt32Node(bin, "Shader File Count?"));
-
             int embeddedShaderFileCount = bin.ReadInt32();
+            if (embeddedShaderFileCount < 0 || embeddedShaderFileCount > 5097152)
+            {
+                throw new System.IO.InvalidDataException($"Invalid embedded shader count: {embeddedShaderFileCount}");
+            }
             var embeddedShaderCount = new BinInterpNode(bin.Position - 4, $"Embedded Shader File Count: {embeddedShaderFileCount}");
             subnodes.Add(embeddedShaderCount);
             for (int i = 0; i < embeddedShaderFileCount; i++)
             {
-                NameReference shaderName = bin.ReadNameReference(Pcc);
+                NameReference shaderName = bin.ReadNameReference(pcc);
                 var shaderNode = new BinInterpNode(bin.Position - 8, $"Shader {i} {shaderName.Instanced}");
                 try
                 {
@@ -2400,7 +2468,7 @@ public partial class BinaryInterpreterWPF
                     { Length = 8 });
                     shaderNode.Items.Add(new BinInterpNode(bin.Position, $"Shader GUID {bin.ReadGuid()}")
                     { Length = 16 });
-                    if (Pcc.Game == MEGame.UDK)
+                    if (pcc.Game == MEGame.UDK)
                     {
                         shaderNode.Items.Add(MakeGuidNode(bin, "2nd Guid?"));
                         shaderNode.Items.Add(MakeUInt32Node(bin, "unk?"));
@@ -2427,34 +2495,44 @@ public partial class BinaryInterpreterWPF
                             $"Frequency: {(EShaderFrequency)bin.ReadByte()}")
                     { Length = 1 });
 
+                    AddPreBytecodeBinkShaderParameters(bin, shaderNode, shaderName.Name);
+
                     int shaderSize = bin.ReadInt32();
                     shaderNode.Items.Add(new BinInterpNode(bin.Position - 4, $"Shader File Size: {shaderSize}")
                     { Length = 4 });
 
-                    shaderNode.Items.Add(new BinInterpNode(bin.Position, "Shader File") { Length = shaderSize });
-                    bin.Skip(shaderSize);
+                    shaderNode.Items.Add(new BinInterpNode(bin.Position, "Shader File") { Length = Math.Max(0, shaderSize) });
+                    SafeSkip(bin, shaderSize);
 
                     shaderNode.Items.Add(MakeInt32Node(bin, "ParameterMap CRC"));
 
                     shaderNode.Items.Add(new BinInterpNode(bin.Position, $"Shader End GUID: {bin.ReadGuid()}") { Length = 16 });
 
                     shaderNode.Items.Add(
-                        new BinInterpNode(bin.Position, $"Shader Type: {bin.ReadNameReference(Pcc)}") { Length = 8 });
-
+                        new BinInterpNode(bin.Position, $"Shader Type: {bin.ReadNameReference(pcc)}") { Length = 8 });
 
                     shaderNode.Items.Add(MakeInt32Node(bin, "Number of Instructions"));
 
-                    shaderNode.Items.Add(
-                        new BinInterpNode(bin.Position,
-                                $"Unknown shader bytes ({shaderEndOffset - (dataOffset + bin.Position)} bytes)")
-                        { Length = (int)(shaderEndOffset - (dataOffset + bin.Position)) });
+                    long targetEnd = (long)shaderEndOffset - dataOffset;
+                    long remaining = targetEnd - bin.Position;
+                    if (remaining > 0)
+                    {
+                        shaderNode.Items.Add(
+                            new BinInterpNode(bin.Position, $"Unknown shader bytes ({remaining} bytes)")
+                            { Length = (int)Math.Min(int.MaxValue, remaining) });
+                    }
 
                     embeddedShaderCount.Items.Add(shaderNode);
 
-                    bin.JumpTo(shaderEndOffset - dataOffset);
+                    if (targetEnd < 0 || targetEnd > bin.Length)
+                    {
+                        throw new System.IO.EndOfStreamException($"Invalid Shader End Offset {shaderEndOffset} (relative {targetEnd}, stream length {bin.Length}).");
+                    }
+                    bin.JumpTo(targetEnd);
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    shaderNode.Items.Add(new BinInterpNode { Header = $"Error reading binary data: {ex}" });
                     embeddedShaderCount.Items.Add(shaderNode);
                     break;
                 }

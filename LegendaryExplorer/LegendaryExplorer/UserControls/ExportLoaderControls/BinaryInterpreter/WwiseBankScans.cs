@@ -62,19 +62,18 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
 
     private BinInterpNode MakeWwiseUniNode(EndianReader bin, string name)
     {
-        var node = new BinInterpNode(bin.Position, $"{name}: ") { Length = 4 };
-        Span<byte> span = stackalloc byte[4];
-        var read = bin.BaseStream.Read(span);
-        if (read != 4)
+        long pos = bin.Position;
+        var node = new BinInterpNode(pos, $"{name}: ") { Length = 4 };
+        if (bin.Length - bin.Position < 4)
         {
             node.Header += "Error reading data. Expected 4 bytes.";
             return node;
         }
-        uint value = BitConverter.ToUInt32(span);
+        uint value = bin.ReadUInt32();
         if (value > 0x10000000)
         {
             // float
-            var f = BitConverter.ToSingle(span);
+            var f = BitConverter.UInt32BitsToSingle(value);
             node.Header += f.ToString(CultureInfo.InvariantCulture);
         }
         else
@@ -83,6 +82,73 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             node.Header += value.ToString();
         }
         return node;
+    }
+
+    private static Stream PrepareLittleEndianStream(EndianReader bin, int byteWidth)
+    {
+        if (bin.Endian == Endian.Little || byteWidth <= 1)
+        {
+            return bin.BaseStream;
+        }
+
+        byte[] leBytes = byteWidth switch
+        {
+            2 => BitConverter.GetBytes(bin.ReadUInt16()),
+            4 => BitConverter.GetBytes(bin.ReadUInt32()),
+            _ => throw new ArgumentOutOfRangeException(nameof(byteWidth))
+        };
+        return new MemoryStream(leBytes, false);
+    }
+
+    private static HircType ReadHircSmartType(EndianReader bin, uint version)
+    {
+        int width = version <= 48 ? 4 : 1;
+        return HircSmartType.DeserializeStatic(PrepareLittleEndianStream(bin, width), version);
+    }
+
+    private static (ActionTypeValue type, ActionFlagsUnk flags) ReadActionType(EndianReader bin, uint version)
+    {
+        int width = version <= 56 ? 4 : 2;
+        return ActionType.DeserializeStatic(PrepareLittleEndianStream(bin, width), version);
+    }
+
+    private static StreamType.StreamTypeInner ReadStreamType(EndianReader bin, uint version)
+    {
+        int width = version <= 89 ? 4 : 1;
+        return StreamType.DeserializeStatic(PrepareLittleEndianStream(bin, width), version);
+    }
+
+    private static (ParameterId.RtpcParameterId?, ParameterId.ModulatorRtpcParameterId?, byte?) ReadParameterId(EndianReader bin, uint version, bool useModulator, bool isState = false)
+    {
+        int width = version switch
+        {
+            >= 72 and <= 126 when isState => 1,
+            > 126 when isState => 2,
+            <= 89 => 4,
+            _ => 1
+        };
+        return ParameterId.DeserializeStatic(PrepareLittleEndianStream(bin, width), version, useModulator, isState);
+    }
+
+    private static BinInterpNode MakeWwiseBankStringUtf8Node(EndianReader bin, string name, uint version)
+    {
+        if (version > 136)
+        {
+            long pos = bin.Position;
+            var bytes = new List<byte>();
+            while (bin.Position < bin.Length)
+            {
+                byte b = bin.ReadByte();
+                if (b == 0)
+                {
+                    break;
+                }
+                bytes.Add(b);
+            }
+            string text = System.Text.Encoding.UTF8.GetString(bytes.ToArray());
+            return new BinInterpNode(pos, $"{name}: {text}", NodeType.StructLeafStr) { Length = (int)(bin.Position - pos) };
+        }
+        return MakeStringUTF8Node(bin, name);
     }
 
     private BinInterpNode MakeWwiseVarCountNode(EndianReader bin, string name)
@@ -101,13 +167,18 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         BinInterpNode.ArrayPropertyChildAddAlgorithm arrayAddAlgo = BinInterpNode.ArrayPropertyChildAddAlgorithm.None)
     {
         var pos = bin.Position;
-        uint count;
-        return new BinInterpNode(bin.Position, $"{name} ({count = VarCount.ReadResizingUint(bin.BaseStream)})")
+        uint count = VarCount.ReadResizingUint(bin.BaseStream);
+        int headerLen = (int)(bin.Position - pos);
+        if (count > 5097152)
+        {
+            throw new Exception($"Is this actually a list? {count} seems like an incorrect count");
+        }
+        return new BinInterpNode(pos, $"{name} ({count})")
         {
             IsExpanded = IsExpanded,
             Items = ReadList((int)count, selector),
             ArrayAddAlgorithm = arrayAddAlgo,
-            Length = (int)(bin.Position - pos)
+            Length = headerLen
         };
     }
 
@@ -115,6 +186,7 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
     {
         var subnodes = new List<ITreeItem>();
         WwiseIdMap.Clear();
+        WwiseRefs.Clear();
         var bin = new EndianReader(new MemoryStream(data)) { Endian = export.FileRef.Endian };
         bin.JumpTo(export.propsEnd());
 
@@ -141,47 +213,59 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         uint version = 0;
         bool useFeedback = false;
 
-        while (bin.Position < bin.Length)
+        while (bin.Length - bin.Position >= 8)
         {
             var start = bin.Position;
             string chunkID = bin.BaseStream.ReadStringLatin1(4); //This is not endian swapped!
-            int size = bin.ReadInt32();
+            uint size = bin.ReadUInt32();
+            long nextChunkPos = start + 8L + size;
+            if (nextChunkPos <= start || nextChunkPos > bin.Length)
+            {
+                subnodes.Add(new BinInterpNode(start, $"Invalid chunk '{chunkID}' size {size} at offset 0x{start:X8} (remaining: {bin.Length - start - 8})."));
+                break;
+            }
             var chunkNode = new BinInterpNode(start, $"{chunkID}: {size} bytes")
             {
-                Length = size + 8
+                Length = (int)Math.Min(int.MaxValue, 8L + size)
             };
             subnodes.Add(chunkNode);
-            switch(chunkID)
+            try
             {
-                case "BKHD":
-                    (version, useFeedback) = Scan_WwiseBank_BKHD(chunkNode, bin, size);
-                    break;
-                case "DIDX":
-                    Scan_WwiseBank_DIDX(chunkNode, bin, size);
-                    break;
-                case "HIRC":
-                    Scan_WwiseBank_HIRC(chunkNode, bin, version, useFeedback);
-                    break;
-                case "STID":
-                    Scan_WwiseBank_STID(chunkNode, bin);
-                    break;
-                case "PLAT":
-                    Scan_WwiseBank_PLAT(chunkNode, bin);
-                    break;
-                case "INIT":
-                    Scan_WwiseBank_INIT(chunkNode, bin);
-                    break;
-                case "STMG":
-                    Scan_WwiseBank_STMG(chunkNode, bin, version);
-                    break;
-                case "ENVS":
-                    Scan_WwiseBank_ENVS(chunkNode, bin, version);
-                    break;
-                    
+                switch (chunkID)
+                {
+                    case "BKHD":
+                        (version, useFeedback) = Scan_WwiseBank_BKHD(chunkNode, bin, nextChunkPos);
+                        break;
+                    case "DIDX":
+                        Scan_WwiseBank_DIDX(chunkNode, bin, (int)Math.Min(int.MaxValue, size));
+                        break;
+                    case "HIRC":
+                        Scan_WwiseBank_HIRC(chunkNode, bin, version, useFeedback);
+                        break;
+                    case "STID":
+                        Scan_WwiseBank_STID(chunkNode, bin);
+                        break;
+                    case "PLAT":
+                        Scan_WwiseBank_PLAT(chunkNode, bin, version);
+                        break;
+                    case "INIT":
+                        Scan_WwiseBank_INIT(chunkNode, bin, version);
+                        break;
+                    case "STMG":
+                        Scan_WwiseBank_STMG(chunkNode, bin, version);
+                        break;
+                    case "ENVS":
+                        Scan_WwiseBank_ENVS(chunkNode, bin, version);
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                chunkNode.Items.Add(new BinInterpNode { Header = $"Error reading chunk '{chunkID}': {ex}" });
             }
 
             // Just in case we don't parse chunk in full - jump to next chunk
-            bin.JumpTo(start + size + 8);
+            bin.JumpTo(nextChunkPos);
         }
         
         // At the end of the file, fill in all the reference details
@@ -206,7 +290,7 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         WwiseRefs = new List<(BinInterpNodeOffsetReference, uint)>();
     }
 
-    private (uint, bool) Scan_WwiseBank_BKHD(BinInterpNode root, EndianReader bin, int size)
+    private (uint, bool) Scan_WwiseBank_BKHD(BinInterpNode root, EndianReader bin, long chunkEnd)
     {
         bool useFeedback = false;
         uint version;
@@ -214,7 +298,7 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         root.Items.Add(MakeUInt32Node(bin, "WwiseVersion", out version));
         root.Items.Add(MakeWwiseIdNode(bin, "SoundBank", "SoundBankId"));
 
-        if(version <= 122)
+        if (version <= 122)
         {
             root.Items.Add(MakeUInt32EnumNode<LanguageId>(bin, "LanguageID"));
         }
@@ -223,17 +307,22 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             root.Items.Add(MakeUInt32Node(bin, "LanguageIDStringHash"));
         }
 
-        if(version is > 27 and < 126)
+        if (version <= 26)
         {
-            root.Items.Add(MakeBoolByteNode(bin, "UseFeedback", out useFeedback));
+            root.Items.Add(MakeUInt64Node(bin, "Timestamp"));
         }
 
-        if(version > 126)
+        if (version is >= 27 and <= 126)
+        {
+            root.Items.Add(MakeBoolIntNode(bin, "UseFeedback", out useFeedback));
+        }
+
+        if (version > 126)
         {
             root.Items.Add(MakeUInt32EnumNode<AltValues>(bin, "AltValues"));
         }
 
-        if(version > 76)
+        if (version > 76)
         {
             root.Items.Add(MakeUInt32Node(bin, "ProjectID"));
         }
@@ -242,13 +331,13 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         {
             root.Items.Add(MakeUInt32Node(bin, "SoundBankType"));
             root.Items.Add(new BinInterpNode(bin.Position, "BankHash"){ Length = 16 });
-            bin.Skip(16);
+            SafeSkip(bin, 16);
         }
 
-        var paddingSize = BankHeaderPadding.GetPaddingSize(version, (uint)size);
-        if(paddingSize > 0)
+        long paddingSize = chunkEnd - bin.Position;
+        if (paddingSize > 0)
         {
-            root.Items.Add(new BinInterpNode(bin.Position, "Padding") { Length = (int)paddingSize });
+            root.Items.Add(new BinInterpNode(bin.Position, "Padding") { Length = (int)Math.Min(int.MaxValue, paddingSize) });
         }
         return (version, useFeedback);
     }
@@ -272,7 +361,10 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
 
     private void Scan_WwiseBank_HIRC(BinInterpNode root, EndianReader bin, uint version, bool useFeedback)
     {
-        root.Items.Add(MakeArrayNode(bin, "Items", i => MakeHIRCNode(i, bin, version, useFeedback), isExpanded: true));
+        long countPos = bin.Position;
+        int itemCount = bin.ReadInt32();
+        bin.JumpTo(countPos);
+        root.Items.Add(MakeArrayNode(bin, "Items", i => MakeHIRCNode(i, bin, version, useFeedback), isExpanded: itemCount <= 64));
     }
 
     public BinInterpNode MakeHIRCNode(int index, EndianReader bin, uint version, bool useFeedback)
@@ -280,18 +372,23 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         var start = bin.Position;
         var root = new BinInterpNode(bin.Position, $"{index}: ");
 
-        var type = HircSmartType.DeserializeStatic(bin.BaseStream, version);
+        var type = ReadHircSmartType(bin, version);
         var typeLen = (version <= 48) ? 4 : 1;
         root.Items.Add(new BinInterpNode(bin.Position - typeLen, $"Type: {type}") { Length = typeLen });
         
         
-        root.Items.Add(MakeUInt32Node(bin, "Size", out var fullSize));
-        fullSize += (uint)(version <= 48 ? 8 : 5);
+        root.Items.Add(MakeUInt32Node(bin, "Size", out var itemSize));
+        long fullSize = (long)itemSize + (version <= 48 ? 8L : 5L);
+        long nextItemPos = start + fullSize;
+        if (fullSize <= 0 || nextItemPos > bin.Length)
+        {
+            throw new EndOfStreamException($"Invalid HIRC item size {itemSize} at offset 0x{start:X8}.");
+        }
 
         root.Items.Add(MakeWwiseIdNode(bin, type.ToString()));
 
         root.Header += $"{type}";
-        root.Length = (int)fullSize;
+        root.Length = (int)Math.Min(int.MaxValue, fullSize);
 
         switch(type)
         {
@@ -313,12 +410,12 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
                 else
                 {
                     var propBPos = bin.Position;
-                    var propCount = (version <= 126) ? bin.ReadByte() : (byte)bin.ReadUInt16();
+                    ushort propCount = (version <= 126) ? bin.ReadByte() : bin.ReadUInt16();
                     root.Items.Add(new BinInterpNode(propBPos, $"Prop Count: {propCount}") { Length = (int)(bin.Position - propBPos) });
                     root.Items.Add(MakeArrayNode(propCount, bin, "ParameterIds", i =>
                     {
                         var pidPos = bin.Position;
-                        var (paramId, modParamId, customId) = ParameterId.DeserializeStatic(bin.BaseStream, version, false); // TODO: use modulator not handles on high versions!
+                        var (paramId, modParamId, customId) = ReadParameterId(bin, version, false, isState: true);
                         var pidLength = (int)(bin.Position - pidPos);
                         if (customId != null)
                         {
@@ -329,8 +426,8 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
                                 { Length = pidLength }
                             : new BinInterpNode(pidPos, $"ModulatorParameterId: {Enum.GetName(modParamId.Value)}")
                                 { Length = pidLength };
-                    }, true));
-                    root.Items.Add(MakeArrayNode(propCount, bin, "Values", i => MakeFloatNode(bin, $"{i}"), true));
+                    }, propCount <= 32));
+                    root.Items.Add(MakeArrayNode(propCount, bin, "Values", i => MakeFloatNode(bin, $"{i}"), propCount <= 32));
                 }
 
                 break;
@@ -345,7 +442,7 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
                 }
                 break;
             case HircType.Action:
-                var (actionType, actionFlags) = ActionType.DeserializeStatic(bin.BaseStream, version);
+                var (actionType, actionFlags) = ReadActionType(bin, version);
                 root.Header += $" ({actionType.ToString()})";
                 var typeLength = version <= 56 ? 4 : 2;
                 root.Items.Add(new BinInterpNode(bin.Position - typeLength,
@@ -508,14 +605,14 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
                 root.Items.Add(MakeArrayNode(bin, "SwitchGroups", i =>
                 {
                     var g = new BinInterpNode(bin.Position, $"Group {i}");
-                    g.Items.Add(MakeWwiseIdNode(bin, "GroupId"));
+                    g.Items.Add(MakeWwiseIdRefNode(bin, "GroupId"));
                     g.Items.Add(MakeArrayNode(bin, "ItemIDs", j => MakeWwiseIdRefNode(bin, $"Item {j}")));
                     return g;
                 }));
                 root.Items.Add(MakeArrayNode(bin, "SwitchParams", i =>
                 {
                     var p = new BinInterpNode(bin.Position, $"Params {i}");
-                    p.Items.Add(MakeWwiseIdNode(bin, "ParamId"));
+                    p.Items.Add(MakeWwiseIdRefNode(bin, "ParamId"));
                     if(version <= 89)
                     {
                         p.Items.Add(MakeBoolByteNode(bin, "IsFirstOnly"));
@@ -529,9 +626,11 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
                         if (!string.IsNullOrEmpty(bvValue)) bvValue += " ";
                         if ((bitVector & (1 << 1)) == 1 << 1) bvValue += "ContinuePlayback";
                         if (string.IsNullOrEmpty(bvValue)) bvValue = "None";
-                        p.Items.Add(new BinInterpNode(bin.Position - 1, $"Flags (BitVector): {bvValue}"));
+                        p.Items.Add(new BinInterpNode(bin.Position - 1, $"Flags (BitVector): {bvValue}") { Length = 1 });
 
-                        p.Items.Add(MakeByteEnumNode<OnSwitchMode>(bin, "OnSwitchMode"));
+                        long modePos = bin.Position;
+                        byte onSwitchMode = (byte)(bin.ReadByte() & 0x7);
+                        p.Items.Add(new BinInterpNode(modePos, $"OnSwitchMode: {Enum.GetName(typeof(OnSwitchMode), onSwitchMode) ?? "None"}") { Length = 1 });
                     }
 
                     p.Items.Add(MakeFloatNode(bin, "FadeInTime"));
@@ -611,8 +710,8 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             case HircType.FxCustom:
                 root.Items.Add(MakeUInt32Node(bin, "PluginID"));
                 root.Items.Add(MakeUInt32Node(bin, "PluginParametersSize", out var paramLength));
-                root.Items.Add(new BinInterpNode(bin.Position, "PluginParameters") { Length = (int)paramLength });
-                bin.Skip(paramLength);
+                root.Items.Add(new BinInterpNode(bin.Position, "PluginParameters") { Length = (int)Math.Min(int.MaxValue, paramLength) });
+                SafeSkip(bin, paramLength);
                 
                 root.Items.Add(MakeArrayNodeByteCount(bin, "Media", i =>
                 {
@@ -624,15 +723,15 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
                 
                 Scan_HIRC_RTPCParameterNodeBase(root, bin, version);
                 
-                if(version is > 123 and < 126) root.Items.Add(MakeUInt16Node(bin, "Unk1"));
+                if (version is >= 123 and <= 126) root.Items.Add(MakeUInt16Node(bin, "Unk1"));
                 
-                if(version > 126) Scan_HIRC_State(root, bin, version);
+                if (version > 126) Scan_HIRC_State(root, bin, version);
                 
-                if(version > 90) root.Items.Add(MakeArrayNodeInt16Count(bin, "RTPCInitValues", i =>
+                if (version > 90) root.Items.Add(MakeArrayNodeInt16Count(bin, "RTPCInitValues", i =>
                 {
                     var item = new BinInterpNode(bin.Position, i.ToString());
-                    item.Items.Add(MakeWwiseIdRefNode(bin, "ParameterID"));
-                    if(version > 126) item.Items.Add(MakeByteNode(bin, "RTPCAccum"));
+                    item.Items.Add(version <= 122 ? MakeUInt32Node(bin, "ParameterID") : MakeWwiseVarCountNode(bin, "ParameterID"));
+                    if (version > 126) item.Items.Add(MakeByteNode(bin, "RTPCAccum"));
                     item.Items.Add(MakeFloatNode(bin, "InitValue"));
                     return item;
                 }));
@@ -640,7 +739,7 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         }
 
         // Just in case we don't parse item in full - jump to next item
-        bin.JumpTo(start + fullSize);
+        bin.JumpTo(nextItemPos);
         return root;
     }
 
@@ -655,16 +754,18 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
 
     private void Scan_HIRC_ActionExceptParams(BinInterpNode root, EndianReader bin, uint version)
     {
-        root.Items.Add(MakeArrayNodeWwiseVarCount(bin, "Exceptions", i =>
+        Func<int, BinInterpNode> itemSelector = i =>
         {
-            var item = MakeWwiseIdNode(bin, $"Exception {i}", $"{i}: ID");
+            var item = MakeWwiseIdRefNode(bin, $"{i}: ID");
             if (version > 65)
             {
                 item.Items.Add(MakeBoolByteNode(bin, "IsBus"));
             }
-
             return item;
-        }));
+        };
+        root.Items.Add(version <= 122
+            ? MakeArrayNode(bin, "Exceptions", itemSelector)
+            : MakeArrayNodeWwiseVarCount(bin, "Exceptions", itemSelector));
     }
 
     private void Scan_HIRC_ActionSpecificParams(BinInterpNode root, EndianReader bin, uint version, ActionTypeValue actionType)
@@ -711,17 +812,16 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
                 if (actionType is >= ActionTypeValue.SetPitch1 and <= ActionTypeValue.SetLPF2)
                 {
                     // same as SetHPF - I just don't want to write out all the cases.
-                    if(version > 89) root.Items.Add(MakeBoolByteNode(bin, "BypassTransition"));
-                    if(version <= 56) root.Items.Add(MakeUInt32EnumNode<SmartValueMeaning.ValueMeaning>(bin, "ValueMeaning"));
+                    if (version <= 56) root.Items.Add(MakeUInt32EnumNode<SmartValueMeaning.ValueMeaning>(bin, "ValueMeaning"));
                     else root.Items.Add(MakeByteEnumNode<SmartValueMeaning.ValueMeaning>(bin, "ValueMeaning"));
                     root.Items.Add(MakeFloatNode(bin, "RandomizerModifier"));
                     root.Items.Add(MakeFloatNode(bin, "RandomizerModifierMin"));
                     root.Items.Add(MakeFloatNode(bin, "RandomizerModifierMax"));
                 }
-                else if(version <= 56)
+                else if (version <= 56)
                 {
-                    root.Items.Add(new BinInterpNode(bin.Position, $"Unk") { Length = 10 });
-                    bin.Skip(10);
+                    root.Items.Add(new BinInterpNode(bin.Position, $"Unk") { Length = 0x10 });
+                    SafeSkip(bin, 0x10);
                 }
 
                 break;
@@ -730,13 +830,11 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
 
     private void Scan_HIRC_BankSourceData(BinInterpNode root, EndianReader bin, uint version)
     {
-        //var pluginExists = bin.ReadUInt32();
-        //bin.Skip(-4);
         root.Items.Add(MakeUInt32Node(bin, "PluginID", out var pluginId));
         var pluginType = pluginId & 0x0F;
 
         var streamTypeNode = new BinInterpNode(bin.Position, "");
-        var streamType = StreamType.DeserializeStatic(bin.BaseStream, version);
+        var streamType = ReadStreamType(bin, version);
         streamTypeNode.Header += $"StreamType: {streamType}";
         streamTypeNode.Length = version <= 89 ? 4 : 1;
         root.Items.Add(streamTypeNode);
@@ -754,12 +852,18 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         {
             BinaryInterpreterWPF.AttachWwiseStreamReference(root, referencedStream, includeStreamPathInHeader: true);
         }
-        if(version <= 86)
+        if (version <= 88)
         {
-            root.Items.Add(MakeUInt32Node(bin, "FileID"));
-            if(streamType != StreamType.StreamTypeInner.Streaming)
+            if (version <= 86)
             {
-                root.Items.Add(MakeUInt32Node(bin, "FileOffset"));
+                root.Items.Add(MakeUInt32Node(bin, "FileID"));
+            }
+            if (streamType != StreamType.StreamTypeInner.Streaming)
+            {
+                if (version <= 86)
+                {
+                    root.Items.Add(MakeUInt32Node(bin, "FileOffset"));
+                }
                 root.Items.Add(MakeUInt32Node(bin, "InMemoryMediaSize"));
             }
         }
@@ -771,8 +875,8 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         var flags = (MediaInformationFlags)bin.ReadByte();
         if (version <= 112 && flags.HasFlag(MediaInformationFlags.Prefetch))
         {
-            // On <= 122, HasSource is bit 1. To deserialize, replace prefetch with HasSource
-            flags &= MediaInformationFlags.HasSource;
+            // On <= 112, HasSource is bit 1. To deserialize, replace prefetch with HasSource
+            flags |= MediaInformationFlags.HasSource;
             flags &= ~MediaInformationFlags.Prefetch;
         }
         root.Items.Add(new BinInterpNode(bin.Position - 1, $"MediaInformationFlags: {flags}") { Length = 1 });
@@ -782,8 +886,8 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             root.Items.Add(MakeUInt32Node(bin, "PluginParametersSize", out var paramLength));
             if (paramLength > 0)
             {
-                root.Items.Add(new BinInterpNode(bin.Position, "PluginParameters") { Length = (int)paramLength });
-                bin.Skip(paramLength);
+                root.Items.Add(new BinInterpNode(bin.Position, "PluginParameters") { Length = (int)Math.Min(int.MaxValue, paramLength) });
+                SafeSkip(bin, paramLength);
             }
         }
     }
@@ -801,8 +905,8 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             {
                 var fx = MakeByteNode(bin, $"({i})");
                 fxList.Items.Add(fx);
-                fx.Items.Add(MakeWwiseIdNode(bin, "FX"));
-                if (version is > 49 and < 145)
+                fx.Items.Add(MakeWwiseIdRefNode(bin, "FX"));
+                if (version is >= 49 and <= 145)
                 {
                     fx.Items.Add(MakeBoolByteNode(bin, "IsShareSet"));
                 }
@@ -811,14 +915,14 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
                 if (version <= 48)
                 {
                     var pLength = bin.ReadUInt32();
-                    fx.Items.Add(new BinInterpNode(bin.Position - 4, "FXParameters") { Length = (int)(pLength + 4) });
-                    bin.Skip(pLength);
+                    fx.Items.Add(new BinInterpNode(bin.Position - 4, "FXParameters") { Length = (int)Math.Min(int.MaxValue, pLength + 4L) });
+                    SafeSkip(bin, pLength);
                 }
             }
         }
 
 
-        if (version is > 90 and < 145 )
+        if (version is >= 90 and <= 145)
         {
             root.Items.Add(MakeBoolByteNode(bin, "OverrideAttachmentParams"));
         }
@@ -945,13 +1049,13 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             bits |= PositioningFlags.Is3DPositioningAvailable;
             bits &= ~PositioningFlags.Unknown2D2;
         }
-        var panningType = (SpeakerPanningType)(initial >> 2);
-        var positionType = (PositionType3D)(initial >> 5);
+        var panningType = (SpeakerPanningType)((initial >> 2) & 0b11);
+        var positionType = (PositionType3D)((initial >> 5) & 0b11);
 
 
         var initialNode = MakeByteEnumNode<PositioningFlags>(bin, "PositioningFlags");
-        initialNode.Items.Add(new BinInterpNode(bin.Position - 1, $"SpeakerPanningType (Bit field): {panningType}"));
-        initialNode.Items.Add(new BinInterpNode(bin.Position - 1, $"PositionType3D (Bit field): {panningType}"));
+        initialNode.Items.Add(new BinInterpNode(bin.Position - 1, $"SpeakerPanningType (Bit field): {panningType}") { Length = 1 });
+        initialNode.Items.Add(new BinInterpNode(bin.Position - 1, $"PositionType3D (Bit field): {positionType}") { Length = 1 });
         pNode.Items.Add(initialNode);
 
         // booleans derived from a bunch of this chunk. determines it's own serialization based on these bool values!
@@ -1039,7 +1143,7 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         else aNode.Items.Add(MakeByteEnumNode<PathModeInner>(bin, "PathModeInner"));
 
         aNode.Items.Add(MakeInt32Node(bin, "TransitionTime"));
-        if (version is > 37 and < 89) aNode.Items.Add(MakeBoolByteNode(bin, "FollowOrientation"));
+        if (version is >= 37 and <= 89) aNode.Items.Add(MakeBoolByteNode(bin, "FollowOrientation"));
 
         aNode.Items.Add(MakeArrayNode(bin, "Vertices", (i) =>
         {
@@ -1051,7 +1155,7 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             return vert;
         }));
 
-        var pathListCount = bin.ReadUInt32();
+        int pathListCount = bin.ReadInt32();
         bin.Skip(-4);
         aNode.Items.Add(MakeArrayNode(bin, "PathList", (i) => {
             var path = new BinInterpNode(bin.Position, $"Path Item {i}");
@@ -1060,16 +1164,17 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             return path;
         }));
 
-        var autoParamsList = new BinInterpNode(bin.Position, "AutomationParams");
-        for (var i = 0; i < pathListCount; i++)
+        if (version > 36 && pathListCount >= 0)
         {
-            var param = new BinInterpNode(bin.Position, $"Path Item {i}");
-            param.Items.Add(MakeFloatNode(bin, "XRange"));
-            param.Items.Add(MakeFloatNode(bin, "YRange"));
-            if(version > 89) param.Items.Add(MakeFloatNode(bin, "ZRange"));
-            autoParamsList.Items.Add(param);
+            aNode.Items.Add(MakeArrayNode(pathListCount, bin, "AutomationParams", i =>
+            {
+                var param = new BinInterpNode(bin.Position, $"Path Item {i}");
+                param.Items.Add(MakeFloatNode(bin, "XRange"));
+                param.Items.Add(MakeFloatNode(bin, "YRange"));
+                if (version > 89) param.Items.Add(MakeFloatNode(bin, "ZRange"));
+                return param;
+            }));
         }
-        aNode.Items.Add(autoParamsList);
 
         root.Items.Add(aNode);
     }
@@ -1166,7 +1271,7 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         }
         else
         {
-            if (version >= 125)
+            if (version > 125)
             {
                 sNode.Items.Add(MakeArrayNodeWwiseVarCount(bin, "StateProperties", i =>
                 {
@@ -1186,13 +1291,13 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             {
                 var item = new BinInterpNode(bin.Position, i.ToString());
 
-                item.Items.Add(MakeWwiseIdNode(bin, "StateGroup"));
+                item.Items.Add(MakeWwiseIdRefNode(bin, "StateGroup"));
                 ReadStateGroup(item);
 
                 return item;
             });
 
-            sNode.Items.Add(version >= 125
+            sNode.Items.Add(version > 122
                 ? MakeArrayNodeWwiseVarCount(bin, "StateGroups", arrayFunc)
                 : MakeArrayNode(bin, "StateGroups", arrayFunc));
         }
@@ -1206,13 +1311,16 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             var countPos = bin.Position;
             var stateCount = ReadStateCount();
             var length = (int)(bin.Position - countPos);
-            bin.JumpTo(countPos);
-            grp.Items.Add(new BinInterpNode(bin.Position, $"StateCount: {ReadStateCount()}") { Length = length });
-            var states = new BinInterpNode(bin.Position, "States") { IsExpanded = true };
+            grp.Items.Add(new BinInterpNode(countPos, $"StateCount: {stateCount}") { Length = length });
+            if (stateCount > 5097152)
+            {
+                throw new Exception($"Is this actually a list? {stateCount} seems like an incorrect count");
+            }
+            var states = new BinInterpNode(bin.Position, "States") { IsExpanded = stateCount <= 32 };
             for (var i = 0; i < stateCount; i++)
             {
                 var state = new BinInterpNode(bin.Position, $"{i}");
-                state.Items.Add(MakeWwiseIdNode(bin, "StateId"));
+                state.Items.Add(MakeWwiseIdRefNode(bin, "StateId"));
                 if (version <= 52) state.Items.Add(MakeBoolByteNode(bin, "IsCustom"));
                 if (version <= 145) state.Items.Add(MakeWwiseIdRefNode(bin, "StateInstanceId"));
 
@@ -1257,7 +1365,7 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             }
             
             var pidPos = bin.Position;
-            var (paramId, modParamId, customId) = ParameterId.DeserializeStatic(bin.BaseStream, version, false); // TODO: use modulator not handles on high versions!
+            var (paramId, modParamId, customId) = ReadParameterId(bin, version, false); // TODO: use modulator not handles on high versions!
             var pidLength = (int)(bin.Position - pidPos);
             if (customId != null)
             {
@@ -1320,25 +1428,26 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         }));
     }
 
-    private void Scan_WwiseBank_PLAT(BinInterpNode root, EndianReader bin)
+    private void Scan_WwiseBank_PLAT(BinInterpNode root, EndianReader bin, uint version)
     {
-        root.Items.Add(MakeStringUTF8Node(bin, "CustomPlatformName"));
+        root.Items.Add(MakeWwiseBankStringUtf8Node(bin, "CustomPlatformName", version));
     }
 
-    private void Scan_WwiseBank_INIT(BinInterpNode root, EndianReader bin)
+    private void Scan_WwiseBank_INIT(BinInterpNode root, EndianReader bin, uint version)
     {
         root.Items.Add(MakeArrayNode(bin, "Plugins", i =>
         {
             var plugin = new BinInterpNode(bin.Position, $"{i}");
             // TODO: This is a pretty complex enum. 2 enums && together
             plugin.Items.Add(MakeUInt32Node(bin, "PluginID"));
-            plugin.Items.Add(MakeStringUTF8Node(bin, "DLLName"));
+            plugin.Items.Add(MakeWwiseBankStringUtf8Node(bin, "DLLName", version));
             return plugin;
         }));
     }
 
     private void Scan_WwiseBank_STMG(BinInterpNode root, EndianReader bin, uint version)
     {
+        if (version > 140) root.Items.Add(MakeInt16Node(bin, "FilterBehavior"));
         root.Items.Add(MakeFloatNode(bin, "VolumeThreshold"));
         if (version > 53) root.Items.Add(MakeUInt16Node(bin, "MaxNumVoicesLimitInternal"));
         if (version > 126) root.Items.Add(MakeUInt16Node(bin, "MaxNumDangerousVirtVoicesLimitInternal"));
@@ -1385,7 +1494,7 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
             return sg;
         }));
         
-        root.Items.Add(MakeArrayNode(bin, "Params", i =>
+        if (version > 38) root.Items.Add(MakeArrayNode(bin, "Params", i =>
         {
             var p = new BinInterpNode(bin.Position, $"Param {i}");
             p.Items.Add(MakeWwiseIdRefNode(bin, "RtpcParamId"));
@@ -1404,9 +1513,23 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
         {
             var at = new BinInterpNode(bin.Position, $"Acoustic Texture {i}");
             at.Items.Add(MakeWwiseIdNode(bin, "AcousticTexture"));
-            foreach(var p in (string[])["AbsorptionOffset", "AbsorptionLow", "AbsorptionMidLow", "AbsorptionMidHigh", "AbsorptionHigh", "Scattering"])
+            if (version <= 122)
             {
-                at.Items.Add(MakeFloatNode(bin, p));
+                foreach (var p in (string[])["cbSize", "AbsorptionOffset", "AbsorptionLow", "AbsorptionMidLow", "AbsorptionMidHigh", "AbsorptionHigh"])
+                {
+                    at.Items.Add(MakeUInt16Node(bin, p));
+                }
+                for (int f = 0; f < 10; f++)
+                {
+                    at.Items.Add(MakeFloatNode(bin, $"UnkFloat[{f}]"));
+                }
+            }
+            else
+            {
+                foreach (var p in (string[])["AbsorptionOffset", "AbsorptionLow", "AbsorptionMidLow", "AbsorptionMidHigh", "AbsorptionHigh", "Scattering"])
+                {
+                    at.Items.Add(MakeFloatNode(bin, p));
+                }
             }
             return at;
         }));
@@ -1414,8 +1537,8 @@ public class WwiseBankScans(IReadOnlyDictionary<uint, ExportEntry> wwiseStreamId
 
     private void Scan_WwiseBank_ENVS(BinInterpNode root, EndianReader bin, uint version)
     {
-        var x = version <= 150 ? 2 : 4;
-        var y = version <= 89 ? 2 : 3;
+        var x = version >= 152 ? 4 : 2;
+        var y = version >= 112 ? 3 : 2;
         string[] xLabels = ["Obs", "Occ", "Diff", "Trans"];
         string[] yLabels = ["Volume", "LPF", "HPF"];
         

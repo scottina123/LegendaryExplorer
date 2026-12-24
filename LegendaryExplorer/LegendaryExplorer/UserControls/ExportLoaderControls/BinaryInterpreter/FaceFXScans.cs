@@ -13,6 +13,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls;
 
 public partial class BinaryInterpreterWPF
 {
+        private static string FormatFaceFXVersion(int version)
+        {
+            if (version is >= 1000 and <= 9999)
+            {
+                int d0 = version / 1000;
+                int d1 = (version / 100) % 10;
+                int d2 = (version / 10) % 10;
+                int d3 = version % 10;
+                return $"{version} ({d0}.{d1}.{d2}.{d3})";
+            }
+            return version.ToString();
+        }
+
+        private static string SafeFaceFXListGet(List<string> list, int index)
+        {
+            return (uint)index < (uint)list.Count ? list[index] : $"<invalid index {index}>";
+        }
+
         /// <summary>
         /// Reads the common header for FaceFX archives.
         /// </summary>
@@ -23,9 +41,7 @@ public partial class BinaryInterpreterWPF
             subnodes.Add(new BinInterpNode(bin.Position, $"Magic: {bin.ReadInt32():X8}") { Length = 4 });
             int sdkVersion = bin.ReadInt32(); //1710 = ME1, 1610 = ME2, 1731 = ME3/LE1/LE2/LE3.
 
-            var vIdStr = sdkVersion.ToString();
-            var vers = new Version(vIdStr[0] - '0', vIdStr[1] - '0', vIdStr[2] - '0', vIdStr[3] - '0'); //Mega hack
-            subnodes.Add(new BinInterpNode(bin.Position - 4, $"SDK Version: {sdkVersion} ({vers})") { Length = 4 });
+            subnodes.Add(new BinInterpNode(bin.Position - 4, $"SDK Version: {FormatFaceFXVersion(sdkVersion)}") { Length = 4 });
             if (sdkVersion == 1731)
             {
                 subnodes.Add(new BinInterpNode(bin.Position, $"File Format Version: {bin.ReadInt32():X8}") { Length = 4 });
@@ -35,9 +51,7 @@ public partial class BinaryInterpreterWPF
             subnodes.Add(new BinInterpNode(bin.Position, $"Project: {bin.ReadFaceFXString(sdkVersion)}"));
 
             var licenseeVersion = bin.ReadInt32();
-            vIdStr = licenseeVersion.ToString();
-            vers = new Version(vIdStr[0] - '0', vIdStr[1] - '0', vIdStr[2] - '0', vIdStr[3] - '0'); //Mega hack
-            subnodes.Add(new BinInterpNode(bin.Position - 4, $"Licensee version: {vIdStr} ({vers})") { Length = 4 });
+            subnodes.Add(new BinInterpNode(bin.Position - 4, $"Licensee version: {FormatFaceFXVersion(licenseeVersion)}") { Length = 4 });
 
             ushort dirVersion = 0;
             subnodes.Add(new BinInterpNode(bin.Position, $"Directory Version: {dirVersion = bin.ReadUInt16()}") { Length = 2 });
@@ -57,7 +71,7 @@ public partial class BinaryInterpreterWPF
                         Items = kvps
                     });
                     var nNameCount = bin.ReadInt32();
-                    kvps.Add(new BinInterpNode(bin.Position, $"Num KeyValuePairs in bin: {nNameCount}") { Length = 4 });
+                    kvps.Add(new BinInterpNode(bin.Position - 4, $"Num KeyValuePairs in bin: {nNameCount}") { Length = 4 });
                     for (int n = 0; n < nNameCount; n++)
                     {
                         kvps.Add(new BinInterpNode(bin.Position, $"Class: {bin.BaseStream.ReadStringLatin1(bin.ReadInt32())}"));
@@ -380,7 +394,7 @@ public partial class BinaryInterpreterWPF
                     for (int n2 = 0; n2 < inputLinksCount; n2++)
                     {
                         var combinerIdx = bin.ReadInt32();
-                        var linkedNode = combinerIdx < b ? combinerListNames[combinerIdx] : "";
+                        var linkedNode = (uint)combinerIdx < (uint)combinerListNames.Count ? combinerListNames[combinerIdx] : "";
                         var parentLinkItems = new List<ITreeItem>();
                         inputLinks.Add(new BinInterpNode(bin.Position - 4, $"NodeIndex: {combinerIdx} {linkedNode}")
                         {
@@ -398,14 +412,18 @@ public partial class BinaryInterpreterWPF
 
                     // Parameters section
                     int parameterCount = bin.ReadInt32();
-                    var userPropNode = new List<ITreeItem>(parameterCount);
+                    if (parameterCount < 0 || parameterCount > 5097152)
+                    {
+                        throw new InvalidDataException($"Invalid FaceGraph user property count: {parameterCount}");
+                    }
+                    var userPropNode = new List<ITreeItem>();
                     combinerNode.Add(new BinInterpNode(bin.Position - 4, $"UserProperties: {parameterCount} items")
                     {
                         Items = userPropNode
                     });
                     for (int userPropIndex = 0; userPropIndex < parameterCount; userPropIndex++)
                     {
-                        string userPropName = nameTable[bin.ReadInt32()];
+                        string userPropName = SafeFaceFXListGet(nameTable, bin.ReadInt32());
                         var userPropNodeItems = new List<ITreeItem>();
                         userPropNode.Add(new BinInterpNode(bin.Position - 4, $"{userPropName}")
                         {
@@ -430,7 +448,10 @@ public partial class BinaryInterpreterWPF
 
                 foreach ((int linkIdx, int nodeIndex, BinInterpNode nodeToRename) in nodesToRename)
                 {
-                    nodeToRename.Header = $"{linkIdx}: FaceGraph Node {nodeIndex} ({combinerListNames[nodeIndex]})";
+                    string nodeName = SafeFaceFXListGet(combinerListNames, nodeIndex);
+                    nodeToRename.Header = nodeToRename.Offset >= 0
+                        ? $"0x{nodeToRename.Offset:X8}: {linkIdx}: FaceGraph Node {nodeIndex} ({nodeName})"
+                        : $"{linkIdx}: FaceGraph Node {nodeIndex} ({nodeName})";
                 }
 
                 int nodeDictBinCount = bin.ReadInt32();
@@ -454,11 +475,16 @@ public partial class BinaryInterpreterWPF
                     unkListCitems.Add(new BinInterpNode(bin.Position - 4, $"Num KeyValuePairs: {kvpCount}") { Length = 4 });
                     for (int i = 0; i < kvpCount; i++)
                     {
+                        long keyPos = bin.Position;
                         var stringLength = bin.ReadInt32();
-                        var stringText = bin.ReadEndianASCIIString(stringLength);
-                        unkListCitems.Add(new BinInterpNode(bin.Position - stringLength - 4, $"Key (FaceGraph node name): {stringText}") { Length = stringLength + 4 });
+                        if (stringLength < 0 || stringLength > bin.Length - bin.Position)
+                        {
+                            throw new EndOfStreamException($"Invalid FaceGraph node key length {stringLength} at offset 0x{keyPos:X8}.");
+                        }
+                        var stringText = bin.BaseStream.ReadStringLatin1(stringLength);
+                        unkListCitems.Add(new BinInterpNode(keyPos, $"Key (FaceGraph node name): {stringText}") { Length = stringLength + 4 });
                         var name = bin.ReadInt32();
-                        unkListCitems.Add(new BinInterpNode(bin.Position - 4, $"Value (FaceGraph node index): {name} {combinerListNames[name]}") { Length = 4 });
+                        unkListCitems.Add(new BinInterpNode(bin.Position - 4, $"Value (FaceGraph node index): {name} {SafeFaceFXListGet(combinerListNames, name)}") { Length = 4 });
                     }
                 }
 
@@ -560,7 +586,7 @@ public partial class BinaryInterpreterWPF
                 subnodes.Add(MakeInt32Node(bin, "Unknown"));
                 if (CurrentLoadedExport.Game is MEGame.LE1 or MEGame.LE2)
                 {
-                    subnodes.Add(MakeArrayNode(bin, "Unknown Ints", i => new BinInterpNode(bin.Position, $"Unknown: {nameTable[bin.ReadInt32()]}") { Length = 4 }));
+                    subnodes.Add(MakeArrayNode(bin, "Unknown Ints", i => MakeInt32Node(bin, $"{i}")));
                 }
             }
             catch (Exception ex)

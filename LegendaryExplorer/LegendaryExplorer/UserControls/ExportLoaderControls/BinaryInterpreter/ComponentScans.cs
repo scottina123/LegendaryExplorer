@@ -61,7 +61,8 @@ public partial class BinaryInterpreterWPF
                                 }),
                             }
                         }
-                    })
+                    }),
+                    Pcc.Game == MEGame.UDK ? MakeInt32Node(bin, "UDK Dummy") : null
                 }));
                 return node;
             }));
@@ -84,7 +85,7 @@ public partial class BinaryInterpreterWPF
             var bin = new EndianReader(new MemoryStream(data)) { Endian = CurrentLoadedExport.FileRef.Endian };
             bin.JumpTo(binarystart);
 
-            if (Pcc.Game == MEGame.ME3)
+            if (Pcc.Game >= MEGame.ME3)
             {
                 subnodes.Add(MakeLightMapNode(bin));
             }
@@ -176,13 +177,14 @@ public partial class BinaryInterpreterWPF
                     {
                         Items = ReadList(cachedConvexElementsCount, j =>
                         {
-                            int size;
-                            var item = new BinInterpNode(bin.Position, $"{j}: ConvexElementData (size of byte: {bin.ReadInt32()}) (number of bytes: {size = bin.ReadInt32()})")
+                            long itemPos = bin.Position;
+                            int elemSize = bin.ReadInt32();
+                            int size = bin.ReadInt32();
+                            SafeSkip(bin, size);
+                            return new BinInterpNode(itemPos, $"{j}: ConvexElementData (size of byte: {elemSize}) (number of bytes: {size})")
                             {
-                                Length = size + 8
+                                Length = (int)Math.Min(int.MaxValue, size + 8L)
                             };
-                            bin.Skip(size);
-                            return item;
                         })
                     }
                 }
@@ -310,57 +312,56 @@ public partial class BinaryInterpreterWPF
             item.Items = ReadList(numStaticRecievers, i =>
             {
                 var node = new BinInterpNode(bin.Position, $"{i}");
-                try
+                node.Items.Add(MakeEntryNode(bin, "Component", Pcc));
+                node.Items.Add(new BinInterpNode(bin.Position, $"FDecalVertex Size: {fDecalVertexSize = bin.ReadInt32()}"));
+                long vertPos = bin.Position;
+                count = bin.ReadInt32();
+                BinInterpNode interpNode = new BinInterpNode(vertPos, $"Vertices ({count})")
                 {
-                    node.Items.Add(MakeEntryNode(bin, "Component", Pcc));
-                    node.Items.Add(new BinInterpNode(bin.Position, $"FDecalVertex Size: {fDecalVertexSize = bin.ReadInt32()}"));
-                    BinInterpNode interpNode = new BinInterpNode(bin.Position, $"Vertices ({count = bin.ReadInt32()})")
+                    Length = count >= 0 && fDecalVertexSize >= 0 ? (int)Math.Min(int.MaxValue, 4L + (long)fDecalVertexSize * count) : 4
+                };
+                interpNode.Items = ReadList(count, j => new BinInterpNode(bin.Position, $"{j}")
+                {
+                    Length = Math.Max(0, fDecalVertexSize),
+                    Items =
                     {
-                        Length = 4 + fDecalVertexSize * count
-                    };
-                    interpNode.Items = ReadList(count, j => new BinInterpNode(bin.Position, $"{j}")
-                    {
-                        Length = fDecalVertexSize,
-                        Items =
+                        MakeVectorNode(bin, "Position"),
+                        MakePackedNormalNode(bin, "TangentX"),
+                        MakePackedNormalNode(bin, "TangentZ"),
+                        ListInitHelper.ConditionalAdd(Pcc.Game < MEGame.ME3, () => new ITreeItem[]
                         {
-                            MakeVectorNode(bin, "Position"),
-                            MakePackedNormalNode(bin, "TangentX"),
-                            MakePackedNormalNode(bin, "TangentZ"),
-                            ListInitHelper.ConditionalAdd(Pcc.Game < MEGame.ME3, () => new ITreeItem[]
-                            {
-                                MakeVector2DNode(bin, "LegacyProjectedUVs")
-                            }),
-                            MakeVector2DNode(bin, "LightMapCoordinate"),
-                            ListInitHelper.ConditionalAdd(Pcc.Game < MEGame.ME3, () => new ITreeItem[]
-                            {
-                                MakeVector2DNode(bin, "LegacyNormalTransform[0]"),
-                                MakeVector2DNode(bin, "LegacyNormalTransform[1]")
-                            }),
-                        }
-                    });
-                    node.Items.Add(interpNode);
-                    node.Items.Add(MakeInt32Node(bin, "unsigned short size"));
-                    node.Items.Add(new BinInterpNode(bin.Position, $"Indices ({count = bin.ReadInt32()})")
-                    {
-                        Length = 4 + count * 2,
-                        Items = ReadList(count, j => new BinInterpNode(bin.Position, $"{j}: {bin.ReadUInt16()}") { Length = 2 })
-                    });
-                    node.Items.Add(MakeUInt32Node(bin, "NumTriangles"));
-                    node.Items.Add(MakeLightMapNode(bin));
-                    if (Pcc.Game >= MEGame.ME3)
-                    {
-                        node.Items.Add(new BinInterpNode(bin.Position, $"ShadowMap1D ({count = bin.ReadInt32()})")
+                            MakeVector2DNode(bin, "LegacyProjectedUVs")
+                        }),
+                        MakeVector2DNode(bin, "LightMapCoordinate"),
+                        ListInitHelper.ConditionalAdd(Pcc.Game < MEGame.ME3, () => new ITreeItem[]
                         {
-                            Length = 4 + count * 4,
-                            Items = ReadList(count, j => new BinInterpNode(bin.Position, $"{j}: {MakeEntryNodeString(bin, Pcc)}") { Length = 4 })
-                        });
-                        node.Items.Add(MakeInt32Node(bin, "Data"));
-                        node.Items.Add(MakeInt32Node(bin, "InstanceIndex"));
+                            MakeVector2DNode(bin, "LegacyNormalTransform[0]"),
+                            MakeVector2DNode(bin, "LegacyNormalTransform[1]")
+                        }),
                     }
-                }
-                catch (Exception e)
+                });
+                node.Items.Add(interpNode);
+                node.Items.Add(MakeInt32Node(bin, "unsigned short size"));
+                long idxPos = bin.Position;
+                count = bin.ReadInt32();
+                node.Items.Add(new BinInterpNode(idxPos, $"Indices ({count})")
                 {
-                    node.Items.Add(new BinInterpNode { Header = $"Error reading binary data: {e}" });
+                    Length = count >= 0 ? (int)Math.Min(int.MaxValue, 4L + (long)count * 2) : 4,
+                    Items = ReadList(count, j => new BinInterpNode(bin.Position, $"{j}: {bin.ReadUInt16()}") { Length = 2 })
+                });
+                node.Items.Add(MakeUInt32Node(bin, "NumTriangles"));
+                node.Items.Add(MakeLightMapNode(bin));
+                if (Pcc.Game >= MEGame.ME3)
+                {
+                    long shadowPos = bin.Position;
+                    count = bin.ReadInt32();
+                    node.Items.Add(new BinInterpNode(shadowPos, $"ShadowMap1D ({count})")
+                    {
+                        Length = count >= 0 ? (int)Math.Min(int.MaxValue, 4L + (long)count * 4) : 4,
+                        Items = ReadList(count, j => MakeEntryNode(bin, $"{j}", Pcc))
+                    });
+                    node.Items.Add(MakeInt32Node(bin, "Data"));
+                    node.Items.Add(MakeInt32Node(bin, "InstanceIndex"));
                 }
                 return node;
             });
@@ -374,6 +375,36 @@ public partial class BinaryInterpreterWPF
         }
 
         return subnodes;
+    }
+
+    private static BinInterpNode MakeLightMapSamplesNode(EndianReader bin, string name, int elementCount, int dataSize)
+    {
+        if (elementCount < 0 || dataSize < 0 || dataSize > bin.Length - bin.Position)
+        {
+            throw new EndOfStreamException($"Invalid LightMap bulk data: ElementCount={elementCount}, DataSize={dataSize} at offset 0x{bin.Position:X8}.");
+        }
+        if (elementCount == 0 || dataSize == 0)
+        {
+            return new BinInterpNode(bin.Position, $"{name}: ({elementCount})");
+        }
+
+        long bytesPerElement = dataSize / elementCount;
+        if (bytesPerElement < 4 || bytesPerElement % 4 != 0 || bytesPerElement * elementCount != dataSize)
+        {
+            long pos = bin.Position;
+            SafeSkip(bin, dataSize);
+            return new BinInterpNode(pos, $"{name}: ({elementCount} elements, {dataSize} bytes)") { Length = dataSize };
+        }
+
+        int colorsPerElement = (int)(bytesPerElement / 4);
+        return new BinInterpNode(bin.Position, $"{name}: ({elementCount})")
+        {
+            Items = ReadList(elementCount, j => new BinInterpNode(bin.Position, $"{j}")
+            {
+                Items = ReadList(colorsPerElement, k => new BinInterpNode(bin.Position,
+                    $"(B: {bin.ReadByte()}, G: {bin.ReadByte()}, R: {bin.ReadByte()}, A: {bin.ReadByte()})"))
+            })
+        };
     }
 
     private BinInterpNode MakeLightMapNode(EndianReader bin, List<(int, int)> lightmapChunksToRemove = null)
@@ -390,6 +421,10 @@ public partial class BinaryInterpreterWPF
                 new BinInterpNode(bin.Position, $"LightMapType: {lightMapType = (ELightMapType) bin.ReadInt32()}"),
                 ListInitHelper.ConditionalAdd(lightMapType != ELightMapType.LMT_None, () =>
                 {
+                    if (!Enum.IsDefined(typeof(ELightMapType), lightMapType))
+                    {
+                        throw new InvalidDataException($"Unknown ELightMapType: {(int)lightMapType} at offset 0x{bin.Position - 4:X8}.");
+                    }
                     //chunk starts at 0 - postion of LM type
                     var chunk = ((int)bin.Position - 4,0);
                     var tree = new List<ITreeItem>
@@ -405,14 +440,7 @@ public partial class BinaryInterpreterWPF
                             new BinInterpNode(bin.Position, $"ElementCount: {bulkSerializeElementCount = bin.ReadInt32()}"),
                             new BinInterpNode(bin.Position, $"BulkDataSizeOnDisk: {bulkSerializeDataSize = bin.ReadInt32()}"),
                             MakeInt32Node(bin, "BulkDataOffsetInFile"),
-                            new BinInterpNode(bin.Position, $"DirectionalSamples: ({bulkSerializeElementCount})")
-                            {
-                                Items = ReadList(bulkSerializeElementCount, j => new BinInterpNode(bin.Position, $"{j}")
-                                {
-                                    Items = ReadList(bulkSerializeDataSize / bulkSerializeElementCount / 4, k => new BinInterpNode(bin.Position,
-                                        $"(B: {bin.ReadByte()}, G: {bin.ReadByte()}, R: {bin.ReadByte()}, A: {bin.ReadByte()})"))
-                                })
-                            },
+                            MakeLightMapSamplesNode(bin, "DirectionalSamples", bulkSerializeElementCount, bulkSerializeDataSize),
                             MakeVectorNode(bin, "ScaleVector 1"),
                             MakeVectorNode(bin, "ScaleVector 2"),
                             MakeVectorNode(bin, "ScaleVector 3"),
@@ -421,14 +449,7 @@ public partial class BinaryInterpreterWPF
                             new BinInterpNode(bin.Position, $"ElementCount: {bulkSerializeElementCount = bin.ReadInt32()}"),
                             new BinInterpNode(bin.Position, $"BulkDataSizeOnDisk: {bulkSerializeDataSize = bin.ReadInt32()}"),
                             MakeInt32Node(bin, "BulkDataOffsetInFile"),
-                            new BinInterpNode(bin.Position, $"SimpleSamples: ({bulkSerializeElementCount})")
-                            {
-                                Items = ReadList(bulkSerializeElementCount, j => new BinInterpNode(bin.Position, $"{j}")
-                                {
-                                    Items = ReadList(bulkSerializeDataSize / bulkSerializeElementCount / 4, k => new BinInterpNode(bin.Position,
-                                        $"(B: {bin.ReadByte()}, G: {bin.ReadByte()}, R: {bin.ReadByte()}, A: {bin.ReadByte()})"))
-                                })
-                            },
+                            MakeLightMapSamplesNode(bin, "SimpleSamples", bulkSerializeElementCount, bulkSerializeDataSize),
                         }.NonNull()),
                         ListInitHelper.ConditionalAdd(lightMapType == ELightMapType.LMT_2D, () => new List<ITreeItem>
                         {
@@ -453,14 +474,7 @@ public partial class BinaryInterpreterWPF
                             new BinInterpNode(bin.Position, $"ElementCount: {bulkSerializeElementCount = bin.ReadInt32()}"),
                             new BinInterpNode(bin.Position, $"BulkDataSizeOnDisk: {bulkSerializeDataSize = bin.ReadInt32()}"),
                             MakeInt32Node(bin, "BulkDataOffsetInFile"),
-                            new BinInterpNode(bin.Position, $"DirectionalSamples?: ({bulkSerializeElementCount})")
-                            {
-                                Items = ReadList(bulkSerializeElementCount, j => new BinInterpNode(bin.Position, $"{j}")
-                                {
-                                    Items = ReadList(bulkSerializeDataSize / bulkSerializeElementCount / 4, k => new BinInterpNode(bin.Position,
-                                        $"(B: {bin.ReadByte()}, G: {bin.ReadByte()}, R: {bin.ReadByte()}, A: {bin.ReadByte()})"))
-                                })
-                            },
+                            MakeLightMapSamplesNode(bin, "DirectionalSamples?", bulkSerializeElementCount, bulkSerializeDataSize),
                             MakeVectorNode(bin, "ScaleVector?"),
                             MakeVectorNode(bin, "ScaleVector?")
                         }),
@@ -481,14 +495,7 @@ public partial class BinaryInterpreterWPF
                             new BinInterpNode(bin.Position, $"ElementCount: {bulkSerializeElementCount = bin.ReadInt32()}"),
                             new BinInterpNode(bin.Position, $"BulkDataSizeOnDisk: {bulkSerializeDataSize = bin.ReadInt32()}"),
                             MakeInt32Node(bin, "BulkDataOffsetInFile"),
-                            new BinInterpNode(bin.Position, $"SimpleSamples?: ({bulkSerializeElementCount})")
-                            {
-                                Items = ReadList(bulkSerializeElementCount, j => new BinInterpNode(bin.Position, $"{j}")
-                                {
-                                    Items = ReadList(bulkSerializeDataSize / bulkSerializeElementCount / 4, k => new BinInterpNode(bin.Position,
-                                        $"(B: {bin.ReadByte()}, G: {bin.ReadByte()}, R: {bin.ReadByte()}, A: {bin.ReadByte()})"))
-                                })
-                            },
+                            MakeLightMapSamplesNode(bin, "SimpleSamples?", bulkSerializeElementCount, bulkSerializeDataSize),
                             MakeVectorNode(bin, "ScaleVector?")
                         }),
                     };

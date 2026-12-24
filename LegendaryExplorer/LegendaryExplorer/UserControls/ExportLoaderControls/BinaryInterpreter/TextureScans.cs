@@ -48,16 +48,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 Offset = (int)(bin.Position - 4)
             });
 
-            switch (storageType)
+            bool isLocallyStored = ((int)storageType & (int)(StorageFlags.externalFile | StorageFlags.unused)) == 0;
+            if (isLocallyStored && compressedSize > 0)
             {
-                case StorageTypes.pccUnc:
-                    bin.Skip(uncompressedSize);
-                    break;
-                case StorageTypes.pccLZO:
-                case StorageTypes.pccZlib:
-                case StorageTypes.pccOodle:
-                    bin.Skip(compressedSize);
-                    break;
+                SafeSkip(bin, compressedSize);
+            }
+            else if (isLocallyStored && compressedSize < 0)
+            {
+                throw new EndOfStreamException($"Invalid mip compressed size {compressedSize} at offset 0x{bin.Position:X8}.");
             }
 
             var mipWidth = bin.ReadInt32();
@@ -81,8 +79,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void ReadBulkData(EndianReader bin, List<ITreeItem> subnodes, string bulkDataName = null)
         {
-            subnodes.Add(new BinInterpNode(bin.Position, $"BulkDataFlags: {(EBulkDataFlags)bin.ReadUInt32()}"));
-            subnodes.Add(new BinInterpNode(bin.Position, $"Element Count: {bin.ReadInt32()}"));
+            long flagsPos = bin.Position;
+            var flags = (EBulkDataFlags)bin.ReadUInt32();
+            subnodes.Add(new BinInterpNode(flagsPos, $"BulkDataFlags: {flags}") { Length = 4 });
+            subnodes.Add(new BinInterpNode(bin.Position, $"Element Count: {bin.ReadInt32()}") { Length = 4 });
             int bulkSize = 0;
             if (bulkDataName != null)
             {
@@ -93,7 +93,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 subnodes.Add(MakeInt32Node(bin, "BulkDataSizeOnDisk", out bulkSize));
             }
             subnodes.Add(MakeUInt32HexNode(bin, "BulkDataOffsetInFile"));
-            bin.Skip(bulkSize);
+            bool isInline = (flags & (EBulkDataFlags.BULKDATA_StoreInSeparateFile | EBulkDataFlags.BULKDATA_Unused)) == 0;
+            if (isInline && bulkSize != 0)
+            {
+                SafeSkip(bin, bulkSize);
+            }
         }
 
         private List<ITreeItem> StartTextureBinaryScan(byte[] data, int binarystart)
@@ -103,11 +107,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             try
             {
                 var bin = new EndianReader(new MemoryStream(data)) { Endian = CurrentLoadedExport.FileRef.Endian };
-                if (bin.Length == binarystart)
+                if (binarystart >= bin.Length)
                     return subnodes; // no binary data
 
                 bin.JumpTo(binarystart);
-                if (!Pcc.Game.IsGame3() || (Pcc.FilePath != null && Pcc.FilePath.EndsWith(".upk")))
+                if (!Pcc.Game.IsGame3() || (Pcc.FilePath != null && Pcc.FilePath.EndsWith(".upk", StringComparison.OrdinalIgnoreCase)))
                 {
                     ReadBulkData(bin, subnodes, "SourceArt");
                 }
@@ -178,136 +182,71 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private List<ITreeItem> StartTextureMovieScan(byte[] data, ref int binarystart)
         {
-            /*
-             *  
-             *      flag 1 = external cache / 0 = local storage +4   //ME3
-             *      stream length in local/TFC +4
-             *      stream length in local/TFC +4 (repeat)
-             *      stream offset in local/TFC +4
-             *      
-             *      //ME1/2 THIS IS REPEATED
-             *      unknown 0  +4
-             *      unknown 0  +4
-             *      unknown 0  +4
-             *      offset (1st)
-             *      count +4  (0) 
-             *      stream length in local +4
-             *      stream length in local +4 (repeat)
-             *      stream 2nd offset in local +4
-             *  
-             */
             var subnodes = new List<ITreeItem>();
             try
             {
-                int pos = binarystart;
-                int unk1 = BitConverter.ToInt32(data, pos);
-                subnodes.Add(new BinInterpNode
+                var bin = new EndianReader(new MemoryStream(data)) { Endian = CurrentLoadedExport.FileRef.Endian };
+                if (binarystart >= bin.Length)
                 {
-                    Header = $"{(pos - binarystart):X4} Flag (0 = local, 1 = external): {unk1}",
-                    Offset = pos,
-                });
-                pos += 4;
-                if (Pcc.Game is MEGame.ME3 or MEGame.LE3)
-                {
-                    int length = BitConverter.ToInt32(data, pos);
-                    subnodes.Add(new BinInterpNode
-                    {
-                        Header = $"{(pos - binarystart):X4} Uncompressed size: {length} (0x{length:X})",
-                        Offset = pos,
-
-                        Tag = NodeType.StructLeafInt
-                    });
-                    pos += 4;
-                    length = BitConverter.ToInt32(data, pos);
-                    subnodes.Add(new BinInterpNode
-                    {
-                        // Note: Bik's can't be compressed.
-                        Header = $"{(pos - binarystart):X4} Compressed size: {length} (0x{length:X})",
-                        Offset = pos,
-
-                        Tag = NodeType.StructLeafInt
-                    });
-                    pos += 4;
+                    return subnodes;
                 }
-                else
+                bin.JumpTo(binarystart);
+
+                if (!Pcc.Game.IsGame3())
                 {
-                    int unkME2 = BitConverter.ToInt32(data, pos);
-                    subnodes.Add(new BinInterpNode
-                    {
-                        Header = $"{(pos - binarystart):X4} Unknown: {unkME2} ",
-                        Offset = pos,
-
-                        Tag = NodeType.StructLeafInt
-                    });
-                    pos += 4;
-                    unkME2 = BitConverter.ToInt32(data, pos);
-                    subnodes.Add(new BinInterpNode
-                    {
-                        Header = $"{(pos - binarystart):X4} Unknown: {unkME2} ",
-                        Offset = pos,
-
-                        Tag = NodeType.StructLeafInt
-                    });
-                    pos += 4;
+                    ReadBulkData(bin, subnodes, "SourceArt");
                 }
 
-                int offset = BitConverter.ToInt32(data, pos);
+                int flagPos = (int)bin.Position;
+                int flag = bin.ReadInt32();
                 subnodes.Add(new BinInterpNode
                 {
-                    Header = $"{(pos - binarystart):X4} bik offset in file: {offset} (0x{offset:X})",
-                    Offset = pos,
-
+                    Header = $"{(flagPos - binarystart):X4} Flag (0 = local, 1 = external): {flag}",
+                    Offset = flagPos,
+                    Length = 4,
                     Tag = NodeType.StructLeafInt
                 });
-                pos += 4;
 
-                if (Pcc.Game is not (MEGame.ME3 or MEGame.LE3))
+                int uncompPos = (int)bin.Position;
+                int uncompLength = bin.ReadInt32();
+                subnodes.Add(new BinInterpNode
                 {
-                    int unkT = BitConverter.ToInt32(data, pos);
-                    subnodes.Add(new BinInterpNode
-                    {
-                        Header = $"{(pos - binarystart):X4} Flag (0 = local, 1 = external): {unkT} ",
-                        Offset = pos,
+                    Header = $"{(uncompPos - binarystart):X4} Uncompressed size: {uncompLength} (0x{uncompLength:X})",
+                    Offset = uncompPos,
+                    Length = 4,
+                    Tag = NodeType.StructLeafInt
+                });
 
-                        Tag = NodeType.StructLeafInt
-                    });
-                    pos += 4;
-                    int length = BitConverter.ToInt32(data, pos);
-                    subnodes.Add(new BinInterpNode
-                    {
-                        Header = $"{(pos - binarystart):X4} bik length: {length} (0x{length:X})",
-                        Offset = pos,
-
-                        Tag = NodeType.StructLeafInt
-                    });
-                    pos += 4;
-                    length = BitConverter.ToInt32(data, pos);
-                    subnodes.Add(new BinInterpNode
-                    {
-                        Header = $"{(pos - binarystart):X4} bik length: {length} (0x{length:X})",
-                        Offset = pos,
-
-                        Tag = NodeType.StructLeafInt
-                    });
-                    pos += 4;
-                    offset = BitConverter.ToInt32(data, pos);
-                    subnodes.Add(new BinInterpNode
-                    {
-                        Header = $"{(pos - binarystart):X4} bik 2nd offset in file: {offset} (0x{offset:X})",
-                        Offset = pos,
-
-                        Tag = NodeType.StructLeafInt
-                    });
-                    pos += 4;
-                }
-
-                if (pos < data.Length && CurrentLoadedExport.GetProperty<NameProperty>("Filename") == null)
+                int compPos = (int)bin.Position;
+                int compLength = bin.ReadInt32();
+                subnodes.Add(new BinInterpNode
                 {
+                    // Note: Bik's can't be compressed.
+                    Header = $"{(compPos - binarystart):X4} Compressed size: {compLength} (0x{compLength:X})",
+                    Offset = compPos,
+                    Length = 4,
+                    Tag = NodeType.StructLeafInt
+                });
+
+                int offsetPos = (int)bin.Position;
+                int offset = bin.ReadInt32();
+                subnodes.Add(new BinInterpNode
+                {
+                    Header = $"{(offsetPos - binarystart):X4} bik offset in file: {offset} (0x{offset:X})",
+                    Offset = offsetPos,
+                    Length = 4,
+                    Tag = NodeType.StructLeafInt
+                });
+
+                bool isExternal = (flag & (int)EBulkDataFlags.BULKDATA_StoreInSeparateFile) != 0;
+                if (bin.Position < bin.Length && !isExternal)
+                {
+                    int pos = (int)bin.Position;
                     subnodes.Add(new BinInterpNode
                     {
                         Header = $"{(pos - binarystart):X4} The rest of the binary is the bik.",
                         Offset = pos,
-
+                        Length = (int)(bin.Length - pos),
                         Tag = NodeType.Unknown
                     });
                     subnodes.Add(new BinInterpNode

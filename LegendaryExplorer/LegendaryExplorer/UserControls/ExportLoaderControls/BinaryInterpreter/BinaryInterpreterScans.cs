@@ -10,6 +10,7 @@ using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
+using LegendaryExplorerCore.Unreal.ObjectInfo;
 using static LegendaryExplorer.UserControls.ExportLoaderControls.BinaryNodeFactory;
 
 namespace LegendaryExplorer.UserControls.ExportLoaderControls
@@ -358,6 +359,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             var subnodes = new List<ITreeItem>();
             try
             {
+                if (CurrentLoadedExport.IsDefaultObject || !CurrentLoadedExport.IsA("Component"))
+                {
+                    return subnodes;
+                }
                 var bin = new EndianReader(CurrentLoadedExport.GetReadOnlyDataStream()) { Endian = CurrentLoadedExport.FileRef.Endian };
 
                 if (Pcc.Game >= MEGame.ME3)
@@ -422,7 +427,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 subnodes.Add(new BinInterpNode(bin.Position, $"Global Mip Data? ({count = bin.ReadInt32()})")
                 {
                     IsExpanded = true,
-                    Items = ReadList(count, i => new BinInterpNode(bin.Position, $"{bin.BaseStream.ReadStringLatin1Null(bin.ReadInt32())}")
+                    Items = ReadList(count, i => new BinInterpNode(bin.Position, $"{bin.ReadUnrealString()}")
                     {
                         Items =
                         {
@@ -936,16 +941,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             var subnodes = new List<ITreeItem>();
 
+            var props = CurrentLoadedExport.GetProperties();
+            var TrackOffsets = props.GetProp<ArrayProperty<IntProperty>>("CompressedTrackOffsets");
+            var numFrames = props.GetProp<IntProperty>("NumFrames")?.Value ?? 0;
+            var keyEncodingPropName = props.GetProp<EnumProperty>("KeyEncodingFormat")?.Value.Name;
+
             #region UDK AKF_PerTrackCompression
 
-            if (Pcc.Game == MEGame.UDK && CurrentLoadedExport.GetProperty<EnumProperty>("KeyEncodingFormat")?.Value.Name == "AKF_PerTrackCompression")
+            if (Pcc.Game == MEGame.UDK && keyEncodingPropName == "AKF_PerTrackCompression")
             {
                 try
                 {
-                    var TrackOffsets = CurrentLoadedExport.GetProperty<ArrayProperty<IntProperty>>("CompressedTrackOffsets");
-                    var numFrames = CurrentLoadedExport.GetProperty<IntProperty>("NumFrames")?.Value ?? 0;
-
-                    List<string> boneList = ((ExportEntry)CurrentLoadedExport.Parent).GetProperty<ArrayProperty<NameProperty>>("TrackBoneNames").Select(np => $"{np}").ToList();
+                    List<string> boneList = (CurrentLoadedExport.Parent as ExportEntry)?.GetProperty<ArrayProperty<NameProperty>>("TrackBoneNames")?.Select(np => $"{np}").ToList();
+                    if (TrackOffsets is null)
+                    {
+                        return subnodes;
+                    }
+                    boneList ??= Enumerable.Repeat("???", TrackOffsets.Count / 2).ToList();
 
                     var bin = new EndianReader(new MemoryStream(data)) { Endian = Pcc.Endian };
                     bin.JumpTo(binarystart);
@@ -959,15 +971,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     {
                         int keySize = bin.ReadInt32();
                         int numKeys = bin.ReadInt32();
+                        string boneName = (i / 2) < boneList.Count ? boneList[i / 2] : $"Bone {i / 2}";
                         for (int j = 0; j < numKeys; j++)
                         {
                             if (keySize == 12)
                             {
-                                rawAnimDataNode.Items.Add(MakeVectorNode(bin, $"{boneList[i / 2]}, PosKey {j}"));
+                                rawAnimDataNode.Items.Add(MakeVectorNode(bin, $"{boneName}, PosKey {j}"));
                             }
                             else if (keySize == 16)
                             {
-                                rawAnimDataNode.Items.Add(MakeQuatNode(bin, $"{boneList[i / 2]}, RotKey {j}"));
+                                rawAnimDataNode.Items.Add(MakeQuatNode(bin, $"{boneName}, RotKey {j}"));
                             }
                             else
                             {
@@ -978,7 +991,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                     subnodes.Add(MakeInt32Node(bin, "AnimBinary length"));
                     var startOff = bin.Position;
-                    for (int i = 0; i < boneList.Count; i++)
+                    int trackCount = Math.Min(boneList.Count, TrackOffsets.Count / 2);
+                    for (int i = 0; i < trackCount; i++)
                     {
                         var boneNode = new BinInterpNode(bin.Position, boneList[i]);
                         subnodes.Add(boneNode);
@@ -1101,17 +1115,19 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             try
             {
-                var TrackOffsets = CurrentLoadedExport.GetProperty<ArrayProperty<IntProperty>>("CompressedTrackOffsets");
-                var numFrames = CurrentLoadedExport.GetProperty<IntProperty>("NumFrames")?.Value ?? 0;
+                if (TrackOffsets is null)
+                {
+                    return subnodes;
+                }
 
                 List<string> boneList;
                 if (Pcc.Game == MEGame.UDK)
                 {
-                    boneList = ((ExportEntry)CurrentLoadedExport.Parent)?.GetProperty<ArrayProperty<NameProperty>>("TrackBoneNames")?.Select(np => $"{np}").ToList();
+                    boneList = (CurrentLoadedExport.Parent as ExportEntry)?.GetProperty<ArrayProperty<NameProperty>>("TrackBoneNames")?.Select(np => $"{np}").ToList();
                 }
                 else
                 {
-                    var animsetData = CurrentLoadedExport.GetProperty<ObjectProperty>("m_pBioAnimSetData");
+                    var animsetData = props.GetProp<ObjectProperty>("m_pBioAnimSetData");
                     //In ME2, BioAnimSetData can sometimes be in a different package. 
                     boneList = animsetData != null && Pcc.IsUExport(animsetData.Value)
                         ? Pcc.GetUExport(animsetData.Value).GetProperty<ArrayProperty<NameProperty>>("TrackBoneNames")?.Select(np => $"{np}").ToList()
@@ -1119,9 +1135,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 }
 
                 boneList ??= Enumerable.Repeat("???", TrackOffsets.Count / 4).ToList();
-                Enum.TryParse(CurrentLoadedExport.GetProperty<EnumProperty>("KeyEncodingFormat")?.Value.Name, out AnimationKeyFormat keyEncoding);
-                Enum.TryParse(CurrentLoadedExport.GetProperty<EnumProperty>("RotationCompressionFormat")?.Value.Name, out AnimationCompressionFormat rotCompression);
-                Enum.TryParse(CurrentLoadedExport.GetProperty<EnumProperty>("TranslationCompressionFormat")?.Value.Name, out AnimationCompressionFormat posCompression);
+                Enum.TryParse(keyEncodingPropName, out AnimationKeyFormat keyEncoding);
+                Enum.TryParse(props.GetProp<EnumProperty>("RotationCompressionFormat")?.Value.Name, out AnimationCompressionFormat rotCompression);
+                Enum.TryParse(props.GetProp<EnumProperty>("TranslationCompressionFormat")?.Value.Name, out AnimationCompressionFormat posCompression);
 
                 var bin = new EndianReader(new MemoryStream(data)) { Endian = Pcc.Endian };
                 bin.JumpTo(binarystart);
@@ -1141,15 +1157,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     {
                         int keySize = bin.ReadInt32();
                         int numKeys = bin.ReadInt32();
+                        string boneName = (i / 2) < boneList.Count ? boneList[i / 2] : $"Bone {i / 2}";
                         for (int j = 0; j < numKeys; j++)
                         {
                             if (keySize == 12)
                             {
-                                rawAnimDataNode.Items.Add(MakeVectorNode(bin, $"{boneList[i / 2]}, PosKey {j}"));
+                                rawAnimDataNode.Items.Add(MakeVectorNode(bin, $"{boneName}, PosKey {j}"));
                             }
                             else if (keySize == 16)
                             {
-                                rawAnimDataNode.Items.Add(MakeQuatNode(bin, $"{boneList[i / 2]}, RotKey {j}"));
+                                rawAnimDataNode.Items.Add(MakeQuatNode(bin, $"{boneName}, RotKey {j}"));
                             }
                             else
                             {
@@ -1161,7 +1178,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                 subnodes.Add(MakeInt32Node(bin, "AnimBinary length"));
                 var startOffset = bin.Position;
-                for (int i = 0; i < boneList.Count; i++)
+                int boneCount = Math.Min(boneList.Count, TrackOffsets.Count / 4);
+                for (int i = 0; i < boneCount; i++)
                 {
                     var boneNode = new BinInterpNode(bin.Position, boneList[i]);
                     subnodes.Add(boneNode);
@@ -1320,27 +1338,33 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             try
             {
+                var pcc = CurrentLoadedExport.FileRef;
+                var endian = pcc.Endian;
                 int pos = binarystart;
-                int count = BitConverter.ToInt32(data, pos);
+                if (pos < 0 || pos > data.Length - sizeof(int))
+                {
+                    return subnodes;
+                }
+                int count = EndianReader.ToInt32(data, pos, endian);
                 subnodes.Add(new BinInterpNode
                 {
                     Header = $"{(pos - binarystart):X4} count: {count}",
                     Offset = pos,
+                    Length = 4
                 });
                 pos += 4;
-                for (int i = 0; i < count && pos < data.Length; i++)
+                for (int i = 0; i < count && pos <= data.Length - 24; i++)
                 {
-                    int nameRef = BitConverter.ToInt32(data, pos);
-                    int nameIdx = BitConverter.ToInt32(data, pos + 4);
-                    Guid guid = new Guid(data.Skip(pos + 8).Take(16).ToArray());
+                    int nameRef = EndianReader.ToInt32(data, pos, endian);
+                    int nameIdx = EndianReader.ToInt32(data, pos + 4, endian);
+                    Guid guid = EndianReader.ToGuid(data.AsSpan(pos + 8, 16), endian);
                     subnodes.Add(new BinInterpNode
                     {
-                        Header = $"{(pos - binarystart):X4} {new NameReference(CurrentLoadedExport.FileRef.GetNameEntry(nameRef), nameIdx).Instanced}: {{{guid}}}",
+                        Header = $"{(pos - binarystart):X4} {new NameReference(pcc.GetNameEntry(nameRef), nameIdx).Instanced}: {{{guid}}}",
                         Offset = pos,
-
+                        Length = 8,
                         Tag = NodeType.StructLeafName
                     });
-                    //Debug.WriteLine($"{pos:X4} {new NameReference(CurrentLoadedExport.FileRef.getNameEntry(nameRef), nameIdx).Instanced}: {{{guid}}}");
                     pos += 24;
                 }
             }
@@ -1662,7 +1686,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                                             {
                                                 //SirCxyrtyx: This is a color, but is serialized as an FQuantizedSHVectorRGB, a vector of colored, quantized spherical harmonic coefficients.
                                                 //Conversion to ARGB is possible, but devilishly tricky. Let me know if this is something that's actually needed
-                                                new BinInterpNode(bin.Position, $"Ambient Radiance? : {bin.ReadToBuffer(39)}"){ Length = 39}
+                                                new BinInterpNode(bin.Position, $"Ambient Radiance? : {Convert.ToHexString(bin.ReadToBuffer(39))}"){ Length = 39}
                                             })
                                         }
                                     })
@@ -1683,6 +1707,31 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     item.Items.Add(MakeFloatNode(bin, "PrecomputedVisibilityCellSizeZ"));
                     item.Items.Add(MakeInt32Node(bin, "PrecomputedVisibilityCellBucketSizeXY"));
                     item.Items.Add(MakeInt32Node(bin, "PrecomputedVisibilityNumCellBuckets"));
+                    item.Items.Add(MakeArrayNode(bin, "PrecomputedVisibilityCellBuckets", i => new BinInterpNode(bin.Position, $"Bucket {i}")
+                    {
+                        Items =
+                        {
+                            MakeInt32Node(bin, "CellDataSize"),
+                            MakeArrayNode(bin, "Cells", j => new BinInterpNode(bin.Position, $"Cell {j}")
+                            {
+                                Items =
+                                {
+                                    MakeVectorNode(bin, "Min"),
+                                    MakeUInt16Node(bin, "ChunkIndex"),
+                                    MakeUInt16Node(bin, "DataOffset")
+                                }
+                            }),
+                            MakeArrayNode(bin, "CellDataChunks", j => new BinInterpNode(bin.Position, $"Chunk {j}")
+                            {
+                                Items =
+                                {
+                                    MakeBoolIntNode(bin, "bCompressed"),
+                                    MakeInt32Node(bin, "UncompressedSize"),
+                                    MakeByteArrayNode(bin, "Data")
+                                }
+                            })
+                        }
+                    }));
 
                     item = new BinInterpNode(bin.Position, "PrecomputedVolumeDistanceField")
                     {
@@ -1696,7 +1745,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     item.Items.Add(MakeInt32Node(bin, "VolumeSizeY"));
                     item.Items.Add(MakeInt32Node(bin, "VolumeSizeZ"));
                     item.Items.Add(MakeArrayNode(bin, "Data", x=> MakeColorNode(bin, $"Color[{x}]")));
-                    item.Items.Add(MakeInt32Node(bin, "UDKUnknown"));
 
                 }
 
@@ -1721,7 +1769,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
              *  
              */
             var subnodes = new List<ITreeItem>();
-            if (!CurrentLoadedExport.HasStack)
+            if (binarystart >= data.Length)
             {
                 return subnodes;
             }
@@ -1795,50 +1843,39 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         }
 
 
-        private List<ITreeItem> StartGenericScan(byte[] data, ref int binarystart)
+        private List<ITreeItem> StartGenericScan(byte[] data, ref int binarystart, InterpreterMode? modeOverride = null, int? byteShiftOverride = null)
         {
-            binarystart = ByteShiftUpDownValue.Value + binarystart;
+            int byteShift = byteShiftOverride ?? ByteShiftUpDownValue.GetValueOrDefault();
+            var mode = modeOverride ?? interpreterMode;
+            binarystart = byteShift + binarystart;
             var subnodes = new List<ITreeItem>();
 
-            if (binarystart >= data.Length)
+            if (binarystart < 0 || binarystart >= data.Length)
             {
                 return subnodes;
             }
             try
             {
+                var pcc = CurrentLoadedExport.FileRef;
+                var endian = pcc.Endian;
                 int binarypos = binarystart;
 
-                //binarypos += 0x1C; //Skip ??? and GUID
-                //int guid = BitConverter.ToInt32(data, binarypos);
-                /*int num1 = BitConverter.ToInt32(data, binarypos);
-                TreeNode node = new TreeNode($"0x{binarypos:X4} ???: {num1.ToString());
-                subnodes.Add(node);
-                binarypos += 4;
-                int num2 = BitConverter.ToInt32(data, binarypos);
-                node = new TreeNode($"0x{binarypos:X4} Count: {num2.ToString());
-                subnodes.Add(node);
-                binarypos += 4;
-                */
-                int datasize = 4;
-                if (interpreterMode == InterpreterMode.Names)
-                {
-                    datasize = 8;
-                }
+                int datasize = mode == InterpreterMode.Names ? 8 : 4;
 
                 while (binarypos <= data.Length - datasize)
                 {
                     string nodeText = $"0x{binarypos:X4} : ";
-                    var node = new BinInterpNode();
+                    var node = new BinInterpNode { Length = datasize };
 
-                    switch (interpreterMode)
+                    switch (mode)
                     {
                         case InterpreterMode.Objects:
                             {
-                                int val = EndianReader.ToInt32(data, binarypos, Pcc.Endian);
+                                int val = EndianReader.ToInt32(data, binarypos, endian);
                                 string name = $"0x{binarypos:X6}: {val}";
-                                if (CurrentLoadedExport.FileRef.IsEntry(val) && CurrentLoadedExport.FileRef.GetEntry(val) is IEntry ent)
+                                if (pcc.IsEntry(val))
                                 {
-                                    name += " " + CurrentLoadedExport.FileRef.GetEntryString(val);
+                                    name += " " + pcc.GetEntryString(val);
                                 }
 
                                 nodeText = name;
@@ -1847,10 +1884,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             }
                         case InterpreterMode.Names:
                             {
-                                int val = BitConverter.ToInt32(data, binarypos);
-                                if (val > 0 && val <= CurrentLoadedExport.FileRef.NameCount)
+                                int val = EndianReader.ToInt32(data, binarypos, endian);
+                                if (pcc.IsName(val))
                                 {
-                                    nodeText += $"{val,-14}{CurrentLoadedExport.FileRef.GetNameEntry(val)}";
+                                    nodeText += $"{val,-14}{pcc.GetNameEntry(val)}";
                                 }
                                 else
                                 {
@@ -1861,14 +1898,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             }
                         case InterpreterMode.Floats:
                             {
-                                float val = BitConverter.ToSingle(data, binarypos);
+                                float val = EndianReader.ToSingle(data, binarypos, endian);
                                 nodeText += val.ToString();
                                 node.Tag = NodeType.StructLeafFloat;
                                 break;
                             }
                         case InterpreterMode.Integers:
                             {
-                                int val = BitConverter.ToInt32(data, binarypos);
+                                int val = EndianReader.ToInt32(data, binarypos, endian);
                                 nodeText += val.ToString();
                                 node.Tag = NodeType.StructLeafInt;
                                 break;

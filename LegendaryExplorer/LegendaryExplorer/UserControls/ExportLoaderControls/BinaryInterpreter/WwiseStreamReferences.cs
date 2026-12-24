@@ -12,8 +12,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls;
 
 public partial class BinaryInterpreterWPF
 {
-    private readonly Dictionary<uint, ExportEntry> WwiseStreamIdMap = [];
-
     private Visibility _wwiseStreamFilterVisibility = Visibility.Collapsed;
     public Visibility WwiseStreamFilterVisibility
     {
@@ -34,16 +32,21 @@ public partial class BinaryInterpreterWPF
         }
     }
 
-    private void BuildWwiseStreamIdMap()
+    private static Dictionary<uint, ExportEntry> BuildWwiseStreamIdMap(IMEPackage pcc)
     {
-        WwiseStreamIdMap.Clear();
-        foreach (ExportEntry stream in Pcc.Exports.Where(export => export.ClassName == "WwiseStream"))
+        var map = new Dictionary<uint, ExportEntry>();
+        if (pcc is null)
         {
-            if (stream.GetProperty<IntProperty>("Id") is { } idProperty)
+            return map;
+        }
+        foreach (ExportEntry stream in pcc.Exports)
+        {
+            if (stream.ClassName == "WwiseStream" && stream.GetProperty<IntProperty>("Id") is { } idProperty)
             {
-                WwiseStreamIdMap.TryAdd(unchecked((uint)idProperty.Value), stream);
+                map.TryAdd(unchecked((uint)idProperty.Value), stream);
             }
         }
+        return map;
     }
 
     internal static void AttachWwiseStreamReference(BinInterpNode node, ExportEntry stream, bool includeStreamPathInHeader = false)
@@ -88,23 +91,41 @@ public partial class BinaryInterpreterWPF
 
     private void ApplyWwiseStreamFilter()
     {
+        if (TreeViewItems.Count == 0)
+        {
+            return;
+        }
+
+        string trimmedFilter = WwiseStreamFilterText?.Trim();
+        bool hasFilter = !string.IsNullOrEmpty(trimmedFilter);
         foreach (BinInterpNode root in TreeViewItems)
         {
-            ApplyWwiseStreamFilter(root, WwiseStreamFilterText);
+            ApplyWwiseStreamFilter(root, trimmedFilter, hasFilter);
         }
     }
 
-    private static void ApplyWwiseStreamFilter(BinInterpNode node, string filterText)
+    private static void ApplyWwiseStreamFilter(BinInterpNode node, string trimmedFilter, bool hasFilter)
     {
-        node.IsVisible = !node.IsWwiseStreamReference
-                         || WwiseHelper.MatchesWwiseStreamTlkFilter(
-                             node.WwiseStreamTlkId,
-                             node.WwiseStreamSubtitle,
-                             filterText);
+        bool visible = !hasFilter
+                       || !node.IsWwiseStreamReference
+                       || WwiseHelper.MatchesWwiseStreamTlkFilter(
+                           node.WwiseStreamTlkId,
+                           node.WwiseStreamSubtitle,
+                           trimmedFilter);
+        node.IsVisible = visible;
 
-        foreach (BinInterpNode child in node.Items.OfType<BinInterpNode>())
+        if (!visible && node.IsWwiseStreamReference)
         {
-            ApplyWwiseStreamFilter(child, filterText);
+            return;
+        }
+
+        var items = node.Items;
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (items[i] is BinInterpNode child)
+            {
+                ApplyWwiseStreamFilter(child, trimmedFilter, hasFilter);
+            }
         }
     }
 

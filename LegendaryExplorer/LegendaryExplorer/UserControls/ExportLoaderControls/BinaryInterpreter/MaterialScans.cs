@@ -26,11 +26,19 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 bin.JumpTo(binarystart);
                 if (Pcc.Game == MEGame.UDK)
                 {
-                    nodes.Add(MakeInt32Node(bin, "Number of material resources"));
+                    nodes.Add(MakeInt32Node(bin, "QualityMask", out int qualityMask));
+                    if ((qualityMask & 1) != 0)
+                    {
+                        nodes.Add(MakeMaterialResourceNode(bin, "Material Resource"));
+                    }
+                    if ((qualityMask & 2) != 0)
+                    {
+                        nodes.Add(MakeMaterialResourceNode(bin, "2nd Material Resource"));
+                    }
                 }
-                nodes.Add(MakeMaterialResourceNode(bin, "Material Resource"));
-                if (Pcc.Game != MEGame.UDK)
+                else
                 {
+                    nodes.Add(MakeMaterialResourceNode(bin, "Material Resource"));
                     nodes.Add(MakeMaterialResourceNode(bin, "2nd Material Resource"));
                 }
             }
@@ -54,10 +62,27 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 var bin = new EndianReader(new MemoryStream(data)) { Endian = CurrentLoadedExport.FileRef.Endian };
                 bin.JumpTo(binarystart);
 
-                nodes.Add(MakeMaterialResourceNode(bin, "Material Resource"));
-                nodes.Add(ReadFStaticParameterSet(bin));
-                nodes.Add(MakeMaterialResourceNode(bin, "2nd Material Resource"));
-                nodes.Add(ReadFStaticParameterSet(bin));
+                if (Pcc.Game == MEGame.UDK)
+                {
+                    nodes.Add(MakeInt32Node(bin, "QualityMask", out int qualityMask));
+                    if ((qualityMask & 1) != 0)
+                    {
+                        nodes.Add(MakeMaterialResourceNode(bin, "Material Resource"));
+                        nodes.Add(ReadFStaticParameterSet(bin));
+                    }
+                    if ((qualityMask & 2) != 0)
+                    {
+                        nodes.Add(MakeMaterialResourceNode(bin, "2nd Material Resource"));
+                        nodes.Add(ReadFStaticParameterSet(bin));
+                    }
+                }
+                else
+                {
+                    nodes.Add(MakeMaterialResourceNode(bin, "Material Resource"));
+                    nodes.Add(ReadFStaticParameterSet(bin));
+                    nodes.Add(MakeMaterialResourceNode(bin, "2nd Material Resource"));
+                    nodes.Add(ReadFStaticParameterSet(bin));
+                }
             }
             catch (Exception ex)
             {
@@ -169,7 +194,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return result;
         }
 
-        private BinInterpNode MakeMaterialResourceNode(EndianReader bin, string name, Dictionary<Guid, string> materialGuidMap = null)
+        private BinInterpNode MakeMaterialResourceNode(EndianReader bin, string name, Dictionary<Guid, string> materialGuidMap = null, bool isTerrainMaterial = false)
         {
             BinInterpNode node = new BinInterpNode(bin.Position, name)
             {
@@ -277,7 +302,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     }
                 }
 
-                if (Pcc.Game == MEGame.UDK)
+                if (Pcc.Game == MEGame.UDK && !isTerrainMaterial)
                 {
                     nodes.Add(MakeInt32Node(bin, "BlendModeOverrideValue"));
                     nodes.Add(MakeInt32Node(bin, "bIsBlendModeOverrided"));
@@ -360,11 +385,25 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     break;
                 case "FMaterialUniformExpressionFlipbookParameter":
                     node.Items.Add(MakeInt32Node(bin, "Index (1 = scale, 2 = offset)"));
-                    node.Items.Add(MakeEntryNode(bin, "TextureIndex", Pcc));
+                    if (Pcc.Game >= MEGame.ME3)
+                    {
+                        node.Items.Add(MakeInt32Node(bin, "TextureIndex"));
+                    }
+                    else
+                    {
+                        node.Items.Add(MakeTextureEntryNode(bin, "TextureIndex"));
+                    }
                     break;
                 case "FMaterialUniformExpressionTextureParameter":
                     node.Items.Add(new BinInterpNode(bin.Position, $"ParameterName: {bin.ReadNameReference(Pcc).Instanced}"));
-                    node.Items.Add(MakeInt32Node(bin, "TextureIndex"));
+                    if (Pcc.Game >= MEGame.ME3)
+                    {
+                        node.Items.Add(MakeInt32Node(bin, "TextureIndex"));
+                    }
+                    else
+                    {
+                        node.Items.Add(MakeTextureEntryNode(bin, "TextureIndex"));
+                    }
                     break;
                 case "FMaterialUniformExpressionTime":
                     //intentionally left blank. outputs current scene time, has no parameters

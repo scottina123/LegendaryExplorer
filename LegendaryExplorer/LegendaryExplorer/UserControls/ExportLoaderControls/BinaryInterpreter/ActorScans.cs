@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using LegendaryExplorer.Misc;
@@ -13,6 +14,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls;
 
 public partial class BinaryInterpreterWPF
 {
+#if DEBUG
+    private static readonly ConcurrentDictionary<MEGame, Dictionary<Guid, string>> TerrainMaterialGuidMapCache = new();
+#endif
+
     private List<ITreeItem> StartStaticMeshCollectionActorScan(byte[] data, ref int binarystart)
     {
         var subnodes = new List<ITreeItem>();
@@ -21,6 +26,10 @@ public partial class BinaryInterpreterWPF
             //get a list of staticmesh stuff from the props.
             var smacitems = new List<IEntry>();
             var props = CurrentLoadedExport.GetProperty<ArrayProperty<ObjectProperty>>("StaticMeshComponents");
+            if (props is null || props.Count == 0)
+            {
+                return subnodes;
+            }
 
             foreach (var prop in props)
             {
@@ -74,13 +83,15 @@ public partial class BinaryInterpreterWPF
                 subnodes.Add(smcanode);
 
                 //Read nodes
+                var endian = CurrentLoadedExport.FileRef.Endian;
                 for (int i = 0; i < 16; i++)
                 {
-                    float smcadata = BitConverter.ToSingle(data, start);
+                    float smcadata = EndianReader.ToSingle(data, start, endian);
                     BinInterpNode node = new BinInterpNode
                     {
                         Tag = NodeType.StructLeafFloat,
-                        Header = start.ToString("X4")
+                        Header = start.ToString("X4"),
+                        Length = 4
                     };
 
                     //TODO: Figure out what the rest of these mean
@@ -163,12 +174,16 @@ public partial class BinaryInterpreterWPF
         var subnodes = new List<ITreeItem>();
         try
         {
-            var materialMapFile = Path.Combine(AppDirectories.ObjectDatabasesFolder, $"{CurrentLoadedExport.Game}MaterialMap.json");
             Dictionary<Guid, string> materialGuidMap = null;
-            if (File.Exists(materialMapFile))
+#if DEBUG
+            materialGuidMap = TerrainMaterialGuidMapCache.GetOrAdd(CurrentLoadedExport.Game, game =>
             {
-                materialGuidMap = JsonConvert.DeserializeObject<Dictionary<Guid, string>>(File.ReadAllText(materialMapFile));
-            }
+                var materialMapFile = Path.Combine(AppDirectories.ObjectDatabasesFolder, $"{game}MaterialMap.json");
+                return File.Exists(materialMapFile)
+                    ? JsonConvert.DeserializeObject<Dictionary<Guid, string>>(File.ReadAllText(materialMapFile))
+                    : null;
+            });
+#endif
             var bin = new EndianReader(new MemoryStream(data)) { Endian = CurrentLoadedExport.FileRef.Endian };
             bin.JumpTo(binarystart);
 
@@ -180,7 +195,7 @@ public partial class BinaryInterpreterWPF
             {
                 subnodes.Add(MakeArrayNode(bin, "CachedTerrainMaterials", i =>
                 {
-                    var node = MakeMaterialResourceNode(bin, $"{i}", materialGuidMap);
+                    var node = MakeMaterialResourceNode(bin, $"{i}", materialGuidMap, isTerrainMaterial: true);
 
                     node.Items.Add(MakeEntryNode(bin, "Terrain", Pcc));
                     node.Items.Add(new BinInterpNode(bin.Position, "Mask")
@@ -238,6 +253,10 @@ public partial class BinaryInterpreterWPF
             //get a list of lightcomponents from the props.
             var slcaitems = new List<IEntry>();
             var props = CurrentLoadedExport.GetProperty<ArrayProperty<ObjectProperty>>("LightComponents");
+            if (props is null || props.Count == 0)
+            {
+                return subnodes;
+            }
 
             foreach (var prop in props)
             {
@@ -279,13 +298,15 @@ public partial class BinaryInterpreterWPF
                 subnodes.Add(slcanode);
 
                 //Read nodes
+                var endian = CurrentLoadedExport.FileRef.Endian;
                 for (int i = 0; i < 16; i++)
                 {
-                    float slcadata = BitConverter.ToSingle(data, start);
+                    float slcadata = EndianReader.ToSingle(data, start, endian);
                     BinInterpNode node = new BinInterpNode
                     {
                         Tag = NodeType.StructLeafFloat,
-                        Header = start.ToString("X4")
+                        Header = start.ToString("X4"),
+                        Length = 4
                     };
 
                     //TODO: Figure out what the rest of these mean

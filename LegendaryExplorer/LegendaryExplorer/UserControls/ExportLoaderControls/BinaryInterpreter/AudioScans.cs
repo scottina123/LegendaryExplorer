@@ -14,25 +14,42 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls;
 
 public partial class BinaryInterpreterWPF
 {
-    private List<ITreeItem> ReadISACTPair(byte[] data, ref int binarystart, int pairStart)
+    private List<ITreeItem> ReadISACTPair(byte[] data, ref int binarystart, int pairStart, int maxLength = -1)
     {
         int offset = pairStart;
-
         var subnodes = new List<ITreeItem>();
+        if (offset < 0 || offset > data.Length - sizeof(int))
+        {
+            return subnodes;
+        }
+
         // ISB Offset
-        var isbOffset = BitConverter.ToInt32(data, offset);
+        var isbOffset = EndianReader.ToInt32(data, offset, CurrentLoadedExport.FileRef.Endian);
         var node = new BinInterpNode
         {
-            Header = $"0x{offset:X5} ISB file offset: 0x{isbOffset:X8} (0x{(isbOffset + pairStart):X8} in binary)",
+            Header = $"0x{offset:X5} ISB file offset: 0x{isbOffset:X8} (0x{((long)isbOffset + pairStart):X8} in binary)",
             Offset = offset,
+            Length = 4,
             Tag = NodeType.StructLeafInt
         };
         subnodes.Add(node);
 
+        int sliceLength = maxLength > 0 ? Math.Min(maxLength, data.Length - offset) : data.Length - offset;
+        if (sliceLength <= 4)
+        {
+            return subnodes;
+        }
+
         // Offset is not incremented here as this method reads paired data which includes the offset
-        var isactBankPair = ISACTHelper.GetPairedBanks(data[offset..]);
-        subnodes.Add(MakeISACTBankNode(isactBankPair.ICBBank, offset));
-        subnodes.Add(MakeISACTBankNode(isactBankPair.ISBBank, offset));
+        var isactBankPair = ISACTHelper.GetPairedBanks(data.AsSpan(offset, sliceLength).ToArray());
+        if (isactBankPair.ICBBank is not null)
+        {
+            subnodes.Add(MakeISACTBankNode(isactBankPair.ICBBank, offset));
+        }
+        if (isactBankPair.ISBBank is not null)
+        {
+            subnodes.Add(MakeISACTBankNode(isactBankPair.ISBBank, offset));
+        }
 
         return subnodes;
     }
@@ -66,54 +83,6 @@ public partial class BinaryInterpreterWPF
         else
         {
             parent.Items.Add(new BinInterpNode(bc.ChunkDataStartOffset - 8 + binOffset, bc.ToChunkDisplay()));
-        }
-    }
-
-    private ITreeItem ReadISACTNode(Stream inStream, string title, int size)
-    {
-        var pos = inStream.Position - 8;
-        switch (title)
-        {
-            case "snde":
-                // not a section?
-                inStream.Position -= 4;
-                return null;
-            case "qcnt":
-            {
-                // reads number of integers based on 2 * size / 8
-                // Don't really care about this so just gonna skip 8
-                inStream.Position += 8;
-                // This is not actually a length... I guess?
-                return new BinInterpNode(pos, $"{title} (Sound Queue... something): {size}");
-            }
-            case "titl":
-            {
-                return new BinInterpNode(pos, $"{title} (Title): {inStream.ReadStringUnicodeNull(size)}");
-            }
-            case "indx":
-            {
-                return new BinInterpNode(pos, $"{title} (Index): {inStream.ReadInt32()}");
-            }
-            case "geix":
-            {
-                return new BinInterpNode(pos, $"{title} (???): {inStream.ReadInt32()}");
-            }
-            case "trks":
-            {
-                return new BinInterpNode(pos, $"{title} (Track count?): {inStream.ReadInt32()}");
-            }
-            case "gbst":
-                return new BinInterpNode(pos, $"{title} (???): {inStream.ReadFloat()}");
-            case "tmcd":
-            case "dtmp":
-            case "dtsg":
-                return new BinInterpNode(pos, $"{title} (???): {inStream.ReadInt32()}");
-            default:
-            {
-                var n = new BinInterpNode(pos, $"{title}, length {size}");
-                inStream.Skip(size);
-                return n;
-            }
         }
     }
 
@@ -196,18 +165,20 @@ public partial class BinaryInterpreterWPF
         try
         {
             // Is this right for LE3?
+            var endian = CurrentLoadedExport.FileRef.Endian;
             if (CurrentLoadedExport.FileRef.Game.IsGame3() || CurrentLoadedExport.FileRef.Platform == MEPackage.GamePlatform.PS3)
             {
-                int count = EndianReader.ToInt32(data, binarystart, CurrentLoadedExport.FileRef.Endian);
-                subnodes.Add(new BinInterpNode { Header = $"0x{binarystart:X4} Count: {count.ToString()}", Offset = binarystart });
+                int count = EndianReader.ToInt32(data, binarystart, endian);
+                subnodes.Add(new BinInterpNode { Header = $"0x{binarystart:X4} Count: {count}", Offset = binarystart, Length = 4 });
                 binarystart += 4; //+ int
                 for (int i = 0; i < count; i++)
                 {
                     string nodeText = $"0x{binarystart:X4} ";
-                    int val = EndianReader.ToInt32(data, binarystart, CurrentLoadedExport.FileRef.Endian);
+                    int val = EndianReader.ToInt32(data, binarystart, endian);
                     string name = val.ToString();
                     ExportEntry referencedStream = null;
-                    if (Pcc.GetEntry(val) is ExportEntry exp)
+                    var entry = Pcc.GetEntry(val);
+                    if (entry is ExportEntry exp)
                     {
                         nodeText += $"{i}: {name} {exp.InstancedFullPath} ({exp.ClassName})";
                         if (exp.ClassName == "WwiseStream")
@@ -215,44 +186,45 @@ public partial class BinaryInterpreterWPF
                             referencedStream = exp;
                         }
                     }
-                    else if (Pcc.GetEntry(val) is ImportEntry imp)
+                    else if (entry is ImportEntry imp)
                     {
                         nodeText += $"{i}: {name} {imp.InstancedFullPath} ({imp.ClassName})";
+                    }
+                    else
+                    {
+                        nodeText += $"{i}: {name} Null";
                     }
 
                     var referenceNode = new BinInterpNode
                     {
                         Header = nodeText,
                         Tag = NodeType.StructLeafObject,
-                        Offset = binarystart
+                        Offset = binarystart,
+                        Length = 4
                     };
                     AttachWwiseStreamReference(referenceNode, referencedStream);
                     subnodes.Add(referenceNode);
                     binarystart += 4;
-                    /*
-                        int objectindex = BitConverter.ToInt32(data, binarypos);
-                        IEntry obj = pcc.getEntry(objectindex);
-                        string nodeValue = obj.GetFullPath;
-                        node.Tag = nodeType.StructLeafObject;
-                        */
                 }
             }
             else if (CurrentLoadedExport.FileRef.Game == MEGame.ME2 && CurrentLoadedExport.FileRef.Platform != MEPackage.GamePlatform.PS3)
             {
-                var wwiseID = data.Skip(binarystart).Take(4).ToArray();
+                uint wwiseEventId = EndianReader.ToUInt32(data, binarystart, endian);
                 subnodes.Add(new BinInterpNode
                 {
-                    Header = $"0x{binarystart:X4} WwiseEventID: {wwiseID[0]:X2}{wwiseID[1]:X2}{wwiseID[2]:X2}{wwiseID[3]:X2}",
+                    Header = $"0x{binarystart:X4} WwiseEventID: {wwiseEventId} (0x{wwiseEventId:X8})",
                     Tag = NodeType.Unknown,
-                    Offset = binarystart
+                    Offset = binarystart,
+                    Length = 4
                 });
                 binarystart += 4;
 
-                int count = EndianReader.ToInt32(data, binarystart, CurrentLoadedExport.FileRef.Endian);
+                int count = EndianReader.ToInt32(data, binarystart, endian);
                 var Streams = new BinInterpNode
                 {
                     Header = $"0x{binarystart:X4} Link Count: {count}",
                     Offset = binarystart,
+                    Length = 4,
                     Tag = NodeType.StructLeafInt
                 };
                 binarystart += 4;
@@ -260,42 +232,46 @@ public partial class BinaryInterpreterWPF
 
                 for (int s = 0; s < count; s++)
                 {
-                    int bankcount = EndianReader.ToInt32(data, binarystart, CurrentLoadedExport.FileRef.Endian);
+                    int bankcount = EndianReader.ToInt32(data, binarystart, endian);
                     subnodes.Add(new BinInterpNode
                     {
                         Header = $"0x{binarystart:X4} BankCount: {bankcount}",
                         Tag = NodeType.StructLeafInt,
-                        Offset = binarystart
+                        Offset = binarystart,
+                        Length = 4
                     });
                     binarystart += 4;
                     for (int b = 0; b < bankcount; b++)
                     {
-                        int bank = EndianReader.ToInt32(data, binarystart, CurrentLoadedExport.FileRef.Endian);
+                        int bank = EndianReader.ToInt32(data, binarystart, endian);
                         subnodes.Add(new BinInterpNode
                         {
                             Header = $"0x{binarystart:X4} WwiseBank: {bank} {CurrentLoadedExport.FileRef.GetEntryString(bank)}",
                             Tag = NodeType.StructLeafObject,
-                            Offset = binarystart
+                            Offset = binarystart,
+                            Length = 4
                         });
                         binarystart += 4;
                     }
 
-                    int streamcount = EndianReader.ToInt32(data, binarystart, CurrentLoadedExport.FileRef.Endian);
+                    int streamcount = EndianReader.ToInt32(data, binarystart, endian);
                     subnodes.Add(new BinInterpNode
                     {
                         Header = $"0x{binarystart:X4} StreamCount: {streamcount}",
                         Tag = NodeType.StructLeafInt,
-                        Offset = binarystart
+                        Offset = binarystart,
+                        Length = 4
                     });
                     binarystart += 4;
                     for (int w = 0; w < streamcount; w++)
                     {
-                        int wwstream = EndianReader.ToInt32(data, binarystart, CurrentLoadedExport.FileRef.Endian);
+                        int wwstream = EndianReader.ToInt32(data, binarystart, endian);
                         var streamNode = new BinInterpNode
                         {
                             Header = $"0x{binarystart:X4} WwiseStream: {wwstream} {CurrentLoadedExport.FileRef.GetEntryString(wwstream)}",
                             Tag = NodeType.StructLeafObject,
-                            Offset = binarystart
+                            Offset = binarystart,
+                            Length = 4
                         };
                         AttachWwiseStreamReference(streamNode, CurrentLoadedExport.FileRef.GetEntry(wwstream) as ExportEntry);
                         subnodes.Add(streamNode);
@@ -303,10 +279,10 @@ public partial class BinaryInterpreterWPF
                     }
                 }
             }
-            else if (CurrentLoadedExport.Game.IsLEGame())
+            else if (CurrentLoadedExport.Game == MEGame.LE2)
             {
-                int count = EndianReader.ToInt32(data, binarystart, CurrentLoadedExport.FileRef.Endian);
-                subnodes.Add(new BinInterpNode { Header = $"0x{binarystart:X4} EventID: {count} (0x{count:X8})", Offset = binarystart });
+                uint eventId = EndianReader.ToUInt32(data, binarystart, endian);
+                subnodes.Add(new BinInterpNode { Header = $"0x{binarystart:X4} EventID: {eventId} (0x{eventId:X8})", Offset = binarystart, Length = 4 });
             }
             else
             {
@@ -336,43 +312,57 @@ public partial class BinaryInterpreterWPF
                 subnodes.Add(new BinInterpNode(bin.Position, $"Unknown int 2: {bin.ReadInt32()}"));
             }
 
-            subnodes.Add(new BinInterpNode(bin.Position, $"BulkDataFlags: {(EBulkDataFlags)bin.ReadUInt32()}"));
-            subnodes.Add(new BinInterpNode(bin.Position, $"Element Count: {count = bin.ReadInt32()}"));
+            static int GetInlineBulkSize(EBulkDataFlags flags, int sizeOnDisk) =>
+                (flags & (EBulkDataFlags.BULKDATA_StoreInSeparateFile | EBulkDataFlags.BULKDATA_Unused)) != 0 ? 0 : sizeOnDisk;
 
-            subnodes.Add(MakeInt32Node(bin, "BulkDataSizeOnDisk"));
+            EBulkDataFlags flags = (EBulkDataFlags)bin.ReadUInt32();
+            subnodes.Add(new BinInterpNode(bin.Position - 4, $"BulkDataFlags: {flags}") { Length = 4 });
+            subnodes.Add(new BinInterpNode(bin.Position, $"Element Count: {count = bin.ReadInt32()}") { Length = 4 });
+
+            subnodes.Add(MakeInt32Node(bin, "BulkDataSizeOnDisk", out int sizeOnDisk));
             subnodes.Add(MakeUInt32HexNode(bin, "BulkDataOffsetInFile"));
-            var rawDataNode = new BinInterpNode(bin.Position, count > 0 ? "RawData (Embedded Non-Streaming Audio)" : "RawData (None, Streaming Audio)") { Length = count, IsExpanded = true };
+            int inlineRawSize = GetInlineBulkSize(flags, sizeOnDisk);
+            var rawDataNode = new BinInterpNode(bin.Position, inlineRawSize > 0 ? "RawData (Embedded Non-Streaming Audio)" : "RawData (None, Streaming Audio)") { Length = Math.Max(0, inlineRawSize), IsExpanded = true };
             subnodes.Add(rawDataNode);
 
-            if (count > 0)
+            if (inlineRawSize > 0)
             {
-                rawDataNode.Items.AddRange(ReadISACTPair(data, ref binarystart, (int)bin.Position));
+                if (Pcc.Game.IsGame1() && (flags & EBulkDataFlags.BULKDATA_SerializeCompressed) == 0)
+                {
+                    rawDataNode.Items.AddRange(ReadISACTPair(data, ref binarystart, (int)bin.Position, inlineRawSize));
+                }
+                SafeSkip(bin, inlineRawSize);
             }
-            bin.Skip(count);
 
             if (Pcc.Game.IsLEGame())
             {
-                subnodes.Add(new BinInterpNode(bin.Position, $"Unknown int 3: {bin.ReadInt32()}"));
+                subnodes.Add(new BinInterpNode(bin.Position, $"Unknown int 3: {bin.ReadInt32()}") { Length = 4 });
             }
-            subnodes.Add(new BinInterpNode(bin.Position, $"BulkDataFlags: {(EBulkDataFlags)bin.ReadUInt32()}"));
-            subnodes.Add(new BinInterpNode(bin.Position, $"Element Count: {count = bin.ReadInt32()}"));
-            subnodes.Add(MakeInt32Node(bin, "BulkDataSizeOnDisk"));
+            flags = (EBulkDataFlags)bin.ReadUInt32();
+            subnodes.Add(new BinInterpNode(bin.Position - 4, $"BulkDataFlags: {flags}") { Length = 4 });
+            subnodes.Add(new BinInterpNode(bin.Position, $"Element Count: {count = bin.ReadInt32()}") { Length = 4 });
+            subnodes.Add(MakeInt32Node(bin, "BulkDataSizeOnDisk", out sizeOnDisk));
             subnodes.Add(MakeUInt32HexNode(bin, "BulkDataOffsetInFile"));
-            subnodes.Add(new BinInterpNode(bin.Position, "CompressedPCData") { Length = count });
-            bin.Skip(count);
+            int inlinePcSize = GetInlineBulkSize(flags, sizeOnDisk);
+            subnodes.Add(new BinInterpNode(bin.Position, "CompressedPCData") { Length = Math.Max(0, inlinePcSize) });
+            if (inlinePcSize > 0) SafeSkip(bin, inlinePcSize);
 
-            subnodes.Add(new BinInterpNode(bin.Position, $"BulkDataFlags: {(EBulkDataFlags)bin.ReadUInt32()}"));
-            subnodes.Add(new BinInterpNode(bin.Position, $"Element Count: {count = bin.ReadInt32()}"));
-            subnodes.Add(MakeInt32Node(bin, "BulkDataSizeOnDisk"));
+            flags = (EBulkDataFlags)bin.ReadUInt32();
+            subnodes.Add(new BinInterpNode(bin.Position - 4, $"BulkDataFlags: {flags}") { Length = 4 });
+            subnodes.Add(new BinInterpNode(bin.Position, $"Element Count: {count = bin.ReadInt32()}") { Length = 4 });
+            subnodes.Add(MakeInt32Node(bin, "BulkDataSizeOnDisk", out sizeOnDisk));
             subnodes.Add(MakeUInt32HexNode(bin, "BulkDataOffsetInFile"));
-            subnodes.Add(new BinInterpNode(bin.Position, "CompressedXbox360Data") { Length = count });
-            bin.Skip(count);
+            int inlineXboxSize = GetInlineBulkSize(flags, sizeOnDisk);
+            subnodes.Add(new BinInterpNode(bin.Position, "CompressedXbox360Data") { Length = Math.Max(0, inlineXboxSize) });
+            if (inlineXboxSize > 0) SafeSkip(bin, inlineXboxSize);
 
-            subnodes.Add(new BinInterpNode(bin.Position, $"BulkDataFlags: {(EBulkDataFlags)bin.ReadUInt32()}"));
-            subnodes.Add(new BinInterpNode(bin.Position, $"Element Count: {count = bin.ReadInt32()}"));
-            subnodes.Add(MakeInt32Node(bin, "BulkDataSizeOnDisk"));
+            flags = (EBulkDataFlags)bin.ReadUInt32();
+            subnodes.Add(new BinInterpNode(bin.Position - 4, $"BulkDataFlags: {flags}") { Length = 4 });
+            subnodes.Add(new BinInterpNode(bin.Position, $"Element Count: {count = bin.ReadInt32()}") { Length = 4 });
+            subnodes.Add(MakeInt32Node(bin, "BulkDataSizeOnDisk", out sizeOnDisk));
             subnodes.Add(MakeUInt32HexNode(bin, "BulkDataOffsetInFile"));
-            subnodes.Add(new BinInterpNode(bin.Position, "CompressedPS3Data") { Length = count });
+            int inlinePs3Size = GetInlineBulkSize(flags, sizeOnDisk);
+            subnodes.Add(new BinInterpNode(bin.Position, "CompressedPS3Data") { Length = Math.Max(0, inlinePs3Size) });
         }
         catch (Exception ex)
         {
@@ -387,18 +377,26 @@ public partial class BinaryInterpreterWPF
         try
         {
             int offset = binarystart;
+            if (offset < 0 || offset > data.Length - sizeof(int))
+            {
+                return subnodes;
+            }
 
             // Size of the entire data to follow
-            int numBytesOfStreamingData = BitConverter.ToInt32(data, offset);
+            int numBytesOfStreamingData = EndianReader.ToInt32(data, offset, CurrentLoadedExport.FileRef.Endian);
             subnodes.Add(new BinInterpNode
             {
                 Header = $"0x{offset:X5} Streaming Data Size: {numBytesOfStreamingData}",
                 Offset = offset,
+                Length = 4,
                 Tag = NodeType.StructLeafInt
             });
             offset += 4;
 
-            subnodes.AddRange(ReadISACTPair(data, ref binarystart, offset));
+            if (numBytesOfStreamingData > 0)
+            {
+                subnodes.AddRange(ReadISACTPair(data, ref binarystart, offset, numBytesOfStreamingData));
+            }
         }
         catch (Exception ex)
         {

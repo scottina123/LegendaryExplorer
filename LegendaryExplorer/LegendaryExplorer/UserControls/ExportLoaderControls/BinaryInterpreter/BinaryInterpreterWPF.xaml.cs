@@ -207,13 +207,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void CopyGuid()
         {
-            if (BinaryInterpreter_TreeView.SelectedItem is BinInterpNode b)
+            if (CurrentLoadedExport is not { } export || BinaryInterpreter_TreeView.SelectedItem is not BinInterpNode b)
             {
-                // How to use DataReadOnly here?
-                var stream = new EndianReader(new MemoryStream(CurrentLoadedExport.Data));
-                stream.Seek(b.GetPos(), SeekOrigin.Begin);
-                var g = stream.ReadGuid();
+                return;
+            }
+            int pos = b.Offset;
+            var data = export.DataReadOnly;
+            if (pos < 0 || pos > data.Length - 16)
+            {
+                return;
+            }
+            var g = EndianReader.ToGuid(data.Slice(pos, 16), export.FileRef.Endian);
+            try
+            {
                 Clipboard.SetText(g.ToString().Replace(" ", ""));
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Binary Interpreter: Could not copy GUID to clipboard: {ex.Message}");
             }
         }
 
@@ -313,35 +324,56 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void OpenInPackageEditor()
         {
+            if (CurrentLoadedExport is null)
+            {
+                return;
+            }
             if (BinaryInterpreter_TreeView.SelectedItem is BinInterpNode b && IsObjectNodeType(b))
             {
-                int index = b.UIndexValue == 0 ? b.GetObjectRefValue(CurrentLoadedExport) : b.UIndexValue;
-                if (CurrentLoadedExport.FileRef.IsEntry(index))
+                if (GetReferenceEntry(b) is { } entry)
                 {
                     var p = new PackageEditorWindow();
                     p.Show();
-                    p.LoadFile(CurrentLoadedExport.FileRef.FilePath, index);
-                    p.Activate(); //bring to front  
+                    if (!string.IsNullOrEmpty(entry.FileRef.FilePath))
+                    {
+                        p.LoadFile(entry.FileRef.FilePath, entry.UIndex);
+                    }
+                    else
+                    {
+                        p.LoadEntry(entry);
+                    }
+                    p.Activate(); //bring to front
                 }
             }
         }
 
         private void FindDefinitionOfImport()
         {
+            if (CurrentLoadedExport is null)
+            {
+                return;
+            }
             if (BinaryInterpreter_TreeView.SelectedItem is BinInterpNode b && IsImportObjectNodeType(b))
             {
-                if (CurrentLoadedExport.FileRef.IsEntry(b.UIndexValue))
+                if (GetReferenceEntry(b) is ImportEntry import)
                 {
-                    int index = b.UIndexValue == 0 ? b.GetObjectRefValue(CurrentLoadedExport) : b.UIndexValue;
-                    var import = CurrentLoadedExport.FileRef.GetImport(index);
                     if (HostingControl is not null)
                     {
                         HostingControl.IsBusy = true;
                         HostingControl.BusyText = "Attempting to find source of import...";
                     }
-                    Task.Run(() => EntryImporter.ResolveImport(import, new PackageCache())).ContinueWithOnUIThread(prevTask =>
+                    Task.Run(() =>
+                    {
+                        using var cache = new PackageCache();
+                        return EntryImporter.ResolveImport(import, cache);
+                    }).ContinueWithOnUIThread(prevTask =>
                     {
                         if (HostingControl is not null) HostingControl.IsBusy = false;
+                        if (prevTask.IsFaulted)
+                        {
+                            MessageBox.Show($"Failed to resolve import definition: {prevTask.Exception?.GetBaseException().Message}");
+                            return;
+                        }
                         if (prevTask.Result is ExportEntry res)
                         {
                             var pwpf = new PackageEditorWindow();
@@ -361,10 +393,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private bool IsImportObjectNodeType(object nodeobj)
         {
+            if (CurrentLoadedExport is null)
+            {
+                return false;
+            }
             if (nodeobj is BinInterpNode b && IsObjectNodeType(nodeobj))
             {
-                int index = b.UIndexValue == 0 ? b.GetObjectRefValue(CurrentLoadedExport) : b.UIndexValue;
-                return CurrentLoadedExport.FileRef.IsImport(index);
+                return GetReferenceEntry(b) is ImportEntry;
             }
             return false;
         }
@@ -383,12 +418,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void CopyFileOffsetToClipboard(object obj)
         {
-            Clipboard.SetText(SelectedFileOffset);
+            if (string.IsNullOrEmpty(SelectedFileOffset))
+            {
+                return;
+            }
+            try
+            {
+                Clipboard.SetText(SelectedFileOffset);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Binary Interpreter: Could not copy file offset to clipboard: {ex.Message}");
+            }
         }
 
         private bool OffsetIsSelected(object obj)
         {
-            return BinaryInterpreter_Hexbox.SelectionStart >= 0;
+            return BinaryInterpreter_Hexbox?.SelectionStart >= 0 && !string.IsNullOrEmpty(SelectedFileOffset);
         }
         #endregion
 
@@ -520,6 +566,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
+        private IMEPackage PreviousLoadedFileRef;
         private int PreviousLoadedUIndex = -1;
         private string PreviousSelectedTreePath;
         private readonly HashSet<string> PreviousExpandedTreePaths = [];
@@ -530,6 +577,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private int referenceSelectionVersion;
         private int binaryScanVersion;
         private bool isBinaryScanRunning;
+        private DispatcherTimer _deferredGcTimer;
+        private bool _isLoadedInitialized;
 
         public override void LoadExport(ExportEntry exportEntry)
         {
@@ -540,21 +589,28 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 InlineNameChoices = null;
             }
-            bool isReloadingCurrentExport = CurrentLoadedExport?.FileRef == exportEntry.FileRef && CurrentLoadedExport.UIndex == exportEntry.UIndex;
+            bool isReloadingCurrentExport = ReferenceEquals(CurrentLoadedExport?.FileRef, exportEntry.FileRef) && CurrentLoadedExport.UIndex == exportEntry.UIndex;
             if (!isReloadingCurrentExport)
             {
                 PreviousSelectedTreePath = null;
+                ClearPendingInlineEditorRestore();
             }
             PreviousExpandedTreePaths.Clear();
             LoadingNewData = true;
             ByteShift_UpDown.Value = 0;
             if (CurrentLoadedExport != null)
             {
+                PreviousLoadedFileRef = CurrentLoadedExport.FileRef;
                 PreviousLoadedUIndex = CurrentLoadedExport.UIndex;
                 if (isReloadingCurrentExport)
                 {
                     CaptureTreeState();
                 }
+            }
+            else
+            {
+                PreviousLoadedFileRef = null;
+                PreviousLoadedUIndex = -1;
             }
 
             CurrentLoadedExport = exportEntry;
@@ -581,6 +637,36 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private string GetTreePath(BinInterpNode target)
         {
+            if (target is null)
+            {
+                return null;
+            }
+
+            // O(depth) bottom-up traversal when Parent links are populated.
+            var indices = new Stack<int>();
+            ITreeItem current = target;
+            while (current.Parent is BinInterpNode parent)
+            {
+                int childIndex = parent.Items.IndexOf(current);
+                if (childIndex < 0)
+                {
+                    indices.Clear();
+                    break;
+                }
+                indices.Push(childIndex);
+                current = parent;
+            }
+
+            if (current.Parent is null)
+            {
+                int rootIndex = current is BinInterpNode rootNode ? TreeViewItems.IndexOf(rootNode) : -1;
+                if (rootIndex >= 0)
+                {
+                    indices.Push(rootIndex);
+                    return string.Join('/', indices);
+                }
+            }
+
             for (int i = 0; i < TreeViewItems.Count; i++)
             {
                 if (TryGetTreePath(TreeViewItems[i], target, i.ToString(), out string path))
@@ -623,30 +709,32 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
             int scanVersion = ++binaryScanVersion;
             var scannedExport = CurrentLoadedExport;
+            var scanMode = interpreterMode;
+            int scanByteShift = ByteShiftUpDownValue.GetValueOrDefault();
             isBinaryScanRunning = true;
             OnDemand_Title_TextBlock.Text = "Parsing binary";
             OnDemand_Subtext_TextBlock.Text = "Please wait";
             ParseBinary_Button.Visibility = Visibility.Collapsed;
             ParseBinary_Spinner.Visibility = Visibility.Visible;
-            BinaryInterpreter_Hexbox.ByteProvider = CurrentLoadedExport.GetByteProvider();
+            BinaryInterpreter_Hexbox.ByteProvider = scannedExport.GetByteProvider();
             hb1_SelectionChanged(BinaryInterpreter_Hexbox, EventArgs.Empty);//reassigning the ByteProvider won't trigger this, leaving old info in statusbar
             int binarystart = 0;
-            if (CurrentLoadedExport.ClassName != "Class")
+            if (scannedExport.ClassName != "Class")
             {
-                binarystart = CurrentLoadedExport.propsEnd();
+                binarystart = scannedExport.propsEnd();
             }
 
             //top node will always be of this element type.
             var topLevelTree = new BinInterpNode
             {
-                Header = $"{binarystart:X4} : {CurrentLoadedExport.InstancedFullPath} - Binary start",
+                Header = $"{binarystart:X4} : {scannedExport.InstancedFullPath} - Binary start",
                 Tag = NodeType.Root,
                 Offset = binarystart,
                 IsExpanded = true
             };
             //BinaryInterpreter_TreeView.Items.Add(topLevelTree);
 
-            Task.Run(() => PerformScanBackground(topLevelTree, binarystart))
+            Task.Run(() => PerformScanBackground(scannedExport, topLevelTree, binarystart, scanMode, scanByteShift))
                 .ContinueWithOnUIThread(prevTask =>
                 {
                     if (scanVersion != binaryScanVersion || !ReferenceEquals(CurrentLoadedExport, scannedExport))
@@ -654,16 +742,32 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         return;
                     }
                     isBinaryScanRunning = false;
-                    var result = prevTask.Result;
+                    BinInterpNode result;
+                    bool isGenericScan = false;
+                    if (prevTask.IsFaulted)
+                    {
+                        topLevelTree.Items.Add(new BinInterpNode(prevTask.Exception?.GetBaseException().FlattenException() ?? "Error parsing binary data."));
+                        result = topLevelTree;
+                    }
+                    else
+                    {
+                        (result, isGenericScan) = prevTask.Result;
+                    }
+
+                    GenericEditorSetVisibility = isGenericScan ? Visibility.Visible : Visibility.Collapsed;
                     OnDemand_Panel.Visibility = Visibility.Collapsed;
                     LoadedContent_Panel.Visibility = Visibility.Visible;
                     InitializeInlineEditors(result);
-                    bool isReloadingSameExport = PreviousLoadedUIndex == CurrentLoadedExport?.UIndex;
+                    bool isReloadingSameExport = ReferenceEquals(PreviousLoadedFileRef, scannedExport.FileRef)
+                                                 && PreviousLoadedUIndex == scannedExport.UIndex;
                     _suppressTextureSelectionChanged = isReloadingSameExport;
                     try
                     {
                         TreeViewItems.Replace(result);
-                        ApplyWwiseStreamFilter();
+                        if (!string.IsNullOrWhiteSpace(WwiseStreamFilterText))
+                        {
+                            ApplyWwiseStreamFilter();
+                        }
                     }
                     finally
                     {
@@ -827,64 +931,149 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             e.Handled = true;
         }
 
+        private static void WireParentLinks(BinInterpNode node)
+        {
+            var items = node.Items;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i] is BinInterpNode child)
+                {
+                    child.Parent = node;
+                    WireParentLinks(child);
+                }
+            }
+        }
+
         private void InitializeInlineEditors(BinInterpNode node)
         {
-            if (node.IsInlineEditable)
+            if (node is null || CurrentLoadedExport is null)
+            {
+                return;
+            }
+
+            if (node.IsInlineEditable && !node.IsInlineEditing)
             {
                 BeginInlineEdit(node);
             }
 
-            foreach (BinInterpNode child in node.Items.OfType<BinInterpNode>())
+            node.OnExpandedInitializeChildren = InitializeChildInlineEditorsOnExpand;
+
+            if (node.IsExpanded)
             {
-                child.Parent = node;
-                InitializeInlineEditors(child);
+                InitializeDirectChildrenInlineEditors(node);
             }
+        }
+
+        private void InitializeChildInlineEditorsOnExpand(BinInterpNode node)
+        {
+            if (CurrentLoadedExport is null)
+            {
+                return;
+            }
+            InitializeDirectChildrenInlineEditors(node);
+        }
+
+        private void InitializeDirectChildrenInlineEditors(BinInterpNode node)
+        {
+            if (node.AreChildInlineEditorsInitialized)
+            {
+                return;
+            }
+
+            node.AreChildInlineEditorsInitialized = true;
+            var items = node.Items;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i] is BinInterpNode child)
+                {
+                    child.Parent = node;
+                    InitializeInlineEditors(child);
+                }
+            }
+        }
+
+        private IReadOnlyList<IndexedName> GetSharedNameChoices()
+        {
+            if (ParentNameList is not null)
+            {
+                return ParentNameList;
+            }
+            if (CurrentLoadedExport?.FileRef is not { } package)
+            {
+                return [];
+            }
+            if (InlineNameChoices is null || InlineNameChoices.Count != package.Names.Count)
+            {
+                InlineNameChoices = package.Names.Select((name, index) => new IndexedName(index, name)).ToList();
+            }
+            return InlineNameChoices;
         }
 
         private void BeginInlineEdit(BinInterpNode node)
         {
-            int offset = node.GetPos();
-            var data = CurrentLoadedExport.DataReadOnly;
+            if (node is null || CurrentLoadedExport is not { } export)
+            {
+                return;
+            }
+
+            int offset = node.Offset;
+            var data = export.DataReadOnly;
+            var endian = export.FileRef.Endian;
             switch (node.Tag)
             {
                 case NodeType.ArrayLeafInt:
                 case NodeType.StructLeafInt:
-                    node.InlineEditorValue = EndianReader.ToInt32(data, offset, CurrentLoadedExport.FileRef.Endian).ToString();
+                    if (offset < 0 || offset > data.Length - sizeof(int)) return;
+                    node.InlineEditorValue = EndianReader.ToInt32(data, offset, endian).ToString();
                     break;
                 case NodeType.ArrayLeafFloat:
                 case NodeType.StructLeafFloat:
-                    node.InlineEditorValue = EndianReader.ToSingle(data, offset, CurrentLoadedExport.FileRef.Endian).ToString();
+                    if (offset < 0 || offset > data.Length - sizeof(float)) return;
+                    node.InlineEditorValue = EndianReader.ToSingle(data, offset, endian).ToString();
                     break;
                 case NodeType.ArrayLeafBool:
+                    if (offset < 0 || offset >= data.Length) return;
                     node.InlineEditorValue = (data[offset] != 0).ToString();
                     break;
                 case NodeType.StructLeafBool:
-                    node.InlineEditorValue = (EndianReader.ToInt32(data, offset, CurrentLoadedExport.FileRef.Endian) != 0).ToString();
+                    if (offset < 0 || offset > data.Length - sizeof(int)) return;
+                    node.InlineEditorValue = (EndianReader.ToInt32(data, offset, endian) != 0).ToString();
                     break;
                 case NodeType.ArrayLeafByte:
                 case NodeType.StructLeafByte:
+                    if (offset < 0 || offset >= data.Length) return;
                     node.InlineEditorValue = data[offset].ToString();
                     break;
                 case NodeType.Guid:
-                    node.InlineEditorValue = EndianReader.ToGuid(data.Slice(offset, 16), CurrentLoadedExport.FileRef.Endian).ToString();
+                    if (offset < 0 || offset > data.Length - 16) return;
+                    node.InlineEditorValue = EndianReader.ToGuid(data.Slice(offset, 16), endian).ToString();
                     break;
                 case NodeType.ArrayLeafObject:
                 case NodeType.StructLeafObject:
-                    int objectIndex = node.MaterialTexture?.ReadIndex()
-                        ?? EndianReader.ToInt32(data, offset, CurrentLoadedExport.FileRef.Endian);
-                    node.InlineObjectIndexValue = objectIndex.ToString();
-                    node.InlineObjectDisplayValue = GetInlineObjectDisplayText(objectIndex);
+                    int objectIndex;
+                    if (node.MaterialTexture is { } matTex)
+                    {
+                        objectIndex = matTex.ReadIndex();
+                        node.InlineObjectIndexValue = objectIndex.ToString();
+                        node.InlineObjectDisplayValue = objectIndex == 0 ? "None" : matTex.Material.FileRef.GetEntryString(objectIndex);
+                    }
+                    else
+                    {
+                        if (offset < 0 || offset > data.Length - sizeof(int)) return;
+                        objectIndex = EndianReader.ToInt32(data, offset, endian);
+                        node.InlineObjectIndexValue = objectIndex.ToString();
+                        node.InlineObjectDisplayValue = GetInlineObjectDisplayText(objectIndex);
+                    }
                     break;
                 case NodeType.ArrayLeafName:
                 case NodeType.ArrayLeafEnum:
                 case NodeType.StructLeafName:
                 case NodeType.StructLeafEnum:
-                    int nameIndex = EndianReader.ToInt32(data, offset, CurrentLoadedExport.FileRef.Endian);
-                    int nameNumber = EndianReader.ToInt32(data, offset + 4, CurrentLoadedExport.FileRef.Endian);
-                    node.InlineNameChoices = ParentNameList is not null
-                        ? ParentNameList
-                        : InlineNameChoices ??= CurrentLoadedExport.FileRef.Names.Select((name, index) => new IndexedName(index, name)).ToList();
-                    node.InlineNameValue = CurrentLoadedExport.FileRef.GetNameEntry(nameIndex);
+                    if (offset < 0 || offset > data.Length - 8) return;
+                    int nameIndex = EndianReader.ToInt32(data, offset, endian);
+                    int nameNumber = EndianReader.ToInt32(data, offset + 4, endian);
+                    node.InlineNameChoices = GetSharedNameChoices();
+                    node.InlineNameValue = export.FileRef.GetNameEntry(nameIndex);
                     node.InlineNameIndexValue = nameNumber.ToString();
                     break;
             }
@@ -894,14 +1083,20 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private string GetInlineObjectDisplayText(int objectIndex)
         {
-            return objectIndex == 0 ? "None" : CurrentLoadedExport.FileRef.GetEntryString(objectIndex);
+            if (CurrentLoadedExport?.FileRef is not { } package)
+            {
+                return "None";
+            }
+            return objectIndex == 0 ? "None" : package.GetEntryString(objectIndex);
         }
 
         private void InlineObjectIndex_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (sender is FrameworkElement { Tag: BinInterpNode node } && int.TryParse(node.InlineObjectIndexValue, out int objectIndex))
             {
-                node.InlineObjectDisplayValue = GetInlineObjectDisplayText(objectIndex);
+                node.InlineObjectDisplayValue = node.MaterialTexture is { } matTex
+                    ? (objectIndex == 0 ? "None" : matTex.Material.FileRef.GetEntryString(objectIndex))
+                    : GetInlineObjectDisplayText(objectIndex);
             }
         }
 
@@ -1028,7 +1223,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void InlineEditor_Loaded(object sender, RoutedEventArgs e)
         {
-            if (sender is not FrameworkElement { DataContext: BinInterpNode node } editor || editor.Name != PendingInlineEditorName || GetTreePath(node) != PendingInlineEditorPath)
+            if (PendingInlineEditorPath is null
+                || sender is not FrameworkElement { DataContext: BinInterpNode node } editor
+                || editor.Name != PendingInlineEditorName
+                || GetTreePath(node) != PendingInlineEditorPath)
             {
                 return;
             }
@@ -1056,30 +1254,51 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private bool TryWriteNodeValue(BinInterpNode node, string scalarValue, string objectIndexValue, string nameValue, string nameNumberValue)
         {
+            if (node is null || CurrentLoadedExport is not { } export)
+            {
+                return false;
+            }
+
             if (node.MaterialTexture is { } textureReference)
             {
-                if (!int.TryParse(objectIndexValue ?? scalarValue, out int textureIndex)
-                    || textureIndex != 0 && Pcc.GetEntry(textureIndex)?.IsA("Texture") != true)
+                var matPackage = textureReference.Material?.FileRef;
+                if (matPackage is null
+                    || !int.TryParse(objectIndexValue ?? scalarValue, out int textureIndex)
+                    || textureIndex != 0 && matPackage.GetEntry(textureIndex)?.IsA("Texture") != true)
                     return ShowInvalidInlineValue("Enter 0 or a texture entry index from this package.");
 
                 if (textureReference.ReadIndex() != textureIndex)
                 {
-                    textureReference.WriteIndex(textureIndex);
+                    try
+                    {
+                        textureReference.WriteIndex(textureIndex);
+                    }
+                    catch (Exception ex)
+                    {
+                        return ShowInvalidInlineValue(ex.Message);
+                    }
                     node.UIndexValue = textureIndex;
-                    LoadExport(CurrentLoadedExport);
+                    LoadExport(export);
                     MaterialTextureChanged?.Invoke(this, EventArgs.Empty);
                 }
                 return true;
             }
 
-            int offset = node.GetPos();
-            byte[] data = CurrentLoadedExport.Data;
-            var endian = CurrentLoadedExport.FileRef.Endian;
+            int offset = node.Offset;
+            if (offset < 0)
+            {
+                return false;
+            }
+
+            byte[] data = export.Data;
+            var endian = export.FileRef.Endian;
 
             switch (node.Tag)
             {
                 case NodeType.ArrayLeafInt:
                 case NodeType.StructLeafInt:
+                    if (offset > data.Length - sizeof(int))
+                        return ShowInvalidInlineValue("Offset is out of range of the export data.");
                     if (!int.TryParse(scalarValue, out int intValue))
                     {
                         return ShowInvalidInlineValue("Enter a valid 32-bit integer.");
@@ -1088,6 +1307,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     break;
                 case NodeType.ArrayLeafFloat:
                 case NodeType.StructLeafFloat:
+                    if (offset > data.Length - sizeof(float))
+                        return ShowInvalidInlineValue("Offset is out of range of the export data.");
                     if (!float.TryParse(scalarValue, out float floatValue))
                     {
                         return ShowInvalidInlineValue("Enter a valid floating-point value.");
@@ -1095,6 +1316,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     data.OverwriteRange(offset, EndianBitConverter.GetBytes(BitConverter.SingleToInt32Bits(floatValue), endian));
                     break;
                 case NodeType.ArrayLeafBool:
+                    if (offset >= data.Length)
+                        return ShowInvalidInlineValue("Offset is out of range of the export data.");
                     if (!bool.TryParse(scalarValue, out bool arrayBoolValue))
                     {
                         return ShowInvalidInlineValue("Enter True or False.");
@@ -1102,6 +1325,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     data[offset] = arrayBoolValue ? (byte)1 : (byte)0;
                     break;
                 case NodeType.StructLeafBool:
+                    if (offset > data.Length - sizeof(int))
+                        return ShowInvalidInlineValue("Offset is out of range of the export data.");
                     if (!bool.TryParse(scalarValue, out bool boolValue))
                     {
                         return ShowInvalidInlineValue("Enter True or False.");
@@ -1110,6 +1335,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     break;
                 case NodeType.ArrayLeafByte:
                 case NodeType.StructLeafByte:
+                    if (offset >= data.Length)
+                        return ShowInvalidInlineValue("Offset is out of range of the export data.");
                     if (!byte.TryParse(scalarValue, out byte byteValue))
                     {
                         return ShowInvalidInlineValue("Enter an integer from 0 through 255.");
@@ -1118,25 +1345,36 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     break;
                 case NodeType.ArrayLeafObject:
                 case NodeType.StructLeafObject:
+                    if (offset > data.Length - sizeof(int))
+                        return ShowInvalidInlineValue("Offset is out of range of the export data.");
                     string objectValue = objectIndexValue ?? scalarValue;
-                    if (!int.TryParse(objectValue, out int objectIndex) || objectIndex != 0 && !CurrentLoadedExport.FileRef.IsEntry(objectIndex))
+                    if (!int.TryParse(objectValue, out int objectIndex) || objectIndex != 0 && !export.FileRef.IsEntry(objectIndex))
                     {
                         return ShowInvalidInlineValue("Enter 0 or a valid entry index from this package.");
                     }
                     data.OverwriteRange(offset, EndianBitConverter.GetBytes(objectIndex, endian));
+                    node.UIndexValue = objectIndex;
                     break;
                 case NodeType.ArrayLeafName:
                 case NodeType.ArrayLeafEnum:
                 case NodeType.StructLeafName:
                 case NodeType.StructLeafEnum:
-                    if (!TryResolveInlineName(nameValue, out int nameIndex) || !int.TryParse(nameNumberValue, out int nameNumber) || nameNumber < 0)
+                    if (offset > data.Length - 8)
+                        return ShowInvalidInlineValue("Offset is out of range of the export data.");
+                    if (!int.TryParse(nameNumberValue, out int nameNumber) || nameNumber < 0)
                     {
                         return ShowInvalidInlineValue("Select a valid package name and enter a non-negative instance number.");
+                    }
+                    if (!TryResolveInlineName(nameValue, out int nameIndex))
+                    {
+                        return false;
                     }
                     data.OverwriteRange(offset, EndianBitConverter.GetBytes(nameIndex, endian));
                     data.OverwriteRange(offset + 4, EndianBitConverter.GetBytes(nameNumber, endian));
                     break;
                 case NodeType.Guid:
+                    if (offset > data.Length - 16)
+                        return ShowInvalidInlineValue("Offset is out of range of the export data.");
                     if (!Guid.TryParse(scalarValue, out Guid guidValue))
                     {
                         return ShowInvalidInlineValue("Enter a valid GUID.");
@@ -1152,13 +1390,20 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     return false;
             }
 
-            CurrentLoadedExport.Data = data;
+            export.Data = data;
             return true;
         }
 
         private bool TryResolveInlineName(string name, out int nameIndex)
         {
-            nameIndex = string.IsNullOrWhiteSpace(name) ? -1 : CurrentLoadedExport.FileRef.findName(name);
+            if (CurrentLoadedExport?.FileRef is not { } package || string.IsNullOrWhiteSpace(name))
+            {
+                nameIndex = -1;
+                ShowInvalidInlineValue("Select a valid package name and enter a non-negative instance number.");
+                return false;
+            }
+
+            nameIndex = package.findName(name);
             if (nameIndex >= 0)
             {
                 return true;
@@ -1171,7 +1416,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return false;
             }
 
-            nameIndex = CurrentLoadedExport.FileRef.FindNameOrAdd(result);
+            nameIndex = package.FindNameOrAdd(result);
+            InlineNameChoices = null;
             return true;
         }
 
@@ -1205,73 +1451,82 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
-        private BinInterpNode PerformScanBackground(BinInterpNode topLevelTree, int binarystart)
+        private (BinInterpNode Root, bool IsGenericScan) PerformScanBackground(
+            ExportEntry scannedExport,
+            BinInterpNode topLevelTree,
+            int binarystart,
+            InterpreterMode scanMode,
+            int scanByteShift)
         {
-            if (CurrentLoadedExport == null) return topLevelTree; //Could happen due to multithread
+            if (scannedExport == null) return (topLevelTree, false); //Could happen due to multithread
+            bool isGenericScan = false;
             try
             {
                 var subNodes = new List<ITreeItem>();
                 topLevelTree.Items = subNodes;
-                bool isGenericScan = false;
+                var pcc = scannedExport.FileRef;
 
                 int netIndexOffset = 0;
-                if (CurrentLoadedExport.HasStack)
+                if (scannedExport.HasStack)
                 {
                     subNodes.AddRange(StartStackScan(out netIndexOffset));
                 }
 
-
-
                 //pre-property binary
-                switch (CurrentLoadedExport.ClassName)
+                if (!scannedExport.IsDefaultObject)
                 {
-                    case "DominantSpotLightComponent":
-                    case "DominantDirectionalLightComponent":
-                        subNodes.AddRange(StartDominantLightScan());
-                        break;
+                    switch (scannedExport.ClassName)
+                    {
+                        case "DominantSpotLightComponent":
+                        case "DominantDirectionalLightComponent":
+                            subNodes.AddRange(StartDominantLightScan());
+                            break;
+                    }
                 }
 
-                if (CurrentLoadedExport.TemplateOwnerClassIdx is var toci and >= 0)
+                var dataReadOnly = scannedExport.DataReadOnly;
+                if (scannedExport.TemplateOwnerClassIdx is var toci and >= 0 && toci <= dataReadOnly.Length - sizeof(int))
                 {
-                    int n = EndianReader.ToInt32(CurrentLoadedExport.DataReadOnly[toci..], CurrentLoadedExport.FileRef.Endian);
-                    subNodes.Add(new BinInterpNode(toci, $"TemplateOwnerClass: #{n} {CurrentLoadedExport.FileRef.GetEntryString(n)}", NodeType.StructLeafObject) { Length = 4 });
-                    IEntry parent = CurrentLoadedExport.Parent;
+                    int n = EndianReader.ToInt32(dataReadOnly[toci..], pcc.Endian);
+                    subNodes.Add(new BinInterpNode(toci, $"TemplateOwnerClass: #{n} {pcc.GetEntryString(n)}", NodeType.StructLeafObject) { Length = 4 });
+                    IEntry parent = scannedExport.Parent;
                     while (parent is not null)
                     {
-                        if (parent is ExportEntry { IsDefaultObject: true })
+                        if (parent is ExportEntry { IsDefaultObject: true } && toci <= dataReadOnly.Length - 12)
                         {
-                            var dataReadOnly = CurrentLoadedExport.DataReadOnly;
-                            string templateNameString = Pcc.GetNameEntry(EndianReader.ToInt32(dataReadOnly[(toci + 4)..], CurrentLoadedExport.FileRef.Endian));
-                            var templateName = new NameReference(templateNameString, EndianReader.ToInt32(dataReadOnly[(toci + 8)..], CurrentLoadedExport.FileRef.Endian));
+                            string templateNameString = pcc.GetNameEntry(EndianReader.ToInt32(dataReadOnly[(toci + 4)..], pcc.Endian));
+                            var templateName = new NameReference(templateNameString, EndianReader.ToInt32(dataReadOnly[(toci + 8)..], pcc.Endian));
                             subNodes.Add(new BinInterpNode(toci + 4, $"TemplateName: {templateName.Instanced}", NodeType.StructLeafName) { Length = 8 });
                             break;
                         }
                         parent = parent.Parent;
                     }
                 }
-                else
+                else if (netIndexOffset >= 0 && netIndexOffset <= dataReadOnly.Length - sizeof(int))
                 {
-                    int netIndex = EndianReader.ToInt32(CurrentLoadedExport.DataReadOnly[netIndexOffset..], CurrentLoadedExport.FileRef.Endian);
+                    int netIndex = EndianReader.ToInt32(dataReadOnly[netIndexOffset..], pcc.Endian);
                     subNodes.Add(new BinInterpNode(netIndexOffset, $"NetIndex: {netIndex}", NodeType.StructLeafInt) { Length = 4 });
                 }
 
-                if (!CurrentLoadedExport.IsDefaultObject)
+                if (!scannedExport.IsDefaultObject)
                 {
-                    string className = CurrentLoadedExport.ClassName;
+                    string className = scannedExport.ClassName;
                     switch (className)
                     {
                         case "ShaderCache":
                             subNodes.AddRange(StartShaderCacheScanStream(ref binarystart));
-                            return topLevelTree;
+                            WireParentLinks(topLevelTree);
+                            return (topLevelTree, false);
                         case "ShaderCachePayload": //Consoles
                             subNodes.AddRange(StartShaderCachePayloadScanStream(ref binarystart));
-                            return topLevelTree;
+                            WireParentLinks(topLevelTree);
+                            return (topLevelTree, false);
                     }
-                    if (CurrentLoadedExport.IsA("BioPawn"))
+                    if (scannedExport.IsA("BioPawn"))
                     {
                         className = "BioPawn";
                     }
-                    var data = CurrentLoadedExport.Data;
+                    var data = scannedExport.Data;
                     switch (className)
                     {
                         case "IntProperty":
@@ -1296,8 +1551,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             subNodes.AddRange(StartBioDynamicAnimSetScan(data, ref binarystart));
                             break;
                         case "BioSquadCombat":
-                            if (CurrentLoadedExport != null &&
-                                CurrentLoadedExport.Game.IsGame1()) // Only game 1 has binary data
+                            if (scannedExport.Game.IsGame1()) // Only game 1 has binary data
                             {
                                 subNodes.AddRange(StartBioSquadCombatScan(data, ref binarystart));
                             }
@@ -1316,8 +1570,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             subNodes.AddRange(Scan_WwiseStream(data));
                             break;
                         case "WwiseBank":
-                            BuildWwiseStreamIdMap();
-                            subNodes.AddRange(new WwiseBankScans(WwiseStreamIdMap).Scan_WwiseBank(data, CurrentLoadedExport));
+                            var wwiseStreamIdMap = BuildWwiseStreamIdMap(pcc);
+                            subNodes.AddRange(new WwiseBankScans(wwiseStreamIdMap).Scan_WwiseBank(data, scannedExport));
                             break;
                         case "WwiseEvent":
                             subNodes.AddRange(Scan_WwiseEvent(data, ref binarystart));
@@ -1514,30 +1768,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             subNodes.AddRange(StartBioInertScan(data, ref binarystart));
                             break;
                         default:
-                            if (!CurrentLoadedExport.HasStack)
+                            if (!scannedExport.HasStack)
                             {
                                 isGenericScan = true;
-                                subNodes.AddRange(StartGenericScan(data, ref binarystart));
+                                subNodes.AddRange(StartGenericScan(data, ref binarystart, scanMode, scanByteShift));
                             }
 
                             break;
                     }
                 }
-                GenericEditorSetVisibility = isGenericScan ? Visibility.Visible : Visibility.Collapsed;
-                foreach (ITreeItem o in subNodes)
-                {
-                    if (o is BinInterpNode b)
-                    {
-                        b.RemoveNullNodes();
-                        b.Parent = topLevelTree;
-                    }
-                }
+                topLevelTree.RemoveNullNodes();
+                WireParentLinks(topLevelTree);
             }
             catch (Exception ex)
             {
                 topLevelTree.Items.Add(new BinInterpNode(ex.FlattenException()));
             }
-            return topLevelTree;
+            return (topLevelTree, isGenericScan);
         }
 
         private bool AttemptSelectEntryWithOffset(IEnumerable<ITreeItem> subNodes, int offset)
@@ -1567,7 +1814,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             if (closestOffset is null) return false;
             
-            if (closestOffset.Items is null) // Handle offset being inside a leaf node with no children
+            if (closestOffset.Items is null || closestOffset.Items.Count == 0) // Handle offset being inside a leaf node with no children
             {
                 closestOffset.IsProgramaticallySelecting = true;
                 closestOffset.IsSelected = true;
@@ -1694,41 +1941,53 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             binaryScanVersion++;
             isBinaryScanRunning = false;
             pendingReferenceIssue = null;
+            PreviousLoadedFileRef = null;
+            PreviousLoadedUIndex = -1;
+            PreviousSelectedTreePath = null;
+            PreviousExpandedTreePaths.Clear();
+            ClearPendingInlineEditorRestore();
             //Todo: convert to this single byteprovider and clear bytes rather than instantiating new ones.
-            BinaryInterpreter_Hexbox.ByteProvider = new ReadOptimizedByteProvider();
+            if (BinaryInterpreter_Hexbox is not null)
+            {
+                BinaryInterpreter_Hexbox.ByteProvider = new ReadOptimizedByteProvider();
+            }
             TreeViewItems.ClearEx();
             WwiseStreamFilterText = null;
             WwiseStreamFilterVisibility = Visibility.Collapsed;
+            SelectedFileOffset = null;
             if (CurrentLoadedExport != null && CurrentLoadedExport.DataSize > 20480)
             {
                 //There was likely a large amount of nodes placed onto the UI
                 //Lets free that memory once this export unloads
                 //but we wait a few seconds to let the UI release everything
                 //(Waiting for a render does not seem to release references)
-
-                Action detach = null;
-                var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
-
-                var handler = new EventHandler((s, args) =>
-                {
-                    GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-                    GC.Collect();
-                    // Note: When stop is called this DispatcherTimer handler will be GC'd (eventually). There is no need to unregister the event.
-                    timer.Stop();
-                    detach?.Invoke();
-                });
-
-                detach = () => timer.Tick -= handler; // No need for deregistering but just for safety let's do it.
-                timer.Tick += handler;
-                timer.Start();
+                ScheduleDeferredLargeExportGc();
             }
             CurrentLoadedExport = null;
             NotifySelectedTextureReferenceChanged(null);
         }
 
+        private void ScheduleDeferredLargeExportGc()
+        {
+            if (_deferredGcTimer is null)
+            {
+                _deferredGcTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+                _deferredGcTimer.Tick += DeferredGcTimer_Tick;
+            }
+            _deferredGcTimer.Stop();
+            _deferredGcTimer.Start();
+        }
+
+        private void DeferredGcTimer_Tick(object sender, EventArgs e)
+        {
+            _deferredGcTimer?.Stop();
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect();
+        }
+
         private void BinaryInterpreter_SaveHexChanges_Click(object sender, RoutedEventArgs e)
         {
-            if (BinaryInterpreter_Hexbox.ByteProvider is ReadOptimizedByteProvider provider)
+            if (CurrentLoadedExport is not null && BinaryInterpreter_Hexbox?.ByteProvider is ReadOptimizedByteProvider provider)
             {
                 CurrentLoadedExport.Data = provider.Span.ToArray();
             }
@@ -1742,144 +2001,138 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private void BinaryInterpreter_TreeViewSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
             NotifySelectedTextureReferenceChanged(BinaryInterpreter_TreeView.SelectedItem as BinInterpNode);
-            BinaryInterpreter_Hexbox.UnhighlightAll();
+            BinaryInterpreter_Hexbox?.UnhighlightAll();
             var SupportedEditorSetElements = new List<FrameworkElement>();
-            switch (BinaryInterpreter_TreeView.SelectedItem)
+            bool showSetButton = false;
+            if (CurrentLoadedExport is { } export)
             {
-                case BinInterpNode bitve:
-                    PreviousSelectedTreePath = GetTreePath(bitve) ?? PreviousSelectedTreePath;
-                    int dataOffset = bitve.Offset;
-                    if (dataOffset >= 0)
-                    {
-                        BinaryInterpreter_Hexbox.SelectionStart = dataOffset;
-                        BinaryInterpreter_Hexbox.SelectionLength = 1;
-                        if (bitve.Length > 0)
+                var data = export.DataReadOnly;
+                var endian = export.FileRef.Endian;
+                switch (BinaryInterpreter_TreeView.SelectedItem)
+                {
+                    case BinInterpNode bitve:
+                        PreviousSelectedTreePath = GetTreePath(bitve) ?? PreviousSelectedTreePath;
+                        int dataOffset = bitve.Offset;
+                        if (dataOffset >= 0 && BinaryInterpreter_Hexbox is not null)
                         {
-                            BinaryInterpreter_Hexbox.Highlight(dataOffset, bitve.Length);
+                            BinaryInterpreter_Hexbox.SelectionStart = dataOffset;
+                            BinaryInterpreter_Hexbox.SelectionLength = 1;
+                            if (bitve.Length > 0)
+                            {
+                                BinaryInterpreter_Hexbox.Highlight(dataOffset, bitve.Length);
+                            }
                         }
-                    }
-                    switch (bitve.Tag)
-                    {
-                        case NodeType.ArrayLeafObject:
-                        case NodeType.StructLeafObject:
-                            if (dataOffset >= 0)
-                            {
-                                Value_TextBox.Text = EndianReader.ToInt32(CurrentLoadedExport.DataReadOnly, dataOffset, CurrentLoadedExport.FileRef.Endian).ToString();
-                                SupportedEditorSetElements.Add(Value_TextBox);
-                                SupportedEditorSetElements.Add(ParsedValue_TextBlock);
-                            }
-                            break;
-                        case NodeType.StructLeafName:
-                            TextSearch.SetTextPath(Value_ComboBox, "Name");
-                            Value_ComboBox.IsEditable = true;
-
-                            if (ParentNameList == null)
-                            {
-                                var indexedList = new List<object>();
-                                for (int i = 0; i < CurrentLoadedExport.FileRef.Names.Count; i++)
-                                {
-                                    string nr = CurrentLoadedExport.FileRef.Names[i];
-                                    indexedList.Add(new IndexedName(i, nr));
-                                }
-                                Value_ComboBox.ItemsSource = indexedList;
-                            }
-                            else
-                            {
-                                Value_ComboBox.ItemsSource = ParentNameList;
-                            }
-                            int nameIdx = EndianReader.ToInt32(CurrentLoadedExport.DataReadOnly, dataOffset, CurrentLoadedExport.FileRef.Endian);
-                            int nameValueIndex = EndianReader.ToInt32(CurrentLoadedExport.DataReadOnly, dataOffset + 4, CurrentLoadedExport.FileRef.Endian);
-                            string nameStr = CurrentLoadedExport.FileRef.GetNameEntry(nameIdx);
-                            if (nameStr != "")
-                            {
-                                Value_ComboBox.SelectedIndex = nameIdx;
-                                NameIndex_TextBox.Text = nameValueIndex.ToString();
-                            }
-                            else
-                            {
-                                Value_ComboBox.SelectedIndex = -1;
-                                NameIndex_TextBox.Text = "";
-                            }
-                            SupportedEditorSetElements.Add(Value_ComboBox);
-                            SupportedEditorSetElements.Add(NameIndexPrefix_TextBlock);
-                            SupportedEditorSetElements.Add(NameIndex_TextBox);
-                            break;
-                        case NodeType.StructLeafInt:
-                            //Todo: We can add different nodeTypes to trigger different ParsedValue parsers, 
-                            //such as IntOffset. Enter in int, parse as hex
-                            Value_TextBox.Text = EndianReader.ToInt32(CurrentLoadedExport.DataReadOnly, dataOffset, CurrentLoadedExport.FileRef.Endian).ToString();
-                            SupportedEditorSetElements.Add(Value_TextBox);
-                            break;
-                        case NodeType.StructLeafFloat:
-                            Value_TextBox.Text = EndianReader.ToSingle(CurrentLoadedExport.DataReadOnly, dataOffset, CurrentLoadedExport.FileRef.Endian).ToString();
-                            SupportedEditorSetElements.Add(Value_TextBox);
-                            break;
-                        case NodeType.Guid:
-                            Value_TextBox.Text = EndianReader.ToGuid(CurrentLoadedExport.DataReadOnly.Slice(dataOffset, 16), CurrentLoadedExport.FileRef.Endian).ToString();
-                            SupportedEditorSetElements.Add(Value_TextBox);
-                            break;
-                    }
-                    if (bitve.ArrayAddAlgorithm != BinInterpNode.ArrayPropertyChildAddAlgorithm.None)
-                    {
-                        AddArrayCount ??= 1;
-                        AddArrayCount_UpDown.Value = AddArrayCount;
-                        SupportedEditorSetElements.Add(AddArrayCount_UpDown);
-                        SupportedEditorSetElements.Add(AddArrayElement_Button);
-                        SupportedEditorSetElements.Add(EditorSet_Separator_LeftsideArray);
-                    }
-                    break;
-                case UPropertyTreeViewEntry uptve:
-                    if (uptve.Property != null)
-                    {
-                        var hexPos = uptve.Property.ValueOffset;
-                        BinaryInterpreter_Hexbox.SelectionStart = hexPos;
-                        BinaryInterpreter_Hexbox.SelectionLength = 1; //maybe change
-                        switch (uptve.Property)
+                        switch (bitve.Tag)
                         {
-                            //case NoneProperty np:
-                            //    Interpreter_Hexbox.Highlight(newSelectedItem.Property.ValueOffset - 4, 8);
-                            //    return;
-                            //case StructProperty sp:
-                            //    break;
-                            case ObjectProperty op:
-                            case FloatProperty fp:
-                            case IntProperty ip:
+                            case NodeType.ArrayLeafObject:
+                            case NodeType.StructLeafObject:
+                                if (dataOffset >= 0 && dataOffset <= data.Length - sizeof(int))
                                 {
-                                    if (uptve.UPParent.Property is StructProperty { IsImmutable: true })
-                                    {
-                                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset, 4);
-                                        return;
-                                    }
-                                    if (uptve.UPParent.Property is ArrayProperty<IntProperty> or ArrayProperty<FloatProperty> or ArrayProperty<ObjectProperty>)
-                                    {
-                                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset, 4);
-                                        return;
-                                    }
-                                }
-                                //otherwise use the default
-                                break;
-                            case NameProperty np:
-                                {
-                                    if (uptve.UPParent.Property is StructProperty { IsImmutable: true })
-                                    {
-                                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset, 8);
-                                        return;
-                                    }
-                                    if (uptve.UPParent.Property is ArrayProperty<NameProperty>)
-                                    {
-                                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset, 8);
-                                        return;
-                                    }
+                                    int objIdx = EndianReader.ToInt32(data, dataOffset, endian);
+                                    Value_TextBox.Text = objIdx.ToString();
+                                    ParsedValue_TextBlock.Text = GetInlineObjectDisplayText(objIdx);
+                                    SupportedEditorSetElements.Add(Value_TextBox);
+                                    SupportedEditorSetElements.Add(ParsedValue_TextBlock);
+                                    showSetButton = true;
                                 }
                                 break;
-                                //case EnumProperty ep:
-                                //    BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset - 32, uptve.Property.GetLength(CurrentLoadedExport.FileRef));
-                                //    return;
-                        }
+                            case NodeType.StructLeafName:
+                                if (dataOffset >= 0 && dataOffset <= data.Length - 8)
+                                {
+                                    TextSearch.SetTextPath(Value_ComboBox, "Name");
+                                    Value_ComboBox.IsEditable = true;
+                                    Value_ComboBox.ItemsSource = GetSharedNameChoices();
 
-                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.StartOffset, uptve.Property.GetLength(CurrentLoadedExport.FileRef));
-                    }
-                    break;
+                                    int nameIdx = EndianReader.ToInt32(data, dataOffset, endian);
+                                    int nameValueIndex = EndianReader.ToInt32(data, dataOffset + 4, endian);
+                                    if (export.FileRef.IsName(nameIdx))
+                                    {
+                                        Value_ComboBox.SelectedIndex = nameIdx;
+                                        NameIndex_TextBox.Text = nameValueIndex.ToString();
+                                    }
+                                    else
+                                    {
+                                        Value_ComboBox.SelectedIndex = -1;
+                                        NameIndex_TextBox.Text = "";
+                                    }
+                                    SupportedEditorSetElements.Add(Value_ComboBox);
+                                    SupportedEditorSetElements.Add(NameIndexPrefix_TextBlock);
+                                    SupportedEditorSetElements.Add(NameIndex_TextBox);
+                                    showSetButton = true;
+                                }
+                                break;
+                            case NodeType.StructLeafInt:
+                                //Todo: We can add different nodeTypes to trigger different ParsedValue parsers, 
+                                //such as IntOffset. Enter in int, parse as hex
+                                if (dataOffset >= 0 && dataOffset <= data.Length - sizeof(int))
+                                {
+                                    Value_TextBox.Text = EndianReader.ToInt32(data, dataOffset, endian).ToString();
+                                    SupportedEditorSetElements.Add(Value_TextBox);
+                                    showSetButton = true;
+                                }
+                                break;
+                            case NodeType.StructLeafFloat:
+                                if (dataOffset >= 0 && dataOffset <= data.Length - sizeof(float))
+                                {
+                                    Value_TextBox.Text = EndianReader.ToSingle(data, dataOffset, endian).ToString();
+                                    SupportedEditorSetElements.Add(Value_TextBox);
+                                    showSetButton = true;
+                                }
+                                break;
+                            case NodeType.Guid:
+                                if (dataOffset >= 0 && dataOffset <= data.Length - 16)
+                                {
+                                    Value_TextBox.Text = EndianReader.ToGuid(data.Slice(dataOffset, 16), endian).ToString();
+                                    SupportedEditorSetElements.Add(Value_TextBox);
+                                    showSetButton = true;
+                                }
+                                break;
+                        }
+                        if (bitve.ArrayAddAlgorithm != BinInterpNode.ArrayPropertyChildAddAlgorithm.None)
+                        {
+                            AddArrayCount ??= 1;
+                            AddArrayCount_UpDown.Value = AddArrayCount;
+                            SupportedEditorSetElements.Add(AddArrayCount_UpDown);
+                            SupportedEditorSetElements.Add(AddArrayElement_Button);
+                            SupportedEditorSetElements.Add(EditorSet_Separator_LeftsideArray);
+                        }
+                        break;
+                    case UPropertyTreeViewEntry uptve:
+                        if (uptve.Property != null && BinaryInterpreter_Hexbox is not null)
+                        {
+                            var hexPos = uptve.Property.ValueOffset;
+                            BinaryInterpreter_Hexbox.SelectionStart = hexPos;
+                            BinaryInterpreter_Hexbox.SelectionLength = 1; //maybe change
+                            bool highlighted = false;
+                            switch (uptve.Property)
+                            {
+                                case ObjectProperty:
+                                case FloatProperty:
+                                case IntProperty:
+                                    if (uptve.UPParent?.Property is StructProperty { IsImmutable: true }
+                                        or ArrayProperty<IntProperty> or ArrayProperty<FloatProperty> or ArrayProperty<ObjectProperty>)
+                                    {
+                                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset, 4);
+                                        highlighted = true;
+                                    }
+                                    break;
+                                case NameProperty _:
+                                    if (uptve.UPParent?.Property is StructProperty { IsImmutable: true }
+                                        or ArrayProperty<NameProperty>)
+                                    {
+                                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset, 8);
+                                        highlighted = true;
+                                    }
+                                    break;
+                            }
+
+                            if (!highlighted)
+                            {
+                                BinaryInterpreter_Hexbox.Highlight(uptve.Property.StartOffset, uptve.Property.GetLength(export.FileRef));
+                            }
+                        }
+                        break;
+                }
             }
 
             //Hide the non-used controls
@@ -1888,7 +2141,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 fe.Visibility = SupportedEditorSetElements.Contains(fe) ? Visibility.Visible : Visibility.Collapsed;
             }
             EditorSet_Separator.Visibility = SupportedEditorSetElements.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            Set_Button.Visibility = SupportedEditorSetElements.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Set_Button.Visibility = showSetButton ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void BinaryInterpreter_TreeView_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
@@ -1910,8 +2163,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void BinaryInterpreter_Loaded(object sender, RoutedEventArgs e)
         {
-            this.bind(HexBoxMinWidthProperty, BinaryInterpreter_Hexbox, nameof(BinaryInterpreter_Hexbox.MinimumContentWidth));
-            this.bind(HexBoxMaxWidthProperty, BinaryInterpreter_Hexbox, nameof(BinaryInterpreter_Hexbox.MaximumContentWidth));
+            if (BinaryInterpreter_Hexbox is null)
+            {
+                return;
+            }
+            if (!_isLoadedInitialized)
+            {
+                _isLoadedInitialized = true;
+                this.bind(HexBoxMinWidthProperty, BinaryInterpreter_Hexbox, nameof(BinaryInterpreter_Hexbox.MinimumContentWidth));
+                this.bind(HexBoxMaxWidthProperty, BinaryInterpreter_Hexbox, nameof(BinaryInterpreter_Hexbox.MaximumContentWidth));
+            }
 
             BinaryInterpreter_Hexbox.InsertActiveChanged -= BinaryInterpreter_Hexbox_InsertActiveChanged;
             BinaryInterpreter_Hexbox.InsertActiveChanged += BinaryInterpreter_Hexbox_InsertActiveChanged;
@@ -1919,45 +2180,61 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void BinaryInterpreter_Hexbox_InsertActiveChanged(object sender, EventArgs e)
         {
-            ToggleInsertMode_Button.IsChecked = BinaryInterpreter_Hexbox.InsertActive;
+            if (BinaryInterpreter_Hexbox is not null)
+            {
+                ToggleInsertMode_Button.IsChecked = BinaryInterpreter_Hexbox.InsertActive;
+            }
         }
 
         private void ToggleInsertMode_Click(object sender, RoutedEventArgs e)
         {
-            BinaryInterpreter_Hexbox.InsertActive = ToggleInsertMode_Button.IsChecked == true;
+            if (BinaryInterpreter_Hexbox is not null)
+            {
+                BinaryInterpreter_Hexbox.InsertActive = ToggleInsertMode_Button.IsChecked == true;
+            }
         }
 
         private void hb1_SelectionChanged(object sender, EventArgs e)
         {
+            if (BinaryInterpreter_Hexbox?.ByteProvider is not ReadOptimizedByteProvider provider || CurrentLoadedExport is not { } export)
+            {
+                StatusBar_LeftMostText.Text = "Nothing Selected";
+                SelectedFileOffset = null;
+                return;
+            }
+
             int start = (int)BinaryInterpreter_Hexbox.SelectionStart;
             int len = (int)BinaryInterpreter_Hexbox.SelectionLength;
-            int size = (int)BinaryInterpreter_Hexbox.ByteProvider.Length;
+            var currentData = provider.Span;
+            int size = currentData.Length;
             try
             {
-                var currentData = ((ReadOptimizedByteProvider)BinaryInterpreter_Hexbox.ByteProvider).Span;
-                if (!currentData.IsEmpty && start != -1 && start < size)
+                if (!currentData.IsEmpty && start >= 0 && start < size)
                 {
+                    var pcc = export.FileRef;
+                    var endian = pcc.Endian;
                     string s = $"Byte: {currentData[start]}"; //if selection is same as size this will crash.
                     if (start <= currentData.Length - 2)
                     {
-                        ushort val = EndianReader.ToUInt16(currentData, start, CurrentLoadedExport.FileRef.Endian);
+                        ushort val = EndianReader.ToUInt16(currentData, start, endian);
                         s += $", UShort: {val}";
                     }
                     if (start <= currentData.Length - 4)
                     {
-                        int val = EndianReader.ToInt32(currentData, start, CurrentLoadedExport.FileRef.Endian);
+                        int val = EndianReader.ToInt32(currentData, start, endian);
                         s += $", Int: {val}";
-                        float fval = EndianReader.ToSingle(currentData, start, CurrentLoadedExport.FileRef.Endian);
+                        float fval = EndianReader.ToSingle(currentData, start, endian);
                         s += $", Float: {fval}";
-                        if (CurrentLoadedExport.FileRef.IsName(val))
+                        if (pcc.IsName(val))
                         {
-                            s += $", Name: {CurrentLoadedExport.FileRef.GetNameEntry(val)}";
+                            s += $", Name: {pcc.GetNameEntry(val)}";
                         }
-                        if (CurrentLoadedExport.FileRef.GetEntry(val) is ExportEntry exp)
+                        var entry = pcc.GetEntry(val);
+                        if (entry is ExportEntry exp)
                         {
                             s += $", Export: {exp.ObjectName.Instanced}";
                         }
-                        else if (CurrentLoadedExport.FileRef.GetEntry(val) is ImportEntry imp)
+                        else if (entry is ImportEntry imp)
                         {
                             s += $", Import: {imp.ObjectName.Instanced}";
                         }
@@ -1969,11 +2246,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         s += $"End=0x{(start + len - 1):X8}";
                     }
                     StatusBar_LeftMostText.Text = s;
-                    SelectedFileOffset = $"{CurrentLoadedExport.DataOffset + start:X8}";
+                    SelectedFileOffset = $"{(long)export.DataOffset + start:X8}";
                 }
                 else
                 {
                     StatusBar_LeftMostText.Text = "Nothing Selected";
+                    SelectedFileOffset = null;
                 }
             }
             catch
@@ -1984,8 +2262,15 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void viewModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            interpreterMode = (InterpreterMode)GenericParsing_ComboBox.SelectedValue;
-            StartBinaryScan();
+            if (GenericParsing_ComboBox.SelectedItem is not InterpreterMode mode)
+            {
+                return;
+            }
+            interpreterMode = mode;
+            if (!LoadingNewData && CurrentLoadedExport is not null && LoadedContent_Panel.Visibility == Visibility.Visible)
+            {
+                StartBinaryScan();
+            }
         }
 
         private void ParseBinary_Button_Click(object sender, RoutedEventArgs e)
@@ -1995,7 +2280,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void ByteShift_UpDown_ValueChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
-            if (!LoadingNewData)
+            if (!LoadingNewData && CurrentLoadedExport is not null && LoadedContent_Panel.Visibility == Visibility.Visible)
             {
                 StartBinaryScan();
             }
@@ -2006,61 +2291,15 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             switch (BinaryInterpreter_TreeView.SelectedItem)
             {
                 case BinInterpNode bitve:
-                    TryWriteNodeValue(bitve, Value_TextBox.Text, Value_TextBox.Text, Value_ComboBox.Text, NameIndex_TextBox.Text);
+                    string comboName = Value_ComboBox.SelectedItem is IndexedName selectedName && Value_ComboBox.Text == selectedName.ToString()
+                        ? selectedName.Name
+                        : Value_ComboBox.Text;
+                    TryWriteNodeValue(bitve, Value_TextBox.Text, Value_TextBox.Text, comboName, NameIndex_TextBox.Text);
                     break;
                 case UPropertyTreeViewEntry uptve:
                     if (uptve.Property != null)
                     {
                         var hexPos = uptve.Property.ValueOffset;
-
-                        /*
-                        BinaryInterpreter_Hexbox.SelectionStart = hexPos;
-                        BinaryInterpreter_Hexbox.SelectionLength = 1; //maybe change
-                        switch (uptve.Property)
-                        {
-                            //case NoneProperty np:
-                            //    Interpreter_Hexbox.Highlight(newSelectedItem.Property.ValueOffset - 4, 8);
-                            //    return;
-                            //case StructProperty sp:
-                            //    break;
-                            case ObjectProperty op:
-                            case FloatProperty fp:
-                            case IntProperty ip:
-                                {
-                                    if (uptve.Parent.Property is StructProperty p && p.IsImmutable)
-                                    {
-                                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset, 4);
-                                        return;
-                                    }
-                                    else if (uptve.Parent.Property is ArrayProperty<IntProperty> || uptve.Parent.Property is ArrayProperty<FloatProperty> || uptve.Parent.Property is ArrayProperty<ObjectProperty>)
-                                    {
-                                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset, 4);
-                                        return;
-                                    }
-                                }
-                                //otherwise use the default
-                                break;
-                            case NameProperty np:
-                                {
-                                    if (uptve.Parent.Property is StructProperty p && p.IsImmutable)
-                                    {
-                                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset, 8);
-                                        return;
-                                    }
-                                    else if (uptve.Parent.Property is ArrayProperty<NameProperty>)
-                                    {
-                                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset, 8);
-                                        return;
-                                    }
-                                }
-                                break;
-                                //case EnumProperty ep:
-                                //    BinaryInterpreter_Hexbox.Highlight(uptve.Property.ValueOffset - 32, uptve.Property.GetLength(CurrentLoadedExport.FileRef));
-                                //    return;
-                        }
-
-                        BinaryInterpreter_Hexbox.Highlight(uptve.Property.StartOffset, uptve.Property.GetLength(CurrentLoadedExport.FileRef));
-                        */
                     }
                     break;
             }
@@ -2072,48 +2311,97 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void AddArrayElement_Button_Click(object sender, RoutedEventArgs e)
         {
-            if (BinaryInterpreter_TreeView.SelectedItem is BinInterpNode bitvi)
+            if (CurrentLoadedExport is not { } export || BinaryInterpreter_TreeView.SelectedItem is not BinInterpNode bitvi)
             {
-                switch (bitvi.ArrayAddAlgorithm)
-                {
-                    case BinInterpNode.ArrayPropertyChildAddAlgorithm.FourBytes:
-                        BinInterpNode container = bitvi;
-                        if (container.Tag == NodeType.ArrayLeafObject)
-                        {
-                            container = (BinInterpNode)bitvi.Parent; //container
-                        }
-                        int numberToAdd = Math.Max(1, AddArrayCount ?? 1);
-                        var dataCopy = CurrentLoadedExport.Data;
-                        int countOffset = container.Offset;
-                        int count = BitConverter.ToInt32(dataCopy, countOffset);
+                return;
+            }
 
-                        //Incrememnt Count
-                        dataCopy.OverwriteRange(countOffset, BitConverter.GetBytes(count + numberToAdd));
+            switch (bitvi.ArrayAddAlgorithm)
+            {
+                case BinInterpNode.ArrayPropertyChildAddAlgorithm.FourBytes:
+                    BinInterpNode container = bitvi;
+                    if (container.Tag == NodeType.ArrayLeafObject)
+                    {
+                        container = bitvi.Parent as BinInterpNode;
+                    }
+                    if (container is null)
+                    {
+                        return;
+                    }
 
-                        //Insert new entry
-                        List<byte> memList = dataCopy.ToList();
-                        int offset = countOffset + ((count + 1) * 4); //will be at the very end of the list as it is now +1
+                    int numberToAdd = Math.Max(1, AddArrayCount ?? 1);
+                    var dataCopy = export.Data;
+                    var endian = export.FileRef.Endian;
+                    int countOffset = container.Offset;
+                    if (countOffset < 0 || countOffset > dataCopy.Length - sizeof(int))
+                    {
+                        return;
+                    }
 
-                        memList.InsertRange(offset, Enumerable.Repeat((byte)0, numberToAdd * 4));
-                        CurrentLoadedExport.Data = memList.ToArray();
-                        break;
-                }
+                    int count = EndianReader.ToInt32(dataCopy, countOffset, endian);
+                    long insertOffset = countOffset + ((long)count + 1) * sizeof(int);
+                    long bytesToInsert = (long)numberToAdd * sizeof(int);
+                    if (count < 0 || insertOffset < 0 || insertOffset > dataCopy.Length || bytesToInsert <= 0 || dataCopy.Length + bytesToInsert > int.MaxValue)
+                    {
+                        return;
+                    }
+
+                    // Increment count
+                    dataCopy.OverwriteRange(countOffset, EndianBitConverter.GetBytes(count + numberToAdd, endian));
+
+                    // Insert zeroed bytes at end of array
+                    byte[] newData = new byte[dataCopy.Length + (int)bytesToInsert];
+                    int split = (int)insertOffset;
+                    Buffer.BlockCopy(dataCopy, 0, newData, 0, split);
+                    Buffer.BlockCopy(dataCopy, split, newData, split + (int)bytesToInsert, dataCopy.Length - split);
+                    export.Data = newData;
+                    break;
             }
         }
 
         private void Value_TextBox_TextChanged(object sender, TextChangedEventArgs e)
         {
+            if (ParsedValue_TextBlock.Visibility == Visibility.Visible && int.TryParse(Value_TextBox.Text, out int objectIndex))
+            {
+                ParsedValue_TextBlock.Text = GetInlineObjectDisplayText(objectIndex);
+            }
         }
 
         private void ValueTextBox_KeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.Enter && Set_Button.Visibility == Visibility.Visible)
+            {
+                SetValue_Click(sender, e);
+                e.Handled = true;
+            }
         }
 
         public override void Dispose()
         {
+            binaryScanVersion++;
+            isBinaryScanRunning = false;
+            pendingReferenceIssue = null;
+            if (_deferredGcTimer is not null)
+            {
+                _deferredGcTimer.Stop();
+                _deferredGcTimer.Tick -= DeferredGcTimer_Tick;
+                _deferredGcTimer = null;
+            }
+            if (BinaryInterpreter_Hexbox is not null)
+            {
+                BinaryInterpreter_Hexbox.InsertActiveChanged -= BinaryInterpreter_Hexbox_InsertActiveChanged;
+                BinaryInterpreter_Hexbox.ByteProvider = null;
+                BinaryInterpreter_Hexbox = null;
+            }
             TreeViewItems.Clear();
+            PreviousExpandedTreePaths.Clear();
+            PreviousSelectedTreePath = null;
+            PreviousLoadedFileRef = null;
+            PreviousLoadedUIndex = -1;
+            ParentNameList = null;
+            InlineNameChoices = null;
+            CurrentLoadedExport = null;
             DispatcherHelper.EmptyQueue(); //this should force out references to us hopefully
-            BinaryInterpreter_Hexbox = null;
         }
 
         private static void HideHexBoxChangedCallback(DependencyObject obj, DependencyPropertyChangedEventArgs e)

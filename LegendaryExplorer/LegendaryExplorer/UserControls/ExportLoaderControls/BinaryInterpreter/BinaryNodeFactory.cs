@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using LegendaryExplorer.SharedUI.Interfaces;
 using LegendaryExplorerCore.Gammtek.IO;
@@ -103,9 +104,12 @@ public static class BinaryNodeFactory
     public static BinInterpNode MakeNameNode(EndianReader bin, string name, IMEPackage pcc) => new BinInterpNode(bin.Position,
         $"{name}: {bin.ReadNameReference(pcc).Instanced}", NodeType.StructLeafName) { Length = 8 };
 
-    public static BinInterpNode MakeNameNode(EndianReader bin, string name, IMEPackage pcc, out NameReference nameRef) =>
-        new BinInterpNode(bin.Position, $"{name}: {nameRef = bin.ReadNameReference(pcc).Instanced}",
-            NodeType.StructLeafName) { Length = 8 };
+    public static BinInterpNode MakeNameNode(EndianReader bin, string name, IMEPackage pcc, out NameReference nameRef)
+    {
+        long pos = bin.Position;
+        nameRef = bin.ReadNameReference(pcc);
+        return new BinInterpNode(pos, $"{name}: {nameRef.Instanced}", NodeType.StructLeafName) { Length = 8 };
+    }
 
     public static BinInterpNode MakeEntryNode(EndianReader bin, string name, IMEPackage pcc)
     {
@@ -182,8 +186,17 @@ public static class BinaryNodeFactory
     {
         int pos = (int)bin.Position;
         int count = bin.ReadInt32();
+        SafeSkip(bin, count);
+        return new BinInterpNode(pos, $"{name} ({count} bytes)") { Length = count + 4 };
+    }
+
+    public static void SafeSkip(EndianReader bin, long count)
+    {
+        if (count < 0 || count > bin.Length - bin.Position)
+        {
+            throw new EndOfStreamException($"Invalid skip length {count} at offset 0x{bin.Position:X8} (remaining: {bin.Length - bin.Position}).");
+        }
         bin.Skip(count);
-        return new BinInterpNode(pos, $"{name} ({count} bytes)");
     }
 
     public static BinInterpNode MakePackedNormalNode(EndianReader bin, string name) =>
@@ -323,44 +336,67 @@ public static class BinaryNodeFactory
         int pos = (int)bin.Position;
         int strLen = bin.ReadInt32();
         string str;
-        if (game.IsGame3())
+        int byteLen;
+        if (strLen == 0)
         {
-            strLen *= -2;
-            str = bin.BaseStream.ReadStringUnicodeNull(strLen);
+            str = "";
+            byteLen = 0;
+        }
+        else if (strLen < 0)
+        {
+            if (strLen == int.MinValue)
+            {
+                throw new InvalidDataException($"Invalid Unicode string length {strLen} at offset 0x{pos:X8}.");
+            }
+            long unicodeByteLen = -(long)strLen * 2;
+            if (unicodeByteLen > bin.Length - bin.Position)
+            {
+                throw new EndOfStreamException($"Unicode string length {unicodeByteLen} exceeds remaining stream at offset 0x{pos:X8}.");
+            }
+            byteLen = (int)unicodeByteLen;
+            str = bin.BaseStream.ReadStringUnicodeNull(byteLen);
         }
         else
         {
-            str = bin.BaseStream.ReadStringLatin1Null(strLen);
+            if (strLen > bin.Length - bin.Position)
+            {
+                throw new EndOfStreamException($"Latin-1 string length {strLen} exceeds remaining stream at offset 0x{pos:X8}.");
+            }
+            byteLen = strLen;
+            str = bin.BaseStream.ReadStringLatin1Null(byteLen);
         }
 
-        return new BinInterpNode(pos, $"{nodeName}: {str}", NodeType.StructLeafStr) { Length = strLen + 4 };
+        return new BinInterpNode(pos, $"{nodeName}: {str}", NodeType.StructLeafStr) { Length = byteLen + 4 };
     }
 
     public static BinInterpNode MakeStringUTF8Node(EndianReader bin, string nodeName)
     {
         int pos = (int)bin.Position;
         int strLen = bin.ReadInt32();
+        if (strLen < 0 || strLen > bin.Length - bin.Position)
+        {
+            throw new EndOfStreamException($"UTF-8 string length {strLen} exceeds remaining stream at offset 0x{pos:X8}.");
+        }
         string str = bin.BaseStream.ReadStringUtf8(strLen);
         return new BinInterpNode(pos, $"{nodeName}: {str}", NodeType.StructLeafStr) { Length = strLen + 4 };
     }
 
     public static BinInterpNode MakeSHANode(EndianReader bin, string name, out string sha)
     {
+        long pos = bin.Position;
         var shaBytes = bin.ReadBytes(20);
-        StringBuilder sb = new StringBuilder();
-        foreach (var b in shaBytes)
+        if (shaBytes.Length < 20)
         {
-            sb.Append(b.ToString("x2"));
+            throw new EndOfStreamException($"Unexpected end of stream reading 20-byte SHA at offset 0x{pos:X8}.");
         }
-
-        sha = sb.ToString();
-        return new BinInterpNode(bin.Position, $"{name}: {sha}") { Length = 20 };
+        sha = Convert.ToHexString(shaBytes).ToLowerInvariant();
+        return new BinInterpNode(pos, $"{name}: {sha}") { Length = 20 };
     }
 
     public static List<ITreeItem> ReadList(int count, Func<int, ITreeItem> selector)
     {
         //sanity check. if this number is too small, feel free to increase
-        if (count > 5097152)
+        if (count < 0 || count > 5097152)
         {
             throw new Exception($"Is this actually a list? {count} seems like an incorrect count");
         }
@@ -382,17 +418,28 @@ public static class BinaryNodeFactory
     
     public static BinInterpNode MakeByteEnumNode<T>(EndianReader bin, string name) where T : Enum
     {
+        long pos = bin.Position;
         var value = bin.ReadByte();
-        var parsedValue = Enum.GetName(typeof(T), value);
-        if (string.IsNullOrEmpty(parsedValue)) parsedValue = "None";
-        return new BinInterpNode(bin.Position - 1, $"{name}: {parsedValue}") { Length = 1 };
+        string parsedValue = FormatEnumValue<T>(value);
+        return new BinInterpNode(pos, $"{name}: {parsedValue}") { Length = 1 };
     }
 
     public static BinInterpNode MakeUInt32EnumNode<T>(EndianReader bin, string name) where T : Enum
     {
+        long pos = bin.Position;
         var value = bin.ReadUInt32();
-        var parsedValue = Enum.GetName(typeof(T), value);
-        if (string.IsNullOrEmpty(parsedValue)) parsedValue = "None";
-        return new BinInterpNode(bin.Position - 4, $"{name}: {parsedValue}") { Length = 4 };
+        string parsedValue = FormatEnumValue<T>(value);
+        return new BinInterpNode(pos, $"{name}: {parsedValue}") { Length = 4 };
+    }
+
+    private static string FormatEnumValue<T>(object rawValue) where T : Enum
+    {
+        Type enumType = typeof(T);
+        if (enumType.IsDefined(typeof(FlagsAttribute), false))
+        {
+            return Enum.Format(enumType, Enum.ToObject(enumType, rawValue), "G");
+        }
+        var parsedValue = Enum.GetName(enumType, rawValue);
+        return string.IsNullOrEmpty(parsedValue) ? "None" : parsedValue;
     }
 }

@@ -14,13 +14,50 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls;
 
 public partial class BinaryInterpreterWPF
 {
+    private static BinInterpNode MakeLazyFixedArrayNode(byte[] data, Endian endian, EndianReader bin, string name, int elementByteSize, Func<EndianReader, int, BinInterpNode> selector, int lazyThreshold = 64)
+    {
+        long headerPos = bin.Position;
+        int count = bin.ReadInt32();
+        if (count < 0 || count > 5097152)
+        {
+            throw new Exception($"Is this actually a list? {count} seems like an incorrect count");
+        }
+        long dataStart = bin.Position;
+        if (count > lazyThreshold && elementByteSize > 0)
+        {
+            long totalBytes = (long)count * elementByteSize;
+            SafeSkip(bin, totalBytes);
+            return new BinInterpNodeLazy(headerPos, $"{name} ({count})", _ =>
+            {
+                var lazyReader = new EndianReader(new MemoryStream(data, false)) { Endian = endian };
+                lazyReader.JumpTo(dataStart);
+                return ReadList(count, idx => selector(lazyReader, idx));
+            })
+            {
+                Length = 4
+            };
+        }
+        return new BinInterpNode(headerPos, $"{name} ({count})")
+        {
+            Length = 4,
+            Items = ReadList(count, idx => selector(bin, idx))
+        };
+    }
+
     private IEnumerable<ITreeItem> StartStaticMeshScan(byte[] data, ref int binarystart)
     {
+        return StartStaticMeshScan(data, ref binarystart, out _);
+    }
+
+    private IEnumerable<ITreeItem> StartStaticMeshScan(byte[] data, ref int binarystart, out bool succeeded)
+    {
+        succeeded = false;
         var subnodes = new List<ITreeItem>();
         try
         {
             var matOffsets = new List<long>();
-            var bin = new EndianReader(new MemoryStream(data)) { Endian = CurrentLoadedExport.FileRef.Endian };
+            var endian = CurrentLoadedExport.FileRef.Endian;
+            var bin = new EndianReader(new MemoryStream(data)) { Endian = endian };
             bin.JumpTo(binarystart);
 
             subnodes.Add(MakeBoxSphereBoundsNode(bin, "Bounds"));
@@ -55,58 +92,73 @@ public partial class BinaryInterpreterWPF
                 };
                 try
                 {
-                    lodNode.Items.Add(new BinInterpNode(bin.Position, $"BulkDataFlags: {(EBulkDataFlags)bin.ReadUInt32()}"));
-                    lodNode.Items.Add(new BinInterpNode(bin.Position, $"Element Count: {count = bin.ReadInt32()}"));
-                    lodNode.Items.Add(MakeInt32Node(bin, "BulkDataSizeOnDisk"));
+                    EBulkDataFlags rawTriFlags = (EBulkDataFlags)bin.ReadUInt32();
+                    lodNode.Items.Add(new BinInterpNode(bin.Position - 4, $"BulkDataFlags: {rawTriFlags}") { Length = 4 });
+                    lodNode.Items.Add(new BinInterpNode(bin.Position, $"Element Count: {count = bin.ReadInt32()}") { Length = 4 });
+                    lodNode.Items.Add(MakeInt32Node(bin, "BulkDataSizeOnDisk", out int rawTriSizeOnDisk));
                     lodNode.Items.Add(MakeInt32Node(bin, "BulkDataOffsetInFile"));
-                    lodNode.Items.Add(new BinInterpNode(bin.Position, $"RawTriangles ({count})")
+                    bool rawTriInline = (rawTriFlags & (EBulkDataFlags.BULKDATA_StoreInSeparateFile | EBulkDataFlags.BULKDATA_Unused)) == 0;
+                    if (!rawTriInline || rawTriSizeOnDisk == 0)
                     {
-                        Items = ReadList(count, j =>
+                        lodNode.Items.Add(new BinInterpNode(bin.Position, $"RawTriangles ({count}, external/unused)"));
+                    }
+                    else if ((rawTriFlags & EBulkDataFlags.BULKDATA_SerializeCompressed) != 0)
+                    {
+                        long rawTriPos = bin.Position;
+                        SafeSkip(bin, rawTriSizeOnDisk);
+                        lodNode.Items.Add(new BinInterpNode(rawTriPos, $"RawTriangles ({count}, compressed {rawTriSizeOnDisk} bytes)") { Length = rawTriSizeOnDisk });
+                    }
+                    else
+                    {
+                        lodNode.Items.Add(new BinInterpNode(bin.Position, $"RawTriangles ({count})")
                         {
-                            return new BinInterpNode(bin.Position, $"{j}")
+                            Items = ReadList(count, j =>
                             {
-                                Items =
-                                    {
-                                        new BinInterpNode(bin.Position, "Vertices")
+                                return new BinInterpNode(bin.Position, $"{j}")
+                                {
+                                    Items =
                                         {
-                                            Items = ReadList(3, k => MakeVectorNode(bin, $"{k}"))
-                                        },
-                                        new BinInterpNode(bin.Position, "UVs")
-                                        {
-                                            Items = ReadList(3, k => new BinInterpNode(bin.Position, $"UV[{k}]")
+                                            new BinInterpNode(bin.Position, "Vertices")
                                             {
-                                                Items = ReadList(8, l => MakeVector2DNode(bin, $"{l}"))
+                                                Items = ReadList(3, k => MakeVectorNode(bin, $"{k}"))
+                                            },
+                                            new BinInterpNode(bin.Position, "UVs")
+                                            {
+                                                Items = ReadList(3, k => new BinInterpNode(bin.Position, $"UV[{k}]")
+                                                {
+                                                    Items = ReadList(8, l => MakeVector2DNode(bin, $"{l}"))
+                                                })
+                                            },
+                                            new BinInterpNode(bin.Position, "Colors")
+                                            {
+                                                Items = ReadList(3, k => MakeColorNode(bin, $"{k}"))
+                                            },
+                                            MakeInt32Node(bin, "MaterialIndex"),
+                                            ListInitHelper.ConditionalAdd(Pcc.Game >= MEGame.ME3, () => new ITreeItem[] {MakeInt32Node(bin, "FragmentIndex")}),
+                                            MakeUInt32Node(bin, "SmoothingMask"),
+                                            MakeInt32Node(bin, "NumUVs"),
+                                            ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game == MEGame.UDK, () => MakeBoolIntNode(bin, "bExplicitNormals")),
+                                            ListInitHelper.ConditionalAdd(Pcc.Game >= MEGame.ME3, () => new ITreeItem[]
+                                            {
+                                                new BinInterpNode(bin.Position, "TangentX")
+                                                {
+                                                    Items = ReadList(3, k => MakeVectorNode(bin, $"{k}"))
+                                                },
+                                                new BinInterpNode(bin.Position, "TangentY")
+                                                {
+                                                    Items = ReadList(3, k => MakeVectorNode(bin, $"{k}"))
+                                                },
+                                                new BinInterpNode(bin.Position, "TangentZ")
+                                                {
+                                                    Items = ReadList(3, k => MakeVectorNode(bin, $"{k}"))
+                                                },
+                                                MakeBoolIntNode(bin, "bOverrideTangentBasis")
                                             })
-                                        },
-                                        new BinInterpNode(bin.Position, "Colors")
-                                        {
-                                            Items = ReadList(3, k => MakeColorNode(bin, $"{k}"))
-                                        },
-                                        MakeInt32Node(bin, "MaterialIndex"),
-                                        ListInitHelper.ConditionalAdd(Pcc.Game >= MEGame.ME3, () => new ITreeItem[] {MakeInt32Node(bin, "FragmentIndex")}),
-                                        MakeUInt32Node(bin, "SmoothingMask"),
-                                        MakeInt32Node(bin, "NumUVs"),
-                                        ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game == MEGame.UDK, () => MakeBoolIntNode(bin, "bExplicitNormals")),
-                                        ListInitHelper.ConditionalAdd(Pcc.Game >= MEGame.ME3, () => new ITreeItem[]
-                                        {
-                                            new BinInterpNode(bin.Position, "TangentX")
-                                            {
-                                                Items = ReadList(3, k => MakeVectorNode(bin, $"{k}"))
-                                            },
-                                            new BinInterpNode(bin.Position, "TangentY")
-                                            {
-                                                Items = ReadList(3, k => MakeVectorNode(bin, $"{k}"))
-                                            },
-                                            new BinInterpNode(bin.Position, "TangentZ")
-                                            {
-                                                Items = ReadList(3, k => MakeVectorNode(bin, $"{k}"))
-                                            },
-                                            MakeBoolIntNode(bin, "bOverrideTangentBasis")
-                                        })
-                                    }
-                            };
-                        })
-                    });
+                                        }
+                                };
+                            })
+                        });
+                    }
                     lodNode.Items.Add(MakeArrayNode(bin, "Elements", j =>
                     {
                         matOffsets.Add(bin.Position);
@@ -135,100 +187,93 @@ public partial class BinaryInterpreterWPF
                         }));
                         return node;
                     }));
-                    lodNode.Items.Add(new BinInterpNode(bin.Position, "PositionVertexBuffer")
+                    var posVertBufNode = new BinInterpNode(bin.Position, "PositionVertexBuffer");
+                    posVertBufNode.Items.Add(MakeUInt32Node(bin, "Stride"));
+                    posVertBufNode.Items.Add(MakeUInt32Node(bin, "NumVertices"));
+                    if (Pcc.Game == MEGame.ME3 || Pcc.Game.IsLEGame())
                     {
-                        Items =
-                            {
-                                MakeUInt32Node(bin, "Stride"),
-                                MakeUInt32Node(bin, "NumVertices"),
-                                ListInitHelper.ConditionalAdd(Pcc.Game == MEGame.ME3 || Pcc.Game.IsLEGame(), () => new ITreeItem[]{ MakeUInt32Node(bin, "unk") }),
-                                MakeInt32Node(bin, "FVector size"),
-                                MakeArrayNode(bin, "VertexData", k => MakeVectorNode(bin, $"{k}"))
-                            }
-                    });
-                    lodNode.Items.Add(new BinInterpNode(bin.Position, "VertexBuffer")
+                        posVertBufNode.Items.Add(MakeUInt32Node(bin, "unk"));
+                    }
+                    posVertBufNode.Items.Add(MakeInt32Node(bin, "FVector size", out int fVecSize));
+                    posVertBufNode.Items.Add(MakeLazyFixedArrayNode(data, endian, bin, "VertexData", fVecSize == 12 ? 12 : 0, (r, k) => MakeVectorNode(r, $"{k}")));
+                    lodNode.Items.Add(posVertBufNode);
+
+                    var vertBufNode = new BinInterpNode(bin.Position, "VertexBuffer");
+                    vertBufNode.Items.Add(new BinInterpNode(bin.Position, $"NumTexCoords: {numTexCoords = bin.ReadInt32()}"));
+                    vertBufNode.Items.Add(MakeUInt32Node(bin, "Stride"));
+                    vertBufNode.Items.Add(MakeUInt32Node(bin, "NumVertices"));
+                    vertBufNode.Items.Add(new BinInterpNode(bin.Position, $"bUseFullPrecisionUVs: {bUseFullPrecisionUVs = bin.ReadBoolInt()}"));
+                    if (Pcc.Game == MEGame.ME3 || Pcc.Game.IsLEGame())
                     {
-                        Items =
-                            {
-                                new BinInterpNode(bin.Position, $"NumTexCoords: {numTexCoords = bin.ReadInt32()}"),
-                                MakeUInt32Node(bin, "Stride"),
-                                MakeUInt32Node(bin, "NumVertices"),
-                                new BinInterpNode(bin.Position, $"bUseFullPrecisionUVs: {bUseFullPrecisionUVs = bin.ReadBoolInt()}"),
-                                ListInitHelper.ConditionalAdd(Pcc.Game == MEGame.ME3 || Pcc.Game.IsLEGame(), () => new ITreeItem[]
-                                {
-                                    MakeUInt32Node(bin, "unk")
-                                }),
-                                MakeInt32Node(bin, "element size"),
-                                MakeArrayNode(bin, "VertexData", k => new BinInterpNode(bin.Position, $"{k}")
-                                {
-                                    Items =
-                                    {
-                                        MakePackedNormalNode(bin, "TangentX"),
-                                        MakePackedNormalNode(bin, "TangentZ"),
-                                        ListInitHelper.ConditionalAdd(Pcc.Game < MEGame.ME3, () => new ITreeItem[]
-                                        {
-                                            MakeColorNode(bin, "Color"),
-                                        }),
-                                        ListInitHelper.ConditionalAdd(bUseFullPrecisionUVs,
-                                                                      () => ReadList(numTexCoords, l => MakeVector2DNode(bin, $"UV[{l}]")),
-                                                                      () => ReadList(numTexCoords, l => MakeVector2DHalfNode(bin, $"UV[{l}]")))
-                                    }
-                                })
-                            }
-                    });
-                    lodNode.Items.Add(ListInitHelper.ConditionalAdd(Pcc.Game >= MEGame.ME3, () => new List<ITreeItem>
+                        vertBufNode.Items.Add(MakeUInt32Node(bin, "unk"));
+                    }
+                    vertBufNode.Items.Add(MakeInt32Node(bin, "element size", out int vertElemSize));
+                    int expectedVertElemSize = 8 + (Pcc.Game < MEGame.ME3 ? 4 : 0) + numTexCoords * (bUseFullPrecisionUVs ? 8 : 4);
+                    bool capturedFullPrec = bUseFullPrecisionUVs;
+                    int capturedNumTexCoords = numTexCoords;
+                    bool isPreMe3 = Pcc.Game < MEGame.ME3;
+                    vertBufNode.Items.Add(MakeLazyFixedArrayNode(data, endian, bin, "VertexData", vertElemSize == expectedVertElemSize ? vertElemSize : 0, (r, k) =>
+                    {
+                        var vNode = new BinInterpNode(r.Position, $"{k}");
+                        vNode.Items.Add(MakePackedNormalNode(r, "TangentX"));
+                        vNode.Items.Add(MakePackedNormalNode(r, "TangentZ"));
+                        if (isPreMe3)
                         {
-                            new BinInterpNode(bin.Position, "ColorVertexBuffer")
-                            {
-                                Items =
-                                {
-                                    MakeUInt32Node(bin, "Stride"),
-                                    new BinInterpNode(bin.Position, $"NumVertices: {numVertices = bin.ReadInt32()}"),
-                                    ListInitHelper.ConditionalAdd(numVertices > 0, () => new ITreeItem[]
-                                    {
-                                        MakeInt32Node(bin, "FColor size"),
-                                        MakeArrayNode(bin, "VertexData", k => MakeColorNode(bin, $"{k}"))
-                                    }),
-                                }
-                            }
-                        }));
+                            vNode.Items.Add(MakeColorNode(r, "Color"));
+                        }
+                        for (int l = 0; l < capturedNumTexCoords; l++)
+                        {
+                            vNode.Items.Add(capturedFullPrec ? MakeVector2DNode(r, $"UV[{l}]") : MakeVector2DHalfNode(r, $"UV[{l}]"));
+                        }
+                        return vNode;
+                    }));
+                    lodNode.Items.Add(vertBufNode);
+
+                    if (Pcc.Game >= MEGame.ME3)
+                    {
+                        var colorVertNode = new BinInterpNode(bin.Position, "ColorVertexBuffer");
+                        colorVertNode.Items.Add(MakeUInt32Node(bin, "Stride"));
+                        colorVertNode.Items.Add(new BinInterpNode(bin.Position, $"NumVertices: {numVertices = bin.ReadInt32()}"));
+                        if (numVertices > 0)
+                        {
+                            colorVertNode.Items.Add(MakeInt32Node(bin, "FColor size", out int fColorSize));
+                            colorVertNode.Items.Add(MakeLazyFixedArrayNode(data, endian, bin, "VertexData", fColorSize == 4 ? 4 : 0, (r, k) => MakeColorNode(r, $"{k}")));
+                        }
+                        lodNode.Items.Add(colorVertNode);
+                    }
                     if (Pcc.Game.IsMEGame())
                     {
-                        lodNode.Items.Add(new BinInterpNode(bin.Position, "ShadowExtrusionVertexBuffer")
-                        {
-                            Items =
-                                {
-                                    MakeUInt32Node(bin, "Stride"),
-                                    MakeUInt32Node(bin, "NumVertices"),
-                                    MakeInt32Node(bin, "float size"),
-                                    MakeArrayNode(bin, "VertexData", k => MakeFloatNode(bin, $"ShadowExtrusionPredicate {k}"))
-                                }
-                        });
+                        var shadowExtNode = new BinInterpNode(bin.Position, "ShadowExtrusionVertexBuffer");
+                        shadowExtNode.Items.Add(MakeUInt32Node(bin, "Stride"));
+                        shadowExtNode.Items.Add(MakeUInt32Node(bin, "NumVertices"));
+                        shadowExtNode.Items.Add(MakeInt32Node(bin, "float size", out int shadowFloatSize));
+                        shadowExtNode.Items.Add(MakeLazyFixedArrayNode(data, endian, bin, "VertexData", shadowFloatSize == 4 ? 4 : 0, (r, k) => MakeFloatNode(r, $"ShadowExtrusionPredicate {k}")));
+                        lodNode.Items.Add(shadowExtNode);
                     }
                     lodNode.Items.Add(MakeUInt32Node(bin, "NumVertices"));
                     lodNode.Items.Add(MakeInt32Node(bin, "ushort size"));
-                    lodNode.Items.Add(MakeArrayNode(bin, "IndexBuffer", j => MakeUInt16Node(bin, $"{j}")));
+                    lodNode.Items.Add(MakeLazyFixedArrayNode(data, endian, bin, "IndexBuffer", 2, (r, j) => MakeUInt16Node(r, $"{j}")));
                     lodNode.Items.Add(MakeInt32Node(bin, "ushort size"));
-                    lodNode.Items.Add(MakeArrayNode(bin, "WireframeIndexBuffer", j => MakeUInt16Node(bin, $"{j}")));
+                    lodNode.Items.Add(MakeLazyFixedArrayNode(data, endian, bin, "WireframeIndexBuffer", 2, (r, j) => MakeUInt16Node(r, $"{j}")));
                     if (Pcc.Game.IsMEGame())
                     {
-                        lodNode.Items.Add(MakeInt32Node(bin, "FMeshEdge size"));
-                        lodNode.Items.Add(MakeArrayNode(bin, "Edges", j => new BinInterpNode(bin.Position, $"{j}")
+                        lodNode.Items.Add(MakeInt32Node(bin, "FMeshEdge size", out int edgeSize));
+                        lodNode.Items.Add(MakeLazyFixedArrayNode(data, endian, bin, "Edges", edgeSize == 16 ? 16 : 0, (r, j) => new BinInterpNode(r.Position, $"{j}")
                         {
                             Items =
-                                {
-                                    MakeInt32Node(bin, "Vertices[0]"),
-                                    MakeInt32Node(bin, "Vertices[1]"),
-                                    MakeInt32Node(bin, "Faces[0]"),
-                                    MakeInt32Node(bin, "Faces[1]"),
-                                }
+                            {
+                                MakeInt32Node(r, "Vertices[0]"),
+                                MakeInt32Node(r, "Vertices[1]"),
+                                MakeInt32Node(r, "Faces[0]"),
+                                MakeInt32Node(r, "Faces[1]"),
+                            }
                         }));
-                        lodNode.Items.Add(MakeArrayNode(bin, "ShadowTriangleDoubleSided", j => MakeByteNode(bin, $"{j}")));
+                        lodNode.Items.Add(MakeLazyFixedArrayNode(data, endian, bin, "ShadowTriangleDoubleSided", 1, (r, j) => MakeByteNode(r, $"{j}")));
                     }
                     else
                     {
                         lodNode.Items.Add(MakeInt32Node(bin, "ushort size"));
-                        lodNode.Items.Add(MakeArrayNode(bin, "AdjacencyIndexBuffer", j => MakeUInt16Node(bin, $"{j}"))); // Version 841+
+                        lodNode.Items.Add(MakeLazyFixedArrayNode(data, endian, bin, "AdjacencyIndexBuffer", 2, (r, j) => MakeUInt16Node(r, $"{j}"))); // Version 841+
                     }
                     lodNode.Items.Add(ListInitHelper.ConditionalAdd(Pcc.Game == MEGame.ME1, () => new List<ITreeItem>
                         {
@@ -262,7 +307,7 @@ public partial class BinaryInterpreterWPF
             }
             else
             {
-                subnodes.Add(MakeArrayNode(bin, "LODInfo (Editor only)", x=> null)); // This appears to be TArray; however cannot find any examples in game files for verification. It seems like it doesn't actually serialize, maybe it's editor only transient?
+                subnodes.Add(MakeUInt32Node(bin, "LODInfo (Editor only) / unk1"));
                 subnodes.Add(new BinInterpNode(bin.Position, $"ThumbnailAngle: (Pitch: {bin.ReadInt32()}, Yaw: {bin.ReadInt32()}, Roll: {bin.ReadInt32()})"));
                 subnodes.Add(MakeFloatNode(bin, "ThumbnailDistance"));
                 if (Pcc.Game.IsMEGame())
@@ -286,6 +331,7 @@ public partial class BinaryInterpreterWPF
             }
 
             binarystart = (int)bin.Position;
+            succeeded = true;
             return subnodes.Prepend(new BinInterpNode("Materials")
             {
                 IsExpanded = true,
@@ -321,7 +367,11 @@ public partial class BinaryInterpreterWPF
         var subnodes = new List<ITreeItem>();
         try
         {
-            subnodes.AddRange(StartStaticMeshScan(data, ref binarystart));
+            subnodes.AddRange(StartStaticMeshScan(data, ref binarystart, out bool baseSucceeded));
+            if (!baseSucceeded)
+            {
+                return subnodes;
+            }
             var bin = new EndianReader(new MemoryStream(data)) { Endian = CurrentLoadedExport.FileRef.Endian };
             bin.JumpTo(binarystart);
 
@@ -507,84 +557,105 @@ public partial class BinaryInterpreterWPF
             int rawPointIndicesCount;
             bool useFullPrecisionUVs = true;
             int numTexCoords = 1;
+            var skelEndian = CurrentLoadedExport.FileRef.Endian;
             subnodes.Add(MakeArrayNode(bin, "LODModels", i =>
             {
                 BinInterpNode node = new BinInterpNode(bin.Position, $"{i}");
                 try
                 {
-                    node.Items.Add(MakeArrayNode(bin, "Sections", j => new BinInterpNode(bin.Position, $"{j}")
+                    node.Items.Add(MakeArrayNode(bin, "Sections", j =>
                     {
-                        Items =
+                        var secNode = new BinInterpNode(bin.Position, $"{j}");
+                        secNode.Items.Add(MakeUInt16Node(bin, "MaterialIndex"));
+                        secNode.Items.Add(MakeUInt16Node(bin, "ChunkIndex"));
+                        secNode.Items.Add(MakeUInt32Node(bin, "BaseIndex"));
+                        if (Pcc.Platform == MEPackage.GamePlatform.WiiU)
                         {
-                            MakeUInt16Node(bin, "MaterialIndex"),
-                            MakeUInt16Node(bin, "ChunkIndex"),
-                            MakeUInt32Node(bin, "BaseIndex"),
-                            ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game >= MEGame.ME3,
-                                () => MakeUInt32Node(bin, "NumTriangles"),
-                                () => MakeUInt16Node(bin, "NumTriangles")),
-                            ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game == MEGame.UDK, () => MakeByteNode(bin, "TriangleSorting"))
+                            secNode.Items.Add(MakeUInt16Node(bin, "NumTriangles"));
+                            secNode.Items.Add(MakeByteNode(bin, "TriangleSorting"));
+                            secNode.Items.Add(MakeByteNode(bin, "Unknown"));
                         }
+                        else if (Pcc.Game >= MEGame.ME3)
+                        {
+                            secNode.Items.Add(MakeUInt32Node(bin, "NumTriangles"));
+                        }
+                        else
+                        {
+                            secNode.Items.Add(MakeUInt16Node(bin, "NumTriangles"));
+                        }
+                        if (Pcc.Game == MEGame.UDK)
+                        {
+                            secNode.Items.Add(MakeByteNode(bin, "TriangleSorting"));
+                        }
+                        return secNode;
                     }));
                     node.Items.Add(ListInitHelper.ConditionalAdd(Pcc.Game == MEGame.UDK, () => new ITreeItem[]
                     {
                         MakeBoolIntNode(bin, "NeedsCPUAccess"),
                         MakeByteNode(bin, "Datatype size"),
                     }));
-                    node.Items.Add(MakeInt32Node(bin, "Index size?"));
-                    if (Pcc.Game == MEGame.UDK && bin.Skip(-4).ReadInt32() == 4)
+                    node.Items.Add(MakeInt32Node(bin, "Index size?", out int idxElemSize));
+                    if (Pcc.Game == MEGame.UDK && idxElemSize == 4)
                     {
-                        node.Items.Add(MakeArrayNode(bin, "IndexBuffer", j => MakeUInt32Node(bin, $"{j}")));
+                        node.Items.Add(MakeLazyFixedArrayNode(data, skelEndian, bin, "IndexBuffer", 4, (r, j) => MakeUInt32Node(r, $"{j}")));
                     }
                     else
                     {
-                        node.Items.Add(MakeArrayNode(bin, "IndexBuffer", j => MakeUInt16Node(bin, $"{j}")));
+                        node.Items.Add(MakeLazyFixedArrayNode(data, skelEndian, bin, "IndexBuffer", 2, (r, j) => MakeUInt16Node(r, $"{j}")));
                     }
-                    node.Items.Add(ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game != MEGame.UDK, () => MakeArrayNode(bin, "ShadowIndices", j => MakeUInt16Node(bin, $"{j}"))));
+                    if (Pcc.Game != MEGame.UDK)
+                    {
+                        node.Items.Add(MakeLazyFixedArrayNode(data, skelEndian, bin, "ShadowIndices", 2, (r, j) => MakeUInt16Node(r, $"{j}")));
+                    }
                     node.Items.Add(MakeArrayNode(bin, "ActiveBoneIndices", j => MakeUInt16Node(bin, $"{j}")));
-                    node.Items.Add(ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game != MEGame.UDK, () => MakeArrayNode(bin, "ShadowTriangleDoubleSided", j => MakeByteNode(bin, $"{j}"))));
+                    if (Pcc.Game != MEGame.UDK)
+                    {
+                        node.Items.Add(MakeLazyFixedArrayNode(data, skelEndian, bin, "ShadowTriangleDoubleSided", 1, (r, j) => MakeByteNode(r, $"{j}")));
+                    }
+                    bool isUdk = Pcc.Game == MEGame.UDK;
+                    int rigidVertSize = isUdk ? 61 : 33;
+                    int softVertSize = isUdk ? 68 : 40;
                     node.Items.Add(MakeArrayNode(bin, "Chunks", j => new BinInterpNode(bin.Position, $"{j}")
                     {
                         Items =
                         {
                             MakeUInt32Node(bin, "BaseVertexIndex"),
-                            MakeArrayNode(bin, "RigidVertices", k => new BinInterpNode(bin.Position, $"{k}")
+                            MakeLazyFixedArrayNode(data, skelEndian, bin, "RigidVertices", rigidVertSize, (r, k) =>
                             {
-                                Items =
+                                var rv = new BinInterpNode(r.Position, $"{k}");
+                                rv.Items.Add(MakeVectorNode(r, "Position"));
+                                rv.Items.Add(MakePackedNormalNode(r, "TangentX"));
+                                rv.Items.Add(MakePackedNormalNode(r, "TangentY"));
+                                rv.Items.Add(MakePackedNormalNode(r, "TangentZ"));
+                                rv.Items.Add(MakeVector2DNode(r, "UV"));
+                                if (isUdk)
                                 {
-                                    MakeVectorNode(bin, "Position"),
-                                    MakePackedNormalNode(bin, "TangentX"),
-                                    MakePackedNormalNode(bin, "TangentY"),
-                                    MakePackedNormalNode(bin, "TangentZ"),
-                                    MakeVector2DNode(bin, "UV"),
-                                    ListInitHelper.ConditionalAdd(Pcc.Game == MEGame.UDK, () => new ITreeItem[]
-                                    {
-                                        MakeVector2DNode(bin, "UV2"),
-                                        MakeVector2DNode(bin, "UV3"),
-                                        MakeVector2DNode(bin, "UV4"),
-                                        MakeColorNode(bin, "BoneColor"),
-                                    }),
-                                    MakeByteNode(bin, "Bone")
+                                    rv.Items.Add(MakeVector2DNode(r, "UV2"));
+                                    rv.Items.Add(MakeVector2DNode(r, "UV3"));
+                                    rv.Items.Add(MakeVector2DNode(r, "UV4"));
+                                    rv.Items.Add(MakeColorNode(r, "BoneColor"));
                                 }
+                                rv.Items.Add(MakeByteNode(r, "Bone"));
+                                return rv;
                             }),
-                            MakeArrayNode(bin, "SoftVertices", k => new BinInterpNode(bin.Position, $"{k}")
+                            MakeLazyFixedArrayNode(data, skelEndian, bin, "SoftVertices", softVertSize, (r, k) =>
                             {
-                                Items =
+                                var sv = new BinInterpNode(r.Position, $"{k}");
+                                sv.Items.Add(MakeVectorNode(r, "Position"));
+                                sv.Items.Add(MakePackedNormalNode(r, "TangentX"));
+                                sv.Items.Add(MakePackedNormalNode(r, "TangentY"));
+                                sv.Items.Add(MakePackedNormalNode(r, "TangentZ"));
+                                sv.Items.Add(MakeVector2DNode(r, "UV"));
+                                if (isUdk)
                                 {
-                                    MakeVectorNode(bin, "Position"),
-                                    MakePackedNormalNode(bin, "TangentX"),
-                                    MakePackedNormalNode(bin, "TangentY"),
-                                    MakePackedNormalNode(bin, "TangentZ"),
-                                    MakeVector2DNode(bin, "UV"),
-                                    ListInitHelper.ConditionalAdd(Pcc.Game == MEGame.UDK, () => new ITreeItem[]
-                                    {
-                                        MakeVector2DNode(bin, "UV2"),
-                                        MakeVector2DNode(bin, "UV3"),
-                                        MakeVector2DNode(bin, "UV4"),
-                                        MakeColorNode(bin, "BoneColor"),
-                                    }),
-                                    new ListInitHelper.InitCollection<ITreeItem>(ReadList(4, l => MakeByteNode(bin, $"InfluenceBones[{l}]"))),
-                                    new ListInitHelper.InitCollection<ITreeItem>(ReadList(4, l => MakeByteNode(bin, $"InfluenceWeights[{l}]")))
+                                    sv.Items.Add(MakeVector2DNode(r, "UV2"));
+                                    sv.Items.Add(MakeVector2DNode(r, "UV3"));
+                                    sv.Items.Add(MakeVector2DNode(r, "UV4"));
+                                    sv.Items.Add(MakeColorNode(r, "BoneColor"));
                                 }
+                                for (int l = 0; l < 4; l++) sv.Items.Add(MakeByteNode(r, $"InfluenceBones[{l}]"));
+                                for (int l = 0; l < 4; l++) sv.Items.Add(MakeByteNode(r, $"InfluenceWeights[{l}]"));
+                                return sv;
                             }),
                             MakeArrayNode(bin, "BoneMap", k => MakeUInt16Node(bin, $"{k}")),
                             MakeInt32Node(bin, "NumRigidVertices"),
@@ -594,24 +665,57 @@ public partial class BinaryInterpreterWPF
                     }));
                     node.Items.Add(MakeUInt32Node(bin, "Size"));
                     node.Items.Add(MakeUInt32Node(bin, "NumVertices"));
-                    node.Items.Add(ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game != MEGame.UDK, () => MakeArrayNode(bin, "Edges", j => new BinInterpNode(bin.Position, $"{j}")
+                    if (Pcc.Game != MEGame.UDK)
                     {
-                        Items =
+                        node.Items.Add(MakeLazyFixedArrayNode(data, skelEndian, bin, "Edges", 16, (r, j) => new BinInterpNode(r.Position, $"{j}")
                         {
-                            MakeInt32Node(bin, "Vertices[0]"),
-                            MakeInt32Node(bin, "Vertices[1]"),
-                            MakeInt32Node(bin, "Faces[0]"),
-                            MakeInt32Node(bin, "Faces[1]"),
-                        }
-                    })));
+                            Items =
+                            {
+                                MakeInt32Node(r, "Vertices[0]"),
+                                MakeInt32Node(r, "Vertices[1]"),
+                                MakeInt32Node(r, "Faces[0]"),
+                                MakeInt32Node(r, "Faces[1]"),
+                            }
+                        }));
+                    }
                     node.Items.Add(MakeArrayNode(bin, "RequiredBones", j => MakeByteNode(bin, $"{j}")));
-                    node.Items.Add(MakeUInt32Node(bin, "RawPointIndices BulkDataFlags"));
-                    node.Items.Add(new BinInterpNode(bin.Position, $"RawPointIndices Count: {rawPointIndicesCount = bin.ReadInt32()}"));
-                    node.Items.Add(MakeUInt32Node(bin, "RawPointIndices size"));
+                    EBulkDataFlags rawPtFlags = (EBulkDataFlags)bin.ReadUInt32();
+                    node.Items.Add(new BinInterpNode(bin.Position - 4, $"RawPointIndices BulkDataFlags: {rawPtFlags}") { Length = 4 });
+                    node.Items.Add(new BinInterpNode(bin.Position, $"RawPointIndices Count: {rawPointIndicesCount = bin.ReadInt32()}") { Length = 4 });
+                    node.Items.Add(MakeInt32Node(bin, "RawPointIndices size", out int rawPtSize));
                     node.Items.Add(MakeUInt32Node(bin, "RawPointIndices file offset"));
-                    node.Items.Add(ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game == MEGame.UDK,
-                        () => MakeArrayNode(rawPointIndicesCount, bin, "RawPointIndices", k => MakeInt32Node(bin, $"{k}")),
-                        () => MakeArrayNode(rawPointIndicesCount, bin, "RawPointIndices", k => MakeUInt16Node(bin, $"{k}"))));
+                    bool rawPtInline = (rawPtFlags & (EBulkDataFlags.BULKDATA_StoreInSeparateFile | EBulkDataFlags.BULKDATA_Unused)) == 0;
+                    if (!rawPtInline || rawPtSize == 0)
+                    {
+                        node.Items.Add(new BinInterpNode(bin.Position, $"RawPointIndices ({rawPointIndicesCount}, external/unused)"));
+                    }
+                    else if ((rawPtFlags & EBulkDataFlags.BULKDATA_SerializeCompressed) != 0)
+                    {
+                        long rawPtPos = bin.Position;
+                        SafeSkip(bin, rawPtSize);
+                        node.Items.Add(new BinInterpNode(rawPtPos, $"RawPointIndices ({rawPointIndicesCount}, compressed {rawPtSize} bytes)") { Length = rawPtSize });
+                    }
+                    else if (rawPointIndicesCount > 64)
+                    {
+                        long rawPtPos = bin.Position;
+                        int ptElemSize = isUdk ? 4 : 2;
+                        SafeSkip(bin, (long)rawPointIndicesCount * ptElemSize);
+                        int capturedCount = rawPointIndicesCount;
+                        node.Items.Add(new BinInterpNodeLazy(rawPtPos, $"RawPointIndices ({capturedCount})", _ =>
+                        {
+                            var r = new EndianReader(new MemoryStream(data, false)) { Endian = skelEndian };
+                            r.JumpTo(rawPtPos);
+                            return isUdk
+                                ? ReadList(capturedCount, k => MakeInt32Node(r, $"{k}"))
+                                : ReadList(capturedCount, k => MakeUInt16Node(r, $"{k}"));
+                        }));
+                    }
+                    else
+                    {
+                        node.Items.Add(isUdk
+                            ? MakeArrayNode(rawPointIndicesCount, bin, "RawPointIndices", k => MakeInt32Node(bin, $"{k}"))
+                            : MakeArrayNode(rawPointIndicesCount, bin, "RawPointIndices", k => MakeUInt16Node(bin, $"{k}")));
+                    }
                     node.Items.Add(ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game == MEGame.UDK, () => MakeInt32Node(bin, "NumTexCoords")));
                     BinInterpNode item = new BinInterpNode(bin.Position, "VertexBufferGPUSkin")
                     {
@@ -629,26 +733,32 @@ public partial class BinaryInterpreterWPF
                             MakeVectorNode(bin, "MeshOrigin"),
                         }),
                     }));
-                    item.Items.Add(MakeInt32Node(bin, "vertex size"));
-                    item.Items.Add(MakeArrayNode(bin, "VertexData", k => new BinInterpNode(bin.Position, $"{k}")
+                    item.Items.Add(MakeInt32Node(bin, "vertex size", out int gpuSkinVertSize));
+                    MEGame capturedGame = Pcc.Game;
+                    bool capturedFullPrecUvs = useFullPrecisionUVs;
+                    int capturedSkinTexCoords = numTexCoords;
+                    int expectedSkinVertSize = (capturedGame == MEGame.ME1 ? 40 : 28 + capturedSkinTexCoords * (capturedFullPrecUvs ? 8 : 4));
+                    item.Items.Add(MakeLazyFixedArrayNode(data, skelEndian, bin, "VertexData", gpuSkinVertSize == expectedSkinVertSize ? gpuSkinVertSize : 0, (r, k) =>
                     {
-                        Items =
+                        var v = new BinInterpNode(r.Position, $"{k}");
+                        if (capturedGame <= MEGame.ME2) v.Items.Add(MakeVectorNode(r, "Position"));
+                        v.Items.Add(MakePackedNormalNode(r, "TangentX"));
+                        if (capturedGame == MEGame.ME1) v.Items.Add(MakePackedNormalNode(r, "TangentY"));
+                        v.Items.Add(MakePackedNormalNode(r, "TangentZ"));
+                        if (capturedGame == MEGame.ME1) v.Items.Add(MakeVector2DNode(r, "UV"));
+                        for (int l = 0; l < 4; l++) v.Items.Add(MakeByteNode(r, $"InfluenceBones[{l}]"));
+                        for (int l = 0; l < 4; l++) v.Items.Add(MakeByteNode(r, $"InfluenceWeights[{l}]"));
+                        if (capturedGame >= MEGame.ME3) v.Items.Add(MakeVectorNode(r, "Position"));
+                        if (capturedGame != MEGame.ME1)
                         {
-                            ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game <= MEGame.ME2, () => MakeVectorNode(bin, "Position")),
-                            MakePackedNormalNode(bin, "TangentX"),
-                            ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game == MEGame.ME1, () =>  MakePackedNormalNode(bin, "TangentY")),
-                            MakePackedNormalNode(bin, "TangentZ"),
-                            ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game == MEGame.ME1, () =>  MakeVector2DNode(bin, "UV")),
-                            new ListInitHelper.InitCollection<ITreeItem>(ReadList(4, l => MakeByteNode(bin, $"InfluenceBones[{l}]"))),
-                            new ListInitHelper.InitCollection<ITreeItem>(ReadList(4, l => MakeByteNode(bin, $"InfluenceWeights[{l}]"))),
-                            ListInitHelper.ConditionalAddOne<ITreeItem>(Pcc.Game >= MEGame.ME3, () => MakeVectorNode(bin, "Position")),
-                            ListInitHelper.ConditionalAdd(Pcc.Game != MEGame.ME1,
-                                () => ListInitHelper.ConditionalAddOne<ITreeItem>(useFullPrecisionUVs,
-                                    () => MakeVector2DNode(bin, "UV"),
-                                    () => MakeVector2DHalfNode(bin, "UV"))),
-                            ListInitHelper.ConditionalAddOne<ITreeItem>(numTexCoords > 1, () => MakeArrayNode(numTexCoords - 1, bin, "Additional UVs",
-                                i => useFullPrecisionUVs ? MakeVector2DNode(bin, "UV") : MakeVector2DHalfNode(bin, "UV")))
+                            v.Items.Add(capturedFullPrecUvs ? MakeVector2DNode(r, "UV") : MakeVector2DHalfNode(r, "UV"));
                         }
+                        if (capturedSkinTexCoords > 1)
+                        {
+                            v.Items.Add(MakeArrayNode(capturedSkinTexCoords - 1, r, "Additional UVs",
+                                _ => capturedFullPrecUvs ? MakeVector2DNode(r, "UV") : MakeVector2DHalfNode(r, "UV")));
+                        }
+                        return v;
                     }));
                     int vertexInfluenceSize;
                     node.Items.Add(ListInitHelper.ConditionalAdd(Pcc.Game >= MEGame.ME3, () => new List<ITreeItem>
@@ -667,11 +777,11 @@ public partial class BinaryInterpreterWPF
                         node.Items.Add(MakeInt32Node(bin, "index size", out int indexSize));
                         if (indexSize == 4)
                         {
-                            node.Items.Add(MakeArrayNode(bin, "Second IndexBuffer?", j => MakeUInt32Node(bin, $"{j}")));
+                            node.Items.Add(MakeLazyFixedArrayNode(data, skelEndian, bin, "Second IndexBuffer?", 4, (r, j) => MakeUInt32Node(r, $"{j}")));
                         }
                         else
                         {
-                            node.Items.Add(MakeArrayNode(bin, "Second IndexBuffer?", j => MakeUInt16Node(bin, $"{j}")));
+                            node.Items.Add(MakeLazyFixedArrayNode(data, skelEndian, bin, "Second IndexBuffer?", 2, (r, j) => MakeUInt16Node(r, $"{j}")));
                         }
                     }
                 }
@@ -694,6 +804,13 @@ public partial class BinaryInterpreterWPF
             {
                 subnodes.Add(MakeArrayNode(bin, "BoneBreakNames", i => new BinInterpNode(bin.Position, $"{i}: {bin.ReadUnrealString()}")));
                 subnodes.Add(MakeArrayNode(bin, "ClothingAssets", i => MakeEntryNode(bin, $"{i}", Pcc)));
+            }
+            if (Pcc.Game == MEGame.UDK)
+            {
+                subnodes.Add(MakeUInt32Node(bin, "UDK unk1"));
+                subnodes.Add(MakeUInt32Node(bin, "UDK unk2"));
+                subnodes.Add(MakeArrayNode(bin, "UDK unkFloats", j => MakeFloatNode(bin, $"{j}")));
+                subnodes.Add(MakeUInt32Node(bin, "UDK unk3"));
             }
         }
         catch (Exception ex)

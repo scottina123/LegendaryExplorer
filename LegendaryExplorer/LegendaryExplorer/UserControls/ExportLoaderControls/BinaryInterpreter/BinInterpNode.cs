@@ -109,6 +109,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
+        internal bool AreChildInlineEditorsInitialized { get; set; }
+        internal Action<BinInterpNode> OnExpandedInitializeChildren { get; set; }
+
         public bool IsInlineEditable => Tag is NodeType.ArrayLeafObject
             or NodeType.ArrayLeafName
             or NodeType.ArrayLeafEnum
@@ -222,7 +225,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public virtual bool IsExpanded
         {
             get => _isExpanded;
-            set => SetProperty(ref _isExpanded, value);
+            set
+            {
+                if (SetProperty(ref _isExpanded, value) && value)
+                {
+                    OnExpandedInitializeChildren?.Invoke(this);
+                }
+            }
         }
 
         public BinInterpNode(string header) : this()
@@ -262,9 +271,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             if (MaterialTexture != null) return MaterialTexture.ReadIndex();
             if (UIndexValue != 0) return UIndexValue; //cached
-            if (Tag is NodeType.ArrayLeafObject or NodeType.ObjectProperty or NodeType.StructLeafObject)
+            if (export != null && Tag is NodeType.ArrayLeafObject or NodeType.ObjectProperty or NodeType.StructLeafObject)
             {
-                UIndexValue = EndianReader.ToInt32(export.DataReadOnly, GetPos(), export.FileRef.Endian);
+                int pos = Offset;
+                var data = export.DataReadOnly;
+                if (pos >= 0 && pos <= data.Length - sizeof(int))
+                {
+                    UIndexValue = EndianReader.ToInt32(data, pos, export.FileRef.Endian);
+                }
             }
             return UIndexValue;
         }
@@ -336,7 +350,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     while (parent != null)
                     {
                         if (!parent.IsExpanded)
-                            ancestorsToExpand.Push(Parent);
+                            ancestorsToExpand.Push(parent);
 
                         parent = parent.Parent;
                     }
@@ -350,7 +364,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                 //cancel if we're currently selected.
                 if (isSelected == value)
+                {
+                    IsProgramaticallySelecting = false;
                     return;
+                }
 
                 // Set the item's selected state - use DispatcherPriority.ApplicationIdle so this operation is executed after all
                 // expansion operations, no matter when they were added to the queue.
@@ -393,9 +410,28 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     if (_getChildrenCallback is not null)
                     {
-                        Items = _getChildrenCallback(Offset);
+                        var callback = _getChildrenCallback;
                         _getChildrenCallback = null;
+                        List<ITreeItem> loaded;
+                        try
+                        {
+                            loaded = callback(Offset) ?? [];
+                        }
+                        catch (Exception ex)
+                        {
+                            loaded = [new BinInterpNode { Header = $"Error reading binary data: {ex}" }];
+                        }
+                        foreach (var item in loaded)
+                        {
+                            if (item is BinInterpNode child)
+                            {
+                                child.Parent = this;
+                            }
+                        }
+                        AreChildInlineEditorsInitialized = false;
+                        Items = loaded;
                     }
+                    OnExpandedInitializeChildren?.Invoke(this);
                 }
             }
         }
