@@ -73,7 +73,20 @@ public class WwiseStopEventTests
         var stopAct = WwiseBankOperations.FindItem(reloadedBank, stopHircEv.ActionIds[0], WwiseHircNamespace.Action)?.Item as Action;
         Assert.IsNotNull(stopAct);
         Assert.AreEqual(ActionTypeValue.Stop, stopAct.Type.Value);
+        Assert.AreEqual(WwiseActionScope.GameObject, WwiseBankFactory.FlagsToScope(stopAct.Type.Data));
         Assert.AreEqual(sndItem.Item.Id, stopAct.TargetId);
+        var activeParams = stopAct.ActionParams as ME3Tweaks.Wwiser.Model.Action.Active;
+        var pauseResume = activeParams?.SpecificParams as ME3Tweaks.Wwiser.Model.Action.Specific.PauseResume;
+        Assert.IsNotNull(pauseResume);
+        Assert.IsTrue(pauseResume.Flags.ApplyToStateTransitions);
+        Assert.IsTrue(pauseResume.Flags.ApplyToDynamicSequence);
+
+        // Verify raw serialized bytes encode Stop_E_O (0x0103: low byte 0x03 = GameObject, high byte 0x01 = Stop)
+        byte[] rawBankBytes = bankExport.GetBinaryData<UnrealWwiseBank>().BnkFile;
+        int actIdOffset = rawBankBytes.AsSpan().IndexOf(BitConverter.GetBytes(stopAct.Id));
+        Assert.IsTrue(actIdOffset > 0);
+        Assert.AreEqual((byte)0x03, rawBankBytes[actIdOffset + 4], "Stop action must write GameObject scope byte 0x03 (not Global 0x02).");
+        Assert.AreEqual((byte)0x01, rawBankBytes[actIdOffset + 5], "Stop action must write Stop opcode byte 0x01.");
 
         var allStreamIds = new[] { streamId }.ToHashSet();
         var allEventIds = new[] { playEvItem.Item.Id, result.StopEventId }.ToHashSet();
@@ -206,6 +219,35 @@ public class WwiseStopEventTests
         Assert.IsFalse(result.AlreadyExisted);
         Assert.AreEqual("Stop_Wind_2", result.StopEvent.ObjectName.Instanced);
         Assert.AreEqual(WwiseHelper.GetId("Stop_Wind_2"), result.StopEventId);
+    }
+
+    [TestMethod]
+    public void CreateStopEventForWwiseEvent_ExistingGlobalStop_CreatesGameObjectScopedStop()
+    {
+        using var pkg = MEPackageHandler.CreateMemoryEmptyPackage("GlobalVsGameObjectStop.pcc", MEGame.LE3);
+        var bankExport = WwisePackageSync.CreateNewBankExport(pkg, "ScopeBank");
+        var coreBank = bankExport.GetBinaryData<UnrealWwiseBank>();
+        var bank = coreBank.Bank;
+
+        var (playEv, _, sndItem) = WwiseBankOperations.CreateSoundEventChain(
+            bank, "Play_Music", 935001u, StreamType.StreamTypeInner.Streaming, 0);
+        var (globalStopEv, _) = WwiseBankOperations.CreateEventForTarget(
+            bank, sndItem.Item.Id, ActionTypeValue.Stop, "Stop_Music_Global", WwiseActionScope.Global);
+        bankExport.WriteBinary(coreBank);
+
+        var playEvent = WwisePackageSync.CreateOrUpdateWwiseEventExport(pkg, bankExport, "Play_Music", playEv.Item.Id, []);
+        var globalStopExport = WwisePackageSync.CreateOrUpdateWwiseEventExport(pkg, bankExport, "Stop_Music_Global", globalStopEv.Item.Id, []);
+
+        WwiseStopEventResult result = WwisePackageSync.CreateStopEventForWwiseEvent(playEvent);
+
+        Assert.IsFalse(result.AlreadyExisted, "A Global Stop event must not satisfy a GameObject-scoped Stop request.");
+        Assert.AreNotSame(globalStopExport, result.StopEvent);
+        Assert.AreEqual("Stop_Music", result.StopEvent.ObjectName.Instanced);
+
+        var reloaded = bankExport.GetBinaryData<UnrealWwiseBank>().Bank;
+        var createdEv = (Event)WwiseBankOperations.FindItem(reloaded, result.StopEventId, WwiseHircNamespace.Event).Item;
+        var createdAct = (Action)WwiseBankOperations.FindItem(reloaded, createdEv.ActionIds.Single(), WwiseHircNamespace.Action).Item;
+        Assert.AreEqual(WwiseActionScope.GameObject, WwiseBankFactory.FlagsToScope(createdAct.Type.Data));
     }
 
     [TestMethod]

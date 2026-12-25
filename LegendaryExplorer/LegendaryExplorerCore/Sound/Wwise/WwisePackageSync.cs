@@ -999,10 +999,14 @@ public static class WwisePackageSync
     /// <summary>
     /// Creates a Stop <c>WwiseEvent</c> export and registers its HIRC Stop Event + Stop Action(s) in the
     /// local editable v134 <c>WwiseBank</c>, targeting the specific audio node(s) played by <paramref name="sourceEvent"/>.
-    /// If an equivalent paired Stop event already exists (when <paramref name="customStopEventName"/> is null),
+    /// Defaults to <see cref="WwiseActionScope.GameObject"/> (on-disk <c>0x0103</c>, object-specific stop).
+    /// If an equivalent paired Stop event with the same scope already exists (when <paramref name="customStopEventName"/> is null),
     /// returns it with <see cref="WwiseStopEventResult.AlreadyExisted"/> set to true.
     /// </summary>
-    public static WwiseStopEventResult CreateStopEventForWwiseEvent(ExportEntry sourceEvent, string customStopEventName = null)
+    public static WwiseStopEventResult CreateStopEventForWwiseEvent(
+        ExportEntry sourceEvent,
+        string customStopEventName = null,
+        WwiseActionScope scope = WwiseActionScope.GameObject)
     {
         ArgumentNullException.ThrowIfNull(sourceEvent);
         if (sourceEvent.ClassName != "WwiseEvent" || sourceEvent.IsDefaultObject)
@@ -1059,7 +1063,10 @@ public static class WwisePackageSync
                 {
                     if (WwiseBankOperations.FindItem(workingBank, actionId, WwiseHircNamespace.Action)?.Item is not Action act
                         || act.Type.Value != ActionTypeValue.Stop
+                        || act.IsBus
                         || act.TargetId == 0
+                        || WwiseBankFactory.FlagsToScope(act.Type.Data) != scope
+                        || act.ActionParams is Active { ExceptParams.Exceptions.Count: > 0 }
                         || WwiseBankOperations.ActionTargetNamespace(act) != WwiseHircNamespace.AudioNode)
                     {
                         allStopActions = false;
@@ -1126,11 +1133,11 @@ public static class WwisePackageSync
         bool isLocalised = sourceEvent.GetProperty<BoolProperty>("IsLocalised")?.Value == true
                            || sourceEvent.ObjectFlags.HasFlag(EObjectFlags.LocalizedResource);
 
-        using var scope = PackageEditScope.Begin(package);
+        using var editScope = PackageEditScope.Begin(package);
 
         foreach (uint targetId in playedTargetIds)
         {
-            WwiseBankOperations.CreateEventForTarget(workingBank, targetId, ActionTypeValue.Stop, stopEventName);
+            WwiseBankOperations.CreateEventForTarget(workingBank, targetId, ActionTypeValue.Stop, stopEventName, scope);
         }
         workingBank.HIRC.ItemCount = checked((uint)workingBank.HIRC.Items.Count);
 
@@ -1146,7 +1153,7 @@ public static class WwisePackageSync
         };
         bankExport.WriteBinary(updatedBank);
 
-        scope.Complete();
+        editScope.Complete();
 
         return new WwiseStopEventResult(stopEventExport, bankExport, stopEventId, playedTargetIds.AsReadOnly(), AlreadyExisted: false);
     }

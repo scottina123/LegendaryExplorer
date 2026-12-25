@@ -1125,7 +1125,8 @@ public sealed class WwiseAudioSettingsSession
                     if (!actionsById.TryGetValue(actId, out var act) || act.TargetId == 0) continue;
                     if (act.Type.Value == ActionTypeValue.Stop)
                     {
-                        stopTargetIds.Add(act.TargetId);
+                        if (!act.IsBus && WwiseBankFactory.FlagsToScope(act.Type.Data) == WwiseActionScope.GameObject)
+                            stopTargetIds.Add(act.TargetId);
                         continue;
                     }
                     if (act.Type.Value is ActionTypeValue.Play or ActionTypeValue.PlayAndContinue)
@@ -1522,7 +1523,7 @@ public sealed class WwiseAudioSettingsSession
                 {
                     string stopName = DeriveStopEventName(item);
                     var (stopEv, _) = WwiseBankOperations.CreateEventForTarget(
-                        editedBank, item.NodeId, ActionTypeValue.Stop, stopName);
+                        editedBank, item.NodeId, ActionTypeValue.Stop, stopName, WwiseActionScope.GameObject);
                     newStopEvents.Add((stopEv.Item.Id, stopName));
                     createdStopEvents++;
                 }

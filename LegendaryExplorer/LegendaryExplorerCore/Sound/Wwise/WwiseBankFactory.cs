@@ -205,7 +205,14 @@ public static class WwiseBankFactory
 
     public static ISpecificParams CreateSpecificParamsForType(ActionTypeValue type) => type switch
     {
-        ActionTypeValue.Stop or ActionTypeValue.Pause or ActionTypeValue.Resume => new PauseResume(),
+        ActionTypeValue.Stop or ActionTypeValue.Pause or ActionTypeValue.Resume => new PauseResume
+        {
+            Flags = new ActiveFlags
+            {
+                ApplyToStateTransitions = true,
+                ApplyToDynamicSequence = true
+            }
+        },
         (>= ActionTypeValue.SetPitch1 and <= ActionTypeValue.SetLPF2)
             or ActionTypeValue.SetHPF1 or ActionTypeValue.SetHPF2 => new SetAkProp(),
         ActionTypeValue.SetGameParameter1 or ActionTypeValue.SetGameParameter2 => new SetGameParameter(),
