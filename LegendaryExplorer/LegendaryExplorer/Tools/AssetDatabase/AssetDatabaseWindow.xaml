@@ -28,6 +28,7 @@
         <assetDatabase:ConvoLineSpeakerConverter x:Key="ConvoLineSpeakerConverter"/>
         <assetDatabase:ConvoLineFileConverter x:Key="ConvoLineFileConverter"/>
         <assetDatabase:ConvoLineUsageEntriesConverter x:Key="ConvoLineUsageEntriesConverter"/>
+        <assetDatabase:GestureTrackNodeTlkConverter x:Key="GestureTrackNodeTlkConverter"/>
         <converters:GameTypeConverter x:Key="GameTypeConverter"/>
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
         <converters:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibilityConverter"/>
@@ -2277,7 +2278,15 @@
                                                 <TextBlock FontSize="10" Text="{Binding Gestures.Count}" VerticalAlignment="Center"/>
                                                 <TextBlock FontSize="10" Text=" gestures)" VerticalAlignment="Center"/>
                                             </StackPanel>
-                                            <TextBlock Text="{Binding NodeTlkString}" FontSize="10" Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" TextWrapping="Wrap"/>
+                                            <TextBlock FontSize="10" Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" TextWrapping="Wrap">
+                                                <TextBlock.Text>
+                                                    <MultiBinding Converter="{StaticResource GestureTrackNodeTlkConverter}">
+                                                        <Binding/>
+                                                        <Binding RelativeSource="{RelativeSource Mode=FindAncestor, AncestorType={x:Type Window}}"/>
+                                                        <Binding Path="GestureTlkVersion" RelativeSource="{RelativeSource Mode=FindAncestor, AncestorType={x:Type Window}}"/>
+                                                    </MultiBinding>
+                                                </TextBlock.Text>
+                                            </TextBlock>
                                         </StackPanel>
                                     </DataTemplate>
                                 </controls:ListBoxScroll.ItemTemplate>

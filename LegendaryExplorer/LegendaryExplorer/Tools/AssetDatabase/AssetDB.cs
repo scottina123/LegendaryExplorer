@@ -1503,29 +1503,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public ActorUsage() : this(default, default, default) { }
     }
 
-    public class GestureTrackRecord : IAssetRecord, INotifyPropertyChanged
+    public class GestureTrackRecord : IAssetRecord
     {
-        private string _nodeTlkString;
-
-        public event PropertyChangedEventHandler PropertyChanged;
-
         public string TrackName { get; set; }
 
         public int NodeStrRef { get; set; }
-
-        [IgnoredMember]
-        public string NodeTlkString
-        {
-            get => _nodeTlkString;
-            set
-            {
-                if (_nodeTlkString != value)
-                {
-                    _nodeTlkString = value;
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NodeTlkString)));
-                }
-            }
-        }
 
         public string StartingPoseSet { get; set; }
 

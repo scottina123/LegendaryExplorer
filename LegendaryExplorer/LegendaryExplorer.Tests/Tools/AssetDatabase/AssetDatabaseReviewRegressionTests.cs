@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -69,9 +71,6 @@ public class AssetDatabaseReviewRegressionTests
                 GestureTracks =
                 [
                     new GestureTrackRecord("BioD_Test.Conv", 12345, "Set_A", "Pose_A", [], false)
-                    {
-                        NodeTlkString = "Original"
-                    }
                 ],
                 Lines =
                 [
@@ -101,6 +100,8 @@ public class AssetDatabaseReviewRegressionTests
             Assert.AreEqual(1, target1.FaceFXAssets.Count);
             Assert.AreEqual("BioD_Test.FXA_Test", target1.FaceFXAssets[0].InstancedFullPath);
             Assert.AreEqual(1, target1.GestureTracks.Count);
+            Assert.AreSame(target1.GestureTracks[0], target2.GestureTracks[0]);
+            Assert.IsNotInstanceOfType<INotifyPropertyChanged>(target1.GestureTracks[0]);
 
             Assert.AreNotSame(target1.Lines[0], target2.Lines[0]);
             target1.Lines[0].Line = "MutatedLine";
@@ -120,6 +121,28 @@ public class AssetDatabaseReviewRegressionTests
                 Directory.Delete(tempDir, true);
             }
         }
+    }
+
+    private sealed class StubGestureTlkResolver(Dictionary<int, string> values) : IGestureNodeTlkResolver
+    {
+        public string GetGestureNodeTlkString(GestureTrackRecord track) =>
+            track is not null && track.NodeStrRef > 0
+                ? values.GetValueOrDefault(track.NodeStrRef, $"TLK #{track.NodeStrRef}")
+                : string.Empty;
+    }
+
+    [TestMethod]
+    public void GestureTrackNodeTlkConverter_ResolvesPerWindowTextForSharedRecord()
+    {
+        var sharedTrack = new GestureTrackRecord("BioD_Test.Conv", 12345, "Set_A", "Pose_A", [], false);
+        var windowA = new StubGestureTlkResolver(new Dictionary<int, string> { [12345] = "English Line" });
+        var windowB = new StubGestureTlkResolver(new Dictionary<int, string> { [12345] = "Deutsche Zeile" });
+        var converter = new GestureTrackNodeTlkConverter();
+
+        Assert.AreEqual("English Line", converter.Convert([sharedTrack, windowA, 1], typeof(string), null, CultureInfo.InvariantCulture));
+        Assert.AreEqual("Deutsche Zeile", converter.Convert([sharedTrack, windowB, 1], typeof(string), null, CultureInfo.InvariantCulture));
+        Assert.AreEqual(string.Empty, converter.Convert([null, windowA, 1], typeof(string), null, CultureInfo.InvariantCulture));
+        Assert.AreEqual(string.Empty, converter.Convert([sharedTrack, null, 1], typeof(string), null, CultureInfo.InvariantCulture));
     }
 
     [TestMethod]

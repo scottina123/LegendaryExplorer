@@ -95,7 +95,7 @@ namespace LegendaryExplorer.Dialogs
         StartingPose,
     }
 
-    public partial class GestureAnimationImporterDialog : Window, INotifyPropertyChanged
+    public partial class GestureAnimationImporterDialog : Window, INotifyPropertyChanged, IGestureNodeTlkResolver
     {
         private readonly ExportEntry _gestureTrackExport;
         private readonly IMEPackage _pcc;
@@ -345,6 +345,33 @@ namespace LegendaryExplorer.Dialogs
         }
 
         private List<GestureTrackRecord> _allGestureTracks = [];
+        private Dictionary<int, string> _gestureTrackTlkValues = [];
+        private bool _hasLoadedGestureTrackTlkValues;
+        private int _gestureTlkVersion;
+        public int GestureTlkVersion
+        {
+            get => _gestureTlkVersion;
+            private set
+            {
+                if (_gestureTlkVersion != value)
+                {
+                    _gestureTlkVersion = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public string GetGestureNodeTlkString(GestureTrackRecord track)
+        {
+            if (!_hasLoadedGestureTrackTlkValues || track is null || track.NodeStrRef <= 0)
+            {
+                return string.Empty;
+            }
+
+            return _gestureTrackTlkValues.TryGetValue(track.NodeStrRef, out string tlkText)
+                ? tlkText ?? string.Empty
+                : $"TLK #{track.NodeStrRef}";
+        }
         public ObservableCollectionExtended<GestureTrackRecord> FilteredGestureTracks { get; } = new();
         public ObservableCollectionExtended<GestureTrackSourceOption> AvailableGestureTrackSources { get; } = new();
         public ObservableCollectionExtended<AssetDatabaseWindow.GestureFilterCriterion> GestureTrackCriteria { get; } = new();
@@ -698,6 +725,9 @@ namespace LegendaryExplorer.Dialogs
             PreviewHairMeshTextBox.Clear();
             AnimPreviewControl.ClearAnimation();
             _allGestureTracks = [];
+            _gestureTrackTlkValues = [];
+            _hasLoadedGestureTrackTlkValues = false;
+            GestureTlkVersion++;
             SelectedGestureTrack = null;
             AvailableGestureTrackSources.ClearEx();
             SelectedGestureTrackSource = null;
@@ -797,13 +827,9 @@ namespace LegendaryExplorer.Dialogs
                 FilteredAnimations.ReplaceAll(_allAnimations);
                 AnimationStatusText = $"{_allAnimations.Count} {game} animations loaded.";
 
-                Dictionary<int, string> tlkValues = await tlkTask;
-                foreach (GestureTrackRecord track in gestureTracks)
-                {
-                    track.NodeTlkString = track.NodeStrRef > 0
-                        ? tlkValues.GetValueOrDefault(track.NodeStrRef, $"TLK #{track.NodeStrRef}")
-                        : string.Empty;
-                }
+                _gestureTrackTlkValues = await tlkTask;
+                _hasLoadedGestureTrackTlkValues = true;
+                GestureTlkVersion++;
                 _allGestureTracks = gestureTracks;
                 FilteredGestureTracks.ReplaceAll(_allGestureTracks);
                 GestureTrackStatusText = $"{_allGestureTracks.Count} {game} gesture tracks loaded.";
@@ -1175,9 +1201,9 @@ namespace LegendaryExplorer.Dialogs
                 .All(criterion => track.Gestures.Any(gesture => MatchesGestureCriterion(gesture, criterion)));
         }
 
-        private static bool MatchesGestureNodeTlk(GestureTrackRecord track, string filter) =>
+        private bool MatchesGestureNodeTlk(GestureTrackRecord track, string filter) =>
             string.IsNullOrWhiteSpace(filter)
-            || ContainsText(track.NodeTlkString, filter.Trim())
+            || ContainsText(GetGestureNodeTlkString(track), filter.Trim())
             || (track.NodeStrRef > 0 && ContainsText(track.NodeStrRef.ToString(), filter.Trim()));
 
         private static bool MatchesGestureCriterion(GestureDataRecord gesture, AssetDatabaseWindow.GestureFilterCriterion criterion) =>
@@ -2732,7 +2758,7 @@ namespace LegendaryExplorer.Dialogs
                 Name = favoriteName,
                 TrackName = SelectedGestureTrack.TrackName,
                 NodeStrRef = SelectedGestureTrack.NodeStrRef,
-                NodeTlkString = SelectedGestureTrack.NodeTlkString,
+                NodeTlkString = GetGestureNodeTlkString(SelectedGestureTrack),
                 StartingPoseSet = SelectedGestureTrack.StartingPoseSet,
                 StartingPoseAnim = SelectedGestureTrack.StartingPoseAnim,
                 Gestures = SelectedGestureTrack.Gestures.Select(gesture => new GestureDataRecord(

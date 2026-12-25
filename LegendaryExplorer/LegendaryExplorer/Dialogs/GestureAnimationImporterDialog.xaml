@@ -2,12 +2,16 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+        xmlns:assetDatabase="clr-namespace:LegendaryExplorer.Tools.AssetDatabase"
         xmlns:sharedToolControls="clr-namespace:LegendaryExplorer.UserControls.SharedToolControls"
         xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
         Title="Gesture Animation Importer" Width="1250" Height="700"
         WindowStartupLocation="CenterOwner"
         DataContext="{Binding RelativeSource={RelativeSource Self}}"
         Closing="Window_Closing">
+    <Window.Resources>
+        <assetDatabase:GestureTrackNodeTlkConverter x:Key="GestureTrackNodeTlkConverter"/>
+    </Window.Resources>
     <Grid Margin="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -394,7 +398,15 @@
                                 <DataTemplate>
                                     <StackPanel Margin="0,2">
                                         <TextBlock Text="{Binding TrackName}" FontWeight="DemiBold"/>
-                                        <TextBlock Text="{Binding NodeTlkString}" Opacity="0.7" FontSize="10" TextWrapping="Wrap"/>
+                                        <TextBlock Opacity="0.7" FontSize="10" TextWrapping="Wrap">
+                                            <TextBlock.Text>
+                                                <MultiBinding Converter="{StaticResource GestureTrackNodeTlkConverter}">
+                                                    <Binding/>
+                                                    <Binding RelativeSource="{RelativeSource Mode=FindAncestor, AncestorType={x:Type Window}}"/>
+                                                    <Binding Path="GestureTlkVersion" RelativeSource="{RelativeSource Mode=FindAncestor, AncestorType={x:Type Window}}"/>
+                                                </MultiBinding>
+                                            </TextBlock.Text>
+                                        </TextBlock>
                                         <TextBlock Opacity="0.7" FontSize="10">
                                             <Run Text="Starting pose: "/>
                                             <Run Text="{Binding StartingPoseSet}"/>

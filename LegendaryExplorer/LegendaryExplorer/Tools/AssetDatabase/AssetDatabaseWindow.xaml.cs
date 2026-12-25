@@ -64,7 +64,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
     /// <summary>
     /// Interaction logic for AssetDB
     /// </summary>
-    public partial class AssetDatabaseWindow : TrackingNotifyPropertyChangedWindowBase
+    public partial class AssetDatabaseWindow : TrackingNotifyPropertyChangedWindowBase, IGestureNodeTlkResolver
     {
         private sealed class ConversationLoadContext : IDisposable
         {
@@ -749,6 +749,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private readonly List<(string SourceName, Dictionary<int, string> Values)> _loadedTlkSources = [];
         private readonly Dictionary<int, string> _mergedTlkValues = [];
         private readonly Dictionary<int, TlkStringRecord> _tlkUsageLookup = [];
+        private bool _hasLoadedGestureTlkValues;
+        private int _gestureTlkVersion;
+        public int GestureTlkVersion
+        {
+            get => _gestureTlkVersion;
+            private set => SetProperty(ref _gestureTlkVersion, value);
+        }
         private bool _materialFiltersDirty;
         private bool _textureFiltersDirty;
         private bool _morphFacesDirty;
@@ -2103,6 +2110,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             _loadedTlkSources.Clear();
             _mergedTlkValues.Clear();
             _tlkUsageLookup.Clear();
+            ResetGestureTrackTlkStrings();
             TlkSourceFilters.ReplaceAll([AllTlkSourceFilterOption, AllTlkStringsFilterOption]);
             SelectedTlkSourceFilter = AllTlkSourceFilterOption;
             DisplayedTlkStrings.ClearEx();
@@ -2190,14 +2198,13 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 _mergedTlkValues[stringId] = parsedValue;
             }
 
+            RefreshGestureTrackTlkStrings();
             TlkSourceFilters.ReplaceAll([AllTlkSourceFilterOption, AllTlkStringsFilterOption, .. _loadedTlkSources.Select(source => source.SourceName).Distinct(StringComparer.OrdinalIgnoreCase)]);
             RefreshTlkDisplayRecords();
         }
 
         private void RefreshTlkDisplayRecords()
         {
-            RefreshGestureTrackTlkStrings();
-
             Dictionary<int, string> sourceValues = null;
             bool showAllStrings = string.Equals(SelectedTlkSourceFilter, AllTlkStringsFilterOption, StringComparison.OrdinalIgnoreCase);
             bool showMergedTlks = string.Equals(SelectedTlkSourceFilter, AllTlkSourceFilterOption, StringComparison.OrdinalIgnoreCase);
@@ -2242,14 +2249,28 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             !string.IsNullOrWhiteSpace(value)
             && !string.Equals(value, "No Data", StringComparison.OrdinalIgnoreCase);
 
+        private void ResetGestureTrackTlkStrings()
+        {
+            _hasLoadedGestureTlkValues = false;
+            GestureTlkVersion++;
+        }
+
         private void RefreshGestureTrackTlkStrings()
         {
-            foreach (var track in CurrentDataBase.GestureTracks)
+            _hasLoadedGestureTlkValues = true;
+            GestureTlkVersion++;
+        }
+
+        public string GetGestureNodeTlkString(GestureTrackRecord track)
+        {
+            if (!_hasLoadedGestureTlkValues || track is null || track.NodeStrRef <= 0)
             {
-                track.NodeTlkString = track.NodeStrRef > 0
-                    ? _mergedTlkValues.GetValueOrDefault(track.NodeStrRef, $"TLK #{track.NodeStrRef}")
-                    : string.Empty;
+                return string.Empty;
             }
+
+            return _mergedTlkValues.TryGetValue(track.NodeStrRef, out string tlkText)
+                ? tlkText ?? string.Empty
+                : $"TLK #{track.NodeStrRef}";
         }
 
         private string GetMergedTlkSourceName(int stringId)
@@ -2362,6 +2383,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 _loadedTlkSources.Clear();
                 _mergedTlkValues.Clear();
                 _tlkUsageLookup.Clear();
+                ResetGestureTrackTlkStrings();
                 TlkSourceFilters.ReplaceAll([AllTlkSourceFilterOption, AllTlkStringsFilterOption]);
                 DisplayedTlkStrings.ClearEx();
                 SelectedTlkString = null;
@@ -9336,7 +9358,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             return ContainsText(track.TrackName, FilterText)
                    || (track.NodeStrRef > 0 && ContainsText(track.NodeStrRef.ToString(), FilterText))
-                   || ContainsText(track.NodeTlkString, FilterText)
+                   || ContainsText(GetGestureNodeTlkString(track), FilterText)
                    || ContainsText(track.StartingPoseSet, FilterText)
                    || ContainsText(track.StartingPoseAnim, FilterText)
                    || track.Gestures.Any(gesture => ContainsText(gesture.PoseSet, FilterText)
@@ -9368,7 +9390,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private bool MatchesGestureNodeTlk(GestureTrackRecord track, string filter)
         {
             return string.IsNullOrWhiteSpace(filter)
-                   || ContainsText(track.NodeTlkString, filter.Trim())
+                   || ContainsText(GetGestureNodeTlkString(track), filter.Trim())
                    || (track.NodeStrRef > 0 && ContainsText(track.NodeStrRef.ToString(), filter.Trim()));
         }
 
@@ -10619,6 +10641,31 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
 
             return "";
+        }
+
+        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
+        {
+            return null;
+        }
+    }
+
+    public interface IGestureNodeTlkResolver
+    {
+        string GetGestureNodeTlkString(GestureTrackRecord track);
+    }
+
+    public class GestureTrackNodeTlkConverter : IMultiValueConverter
+    {
+        public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+        {
+            if (values is null || values.Length < 2
+                || values[0] is not GestureTrackRecord track
+                || values[1] is not IGestureNodeTlkResolver resolver)
+            {
+                return string.Empty;
+            }
+
+            return resolver.GetGestureNodeTlkString(track) ?? string.Empty;
         }
 
         public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
