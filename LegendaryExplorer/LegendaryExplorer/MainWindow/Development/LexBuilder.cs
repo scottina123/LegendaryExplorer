@@ -299,14 +299,26 @@ namespace LegendaryExplorer.MainWindow.Development
                     return false;
                 }
 
-                // Check all transitive managed ProjectReference directories against LegendaryExplorer's last compile time.
+                // Check all transitive managed ProjectReference directories against both LegendaryExplorer's last compile time
+                // and each dependency's own intermediate DLL for this configuration/platform (so a fast-path build or a
+                // non-x64 dotnet test build cannot mask a stale x64 dependency DLL).
                 DateTime managedBaselineUtc = File.GetLastWriteTimeUtc(intermediateDll);
-                var depDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                CollectReferencedProjectDirectories(paths.Project, depDirs, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                var depProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                CollectReferencedProjects(paths.Project, depProjects, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
-                foreach (string dir in depDirs)
+                foreach (string depProject in depProjects)
                 {
-                    if (Directory.Exists(dir) && HasAnyFileNewerThan(dir, managedBaselineUtc))
+                    string dir = Path.GetDirectoryName(depProject);
+                    if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
+
+                    DateTime depBaselineUtc = managedBaselineUtc;
+                    DateTime? depIntermediateUtc = TryGetDependencyIntermediateWriteTimeUtc(depProject, paths.Configuration);
+                    if (depIntermediateUtc.HasValue && depIntermediateUtc.Value < depBaselineUtc)
+                    {
+                        depBaselineUtc = depIntermediateUtc.Value;
+                    }
+
+                    if (HasAnyFileNewerThan(dir, depBaselineUtc))
                     {
                         return false;
                     }
@@ -319,7 +331,42 @@ namespace LegendaryExplorer.MainWindow.Development
             }
         }
 
-        private static void CollectReferencedProjectDirectories(string projectFile, HashSet<string> directories, HashSet<string> visitedProjects)
+        private static DateTime? TryGetDependencyIntermediateWriteTimeUtc(string projectFile, string configuration)
+        {
+            string projectDir = Path.GetDirectoryName(projectFile);
+            string projectName = Path.GetFileNameWithoutExtension(projectFile);
+            if (string.IsNullOrWhiteSpace(projectDir) || string.IsNullOrWhiteSpace(projectName)) return null;
+
+            // Prefer x64 intermediate output (matching LEX's x64 build), falling back to platform-neutral obj\<Config>
+            // for AnyCPU projects like BinarySerializer / ME3Tweaks.Wwiser.
+            string[] candidateRoots =
+            {
+                Path.Combine(projectDir, "obj", "x64", configuration),
+                Path.Combine(projectDir, "obj", configuration),
+            };
+
+            foreach (string root in candidateRoots)
+            {
+                if (!Directory.Exists(root)) continue;
+                DateTime? oldestMatch = null;
+                foreach (string dll in Directory.EnumerateFiles(root, $"{projectName}.dll", SearchOption.AllDirectories))
+                {
+                    DateTime writeTime = File.GetLastWriteTimeUtc(dll);
+                    if (!oldestMatch.HasValue || writeTime < oldestMatch.Value)
+                    {
+                        oldestMatch = writeTime;
+                    }
+                }
+                if (oldestMatch.HasValue)
+                {
+                    return oldestMatch.Value;
+                }
+            }
+
+            return null;
+        }
+
+        private static void CollectReferencedProjects(string projectFile, HashSet<string> projectFiles, HashSet<string> visitedProjects)
         {
             string fullProject = Path.GetFullPath(projectFile);
             if (!visitedProjects.Add(fullProject) || !File.Exists(fullProject)) return;
@@ -331,12 +378,11 @@ namespace LegendaryExplorer.MainWindow.Development
             foreach (Match match in ProjectReferenceRegex.Matches(content))
             {
                 string referencedPath = Path.GetFullPath(Path.Combine(projectDir, match.Groups[1].Value));
-                string referencedDir = Path.GetDirectoryName(referencedPath);
-                if (!string.IsNullOrWhiteSpace(referencedDir))
+                if (File.Exists(referencedPath))
                 {
-                    directories.Add(referencedDir);
+                    projectFiles.Add(referencedPath);
                 }
-                CollectReferencedProjectDirectories(referencedPath, directories, visitedProjects);
+                CollectReferencedProjects(referencedPath, projectFiles, visitedProjects);
             }
         }
 

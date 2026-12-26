@@ -304,6 +304,17 @@ public class DevShellIntegrationTests
             File.SetLastWriteTimeUtc(coreSrc, t2.AddMinutes(1));
             Assert.IsFalse(LexBuilder.AreDependencyProjectsUpToDate(paths), "Editing a dependency source file must rebuild project references.");
             File.SetLastWriteTimeUtc(coreSrc, t1);
+
+            // A stale x64 dependency intermediate DLL older than its own source file must invalidate the fast path
+            // even if LegendaryExplorer.dll itself is newer than the dependency source file.
+            string coreX64IntermediateDll = Path.Combine(coreDir, "obj", "x64", "Debug", "net10.0", "LegendaryExplorerCore.dll");
+            Directory.CreateDirectory(Path.GetDirectoryName(coreX64IntermediateDll)!);
+            File.WriteAllText(coreX64IntermediateDll, "stale-dll");
+            File.SetLastWriteTimeUtc(coreX64IntermediateDll, t1.AddMinutes(-5));
+            Assert.IsFalse(LexBuilder.AreDependencyProjectsUpToDate(paths), "A stale x64 dependency DLL older than its source must rebuild project references.");
+            File.SetLastWriteTimeUtc(coreX64IntermediateDll, t2);
+            Assert.IsTrue(LexBuilder.AreDependencyProjectsUpToDate(paths), "Up-to-date x64 dependency DLL should allow fast path.");
+
             File.SetLastWriteTimeUtc(texSrc, oldNativeTime.AddMinutes(1));
             Assert.IsFalse(LexBuilder.AreDependencyProjectsUpToDate(paths), "Editing a native C++ source file must rebuild project references.");
 

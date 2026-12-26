@@ -355,41 +355,11 @@ namespace LegendaryExplorer.Tools.PlotEditor
             return stagedExports;
         }
 
-        internal static List<(ExportEntry Export, byte[] PreviousData, bool PreviousDataChanged)> ApplyStagedExports(
+        internal static ExportBinaryRollback ApplyStagedExports(
+            IMEPackage package,
             IReadOnlyList<(ExportEntry Export, byte[] BinaryData)> stagedExports)
         {
-            var snapshots = new List<(ExportEntry Export, byte[] PreviousData, bool PreviousDataChanged)>(stagedExports.Count);
-            try
-            {
-                foreach ((ExportEntry export, byte[] binaryData) in stagedExports)
-                {
-                    snapshots.Add((export, export.Data, export.DataChanged));
-                    export.WriteBinary(binaryData);
-                }
-            }
-            catch
-            {
-                RollbackExports(snapshots);
-                throw;
-            }
-
-            return snapshots;
-        }
-
-        internal static void RollbackExports(
-            IReadOnlyList<(ExportEntry Export, byte[] PreviousData, bool PreviousDataChanged)> snapshots)
-        {
-            if (snapshots == null)
-            {
-                return;
-            }
-
-            for (int i = snapshots.Count - 1; i >= 0; i--)
-            {
-                (ExportEntry export, byte[] previousData, bool previousDataChanged) = snapshots[i];
-                export.Data = previousData;
-                export.DataChanged = previousDataChanged;
-            }
+            return ExportBinaryRollback.Apply(package, stagedExports);
         }
 
         public async void SaveFile(string filepath = null)
@@ -402,7 +372,7 @@ namespace LegendaryExplorer.Tools.PlotEditor
             StateEventMapControl?.CommitPendingStateEventLabelEdit();
             ConsequenceMapControl?.CommitPendingStateEventLabelEdit();
 
-            List<(ExportEntry Export, byte[] PreviousData, bool PreviousDataChanged)> rollbackSnapshots = null;
+            ExportBinaryRollback rollback = null;
             try
             {
                 // Serialize every plot map into memory before mutating any export so a later failure
@@ -415,19 +385,16 @@ namespace LegendaryExplorer.Tools.PlotEditor
                     return;
                 }
 
-                rollbackSnapshots = ApplyStagedExports(stagedExports);
+                rollback = ApplyStagedExports(Pcc, stagedExports);
 
                 if (!await Pcc.TrySaveAsync(destination))
                 {
-                    RollbackExports(rollbackSnapshots);
+                    rollback.Rollback();
                 }
             }
             catch (Exception ex)
             {
-                if (rollbackSnapshots != null)
-                {
-                    RollbackExports(rollbackSnapshots);
-                }
+                rollback?.Rollback();
                 ThemedMessageBox.Show(this, $"Failed to save package:\n\n{ex.FlattenException()}", "Save Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }

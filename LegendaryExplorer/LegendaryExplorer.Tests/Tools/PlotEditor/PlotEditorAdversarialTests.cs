@@ -323,6 +323,24 @@ public class PlotEditorAdversarialTests
         pkg.AddExport(stateEventExport);
         stateEventExport.DataChanged = false;
 
+        // Clear initial creation dirty flags so we can verify rollback does not leave the package or exports dirty
+        using (var savedStream = pkg.SaveToStream(compress: false))
+        {
+            Assert.IsGreaterThan(0, savedStream.Length);
+        }
+        codexExport.DataChanged = false;
+        codexExport.EntryHasPendingChanges = false;
+        stateEventExport.DataChanged = false;
+        stateEventExport.EntryHasPendingChanges = false;
+        typeof(UnrealPackageFile).GetProperty(nameof(UnrealPackageFile.IsModified))!
+            .SetValue(pkg, false);
+
+        Assert.IsFalse(pkg.IsModified);
+        Assert.IsFalse(codexExport.DataChanged);
+        Assert.IsFalse(codexExport.EntryHasPendingChanges);
+        Assert.IsFalse(stateEventExport.DataChanged);
+        Assert.IsFalse(stateEventExport.EntryHasPendingChanges);
+
         byte[] originalCodexBytes = codexExport.Data;
         byte[] originalStateEventBytes = stateEventExport.Data;
 
@@ -346,13 +364,16 @@ public class PlotEditorAdversarialTests
 
             Assert.ThrowsExactly<ArgumentException>(() => window.PrepareSerializedPlotExports(pkg));
 
-            // Earlier BioCodexMap export must remain completely untouched in memory
+            // Earlier BioCodexMap export and package must remain completely untouched in memory
             CollectionAssert.AreEqual(originalCodexBytes, codexExport.Data);
             Assert.IsFalse(codexExport.DataChanged);
+            Assert.IsFalse(codexExport.EntryHasPendingChanges);
             CollectionAssert.AreEqual(originalStateEventBytes, stateEventExport.Data);
             Assert.IsFalse(stateEventExport.DataChanged);
+            Assert.IsFalse(stateEventExport.EntryHasPendingChanges);
+            Assert.IsFalse(pkg.IsModified);
 
-            // Now make StateTransitionMap valid, apply staged exports, and verify RollbackExports restores prior bytes & dirty flags
+            // Now make StateTransitionMap valid, apply staged exports, and verify Rollback restores bytes & all dirty flags
             window.StateEventMapControl.StateEvents = new ObservableCollection<KeyValuePair<int, BioStateEvent>>
             {
                 new(1, new BioStateEvent([new BioStateEventElementBool(globalBool: 42, newState: true)]))
@@ -361,17 +382,38 @@ public class PlotEditorAdversarialTests
             var staged = window.PrepareSerializedPlotExports(pkg);
             Assert.HasCount(2, staged);
 
-            var snapshots = PlotEditorWindow.ApplyStagedExports(staged);
+            ExportBinaryRollback rollback = PlotEditorWindow.ApplyStagedExports(pkg, staged);
+            Assert.IsTrue(pkg.IsModified);
             Assert.IsTrue(codexExport.DataChanged);
+            Assert.IsTrue(codexExport.EntryHasPendingChanges);
             Assert.IsTrue(stateEventExport.DataChanged);
+            Assert.IsTrue(stateEventExport.EntryHasPendingChanges);
             CollectionAssert.AreNotEqual(originalCodexBytes, codexExport.Data);
             CollectionAssert.AreNotEqual(originalStateEventBytes, stateEventExport.Data);
 
-            PlotEditorWindow.RollbackExports(snapshots);
+            rollback.Rollback();
             CollectionAssert.AreEqual(originalCodexBytes, codexExport.Data);
             Assert.IsFalse(codexExport.DataChanged);
+            Assert.IsFalse(codexExport.EntryHasPendingChanges);
             CollectionAssert.AreEqual(originalStateEventBytes, stateEventExport.Data);
             Assert.IsFalse(stateEventExport.DataChanged);
+            Assert.IsFalse(stateEventExport.EntryHasPendingChanges);
+            Assert.IsFalse(pkg.IsModified);
+
+            // Verify rollback also preserves pre-existing dirty state on the package and previously modified exports
+            codexExport.DataChanged = true;
+            codexExport.EntryHasPendingChanges = true;
+            Assert.IsTrue(pkg.IsModified);
+            Assert.IsFalse(stateEventExport.DataChanged);
+            Assert.IsFalse(stateEventExport.EntryHasPendingChanges);
+
+            ExportBinaryRollback rollbackWithPriorDirty = PlotEditorWindow.ApplyStagedExports(pkg, staged);
+            rollbackWithPriorDirty.Rollback();
+            Assert.IsTrue(pkg.IsModified);
+            Assert.IsTrue(codexExport.DataChanged);
+            Assert.IsTrue(codexExport.EntryHasPendingChanges);
+            Assert.IsFalse(stateEventExport.DataChanged);
+            Assert.IsFalse(stateEventExport.EntryHasPendingChanges);
         }
         finally
         {

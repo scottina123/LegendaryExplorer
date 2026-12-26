@@ -1133,6 +1133,22 @@ namespace LegendaryExplorerCore.Packages
         }
 
         /// <summary>
+        /// Restores raw export data and dirty flags captured before a failed write without re-marking
+        /// the export or its package as modified.
+        /// </summary>
+        internal void RestoreDataWithoutMarkingModified(byte[] data, bool dataChanged, bool entryHasPendingChanges)
+        {
+            ArgumentNullException.ThrowIfNull(data);
+
+            _data = data.ArrayClone();
+            _commonHeaderFields._dataSize = _data.Length;
+            propsEndOffset = null;
+            this.dataChanged = dataChanged;
+            _entryHasPendingChanges = entryHasPendingChanges;
+            NotifyRestored();
+        }
+
+        /// <summary>
         /// Gets the ending offset of the properties for this export, where binary data begins (if any). This call caches the position, the cached value is invalidated when the .Data attribute of this export is updated.
         /// </summary>
         /// <returns></returns>

@@ -810,12 +810,12 @@ namespace LegendaryExplorer.MainWindow.Development
                 if (!result.Success && (!needsRestore || !buildProjectReferences))
                 {
                     bool missingRestore = !needsRestore && ContainsAnyDiagnostic(result, "NETSDK1004", "NETSDK1064", "NU1100");
-                    bool missingDep = !buildProjectReferences && ContainsAnyDiagnostic(result, "CS0006", "MSB3030", "MSB3245");
-                    if (missingRestore || missingDep)
+                    bool retryFullProjectRefs = !buildProjectReferences;
+                    if (missingRestore || retryFullProjectRefs)
                     {
                         AppendLog(missingRestore
                             ? "NuGet restore state was out of date; retrying full build with restore..."
-                            : "A referenced dependency output was missing; retrying with full project references...",
+                            : "Fast build without project references failed; retrying with full project references...",
                             DevLogKind.Warning);
                         _buildErrors = _buildWarnings = 0;
                         lock (_seenDiagnostics) _seenDiagnostics.Clear();
