@@ -368,6 +368,46 @@ public class WwiseAudioSettingsDialogTests
         }
     }
 
+    [TestMethod]
+    public void HasExistingStopEvent_IgnoresGlobalAndExceptionBearingStopActions()
+    {
+        var (package, bankExport, _, _, _, soundAId, soundBId, _) = CreateTestAudioPackage(MEGame.LE3);
+        using (package)
+        {
+            var core = bankExport.GetBinaryData<LegendaryExplorerCore.Unreal.BinaryConverters.WwiseBank>();
+            var bank = core.Bank;
+
+            // Global stop on soundA must NOT count as a GameObject-specific stop
+            WwiseBankOperations.CreateEventForTarget(
+                bank, soundAId, ME3Tweaks.Wwiser.Model.Action.ActionTypeValue.Stop, "Stop_GlobalA", WwiseActionScope.Global);
+
+            // Exception-bearing GameObject stop on soundB must NOT count either
+            var (_, exceptActContainer) = WwiseBankOperations.CreateEventForTarget(
+                bank, soundBId, ME3Tweaks.Wwiser.Model.Action.ActionTypeValue.Stop, "Stop_ExceptB", WwiseActionScope.GameObject);
+            var exceptAct = (ME3Tweaks.Wwiser.Model.Hierarchy.Action)exceptActContainer.Item;
+            ((ME3Tweaks.Wwiser.Model.Action.Active)exceptAct.ActionParams).ExceptParams.Exceptions.Add(
+                new ME3Tweaks.Wwiser.Model.Action.ElementException { Id = soundAId, IsBus = false });
+
+            bankExport.WriteBinary(core);
+
+            var session = WwiseAudioSettingsSession.Create(package, [bankExport]);
+            Assert.IsFalse(session.AllItems.Single(i => i.NodeId == soundAId).HasExistingStopEvent,
+                "Global Stop action must not mark HasExistingStopEvent.");
+            Assert.IsFalse(session.AllItems.Single(i => i.NodeId == soundBId).HasExistingStopEvent,
+                "Exception-bearing Stop action must not mark HasExistingStopEvent.");
+
+            // Clean GameObject stop with no exceptions DOES mark HasExistingStopEvent
+            core = bankExport.GetBinaryData<LegendaryExplorerCore.Unreal.BinaryConverters.WwiseBank>();
+            WwiseBankOperations.CreateEventForTarget(
+                core.Bank, soundAId, ME3Tweaks.Wwiser.Model.Action.ActionTypeValue.Stop, "Stop_DirectA", WwiseActionScope.GameObject);
+            bankExport.WriteBinary(core);
+
+            var sessionAfter = WwiseAudioSettingsSession.Create(package, [bankExport]);
+            Assert.IsTrue(sessionAfter.AllItems.Single(i => i.NodeId == soundAId).HasExistingStopEvent);
+            Assert.IsFalse(sessionAfter.AllItems.Single(i => i.NodeId == soundBId).HasExistingStopEvent);
+        }
+    }
+
     [STATestMethod]
     public void DialogLoadsAndFiltersLiveAcrossLe2AndLe3WithoutXamlErrors()
     {

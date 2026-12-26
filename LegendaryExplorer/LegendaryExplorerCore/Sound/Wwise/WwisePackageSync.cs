@@ -997,6 +997,19 @@ public static class WwisePackageSync
     }
 
     /// <summary>
+    /// Returns true when <paramref name="action"/> is a direct Stop action targeting an audio node with the
+    /// exact <paramref name="scope"/> and no exception list.
+    /// </summary>
+    public static bool IsDirectStopAction(Action action, WwiseActionScope scope = WwiseActionScope.GameObject) =>
+        action != null
+        && action.Type.Value == ActionTypeValue.Stop
+        && !action.IsBus
+        && action.TargetId != 0
+        && WwiseBankFactory.FlagsToScope(action.Type.Data) == scope
+        && action.ActionParams is not Active { ExceptParams.Exceptions.Count: > 0 }
+        && WwiseBankOperations.ActionTargetNamespace(action) == WwiseHircNamespace.AudioNode;
+
+    /// <summary>
     /// Creates a Stop <c>WwiseEvent</c> export and registers its HIRC Stop Event + Stop Action(s) in the
     /// local editable v134 <c>WwiseBank</c>, targeting the specific audio node(s) played by <paramref name="sourceEvent"/>.
     /// Defaults to <see cref="WwiseActionScope.GameObject"/> (on-disk <c>0x0103</c>, object-specific stop).
@@ -1062,12 +1075,7 @@ public static class WwisePackageSync
                 foreach (uint actionId in existingEv.ActionIds)
                 {
                     if (WwiseBankOperations.FindItem(workingBank, actionId, WwiseHircNamespace.Action)?.Item is not Action act
-                        || act.Type.Value != ActionTypeValue.Stop
-                        || act.IsBus
-                        || act.TargetId == 0
-                        || WwiseBankFactory.FlagsToScope(act.Type.Data) != scope
-                        || act.ActionParams is Active { ExceptParams.Exceptions.Count: > 0 }
-                        || WwiseBankOperations.ActionTargetNamespace(act) != WwiseHircNamespace.AudioNode)
+                        || !IsDirectStopAction(act, scope))
                     {
                         allStopActions = false;
                         break;

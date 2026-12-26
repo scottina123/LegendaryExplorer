@@ -1125,7 +1125,7 @@ public sealed class WwiseAudioSettingsSession
                     if (!actionsById.TryGetValue(actId, out var act) || act.TargetId == 0) continue;
                     if (act.Type.Value == ActionTypeValue.Stop)
                     {
-                        if (!act.IsBus && WwiseBankFactory.FlagsToScope(act.Type.Data) == WwiseActionScope.GameObject)
+                        if (WwisePackageSync.IsDirectStopAction(act, WwiseActionScope.GameObject))
                             stopTargetIds.Add(act.TargetId);
                         continue;
                     }
