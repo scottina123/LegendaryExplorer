@@ -1642,6 +1642,126 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
+        private void InlineShiftInterpTrackPointFieldButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { Tag: UPropertyTreeViewEntry node }
+                && node.ShowShiftInterpTrackPointFieldButton
+                && CurrentLoadedExport is ExportEntry export
+                && PackageEditorExperimentsM.CanShiftInterpTrackMove(export))
+            {
+                ApplySelectedTreeItem(node);
+                string trackLabel = string.IsNullOrEmpty(node.ShiftInterpTrackPointFieldTrackName)
+                    ? "Track"
+                    : node.ShiftInterpTrackPointFieldTrackName;
+                string propLabel = node.Property?.Name.Name ?? "Value";
+                string dialogTitle = $"Shift {trackLabel} {propLabel}";
+
+                ShiftInterpTrackDialog dialog = node.ShiftInterpTrackPointFieldKind switch
+                {
+                    InterpTrackPointShiftFieldKind.PositionVector => new ShiftInterpTrackDialog(
+                        includeTimeOffset: false,
+                        includeAnchorObjectMoves: false,
+                        dialogTitle,
+                        includePositionOffsets: true,
+                        includeRotationOffsets: false),
+                    InterpTrackPointShiftFieldKind.RotationVector => new ShiftInterpTrackDialog(
+                        includeTimeOffset: false,
+                        includeAnchorObjectMoves: false,
+                        dialogTitle,
+                        includePositionOffsets: false,
+                        includeRotationOffsets: true),
+                    InterpTrackPointShiftFieldKind.Time => new ShiftInterpTrackDialog(
+                        includeTimeOffset: true,
+                        includeAnchorObjectMoves: false,
+                        dialogTitle,
+                        includePositionOffsets: false,
+                        includeRotationOffsets: false),
+                    _ => null
+                };
+
+                if (dialog != null)
+                {
+                    dialog.Owner = Window.GetWindow(this);
+                    if (dialog.ShowDialog() == true)
+                    {
+                        ApplyShiftToInterpTrackPointField(node, dialog.Parameters);
+                    }
+                }
+
+                e.Handled = true;
+            }
+        }
+
+        internal bool ApplyShiftToInterpTrackPointField(UPropertyTreeViewEntry node, ShiftInterpTrackParameters parameters)
+        {
+            if (node is null || parameters is null || !node.ShowShiftInterpTrackPointFieldButton)
+            {
+                return false;
+            }
+
+            switch (node.ShiftInterpTrackPointFieldKind)
+            {
+                case InterpTrackPointShiftFieldKind.Time when node.Property is FloatProperty floatProp:
+                    if (parameters.TimeOffset == 0f)
+                    {
+                        return false;
+                    }
+
+                    floatProp.Value += parameters.TimeOffset;
+                    node.RefreshEditableValueFromProperty();
+                    WriteCurrentLoadedProperties(editedNode: node);
+                    ApplySelectedTreeItem(node);
+                    return true;
+
+                case InterpTrackPointShiftFieldKind.PositionVector when node.Property is StructProperty vecProp:
+                    return ApplyVectorShiftToPointField(node, vecProp, parameters.OffsetX, parameters.OffsetY, parameters.OffsetZ);
+
+                case InterpTrackPointShiftFieldKind.RotationVector when node.Property is StructProperty rotVecProp:
+                    return ApplyVectorShiftToPointField(node, rotVecProp, parameters.Roll, parameters.Pitch, parameters.Yaw);
+
+                default:
+                    return false;
+            }
+        }
+
+        private bool ApplyVectorShiftToPointField(UPropertyTreeViewEntry node, StructProperty vectorStruct, float deltaX, float deltaY, float deltaZ)
+        {
+            if (deltaX == 0f && deltaY == 0f && deltaZ == 0f)
+            {
+                return false;
+            }
+
+            var xProp = vectorStruct.GetProp<FloatProperty>("X");
+            var yProp = vectorStruct.GetProp<FloatProperty>("Y");
+            var zProp = vectorStruct.GetProp<FloatProperty>("Z");
+            if (xProp == null && yProp == null && zProp == null)
+            {
+                return false;
+            }
+
+            if (xProp != null) xProp.Value += deltaX;
+            if (yProp != null) yProp.Value += deltaY;
+            if (zProp != null) zProp.Value += deltaZ;
+
+            string parsedText = string.Join(", ", vectorStruct.Properties.Where(p => p is not NoneProperty).Select(p => p switch
+            {
+                FloatProperty fp => $"{p.Name}={fp.Value}",
+                IntProperty ip => $"{p.Name}={ip.Value}",
+                NameProperty np => $"{p.Name}={np.Value}",
+                BoolProperty bp => $"{p.Name}={bp.Value}",
+                _ => ""
+            }));
+            node.ParsedValue = $"({parsedText})";
+            foreach (UPropertyTreeViewEntry child in node.ChildrenProperties)
+            {
+                child.RefreshEditableValueFromProperty();
+            }
+
+            WriteCurrentLoadedProperties(editedNode: node);
+            ApplySelectedTreeItem(node);
+            return true;
+        }
+
         private bool ArrayElementIsSelected() => SelectedItem?.UPParent?.Property is ArrayPropertyBase;
 
         private bool CanMoveArrayElementUp() => ArrayElementIsSelected() && SelectedItem.UPParent.ChildrenProperties.IndexOf(SelectedItem) > 0;
@@ -7152,14 +7272,54 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            UPropertyTreeViewEntry targetNode =
-                topLevelTree.ChildrenProperties.FirstOrDefault(node => node.Property is StructProperty { Name.Name: "PosTrack" })
-                ?? topLevelTree.ChildrenProperties.FirstOrDefault(node => node.Property is StructProperty { Name.Name: "EulerTrack" })
-                ?? topLevelTree.ChildrenProperties.FirstOrDefault(node => node.Property is StructProperty { Name.Name: "LookupTrack" });
+            UPropertyTreeViewEntry posTrackNode = topLevelTree.ChildrenProperties.FirstOrDefault(node => node.Property is StructProperty { Name.Name: "PosTrack" });
+            UPropertyTreeViewEntry eulerTrackNode = topLevelTree.ChildrenProperties.FirstOrDefault(node => node.Property is StructProperty { Name.Name: "EulerTrack" });
+            UPropertyTreeViewEntry lookupTrackNode = topLevelTree.ChildrenProperties.FirstOrDefault(node => node.Property is StructProperty { Name.Name: "LookupTrack" });
 
+            UPropertyTreeViewEntry targetNode = posTrackNode ?? eulerTrackNode ?? lookupTrackNode;
             if (targetNode != null)
             {
                 targetNode.ShowShiftInterpTrackMoveButton = true;
+            }
+
+            ApplyInterpTrackMovePointFieldShiftButtons(posTrackNode, "PosTrack", InterpTrackPointShiftFieldKind.PositionVector);
+            ApplyInterpTrackMovePointFieldShiftButtons(eulerTrackNode, "EulerTrack", InterpTrackPointShiftFieldKind.RotationVector);
+            ApplyInterpTrackMovePointFieldShiftButtons(lookupTrackNode, "LookupTrack", InterpTrackPointShiftFieldKind.None);
+        }
+
+        private static void ApplyInterpTrackMovePointFieldShiftButtons(
+            UPropertyTreeViewEntry trackNode,
+            string trackName,
+            InterpTrackPointShiftFieldKind vectorShiftKind)
+        {
+            if (trackNode is null)
+            {
+                return;
+            }
+
+            UPropertyTreeViewEntry pointsNode = trackNode.ChildrenProperties
+                .FirstOrDefault(child => child.Property is ArrayProperty<StructProperty> { Name.Name: "Points" });
+            if (pointsNode is null)
+            {
+                return;
+            }
+
+            foreach (UPropertyTreeViewEntry pointNode in pointsNode.ChildrenProperties)
+            {
+                foreach (UPropertyTreeViewEntry fieldNode in pointNode.ChildrenProperties)
+                {
+                    if (fieldNode.Property is FloatProperty { Name.Name: "InVal" or "Time" })
+                    {
+                        fieldNode.ShiftInterpTrackPointFieldKind = InterpTrackPointShiftFieldKind.Time;
+                        fieldNode.ShiftInterpTrackPointFieldTrackName = trackName;
+                    }
+                    else if (vectorShiftKind != InterpTrackPointShiftFieldKind.None
+                             && fieldNode.Property is StructProperty { StructType: "Vector", Name.Name: "OutVal" or "ArriveTangent" or "LeaveTangent" })
+                    {
+                        fieldNode.ShiftInterpTrackPointFieldKind = vectorShiftKind;
+                        fieldNode.ShiftInterpTrackPointFieldTrackName = trackName;
+                    }
+                }
             }
         }
 
@@ -7260,6 +7420,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             lookupTrackNode.IsVisible = false;
             LinkTrackRows(posTrackNode, eulerTrackNode, lookupTrackNode);
         }
+    }
+
+    public enum InterpTrackPointShiftFieldKind
+    {
+        None,
+        PositionVector,
+        RotationVector,
+        Time
     }
 
     [DebuggerDisplay("UPropertyTreeViewEntry | {" + nameof(DisplayName) + "}")]
@@ -7455,6 +7623,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     OnPropertyChanged(nameof(ShowLinkedEnumInlineEditor));
                     OnPropertyChanged(nameof(ShowLinkedEditableTextBlock));
                     OnPropertyChanged(nameof(ShowLinkedParsedValue));
+                    OnPropertyChanged(nameof(ShowLinkedShiftInterpTrackPointFieldButton));
                 }
             }
         }
@@ -7550,6 +7719,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public bool ShowLinkedNameInlineEditor => LinkedNode?.ShowNameInlineEditor == true;
         public bool ShowLinkedEnumInlineEditor => LinkedNode?.ShowEnumInlineEditor == true;
         public bool ShowLinkedParsedValue => LinkedNode?.ShowParsedValue == true;
+        public bool ShowLinkedShiftInterpTrackPointFieldButton => LinkedNode?.ShowShiftInterpTrackPointFieldButton == true;
         public IReadOnlyList<IndexedName> LinkedInlineNameChoices => LinkedNode?.InlineNameChoices;
         public IReadOnlyList<NameReference> LinkedInlineEnumChoices => LinkedNode?.InlineEnumChoices;
         public string LinkedInlineEditorValue
@@ -7673,6 +7843,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     OnPropertyChanged(nameof(ShowSecondLinkedEnumInlineEditor));
                     OnPropertyChanged(nameof(ShowSecondLinkedEditableTextBlock));
                     OnPropertyChanged(nameof(ShowSecondLinkedParsedValue));
+                    OnPropertyChanged(nameof(ShowSecondLinkedShiftInterpTrackPointFieldButton));
                 }
             }
         }
@@ -7768,6 +7939,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public bool ShowSecondLinkedNameInlineEditor => SecondLinkedNode?.ShowNameInlineEditor == true;
         public bool ShowSecondLinkedEnumInlineEditor => SecondLinkedNode?.ShowEnumInlineEditor == true;
         public bool ShowSecondLinkedParsedValue => SecondLinkedNode?.ShowParsedValue == true;
+        public bool ShowSecondLinkedShiftInterpTrackPointFieldButton => SecondLinkedNode?.ShowShiftInterpTrackPointFieldButton == true;
         public IReadOnlyList<IndexedName> SecondLinkedInlineNameChoices => SecondLinkedNode?.InlineNameChoices;
         public IReadOnlyList<NameReference> SecondLinkedInlineEnumChoices => SecondLinkedNode?.InlineEnumChoices;
         public string SecondLinkedInlineEditorValue
@@ -7910,6 +8082,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         public bool IsInlineEditable => Property is FloatProperty or IntProperty or StringRefProperty or StrProperty or NameProperty or EnumProperty;
         public bool IsGuidProperty => Property is StructProperty { IsImmutable: true, StructType: "Guid" };
         public bool ShowShiftInterpTrackMoveButton { get; set; }
+        public InterpTrackPointShiftFieldKind ShiftInterpTrackPointFieldKind { get; set; }
+        public string ShiftInterpTrackPointFieldTrackName { get; set; }
+        public bool ShowShiftInterpTrackPointFieldButton => ShiftInterpTrackPointFieldKind != InterpTrackPointShiftFieldKind.None;
+        public string ShiftInterpTrackPointFieldToolTip => ShiftInterpTrackPointFieldKind switch
+        {
+            InterpTrackPointShiftFieldKind.PositionVector => $"Shift {ShiftInterpTrackPointFieldTrackName} {Property?.Name.Name} (X, Y, Z)",
+            InterpTrackPointShiftFieldKind.RotationVector => $"Shift {ShiftInterpTrackPointFieldTrackName} {Property?.Name.Name} (Roll, Pitch, Yaw)",
+            InterpTrackPointShiftFieldKind.Time => $"Shift {ShiftInterpTrackPointFieldTrackName} {Property?.Name.Name}",
+            _ => null
+        };
         public bool IsArrayProperty => Property is ArrayPropertyBase;
         public bool IsArrayElement => UPParent?.Property is ArrayPropertyBase;
         internal int ArrayIndex { get; set; } = -1;

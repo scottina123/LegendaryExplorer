@@ -642,6 +642,9 @@
                                         <Button x:Name="PropertyItem_ShiftInterpTrackMoveButton" Margin="5,0,0,0" Padding="8,0" Content="Shift..."
                                                 ToolTip="Shift position, rotation, and time offsets for this InterpTrackMove" Tag="{Binding}"
                                                 Click="InlineShiftInterpTrackMoveButton_Click" Visibility="{Binding ShowShiftInterpTrackMoveButton, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                        <Button x:Name="PropertyItem_ShiftPointFieldButton" Margin="5,0,0,0" Padding="8,0" Content="Shift..."
+                                                ToolTip="{Binding ShiftInterpTrackPointFieldToolTip}" Tag="{Binding}"
+                                                Click="InlineShiftInterpTrackPointFieldButton_Click" Visibility="{Binding ShowShiftInterpTrackPointFieldButton, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                         <Button Margin="5,0,0,0" Padding="6,0" Content="×" ToolTip="Remove this property from the export" Tag="{Binding}" Click="InlineRemovePropertyButton_Click" Visibility="{Binding IsRemovableProperty, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                     </StackPanel>
                                 </Border>
@@ -724,6 +727,9 @@
                                          </StackPanel>
                                         <TextBlock x:Name="PropertyItem_LinkedParsedValue" Margin="5,0,0,0" Text="{Binding LinkedParsedValue, Mode=OneWay}" VerticalAlignment="Center" FontStyle="Italic"
                                                    Visibility="{Binding ShowLinkedParsedValue, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                        <Button x:Name="PropertyItem_LinkedShiftPointFieldButton" Margin="5,0,0,0" Padding="8,0" Content="Shift..."
+                                                ToolTip="{Binding LinkedNode.ShiftInterpTrackPointFieldToolTip}" Tag="{Binding LinkedNode}"
+                                                Click="InlineShiftInterpTrackPointFieldButton_Click" Visibility="{Binding ShowLinkedShiftInterpTrackPointFieldButton, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                     </StackPanel>
                                 </Border>
                                 <TextBlock Grid.Column="2" Grid.Row="1" x:Name="PropertyItem_LinkedDisplayType" FontSize="10" Text="{Binding LinkedPropertyType, Mode=OneTime}" VerticalAlignment="Center" Margin="5,0,0,0"
@@ -801,6 +807,9 @@
                                          </StackPanel>
                                         <TextBlock x:Name="PropertyItem_SecondLinkedParsedValue" Margin="5,0,0,0" Text="{Binding SecondLinkedParsedValue, Mode=OneWay}" VerticalAlignment="Center" FontStyle="Italic"
                                                    Visibility="{Binding ShowSecondLinkedParsedValue, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                        <Button x:Name="PropertyItem_SecondLinkedShiftPointFieldButton" Margin="5,0,0,0" Padding="8,0" Content="Shift..."
+                                                ToolTip="{Binding SecondLinkedNode.ShiftInterpTrackPointFieldToolTip}" Tag="{Binding SecondLinkedNode}"
+                                                Click="InlineShiftInterpTrackPointFieldButton_Click" Visibility="{Binding ShowSecondLinkedShiftInterpTrackPointFieldButton, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                     </StackPanel>
                                 </Border>
                                 <TextBlock Grid.Column="4" Grid.Row="1" x:Name="PropertyItem_SecondLinkedDisplayType" FontSize="10" Text="{Binding SecondLinkedPropertyType, Mode=OneTime}" VerticalAlignment="Center" Margin="5,0,0,0"

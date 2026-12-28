@@ -37,6 +37,11 @@ namespace LegendaryExplorer.Dialogs
         }
 
         public ShiftInterpTrackDialog(bool includeTimeOffset, bool includeAnchorObjectMoves, string title, bool includeSpatialOffsets = true)
+            : this(includeTimeOffset, includeAnchorObjectMoves, title, includePositionOffsets: includeSpatialOffsets, includeRotationOffsets: includeSpatialOffsets)
+        {
+        }
+
+        public ShiftInterpTrackDialog(bool includeTimeOffset, bool includeAnchorObjectMoves, string title, bool includePositionOffsets, bool includeRotationOffsets)
         {
             Parameters = new ShiftInterpTrackParameters();
             InitializeComponent();
@@ -44,11 +49,11 @@ namespace LegendaryExplorer.Dialogs
             Title = title;
             if (FindName("PositionOffsetGroupBox") is FrameworkElement positionOffsetGroupBox)
             {
-                positionOffsetGroupBox.Visibility = includeSpatialOffsets ? Visibility.Visible : Visibility.Collapsed;
+                positionOffsetGroupBox.Visibility = includePositionOffsets ? Visibility.Visible : Visibility.Collapsed;
             }
             if (FindName("RotationOffsetGroupBox") is FrameworkElement rotationOffsetGroupBox)
             {
-                rotationOffsetGroupBox.Visibility = includeSpatialOffsets ? Visibility.Visible : Visibility.Collapsed;
+                rotationOffsetGroupBox.Visibility = includeRotationOffsets ? Visibility.Visible : Visibility.Collapsed;
             }
             if (FindName("TimeOffsetGroupBox") is FrameworkElement timeOffsetGroupBox)
             {

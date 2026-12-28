@@ -173,6 +173,171 @@ public class InterpreterInlineShiftTrackMoveTests
         Assert.AreEqual(33f, outVal.GetProp<FloatProperty>("Z").Value, 0.001f);
     }
 
+    [STATestMethod]
+    public void PointFieldShiftButtonsAppearAcrossPosEulerAndLookupAndShiftEachFieldIndividually()
+    {
+        InitializeApplicationResources();
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("InterpreterPointFieldShiftTest.pcc", MEGame.LE3);
+
+        ExportEntry moveTrack = package.CreateExport("InterpTrackMove_0", "InterpTrackMove", indexed: false);
+        MatineeHelper.AddDefaultPropertiesToTrack(moveTrack);
+
+        var interpreter = new InterpreterExportLoader { ReloadPropertyDataAfterWrite = false };
+        var window = new Window
+        {
+            Content = interpreter,
+            Width = 1200,
+            Height = 800,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            Left = -10000,
+            Top = -10000
+        };
+
+        try
+        {
+            window.Show();
+            interpreter.LoadExport(moveTrack);
+
+            UPropertyTreeViewEntry root = interpreter.PropertyNodes[0];
+            UPropertyTreeViewEntry posTrackNode = root.ChildrenProperties.Single(n => n.Property?.Name.Name == "PosTrack");
+            UPropertyTreeViewEntry posPointsNode = posTrackNode.ChildrenProperties.Single(n => n.Property?.Name.Name == "Points");
+            UPropertyTreeViewEntry posItem0 = posPointsNode.ChildrenProperties[0];
+
+            root.IsExpanded = true;
+            posTrackNode.IsExpanded = true;
+            posPointsNode.IsExpanded = true;
+            posItem0.IsExpanded = true;
+            FlushDispatcher();
+            window.UpdateLayout();
+
+            UPropertyTreeViewEntry posInVal = posItem0.ChildrenProperties.Single(n => n.Property?.Name.Name == "InVal");
+            UPropertyTreeViewEntry posOutVal = posItem0.ChildrenProperties.Single(n => n.Property?.Name.Name == "OutVal");
+            UPropertyTreeViewEntry posArrive = posItem0.ChildrenProperties.Single(n => n.Property?.Name.Name == "ArriveTangent");
+            UPropertyTreeViewEntry posLeave = posItem0.ChildrenProperties.Single(n => n.Property?.Name.Name == "LeaveTangent");
+            UPropertyTreeViewEntry posInterpMode = posItem0.ChildrenProperties.Single(n => n.Property?.Name.Name == "InterpMode");
+
+            Assert.AreEqual(InterpTrackPointShiftFieldKind.Time, posInVal.ShiftInterpTrackPointFieldKind);
+            Assert.AreEqual(InterpTrackPointShiftFieldKind.PositionVector, posOutVal.ShiftInterpTrackPointFieldKind);
+            Assert.AreEqual(InterpTrackPointShiftFieldKind.PositionVector, posArrive.ShiftInterpTrackPointFieldKind);
+            Assert.AreEqual(InterpTrackPointShiftFieldKind.PositionVector, posLeave.ShiftInterpTrackPointFieldKind);
+            Assert.IsFalse(posInterpMode.ShowShiftInterpTrackPointFieldButton);
+
+            // Linked (EulerTrack) column
+            Assert.AreEqual(InterpTrackPointShiftFieldKind.Time, posInVal.LinkedNode.ShiftInterpTrackPointFieldKind);
+            Assert.AreEqual(InterpTrackPointShiftFieldKind.RotationVector, posOutVal.LinkedNode.ShiftInterpTrackPointFieldKind);
+            Assert.AreEqual(InterpTrackPointShiftFieldKind.RotationVector, posArrive.LinkedNode.ShiftInterpTrackPointFieldKind);
+            Assert.AreEqual(InterpTrackPointShiftFieldKind.RotationVector, posLeave.LinkedNode.ShiftInterpTrackPointFieldKind);
+            Assert.IsFalse(posInterpMode.LinkedNode.ShowShiftInterpTrackPointFieldButton);
+
+            // SecondLinked (LookupTrack) column: GroupName is row 0 (not shiftable), Time is row 1 (shiftable)
+            Assert.IsFalse(posInVal.SecondLinkedNode.ShowShiftInterpTrackPointFieldButton);
+            Assert.AreEqual(InterpTrackPointShiftFieldKind.Time, posOutVal.SecondLinkedNode.ShiftInterpTrackPointFieldKind);
+
+            // Verify visible inline Shift buttons are rendered in all three columns
+            Button[] primaryFieldButtons = FindVisualDescendants<Button>(interpreter)
+                .Where(b => b.Name == "PropertyItem_ShiftPointFieldButton" && b.IsVisible)
+                .ToArray();
+            Button[] linkedFieldButtons = FindVisualDescendants<Button>(interpreter)
+                .Where(b => b.Name == "PropertyItem_LinkedShiftPointFieldButton" && b.IsVisible)
+                .ToArray();
+            Button[] secondLinkedFieldButtons = FindVisualDescendants<Button>(interpreter)
+                .Where(b => b.Name == "PropertyItem_SecondLinkedShiftPointFieldButton" && b.IsVisible)
+                .ToArray();
+
+            Assert.AreEqual(4, primaryFieldButtons.Length, "PosTrack Item 0 should show 4 Shift buttons (InVal, OutVal, ArriveTangent, LeaveTangent).");
+            Assert.AreEqual(4, linkedFieldButtons.Length, "EulerTrack Item 0 should show 4 Shift buttons (InVal, OutVal, ArriveTangent, LeaveTangent).");
+            Assert.AreEqual(1, secondLinkedFieldButtons.Length, "LookupTrack Item 0 should show 1 Shift button (Time).");
+
+            // Shift PosTrack OutVal individually
+            Assert.IsTrue(interpreter.ApplyShiftToInterpTrackPointField(posOutVal, new ShiftInterpTrackParameters
+            {
+                OffsetX = 10f,
+                OffsetY = -20f,
+                OffsetZ = 30f
+            }));
+
+            // Shift PosTrack ArriveTangent individually
+            Assert.IsTrue(interpreter.ApplyShiftToInterpTrackPointField(posArrive, new ShiftInterpTrackParameters
+            {
+                OffsetX = 1.5f,
+                OffsetY = 2.5f,
+                OffsetZ = 3.5f
+            }));
+
+            // Shift EulerTrack OutVal individually (Roll, Pitch, Yaw)
+            Assert.IsTrue(interpreter.ApplyShiftToInterpTrackPointField(posOutVal.LinkedNode, new ShiftInterpTrackParameters
+            {
+                Roll = 5f,
+                Pitch = 15f,
+                Yaw = 25f
+            }));
+
+            // Shift EulerTrack InVal individually (without mutating PosTrack InVal or LookupTrack Time)
+            Assert.IsTrue(interpreter.ApplyShiftToInterpTrackPointField(posInVal.LinkedNode, new ShiftInterpTrackParameters
+            {
+                TimeOffset = 2.25f
+            }));
+
+            // Shift LookupTrack Time individually
+            Assert.IsTrue(interpreter.ApplyShiftToInterpTrackPointField(posOutVal.SecondLinkedNode, new ShiftInterpTrackParameters
+            {
+                TimeOffset = 4.5f
+            }));
+
+            StructProperty savedPos0 = moveTrack.GetProperty<StructProperty>("PosTrack")
+                .GetProp<ArrayProperty<StructProperty>>("Points")[0];
+            StructProperty savedEuler0 = moveTrack.GetProperty<StructProperty>("EulerTrack")
+                .GetProp<ArrayProperty<StructProperty>>("Points")[0];
+            StructProperty savedLookup0 = moveTrack.GetProperty<StructProperty>("LookupTrack")
+                .GetProp<ArrayProperty<StructProperty>>("Points")[0];
+
+            Assert.AreEqual(0f, savedPos0.GetProp<FloatProperty>("InVal").Value, 0.001f);
+            Assert.AreEqual(10f, savedPos0.GetProp<StructProperty>("OutVal").GetProp<FloatProperty>("X").Value, 0.001f);
+            Assert.AreEqual(-20f, savedPos0.GetProp<StructProperty>("OutVal").GetProp<FloatProperty>("Y").Value, 0.001f);
+            Assert.AreEqual(30f, savedPos0.GetProp<StructProperty>("OutVal").GetProp<FloatProperty>("Z").Value, 0.001f);
+            Assert.AreEqual(1.5f, savedPos0.GetProp<StructProperty>("ArriveTangent").GetProp<FloatProperty>("X").Value, 0.001f);
+            Assert.AreEqual(0f, savedPos0.GetProp<StructProperty>("LeaveTangent").GetProp<FloatProperty>("X").Value, 0.001f);
+
+            Assert.AreEqual(2.25f, savedEuler0.GetProp<FloatProperty>("InVal").Value, 0.001f);
+            Assert.AreEqual(5f, savedEuler0.GetProp<StructProperty>("OutVal").GetProp<FloatProperty>("X").Value, 0.001f);
+            Assert.AreEqual(15f, savedEuler0.GetProp<StructProperty>("OutVal").GetProp<FloatProperty>("Y").Value, 0.001f);
+            Assert.AreEqual(25f, savedEuler0.GetProp<StructProperty>("OutVal").GetProp<FloatProperty>("Z").Value, 0.001f);
+
+            Assert.AreEqual(4.5f, savedLookup0.GetProp<FloatProperty>("Time").Value, 0.001f);
+            Assert.IsTrue(posOutVal.ParsedValue.Contains("X=10"), $"Expected updated PosTrack OutVal ParsedValue, got '{posOutVal.ParsedValue}'.");
+            Assert.IsTrue(posOutVal.LinkedParsedValue.Contains("Z=25"), $"Expected updated EulerTrack OutVal LinkedParsedValue, got '{posOutVal.LinkedParsedValue}'.");
+        }
+        finally
+        {
+            window.Close();
+            interpreter.Dispose();
+        }
+    }
+
+    [STATestMethod]
+    public void ShiftInterpTrackDialogSupportsPositionOnlyRotationOnlyAndTimeOnlySections()
+    {
+        InitializeApplicationResources();
+
+        var posOnly = new ShiftInterpTrackDialog(false, false, "Shift PosTrack OutVal", includePositionOffsets: true, includeRotationOffsets: false);
+        Assert.AreEqual(Visibility.Visible, ((FrameworkElement)posOnly.FindName("PositionOffsetGroupBox")).Visibility);
+        Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)posOnly.FindName("RotationOffsetGroupBox")).Visibility);
+        Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)posOnly.FindName("TimeOffsetGroupBox")).Visibility);
+        Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)posOnly.FindName("IncludeAnchorCheckBox")).Visibility);
+
+        var rotOnly = new ShiftInterpTrackDialog(false, false, "Shift EulerTrack OutVal", includePositionOffsets: false, includeRotationOffsets: true);
+        Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)rotOnly.FindName("PositionOffsetGroupBox")).Visibility);
+        Assert.AreEqual(Visibility.Visible, ((FrameworkElement)rotOnly.FindName("RotationOffsetGroupBox")).Visibility);
+        Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)rotOnly.FindName("TimeOffsetGroupBox")).Visibility);
+
+        var timeOnly = new ShiftInterpTrackDialog(true, false, "Shift LookupTrack Time", includePositionOffsets: false, includeRotationOffsets: false);
+        Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)timeOnly.FindName("PositionOffsetGroupBox")).Visibility);
+        Assert.AreEqual(Visibility.Collapsed, ((FrameworkElement)timeOnly.FindName("RotationOffsetGroupBox")).Visibility);
+        Assert.AreEqual(Visibility.Visible, ((FrameworkElement)timeOnly.FindName("TimeOffsetGroupBox")).Visibility);
+    }
+
     private static void InitializeApplicationResources()
     {
         _ = Application.Current ?? new Application();
