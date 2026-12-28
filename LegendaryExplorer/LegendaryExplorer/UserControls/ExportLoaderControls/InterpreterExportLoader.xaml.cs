@@ -5943,38 +5943,38 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             GestureAnimationTarget.StartingPose => (
                 "Starting Pose",
                 "nmStartingPoseSet / nmStartingPoseAnim",
-                "Starting Pose — base idle stance when the gesture track begins. Click for details.",
-                "Sets the actor's initial full-body base stance when this gesture track starts, before any key in m_aGestures replaces it.\n\n" +
-                "• Loops underneath overlay gestures so the actor does not fall back to a default/bind pose.\n" +
-                "• Use m_fStartPoseOffset (seconds) to shift the loop start so actors do not sway in sync.\n" +
-                "• Set to None to keep the actor's pose from the previous node (or when a Pose key at fTime = 0 takes over immediately)."
-            ),
-            GestureAnimationTarget.Pose => (
-                "Pose",
-                "nmPoseSet / nmPoseAnim",
-                "Pose — changes the actor's ongoing base stance at this keyframe. Click for details.",
-                "Switches the actor's full-body base stance/idle at this keyframe's fTime, replacing nmStartingPoseAnim or an earlier Pose.\n\n" +
-                "• Holds/loops as the base layer under later Gesture keys until another Pose key or a bTerminateAllGestures key overrides it (unless bOneShotAnim is checked).\n" +
-                "• If Transition is also set on this key, the Transition clip plays first and blends into this Pose.\n" +
-                "• Key settings: fStartBlendDuration / fEndBlendDuration control blending; bSnapToPose cuts straight to the pose with no blend."
-            ),
-            GestureAnimationTarget.Gesture => (
-                "Gesture",
-                "nmGestureSet / nmGestureAnim",
-                "Gesture — plays a timed action or dialogue animation over the current pose. Click for details.",
-                "Plays a timed action or dialogue animation at this keyframe's fTime layered on top of the active base stance (Starting Pose or Pose).\n\n" +
-                "• Normally plays once and blends back out into the underlying pose when finished.\n" +
-                "• Trim/speed: fStartOffset, fEndOffset, fPlayRate, and fWeight adjust timing and blend strength.\n" +
-                "• Blending & flags: fStartBlendDuration / fEndBlendDuration control fades; bPlayUntilNext holds/loops until the next key; bOneShotAnim prevents looping; bTerminateAllGestures stops active gestures."
+                "The character's starting stance when this cutscene clip begins. Click for details.",
+                "Sets how the character is standing or sitting right when this clip starts, before any gesture keys below change it.\n\n" +
+                "• Keeps looping in the background while smaller gestures play on top, so the character doesn't freeze or snap to a T-pose.\n" +
+                "• Use m_fStartPoseOffset (in seconds) to start partway through the idle so characters don't move in exact sync.\n" +
+                "• Set both to None if the character should simply stay in whatever stance they had from the previous dialogue line."
             ),
             GestureAnimationTarget.Transition => (
-                "Transition",
+                "Transition (plays 1st)",
                 "nmTransitionSet / nmTransitionAnim",
-                "Transition — bridge clip that moves from the previous pose into this key's Pose. Click for details.",
-                "Plays a one-shot bridge/entry animation at this keyframe's fTime to carry the actor smoothly from their previous stance into this key's Pose (for example, entering a lean or sitting down).\n\n" +
-                "• Plays first, then blends out into nmPoseSet / nmPoseAnim as the transition finishes.\n" +
-                "• Blend timing: fTransBlendTime controls the handoff into the destination Pose (falls back to fEndBlendDuration when 0); fStartBlendDuration controls entry blend unless bSnapToPose is checked.\n" +
-                "• LE3 note: nmTransitionAnim always plays from t = 0 regardless of fStartOffset."
+                "A short bridge animation that moves the character into the new Pose. Click for details.",
+                "Plays first at this keyframe to smoothly move the character from their old stance into this key's new Pose (for example, sitting down or leaning against a wall).\n\n" +
+                "• Once the transition finishes, it blends directly into the Pose below.\n" +
+                "• fTransBlendTime controls how smoothly it blends into the Pose (if 0, it uses fEndBlendDuration instead).\n" +
+                "• Tip for LE3: transitions always start from the very beginning (0s), even if fStartOffset is set."
+            ),
+            GestureAnimationTarget.Pose => (
+                "Pose (plays 2nd)",
+                "nmPoseSet / nmPoseAnim",
+                "Changes the character's main stance at this point in the clip. Click for details.",
+                "Changes the character's main body stance (like standing, leaning, or sitting) at this keyframe's time, replacing the Starting Pose or any earlier Pose.\n\n" +
+                "• Stays active in the background underneath later Gestures until another Pose replaces it or bTerminateAllGestures stops it.\n" +
+                "• If a Transition is also set on this key, the Transition plays first and hands off into this Pose.\n" +
+                "• Use fStartBlendDuration to fade in smoothly, or check bSnapToPose to switch instantly on a camera cut."
+            ),
+            GestureAnimationTarget.Gesture => (
+                "Gesture (plays 3rd)",
+                "nmGestureSet / nmGestureAnim",
+                "Plays a movement or talking motion on top of the current stance. Click for details.",
+                "Plays a timed action or talking motion (like gesturing with hands, nodding, or turning) on top of the character's current stance at this keyframe's time.\n\n" +
+                "• Usually plays once and then blends back to the underlying stance.\n" +
+                "• Timing & speed: fStartOffset / fEndOffset trim the clip, fPlayRate changes speed (1 = normal), and fWeight controls how strong the motion is.\n" +
+                "• Blending & loop options: fStartBlendDuration / fEndBlendDuration control smooth fade-in/out; bPlayUntilNext keeps it going until the next key; bOneShotAnim stops it from looping."
             ),
             _ => (
                 "Animation Group",

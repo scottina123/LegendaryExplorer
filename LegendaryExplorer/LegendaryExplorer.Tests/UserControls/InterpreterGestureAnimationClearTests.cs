@@ -147,9 +147,9 @@ public class InterpreterGestureAnimationClearTests
             var expectedGroups = new (UPropertyTreeViewEntry Node, string Title, string Pair)[]
             {
                 (root.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmStartingPoseSet"), "Starting Pose", "nmStartingPoseSet / nmStartingPoseAnim · BioEvtSysTrackGesture"),
-                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmTransitionSet"), "Transition", "nmTransitionSet / nmTransitionAnim · BioGestureData"),
-                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmPoseSet"), "Pose", "nmPoseSet / nmPoseAnim · BioGestureData"),
-                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmGestureSet"), "Gesture", "nmGestureSet / nmGestureAnim · BioGestureData")
+                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmTransitionSet"), "Transition (plays 1st)", "nmTransitionSet / nmTransitionAnim · BioGestureData"),
+                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmPoseSet"), "Pose (plays 2nd)", "nmPoseSet / nmPoseAnim · BioGestureData"),
+                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmGestureSet"), "Gesture (plays 3rd)", "nmGestureSet / nmGestureAnim · BioGestureData")
             };
 
             var popup = (System.Windows.Controls.Primitives.Popup)interpreter.FindName("PropertyInfo_Popup");
@@ -374,8 +374,8 @@ public class InterpreterGestureAnimationClearTests
             AddPropertyDialog.AddPropertyItem useSavedPose = items.Single(i => i.PropertyName.Name == "bUseSavedPose");
             AddPropertyDialog.AddPropertyItem customBlend = items.Single(i => i.PropertyName.Name == "m_fCustomBlendScale");
 
-            StringAssert.Contains(animGroups.DescriptionSubtitle, "Synchronization groups");
-            StringAssert.Contains(useSavedPose.DescriptionSubtitle, "SavedPose");
+            StringAssert.Contains(animGroups.DescriptionSubtitle, "stay in sync");
+            StringAssert.Contains(useSavedPose.DescriptionSubtitle, "saved pose");
             StringAssert.Contains(customBlend.DescriptionSubtitle, "Custom Blend Scale");
 
             List<string> renderedTexts = FindVisualDescendants<TextBlock>(dialog)
@@ -386,7 +386,7 @@ public class InterpreterGestureAnimationClearTests
             CollectionAssert.Contains(renderedTexts, customBlend.DescriptionSubtitle);
 
             // Filtering also matches subtitle keywords
-            dialog.FilterText = "Synchronization";
+            dialog.FilterText = "footsteps";
             List<AddPropertyDialog.AddPropertyItem> filtered = dialog.PropertiesView
                 .Cast<AddPropertyDialog.AddPropertyItem>()
                 .ToList();
