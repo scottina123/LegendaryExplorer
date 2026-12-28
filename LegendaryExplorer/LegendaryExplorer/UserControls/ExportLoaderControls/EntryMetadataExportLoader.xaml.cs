@@ -426,7 +426,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return true;
         }
 
-        private static bool WouldCreateLinkCycle(IEntry entry, int newLinkUIndex)
+        internal static bool WouldCreateLinkCycle(IEntry entry, int newLinkUIndex)
         {
             if (entry == null || newLinkUIndex == 0)
             {
@@ -1163,7 +1163,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return EndianReader.ToInt32(headerByteProvider.Span, HEADER_OFFSET_EXP_IDXARCHETYPE, CurrentLoadedEntry.FileRef.Endian);
         }
 
-        private static string FormatUIndexDisplay(IMEPackage pcc, int uIndex, string zeroDisplay)
+        internal static string FormatUIndexDisplay(IMEPackage pcc, int uIndex, string zeroDisplay)
         {
             if (uIndex == 0)
             {
@@ -1553,27 +1553,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             return true;
         }
 
-        private void RefreshObjectNameSuggestions(string text)
+        internal static List<IndexedName> BuildObjectNameSuggestions(IMEPackage pcc, string text)
         {
-            if (loadingNewData || CurrentLoadedEntry?.FileRef == null)
+            var suggestions = new List<IndexedName>();
+            if (pcc == null)
             {
-                IsObjectNameSuggestionsOpen = false;
-                ObjectNameSuggestions.ClearEx();
-                return;
+                return suggestions;
             }
 
             string filter = text?.Trim();
             if (string.IsNullOrEmpty(filter))
             {
-                IsObjectNameSuggestionsOpen = false;
-                ObjectNameSuggestions.ClearEx();
-                return;
+                return suggestions;
             }
 
             IndexedName exactMatch = null;
             var startsWithMatches = new List<IndexedName>(MaxObjectNameSuggestions);
             var containsMatches = new List<IndexedName>(MaxObjectNameSuggestions);
-            IReadOnlyList<string> names = CurrentLoadedEntry.FileRef.Names;
+            IReadOnlyList<string> names = pcc.Names;
 
             for (int i = 0; i < names.Count; i++)
             {
@@ -1605,7 +1602,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 }
             }
 
-            var suggestions = new List<IndexedName>(MaxObjectNameSuggestions);
             if (exactMatch != null)
             {
                 suggestions.Add(exactMatch);
@@ -1631,6 +1627,19 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 }
             }
 
+            return suggestions;
+        }
+
+        private void RefreshObjectNameSuggestions(string text)
+        {
+            if (loadingNewData || CurrentLoadedEntry?.FileRef == null)
+            {
+                IsObjectNameSuggestionsOpen = false;
+                ObjectNameSuggestions.ClearEx();
+                return;
+            }
+
+            List<IndexedName> suggestions = BuildObjectNameSuggestions(CurrentLoadedEntry.FileRef, text);
             ObjectNameSuggestions.ReplaceAll(suggestions);
             IsObjectNameSuggestionsOpen = suggestions.Count > 0;
             InfoTab_ObjectnameSuggestions_ListBox.SelectedIndex = -1;

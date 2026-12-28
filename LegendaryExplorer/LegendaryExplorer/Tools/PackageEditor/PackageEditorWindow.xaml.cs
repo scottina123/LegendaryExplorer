@@ -7805,6 +7805,31 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     }
                     SynchronizeTreeParentLinks(tviWithChangedHeaders, uindexMap);
                 }
+
+                if (MetadataTab_MetadataEditor?.CurrentLoadedEntry is { } metadataEntry)
+                {
+                    if (headerChanges.Contains(metadataEntry.UIndex) && !MetadataTab_MetadataEditor.HexChanged)
+                    {
+                        switch (metadataEntry)
+                        {
+                            case ExportEntry exp:
+                                MetadataTab_MetadataEditor.LoadExport(exp);
+                                break;
+                            case ImportEntry imp:
+                                MetadataTab_MetadataEditor.LoadImport(imp);
+                                break;
+                        }
+                    }
+                    else
+                    {
+                        MetadataTab_MetadataEditor.RefreshAllEntriesList(Pcc);
+                    }
+                }
+
+                if (InterpreterTab_Interpreter?.CurrentLoadedExport != null)
+                {
+                    InterpreterTab_Interpreter.RefreshQuickMetadataFields();
+                }
             }
 
             if (hasNameEdits && CurrentView == CurrentViewMode.Tree && AllTreeViewNodesX.Count > 0)

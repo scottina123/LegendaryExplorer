@@ -244,7 +244,9 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             Interpreter_TreeView.PreviewMouseWheel += PropertyTree_UserInput;
             Interpreter_TreeView.PreviewKeyDown += PropertyTree_UserInput;
             Unloaded += InterpreterVoAudio_Unloaded;
+            Unloaded += QuickMetadata_Unloaded;
             HideTopSelector = Settings.Interpreter_HideTopSelector;
+            HideQuickMetadataBar = Settings.Interpreter_HideQuickMetadataBar;
             Settings.StaticPropertyChanged += SettingChanged;
             EditorSetElements.Add(Value_TextBox); //str, strref, int, float, obj
             EditorSetElements.Add(ObjectValueDisplayTextBox); // Object selector display
@@ -269,6 +271,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             else if (e.PropertyName == nameof(Settings.Interpreter_HideTopSelector))
             {
                 HideTopSelector = Settings.Interpreter_HideTopSelector;
+            }
+            else if (e.PropertyName == nameof(Settings.Interpreter_HideQuickMetadataBar))
+            {
+                HideQuickMetadataBar = Settings.Interpreter_HideQuickMetadataBar;
             }
             else if (e.PropertyName == nameof(Settings.Global_UseOwnerFriendlyNames))
             {
@@ -734,6 +740,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             SaveHexChangesCommand = new GenericCommand(Interpreter_SaveHexChanges, IsExportLoaded);
             ToggleHexBoxCommand = new GenericCommand(ToggleHexbox);
             ToggleTopSelectorCommand = new GenericCommand(ToggleTopSelector);
+            ToggleQuickMetadataBarCommand = new GenericCommand(ToggleQuickMetadataBar);
             AddArrayElementCommand = new GenericCommand(AddArrayElement, CanAddArrayElement);
             AddArrayElementAboveCommand = new GenericCommand(AddArrayElementAbove, CanAddArrayElementRelativeToSelection);
             AddArrayElementBelowCommand = new GenericCommand(AddArrayElementBelow, CanAddArrayElementRelativeToSelection);
@@ -2258,6 +2265,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             HasUnsavedChanges = false;
             PropertyNodes.Clear();
             ClearPropertyFilterForUnload();
+            ClearQuickMetadataFields();
         }
 
         /// <summary>
@@ -2329,6 +2337,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             Interpreter_Hexbox.ScrollByteIntoView();
             isLoadingNewData = false;
             StartScan();
+            RefreshQuickMetadataFields();
             RestorePropertyTreeScrollOffset(propertyTreeScrollOffset, export);
         }
 
@@ -5171,6 +5180,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void Interpreter_Loaded(object sender, RoutedEventArgs e)
         {
+            QuickMetadata_AttachHostWindowEvents();
             SetHexboxByteProvider(Interpreter_Hexbox.ByteProvider as ReadOptimizedByteProvider ?? new ReadOptimizedByteProvider());
 
             Interpreter_Hexbox.SelectionStartChanged -= hb1_SelectionChanged;
@@ -6920,6 +6930,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public override void Dispose()
         {
+            QuickMetadata_Dispose();
             DisposeVoAudioPreview();
             DisposeTextureSidePane();
             pendingPropertyDataReload?.Abort();

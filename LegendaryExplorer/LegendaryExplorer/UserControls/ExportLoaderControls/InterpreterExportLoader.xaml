@@ -163,6 +163,7 @@
                     <fa:ImageAwesome Icon="Solid_Microchip" Height="16" Width="16" Foreground="CornflowerBlue"/>
                 </Button>
                 <Button Name="ToggleTopSelector_Button" ToolTip="Toggle top selector" Command="{Binding ToggleTopSelectorCommand}" Content="Selector" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                <ToggleButton x:Name="ToggleMetadataBar_Button" ToolTip="Show or minimize the quick metadata bar (Object Name, Index, Link)" IsChecked="{Binding ShowQuickMetadataBar, Mode=TwoWay}" Content="Metadata" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                 <ToggleButton Name="ToggleInsertMode_Button" ToolTip="Toggle insert mode (Insert key)" Content="INS" Click="ToggleInsertMode_Click" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                 <Separator Name="SaveToggle_Separator" Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" />
                 <Button Content="Add Property" ToolTip="Add a property from this class or a superclass to this object" Command="{Binding AddPropertyCommand}" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
@@ -270,6 +271,129 @@
                 <TextBlock Name="ParsedValue_TextBlock" VerticalAlignment="Center" Foreground="Gray" Margin="5,0,0,0"/>
             </ToolBar>
         </WrapPanel>
+        <Border x:Name="QuickMetadataBar_Border"
+                DockPanel.Dock="Top"
+                Padding="6,4"
+                Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                BorderThickness="0,1,0,0"
+                BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                Visibility="{Binding ShowQuickMetadataBar, Converter={StaticResource BoolToVisibilityConverter}}">
+            <DockPanel>
+                <Button x:Name="QuickMetadata_Minimize_Button"
+                        DockPanel.Dock="Right"
+                        Padding="6,1"
+                        Margin="6,0,0,0"
+                        VerticalAlignment="Center"
+                        Command="{Binding ToggleQuickMetadataBarCommand}"
+                        ToolTip="Minimize metadata bar (click Metadata in the toolbar to restore)">
+                    <fa:FontAwesome Icon="Solid_ChevronUp" FontSize="10"/>
+                </Button>
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center"
+                           IsEnabled="{Binding CurrentLoadedExport, Converter={StaticResource NullEnabledConverter}}">
+                    <StackPanel Orientation="Horizontal" Margin="0,1,12,1" VerticalAlignment="Center">
+                        <TextBlock Text="Name:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <Grid>
+                            <TextBox x:Name="QuickMetadata_ObjectName_TextBox"
+                                     Width="185"
+                                     VerticalAlignment="Center"
+                                     VerticalContentAlignment="Center"
+                                     Padding="4,2"
+                                     TextChanged="QuickMetadata_ObjectName_TextBox_TextChanged"
+                                     PreviewKeyDown="QuickMetadata_ObjectName_TextBox_PreviewKeyDown"
+                                     LostFocus="QuickMetadata_ObjectName_TextBox_LostFocus"
+                                     ToolTip="Object name for this export.&#10;Type an existing name and press Enter or click Save to use it.&#10;Type a new name and press Enter or click Save to add it to the package."/>
+                            <Popup x:Name="QuickMetadata_ObjectNameSuggestions_Popup"
+                                   PlacementTarget="{Binding ElementName=QuickMetadata_ObjectName_TextBox}"
+                                   Placement="Bottom"
+                                   StaysOpen="True"
+                                   IsOpen="{Binding IsQuickMetadataObjectNameSuggestionsOpen, Mode=TwoWay}">
+                                <Border Width="{Binding ElementName=QuickMetadata_ObjectName_TextBox, Path=ActualWidth}"
+                                        MaxHeight="240"
+                                        Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                        BorderThickness="1">
+                                    <ListBox x:Name="QuickMetadata_ObjectNameSuggestions_ListBox"
+                                             ItemsSource="{Binding QuickMetadataObjectNameSuggestions}"
+                                             PreviewMouseLeftButtonDown="QuickMetadata_ObjectNameSuggestions_ListBox_PreviewMouseLeftButtonDown"
+                                             PreviewMouseLeftButtonUp="QuickMetadata_ObjectNameSuggestions_ListBox_PreviewMouseLeftButtonUp"
+                                             LostMouseCapture="QuickMetadata_ClearSaveButtonClickFlags"
+                                             ScrollViewer.CanContentScroll="True"
+                                             ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <Button x:Name="QuickMetadata_ObjectNameSave_Button"
+                                Content="Save"
+                                Margin="4,0,0,0"
+                                Padding="7,2"
+                                VerticalAlignment="Center"
+                                PreviewMouseLeftButtonDown="QuickMetadata_ObjectNameSave_Button_PreviewMouseLeftButtonDown"
+                                LostMouseCapture="QuickMetadata_ClearSaveButtonClickFlags"
+                                Click="QuickMetadata_ObjectNameSave_Button_Click"
+                                ToolTip="Save the typed object name immediately"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,1,12,1" VerticalAlignment="Center">
+                        <TextBlock Text="Index:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="QuickMetadata_ObjectIndex_TextBox"
+                                 Width="54"
+                                 VerticalAlignment="Center"
+                                 VerticalContentAlignment="Center"
+                                 Padding="4,2"
+                                 PreviewKeyDown="QuickMetadata_ObjectIndex_TextBox_PreviewKeyDown"
+                                 LostFocus="QuickMetadata_ObjectIndex_TextBox_LostFocus"
+                                 ToolTip="The instance index of this object name.&#10;Press Enter or click Save to apply."/>
+                        <Button x:Name="QuickMetadata_ObjectIndexSave_Button"
+                                Content="Save"
+                                Margin="4,0,0,0"
+                                Padding="7,2"
+                                VerticalAlignment="Center"
+                                PreviewMouseLeftButtonDown="QuickMetadata_ObjectIndexSave_Button_PreviewMouseLeftButtonDown"
+                                LostMouseCapture="QuickMetadata_ClearSaveButtonClickFlags"
+                                Click="QuickMetadata_ObjectIndexSave_Button_Click"
+                                ToolTip="Save the typed object index immediately"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,1,4,1" VerticalAlignment="Center">
+                        <TextBlock Text="Link:" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <TextBox x:Name="QuickMetadata_LinkDisplay_TextBox"
+                                 MinWidth="160"
+                                 MaxWidth="320"
+                                 VerticalAlignment="Center"
+                                 VerticalContentAlignment="Center"
+                                 Padding="4,2"
+                                 IsReadOnly="True"
+                                 MouseDoubleClick="QuickMetadata_LinkDisplay_TextBox_MouseDoubleClick"
+                                 ToolTip="Current parent link for this export. Double-click to pick a new one."/>
+                        <Button x:Name="QuickMetadata_LinkPick_Button"
+                                Content="Pick..."
+                                Margin="4,0,0,0"
+                                Padding="7,2"
+                                VerticalAlignment="Center"
+                                Click="QuickMetadata_LinkPick_Button_Click"
+                                ToolTip="Pick a parent link by export/import number or name"/>
+                        <TextBox x:Name="QuickMetadata_LinkUIndex_TextBox"
+                                 Width="62"
+                                 Margin="4,0,0,0"
+                                 VerticalAlignment="Center"
+                                 VerticalContentAlignment="Center"
+                                 Padding="4,2"
+                                 PreviewKeyDown="QuickMetadata_LinkUIndex_TextBox_PreviewKeyDown"
+                                 LostFocus="QuickMetadata_LinkUIndex_TextBox_LostFocus"
+                                 ToolTip="Enter an export/import number for the parent link. Use 0 for a top level entry."/>
+                        <Button x:Name="QuickMetadata_LinkSave_Button"
+                                Content="Save"
+                                Margin="4,0,0,0"
+                                Padding="7,2"
+                                VerticalAlignment="Center"
+                                PreviewMouseLeftButtonDown="QuickMetadata_LinkSave_Button_PreviewMouseLeftButtonDown"
+                                LostMouseCapture="QuickMetadata_ClearSaveButtonClickFlags"
+                                Click="QuickMetadata_LinkSave_Button_Click"
+                                ToolTip="Save the typed parent link number immediately"/>
+                    </StackPanel>
+                </WrapPanel>
+            </DockPanel>
+        </Border>
         <StatusBar Height="23" DockPanel.Dock="Bottom" Name="HexInfoStatusBar">
             <StatusBarItem>
                 <TextBlock Name="StatusBar_LeftMostText" Text="Nothing selected"/>
@@ -381,7 +505,7 @@
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock x:Name="PropertyItem_Offset" Text="{Binding Property.StartOffset, StringFormat='{}{0:X5}:', Mode=OneTime}" VerticalAlignment="Top" Padding="0,0,4,0"
                                                    Visibility="{Binding ShowPropOffsets, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=global:InterpreterExportLoader}, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                        <TextBlock x:Name="PropertyItem_DisplayName" Text="{Binding DisplayName, Mode=OneTime}" VerticalAlignment="Top" Padding="2,0,0,0"/>
+                                        <TextBlock x:Name="PropertyItem_DisplayName" Text="{Binding DisplayName, Mode=OneWay}" VerticalAlignment="Top" Padding="2,0,0,0"/>
                                         <controls:EditableTextBlock x:Name="PropertyItem_EditableValue" Margin="5,0,0,0" Text="{Binding EditableValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Top" FontWeight="Bold"
                                                                     IsEditable="{Binding EditableType}" IsInEditMode="{Binding IsInlineEditing, Mode=TwoWay}"
                                                                     Visibility="{Binding ShowEditableTextBlock, Converter={StaticResource BoolToVisibilityConverter}}"/>

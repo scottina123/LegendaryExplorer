@@ -522,6 +522,11 @@ namespace LegendaryExplorer.Misc.AppSettings
             get => _interpreter_hidetopselector;
             set => SetProperty(ref _interpreter_hidetopselector, value);
         }
+        private static bool _interpreter_hidequickmetadatabar = false;
+        public static bool Interpreter_HideQuickMetadataBar {
+            get => _interpreter_hidequickmetadatabar;
+            set => SetProperty(ref _interpreter_hidequickmetadatabar, value);
+        }
         private static bool _soundpanel_loopaudio = false;
         public static bool Soundpanel_LoopAudio {
             get => _soundpanel_loopaudio;
@@ -856,6 +861,7 @@ namespace LegendaryExplorer.Misc.AppSettings
             Interpreter_AdvancedDisplay = TryGetSetting(settingsJson, "interpreter_advanceddisplay", true);
             Interpreter_Colorize = TryGetSetting(settingsJson, "interpreter_colorize", true);
             Interpreter_HideTopSelector = TryGetSetting(settingsJson, "interpreter_hidetopselector", false);
+            Interpreter_HideQuickMetadataBar = TryGetSetting(settingsJson, "interpreter_hidequickmetadatabar", false);
             Soundpanel_LoopAudio = TryGetSetting(settingsJson, "soundpanel_loopaudio", false);
             TLKEditor_OpenTabs = TryGetSetting(settingsJson, "tlkeditor_opentabs", new List<string>());
             TLKEditor_SelectedTab = TryGetSetting(settingsJson, "tlkeditor_selectedtab", "");
@@ -1011,6 +1017,7 @@ namespace LegendaryExplorer.Misc.AppSettings
                     settingsJson["interpreter_advanceddisplay"] = Interpreter_AdvancedDisplay.ToString();
                     settingsJson["interpreter_colorize"] = Interpreter_Colorize.ToString();
                     settingsJson["interpreter_hidetopselector"] = Interpreter_HideTopSelector.ToString();
+                    settingsJson["interpreter_hidequickmetadatabar"] = Interpreter_HideQuickMetadataBar.ToString();
                     settingsJson["soundpanel_loopaudio"] = Soundpanel_LoopAudio.ToString();
                     settingsJson["tlkeditor_opentabs"] = TLKEditor_OpenTabs;
                     settingsJson["tlkeditor_selectedtab"] = TLKEditor_SelectedTab.ToString();
