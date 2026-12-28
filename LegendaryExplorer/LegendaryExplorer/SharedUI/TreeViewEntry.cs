@@ -13,6 +13,7 @@ using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorer.Tools.PackageEditor.Experiments;
+using LegendaryExplorer.Tools.Sequence_Editor;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorerCore.Dialogue;
@@ -192,6 +193,8 @@ namespace LegendaryExplorer.SharedUI
         public bool CanCreateSubsequence => Entry is ExportEntry { IsDefaultObject: false } export
                                             && export.IsA("Sequence");
 
+        public bool IsSequenceObject => Entry is not null && SequenceObjectHelp.IsSequenceObject(Entry);
+
         public bool CanAddInterpChild => Entry is ExportEntry export
                                          && (export.ClassName == "InterpData" || export.IsA("InterpGroup"));
 
@@ -247,6 +250,7 @@ namespace LegendaryExplorer.SharedUI
                 _cachedDisplayName = null;
                 OnPropertyChanged(nameof(HasArchetype));
                 OnPropertyChanged(nameof(CanCreateSubsequence));
+                OnPropertyChanged(nameof(IsSequenceObject));
                 OnPropertyChanged(nameof(CanAddInterpChild));
                 OnPropertyChanged(nameof(AddInterpChildToolTip));
                 OnPropertyChanged(nameof(CanShiftInterpTrackMove));

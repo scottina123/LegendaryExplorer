@@ -7,15 +7,32 @@
                                   xmlns:packages="clr-namespace:LegendaryExplorerCore.Packages;assembly=LegendaryExplorerCore"
                                   xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
                                   xmlns:controls="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+                                  xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
+                                  xmlns:seq="clr-namespace:LegendaryExplorer.Tools.Sequence_Editor"
                                   mc:Ignorable="d"
                                   d:DataContext="{Binding RelativeSource={RelativeSource Self}}"
                                   d:DesignHeight="450" d:DesignWidth="300">
+    <misc:NotifyPropertyChangedControlBase.Resources>
+        <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
+        <seq:ToolBoxItemSubtitleConverter x:Key="ToolBoxItemSubtitleConverter"/>
+        <seq:ToolBoxItemDescriptionConverter x:Key="ToolBoxItemDescriptionConverter"/>
+    </misc:NotifyPropertyChangedControlBase.Resources>
     <DockPanel>
         <controls:SearchBox x:Name="searchBox" DockPanel.Dock="Top" TextChanged="SearchBox_OnTextChanged" WatermarkText="Search Toolbox"/>
-        <ListView Name="listView" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}" SelectionMode="Single">
+        <ListView Name="listView" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}" SelectionMode="Single"
+                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListView.ItemTemplate>
                 <DataTemplate>
-                    <TextBlock HorizontalAlignment="Stretch" MouseDown="item_Mousedown" Text="{Binding}"/>
+                    <StackPanel Background="Transparent" Margin="0,2" MouseDown="item_Mousedown"
+                                ToolTip="{Binding Converter={StaticResource ToolBoxItemDescriptionConverter}}">
+                        <TextBlock HorizontalAlignment="Stretch" Text="{Binding}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Margin="0,1,0,0"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                   Text="{Binding Converter={StaticResource ToolBoxItemSubtitleConverter}}"
+                                   Visibility="{Binding Converter={StaticResource ToolBoxItemSubtitleConverter}, ConverterParameter=vis}"/>
+                    </StackPanel>
                 </DataTemplate>
             </ListView.ItemTemplate>
             <ListBox.ItemContainerStyle>

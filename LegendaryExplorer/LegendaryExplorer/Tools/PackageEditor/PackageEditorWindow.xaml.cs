@@ -30,6 +30,7 @@ using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.SharedUI.Interfaces;
 using LegendaryExplorer.SharedUI.PeregrineTreeView;
 using LegendaryExplorer.Tools.Meshplorer;
+using LegendaryExplorer.Tools.Sequence_Editor;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorer.UserControls.SharedToolControls;
@@ -2361,6 +2362,89 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 MatineeHelper.AddNewGroupToInterpData(interpData, groupName);
             }
+        }
+
+        private FrameworkElement _sequenceObjectInfoActiveButton;
+        private FrameworkElement _sequenceObjectInfoLastClosedButton;
+        private DateTime _sequenceObjectInfoClosedAtUtc;
+
+        private void SequenceObjectInfoButton_ToolTipOpening(object sender, ToolTipEventArgs e)
+        {
+            if (sender is not FrameworkElement { DataContext: TreeViewEntry { Entry: { } entry } } button)
+            {
+                return;
+            }
+
+            button.ToolTip = SequenceObjectHelp.Resolve(entry).Summary;
+        }
+
+        private void SequenceObjectInfoButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { DataContext: TreeViewEntry { Entry: { } entry } } button
+                || SequenceObjectInfo_Popup is null)
+            {
+                return;
+            }
+
+            e.Handled = true;
+
+            if (SequenceObjectInfo_Popup.IsOpen && ReferenceEquals(_sequenceObjectInfoActiveButton, button))
+            {
+                CloseSequenceObjectInfoPopup();
+                return;
+            }
+
+            if (ReferenceEquals(_sequenceObjectInfoLastClosedButton, button)
+                && (DateTime.UtcNow - _sequenceObjectInfoClosedAtUtc).TotalMilliseconds < 250)
+            {
+                _sequenceObjectInfoLastClosedButton = null;
+                return;
+            }
+
+            SequenceObjectHelpContent info = SequenceObjectHelp.Resolve(entry);
+            SequenceObjectInfo_TitleTextBlock.Text = info.Title;
+            SequenceObjectInfo_SubtitleTextBlock.Text = info.Subtitle;
+            SequenceObjectInfo_SubtitleTextBlock.Visibility = string.IsNullOrWhiteSpace(info.Subtitle)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+            SequenceObjectInfo_BodyTextBlock.Text = info.Description;
+            SequenceObjectInfo_Popup.PlacementTarget = button;
+            _sequenceObjectInfoActiveButton = button;
+            _sequenceObjectInfoLastClosedButton = null;
+            SequenceObjectInfo_Popup.IsOpen = true;
+        }
+
+        private void SequenceObjectInfoCloseButton_Click(object sender, RoutedEventArgs e)
+        {
+            CloseSequenceObjectInfoPopup();
+            e.Handled = true;
+        }
+
+        private void SequenceObjectInfo_Popup_Closed(object sender, EventArgs e)
+        {
+            _sequenceObjectInfoLastClosedButton = _sequenceObjectInfoActiveButton;
+            _sequenceObjectInfoClosedAtUtc = DateTime.UtcNow;
+            _sequenceObjectInfoActiveButton = null;
+        }
+
+        private void SequenceObjectInfo_Popup_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                CloseSequenceObjectInfoPopup();
+                e.Handled = true;
+            }
+        }
+
+        private void CloseSequenceObjectInfoPopup()
+        {
+            if (SequenceObjectInfo_Popup is not null)
+            {
+                SequenceObjectInfo_Popup.IsOpen = false;
+                SequenceObjectInfo_Popup.PlacementTarget = null;
+            }
+            _sequenceObjectInfoActiveButton = null;
+            _sequenceObjectInfoLastClosedButton = null;
         }
 
         private void CreateRowEmptySubsequence_Click(object sender, RoutedEventArgs e)

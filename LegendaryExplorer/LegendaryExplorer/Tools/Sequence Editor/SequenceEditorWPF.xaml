@@ -498,13 +498,21 @@
                                         </Style>
                                     </Grid.Style>
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="40" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{Binding Export.UIndex}" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Export.ObjectName.Instanced}" />
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                                    <Button x:Name="CurrentObjectInfoButton"
+                                            Grid.Column="0"
+                                            Margin="0,0,4,0" Padding="4,0" MinWidth="17" Height="17"
+                                            Content="?" FontWeight="Bold" FontSize="11" VerticalAlignment="Center"
+                                            ToolTip="Show what this sequence object does"
+                                            ToolTipOpening="SequenceObjectInfoButton_ToolTipOpening"
+                                            Tag="{Binding}" Click="SequenceObjectInfoButton_Click"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Export.UIndex}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Export.ObjectName.Instanced}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="[Sub]" Margin="6,0,0,0"
                                                    Foreground="{DynamicResource {x:Static SystemColors.HotTrackBrushKey}}"
                                                    Visibility="{Binding IsSubSequence, Converter={StaticResource BoolToVisibilityConverter}}" />
@@ -872,5 +880,49 @@
             </Grid>
         </DockPanel>
         <lexui:BusyIndicator Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}" IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}"/>
+        <Popup x:Name="SequenceObjectInfo_Popup"
+               Placement="Bottom"
+               VerticalOffset="4"
+               StaysOpen="False"
+               AllowsTransparency="True"
+               Closed="SequenceObjectInfo_Popup_Closed">
+            <Border MaxWidth="460"
+                    Padding="12,10"
+                    CornerRadius="4"
+                    Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                    BorderThickness="1"
+                    PreviewKeyDown="SequenceObjectInfo_Popup_PreviewKeyDown">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,2">
+                        <Button x:Name="SequenceObjectInfo_CloseButton"
+                                DockPanel.Dock="Right"
+                                Content="×"
+                                Padding="5,0"
+                                Margin="10,0,0,0"
+                                VerticalAlignment="Top"
+                                ToolTip="Close"
+                                Click="SequenceObjectInfoCloseButton_Click"/>
+                        <TextBlock x:Name="SequenceObjectInfo_TitleTextBlock"
+                                   FontWeight="Bold"
+                                   FontSize="13"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                    </DockPanel>
+                    <TextBlock x:Name="SequenceObjectInfo_SubtitleTextBlock"
+                               Margin="0,0,0,8"
+                               FontStyle="Italic"
+                               FontSize="11"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                    <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <TextBlock x:Name="SequenceObjectInfo_BodyTextBlock"
+                                   TextWrapping="Wrap"
+                                   LineHeight="18"
+                                   Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+        </Popup>
     </Grid>
 </bases:WPFBase>

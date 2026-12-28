@@ -655,6 +655,14 @@
                                         </TextBlock.Style>
                                     </TextBlock>
                                     <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="SequenceObjectInfoButton" Style="{StaticResource InlineTreeActionButtonStyle}"
+                                                Margin="0,0,4,0"
+                                                Content="?" FontWeight="Bold" FontSize="11"
+                                                Visibility="{Binding IsSequenceObject, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                ToolTip="Show what this sequence object does"
+                                                ToolTipOpening="SequenceObjectInfoButton_ToolTipOpening"
+                                                Click="SequenceObjectInfoButton_Click"
+                                                AutomationProperties.Name="Show sequence object info"/>
                                         <Grid Width="16" Height="16" Margin="0,0,3,0" Visibility="{Binding Entry, Converter={StaticResource EntryFileTypeConverter}}">
                                             <Image x:Name="ExportTypeIcon" Source="{Binding Entry, Converter={StaticResource EntryFileTypeIconPathConverter}}"/>
                                             <fa5:ImageAwesome x:Name="MeshTypeIcon" Visibility="Collapsed"/>
@@ -972,6 +980,50 @@
                         </TabItem.Header>
                     </TabItem>
                 </TabControl>
+                <Popup x:Name="SequenceObjectInfo_Popup"
+                       Placement="Bottom"
+                       VerticalOffset="4"
+                       StaysOpen="False"
+                       AllowsTransparency="True"
+                       Closed="SequenceObjectInfo_Popup_Closed">
+                    <Border MaxWidth="460"
+                            Padding="12,10"
+                            CornerRadius="4"
+                            Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                            BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                            BorderThickness="1"
+                            PreviewKeyDown="SequenceObjectInfo_Popup_PreviewKeyDown">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,2">
+                                <Button x:Name="SequenceObjectInfo_CloseButton"
+                                        DockPanel.Dock="Right"
+                                        Content="×"
+                                        Padding="5,0"
+                                        Margin="10,0,0,0"
+                                        VerticalAlignment="Top"
+                                        ToolTip="Close"
+                                        Click="SequenceObjectInfoCloseButton_Click"/>
+                                <TextBlock x:Name="SequenceObjectInfo_TitleTextBlock"
+                                           FontWeight="Bold"
+                                           FontSize="13"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="SequenceObjectInfo_SubtitleTextBlock"
+                                       Margin="0,0,0,8"
+                                       FontStyle="Italic"
+                                       FontSize="11"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                            <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <TextBlock x:Name="SequenceObjectInfo_BodyTextBlock"
+                                           TextWrapping="Wrap"
+                                           LineHeight="18"
+                                           Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                            </ScrollViewer>
+                        </StackPanel>
+                    </Border>
+                </Popup>
             </Grid>
         </DockPanel>
     </lexui:BusyIndicator>

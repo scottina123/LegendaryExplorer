@@ -7,15 +7,29 @@
                                   xmlns:packages="clr-namespace:LegendaryExplorerCore.Packages;assembly=LegendaryExplorerCore"
                                   xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
                                   xmlns:controls="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+                                  xmlns:seq="clr-namespace:LegendaryExplorer.Tools.Sequence_Editor"
                                   mc:Ignorable="d"
                                   d:DataContext="{Binding RelativeSource={RelativeSource Self}}"
                                   d:DesignHeight="450" d:DesignWidth="300">
+    <misc:NotifyPropertyChangedControlBase.Resources>
+        <seq:ToolBoxItemSubtitleConverter x:Key="ToolBoxItemSubtitleConverter"/>
+        <seq:ToolBoxItemDescriptionConverter x:Key="ToolBoxItemDescriptionConverter"/>
+    </misc:NotifyPropertyChangedControlBase.Resources>
     <DockPanel>
         <controls:SearchBox x:Name="searchBox" DockPanel.Dock="Top" TextChanged="SearchBox_OnTextChanged" WatermarkText="Search Toolbox"/>
-        <ListView Name="listView" ItemsSource="{Binding Classes}" SelectedItem="{Binding SelectedItem}" SelectionMode="Single">
+        <ListView Name="listView" ItemsSource="{Binding Classes}" SelectedItem="{Binding SelectedItem}" SelectionMode="Single"
+                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListView.ItemTemplate>
                 <DataTemplate DataType="packages:ClassInfo">
-                    <TextBlock HorizontalAlignment="Stretch" Text="{Binding ClassName}" MouseDown="classInfo_MouseDown"/>
+                    <StackPanel Background="Transparent" Margin="0,2" MouseDown="classInfo_MouseDown"
+                                ToolTip="{Binding Converter={StaticResource ToolBoxItemDescriptionConverter}}">
+                        <TextBlock HorizontalAlignment="Stretch" Text="{Binding ClassName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Margin="0,1,0,0"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                   Text="{Binding Converter={StaticResource ToolBoxItemSubtitleConverter}}"/>
+                    </StackPanel>
                 </DataTemplate>
             </ListView.ItemTemplate>
             <ListBox.ItemContainerStyle>

@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using LegendaryExplorer.Misc;
+using LegendaryExplorer.Tools.Sequence_Editor;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Misc;
 
@@ -43,7 +44,7 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private void classInfo_MouseDown(object sender, MouseButtonEventArgs e)
         {
-            if (sender is TextBlock {DataContext: ClassInfo info})
+            if (sender is FrameworkElement { DataContext: ClassInfo info })
             {
                 if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
                 {
@@ -56,16 +57,30 @@ namespace LegendaryExplorer.SharedUI.Controls
             }
         }
 
+        private static bool MatchesSearch(ClassInfo classInfo, string searchText)
+        {
+            if (string.IsNullOrEmpty(searchText))
+            {
+                return true;
+            }
+
+            if (classInfo.ClassName.Contains(searchText, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            string subtitle = SequenceObjectHelp.GetSubtitleForClass(classInfo.ClassName);
+            return subtitle?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true;
+        }
+
         private void SearchBox_OnTextChanged(SearchBox sender, string newText) {
-            listView.ItemsSource = Classes.Where(classInfo =>
-                classInfo.ClassName.Contains(newText, StringComparison.OrdinalIgnoreCase)).ToList();
+            listView.ItemsSource = Classes.Where(classInfo => MatchesSearch(classInfo, newText)).ToList();
         }
 
         private void ClassCollection_Changed(object sender,
             NotifyCollectionChangedEventArgs notifyCollectionChangedEventArgs)
         {
-            listView.ItemsSource = Classes.Where(classInfo =>
-                classInfo.ClassName.Contains(searchBox.Text ?? "", StringComparison.OrdinalIgnoreCase)).ToList();
+            listView.ItemsSource = Classes.Where(classInfo => MatchesSearch(classInfo, searchBox.Text ?? "")).ToList();
         }
     }
 }

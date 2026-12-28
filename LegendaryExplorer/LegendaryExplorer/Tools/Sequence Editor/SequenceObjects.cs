@@ -126,8 +126,11 @@ namespace LegendaryExplorer.Tools.SequenceObjects
           public static bool OutputNumbers;
           public const float BreakLinkButtonSize = 12;
           public const float BreakLinkButtonSpacing = 3;
+          public const float InfoButtonSize = 13;
           public Action<BreakConnectionRequest> BreakConnectionRequested;
+          public Action<SObj, Point> InfoRequested;
           internal readonly List<(BreakConnectionRequest Request, PPath Button)> BreakLinkButtons = new();
+          internal PPath InfoButton { get; private set; }
 
           protected static bool IsDraggingAnyLink =>
               draggingOutlink
@@ -214,6 +217,68 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         public virtual void Layout(float x, float y) => SetOffset(x, y);
 
         public virtual IEnumerable<SeqEdEdge> Edges => Enumerable.Empty<SeqEdEdge>();
+
+        protected PPath CreateInfoButton(float x, float y)
+        {
+            Pen normalPen = OutlinePen ?? Pens.Black;
+            var button = PPath.CreateRectangle(0, 0, InfoButtonSize, InfoButtonSize, normalPen);
+            button.Brush = TitleBoxBrush;
+            button.Tag = SequenceGraphEditor.NonDraggableNodeTag;
+            button.SetOffset(x, y);
+
+            var label = new SText("?", BoxTextColor, shadows: false)
+            {
+                Pickable = false
+            };
+            label.SetOffset((InfoButtonSize - label.Width) / 2f, (InfoButtonSize - label.Height) / 2f - 0.5f);
+            button.AddChild(label);
+            button.MouseEnter += (_, _) =>
+            {
+                if (!IsDraggingAnyLink)
+                {
+                    button.Pen = SelectedPen;
+                }
+            };
+            button.MouseLeave += (_, _) => button.Pen = normalPen;
+            button.AddInputEventListener(new InfoButtonHandler(this));
+            InfoButton = button;
+            return button;
+        }
+
+        private sealed class InfoButtonHandler : PBasicInputEventHandler
+        {
+            private readonly SObj owner;
+
+            public InfoButtonHandler(SObj owner)
+            {
+                this.owner = owner;
+            }
+
+            public override void OnMouseDown(object sender, PInputEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    e.Handled = true;
+                }
+            }
+
+            public override void OnClick(object sender, PInputEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    e.Handled = true;
+                    owner.InfoRequested?.Invoke(owner, Control.MousePosition);
+                }
+            }
+
+            public override void OnDoubleClick(object sender, PInputEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    e.Handled = true;
+                }
+            }
+        }
 
         protected PPath CreateBreakLinkButton(BreakConnectionRequest request, float x, float y)
         {
@@ -573,6 +638,8 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         public virtual void Dispose()
         {
             BreakConnectionRequested = null;
+            InfoRequested = null;
+            InfoButton = null;
             BreakLinkButtons.Clear();
             if (ReferenceEquals(DragTarget, this))
             {
@@ -658,6 +725,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             connectionHandle.AddInputEventListener(variableConnectionDragHandler);
             connectionHandle.MouseEnter += ConnectionHandle_MouseEnter;
             AddChild(connectionHandle);
+            AddChild(CreateInfoButton(0, 0));
             MouseEnter += OnMouseEnter;
             MouseLeave += OnMouseLeave;
         }
@@ -1049,16 +1117,18 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         private PPath MakeTitleBox(string s)
         {
             s = $"#{UIndex} : {s}";
-            var title = new SText(s, TitleColor, y: 3)
+            var title = new SText(s, TitleColor, x: InfoButtonSize + 6, y: 3)
             {
                 TextAlignment = StringAlignment.Center,
                 ConstrainWidthToTextWidth = false,
                 Pickable = false
             };
             title.Width += 20;
-            var titleBox = PPath.CreateRectangle(0, 0, title.Width, title.Height + 5, OutlinePen);
+            float boxWidth = title.Width + InfoButtonSize + 10;
+            var titleBox = PPath.CreateRectangle(0, 0, boxWidth, title.Height + 5, OutlinePen);
             titleBox.Brush = TitleBoxBrush;
             titleBox.AddChild(title);
+            titleBox.AddChild(CreateInfoButton(4, (titleBox.Height - InfoButtonSize) / 2f));
             titleBox.Pickable = false;
             return titleBox;
         }
@@ -1240,20 +1310,21 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         protected float GetTitleBox(string s, float w)
         {
             s = $"#{UIndex} : {s}";
-            var title = new SText(s, TitleColor, y: 3)
+            var title = new SText(s, TitleColor, x: InfoButtonSize + 6, y: 3)
             {
                 TextAlignment = StringAlignment.Center,
                 ConstrainWidthToTextWidth = false,
                 Pickable = false
             };
-            if (title.Width + 20 > w)
+            if (title.Width + InfoButtonSize + 26 > w)
             {
-                w = title.Width + 20;
+                w = title.Width + InfoButtonSize + 26;
             }
-            title.Width = w;
+            title.Width = w - (InfoButtonSize + 10);
             TitleBox = PPath.CreateRectangle(0, 0, w, title.Height + 5, OutlinePen);
             TitleBox.Brush = TitleBoxBrush;
             TitleBox.AddChild(title);
+            TitleBox.AddChild(CreateInfoButton(4, (TitleBox.Height - InfoButtonSize) / 2f));
             TitleBox.Pickable = false;
             return w;
         }

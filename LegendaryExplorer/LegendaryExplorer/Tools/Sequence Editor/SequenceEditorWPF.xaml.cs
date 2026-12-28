@@ -175,8 +175,16 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             string SourceFilePath);
         private record SelectionHistoryEntry(string FilePath, int ObjectUIndex);
         private record QuickCreateMenuEntry(string Header, params string[] ClassNames);
-        private record FloatingToolboxSearchEntry(string Category, object Item)
+        private record FloatingToolboxSearchEntry(string Category, object Item) : IToolboxHelpItem
         {
+            public string HelpSubtitle => Item is ClassInfo classInfo
+                ? SequenceObjectHelp.GetSubtitleForClass(classInfo.ClassName)
+                : null;
+
+            public string HelpFullDescription => Item is ClassInfo classInfo
+                ? SequenceObjectHelp.ResolveClass(MEGame.Unknown, classInfo.ClassName).Description
+                : null;
+
             public override string ToString()
             {
                 string itemName = Item is ClassInfo classInfo ? classInfo.ClassName : Item.ToString() ?? string.Empty;
@@ -2475,6 +2483,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             StartPosActions = 0;
             StartPosVars = 0;
             GetObjects(SelectedSequence);
+            CloseSequenceObjectInfoPopup();
+            foreach (SObj o in CurrentObjects)
+            {
+                o.InfoRequested = ShowSequenceObjectInfoPopupFromViewport;
+            }
             if (!isReadOnlyPreview)
             {
                 foreach (SObj o in CurrentObjects)
@@ -3744,7 +3757,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             }
 
             results.AddRange(toolBox.Classes
-                .Where(classInfo => classInfo.ClassName.Contains(searchText, StringComparison.OrdinalIgnoreCase)
+                .Where(classInfo => (classInfo.ClassName.Contains(searchText, StringComparison.OrdinalIgnoreCase)
+                                     || SequenceObjectHelp.GetSubtitleForClass(classInfo.ClassName)?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true)
                                     && seenClasses.Add(classInfo.ClassName))
                 .Select(classInfo => new FloatingToolboxSearchEntry(category, classInfo)));
         }
@@ -7411,8 +7425,124 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             DisposeEmbeddedContent();
         }
 
+        private FrameworkElement _sequenceObjectInfoActiveButton;
+        private FrameworkElement _sequenceObjectInfoLastClosedButton;
+        private DateTime _sequenceObjectInfoClosedAtUtc;
+
+        private void SequenceObjectInfoButton_ToolTipOpening(object sender, ToolTipEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: SObj { Export: { } export } } button)
+            {
+                return;
+            }
+
+            button.ToolTip = SequenceObjectHelp.Resolve(export).Summary;
+        }
+
+        private void SequenceObjectInfoButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: SObj { Export: { } export } } button
+                || SequenceObjectInfo_Popup is null)
+            {
+                return;
+            }
+
+            e.Handled = true;
+
+            if (SequenceObjectInfo_Popup.IsOpen && ReferenceEquals(_sequenceObjectInfoActiveButton, button))
+            {
+                CloseSequenceObjectInfoPopup();
+                return;
+            }
+
+            if (ReferenceEquals(_sequenceObjectInfoLastClosedButton, button)
+                && (DateTime.UtcNow - _sequenceObjectInfoClosedAtUtc).TotalMilliseconds < 250)
+            {
+                _sequenceObjectInfoLastClosedButton = null;
+                return;
+            }
+
+            ShowSequenceObjectInfoPopup(export, placementTarget: button, screenPosition: null);
+        }
+
+        internal void ShowSequenceObjectInfoPopupFromViewport(SObj node, System.Drawing.Point screenPoint)
+        {
+            if (node?.Export is not { } export || SequenceObjectInfo_Popup is null)
+            {
+                return;
+            }
+
+            ShowSequenceObjectInfoPopup(export, placementTarget: null, screenPosition: screenPoint);
+        }
+
+        private void ShowSequenceObjectInfoPopup(ExportEntry export, FrameworkElement placementTarget, System.Drawing.Point? screenPosition)
+        {
+            SequenceObjectHelpContent info = SequenceObjectHelp.Resolve(export);
+            SequenceObjectInfo_TitleTextBlock.Text = info.Title;
+            SequenceObjectInfo_SubtitleTextBlock.Text = info.Subtitle;
+            SequenceObjectInfo_SubtitleTextBlock.Visibility = string.IsNullOrWhiteSpace(info.Subtitle)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+            SequenceObjectInfo_BodyTextBlock.Text = info.Description;
+
+            _sequenceObjectInfoLastClosedButton = null;
+            if (placementTarget is not null)
+            {
+                SequenceObjectInfo_Popup.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                SequenceObjectInfo_Popup.PlacementTarget = placementTarget;
+                SequenceObjectInfo_Popup.HorizontalOffset = 0;
+                SequenceObjectInfo_Popup.VerticalOffset = 4;
+                _sequenceObjectInfoActiveButton = placementTarget;
+            }
+            else if (screenPosition is { } pt)
+            {
+                System.Windows.Point dipPoint = ConvertScreenPixelsToDips(pt);
+                SequenceObjectInfo_Popup.Placement = System.Windows.Controls.Primitives.PlacementMode.Absolute;
+                SequenceObjectInfo_Popup.PlacementTarget = null;
+                SequenceObjectInfo_Popup.HorizontalOffset = dipPoint.X + 8;
+                SequenceObjectInfo_Popup.VerticalOffset = dipPoint.Y + 8;
+                _sequenceObjectInfoActiveButton = null;
+            }
+
+            SequenceObjectInfo_Popup.IsOpen = true;
+        }
+
+        private void SequenceObjectInfoCloseButton_Click(object sender, RoutedEventArgs e)
+        {
+            CloseSequenceObjectInfoPopup();
+            e.Handled = true;
+        }
+
+        private void SequenceObjectInfo_Popup_Closed(object sender, EventArgs e)
+        {
+            _sequenceObjectInfoLastClosedButton = _sequenceObjectInfoActiveButton;
+            _sequenceObjectInfoClosedAtUtc = DateTime.UtcNow;
+            _sequenceObjectInfoActiveButton = null;
+        }
+
+        private void SequenceObjectInfo_Popup_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                CloseSequenceObjectInfoPopup();
+                e.Handled = true;
+            }
+        }
+
+        private void CloseSequenceObjectInfoPopup()
+        {
+            if (SequenceObjectInfo_Popup is not null)
+            {
+                SequenceObjectInfo_Popup.IsOpen = false;
+                SequenceObjectInfo_Popup.PlacementTarget = null;
+            }
+            _sequenceObjectInfoActiveButton = null;
+            _sequenceObjectInfoLastClosedButton = null;
+        }
+
         public void DisposeEmbeddedContent()
         {
+            CloseSequenceObjectInfoPopup();
             if (isDisposed)
             {
                 return;

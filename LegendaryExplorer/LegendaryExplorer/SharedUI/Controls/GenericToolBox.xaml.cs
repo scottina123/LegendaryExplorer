@@ -52,7 +52,7 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private void item_Mousedown(object sender, MouseButtonEventArgs e)
         {
-            if (sender is TextBlock { DataContext: object obj })
+            if (sender is FrameworkElement { DataContext: object obj })
             {
                 if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
                 {
