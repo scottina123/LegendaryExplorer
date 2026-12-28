@@ -1010,6 +1010,68 @@ public static class WwisePackageSync
         && WwiseBankOperations.ActionTargetNamespace(action) == WwiseHircNamespace.AudioNode;
 
     /// <summary>
+    /// Returns a unique Wwise event name and its FNV-1 ID starting from <paramref name="baseName"/>,
+    /// appending <c>_2</c>, <c>_3</c>, ... whenever the package entry path or Event ID is already used in
+    /// <paramref name="bank"/>, <paramref name="package"/>, or the optional reserved sets.
+    /// Records the allocated ID and full path into any supplied reserved sets.
+    /// </summary>
+    public static (string EventName, uint EventId) ResolveUniqueEventName(
+        IMEPackage package,
+        IEntry parent,
+        ME3Tweaks.Wwiser.WwiseBank bank,
+        string baseName,
+        ISet<uint> reservedEventIds = null,
+        ISet<string> reservedPaths = null)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        string cleanBase = string.IsNullOrWhiteSpace(baseName) ? "Stop_Event" : baseName.Trim();
+        string parentPath = parent?.InstancedFullPath;
+
+        var usedEventIds = new HashSet<uint>();
+        if (reservedEventIds != null)
+            usedEventIds.UnionWith(reservedEventIds);
+        if (bank?.HIRC?.Items != null)
+        {
+            foreach (var item in bank.HIRC.Items)
+            {
+                if (item.Item is Event ev) usedEventIds.Add(ev.Id);
+            }
+        }
+        foreach (var exp in package.Exports)
+        {
+            if (exp.ClassName == "WwiseEvent" && !exp.IsDefaultObject)
+            {
+                uint id = GetEventId(exp);
+                if (id != 0) usedEventIds.Add(id);
+            }
+        }
+
+        string MakeFullPath(string name) => string.IsNullOrEmpty(parentPath) ? name : $"{parentPath}.{name}";
+        bool IsUsed(string candidateName, uint candidateId)
+        {
+            if (candidateId == 0 || usedEventIds.Contains(candidateId))
+                return true;
+            string fullPath = MakeFullPath(candidateName);
+            if (reservedPaths != null && reservedPaths.Contains(fullPath))
+                return true;
+            return package.FindEntry(fullPath) != null;
+        }
+
+        string eventName = cleanBase;
+        uint eventId = WwiseHelper.GetId(eventName);
+        int suffix = 2;
+        while (IsUsed(eventName, eventId))
+        {
+            eventName = $"{cleanBase}_{suffix++}";
+            eventId = WwiseHelper.GetId(eventName);
+        }
+
+        reservedEventIds?.Add(eventId);
+        reservedPaths?.Add(MakeFullPath(eventName));
+        return (eventName, eventId);
+    }
+
+    /// <summary>
     /// Creates a Stop <c>WwiseEvent</c> export and registers its HIRC Stop Event + Stop Action(s) in the
     /// local editable v134 <c>WwiseBank</c>, targeting the specific audio node(s) played by <paramref name="sourceEvent"/>.
     /// Defaults to <see cref="WwiseActionScope.GameObject"/> (on-disk <c>0x0103</c>, object-specific stop).
@@ -1095,20 +1157,6 @@ public static class WwisePackageSync
             }
         }
 
-        var usedEventIds = new HashSet<uint>();
-        foreach (var item in workingBank.HIRC.Items)
-        {
-            if (item.Item is Event ev) usedEventIds.Add(ev.Id);
-        }
-        foreach (var exp in package.Exports)
-        {
-            if (exp.ClassName == "WwiseEvent" && !exp.IsDefaultObject)
-            {
-                uint id = GetEventId(exp);
-                if (id != 0) usedEventIds.Add(id);
-            }
-        }
-
         IEntry parent = sourceEvent.Parent ?? bankExport.Parent;
         string parentPath = parent?.InstancedFullPath;
         bool PathExists(string candidateName) =>
@@ -1118,6 +1166,20 @@ public static class WwisePackageSync
         uint stopEventId;
         if (!string.IsNullOrWhiteSpace(customStopEventName))
         {
+            var usedEventIds = new HashSet<uint>();
+            foreach (var item in workingBank.HIRC.Items)
+            {
+                if (item.Item is Event ev) usedEventIds.Add(ev.Id);
+            }
+            foreach (var exp in package.Exports)
+            {
+                if (exp.ClassName == "WwiseEvent" && !exp.IsDefaultObject)
+                {
+                    uint id = GetEventId(exp);
+                    if (id != 0) usedEventIds.Add(id);
+                }
+            }
+
             stopEventName = customStopEventName.Trim();
             stopEventId = WwiseHelper.GetId(stopEventName);
             if (PathExists(stopEventName))
@@ -1128,14 +1190,7 @@ public static class WwisePackageSync
         else
         {
             string baseName = DeriveStopEventName(sourceEvent.ObjectName.Instanced);
-            stopEventName = baseName;
-            stopEventId = WwiseHelper.GetId(stopEventName);
-            int suffix = 2;
-            while (PathExists(stopEventName) || stopEventId == 0 || usedEventIds.Contains(stopEventId))
-            {
-                stopEventName = $"{baseName}_{suffix++}";
-                stopEventId = WwiseHelper.GetId(stopEventName);
-            }
+            (stopEventName, stopEventId) = ResolveUniqueEventName(package, parent, workingBank, baseName);
         }
 
         bool isLocalised = sourceEvent.GetProperty<BoolProperty>("IsLocalised")?.Value == true
@@ -1143,9 +1198,10 @@ public static class WwisePackageSync
 
         using var editScope = PackageEditScope.Begin(package);
 
-        foreach (uint targetId in playedTargetIds)
+        for (int i = 0; i < playedTargetIds.Count; i++)
         {
-            WwiseBankOperations.CreateEventForTarget(workingBank, targetId, ActionTypeValue.Stop, stopEventName, scope);
+            WwiseBankOperations.CreateEventForTarget(
+                workingBank, playedTargetIds[i], ActionTypeValue.Stop, stopEventName, scope, allowAppendToExisting: i > 0);
         }
         workingBank.HIRC.ItemCount = checked((uint)workingBank.HIRC.Items.Count);
 

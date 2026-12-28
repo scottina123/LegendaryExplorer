@@ -1385,14 +1385,16 @@ public static class WwiseBankOperations
 
     /// <summary>
     /// Creates an Action + Event targeting an existing Sound, Container, or Music node (e.g. a Play or Stop event).
-    /// If an Event with the hashed name already exists, appends the new Action to it.
+    /// When <paramref name="allowAppendToExisting"/> is true and an Event with the hashed name already exists,
+    /// appends the new Action to it; when false, throws if an Event with that ID already exists.
     /// </summary>
     public static (HircItemContainer EventItem, HircItemContainer ActionItem) CreateEventForTarget(
         ME3Tweaks.Wwiser.WwiseBank bank,
         uint targetId,
         ActionTypeValue actionType,
         string eventName,
-        WwiseActionScope scope = WwiseActionScope.GameObject)
+        WwiseActionScope scope = WwiseActionScope.GameObject,
+        bool allowAppendToExisting = true)
     {
         bank.HIRC ??= new HierarchyChunk { Items = [] };
 
@@ -1400,12 +1402,18 @@ public static class WwiseBankOperations
             ? WwiseBankFactory.GenerateUniqueId(bank)
             : WwiseHelper.GetId(eventName);
 
+        var existingEvent = FindItem(bank, eventId, WwiseHircNamespace.Event);
+        if (existingEvent != null && !allowAppendToExisting)
+        {
+            throw new InvalidOperationException(
+                $"HIRC Event '{eventName}' (0x{eventId:X8}) already exists in this bank.");
+        }
+
         uint actionId = WwiseBankFactory.GenerateUniqueId(bank);
         uint bankId = actionType is ActionTypeValue.Play or ActionTypeValue.PlayAndContinue ? bank.BKHD.SoundBankId : 0u;
         var actionItem = WwiseBankFactory.CreateAction(actionId, actionType, targetId, scope, bankId);
         bank.HIRC.Items.Add(actionItem);
 
-        var existingEvent = FindItem(bank, eventId, WwiseHircNamespace.Event);
         if (existingEvent?.Item is Event ev)
         {
             ev.ActionIds.Add(actionId);

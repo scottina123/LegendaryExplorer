@@ -248,6 +248,11 @@ public class WwiseStopEventTests
         var createdEv = (Event)WwiseBankOperations.FindItem(reloaded, result.StopEventId, WwiseHircNamespace.Event).Item;
         var createdAct = (Action)WwiseBankOperations.FindItem(reloaded, createdEv.ActionIds.Single(), WwiseHircNamespace.Action).Item;
         Assert.AreEqual(WwiseActionScope.GameObject, WwiseBankFactory.FlagsToScope(createdAct.Type.Data));
+
+        // Guard: allowAppendToExisting: false must refuse to append to an existing Event
+        Assert.Throws<InvalidOperationException>(() =>
+            WwiseBankOperations.CreateEventForTarget(
+                reloaded, sndItem.Item.Id, ActionTypeValue.Stop, "Stop_Music", WwiseActionScope.GameObject, allowAppendToExisting: false));
     }
 
     [TestMethod]

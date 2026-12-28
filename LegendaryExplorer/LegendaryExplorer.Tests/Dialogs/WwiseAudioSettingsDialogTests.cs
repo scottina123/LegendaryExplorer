@@ -408,6 +408,71 @@ public class WwiseAudioSettingsDialogTests
         }
     }
 
+    [TestMethod]
+    public async Task ApplyChanges_CreateStopEvent_DoesNotAppendToExistingMatchingNameEvents()
+    {
+        var (package, bankExport, _, _, _, soundAId, soundBId, _) = CreateTestAudioPackage(MEGame.LE3);
+        using (package)
+        {
+            var core = bankExport.GetBinaryData<LegendaryExplorerCore.Unreal.BinaryConverters.WwiseBank>();
+            var bank = core.Bank;
+
+            // Pre-populate Stop_RadioLine as a Global stop and Stop_MusicTrack as an exception-bearing stop
+            var (existingGlobalEv, existingGlobalAct) = WwiseBankOperations.CreateEventForTarget(
+                bank, soundAId, ME3Tweaks.Wwiser.Model.Action.ActionTypeValue.Stop, "Stop_RadioLine", WwiseActionScope.Global);
+            var (existingExceptEv, existingExceptAct) = WwiseBankOperations.CreateEventForTarget(
+                bank, soundBId, ME3Tweaks.Wwiser.Model.Action.ActionTypeValue.Stop, "Stop_MusicTrack", WwiseActionScope.GameObject);
+            ((ME3Tweaks.Wwiser.Model.Action.Active)((ME3Tweaks.Wwiser.Model.Hierarchy.Action)existingExceptAct.Item).ActionParams)
+                .ExceptParams.Exceptions.Add(new ME3Tweaks.Wwiser.Model.Action.ElementException { Id = soundAId, IsBus = false });
+            bankExport.WriteBinary(core);
+
+            WwisePackageSync.CreateOrUpdateWwiseEventExport(package, bankExport, "Stop_RadioLine", existingGlobalEv.Item.Id, []);
+            WwisePackageSync.CreateOrUpdateWwiseEventExport(package, bankExport, "Stop_MusicTrack", existingExceptEv.Item.Id, []);
+
+            var session = WwiseAudioSettingsSession.Create(package, [bankExport]);
+            var itemA = session.AllItems.Single(i => i.NodeId == soundAId);
+            var itemB = session.AllItems.Single(i => i.NodeId == soundBId);
+            Assert.IsFalse(itemA.HasExistingStopEvent);
+            Assert.IsFalse(itemB.HasExistingStopEvent);
+
+            itemA.CreateStopEvent = true;
+            itemB.CreateStopEvent = true;
+
+            var result = await session.ApplyToPackageAsync();
+            Assert.AreEqual(2, result.CreatedStopEvents);
+
+            var reloaded = bankExport.GetBinaryData<LegendaryExplorerCore.Unreal.BinaryConverters.WwiseBank>().Bank;
+
+            // Pre-existing matching-name events must remain untouched (1 action each, NOT appended to)
+            var reloadedGlobalEv = (ME3Tweaks.Wwiser.Model.Hierarchy.Event)WwiseBankOperations.FindItem(reloaded, existingGlobalEv.Item.Id, WwiseHircNamespace.Event).Item;
+            var reloadedExceptEv = (ME3Tweaks.Wwiser.Model.Hierarchy.Event)WwiseBankOperations.FindItem(reloaded, existingExceptEv.Item.Id, WwiseHircNamespace.Event).Item;
+            Assert.AreEqual(1, reloadedGlobalEv.ActionIds.Count);
+            Assert.AreEqual(existingGlobalAct.Item.Id, reloadedGlobalEv.ActionIds[0]);
+            Assert.AreEqual(1, reloadedExceptEv.ActionIds.Count);
+            Assert.AreEqual(existingExceptAct.Item.Id, reloadedExceptEv.ActionIds[0]);
+
+            // New unique Stop events were created instead
+            uint newStopAId = WwiseHelper.GetId("Stop_RadioLine_2");
+            uint newStopBId = WwiseHelper.GetId("Stop_MusicTrack_2");
+            var newStopA = (ME3Tweaks.Wwiser.Model.Hierarchy.Event)WwiseBankOperations.FindItem(reloaded, newStopAId, WwiseHircNamespace.Event)?.Item;
+            var newStopB = (ME3Tweaks.Wwiser.Model.Hierarchy.Event)WwiseBankOperations.FindItem(reloaded, newStopBId, WwiseHircNamespace.Event)?.Item;
+            Assert.IsNotNull(newStopA);
+            Assert.IsNotNull(newStopB);
+            Assert.AreEqual(1, newStopA.ActionIds.Count);
+            Assert.AreEqual(1, newStopB.ActionIds.Count);
+
+            var newStopAAct = (ME3Tweaks.Wwiser.Model.Hierarchy.Action)WwiseBankOperations.FindItem(reloaded, newStopA.ActionIds[0], WwiseHircNamespace.Action).Item;
+            var newStopBAct = (ME3Tweaks.Wwiser.Model.Hierarchy.Action)WwiseBankOperations.FindItem(reloaded, newStopB.ActionIds[0], WwiseHircNamespace.Action).Item;
+            Assert.IsTrue(WwisePackageSync.IsDirectStopAction(newStopAAct, WwiseActionScope.GameObject));
+            Assert.IsTrue(WwisePackageSync.IsDirectStopAction(newStopBAct, WwiseActionScope.GameObject));
+            Assert.AreEqual(soundAId, newStopAAct.TargetId);
+            Assert.AreEqual(soundBId, newStopBAct.TargetId);
+
+            Assert.IsNotNull(WwisePackageSync.FindWwiseEventExports(package, newStopAId).SingleOrDefault());
+            Assert.IsNotNull(WwisePackageSync.FindWwiseEventExports(package, newStopBId).SingleOrDefault());
+        }
+    }
+
     [STATestMethod]
     public void DialogLoadsAndFiltersLiveAcrossLe2AndLe3WithoutXamlErrors()
     {

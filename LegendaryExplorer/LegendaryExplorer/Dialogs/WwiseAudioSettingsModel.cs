@@ -1371,6 +1371,8 @@ public sealed class WwiseAudioSettingsSession
         // 3. Apply edits bank by bank onto cloned working copies so a failure leaves the package untouched.
         int modifiedBanks = 0;
         int createdStopEvents = 0;
+        var reservedStopEventIds = new HashSet<uint>();
+        var reservedStopPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var stagedBanks = new List<(LoadedBank Loaded, WwiserBank EditedBank, Dictionary<WwiseHircKey, string> EditedLabels,
             List<(uint EventId, string EventName)> NewStopEvents)>();
 
@@ -1521,9 +1523,11 @@ public sealed class WwiseAudioSettingsSession
                 // Stop Event creation
                 if (item.CreateStopEvent)
                 {
-                    string stopName = DeriveStopEventName(item);
+                    string baseStopName = DeriveStopEventName(item);
+                    var (stopName, _) = WwisePackageSync.ResolveUniqueEventName(
+                        Package, loaded.Export.Parent, editedBank, baseStopName, reservedStopEventIds, reservedStopPaths);
                     var (stopEv, _) = WwiseBankOperations.CreateEventForTarget(
-                        editedBank, item.NodeId, ActionTypeValue.Stop, stopName, WwiseActionScope.GameObject);
+                        editedBank, item.NodeId, ActionTypeValue.Stop, stopName, WwiseActionScope.GameObject, allowAppendToExisting: false);
                     newStopEvents.Add((stopEv.Item.Id, stopName));
                     createdStopEvents++;
                 }
@@ -2125,11 +2129,7 @@ public sealed class WwiseAudioSettingsSession
         string baseName = item.TriggeringEventNames.FirstOrDefault();
         if (string.IsNullOrWhiteSpace(baseName))
             return $"Stop_{item.BankName}_{item.NodeId}";
-        if (baseName.StartsWith("Play_", StringComparison.OrdinalIgnoreCase))
-            return "Stop_" + baseName[5..];
-        if (baseName.EndsWith("_Play", StringComparison.OrdinalIgnoreCase))
-            return baseName[..^5] + "_Stop";
-        return $"Stop_{baseName}";
+        return WwisePackageSync.DeriveStopEventName(baseName);
     }
 
     private static void SetSpatialFlag(PositioningChunk pos, SpatializationMode flag, bool enabled)
