@@ -338,6 +338,155 @@ public class InterpreterInlineShiftTrackMoveTests
         Assert.AreEqual(Visibility.Visible, ((FrameworkElement)timeOnly.FindName("TimeOffsetGroupBox")).Visibility);
     }
 
+    [STATestMethod]
+    public void OutOfOrderTimestampShiftSupportsCancelProceedAndEquivalentTrackShift()
+    {
+        InitializeApplicationResources();
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("InterpreterOutOfOrderTimestampTest.pcc", MEGame.LE3);
+        ExportEntry moveTrack = CreateMultiKeyInterpTrackMove(package, [0f, 1f, 2f]);
+
+        var interpreter = new InterpreterExportLoader { ReloadPropertyDataAfterWrite = false };
+        var window = new Window
+        {
+            Content = interpreter,
+            Width = 1000,
+            Height = 700,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            Left = -10000,
+            Top = -10000
+        };
+
+        try
+        {
+            window.Show();
+            interpreter.LoadExport(moveTrack);
+            FlushDispatcher();
+
+            UPropertyTreeViewEntry GetPosInVal(int index) =>
+                interpreter.PropertyNodes[0].ChildrenProperties
+                    .Single(n => n.Property?.Name.Name == "PosTrack")
+                    .ChildrenProperties.Single(n => n.Property?.Name.Name == "Points")
+                    .ChildrenProperties[index]
+                    .ChildrenProperties.Single(n => n.Property?.Name.Name == "InVal");
+
+            // 1) In-order shift of Item 1 from 1.0 -> 1.5 (between 0.0 and 2.0): resolver must NOT be called
+            bool promptCalled = false;
+            Assert.IsTrue(interpreter.ApplyShiftToInterpTrackPointField(
+                GetPosInVal(1),
+                new ShiftInterpTrackParameters { TimeOffset = 0.5f },
+                _ =>
+                {
+                    promptCalled = true;
+                    return OutOfOrderTimestampShiftAction.Cancel;
+                }));
+            Assert.IsFalse(promptCalled, "In-order timestamp shift should not trigger out-of-order warning.");
+            CollectionAssert.AreEqual(new[] { 0f, 1.5f, 2f }, GetTrackTimes(moveTrack, "PosTrack", "InVal"));
+
+            // 2) Out-of-order shift of Item 0 past Item 1 (0.0 + 3.0 = 3.0 > 1.5) -> Cancel leaves export unchanged
+            InterpTrackTimestampOrderCheck capturedCheck = default;
+            byte[] dataBeforeCancel = moveTrack.Data.ToArray();
+            Assert.IsFalse(interpreter.ApplyShiftToInterpTrackPointField(
+                GetPosInVal(0),
+                new ShiftInterpTrackParameters { TimeOffset = 3.0f },
+                check =>
+                {
+                    capturedCheck = check;
+                    return OutOfOrderTimestampShiftAction.Cancel;
+                }));
+            Assert.IsTrue(capturedCheck.IsOutOfOrder);
+            Assert.AreEqual("PosTrack", capturedCheck.TrackName);
+            Assert.AreEqual("InVal", capturedCheck.PropertyName);
+            Assert.AreEqual(0, capturedCheck.PointIndex);
+            Assert.AreEqual(0f, capturedCheck.OldTime, 0.001f);
+            Assert.AreEqual(3f, capturedCheck.NewTime, 0.001f);
+            Assert.AreEqual(1.5f, capturedCheck.NextKeyTime!.Value, 0.001f);
+            Assert.IsTrue(InterpreterExportLoader.BuildOutOfOrderTimestampMessage(capturedCheck).Contains("after the next key"));
+            CollectionAssert.AreEqual(dataBeforeCancel, moveTrack.Data);
+
+            // 3) Out-of-order shift of Item 2 before Item 1 (2.0 - 1.5 = 0.5 < 1.5) -> ProceedSingleKey shifts only Item 2
+            capturedCheck = default;
+            Assert.IsTrue(interpreter.ApplyShiftToInterpTrackPointField(
+                GetPosInVal(2),
+                new ShiftInterpTrackParameters { TimeOffset = -1.5f },
+                check =>
+                {
+                    capturedCheck = check;
+                    return OutOfOrderTimestampShiftAction.ProceedSingleKey;
+                }));
+            Assert.IsTrue(capturedCheck.IsOutOfOrder);
+            Assert.AreEqual(1.5f, capturedCheck.PreviousKeyTime!.Value, 0.001f);
+            Assert.IsTrue(InterpreterExportLoader.BuildOutOfOrderTimestampMessage(capturedCheck).Contains("before the previous key"));
+            CollectionAssert.AreEqual(new[] { 0f, 1.5f, 0.5f }, GetTrackTimes(moveTrack, "PosTrack", "InVal"));
+            // EulerTrack & LookupTrack remain untouched by single-key proceed
+            CollectionAssert.AreEqual(new[] { 0f, 1f, 2f }, GetTrackTimes(moveTrack, "EulerTrack", "InVal"));
+            CollectionAssert.AreEqual(new[] { 0f, 1f, 2f }, GetTrackTimes(moveTrack, "LookupTrack", "Time"));
+
+            // 4) Out-of-order shift on LookupTrack Time -> ShiftEntireTrackEquivalently shifts ALL keys across Pos, Euler, and Lookup
+            ExportEntry freshTrack = CreateMultiKeyInterpTrackMove(package, [0f, 1f, 2f], "InterpTrackMove_Equiv");
+            interpreter.LoadExport(freshTrack);
+            FlushDispatcher();
+
+            UPropertyTreeViewEntry lookupItem0Time = interpreter.PropertyNodes[0].ChildrenProperties
+                .Single(n => n.Property?.Name.Name == "PosTrack")
+                .ChildrenProperties.Single(n => n.Property?.Name.Name == "Points")
+                .ChildrenProperties[0]
+                .ChildrenProperties.Single(n => n.Property?.Name.Name == "OutVal")
+                .SecondLinkedNode;
+            Assert.AreEqual("Time", lookupItem0Time.Property?.Name.Name);
+
+            Assert.IsTrue(interpreter.ApplyShiftToInterpTrackPointField(
+                lookupItem0Time,
+                new ShiftInterpTrackParameters { TimeOffset = 5.0f },
+                check =>
+                {
+                    Assert.IsTrue(check.IsOutOfOrder);
+                    Assert.AreEqual("LookupTrack", check.TrackName);
+                    Assert.AreEqual("Time", check.PropertyName);
+                    return OutOfOrderTimestampShiftAction.ShiftEntireTrackEquivalently;
+                }));
+
+            CollectionAssert.AreEqual(new[] { 5f, 6f, 7f }, GetTrackTimes(freshTrack, "PosTrack", "InVal"));
+            CollectionAssert.AreEqual(new[] { 5f, 6f, 7f }, GetTrackTimes(freshTrack, "EulerTrack", "InVal"));
+            CollectionAssert.AreEqual(new[] { 5f, 6f, 7f }, GetTrackTimes(freshTrack, "LookupTrack", "Time"));
+            // Verify InterpreterExportLoader reloaded the shifted values into its tree
+            UPropertyTreeViewEntry reloadedPosItem2InVal = GetPosInVal(2);
+            Assert.AreEqual(7f, ((FloatProperty)reloadedPosItem2InVal.Property).Value, 0.001f);
+        }
+        finally
+        {
+            window.Close();
+            interpreter.Dispose();
+        }
+    }
+
+    private static ExportEntry CreateMultiKeyInterpTrackMove(IMEPackage package, float[] times, string name = "InterpTrackMove_Multi")
+    {
+        ExportEntry moveTrack = package.CreateExport(name, "InterpTrackMove", indexed: false);
+        var posTrack = new InterpCurveVector();
+        var eulerTrack = new InterpCurveVector();
+        var lookupPoints = new ArrayProperty<StructProperty>("Points");
+
+        foreach (float t in times)
+        {
+            posTrack.Points.Add(new InterpCurvePointVector(t, Vector3.Zero, Vector3.Zero, Vector3.Zero, EInterpCurveMode.CIM_Linear));
+            eulerTrack.Points.Add(new InterpCurvePointVector(t, Vector3.Zero, Vector3.Zero, Vector3.Zero, EInterpCurveMode.CIM_Linear));
+            lookupPoints.Add(new StructProperty("InterpLookupPoint", false, new NameProperty("None", "GroupName"), new FloatProperty(t, "Time")));
+        }
+
+        moveTrack.WriteProperty(posTrack.ToStructProperty(package.Game, "PosTrack"));
+        moveTrack.WriteProperty(eulerTrack.ToStructProperty(package.Game, "EulerTrack"));
+        moveTrack.WriteProperty(new StructProperty("InterpLookupTrack", new PropertyCollection { lookupPoints }, "LookupTrack"));
+        return moveTrack;
+    }
+
+    private static float[] GetTrackTimes(ExportEntry moveTrack, string trackName, string propName) =>
+        moveTrack.GetProperty<StructProperty>(trackName)
+            .GetProp<ArrayProperty<StructProperty>>("Points")
+            .Select(p => p.GetProp<FloatProperty>(propName).Value)
+            .ToArray();
+
     private static void InitializeApplicationResources()
     {
         _ = Application.Current ?? new Application();

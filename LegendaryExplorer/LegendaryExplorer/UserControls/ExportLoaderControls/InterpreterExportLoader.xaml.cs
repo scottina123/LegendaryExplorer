@@ -1692,7 +1692,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
-        internal bool ApplyShiftToInterpTrackPointField(UPropertyTreeViewEntry node, ShiftInterpTrackParameters parameters)
+        internal bool ApplyShiftToInterpTrackPointField(
+            UPropertyTreeViewEntry node,
+            ShiftInterpTrackParameters parameters,
+            Func<InterpTrackTimestampOrderCheck, OutOfOrderTimestampShiftAction> outOfOrderResolver = null)
         {
             if (node is null || parameters is null || !node.ShowShiftInterpTrackPointFieldButton)
             {
@@ -1705,6 +1708,37 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     if (parameters.TimeOffset == 0f)
                     {
                         return false;
+                    }
+
+                    InterpTrackTimestampOrderCheck orderCheck = CheckInterpTrackPointTimestampOrder(node, floatProp, parameters.TimeOffset);
+                    if (orderCheck.IsOutOfOrder)
+                    {
+                        OutOfOrderTimestampShiftAction action = (outOfOrderResolver ?? PromptForOutOfOrderTimestampShift)(orderCheck);
+                        switch (action)
+                        {
+                            case OutOfOrderTimestampShiftAction.Cancel:
+                                return false;
+                            case OutOfOrderTimestampShiftAction.ShiftEntireTrackEquivalently:
+                                if (CurrentLoadedExport is not ExportEntry export
+                                    || !PackageEditorExperimentsM.CanShiftInterpTrackMove(export))
+                                {
+                                    return false;
+                                }
+
+                                PackageEditorExperimentsM.ShiftInterpTrackMove(export, new ShiftInterpTrackParameters
+                                {
+                                    TimeOffset = parameters.TimeOffset
+                                });
+                                if (ReferenceEquals(CurrentLoadedExport, export))
+                                {
+                                    LoadExport(export);
+                                }
+                                return true;
+                            case OutOfOrderTimestampShiftAction.ProceedSingleKey:
+                                break;
+                            default:
+                                return false;
+                        }
                     }
 
                     floatProp.Value += parameters.TimeOffset;
@@ -1722,6 +1756,99 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 default:
                     return false;
             }
+        }
+
+        internal static InterpTrackTimestampOrderCheck CheckInterpTrackPointTimestampOrder(
+            UPropertyTreeViewEntry node,
+            FloatProperty floatProp,
+            float timeOffset)
+        {
+            string trackName = string.IsNullOrEmpty(node?.ShiftInterpTrackPointFieldTrackName)
+                ? "Track"
+                : node.ShiftInterpTrackPointFieldTrackName;
+            string propName = floatProp.Name.Name;
+            float oldTime = floatProp.Value;
+            float newTime = oldTime + timeOffset;
+
+            if (node?.UPParent?.Property is not StructProperty pointStruct
+                || node.UPParent.UPParent?.Property is not ArrayProperty<StructProperty> pointsArray)
+            {
+                return new InterpTrackTimestampOrderCheck(false, trackName, propName, -1, oldTime, newTime, null, null);
+            }
+
+            int pointIndex = pointsArray.IndexOf(pointStruct);
+            if (pointIndex < 0)
+            {
+                pointIndex = node.UPParent.UPParent.ChildrenProperties.IndexOf(node.UPParent);
+            }
+            if (pointIndex < 0 || pointIndex >= pointsArray.Count)
+            {
+                return new InterpTrackTimestampOrderCheck(false, trackName, propName, -1, oldTime, newTime, null, null);
+            }
+
+            float? prevTime = pointIndex > 0
+                ? pointsArray[pointIndex - 1].GetProp<FloatProperty>(propName)?.Value
+                : null;
+            float? nextTime = pointIndex + 1 < pointsArray.Count
+                ? pointsArray[pointIndex + 1].GetProp<FloatProperty>(propName)?.Value
+                : null;
+
+            bool isOutOfOrder = (prevTime.HasValue && newTime < prevTime.Value)
+                                || (nextTime.HasValue && newTime > nextTime.Value);
+            return new InterpTrackTimestampOrderCheck(isOutOfOrder, trackName, propName, pointIndex, oldTime, newTime, prevTime, nextTime);
+        }
+
+        internal static string BuildOutOfOrderTimestampMessage(InterpTrackTimestampOrderCheck check)
+        {
+            bool beforePrev = check.PreviousKeyTime.HasValue && check.NewTime < check.PreviousKeyTime.Value;
+            bool afterNext = check.NextKeyTime.HasValue && check.NewTime > check.NextKeyTime.Value;
+
+            string violation = (beforePrev, afterNext) switch
+            {
+                (true, true) =>
+                    $"moves it before Item {check.PointIndex - 1} ({check.PreviousKeyTime.Value:0.####}) and after Item {check.PointIndex + 1} ({check.NextKeyTime.Value:0.####})",
+                (true, false) =>
+                    $"moves it before the previous key (Item {check.PointIndex - 1} at {check.PreviousKeyTime.Value:0.####})",
+                (false, true) =>
+                    $"moves it after the next key (Item {check.PointIndex + 1} at {check.NextKeyTime.Value:0.####})",
+                _ => "leaves the curve keys out of order"
+            };
+
+            return $"Shifting {check.TrackName} Item {check.PointIndex} {check.PropertyName} from {check.OldTime:0.####} to {check.NewTime:0.####} {violation}.";
+        }
+
+        private OutOfOrderTimestampShiftAction PromptForOutOfOrderTimestampShift(InterpTrackTimestampOrderCheck check)
+        {
+            float delta = check.NewTime - check.OldTime;
+            string deltaText = delta.ToString("+0.####;-0.####;0", CultureInfo.InvariantCulture);
+
+            ChoiceOption<OutOfOrderTimestampShiftAction>[] options =
+            [
+                new(
+                    OutOfOrderTimestampShiftAction.ShiftEntireTrackEquivalently,
+                    "Shift movement curve equivalently",
+                    $"Apply the {deltaText} time offset to all PosTrack, EulerTrack, and LookupTrack keyframes on this InterpTrackMove to preserve key order.",
+                    isDefault: true),
+                new(
+                    OutOfOrderTimestampShiftAction.ProceedSingleKey,
+                    "Proceed with this key only",
+                    $"Change only {check.TrackName} Item {check.PointIndex} {check.PropertyName} to {check.NewTime:0.####}, leaving keys out of order.")
+            ];
+
+            if (ChoiceDialog.TryShow(
+                    this,
+                    title: "Keyframe Out of Order",
+                    message: BuildOutOfOrderTimestampMessage(check),
+                    options: options,
+                    out OutOfOrderTimestampShiftAction chosen,
+                    heading: "Timestamp shift leaves movement curve out of order",
+                    cancelText: "Cancel",
+                    icon: MessageBoxImage.Warning))
+            {
+                return chosen;
+            }
+
+            return OutOfOrderTimestampShiftAction.Cancel;
         }
 
         private bool ApplyVectorShiftToPointField(UPropertyTreeViewEntry node, StructProperty vectorStruct, float deltaX, float deltaY, float deltaZ)
@@ -7606,6 +7733,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         RotationVector,
         Time
     }
+
+    internal enum OutOfOrderTimestampShiftAction
+    {
+        Cancel,
+        ProceedSingleKey,
+        ShiftEntireTrackEquivalently
+    }
+
+    internal readonly record struct InterpTrackTimestampOrderCheck(
+        bool IsOutOfOrder,
+        string TrackName,
+        string PropertyName,
+        int PointIndex,
+        float OldTime,
+        float NewTime,
+        float? PreviousKeyTime,
+        float? NextKeyTime);
 
     [DebuggerDisplay("UPropertyTreeViewEntry | {" + nameof(DisplayName) + "}")]
     public class UPropertyTreeViewEntry : NotifyPropertyChangedBase, ITreeItem
