@@ -804,22 +804,25 @@ namespace LegendaryExplorer.MainWindow.Development
 
                 bool needsRestore = LexBuilder.NeedsRestore(paths);
                 bool buildProjectReferences = needsRestore || !LexBuilder.AreDependencyProjectsUpToDate(paths);
-                var (exe, args) = LexBuilder.GetBuildCommand(_toolchain, paths, staged, needsRestore, buildProjectReferences);
+                bool skipMarkupCompile = !buildProjectReferences
+                    && string.Equals(paths.Configuration, "Debug", StringComparison.OrdinalIgnoreCase)
+                    && LexBuilder.CanSkipMarkupCompile(paths);
+                var (exe, args) = LexBuilder.GetBuildCommand(_toolchain, paths, staged, needsRestore, buildProjectReferences, skipMarkupCompile);
                 AppendLog($"> \"{exe}\" {string.Join(" ", args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a))}", DevLogKind.Command);
                 var result = await DevProcess.RunAsync(exe, args, Path.GetDirectoryName(paths.Solution), LexBuilder.GetBuildEnvironment(), null, OnBuildOutput, cancellationToken);
-                if (!result.Success && (!needsRestore || !buildProjectReferences))
+                if (!result.Success && (!needsRestore || !buildProjectReferences || skipMarkupCompile))
                 {
                     bool missingRestore = !needsRestore && ContainsAnyDiagnostic(result, "NETSDK1004", "NETSDK1064", "NU1100");
-                    bool retryFullProjectRefs = !buildProjectReferences;
-                    if (missingRestore || retryFullProjectRefs)
+                    bool retryFullBuild = !buildProjectReferences || skipMarkupCompile;
+                    if (missingRestore || retryFullBuild)
                     {
                         AppendLog(missingRestore
                             ? "NuGet restore state was out of date; retrying full build with restore..."
-                            : "Fast build without project references failed; retrying with full project references...",
+                            : "Fast build failed; retrying full build with markup compilation and project references...",
                             DevLogKind.Warning);
                         _buildErrors = _buildWarnings = 0;
                         lock (_seenDiagnostics) _seenDiagnostics.Clear();
-                        (exe, args) = LexBuilder.GetBuildCommand(_toolchain, paths, staged, restore: missingRestore || needsRestore, buildProjectReferences: true);
+                        (exe, args) = LexBuilder.GetBuildCommand(_toolchain, paths, staged, restore: missingRestore || needsRestore, buildProjectReferences: true, skipMarkupCompile: false);
                         AppendLog($"> \"{exe}\" {string.Join(" ", args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a))}", DevLogKind.Command);
                         result = await DevProcess.RunAsync(exe, args, Path.GetDirectoryName(paths.Solution), LexBuilder.GetBuildEnvironment(), null, OnBuildOutput, cancellationToken);
                     }

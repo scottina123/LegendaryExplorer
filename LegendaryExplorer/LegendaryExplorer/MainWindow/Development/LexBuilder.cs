@@ -460,6 +460,82 @@ namespace LegendaryExplorer.MainWindow.Development
             return false;
         }
 
+        /// <summary>
+        /// True when LegendaryExplorer's cached WPF markup outputs (.g.cs and .g.resources) are completely up to date
+        /// so a .cs-only Debug edit can skip MarkupCompilePass1, GenerateTemporaryTargetAssembly (_wpftmp), and MarkupCompilePass2.
+        /// Caller must ensure dependency projects are already up to date.
+        /// </summary>
+        public static bool CanSkipMarkupCompile(LexBuildPaths paths)
+        {
+            if (paths == null || string.IsNullOrWhiteSpace(paths.ProjectDirectory)) return false;
+
+            try
+            {
+                string objDir = Path.Combine(paths.ProjectDirectory, "obj", "x64", paths.Configuration, paths.TargetFramework);
+                string genManifest = Path.Combine(objDir, "_lex_markup_generated.txt");
+                string inputsManifest = Path.Combine(objDir, "_lex_markup_inputs.txt");
+                string markupCache = Path.Combine(objDir, $"{ProjectName}_MarkupCompile.cache");
+                string gResources = Path.Combine(objDir, $"{ProjectName}.g.resources");
+
+                if (!File.Exists(genManifest) || !File.Exists(inputsManifest) || !File.Exists(markupCache) || !File.Exists(gResources))
+                {
+                    return false;
+                }
+
+                DateTime cacheUtc = File.GetLastWriteTimeUtc(markupCache);
+                DateTime gResourcesUtc = File.GetLastWriteTimeUtc(gResources);
+                DateTime minMarkupUtc = cacheUtc < gResourcesUtc ? cacheUtc : gResourcesUtc;
+
+                bool hasGenerated = false;
+                foreach (string line in File.ReadLines(genManifest))
+                {
+                    string path = line.Trim();
+                    if (path.Length == 0) continue;
+                    hasGenerated = true;
+                    if (!File.Exists(path)) return false;
+                }
+                if (!hasGenerated) return false;
+
+                bool hasInputs = false;
+                foreach (string line in File.ReadLines(inputsManifest))
+                {
+                    string path = line.Trim();
+                    if (path.Length == 0) continue;
+                    hasInputs = true;
+                    if (!File.Exists(path)) return false;
+                    DateTime inputUtc = File.GetLastWriteTimeUtc(path);
+                    DateTime thresholdUtc = path.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase) ? cacheUtc : gResourcesUtc;
+                    if (inputUtc > thresholdUtc) return false;
+                }
+                if (!hasInputs) return false;
+
+                // Any modified/added non-.cs file (new .xaml, edited .csproj, new/edited Resource image/font, .tt, etc.)
+                // invalidates cached markup outputs.
+                return !HasAnyNonCsFileNewerThan(paths.ProjectDirectory, cacheUtc, minMarkupUtc);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool HasAnyNonCsFileNewerThan(string directory, DateTime xamlThresholdUtc, DateTime otherThresholdUtc)
+        {
+            foreach (string file in Directory.EnumerateFiles(directory))
+            {
+                if (file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) continue;
+                DateTime thresholdUtc = file.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase) ? xamlThresholdUtc : otherThresholdUtc;
+                if (File.GetLastWriteTimeUtc(file) > thresholdUtc) return true;
+            }
+            foreach (string subDir in Directory.EnumerateDirectories(directory))
+            {
+                string name = Path.GetFileName(subDir);
+                if (IgnoredSourceDirectories.Contains(name)) continue;
+                if (HasAnyNonCsFileNewerThan(subDir, xamlThresholdUtc, otherThresholdUtc)) return true;
+            }
+            return false;
+        }
+
         private sealed record SolutionProjectConfig(string Guid, string AbsolutePath, string Configuration, string Platform);
 
         private static List<SolutionProjectConfig> ReadSolutionProjectConfigurations(string solutionFile, string configuration, string platform = "x64")
@@ -524,9 +600,10 @@ namespace LegendaryExplorer.MainWindow.Development
             return rspPath;
         }
 
-        public static (string executable, List<string> arguments) GetBuildCommand(LexToolchain toolchain, LexBuildPaths paths, bool staged, bool? restore = null, bool buildProjectReferences = true)
+        public static (string executable, List<string> arguments) GetBuildCommand(LexToolchain toolchain, LexBuildPaths paths, bool staged, bool? restore = null, bool buildProjectReferences = true, bool skipMarkupCompile = false)
         {
             bool shouldRestore = restore ?? NeedsRestore(paths);
+            bool debugFastPath = !buildProjectReferences && string.Equals(paths.Configuration, "Debug", StringComparison.OrdinalIgnoreCase);
             var args = new List<string>();
             string exe;
             if (toolchain.UsesVisualStudioMSBuild)
@@ -578,6 +655,16 @@ namespace LegendaryExplorer.MainWindow.Development
             if (!buildProjectReferences)
             {
                 args.Add("-p:BuildProjectReferences=false");
+            }
+            if (debugFastPath)
+            {
+                // Skip diagnostic analyzers (source generators still run) and reference assembly emission on local Debug fast-path builds.
+                args.Add("-p:RunAnalyzers=false");
+                args.Add("-p:ProduceReferenceAssembly=false");
+                if (skipMarkupCompile)
+                {
+                    args.Add("-p:LexSkipMarkupCompile=true");
+                }
             }
             if (staged)
             {

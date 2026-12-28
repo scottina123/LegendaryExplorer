@@ -306,10 +306,56 @@ public class DevShellIntegrationTests
             StringAssert.Contains(solCfg, ">Debug|AnyCPU<", "Any CPU in .sln must normalize to AnyCPU for MSBuild.");
 
             var vs = new LexToolchain(@"C:\VS\MSBuild.exe", @"C:\dotnet\dotnet.exe", "10.0.401", "net10.0-windows", null);
-            var (_, fastArgs) = LexBuilder.GetBuildCommand(vs, paths, staged: false, restore: false, buildProjectReferences: false);
+            var (_, fastArgs) = LexBuilder.GetBuildCommand(vs, paths, staged: false, restore: false, buildProjectReferences: false, skipMarkupCompile: true);
             Assert.AreEqual(paths.Project, fastArgs[0], "When dependencies are up to date, MSBuild should build LegendaryExplorer.csproj directly with solution config.");
             Assert.IsTrue(fastArgs.Any(a => a.StartsWith("@")), "Direct project build must pass the solution configuration response file.");
             Assert.IsTrue(fastArgs.Contains("-p:EmitAssetsLogMessages=false"));
+            Assert.IsTrue(fastArgs.Contains("-p:RunAnalyzers=false"));
+            Assert.IsTrue(fastArgs.Contains("-p:ProduceReferenceAssembly=false"));
+            Assert.IsTrue(fastArgs.Contains("-p:LexSkipMarkupCompile=true"));
+
+            // Markup compile skip check: requires manifest + cache + .g.resources, allows .cs edits, invalidates on .xaml/.csproj/Resource edits or deletions.
+            string objDir = Path.Combine(projDir, "obj", "x64", "Debug", "net10.0-windows");
+            string xamlFile = Path.Combine(projDir, "MainWindow.xaml");
+            string iconFile = Path.Combine(projDir, "icon.png");
+            string csFile = Path.Combine(projDir, "MainWindow.xaml.cs");
+            string gCsFile = Path.Combine(objDir, "MainWindow.g.cs");
+            string genManifest = Path.Combine(objDir, "_lex_markup_generated.txt");
+            string inputsManifest = Path.Combine(objDir, "_lex_markup_inputs.txt");
+            string markupCache = Path.Combine(objDir, "LegendaryExplorer_MarkupCompile.cache");
+            string gResources = Path.Combine(objDir, "LegendaryExplorer.g.resources");
+            File.WriteAllText(xamlFile, "<Window />");
+            File.WriteAllText(iconFile, "png");
+            File.WriteAllText(csFile, "class MainWindow {}");
+            File.WriteAllText(gCsFile, "// generated");
+            File.WriteAllText(genManifest, gCsFile + Environment.NewLine);
+            File.WriteAllText(inputsManifest, xamlFile + Environment.NewLine + iconFile + Environment.NewLine);
+            File.WriteAllText(markupCache, "cache");
+            File.WriteAllText(gResources, "res");
+            File.SetLastWriteTimeUtc(projPath, t1);
+            File.SetLastWriteTimeUtc(xamlFile, t1);
+            File.SetLastWriteTimeUtc(iconFile, t1);
+            File.SetLastWriteTimeUtc(csFile, t2.AddMinutes(5)); // Newer .cs edit must still allow skipping markup compile
+            File.SetLastWriteTimeUtc(markupCache, t2);
+            File.SetLastWriteTimeUtc(gResources, t2);
+            Assert.IsTrue(LexBuilder.CanSkipMarkupCompile(paths), "Editing only a .cs file should allow skipping WPF markup compilation.");
+
+            File.SetLastWriteTimeUtc(xamlFile, t2.AddMinutes(1));
+            Assert.IsFalse(LexBuilder.CanSkipMarkupCompile(paths), "Editing a .xaml file must re-run WPF markup compilation.");
+            File.SetLastWriteTimeUtc(xamlFile, t1);
+
+            File.SetLastWriteTimeUtc(iconFile, t2.AddMinutes(1));
+            Assert.IsFalse(LexBuilder.CanSkipMarkupCompile(paths), "Editing a Resource file must re-run WPF markup compilation.");
+            File.SetLastWriteTimeUtc(iconFile, t1);
+
+            File.SetLastWriteTimeUtc(projPath, t2.AddMinutes(1));
+            Assert.IsFalse(LexBuilder.CanSkipMarkupCompile(paths), "Editing the .csproj file must re-run WPF markup compilation.");
+            File.SetLastWriteTimeUtc(projPath, t1);
+
+            File.Delete(gCsFile);
+            Assert.IsFalse(LexBuilder.CanSkipMarkupCompile(paths), "Missing generated .g.cs file must re-run WPF markup compilation.");
+            File.WriteAllText(gCsFile, "// restored");
+            Assert.IsTrue(LexBuilder.CanSkipMarkupCompile(paths), "Restored markup state should allow skipping markup compilation again.");
 
             File.SetLastWriteTimeUtc(coreSrc, t2.AddMinutes(1));
             Assert.IsFalse(LexBuilder.AreDependencyProjectsUpToDate(paths), "Editing a dependency source file must rebuild project references.");

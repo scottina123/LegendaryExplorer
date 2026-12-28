@@ -10,4 +10,65 @@
     <EnableSourceLink>false</EnableSourceLink>
     <EmbedUntrackedSources>false</EmbedUntrackedSources>
   </PropertyGroup>
+
+  <!-- LegendaryExplorer is a WPF app that only sets UseWindowsForms=true for legacy WinForms interop/dialogs.
+       Drop unused WinForms and interop/logging/JSON analyzer/generator assemblies (WFO2001 takes ~28 CPU-s and
+       ApplicationConfigurationGenerator ~430ms). LibraryImportGenerator and RegexGenerator are kept. -->
+  <Target Name="_LexRemoveUnusedWinFormsAnalyzers"
+          BeforeTargets="CoreCompile"
+          Condition="'$(MSBuildProjectName)' == 'LegendaryExplorer' Or $(MSBuildProjectName.StartsWith('LegendaryExplorer_'))">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Filename)' == 'System.Windows.Forms.Analyzers' Or '%(Filename)' == 'System.Windows.Forms.Analyzers.CSharp' Or '%(Filename)' == 'System.Windows.Forms.Analyzers.CodeFixes.CSharp' Or '%(Filename)' == 'Microsoft.Interop.ComInterfaceGenerator' Or '%(Filename)' == 'Microsoft.Interop.JavaScript.JSImportGenerator' Or '%(Filename)' == 'System.Text.Json.SourceGeneration' Or '%(Filename)' == 'Microsoft.Extensions.Logging.Generators' Or '%(Filename)' == 'Microsoft.Extensions.Options.SourceGeneration'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Record WPF markup inputs and generated .g.cs outputs whenever MarkupCompilePass1 runs so LexBuilder can safely
+       reuse cached .g.cs and .g.resources on .cs-only edits (skipping MarkupCompilePass1, _wpftmp, and MarkupCompilePass2). -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'LegendaryExplorer'">
+    <_LexMarkupGeneratedManifest>$(IntermediateOutputPath)_lex_markup_generated.txt</_LexMarkupGeneratedManifest>
+    <_LexMarkupInputsManifest>$(IntermediateOutputPath)_lex_markup_inputs.txt</_LexMarkupInputsManifest>
+    <_LexCanReuseCachedMarkup Condition="'$(LexSkipMarkupCompile)' == 'true' And Exists('$(_LexMarkupGeneratedManifest)') And Exists('$(_LexMarkupInputsManifest)') And Exists('$(IntermediateOutputPath)$(_ResourceNameInMainAssembly)') And Exists('$(IntermediateOutputPath)$(AssemblyName)_MarkupCompile.cache')">true</_LexCanReuseCachedMarkup>
+  </PropertyGroup>
+
+  <Target Name="_LexRecordMarkupManifest"
+          AfterTargets="MarkupCompilePass1"
+          Condition="'$(MSBuildProjectName)' == 'LegendaryExplorer' And '$(DesignTimeBuild)' != 'true' And '$(_LexCanReuseCachedMarkup)' != 'true' And '@(_GeneratedCodeFiles)' != ''">
+    <ItemGroup>
+      <_LexMarkupInputFiles Include="@(Page->'%(FullPath)');@(ApplicationDefinition->'%(FullPath)');@(Resource->'%(FullPath)')" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_LexMarkupGeneratedManifest)" Lines="@(_GeneratedCodeFiles->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile File="$(_LexMarkupInputsManifest)" Lines="@(_LexMarkupInputFiles)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(_LexMarkupGeneratedManifest);$(_LexMarkupInputsManifest)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- When LexBuilder verifies that no XAML, Resource, csproj, or dependency changed, clear WPF markup items right after
+       AfterResolveReferences (before PrepareResources evaluates MarkupCompilePass1's Condition) so Pass1, _wpftmp, Pass2,
+       FileClassification, and MainResourcesGeneration are all skipped cleanly and cached .g.cs + .g.resources feed CoreCompile. -->
+  <Target Name="_LexReuseCachedMarkup"
+          AfterTargets="AfterResolveReferences"
+          Condition="'$(_LexCanReuseCachedMarkup)' == 'true'">
+    <ReadLinesFromFile File="$(_LexMarkupGeneratedManifest)">
+      <Output TaskParameter="Lines" ItemName="_LexCachedGeneratedCodeFiles" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <Page Remove="@(Page)" />
+      <ApplicationDefinition Remove="@(ApplicationDefinition)" />
+      <Resource Remove="@(Resource)" />
+      <Compile Include="@(_LexCachedGeneratedCodeFiles)" />
+      <EmbeddedResource Include="$(IntermediateOutputPath)$(_ResourceNameInMainAssembly)">
+        <GenerateResource>false</GenerateResource>
+        <Type>Resx</Type>
+        <WithCulture>false</WithCulture>
+        <OutputResource>$(IntermediateOutputPath)$(_ResourceNameInMainAssembly)</OutputResource>
+      </EmbeddedResource>
+      <!-- Preserve cached markup outputs in FileWrites so IncrementalClean does not delete them. -->
+      <FileWrites Include="@(_LexCachedGeneratedCodeFiles)" />
+      <FileWrites Include="$(IntermediateOutputPath)**\*.baml" />
+      <FileWrites Include="$(IntermediateOutputPath)$(AssemblyName)_MarkupCompile.*" />
+      <FileWrites Include="$(IntermediateOutputPath)$(_ResourceNameInMainAssembly)" />
+      <FileWrites Include="$(_LexMarkupGeneratedManifest);$(_LexMarkupInputsManifest)" />
+    </ItemGroup>
+  </Target>
 </Project>
