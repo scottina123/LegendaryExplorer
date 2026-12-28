@@ -26,6 +26,20 @@ namespace LegendaryExplorer.SharedUI.Controls
             set => SetProperty(ref _selectedItem, value);
         }
 
+        private MEGame _game = MEGame.Unknown;
+
+        public MEGame Game
+        {
+            get => _game;
+            set
+            {
+                if (SetProperty(ref _game, value))
+                {
+                    RefreshFilteredList();
+                }
+            }
+        }
+
         public Action<ClassInfo> DoubleClickCallback;
         public Action<ClassInfo> ShiftClickCallback;
 
@@ -57,7 +71,7 @@ namespace LegendaryExplorer.SharedUI.Controls
             }
         }
 
-        private static bool MatchesSearch(ClassInfo classInfo, string searchText)
+        private bool MatchesSearch(ClassInfo classInfo, string searchText)
         {
             if (string.IsNullOrEmpty(searchText))
             {
@@ -69,18 +83,36 @@ namespace LegendaryExplorer.SharedUI.Controls
                 return true;
             }
 
-            string subtitle = SequenceObjectHelp.GetSubtitleForClass(classInfo.ClassName);
-            return subtitle?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true;
+            string subtitle = SequenceObjectHelp.GetSubtitleForItem(classInfo, Game);
+            if (subtitle?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return true;
+            }
+
+            string description = SequenceObjectHelp.GetFullDescriptionForItem(classInfo, Game);
+            return description?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true;
         }
 
-        private void SearchBox_OnTextChanged(SearchBox sender, string newText) {
+        private void RefreshFilteredList()
+        {
+            if (listView == null)
+            {
+                return;
+            }
+
+            string query = searchBox?.Text ?? "";
+            listView.ItemsSource = Classes.Where(classInfo => MatchesSearch(classInfo, query)).ToList();
+        }
+
+        private void SearchBox_OnTextChanged(SearchBox sender, string newText)
+        {
             listView.ItemsSource = Classes.Where(classInfo => MatchesSearch(classInfo, newText)).ToList();
         }
 
         private void ClassCollection_Changed(object sender,
             NotifyCollectionChangedEventArgs notifyCollectionChangedEventArgs)
         {
-            listView.ItemsSource = Classes.Where(classInfo => MatchesSearch(classInfo, searchBox.Text ?? "")).ToList();
+            RefreshFilteredList();
         }
     }
 }

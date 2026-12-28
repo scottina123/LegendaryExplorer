@@ -175,14 +175,14 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             string SourceFilePath);
         private record SelectionHistoryEntry(string FilePath, int ObjectUIndex);
         private record QuickCreateMenuEntry(string Header, params string[] ClassNames);
-        private record FloatingToolboxSearchEntry(string Category, object Item) : IToolboxHelpItem
+        private record FloatingToolboxSearchEntry(string Category, object Item, MEGame Game) : IToolboxHelpItem
         {
             public string HelpSubtitle => Item is ClassInfo classInfo
-                ? SequenceObjectHelp.GetSubtitleForClass(classInfo.ClassName)
+                ? SequenceObjectHelp.GetSubtitleForItem(classInfo, Game)
                 : null;
 
             public string HelpFullDescription => Item is ClassInfo classInfo
-                ? SequenceObjectHelp.ResolveClass(MEGame.Unknown, classInfo.ClassName).Description
+                ? SequenceObjectHelp.GetFullDescriptionForItem(classInfo, Game)
                 : null;
 
             public override string ToString()
@@ -1919,6 +1919,16 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         {
             if (Pcc != null)
             {
+                MEGame game = Pcc.Game;
+                favoritesToolBox.Game = game;
+                eventsToolBox.Game = game;
+                actionsToolBox.Game = game;
+                conditionsToolBox.Game = game;
+                variablesToolBox.Game = game;
+                sceneShopToolBox.Game = game;
+                customSequencesToolBox.Game = game;
+                toolboxSearchResults.Game = game;
+
                 favoritesToolBox.Classes.ClearEx();
                 favoritesToolBox.Classes.AddRange(GetSavedFavorites());
                 eventsToolBox.Classes.ClearEx();
@@ -3687,25 +3697,27 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 return;
             }
 
+            MEGame game = Pcc?.Game ?? MEGame.Unknown;
             var results = new List<object>();
             var seenClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            AddFloatingToolboxClassSearchResults(results, seenClasses, "Events", eventsToolBox, searchText);
-            AddFloatingToolboxClassSearchResults(results, seenClasses, "Actions", actionsToolBox, searchText);
-            AddFloatingToolboxClassSearchResults(results, seenClasses, "Conditions", conditionsToolBox, searchText);
-            AddFloatingToolboxClassSearchResults(results, seenClasses, "Variables", variablesToolBox, searchText);
+            AddFloatingToolboxClassSearchResults(results, seenClasses, "Events", eventsToolBox, searchText, game);
+            AddFloatingToolboxClassSearchResults(results, seenClasses, "Actions", actionsToolBox, searchText, game);
+            AddFloatingToolboxClassSearchResults(results, seenClasses, "Conditions", conditionsToolBox, searchText, game);
+            AddFloatingToolboxClassSearchResults(results, seenClasses, "Variables", variablesToolBox, searchText, game);
 
             if (IsSceneShopSequenceSelected)
             {
-                AddFloatingToolboxClassSearchResults(results, seenClasses, "Scene Shop", sceneShopToolBox, searchText);
+                AddFloatingToolboxClassSearchResults(results, seenClasses, "Scene Shop", sceneShopToolBox, searchText, game);
             }
 
             if (App.IsDebug)
             {
                 results.AddRange(customSequencesToolBox.Items
                     .Where(item => item.ToString()?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true)
-                    .Select(item => new FloatingToolboxSearchEntry("Custom sequences", item)));
+                    .Select(item => new FloatingToolboxSearchEntry("Custom sequences", item, game)));
             }
 
+            toolboxSearchResults.Game = game;
             toolboxSearchResults.Items.ReplaceAll(results);
         }
 
@@ -3726,41 +3738,45 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 return;
             }
 
+            MEGame game = Pcc?.Game ?? MEGame.Unknown;
             var results = new List<object>();
             var seenClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            AddFloatingToolboxClassSearchResults(results, seenClasses, "Events", floatingEventsToolBox, searchText);
-            AddFloatingToolboxClassSearchResults(results, seenClasses, "Actions", floatingActionsToolBox, searchText);
-            AddFloatingToolboxClassSearchResults(results, seenClasses, "Conditions", floatingConditionsToolBox, searchText);
-            AddFloatingToolboxClassSearchResults(results, seenClasses, "Variables", floatingVariablesToolBox, searchText);
+            AddFloatingToolboxClassSearchResults(results, seenClasses, "Events", floatingEventsToolBox, searchText, game);
+            AddFloatingToolboxClassSearchResults(results, seenClasses, "Actions", floatingActionsToolBox, searchText, game);
+            AddFloatingToolboxClassSearchResults(results, seenClasses, "Conditions", floatingConditionsToolBox, searchText, game);
+            AddFloatingToolboxClassSearchResults(results, seenClasses, "Variables", floatingVariablesToolBox, searchText, game);
 
             if (IsSceneShopSequenceSelected)
             {
-                AddFloatingToolboxClassSearchResults(results, seenClasses, "Scene Shop", floatingSceneShopToolBox, searchText);
+                AddFloatingToolboxClassSearchResults(results, seenClasses, "Scene Shop", floatingSceneShopToolBox, searchText, game);
             }
 
             if (App.IsDebug && floatingCustomSequencesToolBox != null)
             {
                 results.AddRange(floatingCustomSequencesToolBox.Items
                     .Where(item => item.ToString()?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true)
-                    .Select(item => new FloatingToolboxSearchEntry("Custom sequences", item)));
+                    .Select(item => new FloatingToolboxSearchEntry("Custom sequences", item, game)));
             }
 
+            floatingToolboxSearchResults.Game = game;
             floatingToolboxSearchResults.Items.ReplaceAll(results);
         }
 
         private static void AddFloatingToolboxClassSearchResults(List<object> results, HashSet<string> seenClasses,
-            string category, ClassToolBox toolBox, string searchText)
+            string category, ClassToolBox toolBox, string searchText, MEGame game)
         {
             if (toolBox == null)
             {
                 return;
             }
 
+            MEGame effectiveGame = toolBox.Game != MEGame.Unknown ? toolBox.Game : game;
             results.AddRange(toolBox.Classes
                 .Where(classInfo => (classInfo.ClassName.Contains(searchText, StringComparison.OrdinalIgnoreCase)
-                                     || SequenceObjectHelp.GetSubtitleForClass(classInfo.ClassName)?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true)
+                                     || SequenceObjectHelp.GetSubtitleForItem(classInfo, effectiveGame)?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true
+                                     || SequenceObjectHelp.GetFullDescriptionForItem(classInfo, effectiveGame)?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true)
                                     && seenClasses.Add(classInfo.ClassName))
-                .Select(classInfo => new FloatingToolboxSearchEntry(category, classInfo)));
+                .Select(classInfo => new FloatingToolboxSearchEntry(category, classInfo, effectiveGame)));
         }
 
         private void CreateFloatingToolboxSearchResult(object result)
@@ -3826,6 +3842,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
             if (Pcc == null)
             {
+                SetFloatingToolboxGame(MEGame.Unknown);
                 floatingFavoritesToolBox?.Classes.ClearEx();
                 floatingEventsToolBox?.Classes.ClearEx();
                 floatingActionsToolBox?.Classes.ClearEx();
@@ -3836,6 +3853,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 return;
             }
 
+            SetFloatingToolboxGame(Pcc.Game);
             floatingFavoritesToolBox?.Classes.ReplaceAll(favoritesToolBox.Classes);
             floatingEventsToolBox?.Classes.ReplaceAll(eventsToolBox.Classes);
             floatingActionsToolBox?.Classes.ReplaceAll(actionsToolBox.Classes);
@@ -3857,6 +3875,18 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             {
                 UpdateFloatingToolboxSearchResults(floatingToolboxSearchBox.Text);
             }
+        }
+
+        private void SetFloatingToolboxGame(MEGame game)
+        {
+            if (floatingFavoritesToolBox != null) floatingFavoritesToolBox.Game = game;
+            if (floatingEventsToolBox != null) floatingEventsToolBox.Game = game;
+            if (floatingActionsToolBox != null) floatingActionsToolBox.Game = game;
+            if (floatingConditionsToolBox != null) floatingConditionsToolBox.Game = game;
+            if (floatingVariablesToolBox != null) floatingVariablesToolBox.Game = game;
+            if (floatingSceneShopToolBox != null) floatingSceneShopToolBox.Game = game;
+            if (floatingCustomSequencesToolBox != null) floatingCustomSequencesToolBox.Game = game;
+            if (floatingToolboxSearchResults != null) floatingToolboxSearchResults.Game = game;
         }
 
         private void SequenceEditor_DragEnter(object sender, System.Windows.Forms.DragEventArgs e)

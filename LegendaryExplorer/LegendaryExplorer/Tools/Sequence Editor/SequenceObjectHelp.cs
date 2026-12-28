@@ -109,7 +109,15 @@ public static class SequenceObjectHelp
             sb.ToString());
     }
 
-    public static SequenceObjectHelpContent ResolveClass(MEGame game, string className)
+    public static SequenceObjectHelpContent ResolveClass(MEGame game, string className) =>
+        ResolveClassCore(game, className, explicitBaseClass: null);
+
+    public static SequenceObjectHelpContent ResolveClassInfo(MEGame game, ClassInfo classInfo) =>
+        classInfo is null
+            ? ResolveClassCore(game, null, explicitBaseClass: null)
+            : ResolveClassCore(game, classInfo.ClassName, classInfo.baseClass);
+
+    private static SequenceObjectHelpContent ResolveClassCore(MEGame game, string className, string explicitBaseClass)
     {
         if (string.IsNullOrWhiteSpace(className))
         {
@@ -120,8 +128,8 @@ public static class SequenceObjectHelp
                 "A building block used inside a Kismet sequence to control level events, cutscenes, or story logic.");
         }
 
-        // 1. Direct match or inheritance walk through curated entries.
-        if (TryFindCurated(game, className, out CuratedClassHelp curated, out string matchedClass))
+        // 1. Direct match or inheritance walk through curated entries (using game-specific metadata and explicit baseClass).
+        if (TryFindCurated(game, className, explicitBaseClass, out CuratedClassHelp curated, out string matchedClass))
         {
             string subtitle = string.Equals(matchedClass, className, StringComparison.OrdinalIgnoreCase)
                 ? $"{curated.Category} · {className}"
@@ -130,7 +138,7 @@ public static class SequenceObjectHelp
         }
 
         // 2. Plain-English synthesis for any other sequence object or class.
-        string category = InferCategory(game, className);
+        string category = InferCategory(game, className, explicitBaseClass);
         string humanized = HumanizeClassName(className);
         string summary = BuildSynthesizedSummary(category, humanized);
         string description = BuildSynthesizedDescription(category, humanized, className);
@@ -148,7 +156,7 @@ public static class SequenceObjectHelp
     public static string GetSubtitleForItem(object item, MEGame game = MEGame.Unknown) => item switch
     {
         IToolboxHelpItem helpItem => helpItem.HelpSubtitle,
-        ClassInfo classInfo => ResolveClass(game, classInfo.ClassName).Summary,
+        ClassInfo classInfo => ResolveClassInfo(game, classInfo).Summary,
         SObj sObj => Resolve(sObj.Export).Summary,
         IEntry entry => Resolve(entry).Summary,
         string className => ResolveClass(game, className).Summary,
@@ -158,14 +166,14 @@ public static class SequenceObjectHelp
     public static string GetFullDescriptionForItem(object item, MEGame game = MEGame.Unknown) => item switch
     {
         IToolboxHelpItem helpItem => helpItem.HelpFullDescription,
-        ClassInfo classInfo => ResolveClass(game, classInfo.ClassName).Description,
+        ClassInfo classInfo => ResolveClassInfo(game, classInfo).Description,
         SObj sObj => Resolve(sObj.Export).Description,
         IEntry entry => Resolve(entry).Description,
         string className => ResolveClass(game, className).Description,
         _ => null
     };
 
-    private static bool TryFindCurated(MEGame game, string className, out CuratedClassHelp help, out string matchedClass)
+    private static bool TryFindCurated(MEGame game, string className, string explicitBaseClass, out CuratedClassHelp help, out string matchedClass)
     {
         help = default;
         matchedClass = null;
@@ -176,13 +184,13 @@ public static class SequenceObjectHelp
             return true;
         }
 
-        if (game == MEGame.Unknown)
-        {
-            return false;
-        }
-
         var visited = new HashSet<string>(IgnoreCase) { className };
-        string current = GlobalUnrealObjectInfo.GetClassOrStructInfo(game, className)?.baseClass;
+        string current = !string.IsNullOrEmpty(explicitBaseClass)
+            ? explicitBaseClass
+            : game != MEGame.Unknown
+                ? GlobalUnrealObjectInfo.GetClassOrStructInfo(game, className)?.baseClass
+                : null;
+
         while (!string.IsNullOrEmpty(current) && visited.Add(current))
         {
             // Stop before generic base classes so specialized classes still get a humanized name.
@@ -197,13 +205,15 @@ public static class SequenceObjectHelp
                 return true;
             }
 
-            current = GlobalUnrealObjectInfo.GetClassOrStructInfo(game, current)?.baseClass;
+            current = game != MEGame.Unknown
+                ? GlobalUnrealObjectInfo.GetClassOrStructInfo(game, current)?.baseClass
+                : null;
         }
 
         return false;
     }
 
-    private static string InferCategory(MEGame game, string className)
+    private static string InferCategory(MEGame game, string className, string explicitBaseClass = null)
     {
         if (className.Contains("SeqEvent_", StringComparison.OrdinalIgnoreCase)
             || className.Contains("SeqEvt_", StringComparison.OrdinalIgnoreCase))
@@ -237,29 +247,40 @@ public static class SequenceObjectHelp
             return "Sequence";
         }
 
-        if (game != MEGame.Unknown)
+        if (game != MEGame.Unknown || !string.IsNullOrEmpty(explicitBaseClass))
         {
-            if (ClassInheritsFrom(game, className, "SequenceEvent")) return "Event";
-            if (ClassInheritsFrom(game, className, "SequenceCondition")) return "Condition";
-            if (ClassInheritsFrom(game, className, "SequenceVariable")) return "Variable";
-            if (ClassInheritsFrom(game, className, "SequenceAction")) return "Action";
-            if (ClassInheritsFrom(game, className, "Sequence")) return "Sequence";
+            if (ClassInheritsFrom(game, className, "SequenceEvent", explicitBaseClass)) return "Event";
+            if (ClassInheritsFrom(game, className, "SequenceCondition", explicitBaseClass)) return "Condition";
+            if (ClassInheritsFrom(game, className, "SequenceVariable", explicitBaseClass)) return "Variable";
+            if (ClassInheritsFrom(game, className, "SequenceAction", explicitBaseClass)) return "Action";
+            if (ClassInheritsFrom(game, className, "Sequence", explicitBaseClass)) return "Sequence";
         }
 
         return "Sequence Object";
     }
 
-    private static bool ClassInheritsFrom(MEGame game, string className, string baseClass)
+    private static bool ClassInheritsFrom(MEGame game, string className, string baseClass, string explicitBaseClass = null)
     {
         var visited = new HashSet<string>(IgnoreCase);
         string current = className;
+        bool usedExplicitBase = false;
         while (!string.IsNullOrEmpty(current) && visited.Add(current))
         {
             if (string.Equals(current, baseClass, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
-            current = GlobalUnrealObjectInfo.GetClassOrStructInfo(game, current)?.baseClass;
+
+            if (!usedExplicitBase && !string.IsNullOrEmpty(explicitBaseClass))
+            {
+                usedExplicitBase = true;
+                current = explicitBaseClass;
+                continue;
+            }
+
+            current = game != MEGame.Unknown
+                ? GlobalUnrealObjectInfo.GetClassOrStructInfo(game, current)?.baseClass
+                : null;
         }
         return false;
     }
@@ -600,11 +621,21 @@ public static class SequenceObjectHelp
     }
 }
 
-public sealed class ToolBoxItemSubtitleConverter : IValueConverter
+public sealed class ToolBoxItemSubtitleConverter : IValueConverter, IMultiValueConverter
 {
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        ConvertCore(value, MEGame.Unknown, parameter);
+
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
-        string subtitle = SequenceObjectHelp.GetSubtitleForItem(value);
+        object item = values is { Length: > 0 } ? values[0] : null;
+        MEGame game = values is { Length: > 1 } && values[1] is MEGame g ? g : MEGame.Unknown;
+        return ConvertCore(item, game, parameter);
+    }
+
+    private static object ConvertCore(object value, MEGame game, object parameter)
+    {
+        string subtitle = SequenceObjectHelp.GetSubtitleForItem(value, game);
         if (string.Equals(parameter as string, "vis", StringComparison.OrdinalIgnoreCase))
         {
             return string.IsNullOrWhiteSpace(subtitle)
@@ -617,13 +648,26 @@ public sealed class ToolBoxItemSubtitleConverter : IValueConverter
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
         throw new NotSupportedException();
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
 }
 
-public sealed class ToolBoxItemDescriptionConverter : IValueConverter
+public sealed class ToolBoxItemDescriptionConverter : IValueConverter, IMultiValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
-        SequenceObjectHelp.GetFullDescriptionForItem(value);
+        SequenceObjectHelp.GetFullDescriptionForItem(value, MEGame.Unknown);
+
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        object item = values is { Length: > 0 } ? values[0] : null;
+        MEGame game = values is { Length: > 1 } && values[1] is MEGame g ? g : MEGame.Unknown;
+        return SequenceObjectHelp.GetFullDescriptionForItem(item, game);
+    }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }

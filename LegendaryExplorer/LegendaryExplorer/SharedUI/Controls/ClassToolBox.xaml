@@ -21,14 +21,25 @@
                   ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListView.ItemTemplate>
                 <DataTemplate DataType="packages:ClassInfo">
-                    <StackPanel Background="Transparent" Margin="0,2" MouseDown="classInfo_MouseDown"
-                                ToolTip="{Binding Converter={StaticResource ToolBoxItemDescriptionConverter}}">
+                    <StackPanel Background="Transparent" Margin="0,2" MouseDown="classInfo_MouseDown">
+                        <StackPanel.ToolTip>
+                            <MultiBinding Converter="{StaticResource ToolBoxItemDescriptionConverter}">
+                                <Binding />
+                                <Binding Path="Game" RelativeSource="{RelativeSource AncestorType=controls:ClassToolBox}"/>
+                            </MultiBinding>
+                        </StackPanel.ToolTip>
                         <TextBlock HorizontalAlignment="Stretch" Text="{Binding ClassName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                         <TextBlock Margin="0,1,0,0"
                                    FontSize="11"
                                    TextWrapping="Wrap"
-                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
-                                   Text="{Binding Converter={StaticResource ToolBoxItemSubtitleConverter}}"/>
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}">
+                            <TextBlock.Text>
+                                <MultiBinding Converter="{StaticResource ToolBoxItemSubtitleConverter}">
+                                    <Binding />
+                                    <Binding Path="Game" RelativeSource="{RelativeSource AncestorType=controls:ClassToolBox}"/>
+                                </MultiBinding>
+                            </TextBlock.Text>
+                        </TextBlock>
                     </StackPanel>
                 </DataTemplate>
             </ListView.ItemTemplate>

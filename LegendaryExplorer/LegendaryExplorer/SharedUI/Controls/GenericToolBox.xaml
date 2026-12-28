@@ -23,15 +23,31 @@
                   ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListView.ItemTemplate>
                 <DataTemplate>
-                    <StackPanel Background="Transparent" Margin="0,2" MouseDown="item_Mousedown"
-                                ToolTip="{Binding Converter={StaticResource ToolBoxItemDescriptionConverter}}">
+                    <StackPanel Background="Transparent" Margin="0,2" MouseDown="item_Mousedown">
+                        <StackPanel.ToolTip>
+                            <MultiBinding Converter="{StaticResource ToolBoxItemDescriptionConverter}">
+                                <Binding />
+                                <Binding Path="Game" RelativeSource="{RelativeSource AncestorType=controls:GenericToolBox}"/>
+                            </MultiBinding>
+                        </StackPanel.ToolTip>
                         <TextBlock HorizontalAlignment="Stretch" Text="{Binding}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                         <TextBlock Margin="0,1,0,0"
                                    FontSize="11"
                                    TextWrapping="Wrap"
-                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
-                                   Text="{Binding Converter={StaticResource ToolBoxItemSubtitleConverter}}"
-                                   Visibility="{Binding Converter={StaticResource ToolBoxItemSubtitleConverter}, ConverterParameter=vis}"/>
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}">
+                            <TextBlock.Text>
+                                <MultiBinding Converter="{StaticResource ToolBoxItemSubtitleConverter}">
+                                    <Binding />
+                                    <Binding Path="Game" RelativeSource="{RelativeSource AncestorType=controls:GenericToolBox}"/>
+                                </MultiBinding>
+                            </TextBlock.Text>
+                            <TextBlock.Visibility>
+                                <MultiBinding Converter="{StaticResource ToolBoxItemSubtitleConverter}" ConverterParameter="vis">
+                                    <Binding />
+                                    <Binding Path="Game" RelativeSource="{RelativeSource AncestorType=controls:GenericToolBox}"/>
+                                </MultiBinding>
+                            </TextBlock.Visibility>
+                        </TextBlock>
                     </StackPanel>
                 </DataTemplate>
             </ListView.ItemTemplate>

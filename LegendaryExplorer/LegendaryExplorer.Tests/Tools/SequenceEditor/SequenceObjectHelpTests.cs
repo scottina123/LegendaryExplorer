@@ -95,6 +95,72 @@ public class SequenceObjectHelpTests
     }
 
     [STATestMethod]
+    public void ClassToolBoxUsesGameSpecificMetadataForInheritedExplanationsAndSearch()
+    {
+        InitializeApplicationResources();
+
+        // Pick a real LE3 class that is NOT directly curated itself, whose explanation changes when LE3 inheritance metadata is used,
+        // and pass a bare ClassInfo (without baseClass) so only Game-specific GlobalUnrealObjectInfo metadata can resolve inheritance.
+        Dictionary<string, ClassInfo> le3Classes = LegendaryExplorerCore.Unreal.ObjectInfo.GlobalUnrealObjectInfo.GetClasses(MEGame.LE3);
+        ClassInfo inheritedClass = le3Classes.Values.First(ci =>
+            !string.IsNullOrEmpty(ci.baseClass)
+            && !string.Equals(
+                SequenceObjectHelp.ResolveClass(MEGame.Unknown, ci.ClassName).Summary,
+                SequenceObjectHelp.ResolveClass(MEGame.LE3, ci.ClassName).Summary,
+                StringComparison.Ordinal));
+
+        string unknownSummary = SequenceObjectHelp.ResolveClass(MEGame.Unknown, inheritedClass.ClassName).Summary;
+        string le3Summary = SequenceObjectHelp.ResolveClass(MEGame.LE3, inheritedClass.ClassName).Summary;
+        Assert.AreNotEqual(unknownSummary, le3Summary);
+
+        var bareInfo = new ClassInfo { ClassName = inheritedClass.ClassName };
+        var toolBox = new ClassToolBox { Game = MEGame.LE3 };
+        toolBox.Classes.Add(bareInfo);
+        toolBox.Classes.Add(new ClassInfo { ClassName = "SequenceFrame" });
+
+        var window = new Window
+        {
+            Content = toolBox,
+            Width = 360,
+            Height = 400,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            Left = -10000,
+            Top = -10000
+        };
+
+        try
+        {
+            window.Show();
+            FlushDispatcher();
+            window.UpdateLayout();
+
+            List<string> renderedTexts = FindVisualDescendants<TextBlock>(toolBox)
+                .Select(tb => tb.Text)
+                .ToList();
+            CollectionAssert.Contains(renderedTexts, le3Summary);
+
+            // Searching by a phrase from the game-specific inherited explanation matches the subclass
+            string searchPhrase = le3Summary.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Select(word => word.Trim('.', ',', '(', ')', '"'))
+                .First(word => word.Length >= 5
+                               && !inheritedClass.ClassName.Contains(word, StringComparison.OrdinalIgnoreCase)
+                               && !unknownSummary.Contains(word, StringComparison.OrdinalIgnoreCase));
+            ((TextBox)toolBox.searchBox.FindName("searchBox")).Text = searchPhrase;
+            FlushDispatcher();
+
+            List<ClassInfo> visible = toolBox.listView.ItemsSource.Cast<ClassInfo>().ToList();
+            Assert.IsTrue(visible.Any(c => c.ClassName == inheritedClass.ClassName),
+                $"Expected searching '{searchPhrase}' to match game-specific inherited explanation for {inheritedClass.ClassName}.");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [STATestMethod]
     public void ViewportSequenceNodesCreateNonDraggableInfoButtons()
     {
         using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("SeqViewportInfoTest.pcc", MEGame.LE3);
