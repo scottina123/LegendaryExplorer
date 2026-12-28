@@ -25,6 +25,14 @@ public sealed class VolumeDrawSettings : NotifyPropertyChangedBase
     public bool Xray { get => _xray; set => SetProperty(ref _xray, value); }
     public string Name { get => _name; set => SetProperty(ref _name, value); }
     public Vector3 Origin => new(X, Y, Z);
+    public string ActorClass => KindIndex switch
+    {
+        1 => "TriggerVolume",
+        2 => "BioTriggerVolume",
+        3 => "PostProcessVolume",
+        4 => "LightmassImportanceVolume",
+        _ => "BlockingVolume"
+    };
     public void SetOrigin(Vector3 origin) { X = origin.X; Y = origin.Y; Z = origin.Z; }
     public ModelDrawingPlane GetPlane(Vector3 surfaceNormal)
     {

@@ -109,7 +109,7 @@ public partial class LevelEditor
         if (vertex < 0) { VolumeDrawStatus = "Click a visible vertex marker to edit it. Empty-space clicks do not add geometry in edit mode."; return; }
         SelectVolumeVertex(vertex); _volumeDrag = vertex;
         _volumeEdit.SaveUndo(); _volumeEditDragStart = _volumeEdit.Vertices[vertex];
-        _volumeEditDragPlane = ModelDrawingPlane.FromNormal(_volumeEditDragStart, RenderContext.Camera.CameraForward);
+        _volumeEditDragPlane = ModelDrawingPlane.FromNormal(_volumeEditDragStart, GetVolumeCameraForward(RenderContext.Camera));
         _volumeEditDragOffset = Vector3.Zero;
         if (_volumeEditDragPlane.IntersectRay(rayOrigin, direction, out Vector2 hit))
             _volumeEditDragOffset = _volumeEditDragStart - _volumeEditDragPlane.Point(hit);
@@ -153,7 +153,7 @@ public partial class LevelEditor
             var actor = Actors.FirstOrDefault(a => a.Export == edit.Actor);
             if (actor == null || actor.LocalToWorld != _volumeEditActorTransform)
                 throw new InvalidOperationException("The actor's transform changed during editing. Cancel and reopen the volume edit.");
-            edit.Commit();
+            edit.Commit(RenderContext.PackageCache);
             file.RecalculateDirty();
             UpdateGlobalDirtyState();
             CancelVolumeDrawing();
@@ -181,7 +181,9 @@ public partial class LevelEditor
         for (int i = 0; i < _volumeEdit.Vertices.Count; i++)
         {
             Vector3 p = _volumeEdit.Vertices[i];
-            float size = MathF.Max(Vector3.Distance(RenderContext.Camera.EyePosition, p) * 0.004f, 0.5f);
+            float size = RenderContext.Camera.IsOrthographic
+                ? MathF.Max(RenderContext.Camera.OrthoWidth * 0.006f, 0.5f)
+                : MathF.Max(Vector3.Distance(RenderContext.Camera.EyePosition, p) * 0.004f, 0.5f);
             Vector4 marker = i == _volumeEditVertex ? new Vector4(1, 0.85f, 0.1f, 1) : Vector4.One;
             Line(p - Vector3.UnitX * size, p + Vector3.UnitX * size, marker);
             Line(p - Vector3.UnitY * size, p + Vector3.UnitY * size, marker);

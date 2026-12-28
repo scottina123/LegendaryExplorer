@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using LegendaryExplorer.Tools.LevelEditor.Scene3D;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
@@ -94,7 +95,7 @@ internal sealed class VolumeGeometryEdit
     }
     public void Rebuild() => Hulls = _pieces.Select(piece => ConvexVolumeGeometry.BuildHull(piece.Select(i => Vector3.Transform(Vertices[i], _worldToComponent)))).ToList();
 
-    public ExportEntry Commit()
+    public ExportEntry Commit(PackageCache packageCache = null)
     {
         if (!Actor.Data.AsSpan().SequenceEqual(_actorData) || !SourceComponent.Data.AsSpan().SequenceEqual(_componentData)
             || _sourceModel != null && !_sourceModel.Data.AsSpan().SequenceEqual(_modelData))
@@ -106,7 +107,9 @@ internal sealed class VolumeGeometryEdit
             * (componentProperties.GetProp<StructProperty>("Scale3D") is { } scale3d ? CommonStructs.GetVector3(scale3d) : Vector3.One)
             * ActorUtils.GetActorTotalScale(_actorProperties);
         var physics = BrushComponent.Create();
-        physics.CachedPhysBrushData = BrushComponent.CookConvexData(Hulls.Select(h => h.VertexData.ToArray()), scale);
+        bool cookRigidBody = ShouldCookRigidBodyCollision(SourceComponent, Actor, packageCache);
+        if (cookRigidBody)
+            physics.CachedPhysBrushData = BrushComponent.CookConvexData(Hulls.Select(h => h.VertexData.ToArray()), scale);
         var aggregate = new StructProperty("KAggregateGeom", new PropertyCollection {
             new ArrayProperty<StructProperty>(Hulls.Select(h=>h.GetStructProperty()),"ConvexElems")
         }, "BrushAggGeom");
@@ -114,8 +117,11 @@ internal sealed class VolumeGeometryEdit
         ExportEntry model = null, component = null;
         try
         {
-            model = package.CreateExport("Model", "Model", Actor);
-            var polys = package.CreateExport("Polys", "Polys", model);
+            byte[] noNetIndex = BitConverter.GetBytes(-1);
+            model = package.CreateExport("Model", "Model", Actor, prePropBinary: noNetIndex);
+            model.ObjectFlags |= UnrealFlags.EObjectFlags.Transactional;
+            var polys = package.CreateExport("Polys", "Polys", model, prePropBinary: noNetIndex);
+            polys.ObjectFlags |= UnrealFlags.EObjectFlags.Transactional;
             component = EntryCloner.CloneTree(SourceComponent);
             component.Parent = Actor;
             // Keep references to cloned child objects (for example RB_BodySetup).
@@ -129,7 +135,10 @@ internal sealed class VolumeGeometryEdit
             polys.WriteBinary(geometry.Polys);
             componentProperties.AddOrReplaceProp(new ObjectProperty(model, "Brush"));
             componentProperties.AddOrReplaceProp(aggregate);
-            componentProperties.AddOrReplaceProp(new IntProperty(Actor.Game == MEGame.LE1 ? 33882375 : 34079762, "CachedPhysBrushDataVersion"));
+            if (cookRigidBody)
+                componentProperties.AddOrReplaceProp(new IntProperty(BrushComponent.CurrentCachedPhysBrushDataVersion, "CachedPhysBrushDataVersion"));
+            else
+                componentProperties.RemoveNamedProperty("CachedPhysBrushDataVersion");
             component.WritePropertiesAndBinary(componentProperties, physics);
             var properties = _actorProperties.DeepClone();
             int oldModel = _sourceModel?.UIndex ?? 0;
@@ -166,5 +175,21 @@ internal sealed class VolumeGeometryEdit
             if (model != null) EntryPruner.TrashEntryAndDescendants(model);
             throw;
         }
+    }
+
+    private static bool ShouldCookRigidBodyCollision(ExportEntry sourceComponent, ExportEntry actor, PackageCache packageCache)
+    {
+        if (BrushProxy.HasCookedCollision(sourceComponent)) return true;
+        try
+        {
+            var effective = EffectiveLightingProperties.Read(sourceComponent, packageCache);
+            if (effective.GetProp<BoolProperty>("bDisableAllRigidBody") is { } disableRb)
+                return !disableRb.Value;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Fall back to class check when archetype packages cannot be loaded.
+        }
+        return actor.IsA("BlockingVolume");
     }
 }

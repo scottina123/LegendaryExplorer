@@ -1103,11 +1103,15 @@
                         <Expander Header="Drawing options" IsExpanded="True">
                         <StackPanel>
                         <StackPanel Visibility="{Binding IsEditingVolume, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Not}">
-                        <TextBlock Text="Left-click corners; drag to edit. Right-drag / WASD navigates. Drag the yellow handle to extrude." TextWrapping="Wrap" Margin="0,3"/>
+                        <TextBlock Text="Left-click corners; drag to edit. Click + on an edge (or Shift+click) to insert between corners; Delete removes selected. Right-drag / WASD navigates." TextWrapping="Wrap" Margin="0,3"/>
                         <WrapPanel Margin="0,3">
                             <TextBox Text="{Binding VolumeDrawing.Name, UpdateSourceTrigger=PropertyChanged}" Width="135" Margin="0,0,6,0" ToolTip="New volume name"/>
-                            <ComboBox SelectedIndex="{Binding VolumeDrawing.KindIndex}" Width="135" Margin="0,0,6,0">
-                                <ComboBoxItem Content="Blocking volume"/><ComboBoxItem Content="Trigger volume"/>
+                            <ComboBox SelectedIndex="{Binding VolumeDrawing.KindIndex}" Width="165" Margin="0,0,6,0" ToolTip="Volume class">
+                                <ComboBoxItem Content="Blocking volume"/>
+                                <ComboBoxItem Content="Trigger volume"/>
+                                <ComboBoxItem Content="BioTrigger volume"/>
+                                <ComboBoxItem Content="Post-process volume"/>
+                                <ComboBoxItem Content="Lightmass importance"/>
                             </ComboBox>
                             <ComboBox SelectedIndex="{Binding VolumeDrawing.PlaneIndex}" Width="95" ToolTip="Work plane">
                                 <ComboBoxItem Content="XY floor"/><ComboBoxItem Content="XZ wall"/><ComboBoxItem Content="YZ wall"/><ComboBoxItem Content="Surface"/>
@@ -1158,6 +1162,9 @@
                         <WrapPanel Margin="0,3">
                             <CheckBox Content="Snap" IsChecked="{Binding VolumeDrawing.Snap}" Margin="0,0,8,0"/>
                             <CheckBox Content="X-ray draft" IsChecked="{Binding VolumeDrawing.Xray}" Margin="0,0,8,0"/>
+                            <Button Content="Remove corner" Click="RemoveVolumeCorner_Click" IsEnabled="{Binding HasSelectedVolumeCorner}"
+                                    Visibility="{Binding IsEditingVolume, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Not}"
+                                    Padding="4,2" Margin="0,0,6,0" ToolTip="Remove the selected corner (Delete)"/>
                             <Button Content="{Binding VolumeUndoLabel}" Click="UndoVolumeCorner_Click" Padding="4,2" Margin="0,0,6,0"/>
                             <Button Content="{Binding VolumeCommitLabel}" Click="FinishVolumeDrawing_Click" IsEnabled="{Binding CanFinishVolume}" Padding="4,2" Margin="0,0,6,0"/>
                             <Button Content="Cancel" Click="CancelVolumeDrawing_Click" Padding="4,2"/>
