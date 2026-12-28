@@ -2368,21 +2368,21 @@ namespace LegendaryExplorer.Tools.PackageEditor
         private FrameworkElement _sequenceObjectInfoLastClosedButton;
         private DateTime _sequenceObjectInfoClosedAtUtc;
 
-        private void SequenceObjectInfoButton_ToolTipOpening(object sender, ToolTipEventArgs e)
+        private void EntryClassInfoButton_ToolTipOpening(object sender, ToolTipEventArgs e)
         {
             if (sender is not FrameworkElement { DataContext: TreeViewEntry { Entry: { } entry } } button)
             {
                 return;
             }
 
-            SequenceObjectHelpContent info = SequenceObjectHelp.Resolve(entry);
+            ClassHelpContent info = UnrealClassHelp.Resolve(entry);
             string userNote = UserHelpNotesStore.GetNote(info.NoteKey);
             button.ToolTip = string.IsNullOrWhiteSpace(userNote)
                 ? info.Summary
                 : $"{info.Summary}\nYour notes: {userNote}";
         }
 
-        private void SequenceObjectInfoButton_Click(object sender, RoutedEventArgs e)
+        private void EntryClassInfoButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not FrameworkElement { DataContext: TreeViewEntry { Entry: { } entry } } button
                 || SequenceObjectInfo_Popup is null
@@ -2406,7 +2406,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
-            SequenceObjectHelpContent info = SequenceObjectHelp.Resolve(entry);
+            ClassHelpContent info = UnrealClassHelp.Resolve(entry);
             SequenceObjectInfo_Content.LoadContent(info.NoteKey, info.Title, info.Subtitle, info.Description);
             SequenceObjectInfo_Popup.PlacementTarget = button;
             _sequenceObjectInfoActiveButton = button;

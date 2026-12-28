@@ -255,17 +255,26 @@ public class SequenceObjectHelpTests
     }
 
     [STATestMethod]
-    public void PackageEditorTreeShowsInfoButtonOnlyForSequenceObjects()
+    public void PackageEditorTreeShowsInfoButtonForAllEntryClasses()
     {
         InitializeApplicationResources();
-        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("PackEdSeqInfoTest.pcc", MEGame.LE3);
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("PackEdClassInfoTest.pcc", MEGame.LE3);
         ExportEntry seq = package.CreateExport("Main_Sequence", "Sequence", indexed: false);
         ExportEntry delay = package.CreateExport("SeqAct_Delay_0", "SeqAct_Delay", seq, indexed: false);
         ExportEntry mesh = package.CreateExport("MyMesh", "StaticMesh", indexed: false);
+        var customClassImport = new ImportEntry(package, null, "SFXCustomCrateActor")
+        {
+            ClassName = "Class",
+            PackageFile = "Core"
+        };
+        package.AddImport(customClassImport);
+        ExportEntry customExport = package.CreateExport("CustomObj_0", "Object", indexed: false);
+        customExport.Class = customClassImport;
 
         var seqEntry = new TreeViewEntry(seq);
         var delayEntry = new TreeViewEntry(delay);
         var meshEntry = new TreeViewEntry(mesh);
+        var customEntry = new TreeViewEntry(customExport);
         Assert.IsTrue(seqEntry.IsSequenceObject);
         Assert.IsTrue(delayEntry.IsSequenceObject);
         Assert.IsFalse(meshEntry.IsSequenceObject);
@@ -290,22 +299,31 @@ public class SequenceObjectHelpTests
             seqEntry.IsExpanded = true;
             delayEntry.Parent = seqEntry;
             meshEntry.Parent = root;
+            customEntry.Parent = root;
             seqEntry.Sublinks.Add(delayEntry);
             root.Sublinks.Add(seqEntry);
             root.Sublinks.Add(meshEntry);
+            root.Sublinks.Add(customEntry);
             window.AllTreeViewNodesX.Add(root);
             window.CurrentView = PackageEditorWindow.CurrentViewMode.Tree;
             ((TreeView)window.FindName("LeftSide_TreeView")).Visibility = Visibility.Visible;
             FlushDispatcher();
             window.UpdateLayout();
 
+            Button rootButton = FindVisualDescendants<Button>(window)
+                .Single(b => b.Name == "EntryClassInfoButton" && ReferenceEquals(b.DataContext, root));
             Button delayButton = FindVisualDescendants<Button>(window)
-                .Single(b => b.Name == "SequenceObjectInfoButton" && b.DataContext is TreeViewEntry tve && tve.Entry?.UIndex == delay.UIndex);
+                .Single(b => b.Name == "EntryClassInfoButton" && b.DataContext is TreeViewEntry tve && tve.Entry?.UIndex == delay.UIndex);
             Button meshButton = FindVisualDescendants<Button>(window)
-                .Single(b => b.Name == "SequenceObjectInfoButton" && b.DataContext is TreeViewEntry tve && tve.Entry?.UIndex == mesh.UIndex);
+                .Single(b => b.Name == "EntryClassInfoButton" && b.DataContext is TreeViewEntry tve && tve.Entry?.UIndex == mesh.UIndex);
+            Button customButton = FindVisualDescendants<Button>(window)
+                .Single(b => b.Name == "EntryClassInfoButton" && b.DataContext is TreeViewEntry tve && tve.Entry?.UIndex == customExport.UIndex);
 
+            // Package file root header has no Entry, so its ? stays collapsed; every export/import class gets a visible ?
+            Assert.AreEqual(Visibility.Collapsed, rootButton.Visibility);
             Assert.AreEqual(Visibility.Visible, delayButton.Visibility);
-            Assert.AreEqual(Visibility.Collapsed, meshButton.Visibility);
+            Assert.AreEqual(Visibility.Visible, meshButton.Visibility);
+            Assert.AreEqual(Visibility.Visible, customButton.Visibility);
 
             var popup = (Popup)window.FindName("SequenceObjectInfo_Popup");
             var content = (HelpInfoPopupContent)window.FindName("SequenceObjectInfo_Content");
@@ -314,14 +332,14 @@ public class SequenceObjectHelpTests
             UserHelpNotesStore.ReloadForTests();
             try
             {
+                // Sequence object uses SequenceObjectHelp and seq:* note key
                 delayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-
                 Assert.IsTrue(popup.IsOpen);
                 Assert.AreEqual("SeqAct_Delay_0", content.Title);
                 StringAssert.Contains(content.LexNotes, "Duration");
                 Assert.IsTrue(content.LexNotesTextBox.IsReadOnly);
 
-                // Save a personal note on SeqAct_Delay from Package Editor and verify persistence
+                // Save a personal note on SeqAct_Delay and verify persistence
                 content.UserNotesTextBox.Text = "Remember to set Duration > 0 for level load";
                 content.CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.IsFalse(popup.IsOpen);
@@ -329,6 +347,24 @@ public class SequenceObjectHelpTests
                 UserHelpNotesStore.ReloadForTests();
                 delayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.AreEqual("Remember to set Duration > 0 for level load", content.UserNotes);
+
+                // Curated non-sequence class (StaticMesh)
+                meshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.IsTrue(popup.IsOpen);
+                Assert.AreEqual("MyMesh", content.Title);
+                StringAssert.Contains(content.LexNotes, "3D");
+                content.UserNotesTextBox.Text = "Check LODs in Meshplorer";
+                content.CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+                UserHelpNotesStore.ReloadForTests();
+                meshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.AreEqual("Check LODs in Meshplorer", content.UserNotes);
+
+                // Synthesized fallback class (SFXCustomCrateActor)
+                customButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.IsTrue(popup.IsOpen);
+                Assert.AreEqual("CustomObj_0", content.Title);
+                StringAssert.Contains(content.LexNotes, "Custom Crate Actor");
             }
             finally
             {
