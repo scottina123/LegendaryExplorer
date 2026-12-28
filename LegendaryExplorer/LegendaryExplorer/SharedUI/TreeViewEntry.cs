@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
+using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.Tools.AssetDatabase;
@@ -196,6 +197,9 @@ namespace LegendaryExplorer.SharedUI
         public string AddInterpChildToolTip => Entry?.ClassName == "InterpData"
             ? "Add InterpGroup to InterpData" : "Add InterpTrack to group";
 
+        public bool CanEditWwiseAudioSettings => Entry is ExportEntry export
+                                                 && WwiseAudioSettingsSession.IsSupportedTargetExport(export);
+
         private IReadOnlyList<ExportOpenInToolAction> _openInToolActions;
         public IReadOnlyList<ExportOpenInToolAction> OpenInToolActions =>
             _openInToolActions ??= PackageEditorOpenInTools.GetAvailableActions(Entry);
@@ -242,6 +246,7 @@ namespace LegendaryExplorer.SharedUI
                 OnPropertyChanged(nameof(CanCreateSubsequence));
                 OnPropertyChanged(nameof(CanAddInterpChild));
                 OnPropertyChanged(nameof(AddInterpChildToolTip));
+                OnPropertyChanged(nameof(CanEditWwiseAudioSettings));
                 RefreshOpenInToolActions();
             }
             else if (e.PropertyName == nameof(ExportEntry.DataChanged)

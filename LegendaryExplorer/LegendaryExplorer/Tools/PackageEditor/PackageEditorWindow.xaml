@@ -738,6 +738,14 @@
                                             <fa5:FontAwesome Icon="Solid_Plus" Width="11" Height="11"
                                                              Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                                         </Button>
+                                        <Button x:Name="EditWwiseAudioSettingsButton" Style="{StaticResource InlineTreeActionButtonStyle}"
+                                                Visibility="{Binding CanEditWwiseAudioSettings, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                Click="EditRowWwiseAudioSettings_Click"
+                                                ToolTip="Edit Wwise audio settings..."
+                                                AutomationProperties.Name="Edit Wwise audio settings">
+                                            <fa5:FontAwesome Icon="Solid_SlidersH" Width="11" Height="11"
+                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                        </Button>
                                         <ItemsControl x:Name="OpenInToolButtons"
                                                       ItemsSource="{Binding OpenInToolActions}"
                                                       Visibility="{Binding HasOpenInToolActions, Converter={StaticResource BoolToVisibilityConverter}}"

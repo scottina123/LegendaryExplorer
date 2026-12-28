@@ -871,7 +871,7 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         };
     }
 
-    private async Task LoadFileAsync(string path, int goToIndex, IMEPackage package = null)
+    internal async Task LoadFileAsync(string path, int goToIndex, IMEPackage package = null)
     {
         if (IsBusy) return;
         int gen = ++loadGeneration;
@@ -905,8 +905,34 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
                 var index = BuildPackageWwiseIndex(pkg);
 
                 WwiseBankListItem toSelect = null;
+                WwiseHircKey? focusHircKey = null;
                 if (goToIndex != 0)
+                {
                     toSelect = banks.FirstOrDefault(b => b.UIndex == goToIndex);
+                    if (toSelect == null && pkg.IsUExport(goToIndex))
+                    {
+                        ExportEntry targetExport = pkg.GetUExport(goToIndex);
+                        if (targetExport is { ClassName: "WwiseEvent", IsDefaultObject: false })
+                        {
+                            uint eventId = WwisePackageSync.GetEventId(targetExport);
+                            if (eventId == 0)
+                                eventId = WwiseHelper.GetId(targetExport.ObjectName.Instanced);
+                            if (eventId != 0)
+                                focusHircKey = new WwiseHircKey(eventId, WwiseHircNamespace.Event);
+
+                            if (PackageEditorOpenInTools.TryGetWwiseEditorTargetExport(targetExport, out ExportEntry linkedBank))
+                                toSelect = banks.FirstOrDefault(b => b.UIndex == linkedBank.UIndex);
+
+                            if (toSelect == null && eventId != 0)
+                            {
+                                ExportEntry containingBank = index.CrossBankIndex.FindOtherBanks(eventId)
+                                    .FirstOrDefault(r => r.Type == HircType.Event)?.BankExport;
+                                if (containingBank != null)
+                                    toSelect = banks.FirstOrDefault(b => b.UIndex == containingBank.UIndex);
+                            }
+                        }
+                    }
+                }
                 toSelect ??= banks.FirstOrDefault();
 
                 WwiseBankEditorState.PreparedBankLoad prepared = null;
@@ -925,7 +951,7 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
                         if (prepared.Draft.STID?.BankIdToFilename != null)
                             resolver.AddSupplementalNames(prepared.Draft.STID.BankIdToFilename.Select(x => x.FileName));
 
-                        snapshot = BuildBankViewSnapshot(prepared.Draft, toSelect.Export, pkg, resolver, index, search, cat);
+                        snapshot = BuildBankViewSnapshot(prepared.Draft, toSelect.Export, pkg, resolver, index, search, cat, focusHircKey: focusHircKey);
                     }
                 }
 
@@ -1291,7 +1317,8 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
         string treeSearch,
         string treeCategory,
         uint? focusHircId = null,
-        WwiseGraphScopeMode initialScope = WwiseGraphScopeMode.SelectedFlow)
+        WwiseGraphScopeMode initialScope = WwiseGraphScopeMode.SelectedFlow,
+        WwiseHircKey? focusHircKey = null)
     {
         resolver.SetDialogueFxNames(WwiseDialogueEffect.ShareSetNames(bankExport.Game));
         var routing = WwiseBusRouting.FromBank(bank);
@@ -1347,7 +1374,9 @@ public partial class WwiseEditorWindow : WPFBase, IRecents, IWwiseContentsHost
 
         var scopeSelection = initialScope == WwiseGraphScopeMode.FullBank
             ? null
-            : WwiseGraphAndTreeBuilder.CollectScopedHircIds(gIndex, resolver, focusHircId, null);
+            : focusHircKey.HasValue
+                ? WwiseGraphAndTreeBuilder.CollectScopedHircKeys(gIndex, resolver, focusHircKey, null)
+                : WwiseGraphAndTreeBuilder.CollectScopedHircIds(gIndex, resolver, focusHircId, null);
         var (graphNodes, graphConns) = WwiseGraphAndTreeBuilder.BuildGraph(
             bank, package, resolver, routing, showPackageExports: true,
             savedLocations: null, issues, exports,

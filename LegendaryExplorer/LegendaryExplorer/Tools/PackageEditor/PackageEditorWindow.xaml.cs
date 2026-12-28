@@ -2063,7 +2063,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     PlotEditorWindow.OpenExportInPlotEditor(exp);
                     break;
                 case PackageEditorOpenInTools.WwiseEditorTool:
-                    if (exp.ClassName == "WwiseBank")
+                    if (PackageEditorOpenInTools.TryGetWwiseEditorTargetExport(exp, out _))
                     {
                         ShowAndActivateTool(new WwiseEditor.WwiseEditorWindow(exp));
                     }
@@ -10406,9 +10406,37 @@ namespace LegendaryExplorer.Tools.PackageEditor
             menuItem.Visibility = Visibility.Visible;
         }
 
+        private void EditRowWwiseAudioSettings_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement { DataContext: TreeViewEntry { Entry: ExportEntry export } }
+                && ReferenceEquals(export.FileRef, Pcc)
+                && WwiseAudioSettingsSession.IsSupportedTargetExport(export))
+            {
+                OpenEditWwiseAudioSettings([export]);
+            }
+        }
+
         private void EditWwiseAudioSettings_Click(object sender, RoutedEventArgs e)
         {
             if (Pcc is null || sender is not MenuItem { CommandParameter: IReadOnlyList<ExportEntry> targets } || targets.Count == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                OpenEditWwiseAudioSettings(targets);
+            }
+            finally
+            {
+                e.Handled = true;
+            }
+        }
+
+        private void OpenEditWwiseAudioSettings(IReadOnlyList<ExportEntry> targets)
+        {
+            if (Pcc is null || targets is null || targets.Count == 0)
             {
                 return;
             }
@@ -10442,10 +10470,6 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 MessageBox.Show(this, $"Could not open Wwise audio settings:\n\n{ex.Message}",
                     "Edit Wwise Audio Settings", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                e.Handled = true;
             }
         }
 

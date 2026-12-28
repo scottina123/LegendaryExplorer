@@ -12,10 +12,14 @@ using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.SharedUI.Bases;
 using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.Tools.PackageEditor;
+using LegendaryExplorer.Tools.WwiseEditor;
 using LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.IDE;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Sound.Wwise;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
+using ME3Tweaks.Wwiser.Model.Action;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace LegendaryExplorer.Tests.Tools.PackageEditor;
@@ -73,6 +77,121 @@ public class PackageEditorOpenInToolsTests
         CollectionAssert.AreEqual(
             new[] { PackageEditorOpenInTools.MeshplorerTool, PackageEditorOpenInTools.LevelEditorTool },
             ToolNames(collectionMeshComp));
+    }
+
+    [TestMethod]
+    public void WwiseEventsResolveWwiseBankEditorActionAcrossGames()
+    {
+        using (IMEPackage le3 = MEPackageHandler.CreateMemoryEmptyPackage("OpenInToolsWwiseLE3.pcc", MEGame.LE3))
+        {
+            ExportEntry bank = le3.CreateExport("TestBank", "WwiseBank", indexed: false);
+            ExportEntry stream = le3.CreateExport("TestStream", "WwiseStream", indexed: false);
+            var importedBank = new ImportEntry(le3, null, "ImportedBank") { ClassName = "WwiseBank", PackageFile = "WwiseAudio" };
+            le3.AddImport(importedBank);
+
+            ExportEntry bankOnlyEvent = le3.CreateExport("Stop_Test", "WwiseEvent", indexed: false);
+            WwisePackageSync.WriteWwiseEventExport(bankOnlyEvent, bank, WwiseHelper.GetId("Stop_Test"), [], null);
+
+            ExportEntry bankAndStreamEvent = le3.CreateExport("Play_Test", "WwiseEvent", indexed: false);
+            WwisePackageSync.WriteWwiseEventExport(bankAndStreamEvent, bank, WwiseHelper.GetId("Play_Test"), [stream], null);
+
+            ExportEntry importedBankEvent = le3.CreateExport("Play_Imported", "WwiseEvent", indexed: false);
+            importedBankEvent.WritePropertiesAndBinary(
+                new PropertyCollection
+                {
+                    new StructProperty("WwiseRelationships", false, new ObjectProperty(importedBank.UIndex, "Bank")) { Name = "Relationships" }
+                },
+                WwiseEvent.Create());
+
+            ExportEntry unlinkedEvent = le3.CreateExport("Play_Unlinked", "WwiseEvent", indexed: false);
+            unlinkedEvent.WritePropertiesAndBinary(new PropertyCollection(), WwiseEvent.Create());
+
+            ExportEntry defaultEvent = le3.CreateExport("Default__WwiseEvent", "WwiseEvent", indexed: false);
+            defaultEvent.ObjectFlags |= UnrealFlags.EObjectFlags.ClassDefaultObject;
+            WwisePackageSync.WriteWwiseEventExport(defaultEvent, bank, WwiseHelper.GetId("Default__WwiseEvent"), [], null);
+
+            CollectionAssert.AreEqual(new[] { PackageEditorOpenInTools.WwiseEditorTool }, ToolNames(bankOnlyEvent));
+            CollectionAssert.AreEqual(
+                new[] { PackageEditorOpenInTools.SoundplorerTool, PackageEditorOpenInTools.WwiseEditorTool },
+                ToolNames(bankAndStreamEvent));
+            Assert.IsEmpty(ToolNames(importedBankEvent));
+            Assert.IsEmpty(ToolNames(unlinkedEvent));
+            Assert.IsEmpty(ToolNames(defaultEvent));
+
+            Assert.IsTrue(PackageEditorOpenInTools.TryGetWwiseEditorTargetExport(bankOnlyEvent, out ExportEntry resolvedBank));
+            Assert.AreSame(bank, resolvedBank);
+            Assert.IsFalse(PackageEditorOpenInTools.TryGetWwiseEditorTargetExport(importedBankEvent, out _));
+            Assert.IsFalse(PackageEditorOpenInTools.TryGetWwiseEditorTargetExport(unlinkedEvent, out _));
+        }
+
+        using (IMEPackage le2 = MEPackageHandler.CreateMemoryEmptyPackage("OpenInToolsWwiseLE2.pcc", MEGame.LE2))
+        {
+            ExportEntry pcBank = le2.CreateExport("TestBank_PC", "WwiseBank", indexed: false);
+            ExportEntry otherBank = le2.CreateExport("TestBank_Other", "WwiseBank", indexed: false);
+            ExportEntry le2Event = le2.CreateExport("Play_LE2", "WwiseEvent", indexed: false);
+            WwisePackageSync.WriteWwiseEventExport(le2Event, pcBank, WwiseHelper.GetId("Play_LE2"), [], null);
+
+            CollectionAssert.AreEqual(new[] { PackageEditorOpenInTools.WwiseEditorTool }, ToolNames(le2Event));
+            Assert.IsTrue(PackageEditorOpenInTools.TryGetWwiseEditorTargetExport(le2Event, out ExportEntry resolvedLe2Bank));
+            Assert.AreSame(pcBank, resolvedLe2Bank);
+
+            // Mixed platform bank references prefer Platform 1 (PC).
+            ExportEntry mixedPlatformEvent = le2.CreateExport("Play_LE2_Mixed", "WwiseEvent", indexed: false);
+            var references = new ArrayProperty<StructProperty>("References")
+            {
+                new StructProperty("WwisePlatformRelationships", new PropertyCollection
+                {
+                    new StructProperty("WwiseRelationships", new PropertyCollection { new ObjectProperty(otherBank.UIndex, "Bank") }, "Relationships"),
+                    new IntProperty(2, "Platform")
+                }),
+                new StructProperty("WwisePlatformRelationships", new PropertyCollection
+                {
+                    new StructProperty("WwiseRelationships", new PropertyCollection { new ObjectProperty(pcBank.UIndex, "Bank") }, "Relationships"),
+                    new IntProperty(1, "Platform")
+                })
+            };
+            mixedPlatformEvent.WritePropertiesAndBinary(new PropertyCollection { references }, new WwiseEvent { WwiseEventID = WwiseHelper.GetId("Play_LE2_Mixed") });
+
+            Assert.IsTrue(PackageEditorOpenInTools.TryGetWwiseEditorTargetExport(mixedPlatformEvent, out ExportEntry resolvedMixedBank));
+            Assert.AreSame(pcBank, resolvedMixedBank);
+        }
+
+        using (IMEPackage me2 = MEPackageHandler.CreateMemoryEmptyPackage("OpenInToolsWwiseME2.pcc", MEGame.ME2))
+        {
+            ExportEntry me2Bank = me2.CreateExport("TestBank_ME2", "WwiseBank", indexed: false);
+            ExportEntry me2Event = me2.CreateExport("Play_ME2", "WwiseEvent", indexed: false);
+            me2Event.WritePropertiesAndBinary(new PropertyCollection(), new WwiseEvent
+            {
+                WwiseEventID = WwiseHelper.GetId("Play_ME2"),
+                Links = [new WwiseEvent.WwiseEventLink { WwiseBanks = [me2Bank.UIndex], WwiseStreams = [] }]
+            });
+
+            CollectionAssert.AreEqual(new[] { PackageEditorOpenInTools.WwiseEditorTool }, ToolNames(me2Event));
+            Assert.IsTrue(PackageEditorOpenInTools.TryGetWwiseEditorTargetExport(me2Event, out ExportEntry resolvedMe2Bank));
+            Assert.AreSame(me2Bank, resolvedMe2Bank);
+        }
+    }
+
+    [TestMethod]
+    public void TreeViewEntryRefreshesWwiseEventOpenInToolActionsWhenBankLinkChanges()
+    {
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("OpenInToolsWwiseRefreshTest.pcc", MEGame.LE3);
+        ExportEntry bank = package.CreateExport("TestBank", "WwiseBank", indexed: false);
+        ExportEntry wwiseEvent = package.CreateExport("Play_Dynamic", "WwiseEvent", indexed: false);
+        wwiseEvent.WritePropertiesAndBinary(new PropertyCollection(), WwiseEvent.Create());
+
+        using var node = new TreeViewEntry(wwiseEvent);
+        var changedProperties = new List<string>();
+        node.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
+
+        Assert.IsFalse(node.HasOpenInToolActions);
+
+        WwisePackageSync.WriteWwiseEventExport(wwiseEvent, bank, WwiseHelper.GetId("Play_Dynamic"), [], null);
+
+        Assert.IsTrue(node.HasOpenInToolActions);
+        CollectionAssert.AreEqual(new[] { PackageEditorOpenInTools.WwiseEditorTool }, node.OpenInToolActions.Select(a => a.ToolName).ToArray());
+        CollectionAssert.Contains(changedProperties, nameof(TreeViewEntry.OpenInToolActions));
+        CollectionAssert.Contains(changedProperties, nameof(TreeViewEntry.HasOpenInToolActions));
     }
 
     [TestMethod]
@@ -207,6 +326,157 @@ public class PackageEditorOpenInToolsTests
             window.Close();
             Flush();
             loadedField.SetValue(null, previousLoaded);
+        }
+    }
+
+    [TestMethod]
+    public void TreeViewEntryExposesCanEditWwiseAudioSettingsOnlyForSupportedWwiseExports()
+    {
+        using (IMEPackage le3 = MEPackageHandler.CreateMemoryEmptyPackage("EditWwiseSettingsLE3.pcc", MEGame.LE3))
+        {
+            ExportEntry bank = le3.CreateExport("TestBank", "WwiseBank", indexed: false);
+            ExportEntry wwiseEvent = le3.CreateExport("Play_Test", "WwiseEvent", indexed: false);
+            ExportEntry stream = le3.CreateExport("TestStream", "WwiseStream", indexed: false);
+            ExportEntry defaultBank = le3.CreateExport("Default__WwiseBank", "WwiseBank", indexed: false);
+            defaultBank.ObjectFlags |= UnrealFlags.EObjectFlags.ClassDefaultObject;
+
+            using var rootNode = new TreeViewEntry(null, "Root");
+            using var importNode = new TreeViewEntry(le3.Imports[0]);
+            using var bankNode = new TreeViewEntry(bank);
+            using var eventNode = new TreeViewEntry(wwiseEvent);
+            using var streamNode = new TreeViewEntry(stream);
+            using var defaultBankNode = new TreeViewEntry(defaultBank);
+
+            Assert.IsFalse(rootNode.CanEditWwiseAudioSettings);
+            Assert.IsFalse(importNode.CanEditWwiseAudioSettings);
+            Assert.IsTrue(bankNode.CanEditWwiseAudioSettings);
+            Assert.IsTrue(eventNode.CanEditWwiseAudioSettings);
+            Assert.IsFalse(streamNode.CanEditWwiseAudioSettings);
+            Assert.IsFalse(defaultBankNode.CanEditWwiseAudioSettings);
+        }
+
+        using (IMEPackage le2 = MEPackageHandler.CreateMemoryEmptyPackage("EditWwiseSettingsLE2.pcc", MEGame.LE2))
+        {
+            using var bankNode = new TreeViewEntry(le2.CreateExport("TestBank", "WwiseBank", indexed: false));
+            using var eventNode = new TreeViewEntry(le2.CreateExport("Play_Test", "WwiseEvent", indexed: false));
+            Assert.IsTrue(bankNode.CanEditWwiseAudioSettings);
+            Assert.IsTrue(eventNode.CanEditWwiseAudioSettings);
+        }
+
+        using (IMEPackage me3 = MEPackageHandler.CreateMemoryEmptyPackage("EditWwiseSettingsME3.pcc", MEGame.ME3))
+        {
+            using var bankNode = new TreeViewEntry(me3.CreateExport("TestBank", "WwiseBank", indexed: false));
+            using var eventNode = new TreeViewEntry(me3.CreateExport("Play_Test", "WwiseEvent", indexed: false));
+            Assert.IsFalse(bankNode.CanEditWwiseAudioSettings);
+            Assert.IsFalse(eventNode.CanEditWwiseAudioSettings);
+        }
+    }
+
+    [STATestMethod]
+    public void PackageEditorTreeRendersOpenInWwiseBankEditorInlineButtonForWwiseEvent()
+    {
+        EnsureAppResourcesLoaded();
+
+        var loadedField = typeof(Settings).GetField("Loaded", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object previousLoaded = loadedField.GetValue(null);
+        loadedField.SetValue(null, false);
+
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("OpenInToolsWwiseVisualTest.pcc", MEGame.LE3);
+        ExportEntry bank = package.CreateExport("TestBank", "WwiseBank", indexed: false);
+        ExportEntry stream = package.CreateExport("TestStream", "WwiseStream", indexed: false);
+        ExportEntry wwiseEvent = package.CreateExport("Play_InlineBank", "WwiseEvent", indexed: false);
+        WwisePackageSync.WriteWwiseEventExport(wwiseEvent, bank, WwiseHelper.GetId("Play_InlineBank"), [], null);
+
+        var window = new PackageEditorWindow(submitTelemetry: false, enableRecents: false);
+        try
+        {
+            typeof(WPFBase).GetProperty(nameof(WPFBase.Pcc))!.SetValue(window, package);
+            var root = new TreeViewEntry(null, "OpenInToolsWwiseVisualTest") { IsExpanded = true };
+            var bankNode = new TreeViewEntry(bank) { Parent = root };
+            var eventNode = new TreeViewEntry(wwiseEvent) { Parent = root };
+            var streamNode = new TreeViewEntry(stream) { Parent = root };
+            root.Sublinks.AddRange([bankNode, eventNode, streamNode]);
+            window.AllTreeViewNodesX.Add(root);
+
+            var treeView = (TreeView)window.FindName("LeftSide_TreeView");
+            treeView.Visibility = Visibility.Visible;
+            window.Width = 900;
+            window.Height = 500;
+            window.WindowStyle = WindowStyle.None;
+            window.ShowInTaskbar = false;
+            window.Left = -10000;
+            window.Top = -10000;
+            window.Show();
+            Flush();
+
+            TreeViewEntryContainer bankRow = FindRowForNode(treeView, bankNode);
+            Assert.IsNotNull(bankRow, "WwiseBank row must be realized in the tree view.");
+            Button[] bankButtons = FindVisibleInlineButtons(bankRow);
+            CollectionAssert.AreEqual(
+                new[] { "Edit Wwise audio settings...", "Open in Sound Explorer", "Open in Wwise Bank Editor" },
+                bankButtons.TakeLast(3).Select(b => b.ToolTip as string).ToArray());
+            Assert.AreEqual("EditWwiseAudioSettingsButton", bankButtons[^3].Name);
+
+            TreeViewEntryContainer eventRow = FindRowForNode(treeView, eventNode);
+            Assert.IsNotNull(eventRow, "WwiseEvent row must be realized in the tree view.");
+            Button[] eventButtons = FindVisibleInlineButtons(eventRow);
+            CollectionAssert.AreEqual(
+                new[] { "Edit Wwise audio settings...", "Open in Wwise Bank Editor" },
+                eventButtons.TakeLast(2).Select(b => b.ToolTip as string).ToArray());
+            Assert.AreEqual("EditWwiseAudioSettingsButton", eventButtons[^2].Name);
+            Button lastButton = eventButtons[^1];
+            Assert.AreEqual("Open in Wwise Bank Editor", lastButton.ToolTip);
+            Image icon = FindVisualDescendants<Image>(lastButton).Single();
+            Assert.IsNotNull(icon.Source, "Inline Open in Wwise Bank Editor button must resolve its tool icon.");
+
+            TreeViewEntryContainer streamRow = FindRowForNode(treeView, streamNode);
+            Assert.IsNotNull(streamRow, "WwiseStream row must be realized in the tree view.");
+            Button[] streamButtons = FindVisibleInlineButtons(streamRow);
+            Assert.IsFalse(streamButtons.Any(b => b.Name == "EditWwiseAudioSettingsButton"),
+                "WwiseStream rows must not show the Edit Wwise audio settings button.");
+        }
+        finally
+        {
+            window.Close();
+            Flush();
+            loadedField.SetValue(null, previousLoaded);
+        }
+    }
+
+    [STATestMethod]
+    public async Task WwiseEditorWindowOpenedFromWwiseEventSelectsLinkedBankAndEvent()
+    {
+        EnsureAppResourcesLoaded();
+
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("OpenInWwiseEventTargetTest.pcc", MEGame.LE3);
+        ExportEntry firstBankExport = WwisePackageSync.CreateNewBankExport(package, "FirstBank");
+        ExportEntry secondBankExport = WwisePackageSync.CreateNewBankExport(package, "SecondBank");
+
+        var secondBank = secondBankExport.GetBinaryData<WwiseBank>();
+        var mixer = WwiseBankFactory.CreateActorMixer(100);
+        secondBank.Bank.HIRC.Items.Add(mixer);
+        var (firstEv, _) = WwiseBankOperations.CreateEventForTarget(secondBank.Bank, 100, ActionTypeValue.Play, "Play_FirstEvent");
+        var (targetEv, _) = WwiseBankOperations.CreateEventForTarget(secondBank.Bank, 100, ActionTypeValue.Play, "Play_TargetEvent");
+        secondBankExport.WriteBinary(secondBank);
+
+        WwisePackageSync.CreateOrUpdateWwiseEventExport(package, secondBankExport, "Play_FirstEvent", firstEv.Item.Id);
+        ExportEntry targetEventExport = WwisePackageSync.CreateOrUpdateWwiseEventExport(package, secondBankExport, "Play_TargetEvent", targetEv.Item.Id);
+
+        var window = new WwiseEditorWindow();
+        try
+        {
+            await window.LoadFileAsync(package.FilePath, targetEventExport.UIndex, package);
+
+            Assert.IsNotNull(window.SelectedBankItem);
+            Assert.AreSame(secondBankExport, window.SelectedBankItem.Export);
+            Assert.IsNotNull(firstBankExport);
+            Assert.AreEqual(1, window.SelectedGraphNodes.Count);
+            Assert.AreEqual(new WwiseHircKey(targetEv.Item.Id, WwiseHircNamespace.Event), window.SelectedGraphNodes[0].HircKey);
+        }
+        finally
+        {
+            window.Close();
+            Flush();
         }
     }
 

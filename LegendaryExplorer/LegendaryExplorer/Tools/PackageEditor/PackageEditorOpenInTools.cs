@@ -10,6 +10,9 @@ using LegendaryExplorer.Tools.SFXGalaxyEditor;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorer.UserControls.ExportLoaderControls.Soundpanel;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Sound.Wwise;
+using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
 
 namespace LegendaryExplorer.Tools.PackageEditor;
@@ -87,7 +90,7 @@ public static class PackageEditorOpenInTools
             InterpViewerTool => export.ClassName == "InterpData",
             GestureImporterTool => CanOpenGestureImporter(export),
             PathfindingEditorTool => PathfindingEditorWindow.CanParseStatic(export),
-            WwiseEditorTool => export.ClassName == "WwiseBank",
+            WwiseEditorTool => TryGetWwiseEditorTargetExport(export, out _),
             LevelEditorTool => export.ClassName is "Level" or "World"
                                || export.IsA("Actor")
                                || (export.ClassName is "StaticMeshComponent" && export.Parent?.ClassName is "StaticMeshCollectionActor"),
@@ -160,6 +163,111 @@ public static class PackageEditorOpenInTools
 
         galaxyMapTarget = null;
         return false;
+    }
+
+    public static bool TryGetWwiseEditorTargetExport(ExportEntry export, [NotNullWhen(true)] out ExportEntry bankTarget)
+    {
+        if (export is null || export.IsDefaultObject)
+        {
+            bankTarget = null;
+            return false;
+        }
+
+        if (export.ClassName == "WwiseBank")
+        {
+            bankTarget = export;
+            return true;
+        }
+
+        if (export.ClassName == "WwiseEvent")
+        {
+            bankTarget = FindLocalWwiseBankForEvent(export);
+            return bankTarget is not null;
+        }
+
+        bankTarget = null;
+        return false;
+    }
+
+    private static ExportEntry FindLocalWwiseBankForEvent(ExportEntry eventExport)
+    {
+        IMEPackage package = eventExport.FileRef;
+        if (package is null)
+        {
+            return null;
+        }
+
+        static ExportEntry AsLocalBank(IMEPackage pkg, int uIndex) =>
+            uIndex > 0
+            && pkg.IsUExport(uIndex)
+            && pkg.GetUExport(uIndex) is { ClassName: "WwiseBank", IsDefaultObject: false } bank
+            && !bank.IsTrash()
+                ? bank
+                : null;
+
+        if (WwisePackageSync.GetLinkedBankExport(eventExport) is { ClassName: "WwiseBank", IsDefaultObject: false } linkedBank
+            && !linkedBank.IsTrash())
+        {
+            return linkedBank;
+        }
+
+        if (eventExport.Game == MEGame.LE2
+            && eventExport.GetProperty<ArrayProperty<StructProperty>>("References") is { } references)
+        {
+            ExportEntry fallbackBank = null;
+            foreach (StructProperty reference in references)
+            {
+                int bankIndex = reference.GetProp<StructProperty>("Relationships")?.GetProp<ObjectProperty>("Bank")?.Value ?? 0;
+                ExportEntry candidate = AsLocalBank(package, bankIndex);
+                if (candidate is null)
+                {
+                    continue;
+                }
+
+                if (reference.GetProp<IntProperty>("Platform")?.Value == 1)
+                {
+                    return candidate;
+                }
+
+                fallbackBank ??= candidate;
+            }
+
+            if (fallbackBank is not null)
+            {
+                return fallbackBank;
+            }
+        }
+        else if (eventExport.Game == MEGame.ME2)
+        {
+            try
+            {
+                WwiseEvent wwiseEvent = eventExport.GetBinaryData<WwiseEvent>();
+                if (wwiseEvent?.Links is not null)
+                {
+                    foreach (WwiseEvent.WwiseEventLink link in wwiseEvent.Links)
+                    {
+                        if (link.WwiseBanks is null)
+                        {
+                            continue;
+                        }
+
+                        foreach (int bankIndex in link.WwiseBanks)
+                        {
+                            if (AsLocalBank(package, bankIndex) is { } candidate)
+                            {
+                                return candidate;
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore malformed ME2 WwiseEvent binaries when evaluating inline actions.
+            }
+        }
+
+        return null;
     }
 
     public static IReadOnlyList<ExportOpenInToolAction> GetAvailableActions(IEntry entry)
