@@ -57,27 +57,21 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
         {
             if (LazyStringRefs.TryGetValue(strRefID, out int bitOffset) && bitOffset >= 0)
             {
-                string retdata = null;
-                if (noQuotes)
+                string decoded;
+                lock (syncObj)
                 {
-                    lock (syncObj)
-                    {
-                        retdata = GetString(ref bitOffset, _builder ??= new StringBuilder(), Bits, Nodes);
-                    }
-                }
-                else
-                {
-                    lock (syncObj)
-                    {
-                        retdata = "\"" + GetString(ref bitOffset, _builder ??= new StringBuilder(), Bits, Nodes) + "\"";
-                    }
+                    decoded = GetString(ref bitOffset, _builder ??= new StringBuilder(), Bits, Nodes);
                 }
 
-                if (withFileName)
+                if (decoded != null)
                 {
-                    retdata += " (" + FileName + ")";
+                    string retdata = noQuotes ? decoded : "\"" + decoded + "\"";
+                    if (withFileName)
+                    {
+                        retdata += " (" + FileName + ")";
+                    }
+                    return retdata;
                 }
-                return retdata;
             }
 
             return returnNullIfNotFound ? null : "No Data";

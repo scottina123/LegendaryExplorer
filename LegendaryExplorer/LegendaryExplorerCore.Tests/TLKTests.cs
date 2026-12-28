@@ -205,6 +205,61 @@ namespace LegendaryExplorerCore.Tests
             Assert.AreEqual("", me1TalkFile.FindDataById(101, noQuotes: true));
         }
 
+        [TestMethod]
+        public void TestME2ME3LazyTlkFailedDecodeDoesNotReturnEmptyString()
+        {
+            GlobalTest.Init();
+
+            // Malformed TLK: 1 male entry at BitOffset 0, but 0 tree nodes and 0 data bytes
+            using var malformedStream = new MemoryStream();
+            malformedStream.WriteInt32(0x006B6C54); // magic
+            malformedStream.WriteInt32(3);          // ver
+            malformedStream.WriteInt32(2);          // min_ver
+            malformedStream.WriteInt32(1);          // MaleEntryCount
+            malformedStream.WriteInt32(0);          // FemaleEntryCount
+            malformedStream.WriteInt32(0);          // treeNodeCount
+            malformedStream.WriteInt32(0);          // dataLen
+            malformedStream.WriteInt32(100);        // StringID
+            malformedStream.WriteInt32(0);          // BitOffset
+            malformedStream.Position = 0;
+
+            var lazyTalkFile = new ME2ME3LazyTLK { FileName = "Malformed_INT" };
+            lazyTalkFile.LoadTlkDataFromStream(malformedStream);
+
+            Assert.AreEqual("No Data", lazyTalkFile.FindDataById(100));
+            Assert.AreEqual("No Data", lazyTalkFile.FindDataById(100, withFileName: true));
+            Assert.AreEqual("No Data", lazyTalkFile.FindDataById(100, noQuotes: true));
+            Assert.AreEqual("No Data", lazyTalkFile.FindDataById(100, withFileName: true, noQuotes: true));
+            Assert.IsNull(lazyTalkFile.FindDataById(100, returnNullIfNotFound: true));
+            Assert.IsNull(lazyTalkFile.FindDataById(100, withFileName: true, returnNullIfNotFound: true));
+            Assert.IsNull(lazyTalkFile.FindDataById(100, returnNullIfNotFound: true, noQuotes: true));
+            Assert.IsNull(lazyTalkFile.FindDataById(100, withFileName: true, returnNullIfNotFound: true, noQuotes: true));
+            Assert.IsEmpty(lazyTalkFile.FindIdsByData(""));
+
+            // Truncated / non-terminated bit stream: tree has root node pointing only to 'A', never '\0'
+            using var unterminatedStream = new MemoryStream();
+            unterminatedStream.WriteInt32(0x006B6C54);
+            unterminatedStream.WriteInt32(3);
+            unterminatedStream.WriteInt32(2);
+            unterminatedStream.WriteInt32(1);
+            unterminatedStream.WriteInt32(0);
+            unterminatedStream.WriteInt32(1);         // treeNodeCount = 1
+            unterminatedStream.WriteInt32(1);         // dataLen = 1
+            unterminatedStream.WriteInt32(200);       // StringID
+            unterminatedStream.WriteInt32(0);         // BitOffset
+            unterminatedStream.WriteInt32(-1 - 'A');  // Left -> 'A'
+            unterminatedStream.WriteInt32(-1 - 'A');  // Right -> 'A'
+            unterminatedStream.WriteByte(0);          // 8 bits of 'A', never terminated
+            unterminatedStream.Position = 0;
+
+            var lazyUnterminated = new ME2ME3LazyTLK { FileName = "Unterminated_INT" };
+            lazyUnterminated.LoadTlkDataFromStream(unterminatedStream);
+
+            Assert.AreEqual("No Data", lazyUnterminated.FindDataById(200));
+            Assert.IsNull(lazyUnterminated.FindDataById(200, returnNullIfNotFound: true));
+            Assert.IsEmpty(lazyUnterminated.FindIdsByData("A"));
+        }
+
         // We use our own basic implementation so we don't use the same code to test if the result is accurate.
         // This is tailored specifically for TLK names
         private MELocalization GetExpectedLocGame1(string str, IMEPackage package)

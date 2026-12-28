@@ -104,9 +104,9 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
         /// </returns>
         protected static string GetString(ref int bitOffset, StringBuilder builder, TLKBitArray bits, HuffmanNode[] characterTree)
         {
-            if (characterTree == null || characterTree.Length == 0)
+            if (bits == null || characterTree == null || characterTree.Length == 0 || bitOffset < 0)
             {
-                bitOffset = bits.Length + 1;
+                bitOffset = (bits?.Length ?? 0) + 1;
                 return null;
             }
 
@@ -126,7 +126,14 @@ namespace LegendaryExplorerCore.TLK.ME2ME3
 
                 /* it's an internal node - keep looking for a leaf */
                 if (nextNodeID >= 0)
+                {
+                    if (nextNodeID >= characterTree.Length)
+                    {
+                        bitOffset = bitsLength + 1;
+                        return null;
+                    }
                     curNode = characterTree[nextNodeID];
+                }
                 else
                 /* it's a leaf! */
                 {
