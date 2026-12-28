@@ -503,12 +503,13 @@
                                         PreviewMouseLeftButtonDown="PropertyItem_PrimarySelectionBorder_PreviewMouseLeftButtonDown"
                                         MouseLeftButtonDown="PropertyItem_PrimarySelectionBorder_MouseDoubleClick">
                                     <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="PropertyItem_GestureGroupInfoButton"
+                                        <Button x:Name="PropertyItem_PropertyInfoButton"
                                                 Margin="0,0,4,0" Padding="5,0" MinWidth="18"
                                                 Content="?" FontWeight="Bold" VerticalAlignment="Top"
-                                                ToolTip="{Binding GestureAnimationInfoToolTip}"
-                                                Tag="{Binding}" Click="GestureAnimationInfoButton_Click"
-                                                Visibility="{Binding ShowGestureAnimationPicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                                ToolTip="Show info about this property"
+                                                ToolTipOpening="PropertyInfoButton_ToolTipOpening"
+                                                Tag="{Binding}" Click="PropertyInfoButton_Click"
+                                                Visibility="{Binding ShowPropertyInfoButton, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                         <TextBlock x:Name="PropertyItem_Offset" Text="{Binding Property.StartOffset, StringFormat='{}{0:X5}:', Mode=OneTime}" VerticalAlignment="Top" Padding="0,0,4,0"
                                                    Visibility="{Binding ShowPropOffsets, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=global:InterpreterExportLoader}, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <TextBlock x:Name="PropertyItem_DisplayName" Text="{Binding DisplayName, Mode=OneWay}" VerticalAlignment="Top" Padding="2,0,0,0"/>
@@ -668,6 +669,13 @@
                                            Visibility="{Binding HasLinkedNode, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                 <Border x:Name="PropertyItem_LinkedSelectionBorder" Grid.Column="2" Background="Transparent" Visibility="{Binding HasLinkedNode, Converter={StaticResource BoolToVisibilityConverter}}" MouseLeftButtonDown="LinkedNodePanel_PreviewMouseLeftButtonDown">
                                     <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="PropertyItem_LinkedPropertyInfoButton"
+                                                Margin="0,0,4,0" Padding="5,0" MinWidth="18"
+                                                Content="?" FontWeight="Bold" VerticalAlignment="Top"
+                                                ToolTip="Show info about this property"
+                                                ToolTipOpening="PropertyInfoButton_ToolTipOpening"
+                                                Tag="{Binding LinkedNode}" Click="PropertyInfoButton_Click"
+                                                Visibility="{Binding LinkedNode.ShowPropertyInfoButton, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                         <TextBlock x:Name="PropertyItem_LinkedDisplayName" Text="{Binding LinkedDisplayName, Mode=OneTime}" VerticalAlignment="Top" Padding="2,0,0,0"/>
                                         <controls:EditableTextBlock x:Name="PropertyItem_LinkedEditableValue" Margin="5,0,0,0" Text="{Binding LinkedEditableValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Top" FontWeight="Bold"
                                                                     IsEditable="{Binding LinkedNode.EditableType}" IsInEditMode="{Binding IsLinkedInlineEditing, Mode=TwoWay}"
@@ -748,6 +756,13 @@
                                            Visibility="{Binding HasSecondLinkedNode, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                 <Border x:Name="PropertyItem_SecondLinkedSelectionBorder" Grid.Column="4" Background="Transparent" Visibility="{Binding HasSecondLinkedNode, Converter={StaticResource BoolToVisibilityConverter}}" MouseLeftButtonDown="SecondLinkedNodePanel_PreviewMouseLeftButtonDown">
                                     <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="PropertyItem_SecondLinkedPropertyInfoButton"
+                                                Margin="0,0,4,0" Padding="5,0" MinWidth="18"
+                                                Content="?" FontWeight="Bold" VerticalAlignment="Top"
+                                                ToolTip="Show info about this property"
+                                                ToolTipOpening="PropertyInfoButton_ToolTipOpening"
+                                                Tag="{Binding SecondLinkedNode}" Click="PropertyInfoButton_Click"
+                                                Visibility="{Binding SecondLinkedNode.ShowPropertyInfoButton, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                         <TextBlock x:Name="PropertyItem_SecondLinkedDisplayName" Text="{Binding SecondLinkedDisplayName, Mode=OneTime}" VerticalAlignment="Top" Padding="2,0,0,0"/>
                                         <controls:EditableTextBlock x:Name="PropertyItem_SecondLinkedEditableValue" Margin="5,0,0,0" Text="{Binding SecondLinkedEditableValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Top" FontWeight="Bold"
                                                                     IsEditable="{Binding SecondLinkedNode.EditableType}" IsInEditMode="{Binding IsSecondLinkedInlineEditing, Mode=TwoWay}"
@@ -1127,45 +1142,47 @@
                     <ContentControl x:Name="TextureSidePaneHost"/>
                 </DockPanel>
             </Border>
-            <Popup x:Name="GestureGroupInfo_Popup"
+            <Popup x:Name="PropertyInfo_Popup"
                    Placement="Bottom"
                    VerticalOffset="4"
                    StaysOpen="False"
                    AllowsTransparency="True"
-                   Closed="GestureGroupInfo_Popup_Closed">
-                <Border MaxWidth="460"
+                   Closed="PropertyInfo_Popup_Closed">
+                <Border MaxWidth="480"
                         Padding="12,10"
                         CornerRadius="4"
                         Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
                         BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
                         BorderThickness="1"
-                        PreviewKeyDown="GestureGroupInfo_Popup_PreviewKeyDown">
+                        PreviewKeyDown="PropertyInfo_Popup_PreviewKeyDown">
                     <StackPanel>
                         <DockPanel Margin="0,0,0,2">
-                            <Button x:Name="GestureGroupInfo_CloseButton"
+                            <Button x:Name="PropertyInfo_CloseButton"
                                     DockPanel.Dock="Right"
                                     Content="×"
                                     Padding="5,0"
                                     Margin="10,0,0,0"
                                     VerticalAlignment="Top"
                                     ToolTip="Close"
-                                    Click="GestureGroupInfoCloseButton_Click"/>
-                            <TextBlock x:Name="GestureGroupInfo_TitleTextBlock"
+                                    Click="PropertyInfoCloseButton_Click"/>
+                            <TextBlock x:Name="PropertyInfo_TitleTextBlock"
                                        FontWeight="Bold"
                                        FontSize="13"
                                        TextWrapping="Wrap"
                                        Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                         </DockPanel>
-                        <TextBlock x:Name="GestureGroupInfo_PairTextBlock"
+                        <TextBlock x:Name="PropertyInfo_SubtitleTextBlock"
                                    Margin="0,0,0,8"
                                    FontStyle="Italic"
                                    FontSize="11"
                                    TextWrapping="Wrap"
                                    Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
-                        <TextBlock x:Name="GestureGroupInfo_BodyTextBlock"
-                                   TextWrapping="Wrap"
-                                   LineHeight="18"
-                                   Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <TextBlock x:Name="PropertyInfo_BodyTextBlock"
+                                       TextWrapping="Wrap"
+                                       LineHeight="18"
+                                       Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        </ScrollViewer>
                     </StackPanel>
                 </Border>
             </Popup>

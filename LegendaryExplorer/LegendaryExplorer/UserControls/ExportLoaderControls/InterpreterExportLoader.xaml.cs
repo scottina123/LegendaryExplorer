@@ -2352,7 +2352,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         /// </summary>
         public override void UnloadExport()
         {
-            CloseGestureGroupInfoPopup();
+            ClosePropertyInfoPopup();
             ClearVoTrackAudio();
             ClearTextureSidePane();
             pendingPropertyDataReload?.Abort();
@@ -5938,10 +5938,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             WriteCurrentLoadedProperties(editedNode: setNode);
         }
 
-        private FrameworkElement _gestureGroupInfoActiveButton;
-        private FrameworkElement _gestureGroupInfoLastClosedButton;
-        private DateTime _gestureGroupInfoClosedAtUtc;
-
         internal static (string Title, string PairNames, string Summary, string Description) GetGestureAnimationGroupInfo(GestureAnimationTarget animationTarget) => animationTarget switch
         {
             GestureAnimationTarget.StartingPose => (
@@ -5987,73 +5983,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 ""
             )
         };
-
-        private void GestureAnimationInfoButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not FrameworkElement { Tag: UPropertyTreeViewEntry node } button
-                || node.GestureAnimationPickerTarget is not { } animationTarget
-                || GestureGroupInfo_Popup is null)
-            {
-                return;
-            }
-
-            e.Handled = true;
-
-            if (GestureGroupInfo_Popup.IsOpen && ReferenceEquals(_gestureGroupInfoActiveButton, button))
-            {
-                CloseGestureGroupInfoPopup();
-                return;
-            }
-
-            if (ReferenceEquals(_gestureGroupInfoLastClosedButton, button)
-                && (DateTime.UtcNow - _gestureGroupInfoClosedAtUtc).TotalMilliseconds < 250)
-            {
-                _gestureGroupInfoLastClosedButton = null;
-                return;
-            }
-
-            var (title, pairNames, _, description) = GetGestureAnimationGroupInfo(animationTarget);
-            GestureGroupInfo_TitleTextBlock.Text = title;
-            GestureGroupInfo_PairTextBlock.Text = pairNames;
-            GestureGroupInfo_BodyTextBlock.Text = description;
-            GestureGroupInfo_Popup.PlacementTarget = button;
-            _gestureGroupInfoActiveButton = button;
-            _gestureGroupInfoLastClosedButton = null;
-            GestureGroupInfo_Popup.IsOpen = true;
-        }
-
-        private void GestureGroupInfoCloseButton_Click(object sender, RoutedEventArgs e)
-        {
-            CloseGestureGroupInfoPopup();
-            e.Handled = true;
-        }
-
-        private void GestureGroupInfo_Popup_Closed(object sender, EventArgs e)
-        {
-            _gestureGroupInfoLastClosedButton = _gestureGroupInfoActiveButton;
-            _gestureGroupInfoClosedAtUtc = DateTime.UtcNow;
-            _gestureGroupInfoActiveButton = null;
-        }
-
-        private void GestureGroupInfo_Popup_PreviewKeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Escape)
-            {
-                CloseGestureGroupInfoPopup();
-                e.Handled = true;
-            }
-        }
-
-        private void CloseGestureGroupInfoPopup()
-        {
-            if (GestureGroupInfo_Popup is not null)
-            {
-                GestureGroupInfo_Popup.IsOpen = false;
-                GestureGroupInfo_Popup.PlacementTarget = null;
-            }
-            _gestureGroupInfoActiveButton = null;
-            _gestureGroupInfoLastClosedButton = null;
-        }
 
         private async void AssetPickerButton_Click(object sender, RoutedEventArgs e)
         {
@@ -7297,7 +7226,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public override void Dispose()
         {
-            CloseGestureGroupInfoPopup();
+            ClosePropertyInfoPopup();
             QuickMetadata_Dispose();
             DisposeVoAudioPreview();
             DisposeTextureSidePane();
@@ -8371,6 +8300,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             GestureAnimationTarget.StartingPose => "Choose starting pose animation...",
             _ => "Choose animation..."
         };
+        public bool ShowPropertyInfoButton => Property is not null and not NoneProperty;
         public string GestureAnimationClearToolTip => GestureAnimationPickerTarget switch
         {
             GestureAnimationTarget.Pose => "Set nmPoseSet and nmPoseAnim to None",
@@ -8379,9 +8309,6 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             GestureAnimationTarget.StartingPose => "Set nmStartingPoseSet and nmStartingPoseAnim to None",
             _ => "Set this animation set/animation pair to None"
         };
-        public string GestureAnimationInfoToolTip => GestureAnimationPickerTarget is { } target
-            ? InterpreterExportLoader.GetGestureAnimationGroupInfo(target).Summary
-            : null;
         private bool _assetReferenceClassResolved;
         private string _assetReferenceClass;
         public string AssetReferenceClass

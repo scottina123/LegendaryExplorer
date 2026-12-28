@@ -8,6 +8,7 @@ using System.Windows.Input;
 using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.SharedUI.Bases;
+using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
@@ -23,23 +24,64 @@ namespace LegendaryExplorer.Dialogs
     {
         public class AddPropertyItem
         {
+            private string _descriptionSubtitle;
+            private string _fullDescription;
+
             public AddPropertyItem() { }
 
-            public AddPropertyItem(NameReference propname, int staticArrayIndex, PropertyInfo propInfo)
+            public AddPropertyItem(NameReference propname, int staticArrayIndex, PropertyInfo propInfo, string ownerClassName = null, MEGame game = MEGame.Unknown)
             {
                 PropertyName = propname;
                 PropInfo = propInfo;
                 StaticArrayIndex = staticArrayIndex;
+                OwnerClassName = ownerClassName;
+                Game = game;
             }
 
             public string DisplayName => PropInfo.IsStaticArray() ? $"{PropertyName.Instanced}[{StaticArrayIndex}]" : PropertyName.Instanced; 
             public NameReference PropertyName { get; }
             public int StaticArrayIndex { get; }
             public PropertyInfo PropInfo { get; }
+            public string OwnerClassName { get; }
+            public MEGame Game { get; }
+
+            public string DescriptionSubtitle
+            {
+                get
+                {
+                    EnsureHelpResolved();
+                    return _descriptionSubtitle;
+                }
+            }
+
+            public string FullDescription
+            {
+                get
+                {
+                    EnsureHelpResolved();
+                    return _fullDescription;
+                }
+            }
+
+            private void EnsureHelpResolved()
+            {
+                if (_descriptionSubtitle != null)
+                {
+                    return;
+                }
+
+                (_descriptionSubtitle, _fullDescription) = InterpreterPropertyHelp.ResolveSchemaProperty(
+                    Game,
+                    OwnerClassName,
+                    PropertyName.Name,
+                    PropInfo,
+                    StaticArrayIndex);
+            }
         }
 
-        public AddPropertyDialog(List<ClassInfo> classList, List<PropNameStaticArrayIdxPair> _existingProperties, Func<NameReference, int, PropertyInfo, bool> addPropertyHandler = null) : base ("Add Property Dialog", false)
+        public AddPropertyDialog(List<ClassInfo> classList, List<PropNameStaticArrayIdxPair> _existingProperties, Func<NameReference, int, PropertyInfo, bool> addPropertyHandler = null, MEGame game = MEGame.Unknown) : base ("Add Property Dialog", false)
         {
+            Game = game;
             _classHierarchy.ReplaceAll(classList.Select(x => x.ClassName));
             existingProperties = _existingProperties;
             this.addPropertyHandler = addPropertyHandler;
@@ -53,12 +95,12 @@ namespace LegendaryExplorer.Dialogs
                     {
                         for (int i = 0; i < propInfo.StaticArrayLength; i++)
                         {
-                            addPropertyItems.Add(new AddPropertyItem(propName, i, propInfo));
+                            addPropertyItems.Add(new AddPropertyItem(propName, i, propInfo, classInfo.ClassName, game));
                         }
                     }
                     else
                     {
-                        addPropertyItems.Add(new AddPropertyItem(propName, 0, propInfo));
+                        addPropertyItems.Add(new AddPropertyItem(propName, 0, propInfo, classInfo.ClassName, game));
                     }
                 }
                 classToClassPropertyMap.Add(classInfo.ClassName, addPropertyItems);
@@ -94,6 +136,8 @@ namespace LegendaryExplorer.Dialogs
                 if (api.PropertyName.Instanced.Contains(FilterText, StringComparison.InvariantCultureIgnoreCase)) 
                     return true;
                 if (api.PropInfo.Type.ToString().Contains(FilterText, StringComparison.InvariantCultureIgnoreCase)) 
+                    return true;
+                if (api.DescriptionSubtitle?.Contains(FilterText, StringComparison.InvariantCultureIgnoreCase) == true)
                     return true;
             }
 
@@ -292,9 +336,8 @@ namespace LegendaryExplorer.Dialogs
                 temp = classList[temp].baseClass;
             }
             classes.Reverse();
-            var prompt = new AddPropertyDialog(classes, _existingProperties)
+            var prompt = new AddPropertyDialog(classes, _existingProperties, game: game)
             {
-                Game = game,
                 Owner = callingWindow
             };
             //prompt.ClassesListView.ItemsSource = classes;
@@ -355,9 +398,8 @@ namespace LegendaryExplorer.Dialogs
             }
 
             classes.Reverse();
-            var prompt = new AddPropertyDialog(classes, existingProperties, addPropertyHandler)
+            var prompt = new AddPropertyDialog(classes, existingProperties, addPropertyHandler, game)
             {
-                Game = game,
                 Owner = callingWindow
             };
             prompt.ShowDialog();

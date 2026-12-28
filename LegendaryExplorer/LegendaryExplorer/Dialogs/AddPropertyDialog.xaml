@@ -10,7 +10,7 @@
         WindowStartupLocation="CenterOwner"
         MinWidth="450"
         MinHeight="200"
-        Title="Add Property" Height="400" Width="650"
+        Title="Add Property" Height="460" Width="700"
         FocusManager.FocusedElement="{Binding ElementName=SearchBox}"
         DataContext="{Binding RelativeSource={RelativeSource Self}}">
     <Grid Margin="5">
@@ -36,13 +36,26 @@
                  ItemsSource="{Binding PropertiesView}"
                  MouseDoubleClick="PropertiesListView_MouseDoubleClick" 
                  IsTextSearchEnabled="True" 
-                 TextSearch.TextPath="Key"
-                 SelectedItem="{Binding SelectedProperty}">
+                 TextSearch.TextPath="DisplayName"
+                 SelectedItem="{Binding SelectedProperty}"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                </Style>
+            </ListBox.ItemContainerStyle>
             <ListBox.ItemTemplate>
                 <DataTemplate DataType="{x:Type local:AddPropertyDialog+AddPropertyItem}">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="{Binding PropInfo.Type}" Foreground="Gray"/>
-                        <TextBlock Margin="5,0,0,0" Text="{Binding Path=DisplayName, Mode=OneTime}" />
+                    <StackPanel Margin="0,2" ToolTip="{Binding FullDescription, Mode=OneTime}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding PropInfo.Type}" Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                            <TextBlock Margin="5,0,0,0" Text="{Binding Path=DisplayName, Mode=OneTime}" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <TextBlock Margin="0,1,0,0"
+                                   Text="{Binding DescriptionSubtitle, Mode=OneTime}"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
                     </StackPanel>
                 </DataTemplate>
             </ListBox.ItemTemplate>

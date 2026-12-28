@@ -6,10 +6,12 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.ObjectInfo;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace LegendaryExplorer.Tests.UserControls;
@@ -144,31 +146,30 @@ public class InterpreterGestureAnimationClearTests
 
             var expectedGroups = new (UPropertyTreeViewEntry Node, string Title, string Pair)[]
             {
-                (root.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmStartingPoseSet"), "Starting Pose", "nmStartingPoseSet / nmStartingPoseAnim"),
-                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmPoseSet"), "Pose", "nmPoseSet / nmPoseAnim"),
-                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmGestureSet"), "Gesture", "nmGestureSet / nmGestureAnim"),
-                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmTransitionSet"), "Transition", "nmTransitionSet / nmTransitionAnim")
+                (root.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmStartingPoseSet"), "Starting Pose", "nmStartingPoseSet / nmStartingPoseAnim · BioEvtSysTrackGesture"),
+                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmTransitionSet"), "Transition", "nmTransitionSet / nmTransitionAnim · BioGestureData"),
+                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmPoseSet"), "Pose", "nmPoseSet / nmPoseAnim · BioGestureData"),
+                (firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmGestureSet"), "Gesture", "nmGestureSet / nmGestureAnim · BioGestureData")
             };
 
-            var popup = (System.Windows.Controls.Primitives.Popup)interpreter.FindName("GestureGroupInfo_Popup");
-            var titleBlock = (TextBlock)interpreter.FindName("GestureGroupInfo_TitleTextBlock");
-            var pairBlock = (TextBlock)interpreter.FindName("GestureGroupInfo_PairTextBlock");
-            var bodyBlock = (TextBlock)interpreter.FindName("GestureGroupInfo_BodyTextBlock");
-            var closeButton = (Button)interpreter.FindName("GestureGroupInfo_CloseButton");
+            var popup = (System.Windows.Controls.Primitives.Popup)interpreter.FindName("PropertyInfo_Popup");
+            var titleBlock = (TextBlock)interpreter.FindName("PropertyInfo_TitleTextBlock");
+            var subtitleBlock = (TextBlock)interpreter.FindName("PropertyInfo_SubtitleTextBlock");
+            var bodyBlock = (TextBlock)interpreter.FindName("PropertyInfo_BodyTextBlock");
+            var closeButton = (Button)interpreter.FindName("PropertyInfo_CloseButton");
             Assert.IsNotNull(popup);
             Assert.IsNotNull(titleBlock);
-            Assert.IsNotNull(pairBlock);
+            Assert.IsNotNull(subtitleBlock);
             Assert.IsNotNull(bodyBlock);
             Assert.IsNotNull(closeButton);
 
-            foreach (var (node, expectedTitle, expectedPair) in expectedGroups)
+            foreach (var (node, expectedTitle, expectedSubtitle) in expectedGroups)
             {
                 Button infoButton = FindVisualDescendants<Button>(interpreter)
-                    .Single(b => b.Name == "PropertyItem_GestureGroupInfoButton" && ReferenceEquals(b.Tag, node));
+                    .Single(b => b.Name == "PropertyItem_PropertyInfoButton" && ReferenceEquals(b.Tag, node));
 
                 Assert.AreEqual(Visibility.Visible, infoButton.Visibility);
                 Assert.AreEqual("?", infoButton.Content);
-                Assert.IsFalse(string.IsNullOrWhiteSpace(infoButton.ToolTip as string));
 
                 // Must be inline to the left of the property offset and name
                 Assert.IsInstanceOfType<Panel>(infoButton.Parent);
@@ -179,19 +180,102 @@ public class InterpreterGestureAnimationClearTests
                 Assert.IsTrue(popup.IsOpen);
                 Assert.AreSame(infoButton, popup.PlacementTarget);
                 Assert.AreEqual(expectedTitle, titleBlock.Text);
-                Assert.AreEqual(expectedPair, pairBlock.Text);
+                Assert.AreEqual(expectedSubtitle, subtitleBlock.Text);
                 Assert.IsFalse(string.IsNullOrWhiteSpace(bodyBlock.Text));
             }
+
+            // Other gesture properties (such as nmGestureAnim) also have a visible ? info button
+            UPropertyTreeViewEntry gestureAnimNode = firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmGestureAnim");
+            Button animInfoButton = FindVisualDescendants<Button>(interpreter)
+                .Single(b => b.Name == "PropertyItem_PropertyInfoButton" && ReferenceEquals(b.Tag, gestureAnimNode));
+            Assert.AreEqual(Visibility.Visible, animInfoButton.Visibility);
+            animInfoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.IsTrue(popup.IsOpen);
+            Assert.AreEqual("nmGestureAnim", titleBlock.Text);
+            StringAssert.Contains(bodyBlock.Text, "nmGestureSet");
 
             // Clicking the close button dismisses the popup
             closeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsFalse(popup.IsOpen);
 
-            // Non-group anim properties keep their info button collapsed
-            UPropertyTreeViewEntry gestureAnimNode = firstGesture.ChildrenProperties.Single(n => n.Property?.Name.Name == "nmGestureAnim");
-            Button animInfoButton = FindVisualDescendants<Button>(interpreter)
-                .Single(b => b.Name == "PropertyItem_GestureGroupInfoButton" && ReferenceEquals(b.Tag, gestureAnimNode));
-            Assert.AreEqual(Visibility.Collapsed, animInfoButton.Visibility);
+            // Root header and NoneProperty do not show an info button
+            Assert.IsFalse(root.ShowPropertyInfoButton);
+            UPropertyTreeViewEntry noneNode = firstGesture.ChildrenProperties.Single(n => n.Property is NoneProperty);
+            Assert.IsFalse(noneNode.ShowPropertyInfoButton);
+        }
+        finally
+        {
+            window.Close();
+            interpreter.Dispose();
+        }
+    }
+
+    [STATestMethod]
+    public void InfoButtonWorksForNonGestureExportsCuratedInheritedAndSynthesizedProperties()
+    {
+        InitializeApplicationResources();
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("InterpreterAllPropInfoTest.pcc", MEGame.LE3);
+        ExportEntry camera = package.CreateExport("CameraActor_0", "CameraActor", indexed: false);
+        camera.WriteProperties(new PropertyCollection
+        {
+            new FloatProperty(70f, "FOVAngle"),
+            new BoolProperty(true, "bHidden"),
+            new BoolProperty(false, "m_bCustomModToggle")
+        });
+
+        var interpreter = new InterpreterExportLoader { ReloadPropertyDataAfterWrite = false };
+        var window = new Window
+        {
+            Content = interpreter,
+            Width = 1000,
+            Height = 700,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            Left = -10000,
+            Top = -10000
+        };
+
+        try
+        {
+            window.Show();
+            interpreter.LoadExport(camera);
+            ExpandAll(interpreter.PropertyNodes[0]);
+            FlushDispatcher();
+            window.UpdateLayout();
+
+            UPropertyTreeViewEntry root = interpreter.PropertyNodes[0];
+            var popup = (System.Windows.Controls.Primitives.Popup)interpreter.FindName("PropertyInfo_Popup");
+            var titleBlock = (TextBlock)interpreter.FindName("PropertyInfo_TitleTextBlock");
+            var bodyBlock = (TextBlock)interpreter.FindName("PropertyInfo_BodyTextBlock");
+
+            // Curated class property (CameraActor.FOVAngle)
+            UPropertyTreeViewEntry fovNode = root.ChildrenProperties.Single(n => n.Property?.Name.Name == "FOVAngle");
+            Button fovButton = FindVisualDescendants<Button>(interpreter)
+                .Single(b => b.Name == "PropertyItem_PropertyInfoButton" && ReferenceEquals(b.Tag, fovNode));
+            Assert.AreEqual(Visibility.Visible, fovButton.Visibility);
+            fovButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.IsTrue(popup.IsOpen);
+            Assert.AreEqual("FOVAngle", titleBlock.Text);
+            StringAssert.Contains(bodyBlock.Text, "field of view");
+
+            // Inherited curated property (Actor.bHidden resolved via CameraActor -> Actor)
+            UPropertyTreeViewEntry hiddenNode = root.ChildrenProperties.Single(n => n.Property?.Name.Name == "bHidden");
+            Button hiddenButton = FindVisualDescendants<Button>(interpreter)
+                .Single(b => b.Name == "PropertyItem_PropertyInfoButton" && ReferenceEquals(b.Tag, hiddenNode));
+            hiddenButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.IsTrue(popup.IsOpen);
+            Assert.AreEqual("bHidden", titleBlock.Text);
+            StringAssert.Contains(bodyBlock.Text, "Hides");
+
+            // Synthesized fallback for any custom/uncatalogued property
+            UPropertyTreeViewEntry customNode = root.ChildrenProperties.Single(n => n.Property?.Name.Name == "m_bCustomModToggle");
+            Button customButton = FindVisualDescendants<Button>(interpreter)
+                .Single(b => b.Name == "PropertyItem_PropertyInfoButton" && ReferenceEquals(b.Tag, customNode));
+            customButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.IsTrue(popup.IsOpen);
+            Assert.AreEqual("m_bCustomModToggle", titleBlock.Text);
+            StringAssert.Contains(bodyBlock.Text, "Custom Mod Toggle");
         }
         finally
         {
@@ -254,6 +338,64 @@ public class InterpreterGestureAnimationClearTests
         finally
         {
             interpreter.Dispose();
+        }
+    }
+
+    [STATestMethod]
+    public void AddPropertyDialogDisplaysDescriptionSubtitlesUnderEachProperty()
+    {
+        InitializeApplicationResources();
+        var animTreeClass = new ClassInfo { ClassName = "AnimTree" };
+        animTreeClass.properties.Add("AnimGroups", new PropertyInfo(PropertyType.ArrayProperty, "AnimGroup"));
+        animTreeClass.properties.Add("bUseSavedPose", new PropertyInfo(PropertyType.BoolProperty));
+        animTreeClass.properties.Add("m_fCustomBlendScale", new PropertyInfo(PropertyType.FloatProperty));
+
+        var dialog = new AddPropertyDialog([animTreeClass], [], game: MEGame.LE3)
+        {
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            Left = -10000,
+            Top = -10000
+        };
+
+        try
+        {
+            dialog.Show();
+            FlushDispatcher();
+            dialog.UpdateLayout();
+
+            List<AddPropertyDialog.AddPropertyItem> items = dialog.PropertiesView
+                .Cast<AddPropertyDialog.AddPropertyItem>()
+                .ToList();
+            Assert.AreEqual(3, items.Count);
+
+            AddPropertyDialog.AddPropertyItem animGroups = items.Single(i => i.PropertyName.Name == "AnimGroups");
+            AddPropertyDialog.AddPropertyItem useSavedPose = items.Single(i => i.PropertyName.Name == "bUseSavedPose");
+            AddPropertyDialog.AddPropertyItem customBlend = items.Single(i => i.PropertyName.Name == "m_fCustomBlendScale");
+
+            StringAssert.Contains(animGroups.DescriptionSubtitle, "Synchronization groups");
+            StringAssert.Contains(useSavedPose.DescriptionSubtitle, "SavedPose");
+            StringAssert.Contains(customBlend.DescriptionSubtitle, "Custom Blend Scale");
+
+            List<string> renderedTexts = FindVisualDescendants<TextBlock>(dialog)
+                .Select(tb => tb.Text)
+                .ToList();
+            CollectionAssert.Contains(renderedTexts, animGroups.DescriptionSubtitle);
+            CollectionAssert.Contains(renderedTexts, useSavedPose.DescriptionSubtitle);
+            CollectionAssert.Contains(renderedTexts, customBlend.DescriptionSubtitle);
+
+            // Filtering also matches subtitle keywords
+            dialog.FilterText = "Synchronization";
+            List<AddPropertyDialog.AddPropertyItem> filtered = dialog.PropertiesView
+                .Cast<AddPropertyDialog.AddPropertyItem>()
+                .ToList();
+            Assert.AreEqual(1, filtered.Count);
+            Assert.AreEqual("AnimGroups", filtered[0].PropertyName.Name);
+        }
+        finally
+        {
+            dialog.Close();
         }
     }
 
