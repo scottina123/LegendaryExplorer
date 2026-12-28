@@ -6,13 +6,14 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using LegendaryExplorer.Dialogs;
+using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
 
 namespace LegendaryExplorer.UserControls.ExportLoaderControls;
 
-internal readonly record struct PropertyHelpContent(string Title, string Subtitle, string Summary, string Description);
+internal readonly record struct PropertyHelpContent(string Title, string Subtitle, string Summary, string Description, string NoteKey);
 
 internal static class InterpreterPropertyHelp
 {
@@ -63,7 +64,8 @@ internal static class InterpreterPropertyHelp
                 "Property",
                 "",
                 "Select a property to see what it does.",
-                "No property details are available for this header row.");
+                "No property details are available for this header row.",
+                null);
         }
 
         Property prop = node.Property;
@@ -77,7 +79,20 @@ internal static class InterpreterPropertyHelp
             string groupOwner = gestureTarget == GestureAnimationTarget.StartingPose
                 ? "BioEvtSysTrackGesture"
                 : "BioGestureData";
-            return new PropertyHelpContent(title, $"{pairNames} · {groupOwner}", summary, description);
+            string groupSetProp = gestureTarget switch
+            {
+                GestureAnimationTarget.StartingPose => "nmStartingPoseSet",
+                GestureAnimationTarget.Transition => "nmTransitionSet",
+                GestureAnimationTarget.Pose => "nmPoseSet",
+                GestureAnimationTarget.Gesture => "nmGestureSet",
+                _ => prop.Name.Name
+            };
+            return new PropertyHelpContent(
+                title,
+                $"{pairNames} · {groupOwner}",
+                summary,
+                description,
+                BuildPropertyNoteKey(groupOwner, groupSetProp));
         }
 
         bool isArrayElement = node.UPParent?.Property is ArrayPropertyBase;
@@ -100,9 +115,15 @@ internal static class InterpreterPropertyHelp
         if (TryFindCuratedByOwner(game, ownerType, propertyName, out CuratedEntry curated, out string matchedOwner))
         {
             string title = curated.TitleOverride ?? propertyName;
-            string subtitle = curated.SubtitleOverride ?? BuildSubtitle(typeSummary, matchedOwner ?? ownerType, prop, game, export, propertyName);
+            string effectiveOwner = matchedOwner ?? ownerType;
+            string subtitle = curated.SubtitleOverride ?? BuildSubtitle(typeSummary, effectiveOwner, prop, game, export, propertyName);
             string fullDesc = AppendLiveMetadata(curated.Description, prop, game, ownerType, propertyName, export);
-            return new PropertyHelpContent(title, subtitle, $"{title} — {curated.Summary} Click for details.", fullDesc);
+            return new PropertyHelpContent(
+                title,
+                subtitle,
+                $"{title} — {curated.Summary} Click for details.",
+                fullDesc,
+                BuildPropertyNoteKey(effectiveOwner, propertyName));
         }
 
         // 2. Curated common property-name lookup.
@@ -112,11 +133,26 @@ internal static class InterpreterPropertyHelp
             string declaringOwner = FindDeclaringOwner(game, ownerType, propertyName) ?? ownerType;
             string subtitle = common.SubtitleOverride ?? BuildSubtitle(typeSummary, declaringOwner, prop, game, export, propertyName);
             string fullDesc = AppendLiveMetadata(common.Description, prop, game, ownerType, propertyName, export);
-            return new PropertyHelpContent(title, subtitle, $"{title} — {common.Summary} Click for details.", fullDesc);
+            return new PropertyHelpContent(
+                title,
+                subtitle,
+                $"{title} — {common.Summary} Click for details.",
+                fullDesc,
+                BuildPropertyNoteKey(declaringOwner, propertyName));
         }
 
         // 3. Plain-English schema-aware fallback for every other property in the game.
         return SynthesizeHelp(prop, propertyName, ownerType, typeSummary, game, export);
+    }
+
+    internal static string BuildPropertyNoteKey(string ownerType, string propertyName, bool isArrayElement = false)
+    {
+        string suffix = isArrayElement ? "[]" : "";
+        if (!string.IsNullOrWhiteSpace(ownerType) && !string.IsNullOrWhiteSpace(propertyName))
+        {
+            return $"prop:{ownerType}.{propertyName}{suffix}";
+        }
+        return !string.IsNullOrWhiteSpace(propertyName) ? $"prop:{propertyName}{suffix}" : null;
     }
 
     public static (string Subtitle, string FullDescription) ResolveSchemaProperty(
@@ -318,7 +354,8 @@ internal static class InterpreterPropertyHelp
                 $"{indexLabel} ({structName})",
                 $"List item · {ownerType ?? "Object"}.{arrayName}",
                 $"{indexLabel} — {summary} Click for details.",
-                sb.ToString());
+                sb.ToString(),
+                BuildPropertyNoteKey(ownerType, arrayName, isArrayElement: true));
         }
 
         if (TryFindCuratedByOwner(game, ownerType, arrayName, out CuratedEntry curatedArray, out _))
@@ -343,7 +380,8 @@ internal static class InterpreterPropertyHelp
             indexLabel,
             $"{typeSummary} · {ownerType ?? "Object"}.{arrayName}",
             $"{indexLabel} — {summary} Click for details.",
-            details);
+            details,
+            BuildPropertyNoteKey(ownerType, arrayName, isArrayElement: true));
     }
 
     private static PropertyHelpContent SynthesizeHelp(
@@ -373,7 +411,7 @@ internal static class InterpreterPropertyHelp
 
         string fullDescription = AppendLiveMetadata(sb.ToString(), prop, game, ownerType, propertyName, export, schemaInfo);
         string summary = $"{propertyName} — {leadSentence} Click for details.";
-        return new PropertyHelpContent(propertyName, subtitle, summary, fullDescription);
+        return new PropertyHelpContent(propertyName, subtitle, summary, fullDescription, BuildPropertyNoteKey(declaringOwner, propertyName));
     }
 
     private static string BuildSynthesizedLead(
@@ -1137,14 +1175,18 @@ public partial class InterpreterExportLoader
         }
 
         PropertyHelpContent info = InterpreterPropertyHelp.Resolve(node);
-        button.ToolTip = info.Summary;
+        string userNote = UserHelpNotesStore.GetNote(info.NoteKey);
+        button.ToolTip = string.IsNullOrWhiteSpace(userNote)
+            ? info.Summary
+            : $"{info.Summary}\nYour notes: {userNote}";
     }
 
     private void PropertyInfoButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: UPropertyTreeViewEntry node } button
             || node.Property is null or NoneProperty
-            || PropertyInfo_Popup is null)
+            || PropertyInfo_Popup is null
+            || PropertyInfo_Content is null)
         {
             return;
         }
@@ -1165,42 +1207,29 @@ public partial class InterpreterExportLoader
         }
 
         PropertyHelpContent info = InterpreterPropertyHelp.Resolve(node);
-        PropertyInfo_TitleTextBlock.Text = info.Title;
-        PropertyInfo_SubtitleTextBlock.Text = info.Subtitle;
-        PropertyInfo_SubtitleTextBlock.Visibility = string.IsNullOrWhiteSpace(info.Subtitle)
-            ? Visibility.Collapsed
-            : Visibility.Visible;
-        PropertyInfo_BodyTextBlock.Text = info.Description;
+        PropertyInfo_Content.LoadContent(info.NoteKey, info.Title, info.Subtitle, info.Description);
         PropertyInfo_Popup.PlacementTarget = button;
         _propertyInfoActiveButton = button;
         _propertyInfoLastClosedButton = null;
         PropertyInfo_Popup.IsOpen = true;
     }
 
-    private void PropertyInfoCloseButton_Click(object sender, RoutedEventArgs e)
+    private void PropertyInfoContent_CloseRequested(object sender, EventArgs e)
     {
         ClosePropertyInfoPopup();
-        e.Handled = true;
     }
 
     private void PropertyInfo_Popup_Closed(object sender, EventArgs e)
     {
+        PropertyInfo_Content?.CommitUserNotes();
         _propertyInfoLastClosedButton = _propertyInfoActiveButton;
         _propertyInfoClosedAtUtc = DateTime.UtcNow;
         _propertyInfoActiveButton = null;
     }
 
-    private void PropertyInfo_Popup_PreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Escape)
-        {
-            ClosePropertyInfoPopup();
-            e.Handled = true;
-        }
-    }
-
     private void ClosePropertyInfoPopup()
     {
+        PropertyInfo_Content?.CommitUserNotes();
         if (PropertyInfo_Popup is not null)
         {
             PropertyInfo_Popup.IsOpen = false;

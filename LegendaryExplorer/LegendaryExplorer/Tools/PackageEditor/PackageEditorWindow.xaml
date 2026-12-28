@@ -986,43 +986,8 @@
                        StaysOpen="False"
                        AllowsTransparency="True"
                        Closed="SequenceObjectInfo_Popup_Closed">
-                    <Border MaxWidth="460"
-                            Padding="12,10"
-                            CornerRadius="4"
-                            Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
-                            BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
-                            BorderThickness="1"
-                            PreviewKeyDown="SequenceObjectInfo_Popup_PreviewKeyDown">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,2">
-                                <Button x:Name="SequenceObjectInfo_CloseButton"
-                                        DockPanel.Dock="Right"
-                                        Content="×"
-                                        Padding="5,0"
-                                        Margin="10,0,0,0"
-                                        VerticalAlignment="Top"
-                                        ToolTip="Close"
-                                        Click="SequenceObjectInfoCloseButton_Click"/>
-                                <TextBlock x:Name="SequenceObjectInfo_TitleTextBlock"
-                                           FontWeight="Bold"
-                                           FontSize="13"
-                                           TextWrapping="Wrap"
-                                           Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
-                            </DockPanel>
-                            <TextBlock x:Name="SequenceObjectInfo_SubtitleTextBlock"
-                                       Margin="0,0,0,8"
-                                       FontStyle="Italic"
-                                       FontSize="11"
-                                       TextWrapping="Wrap"
-                                       Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
-                            <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                <TextBlock x:Name="SequenceObjectInfo_BodyTextBlock"
-                                           TextWrapping="Wrap"
-                                           LineHeight="18"
-                                           Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
-                            </ScrollViewer>
-                        </StackPanel>
-                    </Border>
+                    <controls:HelpInfoPopupContent x:Name="SequenceObjectInfo_Content"
+                                                   CloseRequested="SequenceObjectInfoContent_CloseRequested"/>
                 </Popup>
             </Grid>
         </DockPanel>

@@ -221,13 +221,11 @@ public class SequenceObjectHelpTests
             editor.UpdateLayout();
 
             var popup = (Popup)editor.FindName("SequenceObjectInfo_Popup");
-            var titleBlock = (TextBlock)editor.FindName("SequenceObjectInfo_TitleTextBlock");
-            var bodyBlock = (TextBlock)editor.FindName("SequenceObjectInfo_BodyTextBlock");
-            var closeButton = (Button)editor.FindName("SequenceObjectInfo_CloseButton");
+            var content = (HelpInfoPopupContent)editor.FindName("SequenceObjectInfo_Content");
             Assert.IsNotNull(popup);
-            Assert.IsNotNull(titleBlock);
-            Assert.IsNotNull(bodyBlock);
-            Assert.IsNotNull(closeButton);
+            Assert.IsNotNull(content);
+            Assert.IsTrue(content.LexNotesTextBox.IsReadOnly);
+            Assert.IsFalse(content.UserNotesTextBox.IsReadOnly);
 
             // Right bottom column (? button on CurrentObjects_ListBox row)
             SObj delayNode = editor.CurrentObjects.Single(o => o.Export.UIndex == delay.UIndex);
@@ -238,17 +236,17 @@ public class SequenceObjectHelpTests
 
             rowInfoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsTrue(popup.IsOpen);
-            Assert.AreEqual("SeqAct_Delay_0", titleBlock.Text);
-            StringAssert.Contains(bodyBlock.Text, "Duration");
+            Assert.AreEqual("SeqAct_Delay_0", content.Title);
+            StringAssert.Contains(content.LexNotes, "Duration");
 
-            closeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            content.CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsFalse(popup.IsOpen);
 
             // Viewport node click callback opens popup at viewport point
             editor.ShowSequenceObjectInfoPopupFromViewport(delayNode, new System.Drawing.Point(300, 300));
             Assert.IsTrue(popup.IsOpen);
             Assert.AreEqual(PlacementMode.Absolute, popup.Placement);
-            Assert.AreEqual("SeqAct_Delay_0", titleBlock.Text);
+            Assert.AreEqual("SeqAct_Delay_0", content.Title);
         }
         finally
         {
@@ -310,13 +308,37 @@ public class SequenceObjectHelpTests
             Assert.AreEqual(Visibility.Collapsed, meshButton.Visibility);
 
             var popup = (Popup)window.FindName("SequenceObjectInfo_Popup");
-            var titleBlock = (TextBlock)window.FindName("SequenceObjectInfo_TitleTextBlock");
-            var bodyBlock = (TextBlock)window.FindName("SequenceObjectInfo_BodyTextBlock");
-            delayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var content = (HelpInfoPopupContent)window.FindName("SequenceObjectInfo_Content");
+            string tempNotesPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"lex_seq_notes_{Guid.NewGuid():N}.json");
+            UserHelpNotesStore.StorageFilePathOverride = tempNotesPath;
+            UserHelpNotesStore.ReloadForTests();
+            try
+            {
+                delayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
-            Assert.IsTrue(popup.IsOpen);
-            Assert.AreEqual("SeqAct_Delay_0", titleBlock.Text);
-            StringAssert.Contains(bodyBlock.Text, "Duration");
+                Assert.IsTrue(popup.IsOpen);
+                Assert.AreEqual("SeqAct_Delay_0", content.Title);
+                StringAssert.Contains(content.LexNotes, "Duration");
+                Assert.IsTrue(content.LexNotesTextBox.IsReadOnly);
+
+                // Save a personal note on SeqAct_Delay from Package Editor and verify persistence
+                content.UserNotesTextBox.Text = "Remember to set Duration > 0 for level load";
+                content.CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.IsFalse(popup.IsOpen);
+
+                UserHelpNotesStore.ReloadForTests();
+                delayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.AreEqual("Remember to set Duration > 0 for level load", content.UserNotes);
+            }
+            finally
+            {
+                UserHelpNotesStore.StorageFilePathOverride = null;
+                UserHelpNotesStore.ReloadForTests();
+                if (System.IO.File.Exists(tempNotesPath))
+                {
+                    System.IO.File.Delete(tempNotesPath);
+                }
+            }
         }
         finally
         {

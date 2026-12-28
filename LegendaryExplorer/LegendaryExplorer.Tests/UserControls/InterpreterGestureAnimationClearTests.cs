@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using LegendaryExplorer.Dialogs;
+using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
@@ -153,15 +154,11 @@ public class InterpreterGestureAnimationClearTests
             };
 
             var popup = (System.Windows.Controls.Primitives.Popup)interpreter.FindName("PropertyInfo_Popup");
-            var titleBlock = (TextBlock)interpreter.FindName("PropertyInfo_TitleTextBlock");
-            var subtitleBlock = (TextBlock)interpreter.FindName("PropertyInfo_SubtitleTextBlock");
-            var bodyBlock = (TextBlock)interpreter.FindName("PropertyInfo_BodyTextBlock");
-            var closeButton = (Button)interpreter.FindName("PropertyInfo_CloseButton");
+            var content = (HelpInfoPopupContent)interpreter.FindName("PropertyInfo_Content");
             Assert.IsNotNull(popup);
-            Assert.IsNotNull(titleBlock);
-            Assert.IsNotNull(subtitleBlock);
-            Assert.IsNotNull(bodyBlock);
-            Assert.IsNotNull(closeButton);
+            Assert.IsNotNull(content);
+            Assert.IsTrue(content.LexNotesTextBox.IsReadOnly);
+            Assert.IsFalse(content.UserNotesTextBox.IsReadOnly);
 
             foreach (var (node, expectedTitle, expectedSubtitle) in expectedGroups)
             {
@@ -179,9 +176,9 @@ public class InterpreterGestureAnimationClearTests
                 infoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.IsTrue(popup.IsOpen);
                 Assert.AreSame(infoButton, popup.PlacementTarget);
-                Assert.AreEqual(expectedTitle, titleBlock.Text);
-                Assert.AreEqual(expectedSubtitle, subtitleBlock.Text);
-                Assert.IsFalse(string.IsNullOrWhiteSpace(bodyBlock.Text));
+                Assert.AreEqual(expectedTitle, content.Title);
+                Assert.AreEqual(expectedSubtitle, content.Subtitle);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(content.LexNotes));
             }
 
             // Other gesture properties (such as nmGestureAnim) also have a visible ? info button
@@ -191,11 +188,11 @@ public class InterpreterGestureAnimationClearTests
             Assert.AreEqual(Visibility.Visible, animInfoButton.Visibility);
             animInfoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsTrue(popup.IsOpen);
-            Assert.AreEqual("nmGestureAnim", titleBlock.Text);
-            StringAssert.Contains(bodyBlock.Text, "nmGestureSet");
+            Assert.AreEqual("nmGestureAnim", content.Title);
+            StringAssert.Contains(content.LexNotes, "nmGestureSet");
 
             // Clicking the close button dismisses the popup
-            closeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            content.CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsFalse(popup.IsOpen);
 
             // Root header and NoneProperty do not show an info button
@@ -246,8 +243,7 @@ public class InterpreterGestureAnimationClearTests
 
             UPropertyTreeViewEntry root = interpreter.PropertyNodes[0];
             var popup = (System.Windows.Controls.Primitives.Popup)interpreter.FindName("PropertyInfo_Popup");
-            var titleBlock = (TextBlock)interpreter.FindName("PropertyInfo_TitleTextBlock");
-            var bodyBlock = (TextBlock)interpreter.FindName("PropertyInfo_BodyTextBlock");
+            var content = (HelpInfoPopupContent)interpreter.FindName("PropertyInfo_Content");
 
             // Curated class property (CameraActor.FOVAngle)
             UPropertyTreeViewEntry fovNode = root.ChildrenProperties.Single(n => n.Property?.Name.Name == "FOVAngle");
@@ -256,8 +252,8 @@ public class InterpreterGestureAnimationClearTests
             Assert.AreEqual(Visibility.Visible, fovButton.Visibility);
             fovButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsTrue(popup.IsOpen);
-            Assert.AreEqual("FOVAngle", titleBlock.Text);
-            StringAssert.Contains(bodyBlock.Text, "field of view");
+            Assert.AreEqual("FOVAngle", content.Title);
+            StringAssert.Contains(content.LexNotes, "field of view");
 
             // Inherited curated property (Actor.bHidden resolved via CameraActor -> Actor)
             UPropertyTreeViewEntry hiddenNode = root.ChildrenProperties.Single(n => n.Property?.Name.Name == "bHidden");
@@ -265,8 +261,8 @@ public class InterpreterGestureAnimationClearTests
                 .Single(b => b.Name == "PropertyItem_PropertyInfoButton" && ReferenceEquals(b.Tag, hiddenNode));
             hiddenButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsTrue(popup.IsOpen);
-            Assert.AreEqual("bHidden", titleBlock.Text);
-            StringAssert.Contains(bodyBlock.Text, "Hides");
+            Assert.AreEqual("bHidden", content.Title);
+            StringAssert.Contains(content.LexNotes, "Hides");
 
             // Synthesized fallback for any custom/uncatalogued property
             UPropertyTreeViewEntry customNode = root.ChildrenProperties.Single(n => n.Property?.Name.Name == "m_bCustomModToggle");
@@ -274,8 +270,40 @@ public class InterpreterGestureAnimationClearTests
                 .Single(b => b.Name == "PropertyItem_PropertyInfoButton" && ReferenceEquals(b.Tag, customNode));
             customButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsTrue(popup.IsOpen);
-            Assert.AreEqual("m_bCustomModToggle", titleBlock.Text);
-            StringAssert.Contains(bodyBlock.Text, "Custom Mod Toggle");
+            Assert.AreEqual("m_bCustomModToggle", content.Title);
+            StringAssert.Contains(content.LexNotes, "Custom Mod Toggle");
+
+            // Verify LEX notes are read-only & copyable, and user notes persist across reopen
+            string tempNotesPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"lex_help_notes_{Guid.NewGuid():N}.json");
+            UserHelpNotesStore.StorageFilePathOverride = tempNotesPath;
+            UserHelpNotesStore.ReloadForTests();
+            try
+            {
+                fovButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.IsTrue(content.LexNotesTextBox.IsReadOnly);
+                content.LexNotesTextBox.Select(0, 6);
+                Assert.AreEqual("Camera", content.LexNotesTextBox.SelectedText);
+                content.CopyLexNotesButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.AreEqual("Camera", Clipboard.GetText());
+
+                content.UserNotesTextBox.Text = "Use 45 for close-up dialogue shots";
+                content.CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.IsFalse(popup.IsOpen);
+
+                // Force reload from disk and reopen to verify persistence
+                UserHelpNotesStore.ReloadForTests();
+                fovButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.AreEqual("Use 45 for close-up dialogue shots", content.UserNotes);
+            }
+            finally
+            {
+                UserHelpNotesStore.StorageFilePathOverride = null;
+                UserHelpNotesStore.ReloadForTests();
+                if (System.IO.File.Exists(tempNotesPath))
+                {
+                    System.IO.File.Delete(tempNotesPath);
+                }
+            }
         }
         finally
         {

@@ -2375,13 +2375,18 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return;
             }
 
-            button.ToolTip = SequenceObjectHelp.Resolve(entry).Summary;
+            SequenceObjectHelpContent info = SequenceObjectHelp.Resolve(entry);
+            string userNote = UserHelpNotesStore.GetNote(info.NoteKey);
+            button.ToolTip = string.IsNullOrWhiteSpace(userNote)
+                ? info.Summary
+                : $"{info.Summary}\nYour notes: {userNote}";
         }
 
         private void SequenceObjectInfoButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not FrameworkElement { DataContext: TreeViewEntry { Entry: { } entry } } button
-                || SequenceObjectInfo_Popup is null)
+                || SequenceObjectInfo_Popup is null
+                || SequenceObjectInfo_Content is null)
             {
                 return;
             }
@@ -2402,42 +2407,29 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             SequenceObjectHelpContent info = SequenceObjectHelp.Resolve(entry);
-            SequenceObjectInfo_TitleTextBlock.Text = info.Title;
-            SequenceObjectInfo_SubtitleTextBlock.Text = info.Subtitle;
-            SequenceObjectInfo_SubtitleTextBlock.Visibility = string.IsNullOrWhiteSpace(info.Subtitle)
-                ? Visibility.Collapsed
-                : Visibility.Visible;
-            SequenceObjectInfo_BodyTextBlock.Text = info.Description;
+            SequenceObjectInfo_Content.LoadContent(info.NoteKey, info.Title, info.Subtitle, info.Description);
             SequenceObjectInfo_Popup.PlacementTarget = button;
             _sequenceObjectInfoActiveButton = button;
             _sequenceObjectInfoLastClosedButton = null;
             SequenceObjectInfo_Popup.IsOpen = true;
         }
 
-        private void SequenceObjectInfoCloseButton_Click(object sender, RoutedEventArgs e)
+        private void SequenceObjectInfoContent_CloseRequested(object sender, EventArgs e)
         {
             CloseSequenceObjectInfoPopup();
-            e.Handled = true;
         }
 
         private void SequenceObjectInfo_Popup_Closed(object sender, EventArgs e)
         {
+            SequenceObjectInfo_Content?.CommitUserNotes();
             _sequenceObjectInfoLastClosedButton = _sequenceObjectInfoActiveButton;
             _sequenceObjectInfoClosedAtUtc = DateTime.UtcNow;
             _sequenceObjectInfoActiveButton = null;
         }
 
-        private void SequenceObjectInfo_Popup_PreviewKeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key == Key.Escape)
-            {
-                CloseSequenceObjectInfoPopup();
-                e.Handled = true;
-            }
-        }
-
         private void CloseSequenceObjectInfoPopup()
         {
+            SequenceObjectInfo_Content?.CommitUserNotes();
             if (SequenceObjectInfo_Popup is not null)
             {
                 SequenceObjectInfo_Popup.IsOpen = false;

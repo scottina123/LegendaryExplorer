@@ -16,7 +16,7 @@ public interface IToolboxHelpItem
     string HelpFullDescription { get; }
 }
 
-public readonly record struct SequenceObjectHelpContent(string Title, string Subtitle, string Summary, string Description);
+public readonly record struct SequenceObjectHelpContent(string Title, string Subtitle, string Summary, string Description, string NoteKey);
 
 public static class SequenceObjectHelp
 {
@@ -83,7 +83,8 @@ public static class SequenceObjectHelp
                 "Sequence Object",
                 "",
                 "Select a sequence object to see what it does.",
-                "No sequence object information is available.");
+                "No sequence object information is available.",
+                null);
         }
 
         SequenceObjectHelpContent baseHelp = ResolveClass(entry.Game, entry.ClassName);
@@ -106,7 +107,8 @@ public static class SequenceObjectHelp
             title,
             subtitle,
             $"{title} — {baseHelp.Summary} Click for details.",
-            sb.ToString());
+            sb.ToString(),
+            baseHelp.NoteKey);
     }
 
     public static SequenceObjectHelpContent ResolveClass(MEGame game, string className) =>
@@ -125,8 +127,11 @@ public static class SequenceObjectHelp
                 "Sequence Object",
                 "Kismet Node",
                 "A node inside a Kismet sequence.",
-                "A building block used inside a Kismet sequence to control level events, cutscenes, or story logic.");
+                "A building block used inside a Kismet sequence to control level events, cutscenes, or story logic.",
+                null);
         }
+
+        string noteKey = $"seq:{className.Trim()}";
 
         // 1. Direct match or inheritance walk through curated entries (using game-specific metadata and explicit baseClass).
         if (TryFindCurated(game, className, explicitBaseClass, out CuratedClassHelp curated, out string matchedClass))
@@ -134,7 +139,7 @@ public static class SequenceObjectHelp
             string subtitle = string.Equals(matchedClass, className, StringComparison.OrdinalIgnoreCase)
                 ? $"{curated.Category} · {className}"
                 : $"{curated.Category} · {className} (type of {matchedClass})";
-            return new SequenceObjectHelpContent(className, subtitle, curated.Summary, curated.Description);
+            return new SequenceObjectHelpContent(className, subtitle, curated.Summary, curated.Description, noteKey);
         }
 
         // 2. Plain-English synthesis for any other sequence object or class.
@@ -147,7 +152,8 @@ public static class SequenceObjectHelp
             className,
             $"{category} · {className}",
             summary,
-            description);
+            description,
+            noteKey);
     }
 
     public static string GetSubtitleForClass(string className, MEGame game = MEGame.Unknown) =>
