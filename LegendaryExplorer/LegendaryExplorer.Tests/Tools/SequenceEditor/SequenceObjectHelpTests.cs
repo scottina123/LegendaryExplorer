@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -11,6 +12,7 @@ using System.Windows.Threading;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.SharedUI.Bases;
 using LegendaryExplorer.SharedUI.Controls;
+using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorer.Tools.Sequence_Editor;
 using LegendaryExplorer.Tools.SequenceObjects;
@@ -379,6 +381,102 @@ public class SequenceObjectHelpTests
         finally
         {
             window.Close();
+        }
+    }
+
+    [STATestMethod]
+    public void AssetDatabaseClassesTabShowsInfoButtonsForClassesAndProperties()
+    {
+        InitializeApplicationResources();
+        string tempNotesPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"lex_adb_notes_{Guid.NewGuid():N}.json");
+        UserHelpNotesStore.StorageFilePathOverride = tempNotesPath;
+        UserHelpNotesStore.ReloadForTests();
+
+        AssetDatabaseWindow window = null;
+        try
+        {
+            window = new AssetDatabaseWindow();
+            var loadHandler = (RoutedEventHandler)typeof(AssetDatabaseWindow)
+                .GetMethod("AssetDB_Loaded", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .CreateDelegate(typeof(RoutedEventHandler), window);
+            window.Loaded -= loadHandler;
+            window.Left = -10000;
+            window.Top = -10000;
+            window.ShowActivated = false;
+            window.ShowInTaskbar = false;
+            window.CurrentGame = MEGame.LE3;
+
+            var cameraRecord = new ClassRecord(
+                "CameraActor",
+                0,
+                1,
+                "Actor",
+                [new PropertyRecord("FOVAngle", "FloatProperty")],
+                []);
+            var delayRecord = new ClassRecord(
+                "SeqAct_Delay",
+                0,
+                2,
+                "SeqAct_Latent",
+                [],
+                []);
+            window.CurrentDataBase.ClassRecords.Add(cameraRecord);
+            window.CurrentDataBase.ClassRecords.Add(delayRecord);
+            ((TabControl)window.FindName("MainTabControl")).SelectedIndex = 1;
+            window.SelectedClass = cameraRecord;
+
+            window.Show();
+            FlushDispatcher();
+            window.UpdateLayout();
+
+            var popup = (Popup)window.FindName("ClassInfo_Popup");
+            var content = (HelpInfoPopupContent)window.FindName("ClassInfo_Content");
+            Assert.IsNotNull(popup);
+            Assert.IsNotNull(content);
+
+            // Class record ? button
+            Button cameraButton = FindVisualDescendants<Button>(window)
+                .Single(b => b.Name == "ClassRecordInfoButton" && ReferenceEquals(b.Tag, cameraRecord));
+            cameraButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.IsTrue(popup.IsOpen);
+            Assert.AreEqual("CameraActor", content.Title);
+            StringAssert.Contains(content.LexNotes, "camera");
+            Assert.IsTrue(content.LexNotesTextBox.IsReadOnly);
+
+            content.UserNotesTextBox.Text = "Great for cutscene framing";
+            content.CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.IsFalse(popup.IsOpen);
+
+            // Sequence class ? button uses shared seq:* key
+            Button delayButton = FindVisualDescendants<Button>(window)
+                .Single(b => b.Name == "ClassRecordInfoButton" && ReferenceEquals(b.Tag, delayRecord));
+            delayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.IsTrue(popup.IsOpen);
+            Assert.AreEqual("SeqAct_Delay", content.Title);
+            StringAssert.Contains(content.LexNotes, "Duration");
+
+            // Property record ? button inside the Classes tab
+            Button fovPropButton = FindVisualDescendants<Button>(window)
+                .Single(b => b.Name == "ClassPropertyInfoButton" && b.Tag is PropertyRecord pr && pr.Property == "FOVAngle");
+            fovPropButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.IsTrue(popup.IsOpen);
+            Assert.AreEqual("FOVAngle", content.Title);
+            StringAssert.Contains(content.LexNotes, "field of view");
+
+            // Reopening CameraActor reloads the persisted user note from disk
+            UserHelpNotesStore.ReloadForTests();
+            cameraButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.AreEqual("Great for cutscene framing", content.UserNotes);
+        }
+        finally
+        {
+            window?.Close();
+            UserHelpNotesStore.StorageFilePathOverride = null;
+            UserHelpNotesStore.ReloadForTests();
+            if (System.IO.File.Exists(tempNotesPath))
+            {
+                System.IO.File.Delete(tempNotesPath);
+            }
         }
     }
 

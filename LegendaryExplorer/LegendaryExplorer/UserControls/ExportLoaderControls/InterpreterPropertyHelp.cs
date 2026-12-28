@@ -213,6 +213,39 @@ internal static class InterpreterPropertyHelp
         return (lead, AppendSchemaOnlyMetadata(lead, game, propInfo, staticArrayIndex));
     }
 
+    public static PropertyHelpContent ResolveClassProperty(
+        MEGame game,
+        string ownerType,
+        string propertyName,
+        string fallbackTypeName = null)
+    {
+        if (string.IsNullOrWhiteSpace(propertyName))
+        {
+            return new PropertyHelpContent("Property", "", "Select a property to see what it does.", "No property information is available.", null);
+        }
+
+        PropertyInfo propInfo = game != MEGame.Unknown && !string.IsNullOrWhiteSpace(ownerType)
+            ? LookupSchemaPropertyInfo(game, propertyName, ownerType, null)
+            : null;
+
+        string declaringOwner = TryFindCuratedByOwner(game, ownerType, propertyName, out _, out string matchedOwner)
+            ? matchedOwner
+            : FindDeclaringOwner(game, ownerType, propertyName) ?? ownerType;
+
+        (string summary, string fullDescription) = ResolveSchemaProperty(game, ownerType, propertyName, propInfo);
+        string typePart = propInfo?.Type.ToString() ?? fallbackTypeName ?? "Property";
+        string subtitle = string.IsNullOrWhiteSpace(declaringOwner)
+            ? typePart
+            : $"{typePart} · {declaringOwner}";
+
+        return new PropertyHelpContent(
+            propertyName,
+            subtitle,
+            $"{propertyName} — {summary} Click for details.",
+            fullDescription,
+            BuildPropertyNoteKey(declaringOwner, propertyName));
+    }
+
     private static string BuildSchemaSynthesizedLead(string propertyName, PropertyInfo propInfo)
     {
         string humanized = HumanizePropertyName(propertyName);

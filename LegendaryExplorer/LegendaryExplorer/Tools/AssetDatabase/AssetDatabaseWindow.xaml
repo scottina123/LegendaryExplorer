@@ -38,11 +38,19 @@
         <DataTemplate x:Key="PropertyTemplate" DataType="assetDatabase:PropertyRecord">
             <Grid>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="70"/>
                     <ColumnDefinition Width="1*"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock FontSize="10" Text="{Binding Type, Mode=OneTime}" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}"/>
-                <TextBlock Grid.Column="1"  Text="{Binding Property, Mode=OneTime}" />
+                <Button x:Name="ClassPropertyInfoButton"
+                        Grid.Column="0"
+                        Margin="0,0,4,0" Padding="4,0" MinWidth="17" Height="17"
+                        Content="?" FontWeight="Bold" FontSize="11" VerticalAlignment="Center"
+                        ToolTip="Show what this property does"
+                        ToolTipOpening="ClassPropertyInfoButton_ToolTipOpening"
+                        Tag="{Binding}" Click="ClassPropertyInfoButton_Click"/>
+                <TextBlock Grid.Column="1" FontSize="10" Text="{Binding Type, Mode=OneTime}" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}"/>
+                <TextBlock Grid.Column="2" Text="{Binding Property, Mode=OneTime}" VerticalAlignment="Center" />
             </Grid>
         </DataTemplate>
         <CollectionViewSource x:Key="PropertyContentView" Source="{Binding SelectedItem.PropertyRecords, ElementName=lstbx_Classes, Mode=OneWay}">
@@ -820,7 +828,13 @@
                                     <controls:ListBoxScroll.ItemTemplate>
                                         <DataTemplate>
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding Class, Mode=OneTime}" />
+                                                <Button x:Name="ClassRecordInfoButton"
+                                                        Margin="0,0,4,0" Padding="4,0" MinWidth="17" Height="17"
+                                                        Content="?" FontWeight="Bold" FontSize="11" VerticalAlignment="Center"
+                                                        ToolTip="Show what this class does"
+                                                        ToolTipOpening="ClassRecordInfoButton_ToolTipOpening"
+                                                        Tag="{Binding}" Click="ClassRecordInfoButton_Click"/>
+                                                <TextBlock Text="{Binding Class, Mode=OneTime}" VerticalAlignment="Center" />
                                                 <TextBlock FontSize="10" Text=" (" VerticalAlignment="Center" Visibility="{x:Static global:App.IsDebugVisibility}"/>
                                                 <TextBlock FontSize="10" Text="{Binding Path=Usages.Length, Mode=OneTime}" VerticalAlignment="Center" Visibility="{x:Static global:App.IsDebugVisibility}"/>
                                                 <TextBlock FontSize="10" Text=" , " VerticalAlignment="Center" Visibility="{x:Static global:App.IsDebugVisibility}"/>
@@ -2456,6 +2470,15 @@
                         </Grid>
                     </TabItem>
                 </TabControl>
+                <Popup x:Name="ClassInfo_Popup"
+                       Placement="Bottom"
+                       VerticalOffset="4"
+                       StaysOpen="False"
+                       AllowsTransparency="True"
+                       Closed="ClassInfo_Popup_Closed">
+                    <controls:HelpInfoPopupContent x:Name="ClassInfo_Content"
+                                                   CloseRequested="ClassInfoContent_CloseRequested"/>
+                </Popup>
             </DockPanel>
         </DockPanel>
         <lexui:BusyIndicator.BusyContentTemplate>

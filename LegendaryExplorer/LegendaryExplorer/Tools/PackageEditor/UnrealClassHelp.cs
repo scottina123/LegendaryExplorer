@@ -90,7 +90,77 @@ public static class UnrealClassHelp
             noteKey);
     }
 
-    private static bool TryFindCurated(MEGame game, string className, out CuratedClassInfo info, out string matchedClass)
+    public static ClassHelpContent ResolveClass(MEGame game, string className, string explicitSuperClass = null)
+    {
+        if (string.IsNullOrWhiteSpace(className))
+        {
+            return new ClassHelpContent(
+                "Class",
+                "",
+                "Select a class to see what it does.",
+                "No class information is available.",
+                null);
+        }
+
+        string trimmedClass = className.Trim();
+        if (SequenceObjectHelp.IsSequenceObjectClass(game, trimmedClass))
+        {
+            var seqInfo = new ClassInfo { ClassName = trimmedClass, baseClass = explicitSuperClass };
+            SequenceObjectHelpContent seqHelp = SequenceObjectHelp.ResolveClassInfo(game, seqInfo);
+            return new ClassHelpContent(
+                seqHelp.Title,
+                seqHelp.Subtitle,
+                $"{trimmedClass} — {seqHelp.Summary} Click for details.",
+                seqHelp.Description,
+                seqHelp.NoteKey);
+        }
+
+        string noteKey = $"class:{trimmedClass}";
+        string category;
+        string summary;
+        string description;
+        string matchedClass;
+
+        if (TryFindCurated(game, trimmedClass, explicitSuperClass, out CuratedClassInfo curated, out matchedClass))
+        {
+            category = curated.Category;
+            summary = curated.Summary;
+            description = curated.Description;
+        }
+        else
+        {
+            string baseClass = !string.IsNullOrWhiteSpace(explicitSuperClass)
+                ? explicitSuperClass
+                : game != MEGame.Unknown
+                    ? GlobalUnrealObjectInfo.GetClassOrStructInfo(game, trimmedClass)?.baseClass
+                    : null;
+            string humanized = HumanizeClassName(trimmedClass);
+            category = InferFallbackCategory(trimmedClass, baseClass);
+            summary = string.IsNullOrEmpty(baseClass) || baseClass.Equals("Object", StringComparison.OrdinalIgnoreCase)
+                ? $"A {humanized} asset/object class."
+                : $"A {humanized} class (a specialized kind of {baseClass}).";
+            description = string.IsNullOrEmpty(baseClass) || baseClass.Equals("Object", StringComparison.OrdinalIgnoreCase)
+                ? $"An Unreal class named {trimmedClass} ({humanized})."
+                : $"An Unreal class named {trimmedClass} ({humanized}), built on top of {baseClass}.";
+            matchedClass = trimmedClass;
+        }
+
+        string subtitle = string.Equals(matchedClass, trimmedClass, StringComparison.OrdinalIgnoreCase)
+            ? $"{category} · {trimmedClass}"
+            : $"{category} · {trimmedClass} (type of {matchedClass})";
+
+        return new ClassHelpContent(
+            trimmedClass,
+            subtitle,
+            $"{trimmedClass} — {summary} Click for details.",
+            description,
+            noteKey);
+    }
+
+    private static bool TryFindCurated(MEGame game, string className, out CuratedClassInfo info, out string matchedClass) =>
+        TryFindCurated(game, className, explicitSuperClass: null, out info, out matchedClass);
+
+    private static bool TryFindCurated(MEGame game, string className, string explicitSuperClass, out CuratedClassInfo info, out string matchedClass)
     {
         info = default;
         matchedClass = null;
@@ -106,13 +176,12 @@ public static class UnrealClassHelp
             return true;
         }
 
-        if (game == MEGame.Unknown)
-        {
-            return false;
-        }
-
         var visited = new HashSet<string>(IgnoreCase) { className };
-        string current = GlobalUnrealObjectInfo.GetClassOrStructInfo(game, className)?.baseClass;
+        string current = !string.IsNullOrWhiteSpace(explicitSuperClass)
+            ? explicitSuperClass
+            : game != MEGame.Unknown
+                ? GlobalUnrealObjectInfo.GetClassOrStructInfo(game, className)?.baseClass
+                : null;
         while (!string.IsNullOrEmpty(current) && visited.Add(current))
         {
             if (current.Equals("Object", StringComparison.OrdinalIgnoreCase))
@@ -126,7 +195,9 @@ public static class UnrealClassHelp
                 return true;
             }
 
-            current = GlobalUnrealObjectInfo.GetClassOrStructInfo(game, current)?.baseClass;
+            current = game != MEGame.Unknown
+                ? GlobalUnrealObjectInfo.GetClassOrStructInfo(game, current)?.baseClass
+                : null;
         }
 
         return false;

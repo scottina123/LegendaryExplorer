@@ -44,6 +44,7 @@ using LegendaryExplorer.Tools.AssetDatabase.Filters;
 using LegendaryExplorer.Tools.AssetDatabase.VFXPreview;
 using LegendaryExplorer.Tools.AssetViewer;
 using LegendaryExplorer.Tools.LiveLevelEditor;
+using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorer.Tools.PlotDatabase;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorer.UnrealExtensions;
@@ -1013,6 +1014,122 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
+        private FrameworkElement _classInfoActiveButton;
+        private FrameworkElement _classInfoLastClosedButton;
+        private DateTime _classInfoClosedAtUtc;
+
+        private void ClassRecordInfoButton_ToolTipOpening(object sender, ToolTipEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: ClassRecord classRecord } button)
+            {
+                return;
+            }
+
+            ClassHelpContent info = UnrealClassHelp.ResolveClass(CurrentGame, classRecord.Class, classRecord.SuperClass);
+            string userNote = UserHelpNotesStore.GetNote(info.NoteKey);
+            button.ToolTip = string.IsNullOrWhiteSpace(userNote)
+                ? info.Summary
+                : $"{info.Summary}\nYour notes: {userNote}";
+        }
+
+        private void ClassRecordInfoButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: ClassRecord classRecord } button)
+            {
+                return;
+            }
+
+            e.Handled = true;
+            ClassHelpContent info = UnrealClassHelp.ResolveClass(CurrentGame, classRecord.Class, classRecord.SuperClass);
+            ToggleOrShowClassInfoPopup(button, info.NoteKey, info.Title, info.Subtitle, info.Description);
+        }
+
+        private void ClassPropertyInfoButton_ToolTipOpening(object sender, ToolTipEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: PropertyRecord propRecord } button)
+            {
+                return;
+            }
+
+            PropertyHelpContent info = InterpreterPropertyHelp.ResolveClassProperty(
+                CurrentGame,
+                SelectedClass?.Class,
+                propRecord.Property,
+                propRecord.Type);
+            string userNote = UserHelpNotesStore.GetNote(info.NoteKey);
+            button.ToolTip = string.IsNullOrWhiteSpace(userNote)
+                ? info.Summary
+                : $"{info.Summary}\nYour notes: {userNote}";
+        }
+
+        private void ClassPropertyInfoButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: PropertyRecord propRecord } button)
+            {
+                return;
+            }
+
+            e.Handled = true;
+            PropertyHelpContent info = InterpreterPropertyHelp.ResolveClassProperty(
+                CurrentGame,
+                SelectedClass?.Class,
+                propRecord.Property,
+                propRecord.Type);
+            ToggleOrShowClassInfoPopup(button, info.NoteKey, info.Title, info.Subtitle, info.Description);
+        }
+
+        private void ToggleOrShowClassInfoPopup(FrameworkElement button, string noteKey, string title, string subtitle, string description)
+        {
+            if (ClassInfo_Popup is null || ClassInfo_Content is null)
+            {
+                return;
+            }
+
+            if (ClassInfo_Popup.IsOpen && ReferenceEquals(_classInfoActiveButton, button))
+            {
+                CloseClassInfoPopup();
+                return;
+            }
+
+            if (ReferenceEquals(_classInfoLastClosedButton, button)
+                && (DateTime.UtcNow - _classInfoClosedAtUtc).TotalMilliseconds < 250)
+            {
+                _classInfoLastClosedButton = null;
+                return;
+            }
+
+            ClassInfo_Content.LoadContent(noteKey, title, subtitle, description);
+            ClassInfo_Popup.PlacementTarget = button;
+            _classInfoActiveButton = button;
+            _classInfoLastClosedButton = null;
+            ClassInfo_Popup.IsOpen = true;
+        }
+
+        private void ClassInfoContent_CloseRequested(object sender, EventArgs e)
+        {
+            CloseClassInfoPopup();
+        }
+
+        private void ClassInfo_Popup_Closed(object sender, EventArgs e)
+        {
+            ClassInfo_Content?.CommitUserNotes();
+            _classInfoLastClosedButton = _classInfoActiveButton;
+            _classInfoClosedAtUtc = DateTime.UtcNow;
+            _classInfoActiveButton = null;
+        }
+
+        private void CloseClassInfoPopup()
+        {
+            ClassInfo_Content?.CommitUserNotes();
+            if (ClassInfo_Popup is not null)
+            {
+                ClassInfo_Popup.IsOpen = false;
+                ClassInfo_Popup.PlacementTarget = null;
+            }
+            _classInfoActiveButton = null;
+            _classInfoLastClosedButton = null;
+        }
+
         private ClassRecord _selectedClass;
         public ClassRecord SelectedClass
         {
@@ -1554,6 +1671,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return;
 
             _isClosing = true;
+            CloseClassInfoPopup();
             CancelDump(null);
             cancelloading?.Cancel();
             cancelloading?.Dispose();
