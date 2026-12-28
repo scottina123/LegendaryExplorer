@@ -21,7 +21,6 @@
 		<ServerGarbageCollection>true</ServerGarbageCollection>
 		<ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
 		<Version>6.5.0.0</Version>
-		<EnableSourceControlManagerQueries>true</EnableSourceControlManagerQueries> <!-- Hot reload is completely broken without this -->
 		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 	</PropertyGroup>
 
@@ -53,14 +52,9 @@
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)'=='Debug'">
-		<DebugType>pdbonly</DebugType>
+		<DebugType>portable</DebugType>
 		<DefineConstants>TRACE;DEBUG</DefineConstants>
 		<XamlDebuggingInformation>True</XamlDebuggingInformation>
-	</PropertyGroup>
-
-	<!-- WPF's temporary compilation pass only exists for XAML type resolution; skip duplicate analyzer runs on it -->
-	<PropertyGroup Condition="$(MSBuildProjectName.EndsWith('_wpftmp'))">
-		<RunAnalyzers>false</RunAnalyzers>
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)'=='Release'">

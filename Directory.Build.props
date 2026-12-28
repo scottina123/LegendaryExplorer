@@ -1,0 +1,14 @@
+<Project>
+  <!-- Disable implicit .NET SDK Git SourceLink queries and commit-SHA stamping on local builds.
+       Otherwise every git commit updates AssemblyInformationalVersion and *.sourcelink.json across
+       every project in the repository, invalidating incremental builds and forcing a full ~25s
+       solution recompile even when no source files changed.
+       Keeping IncludeSourceRevisionInInformationalVersion=false alongside EnableSourceControlManagerQueries=false
+       also keeps design-time and real builds identical for Visual Studio Hot Reload. -->
+  <PropertyGroup Condition="'$(ContinuousIntegrationBuild)' != 'true'">
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EmbedUntrackedSources>false</EmbedUntrackedSources>
+  </PropertyGroup>
+</Project>

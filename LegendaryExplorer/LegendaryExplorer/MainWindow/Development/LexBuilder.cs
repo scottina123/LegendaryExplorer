@@ -305,11 +305,21 @@ namespace LegendaryExplorer.MainWindow.Development
                 }
 
                 // Check all transitive managed ProjectReference directories against both LegendaryExplorer's last compile time
-                // and each dependency's own intermediate DLL for this configuration/platform (so a fast-path build or a
-                // non-x64 dotnet test build cannot mask a stale x64 dependency DLL).
+                // and each dependency's own intermediate DLL for its solution configuration/platform (so a fast-path build or a
+                // mismatched-platform dotnet test build cannot mask a stale dependency DLL, and stale x64 artifacts cannot
+                // poison AnyCPU projects like ME3Tweaks.Wwiser or LE1GalaxyMapEditor.Rendering).
                 DateTime managedBaselineUtc = File.GetLastWriteTimeUtc(intermediateDll);
                 var depProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 CollectReferencedProjects(paths.Project, depProjects, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+                var solutionConfigs = new Dictionary<string, SolutionProjectConfig>(StringComparer.OrdinalIgnoreCase);
+                foreach (var entry in ReadSolutionProjectConfigurations(paths.Solution, paths.Configuration))
+                {
+                    if (!string.IsNullOrWhiteSpace(entry.AbsolutePath))
+                    {
+                        solutionConfigs[entry.AbsolutePath] = entry;
+                    }
+                }
 
                 foreach (string depProject in depProjects)
                 {
@@ -317,7 +327,11 @@ namespace LegendaryExplorer.MainWindow.Development
                     if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
 
                     DateTime depBaselineUtc = managedBaselineUtc;
-                    DateTime? depIntermediateUtc = TryGetDependencyIntermediateWriteTimeUtc(depProject, paths.Configuration);
+                    solutionConfigs.TryGetValue(Path.GetFullPath(depProject), out var depConfig);
+                    DateTime? depIntermediateUtc = TryGetDependencyIntermediateWriteTimeUtc(
+                        depProject,
+                        depConfig?.Configuration ?? paths.Configuration,
+                        depConfig?.Platform);
                     if (depIntermediateUtc.HasValue && depIntermediateUtc.Value < depBaselineUtc)
                     {
                         depBaselineUtc = depIntermediateUtc.Value;
@@ -336,36 +350,41 @@ namespace LegendaryExplorer.MainWindow.Development
             }
         }
 
-        private static DateTime? TryGetDependencyIntermediateWriteTimeUtc(string projectFile, string configuration)
+        private static DateTime? TryGetDependencyIntermediateWriteTimeUtc(string projectFile, string configuration, string platform = null)
         {
             string projectDir = Path.GetDirectoryName(projectFile);
             string assemblyName = ReadAssemblyName(projectFile);
             if (string.IsNullOrWhiteSpace(projectDir) || string.IsNullOrWhiteSpace(assemblyName)) return null;
 
-            // Prefer x64 intermediate output (matching LEX's x64 build), falling back to platform-neutral obj\<Config>
-            // for AnyCPU projects like BinarySerializer / ME3Tweaks.Wwiser.
-            string[] candidateRoots =
-            {
-                Path.Combine(projectDir, "obj", "x64", configuration),
-                Path.Combine(projectDir, "obj", configuration),
-            };
+            bool isAnyCpu = string.Equals(platform, "AnyCPU", StringComparison.OrdinalIgnoreCase);
+            string[] candidateRoots = isAnyCpu
+                ? new[]
+                {
+                    Path.Combine(projectDir, "obj", configuration),
+                    Path.Combine(projectDir, "obj", "x64", configuration),
+                }
+                : new[]
+                {
+                    Path.Combine(projectDir, "obj", string.IsNullOrWhiteSpace(platform) ? "x64" : platform, configuration),
+                    Path.Combine(projectDir, "obj", configuration),
+                };
 
             string assemblyFileName = $"{assemblyName}.dll";
             foreach (string root in candidateRoots)
             {
                 if (!Directory.Exists(root)) continue;
-                DateTime? oldestMatch = null;
+                DateTime? newestMatch = null;
                 foreach (string dll in EnumerateIntermediateAssemblies(root, assemblyFileName))
                 {
                     DateTime writeTime = File.GetLastWriteTimeUtc(dll);
-                    if (!oldestMatch.HasValue || writeTime < oldestMatch.Value)
+                    if (!newestMatch.HasValue || writeTime > newestMatch.Value)
                     {
-                        oldestMatch = writeTime;
+                        newestMatch = writeTime;
                     }
                 }
-                if (oldestMatch.HasValue)
+                if (newestMatch.HasValue)
                 {
-                    return oldestMatch.Value;
+                    return newestMatch.Value;
                 }
             }
 
@@ -441,16 +460,14 @@ namespace LegendaryExplorer.MainWindow.Development
             return false;
         }
 
-        /// <summary>
-        /// Builds the CurrentSolutionConfigurationContents XML that Visual Studio passes when building a single .csproj directly,
-        /// preserving exact solution configuration/platform mappings (e.g. AnyCPU for Wwiser/BinarySerializer) so the build shares
-        /// Visual Studio's incremental obj cache with zero rebuild thrashing.
-        /// </summary>
-        internal static string BuildSolutionConfigurationContents(string solutionFile, string configuration, string platform = "x64")
+        private sealed record SolutionProjectConfig(string Guid, string AbsolutePath, string Configuration, string Platform);
+
+        private static List<SolutionProjectConfig> ReadSolutionProjectConfigurations(string solutionFile, string configuration, string platform = "x64")
         {
-            if (string.IsNullOrWhiteSpace(solutionFile) || !File.Exists(solutionFile)) return null;
+            var results = new List<SolutionProjectConfig>();
+            if (string.IsNullOrWhiteSpace(solutionFile) || !File.Exists(solutionFile)) return results;
             string solutionDir = Path.GetDirectoryName(solutionFile);
-            if (string.IsNullOrWhiteSpace(solutionDir)) return null;
+            if (string.IsNullOrWhiteSpace(solutionDir)) return results;
 
             string slnText = File.ReadAllText(solutionFile);
             var projectPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -467,7 +484,6 @@ namespace LegendaryExplorer.MainWindow.Development
                 $@"^\s*(\{{[0-9A-Fa-f\-]+\}})\.{Regex.Escape(configuration)}\|{Regex.Escape(platform)}\.ActiveCfg\s*=\s*([^|\r\n]+)\|([^\r\n]+)",
                 RegexOptions.Multiline | RegexOptions.IgnoreCase);
 
-            var entries = new List<string>();
             foreach (Match m in activeCfgRegex.Matches(slnText))
             {
                 string guid = m.Groups[1].Value;
@@ -475,10 +491,24 @@ namespace LegendaryExplorer.MainWindow.Development
                 string plat = m.Groups[3].Value.Trim();
                 if (string.Equals(plat, "Any CPU", StringComparison.OrdinalIgnoreCase)) plat = "AnyCPU";
                 projectPaths.TryGetValue(guid, out string absPath);
-                entries.Add($"<ProjectConfiguration Project='{guid}' AbsolutePath='{absPath ?? ""}' BuildProjectInSolution='True'>{cfg}|{plat}</ProjectConfiguration>");
+                results.Add(new SolutionProjectConfig(guid, absPath ?? "", cfg, plat));
             }
 
-            return entries.Count == 0 ? null : $"<SolutionConfiguration>{string.Join("", entries)}</SolutionConfiguration>";
+            return results;
+        }
+
+        /// <summary>
+        /// Builds the CurrentSolutionConfigurationContents XML that Visual Studio passes when building a single .csproj directly,
+        /// preserving exact solution configuration/platform mappings (e.g. AnyCPU for Wwiser/BinarySerializer) so the build shares
+        /// Visual Studio's incremental obj cache with zero rebuild thrashing.
+        /// </summary>
+        internal static string BuildSolutionConfigurationContents(string solutionFile, string configuration, string platform = "x64")
+        {
+            var configs = ReadSolutionProjectConfigurations(solutionFile, configuration, platform);
+            if (configs.Count == 0) return null;
+            var entries = configs.Select(c =>
+                $"<ProjectConfiguration Project='{c.Guid}' AbsolutePath='{c.AbsolutePath}' BuildProjectInSolution='True'>{c.Configuration}|{c.Platform}</ProjectConfiguration>");
+            return $"<SolutionConfiguration>{string.Join("", entries)}</SolutionConfiguration>";
         }
 
         private static string WriteSolutionConfigResponseFile(string solutionDir, string solutionConfigurationContents)

@@ -8,7 +8,7 @@
 		<PackageTags>C# .NET audio sound</PackageTags>
 		<RepositoryUrl>https://github.com/naudio/NAudio.WaveFormRenderer</RepositoryUrl>
 		<Copyright>© Mark Heath 2021</Copyright>
-		<GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+		<GeneratePackageOnBuild>false</GeneratePackageOnBuild>
 		<RootNamespace>NAudio.WaveFormRenderer</RootNamespace>
 		<AssemblyName>NAudio.WaveFormRenderer</AssemblyName>
 		<GenerateDocumentationFile Condition=" '$(Configuration)' == 'Release' ">true</GenerateDocumentationFile>

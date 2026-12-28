@@ -1,4 +1,5 @@
 <Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
   <!-- BinarySerializer is an upstream git submodule that multi-targets netstandard1.3 alongside net462. -->
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'BinarySerializer'">
     <CheckNotRecommendedTargetFramework>false</CheckNotRecommendedTargetFramework>

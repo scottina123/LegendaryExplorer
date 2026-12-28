@@ -1,0 +1,13 @@
+<Project>
+  <!-- WPF's temporary compilation pass only exists for XAML type resolution and its output is immediately deleted.
+       Skip duplicate analyzers, PDB generation, reference assemblies, and SourceLink/git work on it. -->
+  <PropertyGroup Condition="$(MSBuildProjectName.EndsWith('_wpftmp'))">
+    <RunAnalyzers>false</RunAnalyzers>
+    <DebugSymbols>false</DebugSymbols>
+    <DebugType>none</DebugType>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
+    <EmbedUntrackedSources>false</EmbedUntrackedSources>
+  </PropertyGroup>
+</Project>

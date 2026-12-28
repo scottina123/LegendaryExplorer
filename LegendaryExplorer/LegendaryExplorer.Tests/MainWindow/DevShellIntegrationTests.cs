@@ -248,9 +248,19 @@ public class DevShellIntegrationTests
             string corePath = Path.Combine(coreDir, "LegendaryExplorerCore.csproj");
             string coreSrc = Path.Combine(coreDir, "CoreFile.cs");
             string texSrc = Path.Combine(texDir, "Tex.cpp");
-            File.WriteAllText(projPath, "<Project><ItemGroup><ProjectReference Include=\"..\\LegendaryExplorerCore\\LegendaryExplorerCore.csproj\" /></ItemGroup></Project>");
+            string wwiserDir = Path.Combine(tempRoot, "LegendaryExplorer", "submodules", "Wwiser.NET", "ME3Tweaks.Wwiser");
+            Directory.CreateDirectory(wwiserDir);
+            string wwiserPath = Path.Combine(wwiserDir, "ME3Tweaks.Wwiser.csproj");
+            string wwiserSrc = Path.Combine(wwiserDir, "Wwiser.cs");
+            File.WriteAllText(projPath,
+                "<Project><ItemGroup>" +
+                "<ProjectReference Include=\"..\\LegendaryExplorerCore\\LegendaryExplorerCore.csproj\" />" +
+                "<ProjectReference Include=\"..\\submodules\\Wwiser.NET\\ME3Tweaks.Wwiser\\ME3Tweaks.Wwiser.csproj\" />" +
+                "</ItemGroup></Project>");
             File.WriteAllText(corePath, "<Project />");
             File.WriteAllText(coreSrc, "class C {}");
+            File.WriteAllText(wwiserPath, "<Project />");
+            File.WriteAllText(wwiserSrc, "class W {}");
             File.WriteAllText(texSrc, "// cpp");
             File.WriteAllText(slnPath,
                 "Project(\"{9A19103F-16F7-4668-BE54-9A1E7A4F7556}\") = \"LegendaryExplorer\", \"LegendaryExplorer\\LegendaryExplorer.csproj\", \"{11111111-1111-1111-1111-111111111111}\"\r\n" +
@@ -285,7 +295,7 @@ public class DevShellIntegrationTests
             File.SetLastWriteTimeUtc(texSrc, oldNativeTime.AddMinutes(-10));
             File.SetLastWriteTimeUtc(texDll, oldNativeTime);
             File.SetLastWriteTimeUtc(lightmassDll, oldNativeTime);
-            foreach (var src in new[] { corePath, coreSrc }) File.SetLastWriteTimeUtc(src, t1);
+            foreach (var src in new[] { corePath, coreSrc, wwiserPath, wwiserSrc }) File.SetLastWriteTimeUtc(src, t1);
             File.SetLastWriteTimeUtc(intermediateDll, t2);
 
             Assert.IsTrue(LexBuilder.AreDependencyProjectsUpToDate(paths), "Older unchanged native DLLs must not invalidate up-to-date managed dependencies.");
@@ -335,6 +345,26 @@ public class DevShellIntegrationTests
             Assert.IsFalse(LexBuilder.AreDependencyProjectsUpToDate(paths), "Newer ref/refint DLLs must not mask a stale implementation DLL.");
             File.SetLastWriteTimeUtc(coreX64IntermediateDll, t2);
             Assert.IsTrue(LexBuilder.AreDependencyProjectsUpToDate(paths), "Restored up-to-date implementation DLL should allow fast path again.");
+
+            // AnyCPU projects (per .sln ActiveCfg) must inspect obj\<Config>, ignoring stale obj\x64\<Config> artifacts
+            // or unbuilt secondary TFMs while still catching a stale active AnyCPU DLL.
+            string wwiserAnyCpuDll = Path.Combine(wwiserDir, "obj", "Debug", "net8.0", "ME3Tweaks.Wwiser.dll");
+            string wwiserSecondaryTfmDll = Path.Combine(wwiserDir, "obj", "Debug", "net462", "ME3Tweaks.Wwiser.dll");
+            string wwiserStaleX64Dll = Path.Combine(wwiserDir, "obj", "x64", "Debug", "net8.0", "ME3Tweaks.Wwiser.dll");
+            Directory.CreateDirectory(Path.GetDirectoryName(wwiserAnyCpuDll)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(wwiserSecondaryTfmDll)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(wwiserStaleX64Dll)!);
+            File.WriteAllText(wwiserAnyCpuDll, "fresh-anycpu");
+            File.WriteAllText(wwiserSecondaryTfmDll, "old-net462");
+            File.WriteAllText(wwiserStaleX64Dll, "stale-x64");
+            File.SetLastWriteTimeUtc(wwiserAnyCpuDll, t2);
+            File.SetLastWriteTimeUtc(wwiserSecondaryTfmDll, t1.AddHours(-1));
+            File.SetLastWriteTimeUtc(wwiserStaleX64Dll, t1.AddHours(-1));
+            Assert.IsTrue(LexBuilder.AreDependencyProjectsUpToDate(paths), "Stale x64 or secondary-TFM DLLs must not invalidate an up-to-date AnyCPU dependency.");
+            File.SetLastWriteTimeUtc(wwiserAnyCpuDll, t1.AddMinutes(-5));
+            Assert.IsFalse(LexBuilder.AreDependencyProjectsUpToDate(paths), "A stale AnyCPU dependency DLL must rebuild project references.");
+            File.SetLastWriteTimeUtc(wwiserAnyCpuDll, t2);
+            Assert.IsTrue(LexBuilder.AreDependencyProjectsUpToDate(paths), "Restored up-to-date AnyCPU DLL should allow fast path again.");
 
             File.SetLastWriteTimeUtc(texSrc, oldNativeTime.AddMinutes(1));
             Assert.IsFalse(LexBuilder.AreDependencyProjectsUpToDate(paths), "Editing a native C++ source file must rebuild project references.");

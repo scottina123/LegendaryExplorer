@@ -5,7 +5,6 @@
     <Company>ME3Tweaks</Company>
     <Authors>ME3Tweaks</Authors>
     <Version>6.5.0.0</Version>
-    <EnableSourceControlManagerQueries>true</EnableSourceControlManagerQueries>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
@@ -31,7 +30,7 @@
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)'=='Debug'">
-    <DebugType>pdbonly</DebugType>
+    <DebugType>portable</DebugType>
     <DebugSymbols>true</DebugSymbols>
     <DefineConstants>TRACE;DEBUG</DefineConstants>
   </PropertyGroup>
