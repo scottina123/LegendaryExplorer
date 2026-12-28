@@ -242,6 +242,11 @@ public partial class LevelEditor
             .Where(StaticLightingBaker.IsStaticLightingCandidate)
             .ToArray();
 
+    private static FoliageComponentProxy[] GetFoliageLightingComponents(ActorProxy actor) =>
+        actor is FoliageFactoryProxy foliage
+            ? foliage.FoliageComponents.Where(c => c.InstanceCount > 0).ToArray()
+            : [];
+
     private async void GenerateStaticLighting() => await GenerateStaticLightingCore(null,
         Math.Min(LightmassResolution, StaticLightingBaker.MaximumLevelTextureResolution),
         StaticLightingMappingMode.Automatic);
@@ -251,9 +256,10 @@ public partial class LevelEditor
         if (actor is null || actor.IsDraft || actor.Export is null || actor.IsReadOnly || !CanMutateScene) return;
 
         StaticMeshComponentProxy[] components = GetStaticLightingComponents(actor);
-        if (components.Length == 0)
+        FoliageComponentProxy[] foliageComponents = GetFoliageLightingComponents(actor);
+        if (components.Length == 0 && foliageComponents.Length == 0)
         {
-            MessageBox.Show(this, "The selected actor has no static-mesh components eligible for Lightmass.",
+            MessageBox.Show(this, "The selected actor has no static-mesh or foliage components eligible for Lightmass.",
                 "Create Actor Lightmass", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -310,12 +316,16 @@ public partial class LevelEditor
         {
             settings.Validate();
             StaticMeshComponentProxy[] actorComponents = isSingleActor ? GetStaticLightingComponents(targetActor) : [];
+            FoliageComponentProxy[] actorFoliageComponents = isSingleActor ? GetFoliageLightingComponents(targetActor) : [];
             IReadOnlySet<ExportEntry> exactTargetComponents = isSingleActor
-                ? actorComponents.Select(component => component.Export).ToHashSet()
+                ? actorComponents.Select(component => component.Export)
+                    .Concat(actorFoliageComponents.Select(component => component.Export))
+                    .ToHashSet()
                 : null;
+            int totalActorComponents = actorComponents.Length + actorFoliageComponents.Length;
             string targetList = isSingleActor
                 ? $"  • {targetActor.Export.UIndex}: {targetActor.Export.ObjectName.Instanced} " +
-                  $"({actorComponents.Length:N0} static component{(actorComponents.Length == 1 ? "" : "s")})"
+                  $"({totalActorComponents:N0} static component{(totalActorComponents == 1 ? "" : "s")})"
                 : string.Join("\n", targetFiles.Select(file => $"  • {file.FileName}"));
             string storageDescription = Game == MEGame.ME1
                 ? "ME1 light data will be stored in the selected packages (ME1 does not use TFC texture caches)."
@@ -384,10 +394,11 @@ public partial class LevelEditor
                 var scene = StaticLightingBaker.BuildScene(sceneActors, targetSet, RenderContext,
                     exactTargetComponents, settings.MappingMode, settings.TextureResolution,
                     settings.Backend, settings.EffectiveWorkerThreads, scanProgress, settings.RecompileMaterialsWithoutLightmaps);
-                if (scene.Targets.Count == 0)
+                if (scene.Targets.Count == 0 && scene.Diagnostics.FoliageTargets.Count == 0)
                     return new StaticLightingBakeResult
                     {
                         Components = [],
+                        FoliageComponents = [],
                         SourceTriangleCount = scene.Collision.TriangleCount,
                         LightCount = scene.Lights.Count,
                         EmissiveEmitterCount = scene.EmissiveEmitters.Count,
@@ -401,11 +412,11 @@ public partial class LevelEditor
                     .Bake(CancellationToken.None, progress, scanProgress);
             }).ConfigureAwait(true);
 
-            if (bake.Components.Count == 0 && bake.SceneDiagnostics.ExcludedUnlitReceivers.Count == 0)
+            if (bake.Components.Count == 0 && bake.FoliageComponents.Count == 0 && bake.SceneDiagnostics.ExcludedUnlitReceivers.Count == 0)
             {
                 MessageBox.Show(this, isSingleActor
-                        ? "The selected actor has no renderable static mesh components to bake."
-                        : "No writable static mesh components were found in the selected levels.",
+                        ? "The selected actor has no renderable static mesh or foliage components to bake."
+                        : "No writable static mesh or foliage components were found in the selected levels.",
                     dialogTitle, MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -426,8 +437,9 @@ public partial class LevelEditor
             string cacheSummary = written.TextureCachePaths.Count == 0
                 ? "Lighting data was stored in the level packages."
                 : "Texture cache output:\n" + string.Join("\n", written.TextureCachePaths.Select(path => $"  • {path}"));
-            TextBelowActors = $"Lightmass: {written.ComponentCount:N0} static components, " +
-                              $"{written.ExcludedUnlitReceiverCount:N0} incompatible receivers protected, " +
+            TextBelowActors = $"Lightmass: {written.ComponentCount:N0} static components" +
+                              (written.FoliageComponentCount > 0 ? $", {written.FoliageComponentCount:N0} foliage ({written.FoliageInstanceCount:N0} instances)" : "") +
+                              $", {written.ExcludedUnlitReceiverCount:N0} incompatible receivers protected, " +
                               $"{written.LightMapTextureCount:N0} lightmap textures, {written.ShadowMapCount:N0} shadow maps; " +
                               $"{written.IrrelevantLightReferenceCount:N0} irrelevant-light references; " +
                               $"{bake.WorkUnitCount:N0} parallel work units on {bake.WorkerCount:N0} workers; " +
@@ -441,7 +453,8 @@ public partial class LevelEditor
                   (recompileLog.Count > 12 ? $"\n  … and {recompileLog.Count - 12} more" : "") + "\n\n";
             MessageBox.Show(this,
                 mappingFallbackWarning + recompileSummary +
-                $"Generated static lighting for {written.ComponentCount:N0} components.\n\n" +
+                $"Generated static lighting for {written.ComponentCount:N0} components" +
+                (written.FoliageComponentCount > 0 ? $" and {written.FoliageComponentCount:N0} foliage components ({written.FoliageInstanceCount:N0} instances)" : "") + ".\n\n" +
                 $"Unlit/unsupported-material receivers kept lightmap-free: {written.ExcludedUnlitReceiverCount:N0}\n" +
                 $"2D lightmaps: {bake.TextureMappedComponentCount:N0} components\n" +
                 $"Vertex-lightmap fallback: {bake.VertexMappedComponentCount:N0} components\n" +

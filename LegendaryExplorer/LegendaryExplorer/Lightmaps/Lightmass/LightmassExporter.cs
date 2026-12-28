@@ -113,7 +113,7 @@ public sealed class LightmassExporter(LightmassScene scene, DuplicatingIni ini, 
                 WriteMappingBase(w, mapping);
                 // FStaticLightingVertexMappingData
                 w.Float(VertexSampleToAreaRatio);
-                w.Bool(false); // bSampleVertices
+                w.Bool(mapping.SampleVertices); // bSampleVertices
             }
             foreach (var terrain in scene.TerrainMappings) WriteTerrainMapping(w, terrain);
         });
@@ -224,7 +224,7 @@ public sealed class LightmassExporter(LightmassScene scene, DuplicatingIni ini, 
         w.PadTo(start, 16);
         w.Matrix(instance.LocalToWorld);
         w.Bool(instance.LocalToWorld.GetDeterminant() < 0); // bReverseWinding
-        w.Bool(true); // bShouldSelfShadow
+        w.Bool(instance.ShouldSelfShadow); // bShouldSelfShadow
         w.Guid(instance.Mesh.Guid);
         w.Bool(instance.Spline != null); // bIsSplineMesh
         // FVector4 members align to 16 bytes, including the first member of FSplineMeshParams (offset 112).

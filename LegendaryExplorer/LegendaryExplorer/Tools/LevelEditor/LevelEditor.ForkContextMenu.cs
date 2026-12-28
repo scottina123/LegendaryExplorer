@@ -344,7 +344,7 @@ public partial class LevelEditor
             if (GetCollisionMenu(actor, smcExport, smcProps, canEdit) is { } collisionMenu) contextMenu.Items.Add(collisionMenu);
             contextMenu.Items.Add(BuildShadowMenu(actor, smcExport, smcProps, canEdit));
 
-            if (GetStaticLightingComponents(actor).Length > 0)
+            if (GetStaticLightingComponents(actor).Length > 0 || GetFoliageLightingComponents(actor).Length > 0)
             {
                 var generateLightmassMenu = new MenuItem
                 {

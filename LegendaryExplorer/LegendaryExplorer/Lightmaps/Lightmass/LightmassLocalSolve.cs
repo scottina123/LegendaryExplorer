@@ -562,9 +562,10 @@ public static class LightmassLocalSolve
             solverScene.Materials.Add(ConvertMaterial(element.Material, emissive, textures));
             return materials[(element.Material, emissive)] = (uint)(solverScene.Materials.Count - 1);
         }
-        // LODs other than 0 only shadow themselves in Lightmass; their samples are shadowed by LOD 0 here
+        // LODs other than 0 only shadow themselves in Lightmass; their samples are shadowed by LOD 0 here.
+        // Foliage proxy chunks are sampling-only meshes and must not occlude or bounce light in the scene.
         for (int i = 0; i < keys.Length; i++)
-            if (built[i] != null && keys[i] is not LightmassInstance { LodIndex: > 0 })
+            if (built[i] != null && keys[i] is not LightmassInstance { LodIndex: > 0 } and not LightmassInstance { IsFoliage: true })
                 built[i].AddTo(solverScene, MaterialOf);
         cancel.ThrowIfCancellationRequested();
         return new SceneState { Scene = solverScene, Geometry = geometry, LightIndex = lightIndex };

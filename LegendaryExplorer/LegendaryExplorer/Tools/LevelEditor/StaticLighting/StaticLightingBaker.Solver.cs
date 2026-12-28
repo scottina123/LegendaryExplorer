@@ -1,4 +1,6 @@
-﻿using LegendaryExplorer.Lightmaps.Lightmass;
+﻿using LegendaryExplorer.Lightmaps.Codec;
+using LegendaryExplorer.Lightmaps.Game;
+using LegendaryExplorer.Lightmaps.Lightmass;
 using LegendaryExplorer.Lightmaps.Solver;
 using LegendaryExplorerCore.Packages;
 using System;
@@ -47,6 +49,17 @@ public sealed partial class StaticLightingBaker
         public long PreparationTicks;
     }
 
+    /// <summary>One foliage component's part of the solver job (8 inset box-corner samples per instance).</summary>
+    private sealed class SolverFoliagePlan
+    {
+        public required StaticLightingFoliageTarget Target { get; init; }
+        public required int[] AffectingLights { get; init; }
+        public required Guid[] BakedLightGuids { get; init; }
+        public required BakeCounters Counters { get; init; }
+        public StaticLightingSurfaceSample[] Samples = [];
+        public int FirstSample;
+    }
+
     private StaticLightingBakeResult BakeWithLightSolver((Vector3 Minimum, Vector3 Maximum)[] targetBounds,
         Stopwatch bakeTimer, string progressMode, CancellationToken cancellationToken, IProgress<string> progress,
         IProgress<StaticLightingBuildProgress> detailedProgress)
@@ -72,9 +85,36 @@ public sealed partial class StaticLightingBaker
                 Interlocked.Increment(ref prepared), targets.Count, target.Component);
         });
 
+        var foliagePlans = new SolverFoliagePlan[foliageTargets.Count];
+        for (int index = 0; index < foliageTargets.Count; index++)
+        {
+            StaticLightingFoliageTarget target = foliageTargets[index];
+            int[] affectingLights = Enumerable.Range(0, lights.Count)
+                .Where(lightIndex => LightCanAffect(lights[lightIndex], target.LightingChannelMask,
+                    target.SampleVertices.Length > 0, target.BoundsMin, target.BoundsMax))
+                .ToArray();
+            Guid[] bakedLightGuids = affectingLights.Select(lightIndex => lights[lightIndex].EffectiveLightmapGuid)
+                .Where(g => g != Guid.Empty).Distinct().ToArray();
+            var samples = new StaticLightingSurfaceSample[target.SampleVertices.Length];
+            for (int v = 0; v < samples.Length; v++)
+            {
+                StaticLightingVertex vertex = target.SampleVertices[v];
+                samples[v] = new StaticLightingSurfaceSample(vertex.Position, vertex.Normal, vertex.Tangent,
+                    vertex.Bitangent, vertex.Normal, target.Component, -1, target.SampleShadowScale);
+            }
+            foliagePlans[index] = new SolverFoliagePlan
+            {
+                Target = target,
+                AffectingLights = affectingLights,
+                BakedLightGuids = bakedLightGuids,
+                Counters = new BakeCounters(),
+                Samples = samples,
+            };
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         string albedoSummary;
-        SolverJob job = BuildSolverJob(plans, progressMode, detailedProgress, cancellationToken, out albedoSummary);
+        SolverJob job = BuildSolverJob(plans, foliagePlans, progressMode, detailedProgress, cancellationToken, out albedoSummary);
         LastSolverJob = job;
 
         var solverProgress = new SolverProgressAdapter(detailedProgress, progressMode);
@@ -157,6 +197,38 @@ public sealed partial class StaticLightingBaker
                 Interlocked.Increment(ref finished), plans.Length, target.Component);
         });
 
+        var foliageResults = new StaticLightingFoliageBake[foliagePlans.Length];
+        for (int index = 0; index < foliagePlans.Length; index++)
+        {
+            SolverFoliagePlan plan = foliagePlans[index];
+            Stopwatch componentTimer = Stopwatch.StartNew();
+            int sampleCount = plan.Samples.Length;
+            var sampleDir = new Directional.Sample[sampleCount];
+            var sampleSimple = new Vector3[sampleCount];
+            BakeCounters counters = plan.Counters;
+            for (int local = 0; local < sampleCount; local++)
+            {
+                int s = plan.FirstSample + local;
+                sampleDir[local] = new Directional.Sample(output.Directional0[s], output.Directional1[s], output.Directional2[s]);
+                sampleSimple[local] = output.Simple[s];
+                Vector3 indirect = output.IndirectSimple?[s] ?? Vector3.Zero;
+                counters.DirectContributionMicroSum += ToMicro(MaxComponent(output.Simple[s] - indirect));
+                counters.EnvironmentContributionMicroSum += ToMicro(MaxComponent(indirect));
+            }
+            counters.LitSampleCount += sampleCount;
+            var (avgDir, avgSimple) = FoliageLighting.AverageInstanceSamples(sampleDir, sampleSimple, plan.Target.Instances.Count);
+            var encoded = FoliageLighting.Encode(avgDir, avgSimple);
+            componentTimer.Stop();
+            foliageResults[index] = new StaticLightingFoliageBake
+            {
+                Target = plan.Target,
+                Encoded = encoded,
+                BakedLightGuids = plan.BakedLightGuids,
+                Diagnostics = counters.CreateDiagnostics(new StaticLightingMappingDiagnostics(), componentTimer.Elapsed.TotalMilliseconds),
+            };
+            workUnitCount += Math.Max(1, (sampleCount + 255) / 256);
+        }
+
         bakeTimer.Stop();
         SolverStatistics statistics = output.Statistics ?? new SolverStatistics();
         string summary = $"{StaticLightingBakeBackends.DisplayName(settings.Backend)} on {statistics.DeviceName ?? "an unnamed device"}: " +
@@ -166,10 +238,12 @@ public sealed partial class StaticLightingBaker
                          $"{statistics.IndirectTime.TotalSeconds:F2}s / {statistics.TotalTime.TotalSeconds:F2}s; {albedoSummary}";
         progress?.Report(summary);
 
-        StaticLightingComponentDiagnostics[] diagnostics = results.Select(result => result.Diagnostics).ToArray();
+        StaticLightingComponentDiagnostics[] diagnostics = results.Select(result => result.Diagnostics)
+            .Concat(foliageResults.Select(result => result.Diagnostics)).ToArray();
         return new StaticLightingBakeResult
         {
             Components = results,
+            FoliageComponents = foliageResults,
             SourceTriangleCount = collision.TriangleCount,
             LightCount = lights.Count,
             EmissiveEmitterCount = emissiveEmitterIndex.Count,
@@ -305,7 +379,7 @@ public sealed partial class StaticLightingBaker
         plan.Samples = samples;
     }
 
-    private SolverJob BuildSolverJob(SolverReceiverPlan[] plans, string progressMode,
+    private SolverJob BuildSolverJob(SolverReceiverPlan[] plans, SolverFoliagePlan[] foliagePlans, string progressMode,
         IProgress<StaticLightingBuildProgress> detailedProgress, CancellationToken cancellationToken,
         out string albedoSummary)
     {
@@ -335,9 +409,9 @@ public sealed partial class StaticLightingBaker
         {
             Scene = scene,
             Settings = StaticLightingSolverConversion.CreateSettings(settings),
-            Grids = new SolverSampleGrid[plans.Length]
+            Grids = new SolverSampleGrid[plans.Length + foliagePlans.Length]
         };
-        int sampleCount = plans.Sum(plan => plan.Samples.Length);
+        int sampleCount = plans.Sum(plan => plan.Samples.Length) + foliagePlans.Sum(plan => plan.Samples.Length);
         job.Samples.Capacity = sampleCount;
         for (int receiverIndex = 0; receiverIndex < plans.Length; receiverIndex++)
         {
@@ -361,6 +435,34 @@ public sealed partial class StaticLightingBaker
                     grid.Samples[plan.Texels[local]] = plan.FirstSample + local;
                 job.Grids[receiverIndex] = grid;
             }
+        }
+        for (int foliageIndex = 0; foliageIndex < foliagePlans.Length; foliageIndex++)
+        {
+            SolverFoliagePlan plan = foliagePlans[foliageIndex];
+            uint receiverIndex = (uint)job.Receivers.Count;
+            job.Receivers.Add(new SolverReceiver
+            {
+                LightmapLights = plan.AffectingLights,
+                ShadowMapLights = [],
+                TwoSidedLighting = true,
+                GatherIndirect = true
+            });
+            uint instance = InstanceOf(plan.Target.Component);
+            plan.FirstSample = job.Samples.Count;
+            // LightSolver already evaluates UE3's Codec.Directional.Basis directly, so pass the foliage instance's
+            // tangent frame without Scottina's 90-degree basis rotation.
+            foreach (StaticLightingSurfaceSample sample in plan.Samples)
+                job.Samples.Add(new SolverSample
+                {
+                    Position = sample.Position,
+                    Normal = sample.Normal,
+                    GeometricNormal = sample.GeometricNormal,
+                    Tangent = sample.Tangent,
+                    Bitangent = sample.Bitangent,
+                    TexelRadius = 0f,
+                    Instance = instance,
+                    Receiver = receiverIndex,
+                });
         }
         return job;
     }

@@ -1,3 +1,4 @@
+using LegendaryExplorer.Lightmaps.Game;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
@@ -126,9 +127,12 @@ public readonly record struct StaticLightingLight(
     float OuterConeAngleDegrees,
     uint LightingChannelMask,
     bool CastsStaticShadow = true,
-    float SourceRadius = 0f)
+    float SourceRadius = 0f,
+    Guid LightmapGuid = default)
 {
     public bool CastsShadow => Type != StaticLightingLightType.Sky && CastsStaticShadow;
+    /// <summary>The light's <c>LightmapGuid</c> when authored, falling back to <see cref="Guid"/>.</summary>
+    public Guid EffectiveLightmapGuid => LightmapGuid != Guid.Empty ? LightmapGuid : Guid;
 }
 
 public sealed class StaticLightingGenerationSettings
@@ -333,6 +337,27 @@ public sealed class StaticLightingShadowBake
     public required byte[] Visibility { get; init; }
 }
 
+public sealed class StaticLightingFoliageTarget
+{
+    public required OpenLevelFile File { get; init; }
+    public required ExportEntry Component { get; init; }
+    public required uint LightingChannelMask { get; init; }
+    public required IReadOnlyList<FoliageInstanceTransform> Instances { get; init; }
+    /// <summary>8 inset bounding-box corner sample points per foliage instance.</summary>
+    public required StaticLightingVertex[] SampleVertices { get; init; }
+    public required Vector3 BoundsMin { get; init; }
+    public required Vector3 BoundsMax { get; init; }
+    public float SampleShadowScale { get; init; } = 1f;
+}
+
+public sealed class StaticLightingFoliageBake
+{
+    public required StaticLightingFoliageTarget Target { get; init; }
+    public required EncodedFoliageLighting Encoded { get; init; }
+    public required Guid[] BakedLightGuids { get; init; }
+    public StaticLightingComponentDiagnostics Diagnostics { get; init; } = new();
+}
+
 public sealed class StaticLightingComponentBake
 {
     public required StaticLightingMeshTarget Target { get; init; }
@@ -415,6 +440,8 @@ public sealed class StaticLightingSceneDiagnostics
     /// so their meshes could be baked, or why they couldn't be. One line per material. LE3 only.
     /// </summary>
     public IReadOnlyList<string> MaterialRecompileLog { get; init; } = [];
+    /// <summary>Cooked <c>FoliageComponent</c> receivers collected alongside static meshes.</summary>
+    public IReadOnlyList<StaticLightingFoliageTarget> FoliageTargets { get; init; } = [];
 }
 
 public sealed class StaticLightingExcludedReceiver
@@ -432,6 +459,7 @@ public sealed class StaticLightingExcludedReceiver
 public sealed class StaticLightingBakeResult
 {
     public required IReadOnlyList<StaticLightingComponentBake> Components { get; init; }
+    public IReadOnlyList<StaticLightingFoliageBake> FoliageComponents { get; init; } = [];
     public required int SourceTriangleCount { get; init; }
     public required int LightCount { get; init; }
     public int EmissiveEmitterCount { get; init; }
@@ -482,6 +510,8 @@ public sealed class StaticLightingBakeResult
 public sealed class StaticLightingWriteResult
 {
     public int ComponentCount { get; init; }
+    public int FoliageComponentCount { get; init; }
+    public int FoliageInstanceCount { get; init; }
     public int LightMapTextureCount { get; init; }
     public int ShadowMapCount { get; init; }
     public int IrrelevantLightReferenceCount { get; init; }

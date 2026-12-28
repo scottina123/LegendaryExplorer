@@ -1,3 +1,5 @@
+using LegendaryExplorer.Lightmaps.Codec;
+using LegendaryExplorer.Lightmaps.Game;
 using LegendaryExplorer.Tools.LevelEditor.Scene3D;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
@@ -48,6 +50,7 @@ public sealed partial class StaticLightingBaker
         TextureTileCache = new();
 
     private readonly IReadOnlyList<StaticLightingMeshTarget> targets;
+    private readonly IReadOnlyList<StaticLightingFoliageTarget> foliageTargets;
     private readonly IReadOnlyList<StaticLightingLight> lights;
     private readonly LevelCollisionScene collision;
     private readonly StaticLightingGenerationSettings settings;
@@ -63,13 +66,15 @@ public sealed partial class StaticLightingBaker
         IReadOnlyList<StaticLightingLight> lights, LevelCollisionScene collision,
         StaticLightingGenerationSettings settings, StaticLightingSceneDiagnostics sceneDiagnostics = null,
         StaticLightingAreaEmitterIndex emissiveEmitterIndex = null,
-        StaticLightingSolverGeometry solverGeometry = null)
+        StaticLightingSolverGeometry solverGeometry = null,
+        IReadOnlyList<StaticLightingFoliageTarget> foliageTargets = null)
     {
         this.targets = targets;
+        this.sceneDiagnostics = sceneDiagnostics ?? new StaticLightingSceneDiagnostics();
+        this.foliageTargets = foliageTargets ?? this.sceneDiagnostics.FoliageTargets ?? [];
         this.lights = lights;
         this.collision = collision;
         this.settings = settings;
-        this.sceneDiagnostics = sceneDiagnostics ?? new StaticLightingSceneDiagnostics();
         this.emissiveEmitterIndex = emissiveEmitterIndex ?? StaticLightingAreaEmitterIndex.Empty;
         this.solverGeometry = solverGeometry;
         settings.Validate();
@@ -249,8 +254,12 @@ public sealed partial class StaticLightingBaker
                              $"total {diagnostic.BakeMilliseconds / 1000d:F2}s)");
         });
 
+        StaticLightingFoliageBake[] foliageResults = BakeFoliageClassic(nativeContext, cancellationToken,
+            progress, detailedProgress, progressMode, ref workUnitCount);
+
         bakeTimer.Stop();
-        StaticLightingComponentDiagnostics[] diagnostics = results.Select(result => result.Diagnostics).ToArray();
+        StaticLightingComponentDiagnostics[] diagnostics = results.Select(result => result.Diagnostics)
+            .Concat(foliageResults.Select(result => result.Diagnostics)).ToArray();
         long visibilitySampleCount = diagnostics.Sum(item => item.VisibilitySampleCount);
         StaticLightingNativeDiagnostics[] nativeDiagnostics = diagnostics.Select(item => item.Native)
             .Where(item => item is not null).ToArray();
@@ -261,6 +270,7 @@ public sealed partial class StaticLightingBaker
         return new StaticLightingBakeResult
         {
             Components = results,
+            FoliageComponents = foliageResults,
             SourceTriangleCount = collision.TriangleCount,
             LightCount = lights.Count,
             EmissiveEmitterCount = emissiveEmitterIndex.Count,
@@ -581,6 +591,8 @@ public sealed partial class StaticLightingBaker
                     exactTargetComponents is not null, stockAtlasResolution, maximumTextureResolution);
         }
 
+        IReadOnlyList<StaticLightingFoliageTarget> foliageTargets = CollectFoliageTargets(actorArray, targetFiles,
+            renderContext, exactTargetComponents);
         ReportBuildProgress(progress, scanMode, "Building managed collision BVH", 0, 0);
         LevelCollisionScene collision = LevelCollisionScene.FromTriangles(occluders);
         StaticLightingAreaEmitterIndex emissiveEmitters = areaEmitters.Count == 0
@@ -590,6 +602,7 @@ public sealed partial class StaticLightingBaker
         {
             ProgressMode = scanMode,
             MaterialRecompileLog = recompile?.Log ?? [],
+            FoliageTargets = foliageTargets,
             SceneExtractionMilliseconds = TicksToMilliseconds(extractionTicks),
             LightGatheringMilliseconds = TicksToMilliseconds(lightGatheringTicks),
             MeshPreparationMilliseconds = TicksToMilliseconds(meshPreparationTicks),
@@ -815,6 +828,8 @@ public sealed partial class StaticLightingBaker
                     exactTargetComponents is not null, stockAtlasResolution, requestedTextureResolution);
         }
 
+        IReadOnlyList<StaticLightingFoliageTarget> foliageTargets = CollectFoliageTargets(actorArray, targetFiles,
+            renderContext, exactTargetComponents);
         ReportBuildProgress(progress, scanMode, "Preparing native occluder triangles", 0,
             occluders.Count);
         LevelCollisionScene collision = LevelCollisionScene.FromTriangles(occluders,
@@ -831,6 +846,7 @@ public sealed partial class StaticLightingBaker
         {
             ProgressMode = scanMode,
             MaterialRecompileLog = recompile?.Log ?? [],
+            FoliageTargets = foliageTargets,
             SceneExtractionMilliseconds = TicksToMilliseconds(extractionTicks),
             LightGatheringMilliseconds = TicksToMilliseconds(lightGatheringTicks),
             MeshPreparationMilliseconds = TicksToMilliseconds(meshPreparationTicks),
@@ -2667,6 +2683,9 @@ public sealed partial class StaticLightingBaker
         Guid guid = componentProps.GetProp<StructProperty>("LightGuid") is { } guidProperty
             ? CommonStructs.GetGuid(guidProperty)
             : CreateStableGuid(componentExport.FileRef.FilePath, componentExport.UIndex);
+        Guid lightmapGuid = componentProps.GetProp<StructProperty>("LightmapGuid") is { } lmGuidProperty
+            ? CommonStructs.GetGuid(lmGuidProperty)
+            : guid;
         bool castsStaticShadow = componentProps.GetProp<BoolProperty>("CastShadows")?.Value != false &&
                                  componentProps.GetProp<BoolProperty>("CastStaticShadows")?.Value != false;
         float sourceRadius = MathF.Max(0f,
@@ -2693,7 +2712,8 @@ public sealed partial class StaticLightingBaker
                     (upperColor * MathF.Max(0f, upperBrightness) + lowerColor * MathF.Max(0f, lowerBrightness)) * 0.5f;
                 light = new StaticLightingLight(guid, StaticLightingLightType.Sky,
                     actor.LocalToWorld.Translation, Vector3.UnitZ, hemisphericalRadiance, 1f,
-                    float.MaxValue, 0f, 0f, hasSceneLight ? sceneLight.LightingChannelMask : fallbackChannelMask, false);
+                    float.MaxValue, 0f, 0f, hasSceneLight ? sceneLight.LightingChannelMask : fallbackChannelMask, false,
+                    0f, lightmapGuid);
                 return true;
             }
             case SceneLightType.Directional:
@@ -2705,7 +2725,8 @@ public sealed partial class StaticLightingBaker
                     : SafeNormal(actor.LocalToWorld.GetAxis(0), Vector3.UnitX);
                 light = new StaticLightingLight(guid, StaticLightingLightType.Directional,
                     actor.LocalToWorld.Translation, direction, color,
-                    brightness, float.MaxValue, 0f, 0f, hasSceneLight ? sceneLight.LightingChannelMask : fallbackChannelMask, castsStaticShadow);
+                    brightness, float.MaxValue, 0f, 0f, hasSceneLight ? sceneLight.LightingChannelMask : fallbackChannelMask, castsStaticShadow,
+                    0f, lightmapGuid);
                 return true;
             }
             case SceneLightType.Point:
@@ -2717,7 +2738,7 @@ public sealed partial class StaticLightingBaker
                         lightType == SceneLightType.Spot ? StaticLightingLightType.Spot : StaticLightingLightType.Point,
                         sceneLight.Position, sceneLight.Direction, sceneLight.Color, sceneLight.Intensity,
                         sceneLight.Radius, sceneLight.InnerConeAngleDegrees, sceneLight.OuterConeAngleDegrees,
-                        sceneLight.LightingChannelMask, castsStaticShadow, sourceRadius);
+                        sceneLight.LightingChannelMask, castsStaticShadow, sourceRadius, lightmapGuid);
                     return true;
                 }
                 Vector3 color = ReadColor(componentProps, "LightColor", Vector3.One);
@@ -2731,7 +2752,7 @@ public sealed partial class StaticLightingBaker
                 light = new StaticLightingLight(guid,
                     lightType == SceneLightType.Spot ? StaticLightingLightType.Spot : StaticLightingLightType.Point,
                     position, direction, color, brightness, radius, innerCone, outerCone,
-                    fallbackChannelMask, castsStaticShadow, sourceRadius);
+                    fallbackChannelMask, castsStaticShadow, sourceRadius, lightmapGuid);
                 return true;
             }
             default:

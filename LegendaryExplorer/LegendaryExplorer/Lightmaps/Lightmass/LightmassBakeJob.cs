@@ -373,7 +373,47 @@ public sealed class LightmassBakeJob
             }
         }
 
-        // 3. BSP world model.
+        // 3. Foliage factories.
+        var foliageByFactory = new Dictionary<ExportEntry, (int Components, int Instances, bool Changed)>();
+        var foliageOrder = new List<ExportEntry>();
+        foreach (var (component, factory) in LightmassSceneBuilder.FoliageComponentsWithOwners(package, level))
+        {
+            cancel.ThrowIfCancellationRequested();
+            try
+            {
+                var props = EffectiveLightingProperties.Read(component, cache);
+                if (props.GetProp<BoolProperty>("bUsePrecomputedShadows") is { Value: false } || !LightAssignment.AcceptsLights(props))
+                    continue;
+                int instanceCount = props.GetProp<ArrayProperty<StructProperty>>("LitInstances")?.Count ?? 0;
+                if (instanceCount == 0) continue;
+                if (!foliageByFactory.TryGetValue(factory, out var group))
+                {
+                    foliageByFactory[factory] = group = (0, 0, StaticLightingChanges.IsMarked(factory));
+                    foliageOrder.Add(factory);
+                }
+                foliageByFactory[factory] = (group.Components + 1, group.Instances + instanceCount,
+                    group.Changed || StaticLightingChanges.IsMarked(component));
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                LECLog.Warning($"Lightmass actor scan: couldn't read foliage {component.InstancedFullPath}: {e.Message}");
+            }
+        }
+        foreach (var factory in foliageOrder)
+        {
+            var group = foliageByFactory[factory];
+            result.Add(new LightmassBakeableActor
+            {
+                FullPath = factory.InstancedFullPath,
+                Name = factory.ObjectName.Instanced,
+                Kind = "Foliage",
+                Details = $"{group.Instances:N0} {(group.Instances == 1 ? "instance" : "instances")} ({group.Components} {(group.Components == 1 ? "component" : "components")})",
+                UIndex = factory.UIndex,
+                ChangedSinceBake = group.Changed,
+            });
+        }
+
+        // 4. BSP world model.
         if (level.Model != 0 && package.TryGetUExport(level.Model, out var modelExport))
         {
             try

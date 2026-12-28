@@ -1,3 +1,4 @@
+using LegendaryExplorer.Lightmaps.Game;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Textures;
@@ -28,6 +29,8 @@ public static class StaticLightingWriter
         settings.Validate();
         ValidateBakeAssociations(bake);
         int lightMapTextures = 0;
+        int foliageComponents = 0;
+        int foliageInstances = 0;
         int irrelevantLightReferences = 0;
         int replacedExistingComponents = 0;
         int excludedUnlitReceiverCount = 0;
@@ -102,6 +105,16 @@ public static class StaticLightingWriter
                 }
                 AddStreamingTextureInstances(file, streamingTextures);
             }
+
+            foreach (StaticLightingFoliageBake foliageBake in bake.FoliageComponents ?? [])
+            {
+                FoliageLighting.WriteComponent(foliageBake.Target.Component, foliageBake.Encoded, foliageBake.BakedLightGuids);
+                if (foliageBake.Target.File is { } foliageFile)
+                    foliageFile.IsDirty = true;
+                foliageComponents++;
+                foliageInstances += foliageBake.Target.Instances.Count;
+                irrelevantLightReferences += foliageBake.BakedLightGuids.Length;
+            }
         }
         finally
         {
@@ -113,6 +126,8 @@ public static class StaticLightingWriter
         return new StaticLightingWriteResult
         {
             ComponentCount = bake.Components.Count,
+            FoliageComponentCount = foliageComponents,
+            FoliageInstanceCount = foliageInstances,
             LightMapTextureCount = lightMapTextures,
             ShadowMapCount = 0,
             IrrelevantLightReferenceCount = irrelevantLightReferences,

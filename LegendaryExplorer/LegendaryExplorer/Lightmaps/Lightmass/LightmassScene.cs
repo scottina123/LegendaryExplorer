@@ -164,6 +164,9 @@ public abstract class LightmassMapping
     public (Vector3 Center, float Radius)? BoundingSphere => BoundsMin == BoundsMax ? null : ((BoundsMin + BoundsMax) / 2, Vector3.Distance(BoundsMin, BoundsMax) / 2);
 }
 
+/// <summary>One chunk of a <c>FoliageComponent</c>'s cooked <c>LitInstances</c> solved as a vertex-mapped proxy mesh.</summary>
+public sealed record LightmassFoliageTarget(ExportEntry Component, int FirstInstance, int InstanceCount, int TotalInstances);
+
 /// <summary>One LOD of a static mesh component: a Lightmass mesh instance, with a solve task when it has compatible precomputed output.</summary>
 public sealed class LightmassInstance : LightmassMapping
 {
@@ -178,6 +181,10 @@ public sealed class LightmassInstance : LightmassMapping
     public bool CastShadow, CastShadowAsTwoSided;
     /// <summary>bSelfShadowOnly: the mesh only shadows itself (GI_INSTANCE_SELFSHADOWONLY)</summary>
     public bool SelfShadowOnly;
+    /// <summary>bShouldSelfShadow in FStaticMeshStaticLightingMeshData; false for foliage proxy meshes so corners never self-occlude.</summary>
+    public bool ShouldSelfShadow = true;
+    /// <summary>bSampleVertices in FStaticLightingVertexMappingData; true for foliage proxy meshes so Lightmass samples each box corner directly.</summary>
+    public bool SampleVertices;
     public LightmassElementSettings Settings = new();
     public List<LightmassLight> RelevantLights = [];
     public List<LightmassMaterial> ElementMaterials = [];
@@ -185,7 +192,10 @@ public sealed class LightmassInstance : LightmassMapping
     public LightmapRef Target;
     /// <summary>An existing shadow-only receiver. Its lightmap stays LMT_None.</summary>
     public LightmapRef ShadowTarget;
-    public bool HasOutput => Target != null || ShadowTarget != null;
+    /// <summary>Non-null for a synthetic vertex-mapped proxy chunk representing a <c>FoliageComponent</c>'s instances.</summary>
+    public LightmassFoliageTarget FoliageTarget;
+    public bool IsFoliage => FoliageTarget != null;
+    public bool HasOutput => Target != null || ShadowTarget != null || FoliageTarget != null;
 
     public override IReadOnlyList<LightmapRef> Targets => Target == null ? [] : [Target];
     public override IReadOnlyList<LightmapRef> OutputTargets => ShadowTarget == null ? Targets : [ShadowTarget];
@@ -380,6 +390,7 @@ public sealed class LightmassSceneBuilder : IDisposable
     public PackageCache PackageCache => packageCache;
     readonly Dictionary<IMEPackage, MeshResolver> meshResolvers = new();
     readonly Dictionary<string, LightmassMesh> meshes = new(StringComparer.OrdinalIgnoreCase);
+    readonly List<LightmassMesh> foliageMeshes = [];
     readonly Dictionary<Guid, LightmassMaterial> materials = new();
     readonly Dictionary<string, MaterialInfo> materialInfos = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Every light GUID some lightmap in the levels lists (see <see cref="RelevantLights"/>).</summary>
@@ -487,6 +498,11 @@ public sealed class LightmassSceneBuilder : IDisposable
                 if (options.AssignmentPolicy == LightAssignmentPolicy.PreserveExistingAssignments)
                     vanillaIrrelevant.UnionWith(PrimitiveLightAssignments.IrrelevantLights(r));
             }
+            foreach (var fc in package.Exports.Where(e => !e.IsDefaultObject && e.ClassName == "FoliageComponent"))
+            {
+                if (fc.GetProperty<ArrayProperty<StructProperty>>("StaticallyIrrelevantLights") is { } irrel)
+                    foreach (var g in irrel) vanillaListed.Add(CommonStructs.GetGuid(g));
+            }
             foreach (var (guid, sdf) in PackageShadowMaps.Lights(package))
                 vanillaShadowed[guid] = vanillaShadowed.GetValueOrDefault(guid) || sdf;
         }
@@ -509,19 +525,24 @@ public sealed class LightmassSceneBuilder : IDisposable
             catch (Exception e) { scene.CountUnread($"BSP failed to load: {e.GetType().Name}"); log?.Invoke($"{package.FileNameNoExtension} BSP: {e.Message}"); }
             try { AddTerrains(package, level, levelId); }
             catch (Exception e) { scene.CountUnread($"terrain failed to load: {e.GetType().Name}"); log?.Invoke($"{package.FileNameNoExtension} terrain: {e.Message}"); }
+            try { AddFoliage(package, level, levelId, ref meshIndex); }
+            catch (Exception e) { scene.CountUnread($"foliage failed to load: {e.GetType().Name}"); log?.Invoke($"{package.FileNameNoExtension} foliage: {e.Message}"); }
         }
         ReportUnmatchedIncludedActors(log);
-        scene.Meshes = meshes.Values.ToList();
+        scene.Meshes = meshes.Values.Concat(foliageMeshes).ToList();
         scene.Materials = materials.Values.ToList();
         foreach (var light in scene.Lights) light.ReachesStaticGeometry = affectsSome.Contains(light);
         if (scene.Lights.Count(l => !l.ShadowOnly && !l.ReachesStaticGeometry) is > 0 and var unreached)
             log?.Invoke($"{unreached} {(unreached == 1 ? "light affects" : "lights affect")} none of the scene's meshes (lighting channels, radius, level), so they don't bounce light either.");
         foreach (var ((type, why), n) in relevance) scene.Report[$"relevance: {type} {why}"] = n;
         foreach (var (min, max) in scene.ImportanceVolumes) log?.Invoke($"importance volume {min} .. {max}");
-        log?.Invoke($"{scene.Instances.Count} mesh instances ({scene.Instances.Count(i => i.HasOutput)} to bake) of {scene.Meshes.Count} meshes, " +
+        int foliageChunks = scene.Instances.Count(i => i.IsFoliage);
+        int foliageInstances = scene.Instances.Where(i => i.IsFoliage).Sum(i => i.FoliageTarget.InstanceCount);
+        log?.Invoke($"{scene.Instances.Count - foliageChunks} mesh instances ({scene.Instances.Count(i => !i.IsFoliage && i.HasOutput)} to bake) of {meshes.Count} meshes, " +
                     $"{scene.BspMappings.Count} BSP mappings ({scene.BspMappings.Count(b => b.Lightmaps.Count > 0)} to bake), " +
-                    $"{scene.TerrainMappings.Count} terrain sections ({scene.TerrainMappings.Count(t => t.Target != null)} to bake), {scene.Materials.Count} materials, " +
-                    $"{scene.ImportanceVolumes.Count} importance volumes");
+                    $"{scene.TerrainMappings.Count} terrain sections ({scene.TerrainMappings.Count(t => t.Target != null)} to bake)" +
+                    (foliageChunks > 0 ? $", {foliageInstances:N0} foliage instances ({foliageChunks} {(foliageChunks == 1 ? "chunk" : "chunks")} to bake)" : "") +
+                    $", {scene.Materials.Count} materials, {scene.ImportanceVolumes.Count} importance volumes");
         return scene;
     }
 
@@ -1467,6 +1488,153 @@ public sealed class LightmassSceneBuilder : IDisposable
     {
         var local = mapping.Terrain.HeightField.LocalVertex(mapping.SectionBaseX + x, mapping.SectionBaseY + y);
         return Vector3.Transform(local - new Vector3(mapping.SectionBaseX, mapping.SectionBaseY, 0), mapping.LocalToWorld);
+    }
+
+    // ================= foliage =================
+
+    static readonly HashSet<Guid> EmptyGuids = [];
+
+    /// <summary>The level's <c>FoliageFactory</c> actors and their cooked <c>FoliageComponent</c>s.</summary>
+    internal static IEnumerable<(ExportEntry Component, ExportEntry Factory)> FoliageComponentsWithOwners(IMEPackage package, Level level)
+    {
+        var seen = new HashSet<ExportEntry>();
+        foreach (int u in level.Actors)
+        {
+            if (u == 0 || !package.TryGetUExport(u, out var actor) || actor.ClassName != "FoliageFactory") continue;
+            if (actor.GetProperty<ArrayProperty<StructProperty>>("Meshes") is { } meshEntries)
+            {
+                foreach (var entry in meshEntries)
+                {
+                    if (entry.GetProp<ObjectProperty>("Component") is { Value: > 0 } compProp
+                        && package.TryGetUExport(compProp.Value, out var comp)
+                        && !comp.IsDefaultObject && comp.ClassName == "FoliageComponent" && seen.Add(comp))
+                    {
+                        yield return (comp, actor);
+                    }
+                }
+            }
+            foreach (var child in actor.GetChildren().OfType<ExportEntry>())
+            {
+                if (!child.IsDefaultObject && child.ClassName == "FoliageComponent" && seen.Add(child))
+                    yield return (child, actor);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Exports each <c>FoliageComponent</c>'s cooked <c>LitInstances</c> as vertex-mapped proxy chunks
+    /// (8 bounding-box corner vertices per instance, <c>bSampleVertices = true</c>, non-shadow-casting) so both UDK's
+    /// <c>UnrealLightmass.exe</c> and LEX's local solver compute per-instance static lighting with full scene shadowing and GI.
+    /// </summary>
+    void AddFoliage(IMEPackage package, Level level, int levelId, ref int meshIndex)
+    {
+        string levelName = package.FileNameNoExtension;
+        var resolver = Resolver(package);
+        foreach (var (component, factory) in FoliageComponentsWithOwners(package, level))
+        {
+            if (IsContextOnly(package, component, factory)) continue;
+            var props = Properties(component);
+            if (props.GetProp<BoolProperty>("bUsePrecomputedShadows") is { Value: false } || !LightAssignment.AcceptsLights(props))
+            {
+                scene.Count("foliage: without static lighting");
+                continue;
+            }
+            var instances = FoliageLighting.ReadInstances(props);
+            if (instances.Count == 0)
+            {
+                scene.Count("foliage: no cooked instances");
+                continue;
+            }
+
+            BoxSphereBounds meshBounds = new() { Origin = new Vector3(0, 0, 16), BoxExtent = new Vector3(16, 16, 16), SphereRadius = 28 };
+            IEntry fallbackMaterial = null;
+            var (meshProp, meshPropertyPackage) = EffectiveLightingProperties.Reference(component, "InstanceStaticMesh", packageCache, props);
+            if (meshProp is { Value: not 0 })
+            {
+                var meshEntry = meshPropertyPackage.GetEntry(meshProp.Value);
+                var (meshExport, staticMesh) = resolver.Get(meshEntry);
+                if (staticMesh != null)
+                {
+                    if (staticMesh.Bounds.BoxExtent.LengthSquared() > 0f) meshBounds = staticMesh.Bounds;
+                    if (staticMesh.LODModels is { Length: > 0 } && staticMesh.LODModels[0].Elements is { Length: > 0 }
+                        && staticMesh.LODModels[0].Elements[0].Material != 0)
+                        fallbackMaterial = meshExport.FileRef.GetEntry(staticMesh.LODModels[0].Elements[0].Material);
+                }
+            }
+
+            IEntry materialEntry = props.GetProp<ObjectProperty>("Material") is { Value: not 0 } matProp
+                ? package.GetEntry(matProp.Value)
+                : fallbackMaterial;
+            var settings = LightmassElementSettings.From(props.GetProp<StructProperty>("LightmassSettings"), scene.World.EmissiveBoost);
+            settings.TwoSidedLighting = true; // Matches UE3 FFoliageStaticLightingMesh (bTwoSidedMaterial = TRUE)
+            var material = GetMaterial(materialEntry, settings.DiffuseBoost);
+            var channels = LightingChannels.FromProperty(props.GetProp<StructProperty>("LightingChannels"), default, isInitialized: false, LightingChannels.StaticPrimitiveDefault);
+            bool usesEnvironment = EffectiveLightingProperties.UsesLightEnvironment(component, props, factory, packageCache, out _);
+            var primitive = new LightPrimitiveSettings(channels, levelName,
+                AcceptsDynamicLights: props.GetProp<BoolProperty>("bAcceptsDynamicLights") is not { Value: false },
+                UsesLightEnvironment: usesEnvironment,
+                ForceDirectLightMap: true);
+
+            LightMap vanillaFoliageLightMap = null;
+            if (props.GetProp<ArrayProperty<StructProperty>>("StaticallyIrrelevantLights") is { Count: > 0 } vanillaIrrel)
+                vanillaFoliageLightMap = new LightMap_1D { LightMapType = ELightMapType.LMT_1D, LightGuids = vanillaIrrel.Select(CommonStructs.GetGuid).ToArray() };
+
+            for (int first = 0; first < instances.Count; first += FoliageLighting.MaxInstancesPerChunk)
+            {
+                int count = Math.Min(FoliageLighting.MaxInstancesPerChunk, instances.Count - first);
+                var (proxyMesh, min, max) = FoliageLighting.BuildProxyStaticMesh(instances, first, count, meshBounds);
+                var lightmassMesh = new LightmassMesh
+                {
+                    Guid = FoliageProxyGuid(component, first, proxyMesh.LODModels[0]),
+                    Export = component,
+                    Mesh = proxyMesh,
+                    LightMapCoordinateIndex = 0,
+                };
+                foliageMeshes.Add(lightmassMesh);
+
+                // Foliage only receives direct lightmap + bounce (no shadow maps).
+                var relevant = RelevantLights(BoundsOf(min, max), vanillaFoliageLightMap, EmptyGuids, primitive, record: true)
+                    .Where(l => !l.ShadowOnly)
+                    .ToList();
+
+                var instance = new LightmassInstance
+                {
+                    Guid = Guid.NewGuid(),
+                    Component = component,
+                    LodIndex = 0,
+                    Mesh = lightmassMesh,
+                    LocalToWorld = Matrix4x4.Identity,
+                    BoundsMin = min,
+                    BoundsMax = max,
+                    MeshIndex = meshIndex++,
+                    LevelId = levelId,
+                    CastShadow = false,
+                    CastShadowAsTwoSided = false,
+                    SelfShadowOnly = false,
+                    ShouldSelfShadow = false,
+                    SampleVertices = true,
+                    Settings = settings,
+                    RelevantLights = relevant,
+                    ElementMaterials = [material],
+                    FoliageTarget = new LightmassFoliageTarget(component, first, count, instances.Count),
+                };
+                scene.Instances.Add(instance);
+                scene.Count("mapping: foliage");
+            }
+            RecordMatchedIncludedActors(package, component, factory);
+        }
+    }
+
+    static Guid FoliageProxyGuid(ExportEntry component, int firstInstance, StaticMeshRenderData lod)
+    {
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        hash.AppendData(System.Text.Encoding.UTF8.GetBytes($"foliage|{component.FileRef.FilePath}|{component.InstancedFullPath}|{firstInstance}|{lod.NumVertices}"));
+        hash.AppendData(System.Runtime.InteropServices.MemoryMarshal.AsBytes(lod.PositionVertexBuffer.VertexData.AsSpan()));
+        foreach (var v in lod.VertexBuffer.VertexData)
+        {
+            hash.AppendData([v.TangentX.X, v.TangentX.Y, v.TangentX.Z, v.TangentX.W, v.TangentZ.X, v.TangentZ.Y, v.TangentZ.Z, v.TangentZ.W]);
+        }
+        return LightmassFormat.HashGuid(Convert.ToHexString(hash.GetHashAndReset()));
     }
 
     static (int, int)? TextureSize(IMEPackage package, int texture)

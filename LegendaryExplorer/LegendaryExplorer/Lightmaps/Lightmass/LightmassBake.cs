@@ -105,6 +105,7 @@ public sealed class LightmassBakeResult
     public Dictionary<IMEPackage, LightmapRewriter.Summary> Rewrites = new();
     public Dictionary<IMEPackage, LightmassShadowMapWriter.Summary> ShadowMaps = new();
     public Dictionary<IMEPackage, DecalReceiverLighting.Summary> Decals = new();
+    public Dictionary<IMEPackage, FoliageLightingWriter.Summary> Foliage = new();
     public Dictionary<string, int> KeptOriginal = new();
     /// <summary>Levels that had marks of what's changed since their last bake, which the bake cleared: they're saved even if no lightmap of theirs changed</summary>
     public HashSet<IMEPackage> ClearedMarks = [];
@@ -547,7 +548,10 @@ public static class LightmassBake
         early?.Wait();
         using var ownSource = early == null ? new LightmassBakeSource(scene, result.Results) : null;
         var source = early?.Source ?? ownSource;
-        var packages = scene.Mappings.Where(m => result.Results.ContainsKey(m.Guid)).SelectMany(m => m.OutputTargets).Select(t => t.Owner.FileRef).Distinct().ToList();
+        var packages = scene.Mappings.Where(m => result.Results.ContainsKey(m.Guid))
+            .SelectMany(m => m.OutputTargets.Select(t => t.Owner.FileRef)
+                .Concat(m is LightmassInstance { FoliageTarget: { } f } ? [f.Component.FileRef] : []))
+            .Distinct().ToList();
         var tfc = new TfcWriter(tfcDirectory, settings.TfcName, append: true, sourcePackages: packages,
             copiedCacheSource: settings.CopiedCacheSource);
         result.TfcPath = tfc.FilePath;
@@ -575,6 +579,9 @@ public static class LightmassBake
             string decalTime = Lap();
             if (decals.Receivers > 0 || decals.Problems.Count > 0) log($"{package.FileNameNoExtension}: {LightmassBakeReport.DecalLine(decals)} ({decalTime})");
             foreach (string problem in decals.Problems) log(problem);
+            var foliage = result.Foliage[package] = FoliageLightingWriter.Write(package, scene, result.Results);
+            string foliageTime = Lap();
+            if (foliage.Components > 0 || foliage.Skipped > 0) log($"{package.FileNameNoExtension}: {LightmassBakeReport.FoliageLine(foliage)} ({foliageTime})");
         }
         step.Restart();
         tfc.PreserveUnwrittenTextures(packages);
@@ -582,13 +589,17 @@ public static class LightmassBake
         foreach (var (why, n) in source.Report) result.KeptOriginal[why] = n;
         // A lightmap of a level's own that a mapping Lightmass failed or delivered nothing for, or whose result couldn't be applied
         var unfinished = source.Unfinished
-            .Concat(scene.Mappings.Where(m => !result.Results.ContainsKey(m.Guid)).SelectMany(m => m.OutputTargets).Select(t => t.Owner.FileRef)).ToHashSet();
+            .Concat(scene.Mappings.Where(m => !result.Results.ContainsKey(m.Guid))
+                .SelectMany(m => m.OutputTargets.Select(t => t.Owner.FileRef)
+                    .Concat(m is LightmassInstance { FoliageTarget: { } f } ? [f.Component.FileRef] : [])))
+            .Concat(result.Foliage.Where(kv => kv.Value.Incomplete).Select(kv => kv.Key))
+            .ToHashSet();
         result.ClearedMarks.UnionWith(ClearMarks(levels, settings.Scene.ContextOnly, scene.UnreadPrimitives > 0, unfinished, log, scene.SubsetBaked));
     }
 
     /// <summary>The static meshes whose LOD 0 got new lighting, each with its mesh's LOD 0: their decals copy it (<see cref="DecalReceiverLighting"/>)</summary>
     static Dictionary<ExportEntry, StaticMeshRenderData> DecalReceivers(LightmassScene scene, IMEPackage package, LightmapRewriter.Summary summary) =>
-        scene.Instances.Where(i => i.LodIndex == 0 && i.Spline == null && i.Component.FileRef == package
+        scene.Instances.Where(i => !i.IsFoliage && i.LodIndex == 0 && i.Spline == null && i.Component.FileRef == package
                 && (summary.AppliedLightmaps.Contains((i.Component, "LOD0")) || summary.ShadowOnlyAllocations.Contains((i.Component, "LOD0"))))
             .ToDictionary(i => i.Component, i => i.Mesh.Mesh.LODModels[0]);
 
@@ -637,6 +648,10 @@ public static class LightmassBakeReport
         (s.UnknownMaterials > 0 ? $" ({s.UnknownMaterials} decals' materials couldn't be found, so they were taken to be lit)" : "") +
         (s.Problems.Count > 0 ? $" ({s.Problems.Count} left as they were)" : "");
 
+    public static string FoliageLine(FoliageLightingWriter.Summary s) =>
+        $"{s.Components} foliage {(s.Components == 1 ? "component" : "components")} ({s.Instances:N0} {(s.Instances == 1 ? "instance" : "instances")})" +
+        (s.Skipped > 0 ? $" ({s.Skipped} skipped: missing or invalid results)" : "");
+
     public static string LightmapLine(LightmapRewriter.Summary s) =>
         $"{s.Allocations} texture lightmaps in {s.TextureSets} atlases, {s.VertexLightmaps} vertex lightmaps" +
         (s.AllocatedLightmaps > 0 ? $" ({s.AllocatedLightmaps} newly allocated)" : "") +
@@ -658,6 +673,7 @@ public static class LightmassBakeReport
             lines.Add($"{package.FileNameNoExtension}: {LightmapLine(summary)}");
             if (result.ShadowMaps.TryGetValue(package, out var shadows)) lines.Add($"    {ShadowLine(shadows)}");
             if (result.Decals.TryGetValue(package, out var decals) && (decals.Receivers > 0 || decals.Problems.Count > 0)) lines.Add($"    {DecalLine(decals)}");
+            if (result.Foliage.TryGetValue(package, out var foliage) && (foliage.Components > 0 || foliage.Skipped > 0)) lines.Add($"    {FoliageLine(foliage)}");
         }
         if (result.KeptOriginal.Count > 0)
             lines.Add($"Kept their original lighting: {string.Join(", ", result.KeptOriginal.Select(k => $"{k.Value} {k.Key}"))}.");
