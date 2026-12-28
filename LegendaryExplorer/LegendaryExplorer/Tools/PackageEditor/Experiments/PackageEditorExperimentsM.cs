@@ -820,6 +820,63 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
         public static bool CanShiftInterpTrackMove(IEntry entry) =>
             entry is ExportEntry { IsDefaultObject: false } export && export.IsA("InterpTrackMove");
 
+        public static ExportEntry FindOwningInterpData(ExportEntry export)
+        {
+            for (IEntry current = export; current is ExportEntry currentExport; current = currentExport.Parent)
+            {
+                if (currentExport.ClassName == "InterpData")
+                {
+                    return currentExport;
+                }
+            }
+
+            return null;
+        }
+
+        public static List<ExportEntry> GetInterpTrackMovesForInterpData(ExportEntry interpData)
+        {
+            if (interpData?.FileRef is null)
+            {
+                return [];
+            }
+
+            return interpData.FileRef.Exports
+                .Where(exp => CanShiftInterpTrackMove(exp) && exp.IsDescendantOf(interpData))
+                .ToList();
+        }
+
+        public static List<ExportEntry> ShiftInterpTrackMoves(IEnumerable<ExportEntry> trackMoves, ShiftInterpTrackParameters parameters)
+        {
+            var shifted = new List<ExportEntry>();
+            if (trackMoves == null || parameters == null)
+            {
+                return shifted;
+            }
+
+            var seen = new HashSet<int>();
+            foreach (ExportEntry trackMove in trackMoves)
+            {
+                if (!CanShiftInterpTrackMove(trackMove) || !seen.Add(trackMove.UIndex))
+                {
+                    continue;
+                }
+
+                if (!parameters.IncludeAnchorObjectMoves)
+                {
+                    EnumProperty moveFrame = trackMove.GetProperty<EnumProperty>("MoveFrame");
+                    if (moveFrame != null && moveFrame.Value == "IMF_AnchorObject")
+                    {
+                        continue;
+                    }
+                }
+
+                ShiftInterpTrackMove(trackMove, parameters);
+                shifted.Add(trackMove);
+            }
+
+            return shifted;
+        }
+
         public static bool PromptAndShiftInterpTrackMove(ExportEntry interpTrackMove, Window owner = null)
         {
             if (!CanShiftInterpTrackMove(interpTrackMove))

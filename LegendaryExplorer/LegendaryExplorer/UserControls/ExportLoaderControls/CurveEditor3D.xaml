@@ -954,8 +954,10 @@
                                 ToolTip="Add a keyframe to only the selected TrackMove"/>
                         <Button Content="Delete Selected Key" Click="DeleteKeyframe_Click" Margin="0,0,4,4"
                                 ToolTip="Delete the selected keyframe from only the selected TrackMove"/>
-                        <Button Content="Shift Selected Track..." Click="ShiftInterpTrack_Click" Margin="0,0,4,4"
+                        <Button x:Name="ShiftSelectedTrackButton" Content="Shift Selected Track..." Click="ShiftInterpTrack_Click" Margin="0,0,4,4"
                                 ToolTip="Shift only the selected TrackMove"/>
+                        <Button x:Name="ShiftAllTracksButton" Content="Shift All Tracks..." Click="ShiftAllInterpTracks_Click" Margin="0,0,4,4"
+                                ToolTip="Shift all InterpTrackMoves in this InterpData (or package if none)"/>
                     </WrapPanel>
                     <ListBox x:Name="KeyframeList" Margin="0,4,0,10" MaxHeight="220"
                              SelectionChanged="KeyframeList_SelectionChanged"

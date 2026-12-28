@@ -10439,7 +10439,7 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             return;
         }
 
-        var dialog = new ShiftInterpTrackDialog
+        var dialog = new ShiftInterpTrackDialog(includeTimeOffset: true, includeAnchorObjectMoves: false, "Shift Selected InterpTrackMove")
         {
             Owner = Window.GetWindow(this)
         };
@@ -10448,10 +10448,163 @@ public sealed partial class CurveEditor3D : ExportLoaderControl, IActorEditorCon
             return;
         }
 
+        ShiftSelectedInterpTrackMove(dialog.Parameters);
+    }
+
+    internal bool ShiftSelectedInterpTrackMove(ShiftInterpTrackParameters parameters)
+    {
+        if (parameters is null || ActiveTrackMoveExport is not { } activeExport || !PackageEditorExperimentsM.CanShiftInterpTrackMove(activeExport))
+        {
+            return false;
+        }
+
+        if (!ActiveModel.AutoCommit && ActiveModel.HasPendingChanges)
+        {
+            ActiveModel.CommitChanges();
+        }
+
         float selectedTime = SelectedKeyframe?.Time ?? 0f;
-        PackageEditorExperimentsM.ShiftInterpTrackMove(activeExport, dialog.Parameters);
-        ReloadCurrentExport(selectedTime + dialog.Parameters.TimeOffset);
+        PackageEditorExperimentsM.ShiftInterpTrackMove(activeExport, parameters);
+        MarkActiveDialoguePackageEdit(activeExport);
+        if (isDialogueConversationPreview)
+        {
+            BuildDialogueRuntimeActorSnapshots();
+        }
+        ReloadCurrentExport(selectedTime + parameters.TimeOffset);
         SceneStatus = $"Shifted {ActiveModel.Keyframes.Count} trajectory keyframe(s); {levelPaths.Count} level backdrop file(s).";
+        return true;
+    }
+
+    private void ShiftAllInterpTracks_Click(object sender, RoutedEventArgs e)
+    {
+        StopPlayback();
+        IReadOnlyList<ExportEntry> targetTracks = GetAllShiftableTrackMoves();
+        if (targetTracks.Count == 0)
+        {
+            return;
+        }
+
+        var dialog = new ShiftInterpTrackDialog(includeTimeOffset: true, includeAnchorObjectMoves: true, "Shift All InterpTrackMoves")
+        {
+            Owner = Window.GetWindow(this)
+        };
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        ShiftAllInterpTrackMoves(dialog.Parameters);
+    }
+
+    internal IReadOnlyList<ExportEntry> GetAllShiftableTrackMoves()
+    {
+        var targets = new List<ExportEntry>();
+        var seen = new HashSet<int>();
+
+        void AddIfShiftable(ExportEntry candidate)
+        {
+            if (PackageEditorExperimentsM.CanShiftInterpTrackMove(candidate) && seen.Add(candidate.UIndex))
+            {
+                targets.Add(candidate);
+            }
+        }
+
+        foreach (TrackMovePlaybackOption option in availableTrackMoves)
+        {
+            AddIfShiftable(option.TrackMove);
+        }
+
+        ExportEntry activeExport = ActiveTrackMoveExport;
+        AddIfShiftable(activeExport);
+
+        ExportEntry interpData = PackageEditorExperimentsM.FindOwningInterpData(activeExport)
+            ?? MapDialogueExportToWorkingPackage(dialogueNodePreview?.Node.InterpData);
+        if (interpData is not null)
+        {
+            foreach (ExportEntry trackMove in PackageEditorExperimentsM.GetInterpTrackMovesForInterpData(interpData))
+            {
+                AddIfShiftable(trackMove);
+            }
+        }
+        else if (activeExport?.FileRef is { } pcc)
+        {
+            foreach (ExportEntry trackMove in pcc.Exports.Where(PackageEditorExperimentsM.CanShiftInterpTrackMove))
+            {
+                AddIfShiftable(trackMove);
+            }
+        }
+
+        return targets;
+    }
+
+    internal int ShiftAllInterpTrackMoves(ShiftInterpTrackParameters parameters)
+    {
+        if (parameters is null)
+        {
+            return 0;
+        }
+
+        IReadOnlyList<ExportEntry> targetTracks = GetAllShiftableTrackMoves();
+        if (targetTracks.Count == 0)
+        {
+            return 0;
+        }
+
+        foreach (TrackMovePlaybackOption option in availableTrackMoves)
+        {
+            if (option.Model is { AutoCommit: false, HasPendingChanges: true })
+            {
+                option.Model.CommitChanges();
+            }
+        }
+        if (!ActiveModel.AutoCommit && ActiveModel.HasPendingChanges)
+        {
+            ActiveModel.CommitChanges();
+        }
+
+        float selectedTime = SelectedKeyframe?.Time ?? 0f;
+        List<ExportEntry> shiftedTracks = PackageEditorExperimentsM.ShiftInterpTrackMoves(targetTracks, parameters);
+        if (shiftedTracks.Count == 0)
+        {
+            SceneStatus = $"Shifted 0 InterpTrackMove track(s); {levelPaths.Count} level backdrop file(s).";
+            return 0;
+        }
+
+        var shiftedUIndexes = shiftedTracks.Select(track => track.UIndex).ToHashSet();
+        foreach (TrackMovePlaybackOption option in availableTrackMoves)
+        {
+            if (option.TrackMove is not null
+                && shiftedUIndexes.Contains(option.TrackMove.UIndex)
+                && option.Model is not null
+                && !ReferenceEquals(option.Model, ActiveModel))
+            {
+                option.Model.Load(option.TrackMove);
+            }
+        }
+
+        foreach (ExportEntry shiftedTrack in shiftedTracks)
+        {
+            MarkActiveDialoguePackageEdit(shiftedTrack);
+        }
+
+        if (isDialogueConversationPreview)
+        {
+            BuildDialogueRuntimeActorSnapshots();
+        }
+
+        if (ActiveTrackMoveExport is { } activeExport && shiftedUIndexes.Contains(activeExport.UIndex))
+        {
+            ReloadCurrentExport(selectedTime + parameters.TimeOffset);
+        }
+        else
+        {
+            trajectorySamplesDirty = true;
+            RefreshKeyframePanel();
+            SceneViewer.MarkRenderDirty();
+        }
+
+        SceneStatus = $"Shifted {shiftedTracks.Count} InterpTrackMove track(s); {levelPaths.Count} level backdrop file(s).";
+        return shiftedTracks.Count;
     }
 
     private void ApplyPosTrackInterpModeToAll_Click(object sender, RoutedEventArgs e)

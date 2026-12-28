@@ -6,7 +6,9 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
 using ClosedXML.Excel;
+using LegendaryExplorer.Dialogs;
 using LegendaryExplorer.Misc;
+using LegendaryExplorer.Tools.PackageEditor.Experiments;
 using LegendaryExplorer.UserControls.SharedToolControls;
 using LegendaryExplorer.UserControls.SharedToolControls.Curves;
 using LegendaryExplorerCore.Gammtek.Extensions;
@@ -77,6 +79,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             TrackList.ItemsSource = InterpCurveTracks;
             CurrentExportName_TextBlock.Text = name;
             btnClamped.Visibility = game is MEGame.ME1 or MEGame.ME2 ? Visibility.Collapsed : Visibility.Visible;
+            UpdateShiftTrackMoveButtonVisibility();
             commitCurve = commit;
             if (InterpCurveTracks.SelectMany(track => track.Curves).FirstOrDefault() is { } first) first.IsSelected = true;
             graph.Paint(true);
@@ -115,6 +118,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     MEGame.ME2 => Visibility.Collapsed,
                     _ => Visibility.Visible
                 };
+                UpdateShiftTrackMoveButtonVisibility();
 
             }
         }
@@ -469,6 +473,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             InterpCurveTracks = null;
             CurrentLoadedExport = null;
             CurrentExportName_TextBlock.Text = null;
+            UpdateShiftTrackMoveButtonVisibility();
         }
 
         public override bool CanParse(ExportEntry exportEntry)
@@ -500,6 +505,128 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
             graph.Clear();
             graph.Dispose();
+        }
+
+        private void UpdateShiftTrackMoveButtonVisibility()
+        {
+            bool canShift = PackageEditorExperimentsM.CanShiftInterpTrackMove(CurrentLoadedExport);
+            Visibility visibility = canShift ? Visibility.Visible : Visibility.Collapsed;
+            ShiftTrackMove_Button.Visibility = visibility;
+            ShiftAllTrackMoves_Button.Visibility = visibility;
+
+            if (canShift)
+            {
+                bool hasOwningInterpData = PackageEditorExperimentsM.FindOwningInterpData(CurrentLoadedExport) is not null;
+                ShiftAllTrackMoves_Button.ToolTip = hasOwningInterpData
+                    ? "Shift all InterpTrackMoves in this InterpData"
+                    : "Shift all InterpTrackMoves in this package";
+            }
+        }
+
+        private void ShiftTrackMove_Click(object sender, RoutedEventArgs e)
+        {
+            if (!PackageEditorExperimentsM.CanShiftInterpTrackMove(CurrentLoadedExport))
+            {
+                return;
+            }
+
+            var dialog = new ShiftInterpTrackDialog(includeTimeOffset: true, includeAnchorObjectMoves: false, "Shift Selected InterpTrackMove")
+            {
+                Owner = Window.GetWindow(this)
+            };
+            if (dialog.ShowDialog() != true)
+            {
+                return;
+            }
+
+            ShiftCurrentTrackMove(dialog.Parameters);
+        }
+
+        internal bool ShiftCurrentTrackMove(ShiftInterpTrackParameters parameters)
+        {
+            if (parameters is null || !PackageEditorExperimentsM.CanShiftInterpTrackMove(CurrentLoadedExport))
+            {
+                return false;
+            }
+
+            PackageEditorExperimentsM.ShiftInterpTrackMove(CurrentLoadedExport, parameters);
+            ReloadLoadedExportPreservingSelection();
+            return true;
+        }
+
+        private void ShiftAllTrackMoves_Click(object sender, RoutedEventArgs e)
+        {
+            if (!PackageEditorExperimentsM.CanShiftInterpTrackMove(CurrentLoadedExport))
+            {
+                return;
+            }
+
+            var dialog = new ShiftInterpTrackDialog(includeTimeOffset: true, includeAnchorObjectMoves: true, "Shift All InterpTrackMoves")
+            {
+                Owner = Window.GetWindow(this)
+            };
+            if (dialog.ShowDialog() != true)
+            {
+                return;
+            }
+
+            ShiftAllTrackMoves(dialog.Parameters);
+        }
+
+        internal int ShiftAllTrackMoves(ShiftInterpTrackParameters parameters)
+        {
+            if (parameters is null || !PackageEditorExperimentsM.CanShiftInterpTrackMove(CurrentLoadedExport))
+            {
+                return 0;
+            }
+
+            ExportEntry interpData = PackageEditorExperimentsM.FindOwningInterpData(CurrentLoadedExport);
+            IReadOnlyList<ExportEntry> targets = interpData is not null
+                ? PackageEditorExperimentsM.GetInterpTrackMovesForInterpData(interpData)
+                : CurrentLoadedExport.FileRef.Exports.Where(PackageEditorExperimentsM.CanShiftInterpTrackMove).ToList();
+
+            List<ExportEntry> shiftedTracks = PackageEditorExperimentsM.ShiftInterpTrackMoves(targets, parameters);
+            if (shiftedTracks.Any(track => track.UIndex == CurrentLoadedExport.UIndex))
+            {
+                ReloadLoadedExportPreservingSelection();
+            }
+
+            return shiftedTracks.Count;
+        }
+
+        private void ReloadLoadedExportPreservingSelection()
+        {
+            if (CurrentLoadedExport is null)
+            {
+                return;
+            }
+
+            string selectedTrackName = null;
+            string selectedCurveName = graph.SelectedCurve?.Name;
+            if (InterpCurveTracks != null && graph.SelectedCurve != null)
+            {
+                selectedTrackName = InterpCurveTracks
+                    .FirstOrDefault(track => track.Curves.Contains(graph.SelectedCurve))?.Name;
+            }
+
+            graph.Clear();
+            Load();
+
+            Curve curveToSelect = null;
+            if (selectedTrackName != null && selectedCurveName != null)
+            {
+                curveToSelect = InterpCurveTracks
+                    .FirstOrDefault(track => track.Name == selectedTrackName)?
+                    .Curves.FirstOrDefault(curve => curve.Name == selectedCurveName);
+            }
+            curveToSelect ??= InterpCurveTracks.SelectMany(track => track.Curves).FirstOrDefault();
+
+            if (curveToSelect != null)
+            {
+                curveToSelect.IsSelected = true;
+                graph.SelectedCurve = curveToSelect;
+            }
+            graph.Paint(true);
         }
 
         private void ImportFromExcel_Click(object sender, RoutedEventArgs e)

@@ -82,6 +82,14 @@
                     <RadioButton x:Name="btnBreak" Click="btnInterpMode_Click" Content="Break"/>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="ShiftTrackMove_Button" Margin="5,2,0,2" Padding="8,2" Content="Shift Track..."
+                            Click="ShiftTrackMove_Click" Visibility="Collapsed"
+                            Foreground="#FFC9C9C9" Background="#FF323232" BorderBrush="#FF606060" VerticalAlignment="Center"
+                            ToolTip="Shift position, rotation, and time offsets for this InterpTrackMove"/>
+                    <Button x:Name="ShiftAllTrackMoves_Button" Margin="5,2,0,2" Padding="8,2" Content="Shift All..."
+                            Click="ShiftAllTrackMoves_Click" Visibility="Collapsed"
+                            Foreground="#FFC9C9C9" Background="#FF323232" BorderBrush="#FF606060" VerticalAlignment="Center"
+                            ToolTip="Shift all InterpTrackMoves in this InterpData (or package if none)"/>
                     <Button Margin="5,0,0,0" Grid.Column="2" Name="ImportFromExcel_Button" Padding="5,0" Click="ImportFromExcel_Click" ToolTip="Import curves from excel" Background="#FF323232" BorderBrush="Transparent">
                         <StackPanel Orientation="Horizontal">
                             <Image Source="/Resources/Images/excel.png" Width="16" Height="16" Margin="0,0,2,0"/>
