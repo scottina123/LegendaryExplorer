@@ -307,13 +307,34 @@ public class DevShellIntegrationTests
 
             // A stale x64 dependency intermediate DLL older than its own source file must invalidate the fast path
             // even if LegendaryExplorer.dll itself is newer than the dependency source file.
-            string coreX64IntermediateDll = Path.Combine(coreDir, "obj", "x64", "Debug", "net10.0", "LegendaryExplorerCore.dll");
-            Directory.CreateDirectory(Path.GetDirectoryName(coreX64IntermediateDll)!);
+            string coreX64IntermediateDir = Path.Combine(coreDir, "obj", "x64", "Debug", "net10.0");
+            string coreX64IntermediateDll = Path.Combine(coreX64IntermediateDir, "LegendaryExplorerCore.dll");
+            Directory.CreateDirectory(coreX64IntermediateDir);
             File.WriteAllText(coreX64IntermediateDll, "stale-dll");
             File.SetLastWriteTimeUtc(coreX64IntermediateDll, t1.AddMinutes(-5));
             Assert.IsFalse(LexBuilder.AreDependencyProjectsUpToDate(paths), "A stale x64 dependency DLL older than its source must rebuild project references.");
             File.SetLastWriteTimeUtc(coreX64IntermediateDll, t2);
             Assert.IsTrue(LexBuilder.AreDependencyProjectsUpToDate(paths), "Up-to-date x64 dependency DLL should allow fast path.");
+
+            // Older reference assemblies (ref/ and refint/) are expected after implementation-only edits because MSBuild
+            // skips rewriting ref\<Assembly>.dll when public metadata does not change; they must not force dependency rebuilds.
+            string coreRefDll = Path.Combine(coreX64IntermediateDir, "ref", "LegendaryExplorerCore.dll");
+            string coreRefIntDll = Path.Combine(coreX64IntermediateDir, "refint", "LegendaryExplorerCore.dll");
+            Directory.CreateDirectory(Path.GetDirectoryName(coreRefDll)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(coreRefIntDll)!);
+            File.WriteAllText(coreRefDll, "old-ref-dll");
+            File.WriteAllText(coreRefIntDll, "old-refint-dll");
+            File.SetLastWriteTimeUtc(coreRefDll, t1.AddMinutes(-10));
+            File.SetLastWriteTimeUtc(coreRefIntDll, t1.AddMinutes(-10));
+            Assert.IsTrue(LexBuilder.AreDependencyProjectsUpToDate(paths), "Older reference assemblies under ref/ or refint/ must not invalidate an up-to-date implementation DLL.");
+
+            // Conversely, newer reference assemblies must not mask a stale implementation DLL.
+            File.SetLastWriteTimeUtc(coreRefDll, t2);
+            File.SetLastWriteTimeUtc(coreRefIntDll, t2);
+            File.SetLastWriteTimeUtc(coreX64IntermediateDll, t1.AddMinutes(-5));
+            Assert.IsFalse(LexBuilder.AreDependencyProjectsUpToDate(paths), "Newer ref/refint DLLs must not mask a stale implementation DLL.");
+            File.SetLastWriteTimeUtc(coreX64IntermediateDll, t2);
+            Assert.IsTrue(LexBuilder.AreDependencyProjectsUpToDate(paths), "Restored up-to-date implementation DLL should allow fast path again.");
 
             File.SetLastWriteTimeUtc(texSrc, oldNativeTime.AddMinutes(1));
             Assert.IsFalse(LexBuilder.AreDependencyProjectsUpToDate(paths), "Editing a native C++ source file must rebuild project references.");

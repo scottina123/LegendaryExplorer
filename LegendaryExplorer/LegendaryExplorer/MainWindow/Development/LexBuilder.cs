@@ -242,10 +242,15 @@ namespace LegendaryExplorer.MainWindow.Development
         }
 
         private static readonly Regex ProjectReferenceRegex = new(@"<ProjectReference\s+[^>]*Include\s*=\s*""([^""]+\.csproj)""", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex AssemblyNameRegex = new(@"<AssemblyName>\s*([^<$]+?)\s*</AssemblyName>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex SolutionProjectEntryRegex = new(@"^Project\(""[^""]+""\)\s*=\s*""[^""]+""\s*,\s*""([^""]+)""\s*,\s*""(\{[0-9A-Fa-f\-]+\})""", RegexOptions.Compiled | RegexOptions.Multiline);
         private static readonly HashSet<string> IgnoredSourceDirectories = new(StringComparer.OrdinalIgnoreCase)
         {
             "bin", "obj", ".git", ".vs", "x64", "packages", "node_modules"
+        };
+        private static readonly HashSet<string> IgnoredIntermediateSubdirectories = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "ref", "refint"
         };
 
         /// <summary>
@@ -334,8 +339,8 @@ namespace LegendaryExplorer.MainWindow.Development
         private static DateTime? TryGetDependencyIntermediateWriteTimeUtc(string projectFile, string configuration)
         {
             string projectDir = Path.GetDirectoryName(projectFile);
-            string projectName = Path.GetFileNameWithoutExtension(projectFile);
-            if (string.IsNullOrWhiteSpace(projectDir) || string.IsNullOrWhiteSpace(projectName)) return null;
+            string assemblyName = ReadAssemblyName(projectFile);
+            if (string.IsNullOrWhiteSpace(projectDir) || string.IsNullOrWhiteSpace(assemblyName)) return null;
 
             // Prefer x64 intermediate output (matching LEX's x64 build), falling back to platform-neutral obj\<Config>
             // for AnyCPU projects like BinarySerializer / ME3Tweaks.Wwiser.
@@ -345,11 +350,12 @@ namespace LegendaryExplorer.MainWindow.Development
                 Path.Combine(projectDir, "obj", configuration),
             };
 
+            string assemblyFileName = $"{assemblyName}.dll";
             foreach (string root in candidateRoots)
             {
                 if (!Directory.Exists(root)) continue;
                 DateTime? oldestMatch = null;
-                foreach (string dll in Directory.EnumerateFiles(root, $"{projectName}.dll", SearchOption.AllDirectories))
+                foreach (string dll in EnumerateIntermediateAssemblies(root, assemblyFileName))
                 {
                     DateTime writeTime = File.GetLastWriteTimeUtc(dll);
                     if (!oldestMatch.HasValue || writeTime < oldestMatch.Value)
@@ -364,6 +370,40 @@ namespace LegendaryExplorer.MainWindow.Development
             }
 
             return null;
+        }
+
+        private static string ReadAssemblyName(string projectFile)
+        {
+            if (File.Exists(projectFile))
+            {
+                Match match = AssemblyNameRegex.Match(File.ReadAllText(projectFile));
+                if (match.Success && !string.IsNullOrWhiteSpace(match.Groups[1].Value))
+                {
+                    return match.Groups[1].Value.Trim();
+                }
+            }
+            return Path.GetFileNameWithoutExtension(projectFile);
+        }
+
+        private static IEnumerable<string> EnumerateIntermediateAssemblies(string directory, string assemblyFileName)
+        {
+            string directMatch = Path.Combine(directory, assemblyFileName);
+            if (File.Exists(directMatch))
+            {
+                yield return directMatch;
+            }
+
+            // Skip reference assembly folders (ref, refint): MSBuild preserves older timestamps on ref\<Assembly>.dll
+            // when a rebuild only changes implementation details without altering public metadata.
+            foreach (string subDir in Directory.EnumerateDirectories(directory))
+            {
+                if (IgnoredIntermediateSubdirectories.Contains(Path.GetFileName(subDir))) continue;
+
+                foreach (string nested in EnumerateIntermediateAssemblies(subDir, assemblyFileName))
+                {
+                    yield return nested;
+                }
+            }
         }
 
         private static void CollectReferencedProjects(string projectFile, HashSet<string> projectFiles, HashSet<string> visitedProjects)
