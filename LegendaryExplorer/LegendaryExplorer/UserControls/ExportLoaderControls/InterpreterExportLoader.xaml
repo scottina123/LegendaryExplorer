@@ -503,6 +503,12 @@
                                         PreviewMouseLeftButtonDown="PropertyItem_PrimarySelectionBorder_PreviewMouseLeftButtonDown"
                                         MouseLeftButtonDown="PropertyItem_PrimarySelectionBorder_MouseDoubleClick">
                                     <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="PropertyItem_GestureGroupInfoButton"
+                                                Margin="0,0,4,0" Padding="5,0" MinWidth="18"
+                                                Content="?" FontWeight="Bold" VerticalAlignment="Top"
+                                                ToolTip="{Binding GestureAnimationInfoToolTip}"
+                                                Tag="{Binding}" Click="GestureAnimationInfoButton_Click"
+                                                Visibility="{Binding ShowGestureAnimationPicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                         <TextBlock x:Name="PropertyItem_Offset" Text="{Binding Property.StartOffset, StringFormat='{}{0:X5}:', Mode=OneTime}" VerticalAlignment="Top" Padding="0,0,4,0"
                                                    Visibility="{Binding ShowPropOffsets, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=global:InterpreterExportLoader}, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <TextBlock x:Name="PropertyItem_DisplayName" Text="{Binding DisplayName, Mode=OneWay}" VerticalAlignment="Top" Padding="2,0,0,0"/>
@@ -607,6 +613,10 @@
                                             <Button Margin="5,0,0,0" Padding="8,0" Content="{Binding GestureAnimationPickerButtonText}"
                                                     ToolTip="Choose and import an animation, then update this set/animation pair"
                                                     Tag="{Binding}" Click="GestureAnimationPickerButton_Click"
+                                                    Visibility="{Binding ShowGestureAnimationPicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                            <Button Margin="5,0,0,0" Padding="8,0" Content="Clear"
+                                                    ToolTip="{Binding GestureAnimationClearToolTip}"
+                                                    Tag="{Binding}" Click="GestureAnimationClearButton_Click"
                                                     Visibility="{Binding ShowGestureAnimationPicker, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource InlineArrayElementActionsTemplate}"/>
                                         </StackPanel>
@@ -1117,6 +1127,48 @@
                     <ContentControl x:Name="TextureSidePaneHost"/>
                 </DockPanel>
             </Border>
+            <Popup x:Name="GestureGroupInfo_Popup"
+                   Placement="Bottom"
+                   VerticalOffset="4"
+                   StaysOpen="False"
+                   AllowsTransparency="True"
+                   Closed="GestureGroupInfo_Popup_Closed">
+                <Border MaxWidth="460"
+                        Padding="12,10"
+                        CornerRadius="4"
+                        Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+                        BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                        BorderThickness="1"
+                        PreviewKeyDown="GestureGroupInfo_Popup_PreviewKeyDown">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,2">
+                            <Button x:Name="GestureGroupInfo_CloseButton"
+                                    DockPanel.Dock="Right"
+                                    Content="×"
+                                    Padding="5,0"
+                                    Margin="10,0,0,0"
+                                    VerticalAlignment="Top"
+                                    ToolTip="Close"
+                                    Click="GestureGroupInfoCloseButton_Click"/>
+                            <TextBlock x:Name="GestureGroupInfo_TitleTextBlock"
+                                       FontWeight="Bold"
+                                       FontSize="13"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                        </DockPanel>
+                        <TextBlock x:Name="GestureGroupInfo_PairTextBlock"
+                                   Margin="0,0,0,8"
+                                   FontStyle="Italic"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+                        <TextBlock x:Name="GestureGroupInfo_BodyTextBlock"
+                                   TextWrapping="Wrap"
+                                   LineHeight="18"
+                                   Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+                    </StackPanel>
+                </Border>
+            </Popup>
         </Grid>
     </DockPanel>
 </global:ExportLoaderControl>

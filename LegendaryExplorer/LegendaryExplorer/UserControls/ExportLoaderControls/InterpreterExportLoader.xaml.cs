@@ -2352,6 +2352,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         /// </summary>
         public override void UnloadExport()
         {
+            CloseGestureGroupInfoPopup();
             ClearVoTrackAudio();
             ClearTextureSidePane();
             pendingPropertyDataReload?.Abort();
@@ -3960,7 +3961,70 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     transitionSetNode.GestureAnimationPickerTarget = GestureAnimationTarget.Transition;
                 }
+
+                ReorderGestureAnimationGroupNodes(gestureNode);
             }
+        }
+
+        private static int GetGestureAnimationDisplayRank(Property property) => property is NameProperty nameProp
+            ? nameProp.Name.Name switch
+            {
+                "nmTransitionSet" => 0,
+                "nmTransitionAnim" => 1,
+                "nmPoseSet" => 2,
+                "nmPoseAnim" => 3,
+                "nmGestureSet" => 4,
+                "nmGestureAnim" => 5,
+                _ => -1
+            }
+            : -1;
+
+        private static void ReorderGestureAnimationGroupNodes(UPropertyTreeViewEntry gestureNode)
+        {
+            var groupEntries = new List<(int Index, int Rank, UPropertyTreeViewEntry Node)>();
+            for (int i = 0; i < gestureNode.ChildrenProperties.Count; i++)
+            {
+                UPropertyTreeViewEntry child = gestureNode.ChildrenProperties[i];
+                int rank = GetGestureAnimationDisplayRank(child.Property);
+                if (rank >= 0)
+                {
+                    groupEntries.Add((i, rank, child));
+                }
+            }
+
+            if (groupEntries.Count < 2)
+            {
+                return;
+            }
+
+            List<UPropertyTreeViewEntry> orderedNodes = groupEntries
+                .OrderBy(entry => entry.Rank)
+                .ThenBy(entry => entry.Index)
+                .Select(entry => entry.Node)
+                .ToList();
+
+            bool changed = false;
+            for (int i = 0; i < groupEntries.Count; i++)
+            {
+                if (!ReferenceEquals(groupEntries[i].Node, orderedNodes[i]))
+                {
+                    changed = true;
+                    break;
+                }
+            }
+
+            if (!changed)
+            {
+                return;
+            }
+
+            var updatedChildren = gestureNode.ChildrenProperties.ToList();
+            for (int i = 0; i < groupEntries.Count; i++)
+            {
+                updatedChildren[groupEntries[i].Index] = orderedNodes[i];
+            }
+
+            gestureNode.ChildrenProperties.ReplaceAll(updatedChildren);
         }
 
         private void QueuePropertyDataReload(ExportEntry export)
@@ -5808,6 +5872,189 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
+        private static (string SetPropertyName, string AnimPropertyName)? GetGestureAnimationPairPropertyNames(GestureAnimationTarget animationTarget) => animationTarget switch
+        {
+            GestureAnimationTarget.Pose => ("nmPoseSet", "nmPoseAnim"),
+            GestureAnimationTarget.Gesture => ("nmGestureSet", "nmGestureAnim"),
+            GestureAnimationTarget.Transition => ("nmTransitionSet", "nmTransitionAnim"),
+            GestureAnimationTarget.StartingPose => ("nmStartingPoseSet", "nmStartingPoseAnim"),
+            _ => null
+        };
+
+        private void GestureAnimationClearButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: UPropertyTreeViewEntry setNode }
+                || setNode.GestureAnimationPickerTarget is not { } animationTarget
+                || GetGestureAnimationPairPropertyNames(animationTarget) is not var (_, animPropertyName)
+                || CurrentLoadedExport is not { ClassName: "BioEvtSysTrackGesture" }
+                || CurrentLoadedProperties is null)
+            {
+                return;
+            }
+
+            PropertyCollection containerProperties;
+            if (animationTarget == GestureAnimationTarget.StartingPose)
+            {
+                containerProperties = CurrentLoadedProperties;
+            }
+            else
+            {
+                if (setNode.UPParent?.Property is not StructProperty gestureStruct
+                    || setNode.UPParent.UPParent?.Property is not ArrayProperty<StructProperty> { Name.Name: "m_aGestures" })
+                {
+                    return;
+                }
+
+                containerProperties = gestureStruct.Properties;
+            }
+
+            UPropertyTreeViewEntry animNode = setNode.UPParent?.ChildrenProperties.FirstOrDefault(child =>
+                child.Property is NameProperty nameProp && nameProp.Name.Name == animPropertyName);
+
+            bool updated = setNode.SetNamePropertyValue(NameReference.None);
+            if (animNode is not null)
+            {
+                updated |= animNode.SetNamePropertyValue(NameReference.None);
+            }
+            else if (containerProperties?.GetProp<NameProperty>(animPropertyName) is { } animProp
+                     && animProp.Value != NameReference.None)
+            {
+                CurrentLoadedExport.FileRef?.FindNameOrAdd(NameReference.None.Name);
+                animProp.Value = NameReference.None;
+                updated = true;
+            }
+
+            e.Handled = true;
+            if (!updated)
+            {
+                return;
+            }
+
+            if (ReferenceEquals(setNode, SelectedItem) || ReferenceEquals(animNode, SelectedItem))
+            {
+                ApplySelectedTreeItem(SelectedItem);
+            }
+
+            WriteCurrentLoadedProperties(editedNode: setNode);
+        }
+
+        private FrameworkElement _gestureGroupInfoActiveButton;
+        private FrameworkElement _gestureGroupInfoLastClosedButton;
+        private DateTime _gestureGroupInfoClosedAtUtc;
+
+        internal static (string Title, string PairNames, string Summary, string Description) GetGestureAnimationGroupInfo(GestureAnimationTarget animationTarget) => animationTarget switch
+        {
+            GestureAnimationTarget.StartingPose => (
+                "Starting Pose",
+                "nmStartingPoseSet / nmStartingPoseAnim",
+                "Starting Pose — base idle stance when the gesture track begins. Click for details.",
+                "Sets the actor's initial full-body base stance when this gesture track starts, before any key in m_aGestures replaces it.\n\n" +
+                "• Loops underneath overlay gestures so the actor does not fall back to a default/bind pose.\n" +
+                "• Use m_fStartPoseOffset (seconds) to shift the loop start so actors do not sway in sync.\n" +
+                "• Set to None to keep the actor's pose from the previous node (or when a Pose key at fTime = 0 takes over immediately)."
+            ),
+            GestureAnimationTarget.Pose => (
+                "Pose",
+                "nmPoseSet / nmPoseAnim",
+                "Pose — changes the actor's ongoing base stance at this keyframe. Click for details.",
+                "Switches the actor's full-body base stance/idle at this keyframe's fTime, replacing nmStartingPoseAnim or an earlier Pose.\n\n" +
+                "• Holds/loops as the base layer under later Gesture keys until another Pose key or a bTerminateAllGestures key overrides it (unless bOneShotAnim is checked).\n" +
+                "• If Transition is also set on this key, the Transition clip plays first and blends into this Pose.\n" +
+                "• Key settings: fStartBlendDuration / fEndBlendDuration control blending; bSnapToPose cuts straight to the pose with no blend."
+            ),
+            GestureAnimationTarget.Gesture => (
+                "Gesture",
+                "nmGestureSet / nmGestureAnim",
+                "Gesture — plays a timed action or dialogue animation over the current pose. Click for details.",
+                "Plays a timed action or dialogue animation at this keyframe's fTime layered on top of the active base stance (Starting Pose or Pose).\n\n" +
+                "• Normally plays once and blends back out into the underlying pose when finished.\n" +
+                "• Trim/speed: fStartOffset, fEndOffset, fPlayRate, and fWeight adjust timing and blend strength.\n" +
+                "• Blending & flags: fStartBlendDuration / fEndBlendDuration control fades; bPlayUntilNext holds/loops until the next key; bOneShotAnim prevents looping; bTerminateAllGestures stops active gestures."
+            ),
+            GestureAnimationTarget.Transition => (
+                "Transition",
+                "nmTransitionSet / nmTransitionAnim",
+                "Transition — bridge clip that moves from the previous pose into this key's Pose. Click for details.",
+                "Plays a one-shot bridge/entry animation at this keyframe's fTime to carry the actor smoothly from their previous stance into this key's Pose (for example, entering a lean or sitting down).\n\n" +
+                "• Plays first, then blends out into nmPoseSet / nmPoseAnim as the transition finishes.\n" +
+                "• Blend timing: fTransBlendTime controls the handoff into the destination Pose (falls back to fEndBlendDuration when 0); fStartBlendDuration controls entry blend unless bSnapToPose is checked.\n" +
+                "• LE3 note: nmTransitionAnim always plays from t = 0 regardless of fStartOffset."
+            ),
+            _ => (
+                "Animation Group",
+                "",
+                "Click for details about this animation group.",
+                ""
+            )
+        };
+
+        private void GestureAnimationInfoButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: UPropertyTreeViewEntry node } button
+                || node.GestureAnimationPickerTarget is not { } animationTarget
+                || GestureGroupInfo_Popup is null)
+            {
+                return;
+            }
+
+            e.Handled = true;
+
+            if (GestureGroupInfo_Popup.IsOpen && ReferenceEquals(_gestureGroupInfoActiveButton, button))
+            {
+                CloseGestureGroupInfoPopup();
+                return;
+            }
+
+            if (ReferenceEquals(_gestureGroupInfoLastClosedButton, button)
+                && (DateTime.UtcNow - _gestureGroupInfoClosedAtUtc).TotalMilliseconds < 250)
+            {
+                _gestureGroupInfoLastClosedButton = null;
+                return;
+            }
+
+            var (title, pairNames, _, description) = GetGestureAnimationGroupInfo(animationTarget);
+            GestureGroupInfo_TitleTextBlock.Text = title;
+            GestureGroupInfo_PairTextBlock.Text = pairNames;
+            GestureGroupInfo_BodyTextBlock.Text = description;
+            GestureGroupInfo_Popup.PlacementTarget = button;
+            _gestureGroupInfoActiveButton = button;
+            _gestureGroupInfoLastClosedButton = null;
+            GestureGroupInfo_Popup.IsOpen = true;
+        }
+
+        private void GestureGroupInfoCloseButton_Click(object sender, RoutedEventArgs e)
+        {
+            CloseGestureGroupInfoPopup();
+            e.Handled = true;
+        }
+
+        private void GestureGroupInfo_Popup_Closed(object sender, EventArgs e)
+        {
+            _gestureGroupInfoLastClosedButton = _gestureGroupInfoActiveButton;
+            _gestureGroupInfoClosedAtUtc = DateTime.UtcNow;
+            _gestureGroupInfoActiveButton = null;
+        }
+
+        private void GestureGroupInfo_Popup_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                CloseGestureGroupInfoPopup();
+                e.Handled = true;
+            }
+        }
+
+        private void CloseGestureGroupInfoPopup()
+        {
+            if (GestureGroupInfo_Popup is not null)
+            {
+                GestureGroupInfo_Popup.IsOpen = false;
+                GestureGroupInfo_Popup.PlacementTarget = null;
+            }
+            _gestureGroupInfoActiveButton = null;
+            _gestureGroupInfoLastClosedButton = null;
+        }
+
         private async void AssetPickerButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not FrameworkElement { Tag: UPropertyTreeViewEntry node }
@@ -7050,6 +7297,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public override void Dispose()
         {
+            CloseGestureGroupInfoPopup();
             QuickMetadata_Dispose();
             DisposeVoAudioPreview();
             DisposeTextureSidePane();
@@ -8123,6 +8371,17 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             GestureAnimationTarget.StartingPose => "Choose starting pose animation...",
             _ => "Choose animation..."
         };
+        public string GestureAnimationClearToolTip => GestureAnimationPickerTarget switch
+        {
+            GestureAnimationTarget.Pose => "Set nmPoseSet and nmPoseAnim to None",
+            GestureAnimationTarget.Gesture => "Set nmGestureSet and nmGestureAnim to None",
+            GestureAnimationTarget.Transition => "Set nmTransitionSet and nmTransitionAnim to None",
+            GestureAnimationTarget.StartingPose => "Set nmStartingPoseSet and nmStartingPoseAnim to None",
+            _ => "Set this animation set/animation pair to None"
+        };
+        public string GestureAnimationInfoToolTip => GestureAnimationPickerTarget is { } target
+            ? InterpreterExportLoader.GetGestureAnimationGroupInfo(target).Summary
+            : null;
         private bool _assetReferenceClassResolved;
         private string _assetReferenceClass;
         public string AssetReferenceClass
@@ -8613,6 +8872,36 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             nameProperty.Value = newName;
             _editableValue = $"{package.findName(nameProperty.Value.Name)}_{nameProperty.Value.Number}";
             ParsedValue = nameProperty.Value.Instanced;
+            ResetInlineEditorValues();
+            OnPropertyChanged(nameof(EditableValue));
+            return true;
+        }
+
+        public bool SetNamePropertyValue(NameReference newName)
+        {
+            if (Property is not NameProperty nameProperty || AttachedExport?.FileRef is not IMEPackage package)
+            {
+                return false;
+            }
+
+            int previousNameCount = package.Names.Count;
+            int nameIndex = package.FindNameOrAdd(newName.Name);
+            if (package.Names.Count != previousNameCount)
+            {
+                _inlineNameChoices = null;
+                OnPropertyChanged(nameof(InlineNameChoices));
+            }
+
+            var resolvedName = new NameReference(package.GetNameEntry(nameIndex), newName.Number);
+            if (resolvedName == nameProperty.Value)
+            {
+                ResetInlineEditorValues();
+                return false;
+            }
+
+            nameProperty.Value = resolvedName;
+            _editableValue = $"{nameIndex}_{resolvedName.Number}";
+            ParsedValue = resolvedName.Instanced;
             ResetInlineEditorValues();
             OnPropertyChanged(nameof(EditableValue));
             return true;
