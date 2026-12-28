@@ -2144,7 +2144,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private bool CanBulkEditInterpGroups() => TryGetSelectedExport(out ExportEntry exp) && exp.ClassName == "InterpData";
 
-        private bool CanShiftInterpTrackMove() => TryGetSelectedExport(out ExportEntry exp) && exp.ClassName == "InterpTrackMove";
+        private bool CanShiftInterpTrackMove() => TryGetSelectedExport(out ExportEntry exp)
+                                                  && PackageEditorExperimentsM.CanShiftInterpTrackMove(exp);
 
         private bool CanGenerateCameraPresets() => TryGetSelectedExport(out ExportEntry exp)
                                                    && exp.ClassName is "InterpTrackMove" or "InterpTrackDirector";
@@ -2184,13 +2185,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private void ShiftSelectedInterpTrackMove()
         {
-            if (TryGetSelectedExport(out ExportEntry exp) && exp.ClassName == "InterpTrackMove")
+            if (TryGetSelectedExport(out ExportEntry exp))
             {
-                var dialog = new ShiftInterpTrackDialog { Owner = InteractionOwner };
-                if (dialog.ShowDialog() == true)
-                {
-                    PackageEditorExperimentsM.ShiftInterpTrackMove(exp, dialog.Parameters);
-                }
+                PackageEditorExperimentsM.PromptAndShiftInterpTrackMove(exp, InteractionOwner);
             }
         }
 
@@ -2397,6 +2394,17 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 {
                     AddInterpTrackTo(export);
                 }
+            }
+
+            e.Handled = true;
+        }
+
+        private void ShiftRowInterpTrackMove_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: TreeViewEntry { Entry: ExportEntry export } node }
+                && ReferenceEquals(export.FileRef, Pcc) && node.CanShiftInterpTrackMove)
+            {
+                PackageEditorExperimentsM.PromptAndShiftInterpTrackMove(export, InteractionOwner);
             }
 
             e.Handled = true;

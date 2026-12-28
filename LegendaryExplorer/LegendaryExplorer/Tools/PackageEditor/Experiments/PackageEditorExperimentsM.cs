@@ -817,31 +817,66 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             return new Rotator(rotation.Pitch + rotationOffset.Pitch, rotation.Yaw + rotationOffset.Yaw, rotation.Roll + rotationOffset.Roll);
         }
 
+        public static bool CanShiftInterpTrackMove(IEntry entry) =>
+            entry is ExportEntry { IsDefaultObject: false } export && export.IsA("InterpTrackMove");
+
+        public static bool PromptAndShiftInterpTrackMove(ExportEntry interpTrackMove, Window owner = null)
+        {
+            if (!CanShiftInterpTrackMove(interpTrackMove))
+            {
+                return false;
+            }
+
+            var dialog = new ShiftInterpTrackDialog(includeTimeOffset: true, includeAnchorObjectMoves: false, "Shift Interp Track Parameters");
+            if (owner != null)
+            {
+                dialog.Owner = owner;
+            }
+
+            if (dialog.ShowDialog() != true)
+            {
+                return false;
+            }
+
+            ShiftInterpTrackMove(interpTrackMove, dialog.Parameters);
+            return true;
+        }
+
         public static void ShiftInterpTrackMove(ExportEntry interpTrackMove, ShiftInterpTrackParameters parameters)
         {
             var props = interpTrackMove.GetProperties();
             var posTrack = props.GetProp<StructProperty>("PosTrack");
-            var points = posTrack.GetProp<ArrayProperty<StructProperty>>("Points");
+            var points = posTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
             var eulerTrack = props.GetProp<StructProperty>("EulerTrack");
             var eulerPoints = eulerTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
             var lookupTrack = props.GetProp<StructProperty>("LookupTrack");
             var lookupPoints = lookupTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
 
-            for (int i = 0; i < points.Count; i++)
+            if (points != null)
             {
-                var point = points[i];
-                var outval = point.GetProp<StructProperty>("OutVal");
-                outval.GetProp<FloatProperty>("X").Value += parameters.OffsetX;
-                outval.GetProp<FloatProperty>("Y").Value += parameters.OffsetY;
-                outval.GetProp<FloatProperty>("Z").Value += parameters.OffsetZ;
-
-                // Update time offset for position track
-                if (parameters.TimeOffset != 0)
+                for (int i = 0; i < points.Count; i++)
                 {
-                    var inVal = point.GetProp<FloatProperty>("InVal");
-                    if (inVal != null)
+                    var point = points[i];
+                    var outval = point.GetProp<StructProperty>("OutVal");
+                    if (outval != null)
                     {
-                        inVal.Value += parameters.TimeOffset;
+                        var xProp = outval.GetProp<FloatProperty>("X");
+                        var yProp = outval.GetProp<FloatProperty>("Y");
+                        var zProp = outval.GetProp<FloatProperty>("Z");
+
+                        if (xProp != null) xProp.Value += parameters.OffsetX;
+                        if (yProp != null) yProp.Value += parameters.OffsetY;
+                        if (zProp != null) zProp.Value += parameters.OffsetZ;
+                    }
+
+                    // Update time offset for position track
+                    if (parameters.TimeOffset != 0)
+                    {
+                        var inVal = point.GetProp<FloatProperty>("InVal");
+                        if (inVal != null)
+                        {
+                            inVal.Value += parameters.TimeOffset;
+                        }
                     }
                 }
             }

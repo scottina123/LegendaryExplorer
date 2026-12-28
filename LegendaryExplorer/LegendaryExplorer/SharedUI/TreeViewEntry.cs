@@ -12,6 +12,7 @@ using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.PackageEditor;
+using LegendaryExplorer.Tools.PackageEditor.Experiments;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorerCore.Dialogue;
@@ -197,6 +198,8 @@ namespace LegendaryExplorer.SharedUI
         public string AddInterpChildToolTip => Entry?.ClassName == "InterpData"
             ? "Add InterpGroup to InterpData" : "Add InterpTrack to group";
 
+        public bool CanShiftInterpTrackMove => PackageEditorExperimentsM.CanShiftInterpTrackMove(Entry);
+
         public bool CanEditWwiseAudioSettings => Entry is ExportEntry export
                                                  && WwiseAudioSettingsSession.IsSupportedTargetExport(export);
 
@@ -246,6 +249,7 @@ namespace LegendaryExplorer.SharedUI
                 OnPropertyChanged(nameof(CanCreateSubsequence));
                 OnPropertyChanged(nameof(CanAddInterpChild));
                 OnPropertyChanged(nameof(AddInterpChildToolTip));
+                OnPropertyChanged(nameof(CanShiftInterpTrackMove));
                 OnPropertyChanged(nameof(CanEditWwiseAudioSettings));
                 RefreshOpenInToolActions();
             }

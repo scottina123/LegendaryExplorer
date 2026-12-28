@@ -527,6 +527,90 @@ public class PackageEditorOpenInToolsTests
         }
     }
 
+    [TestMethod]
+    public void TreeViewEntryExposesCanShiftInterpTrackMoveOnlyForNonDefaultInterpTrackMoveExports()
+    {
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("ShiftTrackMoveTreeTest.pcc", MEGame.LE3);
+        ExportEntry moveTrack = package.CreateExport("InterpTrackMove_0", "InterpTrackMove", indexed: false);
+        ExportEntry floatTrack = package.CreateExport("InterpTrackFloatProp_0", "InterpTrackFloatProp", indexed: false);
+        ExportEntry defaultMoveTrack = package.CreateExport("Default__InterpTrackMove", "InterpTrackMove", indexed: false);
+        defaultMoveTrack.ObjectFlags |= UnrealFlags.EObjectFlags.ClassDefaultObject;
+
+        using var rootNode = new TreeViewEntry(null, "Root");
+        using var importNode = new TreeViewEntry(package.Imports[0]);
+        using var moveNode = new TreeViewEntry(moveTrack);
+        using var floatNode = new TreeViewEntry(floatTrack);
+        using var defaultMoveNode = new TreeViewEntry(defaultMoveTrack);
+
+        Assert.IsFalse(rootNode.CanShiftInterpTrackMove);
+        Assert.IsFalse(importNode.CanShiftInterpTrackMove);
+        Assert.IsTrue(moveNode.CanShiftInterpTrackMove);
+        Assert.IsFalse(floatNode.CanShiftInterpTrackMove);
+        Assert.IsFalse(defaultMoveNode.CanShiftInterpTrackMove);
+    }
+
+    [STATestMethod]
+    public void PackageEditorTreeRendersInlineShiftButtonForInterpTrackMoveOnly()
+    {
+        EnsureAppResourcesLoaded();
+
+        var loadedField = typeof(Settings).GetField("Loaded", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object previousLoaded = loadedField.GetValue(null);
+        loadedField.SetValue(null, false);
+
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("ShiftTrackMoveVisualTest.pcc", MEGame.LE3);
+        ExportEntry moveTrack = package.CreateExport("InterpTrackMove_0", "InterpTrackMove", indexed: false);
+        ExportEntry floatTrack = package.CreateExport("InterpTrackFloatProp_0", "InterpTrackFloatProp", indexed: false);
+        ExportEntry defaultMoveTrack = package.CreateExport("Default__InterpTrackMove", "InterpTrackMove", indexed: false);
+        defaultMoveTrack.ObjectFlags |= UnrealFlags.EObjectFlags.ClassDefaultObject;
+
+        var window = new PackageEditorWindow(submitTelemetry: false, enableRecents: false);
+        try
+        {
+            typeof(WPFBase).GetProperty(nameof(WPFBase.Pcc))!.SetValue(window, package);
+            var root = new TreeViewEntry(null, "ShiftTrackMoveVisualTest") { IsExpanded = true };
+            var moveNode = new TreeViewEntry(moveTrack) { Parent = root };
+            var floatNode = new TreeViewEntry(floatTrack) { Parent = root };
+            var defaultMoveNode = new TreeViewEntry(defaultMoveTrack) { Parent = root };
+            root.Sublinks.AddRange([moveNode, floatNode, defaultMoveNode]);
+            window.AllTreeViewNodesX.Add(root);
+
+            var treeView = (TreeView)window.FindName("LeftSide_TreeView");
+            treeView.Visibility = Visibility.Visible;
+            window.Width = 900;
+            window.Height = 500;
+            window.WindowStyle = WindowStyle.None;
+            window.ShowInTaskbar = false;
+            window.Left = -10000;
+            window.Top = -10000;
+            window.Show();
+            Flush();
+
+            TreeViewEntryContainer moveRow = FindRowForNode(treeView, moveNode);
+            Assert.IsNotNull(moveRow, "InterpTrackMove row must be realized in the tree view.");
+            Button[] moveButtons = FindVisibleInlineButtons(moveRow);
+            Button shiftButton = moveButtons.SingleOrDefault(b => b.Name == "ShiftInterpTrackMoveButton");
+            Assert.IsNotNull(shiftButton, "InterpTrackMove row must show the inline ShiftInterpTrackMoveButton.");
+            Assert.AreEqual("Shift InterpTrackMove", shiftButton.ToolTip);
+
+            TreeViewEntryContainer floatRow = FindRowForNode(treeView, floatNode);
+            Assert.IsNotNull(floatRow, "InterpTrackFloatProp row must be realized in the tree view.");
+            Assert.IsFalse(FindVisibleInlineButtons(floatRow).Any(b => b.Name == "ShiftInterpTrackMoveButton"),
+                "Non-InterpTrackMove rows must not show ShiftInterpTrackMoveButton.");
+
+            TreeViewEntryContainer defaultMoveRow = FindRowForNode(treeView, defaultMoveNode);
+            Assert.IsNotNull(defaultMoveRow, "Default__InterpTrackMove row must be realized in the tree view.");
+            Assert.IsFalse(FindVisibleInlineButtons(defaultMoveRow).Any(b => b.Name == "ShiftInterpTrackMoveButton"),
+                "Class default InterpTrackMove rows must not show ShiftInterpTrackMoveButton.");
+        }
+        finally
+        {
+            window.Close();
+            Flush();
+            loadedField.SetValue(null, previousLoaded);
+        }
+    }
+
     private static string[] ToolNames(ExportEntry export)
     {
         using var node = new TreeViewEntry(export);

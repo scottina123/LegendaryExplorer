@@ -757,7 +757,18 @@
                                                            Opacity="0.8"
                                                            TextWrapping="Wrap"
                                                            Visibility="{Binding SubText, Converter={StaticResource NullVisibilityConverter}}" />
-                                                <TextBlock Text="{Binding DisplayName}" />
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" />
+                                                    <Button x:Name="ShiftInterpTrackMoveButton" Style="{StaticResource InlineSequenceTreeActionButtonStyle}"
+                                                            dd:DragDrop.DragSourceIgnore="True"
+                                                            Visibility="{Binding CanShiftInterpTrackMove, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                            Click="InterpDataTree_ShiftRowInterpTrackMove_Click"
+                                                            ToolTip="Shift InterpTrackMove"
+                                                            AutomationProperties.Name="Shift InterpTrackMove">
+                                                        <fa5:FontAwesome Icon="Solid_ArrowsAlt" Width="11" Height="11"
+                                                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                                    </Button>
+                                                </StackPanel>
                                             </DockPanel>
                                         </HierarchicalDataTemplate>
                                     </TreeView.Resources>

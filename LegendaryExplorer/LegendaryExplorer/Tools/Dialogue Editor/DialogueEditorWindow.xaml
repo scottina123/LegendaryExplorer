@@ -29,6 +29,28 @@
         <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
         <converters:GameTypeConverter x:Key="GameTypeConverter"/>
         <converters:BoolToIndexConverter x:Key="BoolToIndexConverter"/>
+        <Style x:Key="InlineInterpTreeActionButtonStyle" TargetType="Button" BasedOn="{StaticResource BorderedButton}">
+            <Setter Property="Width" Value="18"/>
+            <Setter Property="Height" Value="18"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"/>
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <ContextMenu x:Key="startnodeContextMenu" Closed="ContextMenu_Closed">
             <MenuItem Header="Add new start node" Command="{Binding StartAddCommand}" CommandParameter="Add" ToolTip="Create a new start node"/>
             <MenuItem Header="Edit" Command="{Binding StartEditCommand}" CommandParameter="Edit" ToolTip="Edit which dialogue entry this node connects to."/>
@@ -897,7 +919,18 @@
                                                            Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"
                                                            TextWrapping="Wrap"
                                                            Visibility="{Binding SubText, Converter={StaticResource NullVisibilityConverter}}" />
-                                                <TextBlock Text="{Binding DisplayName}" />
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" />
+                                                    <Button x:Name="ShiftInterpTrackMoveButton" Style="{StaticResource InlineInterpTreeActionButtonStyle}"
+                                                            dd:DragDrop.DragSourceIgnore="True"
+                                                            Visibility="{Binding CanShiftInterpTrackMove, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                            Click="InterpDataTree_ShiftRowInterpTrackMove_Click"
+                                                            ToolTip="Shift InterpTrackMove"
+                                                            AutomationProperties.Name="Shift InterpTrackMove">
+                                                        <fa:FontAwesome Icon="Solid_ArrowsAlt" Width="11" Height="11"
+                                                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                                    </Button>
+                                                </StackPanel>
                                             </DockPanel>
                                         </HierarchicalDataTemplate>
                                     </TreeView.Resources>

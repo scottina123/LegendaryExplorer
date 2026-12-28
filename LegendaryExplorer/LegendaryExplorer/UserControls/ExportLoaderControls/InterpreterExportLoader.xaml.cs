@@ -25,6 +25,7 @@ using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.ConditionalsEditor;
 using LegendaryExplorer.Tools.LevelEditor;
 using LegendaryExplorer.Tools.PackageEditor;
+using LegendaryExplorer.Tools.PackageEditor.Experiments;
 using LegendaryExplorer.Tools.PlotDatabase;
 using LegendaryExplorer.Tools.PlotEditor;
 using LegendaryExplorer.Tools.TlkManagerNS;
@@ -1617,6 +1618,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
+        private void InlineShiftInterpTrackMoveButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { Tag: UPropertyTreeViewEntry node }
+                && node.ShowShiftInterpTrackMoveButton
+                && CurrentLoadedExport is ExportEntry export
+                && PackageEditorExperimentsM.CanShiftInterpTrackMove(export))
+            {
+                ApplySelectedTreeItem(node);
+                if (PackageEditorExperimentsM.PromptAndShiftInterpTrackMove(export, Window.GetWindow(this))
+                    && ReferenceEquals(CurrentLoadedExport, export))
+                {
+                    LoadExport(export);
+                }
+                e.Handled = true;
+            }
+        }
+
         private bool ArrayElementIsSelected() => SelectedItem?.UPParent?.Property is ArrayPropertyBase;
 
         private bool CanMoveArrayElementUp() => ArrayElementIsSelected() && SelectedItem.UPParent.ChildrenProperties.IndexOf(SelectedItem) > 0;
@@ -2386,6 +2404,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     ApplyBioEvtSysTrackPropActionChoices(topLevelTree);
                     ApplyGestureAnimationPickerButtons(topLevelTree);
                     ApplySwitchCameraStageBoneChoices(topLevelTree);
+                    ApplyInterpTrackMoveShiftButton(topLevelTree);
                     MergeLinkedTrackRows(topLevelTree);
                     RestoreExpandedNodePaths(topLevelTree);
                 }
@@ -7115,6 +7134,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             WriteCurrentLoadedProperties(reloadPropertyData: false);
         }
 
+        private void ApplyInterpTrackMoveShiftButton(UPropertyTreeViewEntry topLevelTree)
+        {
+            if (!PackageEditorExperimentsM.CanShiftInterpTrackMove(CurrentLoadedExport))
+            {
+                return;
+            }
+
+            UPropertyTreeViewEntry targetNode =
+                topLevelTree.ChildrenProperties.FirstOrDefault(node => node.Property is StructProperty { Name.Name: "PosTrack" })
+                ?? topLevelTree.ChildrenProperties.FirstOrDefault(node => node.Property is StructProperty { Name.Name: "EulerTrack" })
+                ?? topLevelTree.ChildrenProperties.FirstOrDefault(node => node.Property is StructProperty { Name.Name: "LookupTrack" });
+
+            if (targetNode != null)
+            {
+                targetNode.ShowShiftInterpTrackMoveButton = true;
+            }
+        }
+
         private void MergeLinkedTrackRows(UPropertyTreeViewEntry topLevelTree)
         {
             if (topLevelTree is null || CurrentLoadedExport is null)
@@ -7122,7 +7159,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 return;
             }
 
-            if (string.Equals(CurrentLoadedExport.ClassName, "InterpTrackMove", StringComparison.Ordinal))
+            if (CurrentLoadedExport.IsA("InterpTrackMove"))
             {
                 MergeInterpTrackMoveRows(topLevelTree);
                 return;
@@ -7861,6 +7898,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public bool IsInlineEditable => Property is FloatProperty or IntProperty or StringRefProperty or StrProperty or NameProperty or EnumProperty;
         public bool IsGuidProperty => Property is StructProperty { IsImmutable: true, StructType: "Guid" };
+        public bool ShowShiftInterpTrackMoveButton { get; set; }
         public bool IsArrayProperty => Property is ArrayPropertyBase;
         public bool IsArrayElement => UPParent?.Property is ArrayPropertyBase;
         internal int ArrayIndex { get; set; } = -1;

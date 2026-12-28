@@ -515,6 +515,9 @@
                                                 Click="InlineGenerateGuidButton_Click" Visibility="{Binding IsGuidProperty, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                         <Button Margin="5,0,0,0" Padding="7,0" Content="+" FontWeight="Bold" ToolTip="Add a new element to this array" Tag="{Binding}"
                                                 Click="InlineAddArrayElementButton_Click" Visibility="{Binding IsArrayProperty, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                        <Button x:Name="PropertyItem_ShiftInterpTrackMoveButton" Margin="5,0,0,0" Padding="8,0" Content="Shift..."
+                                                ToolTip="Shift position, rotation, and time offsets for this InterpTrackMove" Tag="{Binding}"
+                                                Click="InlineShiftInterpTrackMoveButton_Click" Visibility="{Binding ShowShiftInterpTrackMoveButton, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                         <Button Margin="5,0,0,0" Padding="6,0" Content="×" ToolTip="Remove this property from the export" Tag="{Binding}" Click="InlineRemovePropertyButton_Click" Visibility="{Binding IsRemovableProperty, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                     </StackPanel>
                                 </Border>

@@ -7079,6 +7079,18 @@ namespace LegendaryExplorer.DialogueEditor
             }
         }
 
+        private void InterpDataTree_ShiftRowInterpTrackMove_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: TreeViewEntry { Entry: ExportEntry export } node }
+                && node.CanShiftInterpTrackMove
+                && PackageEditorExperimentsM.PromptAndShiftInterpTrackMove(export, this))
+            {
+                RefreshInterpDataTreePreserveState(export.UIndex);
+            }
+
+            e.Handled = true;
+        }
+
         private void InterpDataTree_PackageEditorAction_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not MenuItem { Tag: string actionName })
@@ -7145,14 +7157,9 @@ namespace LegendaryExplorer.DialogueEditor
                     }
                     break;
                 case "ShiftSelectedInterpTrackMove":
-                    if (export.ClassName == "InterpTrackMove")
+                    if (PackageEditorExperimentsM.PromptAndShiftInterpTrackMove(export, this))
                     {
-                        var dialog = new ShiftInterpTrackDialog();
-                        if (dialog.ShowDialog() == true)
-                        {
-                            PackageEditorExperimentsM.ShiftInterpTrackMove(export, dialog.Parameters);
-                            RefreshInterpDataTreePreserveState(export.UIndex);
-                        }
+                        RefreshInterpDataTreePreserveState(export.UIndex);
                     }
                     break;
                 case "GenerateCameraPresets":
