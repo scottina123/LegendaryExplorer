@@ -48,6 +48,17 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     }
 
     /// <summary>
+    /// Represents the conditional text dialect used for parsing and serialization.
+    /// </summary>
+    public enum ConditionalSyntaxMode
+    {
+        /// <summary>ME3/LE3 .cnd expression syntax.</summary>
+        Cnd,
+        /// <summary>LE1/LE2 BioAutoConditionals UnrealScript return expression syntax.</summary>
+        UnrealScript
+    }
+
+    /// <summary>
     /// Represents an arithmetic operator in an expression.
     /// </summary>
     public enum ArithmeticOperator
@@ -154,6 +165,26 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             set => SetProperty(ref _numericValue, value);
         }
 
+        private MEGame _game = MEGame.LE3;
+        public MEGame Game
+        {
+            get => _game;
+            set
+            {
+                if (SetProperty(ref _game, value))
+                {
+                    UpdatePlotPath();
+                }
+            }
+        }
+
+        private ConditionalSyntaxMode _syntaxMode = ConditionalSyntaxMode.Cnd;
+        public ConditionalSyntaxMode SyntaxMode
+        {
+            get => _syntaxMode;
+            set => SetProperty(ref _syntaxMode, value);
+        }
+
         public bool IsBoolType => PlotType == PlotVarType.Bool;
         public bool IsNumericType => PlotType != PlotVarType.Bool;
 
@@ -171,7 +202,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         /// </summary>
         public static ConditionLeafViewModel Create(PlotVarType plotType, int plotIndex,
             ComparisonOperator op, bool boolValue, string numericValue,
-            ConditionGroupViewModel parent)
+            ConditionGroupViewModel parent, MEGame game = MEGame.LE3,
+            ConditionalSyntaxMode syntaxMode = ConditionalSyntaxMode.Cnd)
         {
             var vm = new ConditionLeafViewModel();
             vm._plotType = plotType;
@@ -179,6 +211,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             vm._operator = op;
             vm._boolValue = boolValue;
             vm._numericValue = numericValue;
+            vm._game = game;
+            vm._syntaxMode = syntaxMode;
             vm.Parent = parent;
             vm.UpdatePlotPath();
             return vm;
@@ -193,15 +227,34 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         {
             PlotPath = PlotType switch
             {
-                PlotVarType.Bool => PlotDatabases.FindPlotBoolPathByID(_plotIndex, MEGame.LE3),
-                PlotVarType.Int => PlotDatabases.FindPlotIntPathByID(_plotIndex, MEGame.LE3),
-                PlotVarType.Float => PlotDatabases.FindPlotFloatPathByID(_plotIndex, MEGame.LE3),
+                PlotVarType.Bool => PlotDatabases.FindPlotBoolPathByID(_plotIndex, _game),
+                PlotVarType.Int => PlotDatabases.FindPlotIntPathByID(_plotIndex, _game),
+                PlotVarType.Float => PlotDatabases.FindPlotFloatPathByID(_plotIndex, _game),
                 _ => null
             };
         }
 
         public override string Serialize()
         {
+            if (SyntaxMode == ConditionalSyntaxMode.UnrealScript)
+            {
+                string gvCall = PlotType switch
+                {
+                    PlotVarType.Bool => $"gv.GetBool({PlotIndex})",
+                    PlotVarType.Int => $"gv.GetInt({PlotIndex})",
+                    PlotVarType.Float => $"gv.GetFloat({PlotIndex})",
+                    _ => $"gv.GetBool({PlotIndex})"
+                };
+
+                if (PlotType == PlotVarType.Bool)
+                {
+                    string boolLiteral = BoolValue ? "TRUE" : "FALSE";
+                    return $"{gvCall} {OperatorToString(Operator)} {boolLiteral}";
+                }
+
+                return $"{gvCall} {OperatorToString(Operator)} {NumericValue}";
+            }
+
             string plotRef = PlotType switch
             {
                 PlotVarType.Bool => $"plot.bools[{PlotIndex}]",
@@ -250,6 +303,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             set => SetProperty(ref _value, value);
         }
 
+        private ConditionalSyntaxMode _syntaxMode = ConditionalSyntaxMode.Cnd;
+        public ConditionalSyntaxMode SyntaxMode
+        {
+            get => _syntaxMode;
+            set => SetProperty(ref _syntaxMode, value);
+        }
+
         public ICommand DeleteCommand { get; }
 
         public ConditionBoolLiteralViewModel()
@@ -257,11 +317,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             DeleteCommand = new GenericCommand(Delete);
         }
 
-        public static ConditionBoolLiteralViewModel Create(bool value, ConditionGroupViewModel parent)
+        public static ConditionBoolLiteralViewModel Create(bool value, ConditionGroupViewModel parent,
+            ConditionalSyntaxMode syntaxMode = ConditionalSyntaxMode.Cnd)
         {
             return new ConditionBoolLiteralViewModel
             {
                 _value = value,
+                _syntaxMode = syntaxMode,
                 Parent = parent
             };
         }
@@ -271,7 +333,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             Parent?.Children.Remove(this);
         }
 
-        public override string Serialize() => Value ? "Bool true" : "Bool false";
+        public override string Serialize() => SyntaxMode == ConditionalSyntaxMode.UnrealScript
+            ? (Value ? "TRUE" : "FALSE")
+            : (Value ? "Bool true" : "Bool false");
     }
 
     /// <summary>
@@ -357,11 +421,34 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             set => SetProperty(ref _plotPath, value);
         }
 
-        public static PlotRefExpressionViewModel Create(PlotVarType plotType, int plotIndex)
+        private MEGame _game = MEGame.LE3;
+        public MEGame Game
+        {
+            get => _game;
+            set
+            {
+                if (SetProperty(ref _game, value))
+                {
+                    UpdatePlotPath();
+                }
+            }
+        }
+
+        private ConditionalSyntaxMode _syntaxMode = ConditionalSyntaxMode.Cnd;
+        public ConditionalSyntaxMode SyntaxMode
+        {
+            get => _syntaxMode;
+            set => SetProperty(ref _syntaxMode, value);
+        }
+
+        public static PlotRefExpressionViewModel Create(PlotVarType plotType, int plotIndex,
+            MEGame game = MEGame.LE3, ConditionalSyntaxMode syntaxMode = ConditionalSyntaxMode.Cnd)
         {
             var vm = new PlotRefExpressionViewModel();
             vm._plotType = plotType;
             vm._plotIndex = plotIndex;
+            vm._game = game;
+            vm._syntaxMode = syntaxMode;
             vm.UpdatePlotPath();
             return vm;
         }
@@ -370,20 +457,34 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         {
             PlotPath = PlotType switch
             {
-                PlotVarType.Bool => PlotDatabases.FindPlotBoolPathByID(_plotIndex, MEGame.LE3),
-                PlotVarType.Int => PlotDatabases.FindPlotIntPathByID(_plotIndex, MEGame.LE3),
-                PlotVarType.Float => PlotDatabases.FindPlotFloatPathByID(_plotIndex, MEGame.LE3),
+                PlotVarType.Bool => PlotDatabases.FindPlotBoolPathByID(_plotIndex, _game),
+                PlotVarType.Int => PlotDatabases.FindPlotIntPathByID(_plotIndex, _game),
+                PlotVarType.Float => PlotDatabases.FindPlotFloatPathByID(_plotIndex, _game),
                 _ => null
             };
         }
 
-        public override string Serialize() => PlotType switch
+        public override string Serialize()
         {
-            PlotVarType.Bool => $"plot.bools[{PlotIndex}]",
-            PlotVarType.Int => $"plot.ints[{PlotIndex}]",
-            PlotVarType.Float => $"plot.floats[{PlotIndex}]",
-            _ => $"plot.bools[{PlotIndex}]"
-        };
+            if (SyntaxMode == ConditionalSyntaxMode.UnrealScript)
+            {
+                return PlotType switch
+                {
+                    PlotVarType.Bool => $"gv.GetBool({PlotIndex})",
+                    PlotVarType.Int => $"gv.GetInt({PlotIndex})",
+                    PlotVarType.Float => $"gv.GetFloat({PlotIndex})",
+                    _ => $"gv.GetBool({PlotIndex})"
+                };
+            }
+
+            return PlotType switch
+            {
+                PlotVarType.Bool => $"plot.bools[{PlotIndex}]",
+                PlotVarType.Int => $"plot.ints[{PlotIndex}]",
+                PlotVarType.Float => $"plot.floats[{PlotIndex}]",
+                _ => $"plot.bools[{PlotIndex}]"
+            };
+        }
     }
 
     /// <summary>
@@ -434,24 +535,46 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
                 if (SetProperty(ref _tag, value))
                 {
                     OnPropertyChanged(nameof(HasTag));
+                    OnPropertyChanged(nameof(ShowTag));
+                }
+            }
+        }
+
+        private ConditionalSyntaxMode _syntaxMode = ConditionalSyntaxMode.Cnd;
+        public ConditionalSyntaxMode SyntaxMode
+        {
+            get => _syntaxMode;
+            set
+            {
+                if (SetProperty(ref _syntaxMode, value))
+                {
+                    OnPropertyChanged(nameof(ShowTag));
                 }
             }
         }
 
         public bool HasTag => !string.IsNullOrEmpty(Tag);
+        public bool ShowTag => HasTag || SyntaxMode == ConditionalSyntaxMode.UnrealScript;
 
-        public static FunctionExpressionViewModel Create(string functionName, int value, string tag = null)
+        public static FunctionExpressionViewModel Create(string functionName, int value, string tag = null,
+            ConditionalSyntaxMode syntaxMode = ConditionalSyntaxMode.Cnd)
         {
             return new FunctionExpressionViewModel
             {
                 _functionName = functionName,
                 _value = value,
-                _tag = tag
+                _tag = tag,
+                _syntaxMode = syntaxMode
             };
         }
 
         public override string Serialize()
         {
+            if (SyntaxMode == ConditionalSyntaxMode.UnrealScript)
+            {
+                return ConditionGraphRootViewModel.SerializeUnrealScriptFunctionCall(FunctionName, Value, Tag);
+            }
+
             string result = $"Function :{FunctionName} Value:{Value}";
             if (!string.IsNullOrEmpty(Tag))
                 result += $" Tag:{Tag}";
@@ -528,6 +651,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             set => SetProperty(ref _rightSide, value);
         }
 
+        private ConditionalSyntaxMode _syntaxMode = ConditionalSyntaxMode.Cnd;
+        public ConditionalSyntaxMode SyntaxMode
+        {
+            get => _syntaxMode;
+            set => SetProperty(ref _syntaxMode, value);
+        }
+
         public ICommand DeleteCommand { get; }
 
         public ConditionComparisonViewModel()
@@ -537,13 +667,14 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
         public static ConditionComparisonViewModel Create(
             ExpressionNodeViewModel left, ComparisonOperator op, ExpressionNodeViewModel right,
-            ConditionGroupViewModel parent)
+            ConditionGroupViewModel parent, ConditionalSyntaxMode syntaxMode = ConditionalSyntaxMode.Cnd)
         {
             return new ConditionComparisonViewModel
             {
                 _leftSide = left,
                 _operator = op,
                 _rightSide = right,
+                _syntaxMode = syntaxMode,
                 Parent = parent
             };
         }
@@ -566,6 +697,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
         public override string Serialize()
         {
+            if (SyntaxMode == ConditionalSyntaxMode.UnrealScript)
+            {
+                return $"{LeftSide.Serialize()} {OperatorToString(Operator)} {RightSide.Serialize()}";
+            }
+
             return $"({LeftSide.Serialize()} {OperatorToString(Operator)} {RightSide.Serialize()})";
         }
     }
@@ -598,11 +734,26 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
                 if (SetProperty(ref _tag, value))
                 {
                     OnPropertyChanged(nameof(HasTag));
+                    OnPropertyChanged(nameof(ShowTag));
+                }
+            }
+        }
+
+        private ConditionalSyntaxMode _syntaxMode = ConditionalSyntaxMode.Cnd;
+        public ConditionalSyntaxMode SyntaxMode
+        {
+            get => _syntaxMode;
+            set
+            {
+                if (SetProperty(ref _syntaxMode, value))
+                {
+                    OnPropertyChanged(nameof(ShowTag));
                 }
             }
         }
 
         public bool HasTag => !string.IsNullOrEmpty(Tag);
+        public bool ShowTag => HasTag || SyntaxMode == ConditionalSyntaxMode.UnrealScript;
 
         public ICommand DeleteCommand { get; }
 
@@ -611,13 +762,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             DeleteCommand = new GenericCommand(Delete);
         }
 
-        public static ConditionFunctionViewModel Create(string functionName, int value, ConditionGroupViewModel parent, string tag = null)
+        public static ConditionFunctionViewModel Create(string functionName, int value, ConditionGroupViewModel parent,
+            string tag = null, ConditionalSyntaxMode syntaxMode = ConditionalSyntaxMode.Cnd)
         {
             return new ConditionFunctionViewModel
             {
                 _functionName = functionName,
                 _value = value,
                 _tag = tag,
+                _syntaxMode = syntaxMode,
                 Parent = parent
             };
         }
@@ -629,6 +782,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
         public override string Serialize()
         {
+            if (SyntaxMode == ConditionalSyntaxMode.UnrealScript)
+            {
+                return ConditionGraphRootViewModel.SerializeUnrealScriptFunctionCall(FunctionName, Value, Tag);
+            }
+
             string result = $"Function :{FunctionName} Value:{Value}";
             if (!string.IsNullOrEmpty(Tag))
                 result += $" Tag:{Tag}";
@@ -660,6 +818,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         /// </summary>
         internal bool UseExplicitBoolNegation { get; set; }
 
+        public MEGame Game { get; set; } = MEGame.LE3;
+        public ConditionalSyntaxMode SyntaxMode { get; set; } = ConditionalSyntaxMode.Cnd;
+
         public ObservableCollection<ConditionNodeViewModel> Children { get; } = new();
 
         public ICommand AddConditionCommand { get; }
@@ -680,21 +841,23 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         private void AddCondition()
         {
             var leaf = ConditionLeafViewModel.Create(PlotVarType.Bool, 0,
-                ComparisonOperator.Equal, false, "0", this);
+                ComparisonOperator.Equal, false, "0", this, Game, SyntaxMode);
             Children.Add(leaf);
         }
 
         private void AddExpression()
         {
-            var left = PlotRefExpressionViewModel.Create(PlotVarType.Int, 0);
-            var right = LiteralExpressionViewModel.Create("i0");
-            var comp = ConditionComparisonViewModel.Create(left, ComparisonOperator.Equal, right, this);
+            var left = PlotRefExpressionViewModel.Create(PlotVarType.Int, 0, Game, SyntaxMode);
+            var right = LiteralExpressionViewModel.Create(SyntaxMode == ConditionalSyntaxMode.UnrealScript ? "0" : "i0");
+            var comp = ConditionComparisonViewModel.Create(left, ComparisonOperator.Equal, right, this, SyntaxMode);
             Children.Add(comp);
         }
 
         private void AddFunction()
         {
-            var func = ConditionFunctionViewModel.Create("", 0, this);
+            var func = SyntaxMode == ConditionalSyntaxMode.UnrealScript
+                ? ConditionFunctionViewModel.Create("GetLocalBoolVariable", 0, this, "", SyntaxMode)
+                : ConditionFunctionViewModel.Create("", 0, this, null, SyntaxMode);
             Children.Add(func);
         }
 
@@ -703,7 +866,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             var group = new ConditionGroupViewModel
             {
                 LogicalOperator = LogicalOperator == LogicalOperator.And ? LogicalOperator.Or : LogicalOperator.And,
-                Parent = this
+                Parent = this,
+                Game = Game,
+                SyntaxMode = SyntaxMode
             };
             Children.Add(group);
         }
@@ -715,8 +880,49 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
         private bool CanDeleteGroup() => Parent != null;
 
+        public static bool NeedsParenthesesInUnrealScriptAnd(ConditionNodeViewModel child)
+        {
+            if (child is ConditionGroupViewModel { IsNegated: false, LogicalOperator: LogicalOperator.Or, Children.Count: > 1 })
+            {
+                return true;
+            }
+
+            if (child is ConditionComplexLeafViewModel complex && !string.IsNullOrEmpty(complex.RawExpression)
+                && complex.RawExpression.Contains("||"))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
         public override string Serialize()
         {
+            if (SyntaxMode == ConditionalSyntaxMode.UnrealScript)
+            {
+                if (Children.Count == 0)
+                    return IsNegated ? "TRUE" : "FALSE";
+
+                if (Children.Count == 1)
+                {
+                    string single = Children[0].Serialize();
+                    return IsNegated ? $"!({single})" : single;
+                }
+
+                string usOpStr = LogicalOperator == LogicalOperator.And ? " && " : " || ";
+                var usParts = Children.Select(c =>
+                {
+                    string serialized = c.Serialize();
+                    if (LogicalOperator == LogicalOperator.And && NeedsParenthesesInUnrealScriptAnd(c))
+                    {
+                        return $"({serialized})";
+                    }
+                    return serialized;
+                });
+                string usCombined = string.Join(usOpStr, usParts);
+                return IsNegated ? $"!({usCombined})" : usCombined;
+            }
+
             if (Children.Count == 0)
                 return IsNegated ? "Bool true" : "Bool false";
 
@@ -762,6 +968,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
     /// </summary>
     public class ConditionGraphRootViewModel : NotifyPropertyChangedBase
     {
+        public MEGame Game { get; set; } = MEGame.LE3;
+        public ConditionalSyntaxMode SyntaxMode { get; set; } = ConditionalSyntaxMode.Cnd;
+
         private ConditionGroupViewModel _rootGroup;
         public ConditionGroupViewModel RootGroup
         {
@@ -841,7 +1050,24 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
         /// </summary>
         public string Serialize()
         {
-            return RootGroup?.Serialize() ?? "Bool false";
+            return RootGroup?.Serialize() ?? (SyntaxMode == ConditionalSyntaxMode.UnrealScript ? "FALSE" : "Bool false");
+        }
+
+        /// <summary>
+        /// Serializes a <see cref="ConditionFunctionViewModel"/> / <see cref="FunctionExpressionViewModel"/>
+        /// as an UnrealScript call (e.g. <c>bioWorld.GetLocalIntegerVariable(0, 'GetCharmSkill')</c>).
+        /// </summary>
+        public static string SerializeUnrealScriptFunctionCall(string functionName, int value, string tag)
+        {
+            string fn = (functionName ?? string.Empty).Trim();
+            string target = fn.Contains('.') ? fn : $"bioWorld.{fn}";
+            if (!string.IsNullOrWhiteSpace(tag))
+            {
+                string cleanTag = tag.Trim().Trim('\'');
+                return $"{target}({value}, '{cleanTag}')";
+            }
+
+            return $"{target}({value})";
         }
 
         /// <summary>
@@ -885,21 +1111,76 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
 
                 foreach (var child in group.Children)
                 {
-                    if (child is ConditionFunctionViewModel func && string.IsNullOrWhiteSpace(func.FunctionName))
+                    if (child is ConditionFunctionViewModel func)
                     {
-                        message = "Function name cannot be empty.";
-                        return false;
+                        if (string.IsNullOrWhiteSpace(func.FunctionName))
+                        {
+                            message = "Function name cannot be empty.";
+                            return false;
+                        }
+                        if (SyntaxMode == ConditionalSyntaxMode.UnrealScript
+                            && RequiresTagArgumentInUnrealScript(func.FunctionName)
+                            && string.IsNullOrWhiteSpace(func.Tag))
+                        {
+                            message = $"Function '{func.FunctionName}' requires a Tag name.";
+                            return false;
+                        }
                     }
-                    if (child is ConditionComparisonViewModel cmp &&
-                        (HasEmptyFunctionName(cmp.LeftSide) || HasEmptyFunctionName(cmp.RightSide)))
+                    if (child is ConditionComparisonViewModel cmp)
                     {
-                        message = "Function name cannot be empty.";
-                        return false;
+                        if (HasEmptyFunctionName(cmp.LeftSide) || HasEmptyFunctionName(cmp.RightSide))
+                        {
+                            message = "Function name cannot be empty.";
+                            return false;
+                        }
+                        if (SyntaxMode == ConditionalSyntaxMode.UnrealScript
+                            && (TryGetMissingTagFunctionName(cmp.LeftSide, out string missingFn)
+                                || TryGetMissingTagFunctionName(cmp.RightSide, out missingFn)))
+                        {
+                            message = $"Function '{missingFn}' requires a Tag name.";
+                            return false;
+                        }
                     }
                 }
             }
 
             return true;
+        }
+
+        private static bool RequiresTagArgumentInUnrealScript(string functionName)
+        {
+            string fn = (functionName ?? string.Empty).Trim();
+            int dot = fn.LastIndexOf('.');
+            if (dot >= 0) fn = fn[(dot + 1)..];
+            return fn.Equals("GetLocalBoolVariable", StringComparison.OrdinalIgnoreCase)
+                || fn.Equals("GetLocalIntegerVariable", StringComparison.OrdinalIgnoreCase)
+                || fn.Equals("GetLocalFloatVariable", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool TryGetMissingTagFunctionName(ExpressionNodeViewModel expr, out string functionName)
+        {
+            if (expr is FunctionExpressionViewModel func)
+            {
+                if (RequiresTagArgumentInUnrealScript(func.FunctionName) && string.IsNullOrWhiteSpace(func.Tag))
+                {
+                    functionName = func.FunctionName;
+                    return true;
+                }
+                functionName = null;
+                return false;
+            }
+            if (expr is ArithmeticExpressionViewModel arith)
+            {
+                foreach (var operand in arith.Operands)
+                {
+                    if (TryGetMissingTagFunctionName(operand, out functionName))
+                    {
+                        return true;
+                    }
+                }
+            }
+            functionName = null;
+            return false;
         }
 
         private static bool HasEmptyFunctionName(ExpressionNodeViewModel expr)
@@ -1486,5 +1767,625 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             }
             return null;
         }
+
+        #region LE1 / LE2 UnrealScript Parsing
+
+        /// <summary>
+        /// Parses a decompiled LE1/LE2 <c>BioAutoConditionals</c> UnrealScript function into
+        /// a <see cref="ConditionGraphRootViewModel"/>. Falls back to read-only raw text when
+        /// the function body cannot be represented as a single boolean return expression.
+        /// </summary>
+        public static ConditionGraphRootViewModel FromUnrealScript(string scriptText, MEGame game)
+        {
+            if (string.IsNullOrWhiteSpace(scriptText))
+            {
+                return new ConditionGraphRootViewModel
+                {
+                    Game = game,
+                    SyntaxMode = ConditionalSyntaxMode.UnrealScript,
+                    RawText = scriptText,
+                    RootGroup = new ConditionGroupViewModel
+                    {
+                        LogicalOperator = LogicalOperator.And,
+                        Game = game,
+                        SyntaxMode = ConditionalSyntaxMode.UnrealScript
+                    }
+                };
+            }
+
+            if (!BioAutoConditionalsHelper.TryExtractReturnExpression(
+                scriptText,
+                out string returnExpr,
+                out string worldVar,
+                out string gvVar,
+                out _))
+            {
+                return new ConditionGraphRootViewModel
+                {
+                    Game = game,
+                    SyntaxMode = ConditionalSyntaxMode.UnrealScript,
+                    IsFullyParsed = false,
+                    RawText = scriptText
+                };
+            }
+
+            return FromUnrealScriptExpression(returnExpr, game, worldVar, gvVar, rawText: scriptText);
+        }
+
+        /// <summary>
+        /// Parses an LE1/LE2 UnrealScript boolean return expression into a <see cref="ConditionGraphRootViewModel"/>.
+        /// </summary>
+        public static ConditionGraphRootViewModel FromUnrealScriptExpression(
+            string expression,
+            MEGame game,
+            string worldVar = "bioWorld",
+            string gvVar = "gv",
+            string rawText = null)
+        {
+            var root = new ConditionGraphRootViewModel
+            {
+                Game = game,
+                SyntaxMode = ConditionalSyntaxMode.UnrealScript,
+                RawText = rawText ?? expression
+            };
+
+            string trimmed = (expression ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                root.RootGroup = new ConditionGroupViewModel
+                {
+                    LogicalOperator = LogicalOperator.And,
+                    Game = game,
+                    SyntaxMode = ConditionalSyntaxMode.UnrealScript
+                };
+                return root;
+            }
+
+            ConditionNodeViewModel node = ParseUnrealScriptNode(trimmed, null, game, worldVar, gvVar);
+            if (node is ConditionGroupViewModel group)
+            {
+                root.RootGroup = group;
+            }
+            else
+            {
+                var wrapper = new ConditionGroupViewModel
+                {
+                    LogicalOperator = LogicalOperator.And,
+                    Game = game,
+                    SyntaxMode = ConditionalSyntaxMode.UnrealScript
+                };
+                node.Parent = wrapper;
+                wrapper.Children.Add(node);
+                root.RootGroup = wrapper;
+            }
+
+            return root;
+        }
+
+        private static ConditionNodeViewModel ParseUnrealScriptNode(
+            string text,
+            ConditionGroupViewModel parent,
+            MEGame game,
+            string worldVar,
+            string gvVar)
+        {
+            text = text.Trim();
+
+            // Bool literals: TRUE / FALSE
+            if (text.Equals("TRUE", StringComparison.OrdinalIgnoreCase))
+            {
+                return ConditionBoolLiteralViewModel.Create(true, parent, ConditionalSyntaxMode.UnrealScript);
+            }
+            if (text.Equals("FALSE", StringComparison.OrdinalIgnoreCase))
+            {
+                return ConditionBoolLiteralViewModel.Create(false, parent, ConditionalSyntaxMode.UnrealScript);
+            }
+
+            // Unwrap matching outer parentheses
+            if (text.StartsWith("(") && FindMatchingCloseParenQuoteAware(text, 0) == text.Length - 1)
+            {
+                string inner = text.Substring(1, text.Length - 2).Trim();
+                if (!string.IsNullOrEmpty(inner))
+                {
+                    ConditionNodeViewModel innerResult = ParseUnrealScriptNode(inner, parent, game, worldVar, gvVar);
+                    if (innerResult is not ConditionComplexLeafViewModel)
+                    {
+                        return innerResult;
+                    }
+                }
+                return ConditionComplexLeafViewModel.Create(text, parent);
+            }
+
+            // Top-level logical OR (lowest precedence) then AND
+            var (parts, logicalOp) = SplitByTopLevelLogicalQuoteAware(text);
+            if (parts != null && parts.Count > 1)
+            {
+                var group = new ConditionGroupViewModel
+                {
+                    LogicalOperator = logicalOp,
+                    Parent = parent,
+                    Game = game,
+                    SyntaxMode = ConditionalSyntaxMode.UnrealScript
+                };
+                foreach (string part in parts)
+                {
+                    ConditionNodeViewModel child = ParseUnrealScriptNode(part.Trim(), group, game, worldVar, gvVar);
+                    child.Parent = group;
+                    group.Children.Add(child);
+                }
+                return group;
+            }
+
+            // Unary logical NOT: !(expr) or !gv.GetBool(N)
+            if (text.StartsWith("!") && !text.StartsWith("!="))
+            {
+                string afterBang = text.Substring(1).Trim();
+                if (TryParseUnrealScriptBareBool(afterBang, gvVar, out int negatedBoolId))
+                {
+                    return ConditionLeafViewModel.Create(
+                        PlotVarType.Bool,
+                        negatedBoolId,
+                        ComparisonOperator.Equal,
+                        false,
+                        "0",
+                        parent,
+                        game,
+                        ConditionalSyntaxMode.UnrealScript);
+                }
+
+                // Only treat leading '!' as negating the entire expression when it wraps a parenthesized
+                // subexpression or atomic call (not e.g. `!a == b`, which has a top-level comparison).
+                bool wrapsWhole = (afterBang.StartsWith("(") && FindMatchingCloseParenQuoteAware(afterBang, 0) == afterBang.Length - 1)
+                    || !TrySplitAtComparisonOperatorQuoteAware(text, out _, out _, out _);
+                if (wrapsWhole && !string.IsNullOrEmpty(afterBang))
+                {
+                    return ParseNegatedUnrealScriptNode(afterBang, parent, game, worldVar, gvVar);
+                }
+            }
+
+            // Simple plot leaf comparisons: gv.GetBool(N) == TRUE, gv.GetInt(N) >= 5, gv.GetFloat(N) <= 0.75
+            ConditionNodeViewModel simpleComparison = TryParseUnrealScriptComparison(text, parent, game, gvVar);
+            if (simpleComparison != null)
+            {
+                return simpleComparison;
+            }
+
+            // Bare gv.GetBool(N) -> treated as gv.GetBool(N) == TRUE
+            if (TryParseUnrealScriptBareBool(text, gvVar, out int bareBoolId))
+            {
+                return ConditionLeafViewModel.Create(
+                    PlotVarType.Bool,
+                    bareBoolId,
+                    ComparisonOperator.Equal,
+                    true,
+                    "0",
+                    parent,
+                    game,
+                    ConditionalSyntaxMode.UnrealScript);
+            }
+
+            // General comparison with arbitrary expressions (e.g. Argument == 0, gv.GetInt(1) == Argument,
+            // bioWorld.GetLocalIntegerVariable(0, 'GetCharmSkill') >= gv.GetInt(583), plot-to-plot, arithmetic)
+            if (TrySplitAtComparisonOperatorQuoteAware(text, out string cmpLeft, out string cmpOp, out string cmpRight))
+            {
+                ExpressionNodeViewModel leftExpr = ParseUnrealScriptExpression(cmpLeft, game, worldVar, gvVar);
+                ExpressionNodeViewModel rightExpr = ParseUnrealScriptExpression(cmpRight, game, worldVar, gvVar);
+                return ConditionComparisonViewModel.Create(
+                    leftExpr,
+                    ParseOperator(cmpOp),
+                    rightExpr,
+                    parent,
+                    ConditionalSyntaxMode.UnrealScript);
+            }
+
+            // Standalone bioWorld.GetLocal*Variable(val, 'tag') call
+            if (TryParseUnrealScriptWorldFunction(text, worldVar, out string fnName, out int fnVal, out string fnTag))
+            {
+                return ConditionFunctionViewModel.Create(
+                    fnName,
+                    fnVal,
+                    parent,
+                    fnTag,
+                    ConditionalSyntaxMode.UnrealScript);
+            }
+
+            return ConditionComplexLeafViewModel.Create(text, parent);
+        }
+
+        private static ConditionNodeViewModel ParseNegatedUnrealScriptNode(
+            string innerExpr,
+            ConditionGroupViewModel parent,
+            MEGame game,
+            string worldVar,
+            string gvVar)
+        {
+            ConditionNodeViewModel child = ParseUnrealScriptNode(innerExpr, parent, game, worldVar, gvVar);
+            if (child is ConditionGroupViewModel childGroup && !childGroup.IsNegated)
+            {
+                childGroup.IsNegated = true;
+                childGroup.Parent = parent;
+                return childGroup;
+            }
+
+            var wrapper = new ConditionGroupViewModel
+            {
+                LogicalOperator = LogicalOperator.And,
+                IsNegated = true,
+                Parent = parent,
+                Game = game,
+                SyntaxMode = ConditionalSyntaxMode.UnrealScript
+            };
+            child.Parent = wrapper;
+            wrapper.Children.Add(child);
+            return wrapper;
+        }
+
+        private static bool TryParseUnrealScriptBareBool(string text, string gvVar, out int boolId)
+        {
+            string escapedGv = Regex.Escape(gvVar);
+            Match m = Regex.Match(text, $@"^{escapedGv}\s*\.\s*GetBool\s*\(\s*(-?\d+)\s*\)$", RegexOptions.IgnoreCase);
+            if (m.Success && int.TryParse(m.Groups[1].Value, out boolId))
+            {
+                return true;
+            }
+            boolId = 0;
+            return false;
+        }
+
+        private static ConditionNodeViewModel TryParseUnrealScriptComparison(
+            string text,
+            ConditionGroupViewModel parent,
+            MEGame game,
+            string gvVar)
+        {
+            string escapedGv = Regex.Escape(gvVar);
+
+            Match boolMatch = Regex.Match(
+                text,
+                $@"^{escapedGv}\s*\.\s*GetBool\s*\(\s*(-?\d+)\s*\)\s*(==|!=|<=|>=|<|>)\s*(TRUE|FALSE)$",
+                RegexOptions.IgnoreCase);
+            if (boolMatch.Success)
+            {
+                bool val = boolMatch.Groups[3].Value.Equals("TRUE", StringComparison.OrdinalIgnoreCase);
+                return ConditionLeafViewModel.Create(
+                    PlotVarType.Bool,
+                    int.Parse(boolMatch.Groups[1].Value),
+                    ParseOperator(boolMatch.Groups[2].Value),
+                    val,
+                    "0",
+                    parent,
+                    game,
+                    ConditionalSyntaxMode.UnrealScript);
+            }
+
+            Match intMatch = Regex.Match(
+                text,
+                $@"^{escapedGv}\s*\.\s*GetInt\s*\(\s*(-?\d+)\s*\)\s*(==|!=|<=|>=|<|>)\s*(-?\d+)$",
+                RegexOptions.IgnoreCase);
+            if (intMatch.Success)
+            {
+                return ConditionLeafViewModel.Create(
+                    PlotVarType.Int,
+                    int.Parse(intMatch.Groups[1].Value),
+                    ParseOperator(intMatch.Groups[2].Value),
+                    false,
+                    intMatch.Groups[3].Value,
+                    parent,
+                    game,
+                    ConditionalSyntaxMode.UnrealScript);
+            }
+
+            Match floatMatch = Regex.Match(
+                text,
+                $@"^{escapedGv}\s*\.\s*GetFloat\s*\(\s*(-?\d+)\s*\)\s*(==|!=|<=|>=|<|>)\s*(-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)$",
+                RegexOptions.IgnoreCase);
+            if (floatMatch.Success)
+            {
+                return ConditionLeafViewModel.Create(
+                    PlotVarType.Float,
+                    int.Parse(floatMatch.Groups[1].Value),
+                    ParseOperator(floatMatch.Groups[2].Value),
+                    false,
+                    floatMatch.Groups[3].Value,
+                    parent,
+                    game,
+                    ConditionalSyntaxMode.UnrealScript);
+            }
+
+            return null;
+        }
+
+        private static bool TryParseUnrealScriptWorldFunction(
+            string text,
+            string worldVar,
+            out string functionName,
+            out int value,
+            out string tag)
+        {
+            string escapedWorld = Regex.Escape(worldVar);
+            Match m = Regex.Match(
+                text,
+                $@"^{escapedWorld}\s*\.\s*([A-Za-z_]\w*)\s*\(\s*(-?\d+)\s*(?:,\s*'([^']*)'\s*)?\)$",
+                RegexOptions.IgnoreCase);
+            if (m.Success && int.TryParse(m.Groups[2].Value, out value))
+            {
+                functionName = m.Groups[1].Value;
+                tag = m.Groups[3].Success ? m.Groups[3].Value : null;
+                return true;
+            }
+
+            functionName = null;
+            value = 0;
+            tag = null;
+            return false;
+        }
+
+        private static ExpressionNodeViewModel ParseUnrealScriptExpression(
+            string text,
+            MEGame game,
+            string worldVar,
+            string gvVar)
+        {
+            text = text.Trim();
+
+            string escapedGv = Regex.Escape(gvVar);
+            Match gvMatch = Regex.Match(
+                text,
+                $@"^{escapedGv}\s*\.\s*Get(Bool|Int|Float)\s*\(\s*(-?\d+)\s*\)$",
+                RegexOptions.IgnoreCase);
+            if (gvMatch.Success)
+            {
+                PlotVarType varType = gvMatch.Groups[1].Value.ToLowerInvariant() switch
+                {
+                    "int" => PlotVarType.Int,
+                    "float" => PlotVarType.Float,
+                    _ => PlotVarType.Bool
+                };
+                return PlotRefExpressionViewModel.Create(
+                    varType,
+                    int.Parse(gvMatch.Groups[2].Value),
+                    game,
+                    ConditionalSyntaxMode.UnrealScript);
+            }
+
+            if (TryParseUnrealScriptWorldFunction(text, worldVar, out string fnName, out int fnVal, out string fnTag))
+            {
+                return FunctionExpressionViewModel.Create(fnName, fnVal, fnTag, ConditionalSyntaxMode.UnrealScript);
+            }
+
+            if (text.StartsWith("(") && FindMatchingCloseParenQuoteAware(text, 0) == text.Length - 1)
+            {
+                string inner = text.Substring(1, text.Length - 2).Trim();
+                if (!string.IsNullOrEmpty(inner))
+                {
+                    ExpressionNodeViewModel innerExpr = ParseUnrealScriptExpression(inner, game, worldVar, gvVar);
+                    if (innerExpr is not LiteralExpressionViewModel)
+                    {
+                        return innerExpr;
+                    }
+                }
+                return LiteralExpressionViewModel.Create(text);
+            }
+
+            // Arithmetic (lowest precedence first: +, -, *, /)
+            List<string> addParts = SplitByTopLevelArithmeticQuoteAware(text, '+');
+            if (addParts is { Count: > 1 })
+            {
+                return ArithmeticExpressionViewModel.Create(
+                    ArithmeticOperator.Add,
+                    addParts.Select(p => ParseUnrealScriptExpression(p, game, worldVar, gvVar)));
+            }
+
+            List<string> subParts = SplitByTopLevelArithmeticQuoteAware(text, '-');
+            if (subParts is { Count: > 1 })
+            {
+                return ArithmeticExpressionViewModel.Create(
+                    ArithmeticOperator.Subtract,
+                    subParts.Select(p => ParseUnrealScriptExpression(p, game, worldVar, gvVar)));
+            }
+
+            List<string> mulParts = SplitByTopLevelArithmeticQuoteAware(text, '*');
+            if (mulParts is { Count: > 1 })
+            {
+                return ArithmeticExpressionViewModel.Create(
+                    ArithmeticOperator.Multiply,
+                    mulParts.Select(p => ParseUnrealScriptExpression(p, game, worldVar, gvVar)));
+            }
+
+            List<string> divParts = SplitByTopLevelArithmeticQuoteAware(text, '/');
+            if (divParts is { Count: > 1 })
+            {
+                return ArithmeticExpressionViewModel.Create(
+                    ArithmeticOperator.Divide,
+                    divParts.Select(p => ParseUnrealScriptExpression(p, game, worldVar, gvVar)));
+            }
+
+            // Unary minus on non-numeric-literal expressions (e.g. -gv.GetInt(5) or -(a + b))
+            if (text.StartsWith("-") && text.Length > 1 && !char.IsDigit(text[1]) && text[1] != '.')
+            {
+                string operandText = text.Substring(1).Trim();
+                if (!string.IsNullOrEmpty(operandText))
+                {
+                    return ArithmeticExpressionViewModel.Create(
+                        ArithmeticOperator.Subtract,
+                        new[] { ParseUnrealScriptExpression(operandText, game, worldVar, gvVar) });
+                }
+            }
+
+            return LiteralExpressionViewModel.Create(text);
+        }
+
+        private static int FindMatchingCloseParenQuoteAware(string text, int openIndex)
+        {
+            int depth = 0;
+            char inQuote = '\0';
+            for (int i = openIndex; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (inQuote != '\0')
+                {
+                    if (c == '\\' && i + 1 < text.Length) { i++; continue; }
+                    if (c == inQuote) inQuote = '\0';
+                    continue;
+                }
+                if (c is '\'' or '"') { inQuote = c; continue; }
+                if (c == '(') depth++;
+                else if (c == ')')
+                {
+                    depth--;
+                    if (depth == 0) return i;
+                }
+            }
+            return -1;
+        }
+
+        private static (List<string> parts, LogicalOperator op) SplitByTopLevelLogicalQuoteAware(string text)
+        {
+            List<string> orParts = SplitBySpecificLogicalOperatorQuoteAware(text, "||");
+            if (orParts is { Count: > 1 })
+            {
+                return (orParts, LogicalOperator.Or);
+            }
+
+            List<string> andParts = SplitBySpecificLogicalOperatorQuoteAware(text, "&&");
+            if (andParts is { Count: > 1 })
+            {
+                return (andParts, LogicalOperator.And);
+            }
+
+            return (null, LogicalOperator.And);
+        }
+
+        private static List<string> SplitBySpecificLogicalOperatorQuoteAware(string text, string opToken)
+        {
+            var parts = new List<string>();
+            int depth = 0;
+            char inQuote = '\0';
+            int start = 0;
+            bool found = false;
+
+            for (int i = 0; i < text.Length - 1; i++)
+            {
+                char c = text[i];
+                if (inQuote != '\0')
+                {
+                    if (c == '\\' && i + 1 < text.Length) { i++; continue; }
+                    if (c == inQuote) inQuote = '\0';
+                    continue;
+                }
+                if (c is '\'' or '"') { inQuote = c; continue; }
+                if (c == '(') depth++;
+                else if (c == ')') depth--;
+                else if (depth == 0 && text[i] == opToken[0] && text[i + 1] == opToken[1])
+                {
+                    parts.Add(text.Substring(start, i - start).Trim());
+                    i++;
+                    start = i + 1;
+                    found = true;
+                }
+            }
+
+            if (found)
+            {
+                parts.Add(text.Substring(start).Trim());
+                return parts;
+            }
+
+            return null;
+        }
+
+        private static bool TrySplitAtComparisonOperatorQuoteAware(string text, out string left, out string op, out string right)
+        {
+            int depth = 0;
+            char inQuote = '\0';
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (inQuote != '\0')
+                {
+                    if (c == '\\' && i + 1 < text.Length) { i++; continue; }
+                    if (c == inQuote) inQuote = '\0';
+                    continue;
+                }
+                if (c is '\'' or '"') { inQuote = c; continue; }
+                if (c == '(') depth++;
+                else if (c == ')') depth--;
+                else if (depth == 0 && i + 1 < text.Length)
+                {
+                    string twoChar = text.Substring(i, 2);
+                    if (twoChar is "==" or "!=" or "<=" or ">=")
+                    {
+                        left = text.Substring(0, i).Trim();
+                        op = twoChar;
+                        right = text.Substring(i + 2).Trim();
+                        if (left.Length > 0 && right.Length > 0) return true;
+                    }
+                    if (c is '<' or '>' && text[i + 1] != '=')
+                    {
+                        left = text.Substring(0, i).Trim();
+                        op = c.ToString();
+                        right = text.Substring(i + 1).Trim();
+                        if (left.Length > 0 && right.Length > 0) return true;
+                    }
+                }
+            }
+            left = op = right = null;
+            return false;
+        }
+
+        private static List<string> SplitByTopLevelArithmeticQuoteAware(string text, char op)
+        {
+            var parts = new List<string>();
+            int depth = 0;
+            char inQuote = '\0';
+            int start = 0;
+            bool found = false;
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (inQuote != '\0')
+                {
+                    if (c == '\\' && i + 1 < text.Length) { i++; continue; }
+                    if (c == inQuote) inQuote = '\0';
+                    continue;
+                }
+                if (c is '\'' or '"') { inQuote = c; continue; }
+                if (c == '(') depth++;
+                else if (c == ')') depth--;
+                else if (depth == 0 && c == op)
+                {
+                    if (op == '-')
+                    {
+                        if (i == 0) continue;
+                        char prev = text[i - 1];
+                        if (!char.IsWhiteSpace(prev) && prev != ')' && prev != ']')
+                        {
+                            continue;
+                        }
+                    }
+
+                    string segment = text.Substring(start, i - start).Trim();
+                    if (segment.Length == 0) continue;
+
+                    parts.Add(segment);
+                    start = i + 1;
+                    found = true;
+                }
+            }
+
+            if (found)
+            {
+                string trailing = text.Substring(start).Trim();
+                if (trailing.Length > 0)
+                {
+                    parts.Add(trailing);
+                    return parts;
+                }
+            }
+            return null;
+        }
+
+        #endregion
     }
 }

@@ -807,7 +807,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     OpenPlotDatabaseElement(PlotDatabases.FindPlotBoolByID(indexProperty.Value, Pcc.Game), "bool", indexProperty.Value);
                     break;
                 case "BioSeqAct_PMCheckConditional":
-                    if (Pcc.Game.IsGame3())
+                    if (Pcc.Game.IsGame3() || Pcc.Game is MEGame.LE1 or MEGame.LE2 or MEGame.ME1 or MEGame.ME2)
                     {
                         OpenConditional(indexProperty.Value);
                     }
@@ -836,19 +836,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void OpenConditional(int conditionalId)
         {
-            var cookedDirectories = MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
-                .OrderByDescending(directory => MELoadedDLC.GetMountPriority(directory, Pcc.Game))
-                .Select(directory => Path.Combine(directory, Pcc.Game.CookedDirName()))
-                .Append(MEDirectories.GetCookedPath(Pcc.Game))
-                .Where(Directory.Exists);
-
-            string matchedFile = cookedDirectories
-                .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cnd"))
-                .FirstOrDefault(file => CNDFile.FromFile(file).ConditionalEntries.Any(conditional => conditional.ID == conditionalId));
+            string matchedFile = BioAutoConditionalsHelper.FindConditionalFileContainingId(Pcc.Game, conditionalId);
 
             if (matchedFile == null)
             {
-                MessageBox.Show(Window.GetWindow(this), $"Could not find conditional {conditionalId} in any mounted .cnd file.", "Property Interpreter", MessageBoxButton.OK, MessageBoxImage.Warning);
+                string expectedFormat = Pcc.Game.IsGame3() ? ".cnd file" : "PlotManager or DLC Startup package";
+                MessageBox.Show(Window.GetWindow(this), $"Could not find conditional {conditionalId} in any mounted {expectedFormat}.", "Property Interpreter", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 

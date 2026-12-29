@@ -12,6 +12,7 @@ using System.Windows.Media;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.ConditionalsEditor.GraphView;
 using LegendaryExplorerCore.Misc;
+using LegendaryExplorerCore.Packages;
 
 namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 {
@@ -469,6 +470,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         private bool _atomicEditChanged;
 
         public ConditionGraphRootViewModel GraphRoot { get; }
+        public MEGame Game => GraphRoot?.Game ?? MEGame.LE3;
+        public ConditionalSyntaxMode SyntaxMode => GraphRoot?.SyntaxMode ?? ConditionalSyntaxMode.Cnd;
 
         public bool IsFullyParsed => GraphRoot?.IsFullyParsed ?? false;
         public bool IsReadOnly => !IsFullyParsed;
@@ -885,24 +888,26 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 ConditionGroupViewModel newRoot;
                 if (expr.IsConstTrue)
                 {
-                    newRoot = new ConditionGroupViewModel { LogicalOperator = LogicalOperator.And };
-                    ConditionBoolLiteralViewModel lit = ConditionBoolLiteralViewModel.Create(true, newRoot);
+                    newRoot = CreateGroup(LogicalOperator.And);
+                    ConditionBoolLiteralViewModel lit = ConditionBoolLiteralViewModel.Create(true, newRoot, SyntaxMode);
                     newRoot.Children.Add(lit);
                 }
                 else if (expr.IsConstFalse)
                 {
-                    newRoot = new ConditionGroupViewModel { LogicalOperator = LogicalOperator.And };
-                    ConditionBoolLiteralViewModel lit = ConditionBoolLiteralViewModel.Create(false, newRoot);
+                    newRoot = CreateGroup(LogicalOperator.And);
+                    ConditionBoolLiteralViewModel lit = ConditionBoolLiteralViewModel.Create(false, newRoot, SyntaxMode);
                     newRoot.Children.Add(lit);
                 }
                 else if (expr.Node is ConditionGroupViewModel group)
                 {
                     group.Parent = null;
+                    group.Game = Game;
+                    group.SyntaxMode = SyntaxMode;
                     newRoot = group;
                 }
                 else
                 {
-                    newRoot = new ConditionGroupViewModel { LogicalOperator = LogicalOperator.And };
+                    newRoot = CreateGroup(LogicalOperator.And);
                     expr.Node.Parent = newRoot;
                     newRoot.Children.Add(expr.Node);
                 }
@@ -1186,7 +1191,18 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             return false;
         }
 
-        private static DecompiledExpr NegateExpr(DecompiledExpr expr, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
+        private ConditionGroupViewModel CreateGroup(LogicalOperator op, bool isNegated = false)
+        {
+            return new ConditionGroupViewModel
+            {
+                LogicalOperator = op,
+                IsNegated = isNegated,
+                Game = Game,
+                SyntaxMode = SyntaxMode
+            };
+        }
+
+        private DecompiledExpr NegateExpr(DecompiledExpr expr, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
             if (expr.IsConstTrue) return DecompiledExpr.False;
             if (expr.IsConstFalse) return DecompiledExpr.True;
@@ -1211,11 +1227,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 return DecompiledExpr.FromNode(negated);
             }
 
-            var wrapper = new ConditionGroupViewModel
-            {
-                LogicalOperator = LogicalOperator.And,
-                IsNegated = true
-            };
+            ConditionGroupViewModel wrapper = CreateGroup(LogicalOperator.And, isNegated: true);
             ConditionNodeViewModel clonedChild = DeepCloneAst(expr.Node, wrapper, leafToVisual);
             wrapper.Children.Add(clonedChild);
             return DecompiledExpr.FromNode(wrapper);
@@ -1241,7 +1253,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             return false;
         }
 
-        private static DecompiledExpr CombineAnd(DecompiledExpr left, DecompiledExpr right, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
+        private DecompiledExpr CombineAnd(DecompiledExpr left, DecompiledExpr right, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
             if (left.IsConstFalse || right.IsConstFalse) return DecompiledExpr.False;
             if (left.IsConstTrue) return right;
@@ -1258,7 +1270,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             return CombineLogical(LogicalOperator.And, left.Node, right.Node, leafToVisual);
         }
 
-        private static DecompiledExpr CombineOr(DecompiledExpr left, DecompiledExpr right, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
+        private DecompiledExpr CombineOr(DecompiledExpr left, DecompiledExpr right, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
             if (left.IsConstTrue || right.IsConstTrue) return DecompiledExpr.True;
             if (left.IsConstFalse) return right;
@@ -1275,9 +1287,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             return CombineLogical(LogicalOperator.Or, left.Node, right.Node, leafToVisual);
         }
 
-        private static DecompiledExpr CombineLogical(LogicalOperator op, ConditionNodeViewModel left, ConditionNodeViewModel right, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
+        private DecompiledExpr CombineLogical(LogicalOperator op, ConditionNodeViewModel left, ConditionNodeViewModel right, Dictionary<ConditionNodeViewModel, ConditionVisualNode> leafToVisual)
         {
-            var group = new ConditionGroupViewModel { LogicalOperator = op };
+            ConditionGroupViewModel group = CreateGroup(op);
             AppendFlattened(group, left, op, leafToVisual);
             AppendFlattened(group, right, op, leafToVisual);
             return DecompiledExpr.FromNode(group);
@@ -2607,9 +2619,12 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             var childFrames = new List<ConditionGroupFrame>();
             var branches = new List<ConditionGroupBranch>();
 
+            bool isUnrealScript = group.SyntaxMode == ConditionalSyntaxMode.UnrealScript;
             if (group.Children.Count == 0)
             {
-                sb.Append(group.IsNegated ? "Bool true" : "Bool false");
+                sb.Append(isUnrealScript
+                    ? (group.IsNegated ? "TRUE" : "FALSE")
+                    : (group.IsNegated ? "Bool true" : "Bool false"));
                 return (allMembers, childFrames);
             }
 
@@ -2620,7 +2635,45 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
 
             int nextDepth = shouldShowFrame ? frameDepth + 1 : frameDepth;
 
-            if (group.Children.Count == 1)
+            if (isUnrealScript)
+            {
+                if (group.Children.Count == 1)
+                {
+                    if (group.IsNegated) sb.Append("!(");
+                    var (childMembers, subFrames) = SerializeAndCollectFrames(group.Children[0], isRoot: false, nextDepth, sb, leafToVisual, allFrames);
+                    allMembers.AddRange(childMembers);
+                    childFrames.AddRange(subFrames);
+                    branches.Add(new ConditionGroupBranch
+                    {
+                        MemberNodes = childMembers.Distinct().ToList(),
+                        ChildFrames = subFrames
+                    });
+                    if (group.IsNegated) sb.Append(')');
+                }
+                else
+                {
+                    if (group.IsNegated) sb.Append("!(");
+                    string opStr = group.LogicalOperator == LogicalOperator.And ? " && " : " || ";
+                    for (int i = 0; i < group.Children.Count; i++)
+                    {
+                        if (i > 0) sb.Append(opStr);
+                        bool wrapChild = group.LogicalOperator == LogicalOperator.And
+                            && ConditionGroupViewModel.NeedsParenthesesInUnrealScriptAnd(group.Children[i]);
+                        if (wrapChild) sb.Append('(');
+                        var (childMembers, subFrames) = SerializeAndCollectFrames(group.Children[i], isRoot: false, nextDepth, sb, leafToVisual, allFrames);
+                        if (wrapChild) sb.Append(')');
+                        allMembers.AddRange(childMembers);
+                        childFrames.AddRange(subFrames);
+                        branches.Add(new ConditionGroupBranch
+                        {
+                            MemberNodes = childMembers.Distinct().ToList(),
+                            ChildFrames = subFrames
+                        });
+                    }
+                    if (group.IsNegated) sb.Append(')');
+                }
+            }
+            else if (group.Children.Count == 1)
             {
                 if (group.IsNegated) sb.Append('(');
                 var (childMembers, subFrames) = SerializeAndCollectFrames(group.Children[0], isRoot: false, nextDepth, sb, leafToVisual, allFrames);
@@ -2904,21 +2957,25 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                 : string.Empty;
         }
 
-        private static ConditionNodeViewModel CreateLeafModel(ConditionNodeKind kind)
+        private ConditionNodeViewModel CreateLeafModel(ConditionNodeKind kind)
         {
+            bool isUs = SyntaxMode == ConditionalSyntaxMode.UnrealScript;
             return kind switch
             {
-                ConditionNodeKind.BoolCondition => ConditionLeafViewModel.Create(PlotVarType.Bool, 0, ComparisonOperator.Equal, true, "0", null),
-                ConditionNodeKind.IntCondition => ConditionLeafViewModel.Create(PlotVarType.Int, 0, ComparisonOperator.Equal, false, "0", null),
-                ConditionNodeKind.FloatCondition => ConditionLeafViewModel.Create(PlotVarType.Float, 0, ComparisonOperator.Equal, false, "0", null),
+                ConditionNodeKind.BoolCondition => ConditionLeafViewModel.Create(PlotVarType.Bool, 0, ComparisonOperator.Equal, true, "0", null, Game, SyntaxMode),
+                ConditionNodeKind.IntCondition => ConditionLeafViewModel.Create(PlotVarType.Int, 0, ComparisonOperator.Equal, false, "0", null, Game, SyntaxMode),
+                ConditionNodeKind.FloatCondition => ConditionLeafViewModel.Create(PlotVarType.Float, 0, ComparisonOperator.Equal, false, "0", null, Game, SyntaxMode),
                 ConditionNodeKind.Expression => ConditionComparisonViewModel.Create(
-                    PlotRefExpressionViewModel.Create(PlotVarType.Int, 0),
+                    PlotRefExpressionViewModel.Create(PlotVarType.Int, 0, Game, SyntaxMode),
                     ComparisonOperator.Equal,
-                    LiteralExpressionViewModel.Create("i0"),
-                    null),
-                ConditionNodeKind.Function => ConditionFunctionViewModel.Create("", 0, null),
-                ConditionNodeKind.BoolLiteral => ConditionBoolLiteralViewModel.Create(true, null),
-                ConditionNodeKind.RawExpression => ConditionComplexLeafViewModel.Create("Bool false", null),
+                    LiteralExpressionViewModel.Create(isUs ? "0" : "i0"),
+                    null,
+                    SyntaxMode),
+                ConditionNodeKind.Function => isUs
+                    ? ConditionFunctionViewModel.Create("GetLocalBoolVariable", 0, null, "", SyntaxMode)
+                    : ConditionFunctionViewModel.Create("", 0, null, null, SyntaxMode),
+                ConditionNodeKind.BoolLiteral => ConditionBoolLiteralViewModel.Create(true, null, SyntaxMode),
+                ConditionNodeKind.RawExpression => ConditionComplexLeafViewModel.Create(isUs ? "FALSE" : "Bool false", null),
                 _ => null
             };
         }
@@ -2937,20 +2994,20 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             switch (source)
             {
                 case ConditionLeafViewModel leaf:
-                    cloned = ConditionLeafViewModel.Create(leaf.PlotType, leaf.PlotIndex, leaf.Operator, leaf.BoolValue, leaf.NumericValue, newParent);
+                    cloned = ConditionLeafViewModel.Create(leaf.PlotType, leaf.PlotIndex, leaf.Operator, leaf.BoolValue, leaf.NumericValue, newParent, leaf.Game, leaf.SyntaxMode);
                     break;
                 case ConditionBoolLiteralViewModel literal:
-                    cloned = ConditionBoolLiteralViewModel.Create(literal.Value, newParent);
+                    cloned = ConditionBoolLiteralViewModel.Create(literal.Value, newParent, literal.SyntaxMode);
                     break;
                 case ConditionFunctionViewModel func:
-                    cloned = ConditionFunctionViewModel.Create(func.FunctionName, func.Value, newParent, func.Tag);
+                    cloned = ConditionFunctionViewModel.Create(func.FunctionName, func.Value, newParent, func.Tag, func.SyntaxMode);
                     break;
                 case ConditionComplexLeafViewModel complex:
                     cloned = ConditionComplexLeafViewModel.Create(complex.RawExpression, newParent);
                     break;
                 case ConditionComparisonViewModel cmp:
                     cloned = ConditionComparisonViewModel.Create(
-                        CloneExpression(cmp.LeftSide), cmp.Operator, CloneExpression(cmp.RightSide), newParent);
+                        CloneExpression(cmp.LeftSide), cmp.Operator, CloneExpression(cmp.RightSide), newParent, cmp.SyntaxMode);
                     break;
                 case ConditionGroupViewModel group:
                     var clonedGroup = new ConditionGroupViewModel
@@ -2958,6 +3015,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                         LogicalOperator = group.LogicalOperator,
                         IsNegated = group.IsNegated,
                         UseExplicitBoolNegation = group.UseExplicitBoolNegation,
+                        Game = group.Game,
+                        SyntaxMode = group.SyntaxMode,
                         Parent = newParent
                     };
                     foreach (ConditionNodeViewModel child in group.Children)
@@ -2984,9 +3043,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
         {
             return expr switch
             {
-                PlotRefExpressionViewModel p => PlotRefExpressionViewModel.Create(p.PlotType, p.PlotIndex),
+                PlotRefExpressionViewModel p => PlotRefExpressionViewModel.Create(p.PlotType, p.PlotIndex, p.Game, p.SyntaxMode),
                 LiteralExpressionViewModel l => LiteralExpressionViewModel.Create(l.Value),
-                FunctionExpressionViewModel f => FunctionExpressionViewModel.Create(f.FunctionName, f.Value, f.Tag),
+                FunctionExpressionViewModel f => FunctionExpressionViewModel.Create(f.FunctionName, f.Value, f.Tag, f.SyntaxMode),
                 ArithmeticExpressionViewModel a => ArithmeticExpressionViewModel.Create(a.Operator, a.Operands.Select(CloneExpression)),
                 _ => LiteralExpressionViewModel.Create(expr?.Serialize() ?? "i0")
             };
@@ -3600,20 +3659,20 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
             switch (source)
             {
                 case ConditionLeafViewModel leaf:
-                    cloned = ConditionLeafViewModel.Create(leaf.PlotType, leaf.PlotIndex, leaf.Operator, leaf.BoolValue, leaf.NumericValue, newParent);
+                    cloned = ConditionLeafViewModel.Create(leaf.PlotType, leaf.PlotIndex, leaf.Operator, leaf.BoolValue, leaf.NumericValue, newParent, leaf.Game, leaf.SyntaxMode);
                     break;
                 case ConditionBoolLiteralViewModel literal:
-                    cloned = ConditionBoolLiteralViewModel.Create(literal.Value, newParent);
+                    cloned = ConditionBoolLiteralViewModel.Create(literal.Value, newParent, literal.SyntaxMode);
                     break;
                 case ConditionFunctionViewModel func:
-                    cloned = ConditionFunctionViewModel.Create(func.FunctionName, func.Value, newParent, func.Tag);
+                    cloned = ConditionFunctionViewModel.Create(func.FunctionName, func.Value, newParent, func.Tag, func.SyntaxMode);
                     break;
                 case ConditionComplexLeafViewModel complex:
                     cloned = ConditionComplexLeafViewModel.Create(complex.RawExpression, newParent);
                     break;
                 case ConditionComparisonViewModel cmp:
                     cloned = ConditionComparisonViewModel.Create(
-                        CloneExpression(cmp.LeftSide), cmp.Operator, CloneExpression(cmp.RightSide), newParent);
+                        CloneExpression(cmp.LeftSide), cmp.Operator, CloneExpression(cmp.RightSide), newParent, cmp.SyntaxMode);
                     break;
                 case ConditionGroupViewModel group:
                     var clonedGroup = new ConditionGroupViewModel
@@ -3621,6 +3680,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.NodeView
                         LogicalOperator = group.LogicalOperator,
                         IsNegated = group.IsNegated,
                         UseExplicitBoolNegation = group.UseExplicitBoolNegation,
+                        Game = group.Game,
+                        SyntaxMode = group.SyntaxMode,
                         Parent = newParent
                     };
                     foreach (ConditionNodeViewModel child in group.Children)

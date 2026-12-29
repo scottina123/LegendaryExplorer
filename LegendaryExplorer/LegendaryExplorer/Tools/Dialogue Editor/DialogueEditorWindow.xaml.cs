@@ -15000,27 +15000,9 @@ namespace LegendaryExplorer.DialogueEditor
                         int cndId = SelectedDialogueNode.ConditionalOrBool;
                         if (cndId > 0)
                         {
-                            if (SelectedDialogueNode.FiresConditional && Pcc.Game.IsGame3())
+                            if (SelectedDialogueNode.FiresConditional && (Pcc.Game.IsGame3() || Pcc.Game is MEGame.LE1 or MEGame.LE2 or MEGame.ME1 or MEGame.ME2))
                             {
-                                // Search .cnd files from highest-mounted DLC to basegame
-                                var cookedDirs = MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
-                                    .OrderByDescending(dir => MELoadedDLC.GetMountPriority(dir, Pcc.Game))
-                                    .Select(dir => Path.Combine(dir, Pcc.Game.CookedDirName()))
-                                    .Append(MEDirectories.GetCookedPath(Pcc.Game))
-                                    .Where(Directory.Exists);
-
-                                var cndFiles = cookedDirs.SelectMany(dir => Directory.EnumerateFiles(dir, "*.cnd"));
-
-                                string matchedFile = null;
-                                foreach (var cndFile in cndFiles)
-                                {
-                                    var cnd = CNDFile.FromFile(cndFile);
-                                    if (cnd.ConditionalEntries.Any(c => c.ID == cndId))
-                                    {
-                                        matchedFile = cndFile;
-                                        break;
-                                    }
-                                }
+                                string matchedFile = BioAutoConditionalsHelper.FindConditionalFileContainingId(Pcc.Game, cndId);
 
                                 if (matchedFile != null)
                                 {
@@ -15030,7 +15012,8 @@ namespace LegendaryExplorer.DialogueEditor
                                 }
                                 else
                                 {
-                                    MessageBox.Show($"Could not find conditional {cndId} in any mounted .cnd file.", "Dialogue Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                                    string expectedFormat = Pcc.Game.IsGame3() ? ".cnd file" : "PlotManager or DLC Startup package";
+                                    MessageBox.Show($"Could not find conditional {cndId} in any mounted {expectedFormat}.", "Dialogue Editor", MessageBoxButton.OK, MessageBoxImage.Warning);
                                 }
                             }
                             else

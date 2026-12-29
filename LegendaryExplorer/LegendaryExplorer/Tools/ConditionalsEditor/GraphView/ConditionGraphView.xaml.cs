@@ -21,7 +21,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor.GraphView
             object context = (sender as FrameworkElement)?.DataContext;
             Window owner = Window.GetWindow(this);
             MEGame game = owner is ConditionalsEditorWindow cndWin
-                ? AssetDBPlotUpdater.ResolveTargetDatabaseGameForFile(cndWin.CurrentFilePath, MEGame.LE3)
+                ? cndWin.CurrentGame
                 : AssetDBPlotUpdater.ResolveTargetDatabaseGame(MEGame.LE3);
 
             if (context is ConditionLeafViewModel leaf)

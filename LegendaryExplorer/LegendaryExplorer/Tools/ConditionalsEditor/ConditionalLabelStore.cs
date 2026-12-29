@@ -34,10 +34,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         public static ConditionalLabelInfo GetLabelInfo(int conditionalId, MEGame game = MEGame.LE3)
         {
             EnsureLoaded();
-            var modContainer = PlotDatabases.GetModPlotContainerForGame(MEGame.LE3);
-            if (modContainer.Mods.IsEmpty() && !string.IsNullOrWhiteSpace(AppDirectories.AppDataFolder))
+            if (game is MEGame.LE1 or MEGame.LE2 or MEGame.LE3 or MEGame.ME1 or MEGame.ME2 or MEGame.ME3)
             {
-                modContainer.LoadModsFromDisk(AppDirectories.AppDataFolder);
+                var modContainer = PlotDatabases.GetModPlotContainerForGame(game);
+                if (modContainer.Mods.IsEmpty() && !string.IsNullOrWhiteSpace(AppDirectories.AppDataFolder))
+                {
+                    modContainer.LoadModsFromDisk(AppDirectories.AppDataFolder);
+                }
             }
 
             PlotDatabases.TryGetUserConditionalLabel(conditionalId, game, out string userLabel);

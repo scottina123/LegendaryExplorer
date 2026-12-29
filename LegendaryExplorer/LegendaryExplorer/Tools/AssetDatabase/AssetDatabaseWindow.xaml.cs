@@ -5579,6 +5579,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 {
                     strRef = pu.ContainerID.Value;
                 }
+                if (tool == "CndEd" && pu.Context == PlotUsageContext.Conditional && pu.ContainerID.HasValue)
+                {
+                    usageUID = pu.ContainerID.Value;
+                }
             }
             else if (tlkUsagesPanel?.SelectedIndex >= 0 && currentView == 11)
             {
@@ -6059,7 +6063,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 int usageUID = record.BaseUsage.UIndex;
                 if (record.BaseUsage.Context is PlotUsageContext.Conditional)
                 {
-                    OpenInToolkit("", GetFilePath(usagepkg, contentdir), usageUID);
+                    OpenInToolkit("CndEd", GetFilePath(usagepkg, contentdir), record.ElementID);
                 }
                 else if (record.BaseUsage.Context is PlotUsageContext.Transition)
                 {

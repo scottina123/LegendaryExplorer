@@ -309,7 +309,7 @@
                          Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                          ToolTip="Function value"/>
                 <StackPanel Orientation="Horizontal"
-                            Visibility="{Binding HasTag, Converter={StaticResource BoolToVisConverter}}">
+                            Visibility="{Binding ShowTag, Converter={StaticResource BoolToVisConverter}}">
                     <TextBlock Text="Tag:" VerticalAlignment="Center" Margin="4,0,2,0"
                                Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                     <TextBox Style="{StaticResource SmallTextBox}" MinWidth="60"
@@ -377,7 +377,7 @@
                              Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="Function value"/>
                     <StackPanel Orientation="Horizontal"
-                                Visibility="{Binding HasTag, Converter={StaticResource BoolToVisConverter}}">
+                                Visibility="{Binding ShowTag, Converter={StaticResource BoolToVisConverter}}">
                         <TextBlock Text="Tag:" VerticalAlignment="Center" Margin="4,0,2,0"
                                    Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}"/>
                         <TextBox Style="{StaticResource SmallTextBox}" MinWidth="60"

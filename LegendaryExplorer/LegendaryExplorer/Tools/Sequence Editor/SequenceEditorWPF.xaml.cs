@@ -5976,7 +5976,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                 if (contextMenu.GetChild("conditionalsEditorMenuItem") is MenuItem conditionalsEditorMenuItem)
                 {
-                    if (Pcc.Game.IsGame3() && obj is SAction sAction &&
+                    if ((Pcc.Game.IsGame3() || Pcc.Game is MEGame.LE1 or MEGame.LE2 or MEGame.ME1 or MEGame.ME2) && obj is SAction sAction &&
                         sAction.Export.ClassName == "BioSeqAct_PMCheckConditional" &&
                         sAction.Export.GetProperty<IntProperty>("m_nIndex") != null)
                     {
@@ -8561,26 +8561,9 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             if (CurrentObjects_ListBox.SelectedItem is SAction sAction &&
                 sAction.Export.ClassName == "BioSeqAct_PMCheckConditional" &&
                 sAction.Export.GetProperty<IntProperty>("m_nIndex")?.Value is int cndId &&
-                cndId != 0 && Pcc.Game.IsGame3())
+                cndId != 0 && (Pcc.Game.IsGame3() || Pcc.Game is MEGame.LE1 or MEGame.LE2 or MEGame.ME1 or MEGame.ME2))
             {
-                var cookedDirs = MELoadedDLC.GetEnabledDLCFolders(Pcc.Game)
-                    .OrderByDescending(dir => MELoadedDLC.GetMountPriority(dir, Pcc.Game))
-                    .Select(dir => Path.Combine(dir, Pcc.Game.CookedDirName()))
-                    .Append(MEDirectories.GetCookedPath(Pcc.Game))
-                    .Where(Directory.Exists);
-
-                var cndFiles = cookedDirs.SelectMany(dir => Directory.EnumerateFiles(dir, "*.cnd"));
-
-                string matchedFile = null;
-                foreach (var cndFile in cndFiles)
-                {
-                    var cnd = CNDFile.FromFile(cndFile);
-                    if (cnd.ConditionalEntries.Any(c => c.ID == cndId))
-                    {
-                        matchedFile = cndFile;
-                        break;
-                    }
-                }
+                string matchedFile = BioAutoConditionalsHelper.FindConditionalFileContainingId(Pcc.Game, cndId);
 
                 if (matchedFile != null)
                 {
@@ -8590,7 +8573,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 }
                 else
                 {
-                    MessageBox.Show(this, $"Could not find conditional {cndId} in any mounted .cnd file.");
+                    string expectedFormat = Pcc.Game.IsGame3() ? ".cnd file" : "PlotManager or DLC Startup package";
+                    MessageBox.Show(this, $"Could not find conditional {cndId} in any mounted {expectedFormat}.");
                 }
             }
         }

@@ -720,9 +720,9 @@ public static class ToolSet
             {
                 (new ConditionalsEditorWindow()).Show();
             },
-            tags = ["developer", "conditional", "plot", "boolean", "flag", "int", "integer", "cnd"],
+            tags = ["developer", "conditional", "plot", "boolean", "flag", "int", "integer", "cnd", "plotmanager", "le1", "le2", "le3"],
             category = "Core Editors",
-            description = "Conditionals Editor is used to create and edit ME3/LE3 files with the .cnd extension. CND files control game story by checking for specific combinations of plot events.",
+            description = "Conditionals Editor is used to create and edit ME3/LE3 .cnd files as well as LE1/LE2 BioAutoConditionals inside PlotManager.pcc and DLC Startup packages.",
         });
         set.Add(new Tool
         {

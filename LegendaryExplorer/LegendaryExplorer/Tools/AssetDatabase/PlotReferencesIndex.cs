@@ -34,7 +34,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         public string Tool { get; }
         public string ToolDisplayName { get; }
         public bool CanOpenInPackageEditor => !string.Equals(Tool, "PackageEd", StringComparison.Ordinal)
-                                              && !string.Equals(Tool, "CndEd", StringComparison.Ordinal);
+                                              && Context != PlotUsageContext.CndFile;
 
         public string PrimaryLine { get; }
         public string SecondaryLine { get; }
@@ -449,9 +449,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 var cndEd = new ConditionalsEditorWindow();
                 cndEd.Show();
-                if (reference.UIndex != 0)
+                int targetCondId = reference.Context == PlotUsageContext.Conditional && reference.ContainerID.HasValue
+                    ? reference.ContainerID.Value
+                    : reference.UIndex;
+                if (targetCondId != 0)
                 {
-                    cndEd.LoadFile(filePath, reference.UIndex);
+                    cndEd.LoadFile(filePath, targetCondId);
                 }
                 else
                 {

@@ -27,6 +27,9 @@ using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.PlotDatabase;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
+using LegendaryExplorerCore.UnrealScript;
+using LegendaryExplorerCore.UnrealScript.Compiling.Errors;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.ConditionalsEditor.GraphView;
 using LegendaryExplorer.Tools.ConditionalsEditor.NodeView;
@@ -92,6 +95,8 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         #endregion
 
         public const string CNDFileFilter = "ME3/LE3 conditional file|*.cnd";
+        public const string PackageFileFilter = "LE1/LE2 conditional package (*.pcc)|*.pcc|ME1/ME2 conditional package (*.pcc;*.u;*.upk)|*.pcc;*.u;*.upk";
+        public const string AllConditionalsFileFilter = "All conditional files (*.cnd;*.pcc;*.u;*.upk)|*.cnd;*.pcc;*.u;*.upk|ME3/LE3 conditional file (*.cnd)|*.cnd|LE1/LE2 conditional package (*.pcc)|*.pcc";
         private const string ConditionalsDragFormat = "LegendaryExplorer.ConditionalsEditor.Conditional";
         private static readonly string[] VanillaConditionalFiles =
         [
@@ -172,11 +177,41 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             {
                 if (SetProperty(ref _file, value))
                 {
+                    OnPropertyChanged(nameof(IsFileLoaded));
+                    OnPropertyChanged(nameof(IsPackageMode));
+                    OnPropertyChanged(nameof(CurrentGame));
                     UpdateReferencesPaneLayout();
                     UpdateReferencesPresentation();
                 }
             }
         }
+
+        private IMEPackage _packageFile;
+        public IMEPackage PackageFile
+        {
+            get => _packageFile;
+            private set
+            {
+                if (SetProperty(ref _packageFile, value))
+                {
+                    OnPropertyChanged(nameof(IsFileLoaded));
+                    OnPropertyChanged(nameof(IsPackageMode));
+                    OnPropertyChanged(nameof(CurrentGame));
+                    UpdateReferencesPaneLayout();
+                    UpdateReferencesPresentation();
+                }
+            }
+        }
+
+        private ExportEntry _conditionalsClassExport;
+        private FileLib _packageFileLib;
+        private UnrealScriptOptionsPackage _packageUsop;
+
+        public bool IsFileLoaded => File != null || PackageFile != null;
+        public bool IsPackageMode => PackageFile != null;
+        public MEGame CurrentGame => PackageFile != null
+            ? PackageFile.Game
+            : AssetDBPlotUpdater.ResolveTargetDatabaseGameForFile(CurrentFilePath, MEGame.LE3);
 
         private string _currentFileName;
         public string CurrentFileName
@@ -233,7 +268,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                         Settings.Save();
                     }
                     UpdateReferencesPaneLayout();
-                    if (value && File != null && !_isLoadingReferences)
+                    if (value && IsFileLoaded && !_isLoadingReferences)
                     {
                         EnsureReferencesLoadedForCurrentFile(forceReload: false);
                     }
@@ -385,13 +420,14 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             InitializeComponent();
             HideHexBox = true;
             PopulateVanillaConditionalsMenu();
-            RecentsController.InitRecentControl(Toolname, Recents_MenuItem, LoadFile, CNDFileFilter);
+            RecentsController.InitRecentControl(Toolname, Recents_MenuItem, LoadFile, AllConditionalsFileFilter);
             UpdateReferencesPaneLayout();
             UpdateReferencesPresentation();
         }
 
         private void PopulateVanillaConditionalsMenu()
         {
+            var le3Menu = new MenuItem { Header = "LE3 (.cnd)" };
             foreach (string fileName in VanillaConditionalFiles)
             {
                 var menuItem = new MenuItem
@@ -400,7 +436,125 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                     Tag = fileName
                 };
                 menuItem.Click += VanillaConditionalMenuItem_Click;
-                VanillaConditionals_MenuItem.Items.Add(menuItem);
+                le3Menu.Items.Add(menuItem);
+            }
+            VanillaConditionals_MenuItem.Items.Add(le3Menu);
+
+            var le2Menu = new MenuItem { Header = "LE2 (PlotManager / DLC Startup)" };
+            le2Menu.Items.Add(new MenuItem { Header = "Loading...", IsEnabled = false });
+            le2Menu.SubmenuOpened += (_, _) => PopulatePackageConditionalsSubmenu(le2Menu, MEGame.LE2);
+            VanillaConditionals_MenuItem.Items.Add(le2Menu);
+
+            var le1Menu = new MenuItem { Header = "LE1 (PlotManager)" };
+            le1Menu.Items.Add(new MenuItem { Header = "Loading...", IsEnabled = false });
+            le1Menu.SubmenuOpened += (_, _) => PopulatePackageConditionalsSubmenu(le1Menu, MEGame.LE1);
+            VanillaConditionals_MenuItem.Items.Add(le1Menu);
+        }
+
+        private void PopulatePackageConditionalsSubmenu(MenuItem parentMenu, MEGame game)
+        {
+            parentMenu.Items.Clear();
+
+            string gamePath = MEDirectories.GetDefaultGamePath(game);
+            if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
+            {
+                parentMenu.Items.Add(new MenuItem
+                {
+                    Header = $"({game} install path not configured)",
+                    IsEnabled = false
+                });
+                return;
+            }
+
+            List<string> officialCandidates = BioAutoConditionalsHelper.EnumerateConditionalPackagesForGame(game, includeModDlc: false);
+            var officialPaths = new HashSet<string>(officialCandidates, StringComparer.OrdinalIgnoreCase);
+
+            var basegameItems = new List<string>();
+            var officialDlcItems = new List<string>();
+            foreach (string path in officialCandidates)
+            {
+                if (!BioAutoConditionalsHelper.PackageContainsConditionals(path))
+                {
+                    continue;
+                }
+
+                string contentDir = AssetDatabaseFilePathResolver.GetContentDirectoryName(path);
+                if (string.IsNullOrEmpty(contentDir) || contentDir.Equals("BIOGame", StringComparison.OrdinalIgnoreCase))
+                {
+                    basegameItems.Add(path);
+                }
+                else
+                {
+                    officialDlcItems.Add(path);
+                }
+            }
+
+            foreach (string path in basegameItems)
+            {
+                AddPackageMenuItem(parentMenu, Path.GetFileName(path), path);
+            }
+
+            if (officialDlcItems.Count > 0)
+            {
+                if (basegameItems.Count > 0)
+                {
+                    parentMenu.Items.Add(new Separator());
+                }
+
+                foreach (string path in officialDlcItems.OrderBy(p => AssetDatabaseFilePathResolver.GetContentDirectoryName(p), StringComparer.OrdinalIgnoreCase))
+                {
+                    string dlcName = AssetDatabaseFilePathResolver.GetContentDirectoryName(path);
+                    AddPackageMenuItem(parentMenu, $"{dlcName} — {Path.GetFileName(path)}", path);
+                }
+            }
+
+            List<string> modDlcItems = BioAutoConditionalsHelper.EnumerateConditionalPackagesForGame(game, includeModDlc: true)
+                .Where(p => !officialPaths.Contains(p) && BioAutoConditionalsHelper.PackageContainsConditionals(p))
+                .OrderBy(p => AssetDatabaseFilePathResolver.GetContentDirectoryName(p), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (modDlcItems.Count > 0)
+            {
+                parentMenu.Items.Add(new Separator());
+                var modSubmenu = new MenuItem { Header = "Installed Mod DLCs" };
+                foreach (string path in modDlcItems)
+                {
+                    string dlcName = AssetDatabaseFilePathResolver.GetContentDirectoryName(path);
+                    string label = string.IsNullOrEmpty(dlcName)
+                        ? Path.GetFileName(path)
+                        : $"{dlcName} — {Path.GetFileName(path)}";
+                    AddPackageMenuItem(modSubmenu, label, path);
+                }
+                parentMenu.Items.Add(modSubmenu);
+            }
+
+            if (parentMenu.Items.Count == 0)
+            {
+                parentMenu.Items.Add(new MenuItem
+                {
+                    Header = $"(No {game} conditional packages found)",
+                    IsEnabled = false
+                });
+            }
+        }
+
+        private void AddPackageMenuItem(MenuItem parentMenu, string header, string filePath)
+        {
+            var item = new MenuItem
+            {
+                Header = header.Replace("_", "__"),
+                Tag = filePath,
+                ToolTip = filePath
+            };
+            item.Click += VanillaPackageMenuItem_Click;
+            parentMenu.Items.Add(item);
+        }
+
+        private void VanillaPackageMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is MenuItem { Tag: string filePath } && System.IO.File.Exists(filePath))
+            {
+                LoadFile(filePath);
             }
         }
 
@@ -545,11 +699,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             CommitPendingLabelEdit();
             CaptureActiveDraft();
 
-            if (File != null && (_hasDeletedEntries || Conditionals.Any(c => c.HasUnsavedChanges)))
+            if (IsFileLoaded && (_hasDeletedEntries || Conditionals.Any(c => c.HasUnsavedChanges)))
             {
                 MessageBoxResult saveChoice = MessageBox.Show(
                     this,
-                    $"{Path.GetFileName(File.FilePath) ?? "This conditionals file"} has unsaved changes. Save before updating the Asset Database?",
+                    $"{Path.GetFileName(CurrentFilePath ?? File?.FilePath) ?? "This conditionals file"} has unsaved changes. Save before updating the Asset Database?",
                     "Update Asset Database",
                     MessageBoxButton.YesNoCancel,
                     MessageBoxImage.Question);
@@ -565,7 +719,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 }
             }
 
-            MEGame targetGame = AssetDBPlotUpdater.ResolveTargetDatabaseGameForFile(CurrentFilePath, MEGame.LE3);
+            MEGame targetGame = CurrentGame;
 
             IsBusy = true;
             BusyText = $"Updating {targetGame} Asset Database...";
@@ -592,7 +746,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 }
                 string summary = AssetDBPlotUpdater.FormatSummary(result);
                 AssetDbUpdateStatus = summary;
-                if (File != null && compilationMsgBox != null)
+                if (IsFileLoaded && compilationMsgBox != null)
                 {
                     compilationMsgBox.Text = summary;
                 }
@@ -659,9 +813,34 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         {
             if (SelectedCond is not null)
             {
-                var originalData = _selectedCond.Conditional.Data;
                 var newData = ((ReadOptimizedByteProvider)hexBox.ByteProvider).Span;
-                if (!newData.SequenceEqual(originalData))
+                if (SelectedCond.IsPackageConditional)
+                {
+                    var uFunc = SelectedCond.FunctionExport.GetBinaryData<UFunction>();
+                    byte[] originalData = uFunc.ScriptBytes ?? Array.Empty<byte>();
+                    if (!newData.SequenceEqual(originalData))
+                    {
+                        uFunc.ScriptBytes = newData.ToArray();
+                        SelectedCond.FunctionExport.WriteBinary(uFunc);
+                        SelectedCond.CachedDecompiledScript = null;
+                        SelectedCond.IsModified = true;
+                        SelectedCond.ClearDraft();
+                        SelectedCond.SetGraphViewModel(null, preserveGraphView: false);
+                        DisplayCondition();
+                        if (_activeViewMode == ConditionalEditorViewMode.Graph)
+                        {
+                            SwitchToGraphView();
+                        }
+                        else if (_activeViewMode == ConditionalEditorViewMode.Nodes)
+                        {
+                            SwitchToNodeView();
+                        }
+                    }
+                    return;
+                }
+
+                var originalCndData = _selectedCond.Conditional.Data;
+                if (!newData.SequenceEqual(originalCndData))
                 {
                     _selectedCond.Conditional.Data = newData.ToArray();
                     _selectedCond.IsModified = true;
@@ -691,7 +870,34 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             {
                 if (int.TryParse(txt, out int newID) && newID > 0)
                 {
-                    SelectedCond.ID = newID;
+                    if (newID == SelectedCond.ID)
+                    {
+                        return;
+                    }
+
+                    if (SelectedCond.IsPackageConditional)
+                    {
+                        if (Conditionals.Any(c => c != SelectedCond && c.ID == newID))
+                        {
+                            MessageBox.Show(this, $"Conditional F{newID} already exists in this package!", "Duplicate Conditional ID", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            return;
+                        }
+
+                        CaptureActiveDraft();
+                        BioAutoConditionalsHelper.RenameConditionalFunction(SelectedCond.FunctionExport, _conditionalsClassExport, newID);
+                        SelectedCond.CachedDecompiledScript = null;
+                        if (SelectedCond.DraftText is not null)
+                        {
+                            SelectedCond.DraftText = BioAutoConditionalsHelper.RewriteFunctionIdInScript(SelectedCond.DraftText, newID);
+                        }
+                        SelectedCond.ID = newID;
+                        DisplayCondition();
+                    }
+                    else
+                    {
+                        SelectedCond.ID = newID;
+                    }
+
                     SyncLabelTextBox();
                     RefreshSelectedConditionalReferences();
                     RefreshConditionalsFilter();
@@ -767,7 +973,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private void ApplyLabelToEntry(CondListEntry entry, string newLabel)
         {
-            ConditionalLabelInfo updatedInfo = ConditionalLabelStore.SetUserLabel(entry.ID, newLabel, MEGame.LE3);
+            ConditionalLabelInfo updatedInfo = ConditionalLabelStore.SetUserLabel(entry.ID, newLabel, CurrentGame);
 
             foreach (CondListEntry matching in Conditionals.Where(c => c.ID == entry.ID))
             {
@@ -816,7 +1022,18 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private void DeleteEntry()
         {
-            if (Conditionals.Remove(SelectedCond))
+            if (SelectedCond is null)
+            {
+                return;
+            }
+
+            CondListEntry toDelete = SelectedCond;
+            if (toDelete.IsPackageConditional)
+            {
+                BioAutoConditionalsHelper.DeleteConditionalFunction(toDelete.FunctionExport, _conditionalsClassExport);
+            }
+
+            if (Conditionals.Remove(toDelete))
             {
                 _hasDeletedEntries = true;
             }
@@ -828,6 +1045,35 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             {
                 if (int.TryParse(txt, out int newID) && newID > 0)
                 {
+                    if (IsPackageMode)
+                    {
+                        if (Conditionals.Any(c => c.ID == newID))
+                        {
+                            MessageBox.Show(this, $"Conditional F{newID} already exists in this package!", "Duplicate Conditional ID", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            return;
+                        }
+
+                        CaptureActiveDraft();
+                        string sourceScript = BioAutoConditionalsHelper.RewriteFunctionIdInScript(GetConditionText(SelectedCond), newID);
+                        (ExportEntry createdExport, MessageLog log) = BioAutoConditionalsHelper.CreateAndCompileConditionalFunction(
+                            PackageFile, _conditionalsClassExport, _packageFileLib, _packageUsop, newID, sourceScript);
+                        if (createdExport == null)
+                        {
+                            MessageBox.Show(this, $"Could not clone conditional F{SelectedCond.ID} to F{newID}:\n\n{log}", "Clone Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                            return;
+                        }
+
+                        var newPkgCond = new CondListEntry(newID, createdExport, PackageFile.Game)
+                        {
+                            IsModified = true
+                        };
+                        Conditionals.Add(newPkgCond);
+                        EnsureEntryVisibleInFilter(newPkgCond);
+                        SelectedCond = newPkgCond;
+                        ConditionalsListBox.ScrollIntoView(SelectedCond);
+                        return;
+                    }
+
                     var newCond = new CondListEntry(new CNDFile.ConditionalEntry
                     {
                         Data = SelectedCond.Conditional.Data.ArrayClone(),
@@ -855,10 +1101,16 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             TrySave();
         }
 
-        private bool TrySave()
+        internal bool TrySave()
         {
             if (PrepareDraftsForSave() && Validate())
             {
+                if (IsPackageMode)
+                {
+                    SaveFile();
+                    return true;
+                }
+
                 if (File.FilePath is null)
                 {
                     // Unsaved new file
@@ -883,7 +1135,11 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         {
             if (PrepareDraftsForSave() && Validate())
             {
-                var d = new SaveFileDialog { Filter = CNDFileFilter };
+                var d = new SaveFileDialog
+                {
+                    Filter = IsPackageMode ? PackageFileFilter : CNDFileFilter,
+                    FileName = CurrentFileName ?? string.Empty
+                };
                 if (DirectoryMemory.ShowDialog(d) == true)
                 {
                     SaveFile(d.FileName);
@@ -894,6 +1150,30 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private void SaveFile(string filePath = null)
         {
+            if (IsPackageMode)
+            {
+                BioAutoConditionalsHelper.RefreshConditionalsClassMetadata(_conditionalsClassExport);
+                if (filePath is null)
+                {
+                    PackageFile.Save();
+                }
+                else
+                {
+                    PackageFile.Save(filePath);
+                }
+                OnPropertyChanged(nameof(CurrentLastSavedText));
+
+                if (filePath is null)
+                {
+                    _hasDeletedEntries = false;
+                    foreach (CondListEntry listEntry in Conditionals)
+                    {
+                        listEntry.IsModified = false;
+                    }
+                }
+                return;
+            }
+
             File.ConditionalEntries.Clear();
             File.ConditionalEntries.AddRange(Conditionals.Select(c => c.Conditional).OrderBy(c => c.ID));
             File.ToFile(filePath);
@@ -912,6 +1192,19 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private bool Validate()
         {
+            if (IsPackageMode)
+            {
+                foreach (CondListEntry entry in Conditionals)
+                {
+                    if (entry.HasDraftErrors)
+                    {
+                        MessageBox.Show($"Cannot save this file: Conditional {entry.ID} has compilation errors!", "Broken Conditional!", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return false;
+                    }
+                }
+                return true;
+            }
+
             int id = 0;
             try
             {
@@ -929,14 +1222,14 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             return true;
         }
 
-        private bool FileIsLoaded() => File is not null;
+        private bool FileIsLoaded() => IsFileLoaded;
 
         private void OpenFile()
         {
             var d = new OpenFileDialog
             {
-                Filter = CNDFileFilter,
-                Title = "Open Conditionals file",
+                Filter = AllConditionalsFileFilter,
+                Title = "Open Conditionals file (.cnd or LE1/LE2 PlotManager/Startup .pcc)",
                 CustomPlaces = AppDirectories.GameCustomPlaces
             };
             if (DirectoryMemory.ShowDialog(d) == true)
@@ -988,6 +1281,26 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         private bool PrepareDraftsForSave()
         {
             CaptureActiveDraft();
+            if (IsPackageMode)
+            {
+                var pkgFailures = new List<CondListEntry>();
+                foreach (CondListEntry entry in Conditionals.Where(c => c.HasDraft).ToList())
+                {
+                    if (!CompileEntry(entry, entry == SelectedCond))
+                    {
+                        pkgFailures.Add(entry);
+                    }
+                }
+
+                if (pkgFailures.Count > 0)
+                {
+                    NavigateToCompileFailure(pkgFailures[0]);
+                    return false;
+                }
+
+                return true;
+            }
+
             var compiledDrafts = new Dictionary<CondListEntry, (byte[] Data, ConditionGraphRootViewModel GraphRoot)>();
             var failures = new List<CondListEntry>();
 
@@ -1039,6 +1352,27 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 return false;
             }
 
+            if (entry.IsPackageConditional)
+            {
+                string pkgMessage = CompilePackageEntry(entry, textToCompile, graphRoot, out bool pkgError);
+                if (pkgError)
+                {
+                    SetCompilationError(entry, pkgMessage);
+                    if (updateEditor)
+                    {
+                        compilationMsgBox.Text = pkgMessage;
+                    }
+                    return false;
+                }
+
+                if (updateEditor)
+                {
+                    compilationMsgBox.Text = pkgMessage;
+                    DisplayCondition();
+                }
+                return true;
+            }
+
             string message = entry.TryCompileText(textToCompile, out bool error, out byte[] compiledData);
             if (error)
             {
@@ -1063,6 +1397,63 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             return true;
         }
 
+        private string CompilePackageEntry(CondListEntry entry, string scriptText, ConditionGraphRootViewModel graphRoot, out bool error)
+        {
+            if (_packageFileLib == null || !_packageFileLib.IsInitialized)
+            {
+                error = true;
+                return "Compilation Error!\nUnrealScript FileLib is not initialized for this package.";
+            }
+
+            byte[] originalData = entry.FunctionExport.Data;
+            NameReference originalName = entry.FunctionExport.ObjectName;
+            try
+            {
+                (_, MessageLog log) = UnrealScriptCompiler.CompileFunction(entry.FunctionExport, scriptText, _packageFileLib, _packageUsop);
+                if (log.HasErrors || log.HasLexErrors)
+                {
+                    entry.FunctionExport.ObjectName = originalName;
+                    entry.FunctionExport.Data = originalData;
+                    error = true;
+                    return $"Compilation Error!\n{log}";
+                }
+
+                if (!entry.FunctionExport.ObjectName.Equals(originalName))
+                {
+                    if (BioAutoConditionalsHelper.TryParseConditionalFunctionId(entry.FunctionExport.ObjectName.Name, out int newId))
+                    {
+                        if (Conditionals.Any(c => c != entry && c.ID == newId))
+                        {
+                            entry.FunctionExport.ObjectName = originalName;
+                            entry.FunctionExport.Data = originalData;
+                            error = true;
+                            return $"Compilation Error!\nConditional F{newId} already exists in this package.";
+                        }
+                        entry.ID = newId;
+                    }
+                    BioAutoConditionalsHelper.RefreshConditionalsClassMetadata(_conditionalsClassExport);
+                }
+
+                if (!originalData.AsSpan().SequenceEqual(entry.FunctionExport.Data) || !originalName.Equals(entry.FunctionExport.ObjectName))
+                {
+                    entry.IsModified = true;
+                }
+
+                entry.CachedDecompiledScript = DecompilePackageFunction(entry.FunctionExport);
+                entry.SetGraphViewModel(graphRoot, graphRoot is not null);
+                entry.ClearDraft();
+                error = false;
+                return "Compiled!";
+            }
+            catch (Exception e)
+            {
+                entry.FunctionExport.ObjectName = originalName;
+                entry.FunctionExport.Data = originalData;
+                error = true;
+                return $"Compilation Error!\n{e.GetType().Name}: {e.Message}";
+            }
+        }
+
         private bool TryGetCompileText(CondListEntry entry, out string textToCompile, out ConditionGraphRootViewModel graphRoot, out string validationError)
         {
             graphRoot = entry.DraftGraphViewModel;
@@ -1080,12 +1471,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                     return false;
                 }
 
-                textToCompile = graphRoot.Serialize();
+                string serialized = graphRoot.Serialize();
+                textToCompile = entry.IsPackageConditional
+                    ? BioAutoConditionalsHelper.BuildConditionalFunctionScript(entry.ID, serialized)
+                    : serialized;
                 validationError = null;
                 return true;
             }
 
-            textToCompile = entry.DraftText ?? entry.Conditional.Decompile();
+            textToCompile = entry.DraftText ?? DecompileEntry(entry);
             validationError = null;
             return true;
         }
@@ -1121,7 +1515,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
         {
             try
             {
-                hexBox.ByteProvider = new ReadOptimizedByteProvider(_selectedCond.Conditional.Data);
+                hexBox.ByteProvider = new ReadOptimizedByteProvider(_selectedCond.GetRawBytes());
                 _isDisplayingCondition = true;
                 ConditionalTextBox.Text = GetConditionText(_selectedCond);
             }
@@ -1136,7 +1530,28 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             }
         }
 
-        private static string GetConditionText(CondListEntry entry)
+        private string DecompilePackageFunction(ExportEntry functionExport)
+        {
+            if (functionExport == null || _packageFileLib == null || !_packageFileLib.IsInitialized)
+            {
+                return string.Empty;
+            }
+
+            (_, string text) = UnrealScriptCompiler.DecompileExport(functionExport, _packageFileLib, _packageUsop);
+            return text ?? string.Empty;
+        }
+
+        private string DecompileEntry(CondListEntry entry)
+        {
+            if (entry.IsPackageConditional)
+            {
+                return entry.CachedDecompiledScript ??= DecompilePackageFunction(entry.FunctionExport);
+            }
+
+            return entry.Conditional.Decompile();
+        }
+
+        private string GetConditionText(CondListEntry entry)
         {
             if (entry.DraftText is not null)
             {
@@ -1145,10 +1560,13 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
             if (entry.DraftGraphViewModel is not null)
             {
-                return entry.DraftGraphViewModel.Serialize();
+                string serialized = entry.DraftGraphViewModel.Serialize();
+                return entry.IsPackageConditional
+                    ? BioAutoConditionalsHelper.BuildConditionalFunctionScript(entry.ID, serialized)
+                    : serialized;
             }
 
-            return entry.Conditional.Decompile();
+            return DecompileEntry(entry);
         }
 
         private bool CanCompile()
@@ -1158,11 +1576,28 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private bool HasModifiedDrafts() => Conditionals.Any(c => c.HasDraft);
 
+        private void DisposePackageResources()
+        {
+            _packageFileLib?.Dispose();
+            _packageFileLib = null;
+            _packageUsop = null;
+            _conditionalsClassExport = null;
+            if (_packageFile != null)
+            {
+                IMEPackage oldPackage = _packageFile;
+                PackageFile = null;
+                oldPackage.Dispose();
+            }
+        }
+
         public void LoadFile(string filePath, int cndId)
         {
             LoadFile(filePath);
             SelectedCond = Conditionals.FirstOrDefault(c => c.ID == cndId);
-            ConditionalsListBox.ScrollIntoView(SelectedCond);
+            if (SelectedCond != null)
+            {
+                ConditionalsListBox.ScrollIntoView(SelectedCond);
+            }
         }
 
         public void LoadFile(string filePath)
@@ -1171,6 +1606,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             Conditionals.ClearEx();
             SelectedCond = null;
             _hasDeletedEntries = false;
+            DisposePackageResources();
+            File = null;
+
+            if (BioAutoConditionalsHelper.IsPackageFilePath(filePath))
+            {
+                LoadPackageFile(filePath);
+                return;
+            }
+
             try
             {
                 File = CNDFile.FromFile(filePath);
@@ -1198,6 +1642,84 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             }
         }
 
+        private void LoadPackageFile(string filePath)
+        {
+            IMEPackage pcc = null;
+            FileLib fileLib = null;
+            try
+            {
+                pcc = MEPackageHandler.OpenMEPackage(filePath);
+                ExportEntry condClass = BioAutoConditionalsHelper.FindConditionalsClass(pcc);
+                if (condClass == null)
+                {
+                    pcc.Dispose();
+                    MessageBox.Show(
+                        this,
+                        $"'{Path.GetFileName(filePath)}' does not contain a {BioAutoConditionalsHelper.BioAutoConditionalsClassName} class.\n\n" +
+                        "For LE1/LE2 conditionals, open PlotManager.pcc, PlotManagerDLC_*.pcc, or a DLC Startup_*_INT.pcc package.",
+                        "Conditionals Editor",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    CurrentFileName = null;
+                    CurrentFilePath = null;
+                    Title = "";
+                    return;
+                }
+
+                var usop = new UnrealScriptOptionsPackage();
+                fileLib = new FileLib(pcc);
+                if (!fileLib.Initialize(usop))
+                {
+                    string details = fileLib.InitializationLog?.ToString();
+                    fileLib.Dispose();
+                    pcc.Dispose();
+                    MessageBox.Show(
+                        this,
+                        $"Could not initialize the UnrealScript compiler for '{Path.GetFileName(filePath)}' ({pcc.Game}).\n" +
+                        $"Ensure your {pcc.Game} game directory is configured in Legendary Explorer settings." +
+                        (string.IsNullOrWhiteSpace(details) ? string.Empty : $"\n\n{details}"),
+                        "Conditionals Editor",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+                    CurrentFileName = null;
+                    CurrentFilePath = null;
+                    Title = "";
+                    return;
+                }
+
+                _conditionalsClassExport = condClass;
+                _packageFileLib = fileLib;
+                _packageUsop = usop;
+                CurrentFileName = Path.GetFileName(filePath);
+                CurrentFilePath = filePath;
+                Title = filePath;
+                PackageFile = pcc;
+
+                RecentsController.AddRecent(filePath, false, pcc.Game);
+                RecentsController.SaveRecentList(true);
+
+                List<(int Id, ExportEntry Export)> functions = BioAutoConditionalsHelper.GetConditionalFunctionExports(pcc, condClass);
+                Conditionals.AddRange(functions.Select(f => new CondListEntry(f.Id, f.Export, pcc.Game)));
+                if (ShowReferencesPane)
+                {
+                    EnsureReferencesLoadedForCurrentFile(forceReload: false);
+                }
+            }
+            catch (Exception e)
+            {
+                fileLib?.Dispose();
+                pcc?.Dispose();
+                _conditionalsClassExport = null;
+                _packageFileLib = null;
+                _packageUsop = null;
+                PackageFile = null;
+                CurrentFileName = null;
+                CurrentFilePath = null;
+                Title = "";
+                MessageBox.Show(e.Message);
+            }
+        }
+
         private void NewFile()
         {
             var d = new SaveFileDialog { Filter = CNDFileFilter };
@@ -1211,6 +1733,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 return;
             }
 
+            DisposePackageResources();
             File = new CNDFile
             {
                 ConditionalEntries = new List<CNDFile.ConditionalEntry>(),
@@ -1261,11 +1784,39 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private void AddBlankConditional()
         {
-            int? nextId = Conditionals.LastOrDefault()?.ID + 1;
-            if (PromptDialog.Prompt(this, "Enter ID for new entry", defaultValue: nextId?.ToString(), selectText: true) is string txt)
+            int nextId = (Conditionals.LastOrDefault()?.ID ?? 0) + 1;
+            if (PromptDialog.Prompt(this, "Enter ID for new entry", defaultValue: nextId.ToString(), selectText: true) is string txt)
             {
                 if (int.TryParse(txt, out int newID) && newID > 0)
                 {
+                    if (IsPackageMode)
+                    {
+                        if (Conditionals.Any(c => c.ID == newID))
+                        {
+                            MessageBox.Show(this, $"Conditional F{newID} already exists in this package!", "Duplicate Conditional ID", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            return;
+                        }
+
+                        string blankScript = BioAutoConditionalsHelper.BuildConditionalFunctionScript(newID, "FALSE");
+                        (ExportEntry createdExport, MessageLog log) = BioAutoConditionalsHelper.CreateAndCompileConditionalFunction(
+                            PackageFile, _conditionalsClassExport, _packageFileLib, _packageUsop, newID, blankScript);
+                        if (createdExport == null)
+                        {
+                            MessageBox.Show(this, $"Could not create conditional F{newID}:\n\n{log}", "Add Conditional Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                            return;
+                        }
+
+                        var newPkgCond = new CondListEntry(newID, createdExport, PackageFile.Game)
+                        {
+                            IsModified = true
+                        };
+                        Conditionals.Add(newPkgCond);
+                        EnsureEntryVisibleInFilter(newPkgCond);
+                        SelectedCond = newPkgCond;
+                        ConditionalsListBox.ScrollIntoView(SelectedCond);
+                        return;
+                    }
+
                     var newCond = new CondListEntry(new CNDFile.ConditionalEntry
                     {
                         Data = ME3ConditionalsCompiler.Compile("Bool false"),
@@ -1305,7 +1856,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 return;
             CommitPendingLabelEdit();
             if ((_hasDeletedEntries || Conditionals.Any(c => c.HasUnsavedChanges)) &&
-                MessageBoxResult.No == MessageBox.Show($"{Path.GetFileName(File?.FilePath) ?? "Untitled file"} has unsaved changes. Do you really want to close Conditionals Editor?",
+                MessageBoxResult.No == MessageBox.Show($"{Path.GetFileName(CurrentFilePath ?? File?.FilePath) ?? "Untitled file"} has unsaved changes. Do you really want to close Conditionals Editor?",
                                                        "Unsaved changes", MessageBoxButton.YesNo))
             {
                 e.Cancel = true;
@@ -1313,6 +1864,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             }
 
             _isClosing = true;
+            DisposePackageResources();
             RecentsController?.Dispose();
             hexBox = null;
         }
@@ -1350,13 +1902,15 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             _conditionalsDragStartPoint = null;
             _draggedConditional = null;
 
-            var data = new DataObject(ConditionalsDragFormat, new ConditionalDragData(_windowInstanceId, draggedConditional.ID, draggedConditional.Conditional.Data.ArrayClone()));
+            byte[] cndBytes = draggedConditional.Conditional?.Data?.ArrayClone();
+            string scriptText = draggedConditional.IsPackageConditional ? GetConditionText(draggedConditional) : null;
+            var data = new DataObject(ConditionalsDragFormat, new ConditionalDragData(_windowInstanceId, draggedConditional.ID, cndBytes, scriptText, draggedConditional.Game));
             DragDrop.DoDragDrop(ConditionalsListBox, data, DragDropEffects.Copy);
         }
 
         private void ConditionalsListBox_DragOver(object sender, DragEventArgs e)
         {
-            if (File is null || !e.Data.GetDataPresent(ConditionalsDragFormat) || e.Data.GetData(ConditionalsDragFormat) is not ConditionalDragData dragData)
+            if (!IsFileLoaded || !e.Data.GetDataPresent(ConditionalsDragFormat) || e.Data.GetData(ConditionalsDragFormat) is not ConditionalDragData dragData)
             {
                 return;
             }
@@ -1367,7 +1921,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private void ConditionalsListBox_Drop(object sender, DragEventArgs e)
         {
-            if (File is null || !e.Data.GetDataPresent(ConditionalsDragFormat) || e.Data.GetData(ConditionalsDragFormat) is not ConditionalDragData dragData)
+            if (!IsFileLoaded || !e.Data.GetDataPresent(ConditionalsDragFormat) || e.Data.GetData(ConditionalsDragFormat) is not ConditionalDragData dragData)
             {
                 return;
             }
@@ -1378,9 +1932,79 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 return;
             }
 
+            int insertIndex = GetDropIndex(e.GetPosition(ConditionalsListBox));
+
+            if (IsPackageMode)
+            {
+                if (Conditionals.Any(c => c.ID == dragData.ID))
+                {
+                    MessageBox.Show(this, $"Conditional F{dragData.ID} already exists in this package!", "Duplicate Conditional ID", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                string scriptToCompile = dragData.ScriptText;
+                if (string.IsNullOrWhiteSpace(scriptToCompile) && dragData.Data != null)
+                {
+                    // Convert dragged .cnd conditional to UnrealScript via graph AST
+                    string cndDecompiled = new CNDFile.ConditionalEntry { Data = dragData.Data }.Decompile();
+                    ConditionGraphRootViewModel converted = ConditionGraphRootViewModel.FromDecompiledText(cndDecompiled);
+                    ConvertGraphSyntax(converted, PackageFile.Game, ConditionalSyntaxMode.UnrealScript);
+                    scriptToCompile = BioAutoConditionalsHelper.BuildConditionalFunctionScript(dragData.ID, converted.Serialize());
+                }
+
+                if (string.IsNullOrWhiteSpace(scriptToCompile))
+                {
+                    return;
+                }
+
+                (ExportEntry createdExport, MessageLog log) = BioAutoConditionalsHelper.CreateAndCompileConditionalFunction(
+                    PackageFile, _conditionalsClassExport, _packageFileLib, _packageUsop, dragData.ID, scriptToCompile);
+                if (createdExport == null)
+                {
+                    MessageBox.Show(this, $"Could not copy conditional F{dragData.ID} into this package:\n\n{log}", "Copy Conditional Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+
+                var newPkgCond = new CondListEntry(dragData.ID, createdExport, PackageFile.Game)
+                {
+                    IsModified = true
+                };
+                Conditionals.Insert(insertIndex, newPkgCond);
+                EnsureEntryVisibleInFilter(newPkgCond);
+                SelectedCond = newPkgCond;
+                ConditionalsListBox.ScrollIntoView(newPkgCond);
+                return;
+            }
+
+            byte[] targetCndData = dragData.Data?.ArrayClone();
+            if (targetCndData == null && !string.IsNullOrWhiteSpace(dragData.ScriptText))
+            {
+                try
+                {
+                    ConditionGraphRootViewModel converted = ConditionGraphRootViewModel.FromUnrealScript(dragData.ScriptText, dragData.SourceGame);
+                    if (!converted.IsFullyParsed)
+                    {
+                        MessageBox.Show(this, "This UnrealScript conditional is too complex to convert automatically to .cnd format.", "Copy Conditional Failed", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+                    ConvertGraphSyntax(converted, MEGame.LE3, ConditionalSyntaxMode.Cnd);
+                    targetCndData = ME3ConditionalsCompiler.Compile(converted.Serialize());
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, $"Could not convert UnrealScript conditional to .cnd format:\n\n{ex.Message}", "Copy Conditional Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+            }
+
+            if (targetCndData == null)
+            {
+                return;
+            }
+
             var newCond = new CondListEntry(new CNDFile.ConditionalEntry
             {
-                Data = dragData.Data.ArrayClone(),
+                Data = targetCndData,
                 ID = dragData.ID
             })
             {
@@ -1396,11 +2020,71 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 }
             }
 
-            int insertIndex = GetDropIndex(e.GetPosition(ConditionalsListBox));
             Conditionals.Insert(insertIndex, newCond);
             EnsureEntryVisibleInFilter(newCond);
             SelectedCond = newCond;
             ConditionalsListBox.ScrollIntoView(newCond);
+        }
+
+        private static void ConvertGraphSyntax(ConditionGraphRootViewModel root, MEGame targetGame, ConditionalSyntaxMode targetMode)
+        {
+            if (root == null) return;
+            root.Game = targetGame;
+            root.SyntaxMode = targetMode;
+            if (root.RootGroup != null)
+            {
+                ConvertNodeSyntax(root.RootGroup, targetGame, targetMode);
+            }
+        }
+
+        private static void ConvertNodeSyntax(ConditionNodeViewModel node, MEGame targetGame, ConditionalSyntaxMode targetMode)
+        {
+            switch (node)
+            {
+                case ConditionGroupViewModel group:
+                    group.Game = targetGame;
+                    group.SyntaxMode = targetMode;
+                    foreach (var child in group.Children)
+                    {
+                        ConvertNodeSyntax(child, targetGame, targetMode);
+                    }
+                    break;
+                case ConditionLeafViewModel leaf:
+                    leaf.Game = targetGame;
+                    leaf.SyntaxMode = targetMode;
+                    break;
+                case ConditionBoolLiteralViewModel lit:
+                    lit.SyntaxMode = targetMode;
+                    break;
+                case ConditionFunctionViewModel fn:
+                    fn.SyntaxMode = targetMode;
+                    break;
+                case ConditionComparisonViewModel cmp:
+                    cmp.SyntaxMode = targetMode;
+                    ConvertExprSyntax(cmp.LeftSide, targetGame, targetMode);
+                    ConvertExprSyntax(cmp.RightSide, targetGame, targetMode);
+                    break;
+            }
+        }
+
+        private static void ConvertExprSyntax(ExpressionNodeViewModel expr, MEGame targetGame, ConditionalSyntaxMode targetMode)
+        {
+            switch (expr)
+            {
+                case PlotRefExpressionViewModel plotRef:
+                    plotRef.Game = targetGame;
+                    plotRef.SyntaxMode = targetMode;
+                    break;
+                case FunctionExpressionViewModel fn:
+                    fn.SyntaxMode = targetMode;
+                    break;
+                case ArithmeticExpressionViewModel arith:
+                    foreach (var op in arith.Operands)
+                    {
+                        ConvertExprSyntax(op, targetGame, targetMode);
+                    }
+                    break;
+            }
         }
 
         private int GetDropIndex(Point dropPosition)
@@ -1524,7 +2208,10 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                     if (SetProperty(ref _iD, value))
                     {
                         IsModified = true;
-                        Conditional.ID = value;
+                        if (Conditional != null)
+                        {
+                            Conditional.ID = value;
+                        }
                         RefreshPlotLabelInfo();
                     }
                 }
@@ -1575,6 +2262,14 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
             public CNDFile.ConditionalEntry Conditional;
 
+            public ExportEntry FunctionExport { get; set; }
+
+            public MEGame Game { get; }
+
+            public bool IsPackageConditional => FunctionExport != null;
+
+            internal string CachedDecompiledScript { get; set; }
+
             public ConditionGraphRootViewModel GraphViewModel { get; set; }
 
             public ConditionNodeGraphViewModel NodeGraphViewModel { get; set; }
@@ -1586,13 +2281,32 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             public CondListEntry(CNDFile.ConditionalEntry conditional)
             {
                 Conditional = conditional;
+                Game = MEGame.LE3;
                 _iD = conditional.ID;
                 RefreshPlotLabelInfo();
             }
 
+            public CondListEntry(int id, ExportEntry functionExport, MEGame game)
+            {
+                FunctionExport = functionExport;
+                Game = game;
+                _iD = id;
+                RefreshPlotLabelInfo();
+            }
+
+            public byte[] GetRawBytes()
+            {
+                if (IsPackageConditional)
+                {
+                    return FunctionExport.GetBinaryData<UFunction>().ScriptBytes ?? Array.Empty<byte>();
+                }
+
+                return Conditional?.Data ?? Array.Empty<byte>();
+            }
+
             public void RefreshPlotLabelInfo()
             {
-                ApplyPlotLabelInfo(ConditionalLabelStore.GetLabelInfo(_iD));
+                ApplyPlotLabelInfo(ConditionalLabelStore.GetLabelInfo(_iD, Game));
             }
 
             internal void ApplyPlotLabelInfo(ConditionalLabelInfo info)
@@ -1688,12 +2402,16 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             public Guid SourceWindowId { get; }
             public int ID { get; }
             public byte[] Data { get; }
+            public string ScriptText { get; }
+            public MEGame SourceGame { get; }
 
-            public ConditionalDragData(Guid sourceWindowId, int id, byte[] data)
+            public ConditionalDragData(Guid sourceWindowId, int id, byte[] data, string scriptText = null, MEGame sourceGame = MEGame.LE3)
             {
                 SourceWindowId = sourceWindowId;
                 ID = id;
                 Data = data;
+                ScriptText = scriptText;
+                SourceGame = sourceGame;
             }
         }
 
@@ -1801,7 +2519,9 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             }
 
             string text = GetConditionText(entry);
-            var graphRoot = ConditionGraphRootViewModel.FromDecompiledText(text);
+            ConditionGraphRootViewModel graphRoot = entry.IsPackageConditional
+                ? ConditionGraphRootViewModel.FromUnrealScript(text, entry.Game)
+                : ConditionGraphRootViewModel.FromDecompiledText(text);
             entry.SetGraphViewModel(graphRoot, preserveGraphView: false);
             return graphRoot;
         }
@@ -2006,10 +2726,21 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             var modified = new List<string>();
             foreach (CondListEntry condListEntry in Conditionals)
             {
-                condListEntry.Compile(condListEntry.Conditional.Decompile(), out bool error);
-                if (error)
+                if (condListEntry.IsPackageConditional)
                 {
-                    modified.Add(condListEntry.ID.ToString());
+                    CompilePackageEntry(condListEntry, DecompileEntry(condListEntry), null, out bool pkgError);
+                    if (pkgError)
+                    {
+                        modified.Add(condListEntry.ID.ToString());
+                    }
+                }
+                else
+                {
+                    condListEntry.Compile(condListEntry.Conditional.Decompile(), out bool error);
+                    if (error)
+                    {
+                        modified.Add(condListEntry.ID.ToString());
+                    }
                 }
             }
 
@@ -2031,8 +2762,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
             {
                 // Note that you can have more than one file.
                 var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                string ext = Path.GetExtension(files[0]).ToLower();
-                if (ext != ".cnd")
+                if (files == null || files.Length == 0 || !BioAutoConditionalsHelper.IsSupportedConditionalFilePath(files[0]))
                 {
                     e.Effects = DragDropEffects.None;
                     e.Handled = true;
@@ -2065,7 +2795,7 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 return;
             }
 
-            bool show = File != null && ShowReferencesPane;
+            bool show = IsFileLoaded && ShowReferencesPane;
             if (show)
             {
                 ReferencesSplitterColumn.Width = new GridLength(5);
@@ -2099,12 +2829,12 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
 
         private async void EnsureReferencesLoadedForCurrentFile(bool forceReload)
         {
-            if (_isClosing || File == null)
+            if (_isClosing || !IsFileLoaded)
             {
                 return;
             }
 
-            MEGame targetGame = AssetDBPlotUpdater.ResolveTargetDatabaseGameForFile(CurrentFilePath, MEGame.LE3);
+            MEGame targetGame = CurrentGame;
             int loadVersion = ++_referencesLoadVersion;
 
             if (!forceReload && _referencesSnapshot != null && _referencesSnapshot.Game == targetGame)
@@ -2309,14 +3039,19 @@ namespace LegendaryExplorer.Tools.ConditionalsEditor
                 forcePackageEditor,
                 tryHandleInCurrentWindow: (resolvedPath, reference) =>
                 {
-                    if (!string.Equals(reference.Tool, "CndEd", StringComparison.Ordinal)
+                    bool isConditionalRef = string.Equals(reference.Tool, "CndEd", StringComparison.Ordinal)
+                        || reference.Context == PlotUsageContext.Conditional;
+                    if (!isConditionalRef
                         || string.IsNullOrWhiteSpace(CurrentFilePath)
                         || !string.Equals(Path.GetFullPath(resolvedPath), Path.GetFullPath(CurrentFilePath), StringComparison.OrdinalIgnoreCase))
                     {
                         return false;
                     }
 
-                    CondListEntry match = Conditionals.FirstOrDefault(c => c.ID == reference.UIndex);
+                    int targetId = reference.Context == PlotUsageContext.Conditional && reference.ContainerID.HasValue
+                        ? reference.ContainerID.Value
+                        : reference.UIndex;
+                    CondListEntry match = Conditionals.FirstOrDefault(c => c.ID == targetId);
                     if (match == null)
                     {
                         return false;

@@ -1087,7 +1087,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             PlotUsageContext.Sequence => "SeqEd",
             PlotUsageContext.Dialogue => "DlgEd",
             PlotUsageContext.Package => "PackageEd",
-            PlotUsageContext.Conditional => "PackageEd",
+            PlotUsageContext.Conditional => "CndEd",
             PlotUsageContext.CndFile => "CndEd",
             PlotUsageContext.Bio2DA => "PackageEd",
             _ => "PlotEd"

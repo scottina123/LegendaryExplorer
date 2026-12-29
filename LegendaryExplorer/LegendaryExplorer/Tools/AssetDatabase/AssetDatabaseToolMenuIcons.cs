@@ -37,7 +37,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 {
                     string iconKey = GetSelectedPlotRecord()?.BaseUsage?.Context switch
                     {
-                        PlotUsageContext.CndFile => "ConditionalsEditorMenuIcon",
+                        PlotUsageContext.CndFile or PlotUsageContext.Conditional => "ConditionalsEditorMenuIcon",
                         PlotUsageContext.Transition => "PlotEditorMenuIcon",
                         _ => "PackageEditorMenuIcon"
                     };

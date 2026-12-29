@@ -161,8 +161,8 @@
         <Grid Margin="5">
             <sharedToolControls:RecentsControl x:Name="RecentsController"
                                                ShowGameTabs="False"
-                                               Visibility="{Binding Source={StaticResource bindingProxy}, Path=Data.File, Converter={StaticResource NullVisibilityConverter}, ConverterParameter='Reversed'}" />
-            <Grid x:Name="EditorLayoutGrid" Visibility="{Binding File, Converter={StaticResource NullVisibilityConverter}}">
+                                               Visibility="{Binding Source={StaticResource bindingProxy}, Path=Data.IsFileLoaded, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter='Not'}" />
+            <Grid x:Name="EditorLayoutGrid" Visibility="{Binding IsFileLoaded, Converter={StaticResource BoolToVisibilityConverter}}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="260" MinWidth="180" />
                     <ColumnDefinition Width="5"/>
@@ -448,6 +448,8 @@
                         BorderBrush="Transparent"
                         Panel.ZIndex="60"/>
                     <TextBox Grid.Column="2" x:Name="ConditionalTextBox" TextWrapping="Wrap"
+                             AcceptsReturn="True"
+                             VerticalScrollBarVisibility="Auto"
                              ContextMenu="{DynamicResource DarkTextBoxContextMenu}"
                              TextChanged="ConditionalTextBox_OnTextChanged" />
                 </Grid>
