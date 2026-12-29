@@ -9044,6 +9044,17 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 dropInfo.DropTargetAdorner = DropTargetAdorners.Highlight;
                 dropInfo.Effects = DragDropEffects.Copy;
             }
+            else if (dropInfo.Data is PropertyDragPayload propertyPayload
+                     && dropInfo.TargetItem is TreeViewEntry { Entry: ExportEntry targetExport }
+                     && InterpreterPropertyDragDropHelper.CanDropPropertyOnExport(propertyPayload, targetExport, isDebugBuild: App.IsDebug))
+            {
+                dropInfo.DropTargetAdorner = DropTargetAdorners.Highlight;
+                dropInfo.Effects = DragDropEffects.Copy;
+            }
+            else
+            {
+                dropInfo.Effects = DragDropEffects.None;
+            }
         }
 
         /// <summary>
@@ -9052,6 +9063,45 @@ namespace LegendaryExplorer.Tools.PackageEditor
         /// <param name="dropInfo"></param>
         void IDropTarget.Drop(IDropInfo dropInfo)
         {
+            if (dropInfo.TargetItem is TreeViewEntry propertyTargetItem
+                && propertyTargetItem.Entry is ExportEntry propertyTargetExport
+                && dropInfo.Data is PropertyDragPayload propertyPayload)
+            {
+                int prevExportCount = Pcc?.ExportCount ?? 0;
+                int prevImportCount = Pcc?.ImportCount ?? 0;
+                PropertyDropResult result = InterpreterPropertyDragDropHelper.ApplyPropertyDropToExport(
+                    propertyPayload,
+                    propertyTargetExport,
+                    App.IsDebug);
+
+                if (!result.Success)
+                {
+                    if (!string.IsNullOrEmpty(result.ErrorMessage))
+                    {
+                        MessageBox.Show(this, result.ErrorMessage, "Property Drag & Drop", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                    return;
+                }
+
+                if (Pcc != null && (Pcc.ExportCount != prevExportCount || Pcc.ImportCount != prevImportCount))
+                {
+                    RefreshView();
+                }
+
+                if (result.RelinkIssues.Count > 0)
+                {
+                    var ld = new ListDialog(
+                        result.RelinkIssues,
+                        "Relink report",
+                        "The property was copied, but some referenced objects reported relinking issues.",
+                        this)
+                    { DoubleClickEntryHandler = entryDoubleClick };
+                    ld.Show();
+                }
+
+                return;
+            }
+
             if (dropInfo.TargetItem is TreeViewEntry targetItem && dropInfo.Data is TreeViewEntry sourceItem &&
                 sourceItem.Parent != null)
             {
