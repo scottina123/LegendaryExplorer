@@ -647,7 +647,7 @@
                     </ListBox>
                 </DockPanel>
             </DockPanel>
-            <DockPanel Name="MidDock">
+            <Grid x:Name="MidDock">
                 <TabControl x:Name="MainTabControl" SelectedIndex="{Binding currentView, Mode=TwoWay}" SelectionChanged="TabControl_SelectionChanged">
                     <TabControl.Template>
                         <ControlTemplate TargetType="{x:Type TabControl}">
@@ -2479,7 +2479,7 @@
                     <controls:HelpInfoPopupContent x:Name="ClassInfo_Content"
                                                    CloseRequested="ClassInfoContent_CloseRequested"/>
                 </Popup>
-            </DockPanel>
+            </Grid>
         </DockPanel>
         <lexui:BusyIndicator.BusyContentTemplate>
             <DataTemplate>

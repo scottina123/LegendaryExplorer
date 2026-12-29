@@ -480,6 +480,47 @@ public class SequenceObjectHelpTests
         }
     }
 
+    [STATestMethod]
+    public void AssetDatabaseMainTabControlFillsAvailableWidth()
+    {
+        InitializeApplicationResources();
+
+        AssetDatabaseWindow window = null;
+        try
+        {
+            window = new AssetDatabaseWindow();
+            var loadHandler = (RoutedEventHandler)typeof(AssetDatabaseWindow)
+                .GetMethod("AssetDB_Loaded", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .CreateDelegate(typeof(RoutedEventHandler), window);
+            window.Loaded -= loadHandler;
+            window.Left = -10000;
+            window.Top = -10000;
+            window.Width = 1920;
+            window.Height = 1000;
+            window.ShowActivated = false;
+            window.ShowInTaskbar = false;
+            window.CurrentGame = MEGame.LE3;
+
+            var midDock = (FrameworkElement)window.FindName("MidDock");
+            var tabControl = (TabControl)window.FindName("MainTabControl");
+            Assert.IsNotNull(midDock);
+            Assert.IsNotNull(tabControl);
+
+            tabControl.SelectedIndex = 0; // Files tab
+            window.Show();
+            FlushDispatcher();
+            window.UpdateLayout();
+
+            Assert.IsTrue(midDock.ActualWidth > 1800, $"Expected wide MidDock, got {midDock.ActualWidth}");
+            Assert.AreEqual(midDock.ActualWidth, tabControl.ActualWidth, 1.0,
+                "MainTabControl must stretch to fill MidDock rather than leaving unused space on the right.");
+        }
+        finally
+        {
+            window?.Close();
+        }
+    }
+
     private static void ExpandAll(TreeViewEntry node)
     {
         node.IsExpanded = true;
