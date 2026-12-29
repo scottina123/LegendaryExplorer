@@ -72,6 +72,28 @@ namespace LegendaryExplorer.SharedUI.Controls
     }
 
     /// <summary>
+    /// How the <see cref="HexBoxWPF"/> search bar interprets its query text.
+    /// </summary>
+    public enum HexBoxSearchMode
+    {
+        /// <summary>Parses valid hex byte sequences as hex and everything else as text.</summary>
+        Auto,
+        /// <summary>Parses the query strictly as hex bytes.</summary>
+        Hex,
+        /// <summary>Matches the query as ASCII/Latin-1 text.</summary>
+        Text
+    }
+
+    /// <summary>
+    /// A byte range matched by the <see cref="HexBoxWPF"/> search bar. <see cref="End"/> is inclusive.
+    /// </summary>
+    public readonly record struct HexBoxSearchMatch(long Start, long Length)
+    {
+        public long End => Start + Length - 1;
+        public bool IsWithin(long index) => Length > 0 && index >= Start && index <= End;
+    }
+
+    /// <summary>
     /// Options for <see cref="HexBoxWPF.Find"/>.
     /// </summary>
     public sealed class HexBoxFindOptions

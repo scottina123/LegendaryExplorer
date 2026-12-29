@@ -248,6 +248,15 @@ namespace LegendaryExplorer.SharedUI.Controls
 
             UpdateVisibilityBytes();
 
+            if (IsRowFilterActive && _filteredLogicalRows.Count == 0)
+            {
+                if (_columnInfoVisible)
+                    PaintHeaderRow(dc);
+                PaintFilteredEmptyState(dc);
+                dc.Pop();
+                return;
+            }
+
             if (_lineInfoVisible)
                 PaintLineInfo(dc);
 
@@ -265,6 +274,23 @@ namespace LegendaryExplorer.SharedUI.Controls
             dc.Pop();
         }
 
+        private void PaintFilteredEmptyState(DrawingContext dc)
+        {
+            string message = _searchPatternInvalid ? "Invalid hex query" : "No matches";
+            var formattedText = new FormattedText(
+                message,
+                CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                new Typeface(FontFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
+                _emSize,
+                GetBrush(EffectiveInfoColor),
+                _pixelsPerDip);
+
+            double x = _recContent.X + Math.Max(MarginLeft, (_recContent.Width - formattedText.Width) / 2);
+            double y = _recHex.Y + Math.Max(_ch * 0.5, (_recHex.Height - formattedText.Height) / 3);
+            dc.DrawText(formattedText, new Point(Snap(x), Snap(y)));
+        }
+
         private Color EffectiveInfoColor => _infoForeColor.A != 0 ? _infoForeColor : _foreColor;
 
         private void PaintLineInfo(DrawingContext dc)
@@ -275,19 +301,50 @@ namespace LegendaryExplorer.SharedUI.Controls
             string format = (_hexCasing == HexCasing.Lower ? "x" : "X") + numDigits.ToString(CultureInfo.InvariantCulture);
 
             long length = _byteProvider.Length;
-            long lastVisibleByte = Math.Min(length - 1, _startByte + (long)_iHexMaxHBytes * (_iHexMaxVBytes + 1) - 1);
-            long maxLine = length == 0 || lastVisibleByte < _startByte
-                ? 1
-                : (lastVisibleByte - _startByte) / _iHexMaxHBytes + 1;
-            maxLine = Math.Min(maxLine, _iHexMaxVBytes + 1);
+            long maxLine;
+            if (IsRowFilterActive)
+            {
+                maxLine = Math.Min(_filteredLogicalRows.Count - _scrollVpos, _iHexMaxVBytes + 1);
+            }
+            else
+            {
+                long lastVisibleByte = Math.Min(length - 1, _startByte + (long)_iHexMaxHBytes * (_iHexMaxVBytes + 1) - 1);
+                maxLine = length == 0 || lastVisibleByte < _startByte
+                    ? 1
+                    : (lastVisibleByte - _startByte) / _iHexMaxHBytes + 1;
+                maxLine = Math.Min(maxLine, _iHexMaxVBytes + 1);
+            }
+
+            Pen gapPen = null;
+            long prevLogicalRow = -1;
+            double halfPixel = 0.5 / _pixelsPerDip;
 
             for (long i = 0; i < maxLine; i++)
             {
-                long firstLineByte = _startByte + _iHexMaxHBytes * i + _lineInfoOffset;
+                if (!TryGetLogicalRow(_scrollVpos + i, out long logicalRow))
+                    break;
+
+                double y = _recLineInfo.Y + i * _ch;
+                if (IsRowFilterActive && prevLogicalRow >= 0 && logicalRow > prevLogicalRow + 1)
+                {
+                    if (gapPen == null)
+                    {
+                        Color gapColor = EffectiveInfoColor;
+                        gapPen = new Pen(GetBrush(Color.FromArgb(90, gapColor.R, gapColor.G, gapColor.B)), 1 / _pixelsPerDip)
+                        {
+                            DashStyle = DashStyles.Dot
+                        };
+                        gapPen.Freeze();
+                    }
+                    double lineY = Snap(y) + halfPixel;
+                    dc.DrawLine(gapPen, new Point(_recContent.Left, lineY), new Point(_recContent.Right, lineY));
+                }
+                prevLogicalRow = logicalRow;
+
+                long firstLineByte = logicalRow * _iHexMaxHBytes + _lineInfoOffset;
                 if (firstLineByte < 0 || !firstLineByte.TryFormat(formatted, out int written, format, CultureInfo.InvariantCulture) || written != numDigits)
                     formatted.Fill('~');
 
-                double y = _recLineInfo.Y + i * _ch;
                 for (int d = 0; d < numDigits; d++)
                     AddChar(_infoLine, brush, formatted[d], _recLineInfo.X + d * _cw);
                 FlushLine(dc, _infoLine, y);
@@ -333,99 +390,143 @@ namespace LegendaryExplorer.SharedUI.Controls
             Brush brush = GetBrush(IsEnabled ? _foreColor : Colors.Gray);
             Brush selBrush = GetBrush(_selectionForeColor);
             Brush selBrushBack = GetBrush(_selectionBackColor);
+            Brush matchBrush = GetBrush(_searchMatchForeColor);
+            Brush matchBrushBack = GetBrush(_searchMatchBackColor);
+            Brush activeMatchBrush = GetBrush(_activeSearchMatchForeColor);
+            Brush activeMatchBrushBack = GetBrush(_activeSearchMatchBackColor);
 
             bool hexActive = _mode != InputMode.String;
             bool stringActive = _mode == InputMode.String;
 
             long length = _byteProvider.Length;
-            long lastByte = Math.Min(length - 1, _startByte + (long)_iHexMaxHBytes * (_iHexMaxVBytes + 1) - 1);
-            if (lastByte < _startByte)
+            if (length <= 0)
                 return;
 
             Span<char> hexChars = stackalloc char[2];
-            long currentRow = 0;
-            double rowTop = _recHex.Y;
-
             long selStart = _bytePos;
             long selEnd = _bytePos + _selectionLength - 1;
             IHexBoxCharConverter converter = ByteCharConverter;
 
-            // Regions are sorted and disjoint, so a cursor advances in O(1) amortized time per byte.
-            int hlIndex = 0;
-            if (_highlightRegions.Count > 0)
+            // Regions and search matches are sorted and disjoint, so cursors advance in O(1) amortized time.
+            int hlIndex = FindFirstHighlightAtOrAfter(_startByte);
+            int matchIndex = FindFirstSearchMatchEndingAtOrAfter(_startByte);
+
+            int maxScreenRows = _iHexMaxVBytes + 1;
+            for (int screenRow = 0; screenRow < maxScreenRows; screenRow++)
             {
-                int lo = 0, hi = _highlightRegions.Count;
-                while (lo < hi)
-                {
-                    int mid = lo + ((hi - lo) >> 1);
-                    if (_highlightRegions[mid].End < _startByte)
-                        lo = mid + 1;
-                    else
-                        hi = mid;
-                }
-                hlIndex = lo;
-            }
+                if (!TryGetLogicalRow(_scrollVpos + screenRow, out long logicalRow))
+                    break;
 
-            for (long i = _startByte; i <= lastByte; i++)
-            {
-                long counter = i - _startByte;
-                long row = counter / _iHexMaxHBytes;
-                int col = (int)(counter - row * _iHexMaxHBytes);
-                if (row != currentRow)
-                {
-                    FlushLine(dc, _hexLine, rowTop);
-                    FlushLine(dc, _stringLine, rowTop);
-                    currentRow = row;
-                    rowTop = _recHex.Y + row * _ch;
-                }
+                long rowStart = logicalRow * _iHexMaxHBytes;
+                if (rowStart >= length)
+                    break;
 
-                byte b = _byteProvider.ReadByte(i);
-                FormatByte(b, hexChars);
-                bool isSelectedByte = _selectionLength != 0 && i >= selStart && i <= selEnd;
-                while (hlIndex < _highlightRegions.Count && _highlightRegions[hlIndex].End < i)
-                    hlIndex++;
-                HexBoxHighlightRegion hl = hlIndex < _highlightRegions.Count && _highlightRegions[hlIndex].IsWithin(i)
-                    ? _highlightRegions[hlIndex]
-                    : null;
+                long rowEnd = Math.Min(length - 1, rowStart + _iHexMaxHBytes - 1);
+                double rowTop = _recHex.Y + screenRow * _ch;
 
-                // Hex view
-                double hexX = _recHex.X + 3 * _cw * col;
-                Brush hexBrush = brush;
-                if (isSelectedByte && hexActive)
-                {
-                    FillCell(dc, selBrushBack, hexX, rowTop, col, fillTrailingGap: i < selEnd);
-                    hexBrush = selBrush;
-                }
-                else if (hl != null)
-                {
-                    bool nextIsSelected = _selectionLength != 0 && hexActive && (i + 1) >= selStart && (i + 1) <= selEnd;
-                    FillCell(dc, GetBrush(hl.BackColor), hexX, rowTop, col, fillTrailingGap: i < hl.End && !nextIsSelected);
-                    hexBrush = GetBrush(hl.ForeColor);
-                }
-                AddChar(_hexLine, hexBrush, hexChars[0], hexX);
-                AddChar(_hexLine, hexBrush, hexChars[1], hexX + _cw);
+                if (hlIndex < _highlightRegions.Count && _highlightRegions[hlIndex].End < rowStart)
+                    hlIndex = FindFirstHighlightAtOrAfter(rowStart);
+                if (matchIndex < _searchMatches.Count && _searchMatches[matchIndex].End < rowStart)
+                    matchIndex = FindFirstSearchMatchEndingAtOrAfter(rowStart);
 
-                // String view
-                if (_stringViewVisible)
+                for (long i = rowStart; i <= rowEnd; i++)
                 {
-                    double strX = _recStringView.X + _cw * col;
-                    Brush strBrush = brush;
-                    if (isSelectedByte && stringActive)
+                    int col = (int)(i - rowStart);
+                    byte b = _byteProvider.ReadByte(i);
+                    FormatByte(b, hexChars);
+                    bool isSelectedByte = _selectionLength != 0 && i >= selStart && i <= selEnd;
+
+                    while (hlIndex < _highlightRegions.Count && _highlightRegions[hlIndex].End < i)
+                        hlIndex++;
+                    HexBoxHighlightRegion hl = hlIndex < _highlightRegions.Count && _highlightRegions[hlIndex].IsWithin(i)
+                        ? _highlightRegions[hlIndex]
+                        : null;
+
+                    while (matchIndex < _searchMatches.Count && _searchMatches[matchIndex].End < i)
+                        matchIndex++;
+                    bool hasMatch = matchIndex < _searchMatches.Count && _searchMatches[matchIndex].IsWithin(i);
+                    HexBoxSearchMatch match = hasMatch ? _searchMatches[matchIndex] : default;
+                    bool isActiveMatch = hasMatch && matchIndex == _currentSearchMatchIndex;
+
+                    // Hex view
+                    double hexX = _recHex.X + 3 * _cw * col;
+                    Brush hexBrush = brush;
+                    if (isSelectedByte && hexActive)
                     {
-                        FillSnapped(dc, selBrushBack, strX, rowTop, _cw);
-                        strBrush = selBrush;
+                        FillCell(dc, selBrushBack, hexX, rowTop, col, fillTrailingGap: i < selEnd);
+                        hexBrush = selBrush;
+                    }
+                    else if (hasMatch)
+                    {
+                        bool nextIsSelected = _selectionLength != 0 && hexActive && (i + 1) >= selStart && (i + 1) <= selEnd;
+                        FillCell(dc, isActiveMatch ? activeMatchBrushBack : matchBrushBack, hexX, rowTop, col, fillTrailingGap: i < match.End && !nextIsSelected);
+                        hexBrush = isActiveMatch ? activeMatchBrush : matchBrush;
                     }
                     else if (hl != null)
                     {
-                        FillSnapped(dc, GetBrush(hl.BackColor), strX, rowTop, _cw);
-                        strBrush = GetBrush(hl.ForeColor);
+                        bool nextIsSelected = _selectionLength != 0 && hexActive && (i + 1) >= selStart && (i + 1) <= selEnd;
+                        bool nextIsMatch = matchIndex < _searchMatches.Count && _searchMatches[matchIndex].IsWithin(i + 1);
+                        FillCell(dc, GetBrush(hl.BackColor), hexX, rowTop, col, fillTrailingGap: i < hl.End && !nextIsSelected && !nextIsMatch);
+                        hexBrush = GetBrush(hl.ForeColor);
                     }
-                    AddChar(_stringLine, strBrush, converter.ToChar(b), strX);
-                }
-            }
+                    AddChar(_hexLine, hexBrush, hexChars[0], hexX);
+                    AddChar(_hexLine, hexBrush, hexChars[1], hexX + _cw);
 
-            FlushLine(dc, _hexLine, rowTop);
-            FlushLine(dc, _stringLine, rowTop);
+                    // String view
+                    if (_stringViewVisible)
+                    {
+                        double strX = _recStringView.X + _cw * col;
+                        Brush strBrush = brush;
+                        if (isSelectedByte && stringActive)
+                        {
+                            FillSnapped(dc, selBrushBack, strX, rowTop, _cw);
+                            strBrush = selBrush;
+                        }
+                        else if (hasMatch)
+                        {
+                            FillSnapped(dc, isActiveMatch ? activeMatchBrushBack : matchBrushBack, strX, rowTop, _cw);
+                            strBrush = isActiveMatch ? activeMatchBrush : matchBrush;
+                        }
+                        else if (hl != null)
+                        {
+                            FillSnapped(dc, GetBrush(hl.BackColor), strX, rowTop, _cw);
+                            strBrush = GetBrush(hl.ForeColor);
+                        }
+                        AddChar(_stringLine, strBrush, converter.ToChar(b), strX);
+                    }
+                }
+
+                FlushLine(dc, _hexLine, rowTop);
+                FlushLine(dc, _stringLine, rowTop);
+            }
+        }
+
+        private int FindFirstHighlightAtOrAfter(long byteOffset)
+        {
+            int lo = 0, hi = _highlightRegions.Count;
+            while (lo < hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                if (_highlightRegions[mid].End < byteOffset)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
+        }
+
+        private int FindFirstSearchMatchEndingAtOrAfter(long byteOffset)
+        {
+            int lo = 0, hi = _searchMatches.Count;
+            while (lo < hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                if (_searchMatches[mid].End < byteOffset)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
         }
 
         private void FillCell(DrawingContext dc, Brush brush, double x, double y, int col, bool fillTrailingGap)
@@ -459,17 +560,22 @@ namespace LegendaryExplorer.SharedUI.Controls
             if (pane.IsEmpty)
                 return;
 
-            long first = _bytePos - _startByte;
-            long last = _selectionLength == 0 ? first : first + _selectionLength - 1;
-            var (firstRow, firstCol) = GetGridBytePoint(first);
-            var (lastRow, lastCol) = GetGridBytePoint(last);
+            long selFirst = _bytePos;
+            long selLast = _selectionLength == 0 ? selFirst : selFirst + _selectionLength - 1;
 
-            long rowFrom = Math.Max(firstRow, 0);
-            long rowTo = Math.Min(lastRow, _iHexMaxVBytes);
-            for (long row = rowFrom; row <= rowTo; row++)
+            int maxScreenRows = _iHexMaxVBytes + 1;
+            for (int row = 0; row < maxScreenRows; row++)
             {
-                int colStart = row == firstRow ? firstCol : 0;
-                int colEnd = row == lastRow ? lastCol : _iHexMaxHBytes - 1;
+                if (!TryGetLogicalRow(_scrollVpos + row, out long logicalRow))
+                    break;
+
+                long rowStart = logicalRow * _iHexMaxHBytes;
+                long rowEnd = rowStart + _iHexMaxHBytes - 1;
+                if (selLast < rowStart || selFirst > rowEnd)
+                    continue;
+
+                int colStart = (int)Math.Max(0, selFirst - rowStart);
+                int colEnd = (int)Math.Min(_iHexMaxHBytes - 1, selLast - rowStart);
                 Rect rect;
                 if (shadowInStringView)
                 {
@@ -524,13 +630,23 @@ namespace LegendaryExplorer.SharedUI.Controls
             Rect rect = Rect.Empty;
             if (show)
             {
-                var (row, col) = GetGridBytePoint(_bytePos - _startByte);
-                Point p = _mode == InputMode.String ? GetByteStringPoint(row, col) : GetBytePoint(row, col);
-                if (_mode == InputMode.Hex)
-                    p.X += _byteCharacterPos * _cw;
-                double width = _insertActive ? Math.Max(1, 1 / _pixelsPerDip) : _cw;
-                rect = new Rect(p.X, p.Y, width, _ch);
-                show = row >= 0 && row <= _iHexMaxVBytes && rect.IntersectsWith(_recContent);
+                long logicalRow = _bytePos / _iHexMaxHBytes;
+                int col = (int)(_bytePos - logicalRow * _iHexMaxHBytes);
+                long visualRow = FindVisualRowForLogicalRow(logicalRow);
+                if (visualRow < 0)
+                {
+                    show = false;
+                }
+                else
+                {
+                    long row = visualRow - _scrollVpos;
+                    Point p = _mode == InputMode.String ? GetByteStringPoint(row, col) : GetBytePoint(row, col);
+                    if (_mode == InputMode.Hex)
+                        p.X += _byteCharacterPos * _cw;
+                    double width = _insertActive ? Math.Max(1, 1 / _pixelsPerDip) : _cw;
+                    rect = new Rect(p.X, p.Y, width, _ch);
+                    show = row >= 0 && row <= _iHexMaxVBytes && rect.IntersectsWith(_recContent);
+                }
             }
 
             if (show != _caretShown || rect != _caretRect)

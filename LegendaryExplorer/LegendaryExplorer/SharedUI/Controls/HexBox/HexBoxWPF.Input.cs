@@ -37,10 +37,20 @@ namespace LegendaryExplorer.SharedUI.Controls
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.Handled || _mode == InputMode.None)
+            if (e.Handled || IsFromSearchBar(e.OriginalSource))
                 return;
 
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                FocusSearchBox();
+                e.Handled = true;
+                return;
+            }
+
+            if (_mode == InputMode.None)
+                return;
+
             if (ProcessKeyDown(key, Keyboard.Modifiers))
                 e.Handled = true;
         }
@@ -48,7 +58,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         protected override void OnKeyUp(KeyEventArgs e)
         {
             base.OnKeyUp(e);
-            if (e.Handled || _mode == InputMode.None)
+            if (e.Handled || _mode == InputMode.None || IsFromSearchBar(e.OriginalSource))
                 return;
 
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -78,6 +88,7 @@ namespace LegendaryExplorer.SharedUI.Controls
                         case Key.Delete: return KeyDown_Delete();
                         case Key.Home: return KeyDown_Home();
                         case Key.End: return KeyDown_End();
+                        case Key.F3 when _searchMatches.Count > 0: FindNextMatch(); return true;
                     }
                     break;
                 case ModifierKeys.Shift:
@@ -92,6 +103,7 @@ namespace LegendaryExplorer.SharedUI.Controls
                         case Key.PageUp: return KeyDown_ShiftPageUp();
                         case Key.PageDown: return KeyDown_ShiftPageDown();
                         case Key.Tab when stringMode: return KeyDown_ShiftTab();
+                        case Key.F3 when _searchMatches.Count > 0: FindPreviousMatch(); return true;
                     }
                     break;
                 case ModifierKeys.Control:
@@ -101,6 +113,7 @@ namespace LegendaryExplorer.SharedUI.Controls
                         case Key.X: Cut(); return true;
                         case Key.V: Paste(); return true;
                         case Key.A: SelectAll(); return true;
+                        case Key.F: FocusSearchBox(); return true;
                     }
                     break;
                 case ModifierKeys.Control | ModifierKeys.Shift:
@@ -115,8 +128,32 @@ namespace LegendaryExplorer.SharedUI.Controls
             return false;
         }
 
+        private bool MoveFilteredVisualRow(int rowDelta)
+        {
+            if (_filteredLogicalRows.Count == 0)
+                return true;
+
+            long logicalRow = Math.Max(0, _bytePos) / _iHexMaxHBytes;
+            int col = (int)(Math.Max(0, _bytePos) - logicalRow * _iHexMaxHBytes);
+            int currentVis = FindNearestVisualRowForLogicalRow(logicalRow);
+            int targetVis = Math.Clamp(currentVis + rowDelta, 0, _filteredLogicalRows.Count - 1);
+
+            long length = _byteProvider.Length;
+            long pos = Math.Min(length, _filteredLogicalRows[targetVis] * _iHexMaxHBytes + col);
+            int cp = pos == length ? 0 : _byteCharacterPos;
+            SetPosition(pos, cp);
+            ReleaseSelection();
+            ScrollByteIntoView();
+            UpdateCaret();
+            InvalidateVisual();
+            return true;
+        }
+
         private bool KeyDown_Up()
         {
+            if (IsRowFilterActive)
+                return MoveFilteredVisualRow(-1);
+
             long pos = _bytePos;
             int cp = _byteCharacterPos;
 
@@ -139,6 +176,9 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private bool KeyDown_Down()
         {
+            if (IsRowFilterActive)
+                return MoveFilteredVisualRow(1);
+
             long pos = _bytePos;
             int cp = _byteCharacterPos;
             long length = _byteProvider.Length;
@@ -165,6 +205,9 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private bool KeyDown_PageUp()
         {
+            if (IsRowFilterActive)
+                return MoveFilteredVisualRow(-Math.Max(1, _iHexMaxVBytes));
+
             long pos = _bytePos;
             int cp = _byteCharacterPos;
 
@@ -191,6 +234,9 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private bool KeyDown_PageDown()
         {
+            if (IsRowFilterActive)
+                return MoveFilteredVisualRow(Math.Max(1, _iHexMaxVBytes));
+
             long pos = _bytePos;
             int cp = _byteCharacterPos;
             long length = _byteProvider.Length;
@@ -376,13 +422,16 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private bool KeyDown_Home()
         {
-            if (_bytePos == 0 && _byteCharacterPos == 0 && _selectionLength == 0)
+            long target = IsRowFilterActive && _filteredLogicalRows.Count > 0
+                ? _filteredLogicalRows[0] * _iHexMaxHBytes
+                : 0;
+            if (_bytePos == target && _byteCharacterPos == 0 && _selectionLength == 0)
             {
                 ScrollByteIntoView();
                 return true;
             }
 
-            SetPosition(0, 0);
+            SetPosition(target, 0);
             ReleaseSelection();
             ScrollByteIntoView();
             UpdateCaret();
@@ -393,13 +442,16 @@ namespace LegendaryExplorer.SharedUI.Controls
         private bool KeyDown_End()
         {
             long length = _byteProvider.Length;
-            if (_bytePos == length && _byteCharacterPos == 0 && _selectionLength == 0)
+            long target = IsRowFilterActive && _filteredLogicalRows.Count > 0
+                ? Math.Min(length, (_filteredLogicalRows[^1] + 1) * _iHexMaxHBytes - 1)
+                : length;
+            if (_bytePos == target && _byteCharacterPos == 0 && _selectionLength == 0)
             {
                 ScrollByteIntoView();
                 return true;
             }
 
-            SetPosition(length, 0);
+            SetPosition(target, 0);
             ReleaseSelection();
             ScrollByteIntoView();
             UpdateCaret();
@@ -557,7 +609,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         protected override void OnTextInput(TextCompositionEventArgs e)
         {
             base.OnTextInput(e);
-            if (e.Handled || _mode == InputMode.None || string.IsNullOrEmpty(e.Text))
+            if (e.Handled || _mode == InputMode.None || string.IsNullOrEmpty(e.Text) || IsFromSearchBar(e.OriginalSource))
                 return;
 
             bool handled = false;
@@ -703,7 +755,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         protected override void OnMouseDown(MouseButtonEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Handled || IsFromScrollBar(e.OriginalSource))
+            if (e.Handled || IsFromChildChrome(e.OriginalSource))
                 return;
 
             if (!IsKeyboardFocused)
@@ -777,7 +829,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         protected override void OnMouseWheel(MouseWheelEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (e.Handled || _scrollVmax <= 0)
+            if (e.Handled || _scrollVmax <= 0 || IsFromChildChrome(e.OriginalSource))
                 return;
 
             int linesPerNotch = SystemParameters.WheelScrollLines;
@@ -794,7 +846,7 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         internal void BeginMouseSelection(Point p, bool shiftHeld)
         {
-            if (_mode == InputMode.None || _byteProvider == null)
+            if (_mode == InputMode.None || _byteProvider == null || (IsRowFilterActive && _filteredLogicalRows.Count == 0))
                 return;
 
             _mouseDown = true;
@@ -862,7 +914,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         /// <summary>Moves the caret to the clicked nibble or character and activates that view.</summary>
         internal void SetCaretPosition(Point p)
         {
-            if (_byteProvider == null || _mode == InputMode.None)
+            if (_byteProvider == null || _mode == InputMode.None || (IsRowFilterActive && _filteredLogicalRows.Count == 0))
                 return;
 
             if (_recHex.Contains(p))
@@ -881,6 +933,19 @@ namespace LegendaryExplorer.SharedUI.Controls
                 UpdateCaret();
                 InvalidateVisual();
             }
+        }
+
+        private long ResolveLogicalRowForScreenRow(long screenRow)
+        {
+            long visualRow = _scrollVpos + screenRow;
+            if (IsRowFilterActive)
+            {
+                if (_filteredLogicalRows.Count == 0)
+                    return 0;
+                int clamped = (int)Math.Clamp(visualRow, 0, _filteredLogicalRows.Count - 1);
+                return _filteredLogicalRows[clamped];
+            }
+            return Math.Max(0, visualRow);
         }
 
         private HexBytePosition GetHexBytePositionInfo(Point p, bool forSelection = false)
@@ -903,7 +968,8 @@ namespace LegendaryExplorer.SharedUI.Controls
                 byteCharacterPos = Math.Min(iX % 3, 1);
             }
 
-            long bytePos = Math.Min(length, _startByte + _iHexMaxHBytes * iY + col);
+            long logicalRow = ResolveLogicalRowForScreenRow(iY);
+            long bytePos = Math.Min(length, logicalRow * _iHexMaxHBytes + col);
             if (bytePos == length)
                 byteCharacterPos = 0;
 
@@ -917,7 +983,8 @@ namespace LegendaryExplorer.SharedUI.Controls
             int maxCol = forSelection ? _iHexMaxHBytes : _iHexMaxHBytes - 1;
             iX = Math.Clamp(iX, 0, maxCol);
 
-            long bytePos = Math.Min(_byteProvider.Length, _startByte + _iHexMaxHBytes * iY + iX);
+            long logicalRow = ResolveLogicalRowForScreenRow(iY);
+            long bytePos = Math.Min(_byteProvider.Length, logicalRow * _iHexMaxHBytes + iX);
             return bytePos < 0 ? new HexBytePosition(0, 0) : new HexBytePosition(bytePos, 0);
         }
 
@@ -929,6 +996,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         private MenuItem _copyMenuItem;
         private MenuItem _pasteMenuItem;
         private MenuItem _selectAllMenuItem;
+        private MenuItem _findMenuItem;
 
         private ContextMenu BuildContextMenu()
         {
@@ -940,6 +1008,8 @@ namespace LegendaryExplorer.SharedUI.Controls
             _pasteMenuItem.Click += (_, _) => Paste();
             _selectAllMenuItem = new MenuItem { Header = "Select All", InputGestureText = "Ctrl+A" };
             _selectAllMenuItem.Click += (_, _) => SelectAll();
+            _findMenuItem = new MenuItem { Header = "Find...", InputGestureText = "Ctrl+F" };
+            _findMenuItem.Click += (_, _) => FocusSearchBox();
 
             var menu = new ContextMenu();
             menu.Items.Add(_cutMenuItem);
@@ -947,12 +1017,17 @@ namespace LegendaryExplorer.SharedUI.Controls
             menu.Items.Add(_pasteMenuItem);
             menu.Items.Add(new Separator());
             menu.Items.Add(_selectAllMenuItem);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(_findMenuItem);
             return menu;
         }
 
         private void HexBox_ContextMenuOpening(object sender, ContextMenuEventArgs e)
         {
-            if (_byteProvider == null || IsFromScrollBar(e.OriginalSource))
+            if (IsDescendantOf(e.OriginalSource, _searchTextBox))
+                return;
+
+            if (_byteProvider == null || IsFromChildChrome(e.OriginalSource))
             {
                 e.Handled = true;
                 return;
@@ -962,6 +1037,7 @@ namespace LegendaryExplorer.SharedUI.Controls
             _copyMenuItem.IsEnabled = CanCopy();
             _pasteMenuItem.IsEnabled = CanPaste();
             _selectAllMenuItem.IsEnabled = CanSelectAll();
+            _findMenuItem.IsEnabled = IsEnabled;
         }
 
         #endregion

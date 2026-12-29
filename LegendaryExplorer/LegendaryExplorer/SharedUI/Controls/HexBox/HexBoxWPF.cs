@@ -199,6 +199,10 @@ namespace LegendaryExplorer.SharedUI.Controls
             _caret = new CaretElement(this);
             AddVisualChild(_caret);
 
+            _searchBar = BuildSearchBar();
+            AddLogicalChild(_searchBar);
+            AddVisualChild(_searchBar);
+
             int blinkMs = GetCaretBlinkTimeMs();
             _caretBlinkTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
             {
@@ -257,6 +261,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         {
             ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
             _caretBlinkTimer.Stop();
+            _searchDebounceTimer?.Stop();
             EndMouseSelection();
         }
 
@@ -295,6 +300,10 @@ namespace LegendaryExplorer.SharedUI.Controls
                 _hlBackColor = DarkThemePalette.ToMedia(palette.Selection);
                 _hlForeColor = Color.FromRgb(0xFF, 0xFF, 0xE0);
                 _backColorDisabled = DarkThemePalette.ToMedia(palette.HexDisabledBackground);
+                _searchMatchBackColor = Color.FromRgb(0x61, 0x4A, 0x1E);
+                _searchMatchForeColor = Color.FromRgb(0xFF, 0xF3, 0xC4);
+                _activeSearchMatchBackColor = Color.FromRgb(0xB8, 0x6B, 0x00);
+                _activeSearchMatchForeColor = Colors.White;
             }
             else
             {
@@ -306,6 +315,10 @@ namespace LegendaryExplorer.SharedUI.Controls
                 _hlBackColor = Colors.Yellow;
                 _hlForeColor = Colors.Black;
                 _backColorDisabled = Colors.WhiteSmoke;
+                _searchMatchBackColor = Color.FromRgb(0xFF, 0xE5, 0x8F);
+                _searchMatchForeColor = Colors.Black;
+                _activeSearchMatchBackColor = Color.FromRgb(0xFF, 0x9F, 0x1C);
+                _activeSearchMatchForeColor = Colors.Black;
             }
 
             foreach (HexBoxHighlightRegion region in _highlightRegions)
@@ -326,16 +339,17 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         #region Visual children and layout
 
-        protected override int VisualChildrenCount => 2;
+        protected override int VisualChildrenCount => 3;
 
         protected override Visual GetVisualChild(int index) => index switch
         {
             0 => _vScrollBar,
             1 => _caret,
+            2 => _searchBar,
             _ => throw new ArgumentOutOfRangeException(nameof(index))
         };
 
-        protected override IEnumerator LogicalChildren => new object[] { _vScrollBar }.GetEnumerator();
+        protected override IEnumerator LogicalChildren => new object[] { _vScrollBar, _searchBar }.GetEnumerator();
 
         private double ScrollBarWidth
         {
@@ -348,7 +362,29 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         protected override Size MeasureOverride(Size availableSize)
         {
-            _vScrollBar.Measure(new Size(double.PositiveInfinity, double.IsInfinity(availableSize.Height) ? double.PositiveInfinity : availableSize.Height));
+            double border = BorderThickness;
+            double searchBarHeight = 0;
+            if (SearchBarVisible)
+            {
+                double availInnerW = double.IsInfinity(availableSize.Width) ? double.PositiveInfinity : Math.Max(0, availableSize.Width - 2 * border);
+                double availInnerH = double.IsInfinity(availableSize.Height) ? double.PositiveInfinity : Math.Max(0, availableSize.Height - 2 * border);
+                if (!double.IsInfinity(availInnerW))
+                {
+                    bool compact = availInnerW < CompactSearchBarWidthThreshold;
+                    if (compact != _isCompactSearchBar)
+                    {
+                        _isCompactSearchBar = compact;
+                        UpdateSearchBarCompactVisibility();
+                    }
+                }
+                _searchBar.Measure(new Size(availInnerW, availInnerH));
+                searchBarHeight = _searchBar.DesiredSize.Height;
+            }
+
+            double scrollAvailH = double.IsInfinity(availableSize.Height)
+                ? double.PositiveInfinity
+                : Math.Max(0, availableSize.Height - 2 * border - searchBarHeight);
+            _vScrollBar.Measure(new Size(double.PositiveInfinity, scrollAvailH));
             _caret.Measure(availableSize);
             EnsureCharMetrics();
 
@@ -358,14 +394,38 @@ namespace LegendaryExplorer.SharedUI.Controls
             long length = _byteProvider?.Length ?? 0;
             long lines = Math.Max(1, length / bytesPerLine + 1);
             double headerHeight = _columnInfoVisible ? _ch + 4 : 0;
-            double height = 2 * BorderThickness + headerHeight + Math.Min(lines, 16) * _ch;
+            double height = 2 * border + searchBarHeight + headerHeight + Math.Min(lines, 16) * _ch;
 
             return new Size(Math.Min(width, availableSize.Width), Math.Min(height, availableSize.Height));
         }
 
         protected override Size ArrangeOverride(Size finalSize)
         {
-            UpdateRectanglePositioning(finalSize);
+            double border = BorderThickness;
+            double innerWidth = Math.Max(0, finalSize.Width - 2 * border);
+            double innerHeight = Math.Max(0, finalSize.Height - 2 * border);
+            double searchBarHeight = 0;
+
+            if (SearchBarVisible)
+            {
+                bool compact = innerWidth < CompactSearchBarWidthThreshold;
+                if (compact != _isCompactSearchBar)
+                {
+                    _isCompactSearchBar = compact;
+                    UpdateSearchBarCompactVisibility();
+                }
+                _searchBar.Measure(new Size(innerWidth, innerHeight));
+                searchBarHeight = Math.Min(_searchBar.DesiredSize.Height, innerHeight);
+                _recSearchBar = new Rect(border, border, innerWidth, searchBarHeight);
+                _searchBar.Arrange(_recSearchBar);
+            }
+            else
+            {
+                _recSearchBar = Rect.Empty;
+                _searchBar.Arrange(new Rect());
+            }
+
+            UpdateRectanglePositioning(finalSize, searchBarHeight);
             _vScrollBar.Arrange(VScrollBarVisible ? _recScrollBar : new Rect());
             _caret.Arrange(new Rect(finalSize));
             return finalSize;
@@ -402,22 +462,23 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private void UpdateRectanglePositioning() => UpdateRectanglePositioning(RenderSize);
 
-        private void UpdateRectanglePositioning(Size size)
+        private void UpdateRectanglePositioning(Size size, double? searchBarHeightOverride = null)
         {
             EnsureCharMetrics();
 
             double border = BorderThickness;
+            double searchBarHeight = searchBarHeightOverride ?? (SearchBarVisible ? _recSearchBar.Height : 0);
             double scrollBarWidth = VScrollBarVisible ? ScrollBarWidth : 0;
-            Rect newContent = new(border, border,
+            Rect newContent = new(border, border + searchBarHeight,
                 Math.Max(0, size.Width - 2 * border - scrollBarWidth),
-                Math.Max(0, size.Height - 2 * border));
+                Math.Max(0, size.Height - 2 * border - searchBarHeight));
             if (newContent != _recContent || _contentClip == null)
             {
                 _recContent = newContent;
                 _contentClip = new RectangleGeometry(_recContent);
                 _contentClip.Freeze();
             }
-            _recScrollBar = new Rect(_recContent.Right, border, scrollBarWidth, _recContent.Height);
+            _recScrollBar = new Rect(_recContent.Right, _recContent.Y, scrollBarWidth, _recContent.Height);
 
             long numBytes = _byteProvider?.Length ?? 0;
             long maxAddress = Math.Max(0, numBytes + _lineInfoOffset);
@@ -470,8 +531,23 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private void UpdateVisibilityBytes()
         {
-            _startByte = _scrollVpos * _iHexMaxHBytes;
             long length = _byteProvider?.Length ?? 0;
+            if (IsRowFilterActive)
+            {
+                if (_filteredLogicalRows.Count == 0 || _scrollVpos >= _filteredLogicalRows.Count)
+                {
+                    _startByte = 0;
+                    _endByte = -1;
+                    return;
+                }
+
+                _startByte = _filteredLogicalRows[(int)_scrollVpos] * _iHexMaxHBytes;
+                int lastVisRow = (int)Math.Min(_filteredLogicalRows.Count - 1, _scrollVpos + Math.Max(1, _iHexMaxVBytes) - 1);
+                _endByte = Math.Min(length - 1, (_filteredLogicalRows[lastVisRow] + 1) * _iHexMaxHBytes - 1);
+                return;
+            }
+
+            _startByte = _scrollVpos * _iHexMaxHBytes;
             _endByte = Math.Min(length - 1, _startByte + (long)_iHexMaxBytes - 1);
         }
 
@@ -500,11 +576,9 @@ namespace LegendaryExplorer.SharedUI.Controls
 
         private void UpdateScrollSize()
         {
-            long length = _byteProvider?.Length ?? 0;
-            if (length > 0 && _iHexMaxHBytes > 0)
+            long totalLines = TotalVisualRows;
+            if (totalLines > 0)
             {
-                // +1 so the caret position after the last byte can always be scrolled to.
-                long totalLines = length / _iHexMaxHBytes + 1;
                 _scrollVmax = Math.Max(0, totalLines - _iHexMaxVBytes);
             }
             else
@@ -584,14 +658,18 @@ namespace LegendaryExplorer.SharedUI.Controls
             }
 
             _pendingScrollIndex = null;
-            long lastVisible = _startByte + (long)_iHexMaxHBytes * _iHexMaxVBytes - 1;
-            if (index < _startByte)
+            long logicalRow = index / _iHexMaxHBytes;
+            long visualRow = FindVisualRowForLogicalRow(logicalRow);
+            if (visualRow < 0)
+                return;
+
+            if (visualRow < _scrollVpos)
             {
-                PerformScrollThumbPosition(index / _iHexMaxHBytes);
+                PerformScrollThumbPosition(visualRow);
             }
-            else if (index > lastVisible)
+            else if (visualRow >= _scrollVpos + _iHexMaxVBytes)
             {
-                PerformScrollThumbPosition(index / _iHexMaxHBytes - (_iHexMaxVBytes - 1));
+                PerformScrollThumbPosition(visualRow - (_iHexMaxVBytes - 1));
             }
         }
 
@@ -715,6 +793,12 @@ namespace LegendaryExplorer.SharedUI.Controls
                 return;
 
             _iHexMaxHBytes = value;
+            if (IsRowFilterActive)
+            {
+                RebuildFilteredRows();
+                UpdateSearchStatusUi();
+                OnPropertyChanged(nameof(FilteredRowCount));
+            }
             CheckCurrentLineChanged();
             CheckCurrentPositionInLineChanged();
             OnHorizontalByteCountChanged(EventArgs.Empty);
@@ -956,6 +1040,7 @@ namespace LegendaryExplorer.SharedUI.Controls
                 CheckCurrentLineChanged();
                 CheckCurrentPositionInLineChanged();
 
+                RefreshSearchMatches(preservePosition: true);
                 UpdateRectanglePositioning();
                 InvalidateMeasure();
                 InvalidateVisual();
@@ -967,6 +1052,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         private void ByteProvider_LengthChanged(object sender, EventArgs e)
         {
             ClampSelectionToLength();
+            RefreshSearchMatches(preservePosition: true);
             UpdateRectanglePositioning();
             InvalidateMeasure();
             InvalidateVisual();
@@ -1014,6 +1100,7 @@ namespace LegendaryExplorer.SharedUI.Controls
                 }
             }
 
+            RefreshSearchMatches(preservePosition: true);
             InvalidateMeasure();
             InvalidateVisual();
             _caret.InvalidateVisual();

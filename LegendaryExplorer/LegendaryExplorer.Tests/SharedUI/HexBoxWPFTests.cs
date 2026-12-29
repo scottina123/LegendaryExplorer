@@ -271,9 +271,9 @@ public class HexBoxWPFTests
         double cw = hexBox.CharSize.Width;
         double ch = hexBox.CharSize.Height;
         // LineInfo has 2 digits + 2 spaces = 4*cw, plus MarginLeft=4 and Border=1 -> hexX = 5 + 4*cw
-        // Header height = ch + 4, plus Border=1 -> row0Y = 1 + ch + 4 + ch/2
+        // SearchBar + Header height (ch + 4) + Border=1 -> row0Y = 1 + SearchBarHeight + ch + 4 + ch/2
         double hexX = 1 + 4 + 4 * cw;
-        double row0Y = 1 + (ch + 4) + ch / 2;
+        double row0Y = 1 + hexBox.SearchBarHeight + (ch + 4) + ch / 2;
 
         Point byte10 = new(hexX + 10 * 3 * cw + 1, row0Y);
         Point byte4 = new(hexX + 4 * 3 * cw + 1, row0Y);
@@ -534,5 +534,210 @@ public class HexBoxWPFTests
 
         Assert.AreEqual(3, hexBox.CurrentLine);
         Assert.AreEqual(5, hexBox.CurrentPositionInLine);
+    }
+
+    [STATestMethod]
+    public void TryParseSearchHexSupportsCommonFormatsAndRejectsInvalidInput()
+    {
+        Assert.IsTrue(HexBoxWPF.TryParseSearchHex("DE AD BE EF", out byte[] bytes));
+        CollectionAssert.AreEqual(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }, bytes);
+
+        Assert.IsTrue(HexBoxWPF.TryParseSearchHex("deadbeef", out bytes));
+        CollectionAssert.AreEqual(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }, bytes);
+
+        Assert.IsTrue(HexBoxWPF.TryParseSearchHex("0xDE 0x0A,0xFF-01", out bytes));
+        CollectionAssert.AreEqual(new byte[] { 0xDE, 0x0A, 0xFF, 0x01 }, bytes);
+
+        Assert.IsTrue(HexBoxWPF.TryParseSearchHex("0xCAFE", out bytes));
+        CollectionAssert.AreEqual(new byte[] { 0xCA, 0xFE }, bytes);
+
+        Assert.IsTrue(HexBoxWPF.TryParseSearchHex("A B", out bytes));
+        CollectionAssert.AreEqual(new byte[] { 0x0A, 0x0B }, bytes);
+
+        Assert.IsFalse(HexBoxWPF.TryParseSearchHex("", out _));
+        Assert.IsFalse(HexBoxWPF.TryParseSearchHex("   ", out _));
+        Assert.IsFalse(HexBoxWPF.TryParseSearchHex("ABC", out _));
+        Assert.IsFalse(HexBoxWPF.TryParseSearchHex("Shepard", out _));
+        Assert.IsFalse(HexBoxWPF.TryParseSearchHex("0A ZZ", out _));
+    }
+
+    [STATestMethod]
+    public void SearchFilterSupportsAutoHexTextModesAndMatchNavigation()
+    {
+        byte[] data =
+        [
+            .. "Shepard "u8, // 0..7
+            0xDE, 0xAD, 0x00, 0x00, // 8..11
+            .. "dead"u8, // 12..15
+            .. "SHEPARD "u8, // 16..23
+            0xDE, 0xAD, 0xBE, 0xEF // 24..27
+        ];
+        var hexBox = CreateLaidOutHexBox(data, bytesPerLine: 16);
+        Assert.IsTrue(hexBox.SearchBarVisible);
+        Assert.IsGreaterThan(0, hexBox.SearchBarHeight);
+
+        // Auto mode: valid hex searches hex bytes
+        hexBox.SearchFilterText = "DE AD";
+        Assert.AreEqual(2, hexBox.SearchMatchCount);
+        Assert.AreEqual(0, hexBox.CurrentSearchMatchIndex);
+        Assert.AreEqual(8, hexBox.SelectionStart);
+        Assert.AreEqual(2, hexBox.SelectionLength);
+
+        // Next wraps forward, Previous wraps backward
+        Assert.AreEqual(24, hexBox.FindNextMatch());
+        Assert.AreEqual(1, hexBox.CurrentSearchMatchIndex);
+        Assert.AreEqual(8, hexBox.FindNextMatch());
+        Assert.AreEqual(0, hexBox.CurrentSearchMatchIndex);
+        Assert.AreEqual(24, hexBox.FindPreviousMatch());
+        Assert.AreEqual(1, hexBox.CurrentSearchMatchIndex);
+
+        // F3 / Shift+F3 shortcuts navigate matches
+        Assert.IsTrue(hexBox.ProcessKeyDown(Key.F3, ModifierKeys.None));
+        Assert.AreEqual(8, hexBox.SelectionStart);
+        Assert.IsTrue(hexBox.ProcessKeyDown(Key.F3, ModifierKeys.Shift));
+        Assert.AreEqual(24, hexBox.SelectionStart);
+
+        // Text mode: "dead" matches ASCII "dead" at offset 12, not hex 0xDE 0xAD
+        hexBox.SearchMode = HexBoxSearchMode.Text;
+        hexBox.SearchFilterText = "dead";
+        Assert.AreEqual(1, hexBox.SearchMatchCount);
+        Assert.AreEqual(12, hexBox.SelectionStart);
+        Assert.AreEqual(4, hexBox.SelectionLength);
+
+        // Case-insensitive vs case-sensitive Text search
+        hexBox.SearchFilterText = "shepard";
+        Assert.AreEqual(2, hexBox.SearchMatchCount);
+        hexBox.SearchMatchCase = true;
+        Assert.AreEqual(0, hexBox.SearchMatchCount);
+        hexBox.SearchFilterText = "Shepard";
+        Assert.AreEqual(1, hexBox.SearchMatchCount);
+        Assert.AreEqual(0, hexBox.SelectionStart);
+
+        // Strict Hex mode rejects text queries
+        hexBox.SearchMode = HexBoxSearchMode.Hex;
+        hexBox.SearchFilterText = "Shepard";
+        Assert.AreEqual(0, hexBox.SearchMatchCount);
+
+        // Auto mode falls back to text when not valid hex
+        hexBox.SearchMode = HexBoxSearchMode.Auto;
+        hexBox.SearchMatchCase = false;
+        hexBox.SearchFilterText = "Shepard";
+        Assert.AreEqual(2, hexBox.SearchMatchCount);
+
+        hexBox.ClearSearchFilter();
+        Assert.AreEqual(string.Empty, hexBox.SearchFilterText);
+        Assert.AreEqual(0, hexBox.SearchMatchCount);
+        Assert.AreEqual(-1, hexBox.CurrentSearchMatchIndex);
+    }
+
+    [STATestMethod]
+    public void FilterRowsShowsOnlyMatchingRowsMapsClicksToRealOffsetsAndRendersCleanly()
+    {
+        // 8 rows of 16 bytes (128 bytes total); place markers on row 1 (offset 0x12) and row 5 (offset 0x5E, spanning into row 6!)
+        byte[] data = new byte[128];
+        data[0x12] = 0xCA;
+        data[0x13] = 0xFE;
+        data[0x5E] = 0xCA;
+        data[0x5F] = 0xFE;
+        data[0x60] = 0xBA;
+
+        var hexBox = CreateLaidOutHexBox(data, bytesPerLine: 16, height: 260);
+        hexBox.FilterRows = true;
+        hexBox.SearchFilterText = "CA FE";
+
+        Assert.IsTrue(hexBox.IsRowFilterActive);
+        Assert.AreEqual(2, hexBox.SearchMatchCount);
+        // Row 1 (0x10..0x1F) and Row 5 (0x50..0x5F)
+        Assert.AreEqual(2, hexBox.FilteredRowCount);
+
+        // Multi-row match (0x5E..0x60 spans row 5 and row 6) must include both rows
+        hexBox.SearchFilterText = "CA FE BA";
+        Assert.AreEqual(1, hexBox.SearchMatchCount);
+        Assert.AreEqual(2, hexBox.FilteredRowCount);
+
+        // Back to 2 separate rows (row 1 and row 5)
+        hexBox.SearchFilterText = "CA FE";
+        Assert.AreEqual(2, hexBox.FilteredRowCount);
+
+        // Clicking visual row 1, col 2 must hit REAL offset 0x52 (row 5, col 2), NOT offset 0x12!
+        double cw = hexBox.CharSize.Width;
+        double ch = hexBox.CharSize.Height;
+        double hexX = 1 + 4 + 4 * cw;
+        double visualRow1Y = 1 + hexBox.SearchBarHeight + (ch + 4) + ch + ch / 2;
+        Point clickVisualRow1Col2 = new(hexX + 2 * 3 * cw + 1, visualRow1Y);
+        hexBox.SetCaretPosition(clickVisualRow1Col2);
+        Assert.AreEqual(0x52, hexBox.SelectionStart);
+
+        // Keyboard Up in filtered mode moves from row 5 (0x52) directly to row 1 (0x12)
+        hexBox.ProcessKeyDown(Key.Up, ModifierKeys.None);
+        Assert.AreEqual(0x12, hexBox.SelectionStart);
+
+        // Keyboard Down moves back to row 5 (0x52)
+        hexBox.ProcessKeyDown(Key.Down, ModifierKeys.None);
+        Assert.AreEqual(0x52, hexBox.SelectionStart);
+
+        // Render filtered view with gap separator
+        RenderToDrawingVisual(hexBox);
+
+        // Changing BytesPerLine recalculates filtered rows
+        hexBox.BytesPerLine = 8;
+        hexBox.Measure(new Size(800, 260));
+        hexBox.Arrange(new Rect(0, 0, 800, 260));
+        Assert.AreEqual(2, hexBox.FilteredRowCount);
+        RenderToDrawingVisual(hexBox);
+
+        // No-match filtered state renders empty state cleanly and ignores clicks
+        hexBox.SearchFilterText = "99 88 77";
+        Assert.AreEqual(0, hexBox.SearchMatchCount);
+        Assert.AreEqual(0, hexBox.FilteredRowCount);
+        RenderToDrawingVisual(hexBox);
+
+        // Disabling FilterRows restores unfiltered view
+        hexBox.FilterRows = false;
+        Assert.IsFalse(hexBox.IsRowFilterActive);
+        Assert.AreEqual(0, hexBox.FilteredRowCount);
+    }
+
+    [STATestMethod]
+    public void EditingBytesUpdatesActiveSearchMatchesAndFilteredRows()
+    {
+        var provider = new ReadOptimizedByteProvider(new byte[64]);
+        var hexBox = CreateLaidOutHexBox(provider.Span.ToArray(), bytesPerLine: 16);
+        hexBox.ByteProvider = provider;
+
+        hexBox.FilterRows = true;
+        hexBox.SearchFilterText = "AA BB";
+        Assert.AreEqual(0, hexBox.SearchMatchCount);
+        Assert.AreEqual(0, hexBox.FilteredRowCount);
+
+        provider.WriteBytes(0x24, [0xAA, 0xBB]);
+        Assert.AreEqual(1, hexBox.SearchMatchCount);
+        Assert.AreEqual(1, hexBox.FilteredRowCount);
+        Assert.AreEqual(0x24, hexBox.SearchMatches[0].Start);
+
+        provider.DeleteBytes(0x24, 2);
+        Assert.AreEqual(0, hexBox.SearchMatchCount);
+        Assert.AreEqual(0, hexBox.FilteredRowCount);
+    }
+
+    [STATestMethod]
+    public void SearchBarVisibilityToggleAndCompactWidthLayoutWorkCleanly()
+    {
+        byte[] data = "Hello Mass Effect Normandy"u8.ToArray();
+        var hexBox = CreateLaidOutHexBox(data, bytesPerLine: 4, width: 220, height: 220);
+
+        Assert.IsGreaterThan(0, hexBox.SearchBarHeight);
+        hexBox.SearchFilterText = "Mass";
+        hexBox.Measure(new Size(220, 220));
+        hexBox.Arrange(new Rect(0, 0, 220, 220));
+        RenderToDrawingVisual(hexBox);
+
+        hexBox.SearchBarVisible = false;
+        hexBox.Measure(new Size(220, 220));
+        hexBox.Arrange(new Rect(0, 0, 220, 220));
+        Assert.AreEqual(0, hexBox.SearchBarHeight);
+
+        hexBox.FocusSearchBox();
+        Assert.IsTrue(hexBox.SearchBarVisible);
     }
 }
