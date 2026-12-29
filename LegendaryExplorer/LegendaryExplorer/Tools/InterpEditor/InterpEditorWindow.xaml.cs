@@ -42,13 +42,25 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         private void TimelineControlOnSelectionChanged(ExportEntry export)
         {
+            LoadExportIntoSidePanels(export);
+        }
+
+        private void LoadExportIntoSidePanels(ExportEntry export)
+        {
+            if (export is null)
+            {
+                Properties_InterpreterWPF.UnloadExport();
+                CurveTab_CurveEditor.UnloadExport();
+                OnPropertyChanged(nameof(LoadedExportIsCurve));
+                return;
+            }
+
             Properties_InterpreterWPF.LoadExport(export);
-            OnPropertyChanged(nameof(LoadedExportIsCurve));
             if (CurveTab_CurveEditor.CanParse(export))
             {
                 CurveTab_CurveEditor.LoadExport(export);
                 // Select first curve
-                var curve = CurveTab_CurveEditor.InterpCurveTracks.FirstOrDefault()?.Curves.FirstOrDefault();
+                var curve = CurveTab_CurveEditor.InterpCurveTracks?.FirstOrDefault()?.Curves.FirstOrDefault();
                 if (curve != null)
                 {
                     curve.IsSelected = true;
@@ -58,8 +70,12 @@ namespace LegendaryExplorer.Tools.InterpEditor
             {
                 CurveTab_CurveEditor.UnloadExport();
             }
+            OnPropertyChanged(nameof(LoadedExportIsCurve));
         }
-        public bool LoadedExportIsCurve => Properties_InterpreterWPF != null && CurveTab_CurveEditor != null && CurveTab_CurveEditor.CanParse(Properties_InterpreterWPF.CurrentLoadedExport);
+
+        public bool LoadedExportIsCurve => Properties_InterpreterWPF?.CurrentLoadedExport is { } export
+            && CurveTab_CurveEditor != null
+            && CurveTab_CurveEditor.CanParse(export);
         public ObservableCollectionExtended<ExportEntry> InterpDataExports { get; } = [];
         public ObservableCollectionExtended<string> Animations { get; } = [];
 
@@ -170,8 +186,8 @@ namespace LegendaryExplorer.Tools.InterpEditor
                 return;
             }
 
-            // Otherwise just load the export into the properties panel
-            Properties_InterpreterWPF.LoadExport(export);
+            // Otherwise just load the export into the properties/curve panels
+            LoadExportIntoSidePanels(export);
         }
 
         private void RenameTrack()
@@ -208,18 +224,34 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         private async void SavePackageAs()
         {
-            string extension = Path.GetExtension(Pcc.FilePath);
-            var d = new SaveFileDialog { Filter = $"*{extension}|*{extension}" };
-            if (DirectoryMemory.ShowDialog(d) == true)
+            if (Pcc is null) return;
+            try
             {
-                if (!await Pcc.SaveWithMountWarningAsync(this, d.FileName)) return;
-                MessageBox.Show("Done.");
+                string extension = Path.GetExtension(Pcc.FilePath);
+                var d = new SaveFileDialog { Filter = $"*{extension}|*{extension}" };
+                if (DirectoryMemory.ShowDialog(d) == true)
+                {
+                    if (!await Pcc.SaveWithMountWarningAsync(this, d.FileName)) return;
+                    MessageBox.Show("Done.");
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Unable to save file:\n{ex.Message}", "Save Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
         private async void SavePackage()
         {
-            if (!await Pcc.SaveWithMountWarningAsync(this)) return;
+            if (Pcc is null) return;
+            try
+            {
+                if (!await Pcc.SaveWithMountWarningAsync(this)) return;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Unable to save file:\n{ex.Message}", "Save Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         private void OpenPackage()
@@ -253,7 +285,13 @@ namespace LegendaryExplorer.Tools.InterpEditor
         private void Load(string fileName, IMEPackage package)
         {
             Stop();
+            _currentlyPlayingInterp = null;
+            _selectedInterpData = null;
+            OnPropertyChanged(nameof(SelectedInterpData));
+            Duration = 0f;
             Properties_InterpreterWPF?.UnloadExport();
+            CurveTab_CurveEditor?.UnloadExport();
+            OnPropertyChanged(nameof(LoadedExportIsCurve));
             InterpDataExports.ClearEx();
             Animations.ClearEx();
             LoadMEPackage(fileName, package);
@@ -269,10 +307,10 @@ namespace LegendaryExplorer.Tools.InterpEditor
         private void LoadInterpData(ExportEntry value)
         {
             Stop();
+            _currentlyPlayingInterp = null;
             Duration = value.GetProperty<LegendaryExplorerCore.Unreal.FloatProperty>("InterpLength")?.Value ?? 0f;
             TimelineControl.LoadExport(value);
-            Properties_InterpreterWPF.LoadExport(value);
-            OnPropertyChanged(nameof(LoadedExportIsCurve));
+            LoadExportIntoSidePanels(value);
         }
 
         #region Playback
@@ -310,7 +348,15 @@ namespace LegendaryExplorer.Tools.InterpEditor
             bool wasPlaying = IsPlaying;
             Pause();
             _prevTime = 0f;
-            CurrentTime = 0f;
+            _programmaticScrub = true;
+            try
+            {
+                CurrentTime = 0f;
+            }
+            finally
+            {
+                _programmaticScrub = false;
+            }
             if (wasPlaying)
             {
                 TimelineControl.InterpData?.StopMatinee();
@@ -350,17 +396,32 @@ namespace LegendaryExplorer.Tools.InterpEditor
             }
             else
             {
-                var editorLabels = openEditors
-                    .Select((editor, index) => (Editor: editor, Label: string.IsNullOrWhiteSpace(editor.Title) ? $"Level Editor {index + 1}" : editor.Title))
-                    .ToList();
+                var labelCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                var editorLabels = new List<(LevelEditor.LevelEditor Editor, string Label)>(openEditors.Count);
+                for (int index = 0; index < openEditors.Count; index++)
+                {
+                    var editor = openEditors[index];
+                    string baseLabel = string.IsNullOrWhiteSpace(editor.Title) ? $"Level Editor {index + 1}" : editor.Title;
+                    int count = labelCounts.GetValueOrDefault(baseLabel) + 1;
+                    labelCounts[baseLabel] = count;
+                    string uniqueLabel = count > 1 ? $"{baseLabel} ({count})" : baseLabel;
+                    editorLabels.Add((editor, uniqueLabel));
+                }
                 var dlg = new Dialogs.DropdownPromptDialog(
                     "Multiple Level Editors are open. Choose one:",
                     "Select Level Editor", "Level Editor",
                     editorLabels.Select(e => e.Label), this);
                 if (dlg.ShowDialog() != true || dlg.Response is null) return;
-                chosen = editorLabels.First(e => e.Label == dlg.Response).Editor;
+                chosen = editorLabels.FirstOrDefault(e => e.Label == dlg.Response).Editor;
+                if (chosen is null) return;
             }
 
+            if (ReferenceEquals(chosen, _connectedLevelEditor))
+            {
+                return;
+            }
+
+            DisconnectLevelEditor();
             _connectedLevelEditor = chosen;
             _connectedLevelEditor.RenderContext.UpdateScene += OnUpdateScene;
             _connectedLevelEditor.Closed += OnLevelEditorClosed;
@@ -435,39 +496,75 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void HandleUpdate(List<PackageUpdate> updates)
         {
-            IEnumerable<PackageUpdate> exportUpdates = updates.Where(update => update.Change.HasFlag(PackageChange.Export));
-            foreach (var update in exportUpdates)
+            if (Pcc is null || updates is null)
             {
+                return;
+            }
+
+            var processedExports = new HashSet<int>();
+            foreach (var update in updates)
+            {
+                if (!update.Change.HasFlag(PackageChange.Export))
+                {
+                    continue;
+                }
+
+                if (!Pcc.IsUExport(update.Index))
+                {
+                    // Export may have been removed; prune any stale references.
+                    var staleInterp = InterpDataExports.FirstOrDefault(e => e.UIndex == update.Index);
+                    if (staleInterp != null)
+                    {
+                        InterpDataExports.Remove(staleInterp);
+                        if (SelectedInterpData == staleInterp)
+                        {
+                            SelectedInterpData = null;
+                            TimelineControl.UnloadExport();
+                            LoadExportIntoSidePanels(null);
+                        }
+                    }
+                    continue;
+                }
+
+                if (!processedExports.Add(update.Index))
+                {
+                    continue;
+                }
+
                 var changedExport = Pcc.GetUExport(update.Index);
+                bool reloadedSidePanels = false;
 
                 if (InterpDataExports.Contains(changedExport)) //changes, as it already exists in our list
                 {
                     if (changedExport.ClassName != "InterpData")
                     {
                         InterpDataExports.Remove(changedExport);
+                        if (SelectedInterpData == changedExport)
+                        {
+                            SelectedInterpData = null;
+                            TimelineControl.UnloadExport();
+                            LoadExportIntoSidePanels(null);
+                            reloadedSidePanels = true;
+                        }
                     }
                     else if (SelectedInterpData == changedExport)
                     {
                         LoadInterpData(changedExport);
+                        reloadedSidePanels = true;
                     }
                 }
                 else if (changedExport.ClassName == "InterpData") //adding an export to the list of interps
                 {
                     InterpDataExports.Add(changedExport);
                 }
-                else if (changedExport.IsDescendantOf(SelectedInterpData)) //track was changed or at least a descendant
+                else if (SelectedInterpData != null && changedExport.IsDescendantOf(SelectedInterpData)) //track was changed or at least a descendant
                 {
-                    // subcontrol, 
                     TimelineControl.RefreshInterpData(changedExport, update.Change);
                 }
 
-                if (Properties_InterpreterWPF.CurrentLoadedExport == changedExport)
+                if (!reloadedSidePanels && Properties_InterpreterWPF.CurrentLoadedExport == changedExport)
                 {
-                    Properties_InterpreterWPF.LoadExport(changedExport);
-                    if (LoadedExportIsCurve)
-                    {
-                        CurveTab_CurveEditor.LoadExport(changedExport);
-                    }
+                    LoadExportIntoSidePanels(changedExport);
                 }
             }
         }
@@ -507,14 +604,19 @@ namespace LegendaryExplorer.Tools.InterpEditor
             }
         }
 
+        private static bool IsSupportedPackageExtension(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath)) return false;
+            string ext = Path.GetExtension(filePath).ToLowerInvariant();
+            return ext is ".u" or ".upk" or ".pcc" or ".sfm" or ".xxx" or ".udk";
+        }
+
         private void Window_DragOver(object sender, DragEventArgs e)
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
-                // Note that you can have more than one file.
-                var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                string ext = Path.GetExtension(files[0]).ToLower();
-                if (ext != ".u" && ext != ".upk" && ext != ".pcc" && ext != ".sfm" && ext != ".xxx" && ext != ".udk")
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files is not { Length: > 0 } || !IsSupportedPackageExtension(files[0]))
                 {
                     e.Effects = DragDropEffects.None;
                     e.Handled = true;
@@ -526,12 +628,20 @@ namespace LegendaryExplorer.Tools.InterpEditor
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
-                // Note that you can have more than one file.
-                string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files is not { Length: > 0 } || !IsSupportedPackageExtension(files[0]))
+                {
+                    return;
+                }
 
-                // Assuming you have one file that you care about, pass it off to whatever
-                // handling code you have defined.
-                LoadFile(files[0]);
+                try
+                {
+                    LoadFile(files[0]);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Unable to open file:\n" + ex.Message);
+                }
             }
         }
     }

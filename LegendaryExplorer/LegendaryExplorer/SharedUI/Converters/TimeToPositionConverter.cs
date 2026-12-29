@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Globalization;
+using System.Windows;
 using System.Windows.Data;
 
 namespace LegendaryExplorer.SharedUI.Converters
@@ -9,10 +10,16 @@ namespace LegendaryExplorer.SharedUI.Converters
     {
         public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
         {
-            float time = (float)values[0];
-            double scale = (double)values[1];
-            double offset = (double)values[2];
-            return (time + offset) * scale;
+            if (values is not [float time, double scale, double offset]
+                || !float.IsFinite(time)
+                || !double.IsFinite(scale)
+                || !double.IsFinite(offset))
+            {
+                return DependencyProperty.UnsetValue;
+            }
+
+            double position = (time + offset) * scale;
+            return double.IsFinite(position) ? position : DependencyProperty.UnsetValue;
         }
 
         public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)

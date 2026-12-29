@@ -1,9 +1,9 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Media;
 using LegendaryExplorer.Dialogs;
-using LegendaryExplorer.UserControls.ExportLoaderControls;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Tools.InterpEditor
 {
@@ -31,12 +31,11 @@ namespace LegendaryExplorer.Tools.InterpEditor
         public Key(float time = 0, string tooltip = null, int index = -1, InterpTrack parentTrack = null)
         {
             Time = time;
-            ToolTip = tooltip;
             Index = index;
             ParentTrack = parentTrack;
 
             BuildContextMenu();
-            ToolTip = $"Time: {Time:F3}";
+            ToolTip = string.IsNullOrEmpty(tooltip) ? $"Time: {Time:F3}" : $"{tooltip}\nTime: {Time:F3}";
         }
 
         private void BuildContextMenu()
@@ -58,8 +57,11 @@ namespace LegendaryExplorer.Tools.InterpEditor
         {
             if (ParentTrack == null || Index < 0) return;
 
-            string result = PromptDialog.Prompt(null, "Enter new time value:", "Edit Key Time", Time.ToString("F4"));
-            if (!string.IsNullOrEmpty(result) && float.TryParse(result, out float newTime))
+            string result = PromptDialog.Prompt(Window.GetWindow(this), "Enter new time value:", "Edit Key Time", Time.ToString("F4", CultureInfo.InvariantCulture));
+            if (!string.IsNullOrEmpty(result)
+                && (float.TryParse(result, NumberStyles.Float, CultureInfo.CurrentCulture, out float newTime)
+                    || float.TryParse(result, NumberStyles.Float, CultureInfo.InvariantCulture, out newTime))
+                && float.IsFinite(newTime))
             {
                 Time = newTime;
                 ParentTrack.UpdateKeyTime(Index, newTime);

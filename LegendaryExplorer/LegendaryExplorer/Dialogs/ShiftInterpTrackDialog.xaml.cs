@@ -64,15 +64,15 @@ namespace LegendaryExplorer.Dialogs
 
         private void OkButton_Click(object sender, RoutedEventArgs e)
         {
-            if (!float.TryParse(OffsetXTextBox.Text, out var offsetX) ||
-                !float.TryParse(OffsetYTextBox.Text, out var offsetY) ||
-                !float.TryParse(OffsetZTextBox.Text, out var offsetZ) ||
-                !float.TryParse(RollTextBox.Text, out var roll) ||
-                !float.TryParse(PitchTextBox.Text, out var pitch) ||
-                !float.TryParse(YawTextBox.Text, out var yaw) ||
-                !float.TryParse(TimeOffsetTextBox.Text, out var timeOffset))
+            if (!TryParseFiniteFloat(OffsetXTextBox.Text, out var offsetX) ||
+                !TryParseFiniteFloat(OffsetYTextBox.Text, out var offsetY) ||
+                !TryParseFiniteFloat(OffsetZTextBox.Text, out var offsetZ) ||
+                !TryParseFiniteFloat(RollTextBox.Text, out var roll) ||
+                !TryParseFiniteFloat(PitchTextBox.Text, out var pitch) ||
+                !TryParseFiniteFloat(YawTextBox.Text, out var yaw) ||
+                !TryParseFiniteFloat(TimeOffsetTextBox.Text, out var timeOffset))
             {
-                MessageBox.Show("All fields must contain valid numbers.", "Invalid Input", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("All fields must contain valid finite numbers.", "Invalid Input", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -88,6 +88,9 @@ namespace LegendaryExplorer.Dialogs
             DialogResult = true;
             Close();
         }
+
+        private static bool TryParseFiniteFloat(string text, out float value) =>
+            float.TryParse(text, out value) && float.IsFinite(value);
 
         private void CancelButton_Click(object sender, RoutedEventArgs e)
         {

@@ -677,12 +677,17 @@ internal static class DialoguePreviewTracks
     private static Quaternion SampleRotations(List<Quaternion> keys, float fracFrame)
     {
         if (keys is not { Count: > 0 }) return Quaternion.Identity;
-        if (keys.Count == 1) return Quaternion.Normalize(keys[0]);
+        if (keys.Count == 1)
+        {
+            return keys[0].LengthSquared() > 1e-8f ? Quaternion.Normalize(keys[0]) : Quaternion.Identity;
+        }
         float scaled = Math.Clamp(fracFrame, 0f, keys.Count - 1);
         int i0 = (int)MathF.Floor(scaled);
         int i1 = Math.Min(i0 + 1, keys.Count - 1);
         float alpha = scaled - i0;
-        return Quaternion.Slerp(keys[i0], keys[i1], alpha);
+        Quaternion q0 = keys[i0].LengthSquared() > 1e-8f ? Quaternion.Normalize(keys[i0]) : Quaternion.Identity;
+        Quaternion q1 = keys[i1].LengthSquared() > 1e-8f ? Quaternion.Normalize(keys[i1]) : Quaternion.Identity;
+        return Quaternion.Slerp(q0, q1, alpha);
     }
 
     // -------------------------------------------------------------------------
@@ -745,16 +750,25 @@ internal static class DialoguePreviewTracks
             : setName.Name;
         string animStr = animationName.Name;
 
-        // 1. Race copy in the conversation package (e.g. HMF_DL_StandingDefault_DL_Idle for FemShep/Asari).
+        // 1 & 3 (single-pass scan of conversation package): prefer race copy; remember cooked match for fallback.
         string raceCopyName = GetRaceCopySequenceObjectName(raceCode, setStr, animStr);
-        if (raceCopyName is not null)
+        string cookedName = !string.IsNullOrEmpty(setStr) ? $"{setStr}_{animStr}" : null;
+        ExportEntry packageCookedFallback = null;
+        if (raceCopyName is not null || cookedName is not null)
         {
-            ExportEntry raceCopy = package.Exports.FirstOrDefault(e =>
-                e.ClassName == "AnimSequence"
-                && e.ObjectNameString.Equals(raceCopyName, StringComparison.OrdinalIgnoreCase));
-            if (raceCopy is not null)
+            foreach (ExportEntry exp in package.Exports)
             {
-                return raceCopy;
+                if (exp.ClassName != "AnimSequence") continue;
+                string objName = exp.ObjectNameString;
+                if (raceCopyName is not null && objName.Equals(raceCopyName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return exp;
+                }
+                if (packageCookedFallback is null && cookedName is not null
+                    && objName.Equals(cookedName, StringComparison.OrdinalIgnoreCase))
+                {
+                    packageCookedFallback = exp;
+                }
             }
         }
 
@@ -786,16 +800,9 @@ internal static class DialoguePreviewTracks
         }
 
         // 3. Direct cooked <set>_<anim> AnimSequence export in package.
-        if (!string.IsNullOrEmpty(setStr))
+        if (packageCookedFallback is not null)
         {
-            string cookedName = $"{setStr}_{animStr}";
-            ExportEntry cooked = package.Exports.FirstOrDefault(e =>
-                e.ClassName == "AnimSequence"
-                && e.ObjectNameString.Equals(cookedName, StringComparison.OrdinalIgnoreCase));
-            if (cooked is not null)
-            {
-                return cooked;
-            }
+            return packageCookedFallback;
         }
 
         // 4. Fallback to always-loaded GesturesConfig.pcc (holds HMM_DL_StandingDefault / DL_Idle etc.).
@@ -804,22 +811,26 @@ internal static class DialoguePreviewTracks
             try
             {
                 IMEPackage gesturesPkg = packageCache.GetCachedPackage(gesturesConfigPath);
-                if (gesturesPkg is not null)
+                if (gesturesPkg is not null && (raceCopyName is not null || cookedName is not null))
                 {
-                    if (raceCopyName is not null)
+                    ExportEntry gesturesCookedFallback = null;
+                    foreach (ExportEntry exp in gesturesPkg.Exports)
                     {
-                        ExportEntry raceCopy = gesturesPkg.Exports.FirstOrDefault(e =>
-                            e.ClassName == "AnimSequence"
-                            && e.ObjectNameString.Equals(raceCopyName, StringComparison.OrdinalIgnoreCase));
-                        if (raceCopy is not null) return raceCopy;
+                        if (exp.ClassName != "AnimSequence") continue;
+                        string objName = exp.ObjectNameString;
+                        if (raceCopyName is not null && objName.Equals(raceCopyName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return exp;
+                        }
+                        if (gesturesCookedFallback is null && cookedName is not null
+                            && objName.Equals(cookedName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            gesturesCookedFallback = exp;
+                        }
                     }
-                    if (!string.IsNullOrEmpty(setStr))
+                    if (gesturesCookedFallback is not null)
                     {
-                        string cookedName = $"{setStr}_{animStr}";
-                        ExportEntry cooked = gesturesPkg.Exports.FirstOrDefault(e =>
-                            e.ClassName == "AnimSequence"
-                            && e.ObjectNameString.Equals(cookedName, StringComparison.OrdinalIgnoreCase));
-                        if (cooked is not null) return cooked;
+                        return gesturesCookedFallback;
                     }
                 }
             }
@@ -941,7 +952,8 @@ internal static class DialoguePreviewTracks
                         continue;
                     }
 
-                    string subPath = FindPackageFile(game, $"{subName}.pcc", dir);
+                    string subPath = FindPackageFile(game, $"{subName}.pcc", dir)
+                        ?? (game == MEGame.ME1 ? FindPackageFile(game, $"{subName}.sfm", dir) : null);
                     if (subPath is null)
                     {
                         continue;

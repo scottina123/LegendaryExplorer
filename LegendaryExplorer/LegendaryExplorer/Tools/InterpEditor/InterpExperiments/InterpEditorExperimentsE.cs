@@ -5,6 +5,7 @@ using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Windows;
 using static LegendaryExplorer.Misc.ExperimentsTools.SharedMethods;
@@ -34,38 +35,59 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
             }
 
             // Gather all the values from the user
-            string moveVals = PromptDialog.Prompt(null,
+            string moveVals = PromptDialog.Prompt(iew,
                 "Write the x,y,z position values, the x(roll),y(pitch),z(yaw) rotation values, and the time at which to set the movement in the following form:\n" +
                 "posX,posY,posZ;rotX,rotY,rotZ;time\n\n" +
                 "Use periods for decimals, not commas."
                 );
             if (string.IsNullOrEmpty(moveVals))
             {
-                MessageBox.Show("Invalid movement values", "Warning", MessageBoxButton.OK);
                 return;
             }
+
+            if (!TryParseTrackMoveKeyInput(moveVals, out List<float> posArr, out List<float> rotArr, out float time, out string error))
+            {
+                MessageBox.Show(error, "Warning", MessageBoxButton.OK);
+                return;
+            }
+
+            if (InsertTrackMoveKey(trackMove, posArr, rotArr, time))
+            {
+                MessageBox.Show($"Keys at {moveVals.Trim()} successfully added", "Success", MessageBoxButton.OK);
+            }
+        }
+
+        private static bool TryParseFiniteInvariantFloat(string value, out float result) =>
+            float.TryParse(value?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out result) && float.IsFinite(result);
+
+        private static bool TryParseTrackMoveKeyInput(string moveVals, out List<float> posArr, out List<float> rotArr, out float time, out string error)
+        {
+            posArr = null;
+            rotArr = null;
+            time = 0;
+            error = null;
 
             string[] moveValsArr = moveVals.Trim().Split(";");
             if (moveValsArr.Length != 3)
             {
-                MessageBox.Show("Did not provide one of the pos, rot, or time values.", "Warning", MessageBoxButton.OK);
-                return;
+                error = "Did not provide one of the pos, rot, or time values.";
+                return false;
             }
 
             string[] posArrAsStr = moveValsArr[0].Trim().Split(",");
             if (posArrAsStr.Length != 3)
             {
-                MessageBox.Show("Did not provide one of the X, Y, or Z position values.", "Warning", MessageBoxButton.OK);
-                return;
+                error = "Did not provide one of the X, Y, or Z position values.";
+                return false;
             }
 
-            List<float> posArr = new();
+            posArr = new List<float>(3);
             foreach (string val in posArrAsStr)
             {
-                if (!float.TryParse(val.Trim(), out float f))
+                if (!TryParseFiniteInvariantFloat(val, out float f))
                 {
-                    MessageBox.Show($"Error parsing the value \"{val.Trim()}\" for the position.", "Warning", MessageBoxButton.OK);
-                    return;
+                    error = $"Error parsing the value \"{val.Trim()}\" for the position.";
+                    return false;
                 }
                 posArr.Add(f);
             }
@@ -73,31 +95,28 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
             string[] rotArrAsStr = moveValsArr[1].Trim().Split(",");
             if (rotArrAsStr.Length != 3)
             {
-                MessageBox.Show("Did not provide one of the X, Y, or Z rotation values.", "Warning", MessageBoxButton.OK);
-                return;
+                error = "Did not provide one of the X, Y, or Z rotation values.";
+                return false;
             }
 
-            List<float> rotArr = new();
+            rotArr = new List<float>(3);
             foreach (string val in rotArrAsStr)
             {
-                if (!float.TryParse(val.Trim(), out float f))
+                if (!TryParseFiniteInvariantFloat(val, out float f))
                 {
-                    MessageBox.Show($"Error parsing the value \"{val.Trim()}\" for the rotation.", "Warning", MessageBoxButton.OK);
-                    return;
+                    error = $"Error parsing the value \"{val.Trim()}\" for the rotation.";
+                    return false;
                 }
                 rotArr.Add(f);
             }
 
-            string timeStr = moveValsArr[2].Trim();
-            if (!float.TryParse(timeStr, out float time))
+            if (!TryParseFiniteInvariantFloat(moveValsArr[2], out time))
             {
-                MessageBox.Show("Error parsing the time.", "Warning", MessageBoxButton.OK);
-                return;
+                error = "Error parsing the time.";
+                return false;
             }
 
-            InsertTrackMoveKey(trackMove, posArr, rotArr, time);
-
-            MessageBox.Show($"Keys at {moveVals.Trim()} successfully added", "Success", MessageBoxButton.OK);
+            return true;
         }
 
         /// <summary>
@@ -107,8 +126,14 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
         /// <param name="posArr">Position values array.</param>
         /// <param name="rotArr">Rotation values array.</param>
         /// <param name="time">Time to set the keys at.</param>
-        private static void InsertTrackMoveKey(ExportEntry trackMove, List<float> posArr, List<float> rotArr, float time)
+        private static bool InsertTrackMoveKey(ExportEntry trackMove, List<float> posArr, List<float> rotArr, float time)
         {
+            if (trackMove is null)
+            {
+                MessageBox.Show("TrackMove export could not be found.", "Warning", MessageBoxButton.OK);
+                return false;
+            }
+
             IMEPackage pcc = trackMove.FileRef;
 
             PropertyCollection props = trackMove.GetProperties();
@@ -116,13 +141,17 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
             StructProperty eulerTrack = props.GetProp<StructProperty>("EulerTrack");
             StructProperty lookupTrack = props.GetProp<StructProperty>("LookupTrack");
 
-            if (posTrack == null || eulerTrack == null || lookupTrack == null)
+            var posPoints = posTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
+            var eulerPoints = eulerTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
+            var lookupPoints = lookupTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
+
+            if (posPoints == null || eulerPoints == null || lookupPoints == null)
             {
                 MessageBox.Show("The TrackMove is missing one of the three array properties.", "Warning", MessageBoxButton.OK);
-                return;
+                return false;
             }
 
-            int insertIdx = GetIndexByTime(lookupTrack.GetProp<ArrayProperty<StructProperty>>("Points"), time, trackMove.ClassName);
+            int insertIdx = GetIndexByTime(lookupPoints, time, trackMove.ClassName);
 
             StructProperty posProp = GenerateArrayStructProp(pcc.Game, "Points", "InterpCurveVector");
             posProp.GetProp<FloatProperty>("InVal").Value = time;
@@ -130,7 +159,7 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
             outVal.GetProp<FloatProperty>("X").Value = posArr[0];
             outVal.GetProp<FloatProperty>("Y").Value = posArr[1];
             outVal.GetProp<FloatProperty>("Z").Value = posArr[2];
-            posTrack.GetProp<ArrayProperty<StructProperty>>("Points").Insert(insertIdx, posProp);
+            posPoints.Insert(Math.Min(insertIdx, posPoints.Count), posProp);
 
             StructProperty eulerProp = GenerateArrayStructProp(pcc.Game, "Points", "InterpCurveVector");
             eulerProp.GetProp<FloatProperty>("InVal").Value = time;
@@ -138,13 +167,14 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
             outVal.GetProp<FloatProperty>("X").Value = rotArr[0];
             outVal.GetProp<FloatProperty>("Y").Value = rotArr[1];
             outVal.GetProp<FloatProperty>("Z").Value = rotArr[2];
-            eulerTrack.GetProp<ArrayProperty<StructProperty>>("Points").Insert(insertIdx, eulerProp);
+            eulerPoints.Insert(Math.Min(insertIdx, eulerPoints.Count), eulerProp);
 
             StructProperty lookupProp = GenerateArrayStructProp(pcc.Game, "Points", "InterpLookupTrack");
             lookupProp.GetProp<FloatProperty>("Time").Value = time;
-            lookupTrack.GetProp<ArrayProperty<StructProperty>>("Points").Insert(insertIdx, lookupProp);
+            lookupPoints.Insert(insertIdx, lookupProp);
 
             trackMove.WriteProperties(props);
+            return true;
         }
 
         /// <summary>
@@ -177,9 +207,15 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
                 return;
             }
 
-            var posPoints = posTrack.GetProp<ArrayProperty<StructProperty>>("Points");
-            var eulerPoints = eulerTrack.GetProp<ArrayProperty<StructProperty>>("Points");
-            var lookupPoints = lookupTrack.GetProp<ArrayProperty<StructProperty>>("Points");
+            var posPoints = posTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
+            var eulerPoints = eulerTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
+            var lookupPoints = lookupTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
+
+            if (posPoints == null || eulerPoints == null || lookupPoints == null)
+            {
+                MessageBox.Show("The TrackMove is missing one of the three array properties.", "Warning", MessageBoxButton.OK);
+                return;
+            }
 
             int keyCount = Math.Min(posPoints.Count, Math.Min(eulerPoints.Count, lookupPoints.Count));
             if (idx < 0 || idx >= keyCount)
@@ -214,14 +250,13 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
             }
 
             // Gather all the values from the user
-            string dofVals = PromptDialog.Prompt(null,
+            string dofVals = PromptDialog.Prompt(iew,
                 "Write the DOF inner radius, the focus distance, and the time at which to set it in the following form:\n" +
                 "innerRadius;focusDistance;time\n\n" +
                 "Use periods for decimals, not commas."
                 );
             if (string.IsNullOrEmpty(dofVals))
             {
-                MessageBox.Show("Invalid DOF values", "Warning", MessageBoxButton.OK);
                 return;
             }
 
@@ -232,19 +267,19 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
                 return;
             }
 
-            if (!float.TryParse(dofValsArr[0].Trim(), out float innerRadius))
+            if (!TryParseFiniteInvariantFloat(dofValsArr[0], out float innerRadius))
             {
                 MessageBox.Show($"Error parsing the inner radius.", "Warning", MessageBoxButton.OK);
                 return;
             }
 
-            if (!float.TryParse(dofValsArr[1].Trim(), out float focusDistance))
+            if (!TryParseFiniteInvariantFloat(dofValsArr[1], out float focusDistance))
             {
                 MessageBox.Show($"Error parsing the focus distance.", "Warning", MessageBoxButton.OK);
                 return;
             }
 
-            if (!float.TryParse(dofValsArr[2].Trim(), out float time))
+            if (!TryParseFiniteInvariantFloat(dofValsArr[2], out float time))
             {
                 MessageBox.Show("Error parsing the time.", "Warning", MessageBoxButton.OK);
                 return;
@@ -266,7 +301,7 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
             dofProp.GetProp<FloatProperty>("fFocusInnerRadius").Value = innerRadius;
             dofProp.GetProp<FloatProperty>("fFocusDistance").Value = focusDistance;
             dofProp.GetProp<BoolProperty>("bEnableDOF").Value = true;
-            m_aDOFData.Insert(insertIdx, dofProp);
+            m_aDOFData.Insert(Math.Min(insertIdx, m_aDOFData.Count), dofProp);
 
             StructProperty timeProp = GenerateArrayStructProp(iew.Pcc.Game, "m_aTrackKeys", "BioEvtSysTrackDOF");
             timeProp.GetProp<FloatProperty>("fTime").Value = time;
@@ -337,7 +372,16 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
                 return;
             }
 
-            float time = PromptForFloat("Time to insert the key at:", "Not a valid time.", "Time key");
+            string timeInput = PromptDialog.Prompt(iew, "Time to insert the key at:", "Time key");
+            if (string.IsNullOrEmpty(timeInput))
+            {
+                return;
+            }
+            if (!TryParseFiniteInvariantFloat(timeInput, out float time))
+            {
+                MessageBox.Show("Not a valid time.", "Warning", MessageBoxButton.OK);
+                return;
+            }
 
             PropertyCollection props = trackGesture.GetProperties();
             ArrayProperty<StructProperty> m_aGestures = props.GetProp<ArrayProperty<StructProperty>>("m_aGestures");
@@ -352,7 +396,7 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
             int insertIdx = GetIndexByTime(m_aTrackKeys, time, trackGesture.ClassName);
 
             StructProperty gestureProp = GenerateArrayStructProp(iew.Pcc.Game, "m_aGestures", "BioEvtSysTrackGesture");
-            m_aGestures.Insert(insertIdx, gestureProp);
+            m_aGestures.Insert(Math.Min(insertIdx, m_aGestures.Count), gestureProp);
 
             StructProperty timeProp = GenerateArrayStructProp(iew.Pcc.Game, "m_aTrackKeys", "BioEvtSysTrackGesture");
             timeProp.GetProp<FloatProperty>("fTime").Value = time;
@@ -436,9 +480,9 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
             for (int i = 0; i < arr.Count; i++)
             {
                 StructProperty prop = arr[i];
-                FloatProperty timeProp = prop.GetProp<FloatProperty>($"{(className == "InterpTrackMove" ? "Time" : "fTime")}");
+                float existingTime = prop.GetProp<FloatProperty>(className == "InterpTrackMove" ? "Time" : "fTime")?.Value ?? 0f;
 
-                if (time > timeProp.Value) { idx = i + 1; }
+                if (time > existingTime) { idx = i + 1; }
                 else
                 {
                     idx = i;
@@ -551,76 +595,39 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
             }
 
             string camActor = PromptForStr("Name of camera actor:", "Not a valid camera actor name.");
+            if (string.IsNullOrEmpty(camActor))
+            {
+                return;
+            }
 
-            ExportEntry group = MatineeHelper.AddPreset("Camera", iew.Properties_InterpreterWPF.CurrentLoadedExport, iew.Pcc.Game, camActor);
-
-            MatineeHelper.TryGetInterpTrack(group, "InterpTrackMove", out ExportEntry trackMove);
-
-            // Gather all the values from the user
-            string moveVals = PromptDialog.Prompt(null,
+            // Gather all the values from the user before mutating the package
+            string moveVals = PromptDialog.Prompt(iew,
                 "Write the x,y,z position values, the x(roll),y(pitch),z(yaw) rotation values, and the time at which to set the movement in the following form:\n" +
                 "posX,posY,posZ;rotX,rotY,rotZ;time\n\n" +
                 "Use periods for decimals, not commas."
                 );
             if (string.IsNullOrEmpty(moveVals))
             {
-                MessageBox.Show("Invalid movement values", "Warning", MessageBoxButton.OK);
                 return;
             }
 
-            string[] moveValsArr = moveVals.Trim().Split(";");
-            if (moveValsArr.Length != 3)
+            if (!TryParseTrackMoveKeyInput(moveVals, out List<float> posArr, out List<float> rotArr, out float time, out string error))
             {
-                MessageBox.Show("Did not provide one of the pos, rot, or time values.", "Warning", MessageBoxButton.OK);
+                MessageBox.Show(error, "Warning", MessageBoxButton.OK);
                 return;
             }
 
-            string[] posArrAsStr = moveValsArr[0].Trim().Split(",");
-            if (posArrAsStr.Length != 3)
+            ExportEntry group = MatineeHelper.AddPreset("Camera", iew.Properties_InterpreterWPF.CurrentLoadedExport, iew.Pcc.Game, camActor);
+            if (group is null || !MatineeHelper.TryGetInterpTrack(group, "InterpTrackMove", out ExportEntry trackMove))
             {
-                MessageBox.Show("Did not provide one of the X, Y, or Z position values.", "Warning", MessageBoxButton.OK);
+                MessageBox.Show("Failed to create Camera preset track.", "Warning", MessageBoxButton.OK);
                 return;
             }
 
-            List<float> posArr = new();
-            foreach (string val in posArrAsStr)
+            if (InsertTrackMoveKey(trackMove, posArr, rotArr, time))
             {
-                if (!float.TryParse(val.Trim(), out float f))
-                {
-                    MessageBox.Show($"Error parsing the value \"{val.Trim()}\" for the position.", "Warning", MessageBoxButton.OK);
-                    return;
-                }
-                posArr.Add(f);
+                MessageBox.Show($"Added actor preset InterpGroup with the provided move keys.", "Success", MessageBoxButton.OK);
             }
-
-            string[] rotArrAsStr = moveValsArr[1].Trim().Split(",");
-            if (rotArrAsStr.Length != 3)
-            {
-                MessageBox.Show("Did not provide one of the X, Y, or Z rotation values.", "Warning", MessageBoxButton.OK);
-                return;
-            }
-
-            List<float> rotArr = new();
-            foreach (string val in rotArrAsStr)
-            {
-                if (!float.TryParse(val.Trim(), out float f))
-                {
-                    MessageBox.Show($"Error parsing the value \"{val.Trim()}\" for the rotation.", "Warning", MessageBoxButton.OK);
-                    return;
-                }
-                rotArr.Add(f);
-            }
-
-            string timeStr = moveValsArr[2].Trim();
-            if (!float.TryParse(timeStr, out float time))
-            {
-                MessageBox.Show("Error parsing the time.", "Warning", MessageBoxButton.OK);
-                return;
-            }
-
-            InsertTrackMoveKey(trackMove, posArr, rotArr, time);
-
-            MessageBox.Show($"Added actor preset InterpGroup with the provided move keys.", "Success", MessageBoxButton.OK);
         }
 
         /// <summary>
@@ -640,6 +647,10 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
             }
 
             string prompt = PromptForStr("StartingPoseSet, StartingPoseAnim, and StartPoseOffset separated by a semi-colon:", "Invalid animation.");
+            if (string.IsNullOrEmpty(prompt))
+            {
+                return;
+            }
 
             string[] promptArr = prompt.Trim().Split(";");
 
@@ -662,13 +673,13 @@ namespace LegendaryExplorer.Tools.InterpEditor.InterpExperiments
                 return;
             }
 
-            if (!float.TryParse(promptArr[2], out float offset))
+            if (!TryParseFiniteInvariantFloat(promptArr[2], out float offset))
             {
                 MessageBox.Show("Invalid StartPoseOffset.", "Warning", MessageBoxButton.OK);
                 return;
             }
 
-            if (!iew.Pcc.Names.Contains($"{startingPoseSet}_{startingPoseAnim}"))
+            if (iew.Pcc.findName($"{startingPoseSet}_{startingPoseAnim}") < 0)
             {
                 MessageBox.Show("The provided animation does not exist in the current package.", "Warning", MessageBoxButton.OK);
                 return;

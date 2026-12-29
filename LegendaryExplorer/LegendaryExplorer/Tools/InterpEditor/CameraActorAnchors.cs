@@ -168,6 +168,8 @@ public static class CameraActorAnchorResolver
 
 public static class CameraActorSceneStateResolver
 {
+    internal const int MaxIncomingPaths = 512;
+
     public static IReadOnlyList<ActorSceneStatePath> ResolvePaths(CameraActorAnchorContext context,
         IReadOnlyCollection<string> actorTags, CameraOrigin? trackAnchorOrigin = null)
     {
@@ -178,6 +180,8 @@ public static class CameraActorSceneStateResolver
             .Select(tag => tag.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
+        var initialTransforms = new Dictionary<string, ResolvedActorTransform>(StringComparer.OrdinalIgnoreCase);
+        var nodeTrackMoveCache = new Dictionary<(DialogueNodeExtended Node, string ActorTag), (bool Found, ResolvedActorTransform Transform)>();
         var paths = new List<ActorSceneStatePath>();
         foreach (IReadOnlyList<DialogueNodeExtended> nodes in GetIncomingPaths(context.Conversation, context.SelectedNode))
         {
@@ -187,14 +191,29 @@ public static class CameraActorSceneStateResolver
                 ResolvedActorTransform transform = null;
                 foreach (DialogueNodeExtended node in nodes.TakeWhile(node => !ReferenceEquals(node, context.SelectedNode)))
                 {
-                    if (TryResolveNodeTrackMove(node, actorTag, trackAnchorOrigin,
-                            out ResolvedActorTransform nodeTransform))
+                    var cacheKey = (node, actorTag);
+                    if (!nodeTrackMoveCache.TryGetValue(cacheKey, out var cached))
                     {
-                        transform = nodeTransform;
+                        bool found = TryResolveNodeTrackMove(node, actorTag, trackAnchorOrigin,
+                            out ResolvedActorTransform resolved);
+                        cached = (found, resolved);
+                        nodeTrackMoveCache[cacheKey] = cached;
+                    }
+                    if (cached.Found)
+                    {
+                        transform = cached.Transform;
                     }
                 }
 
-                transform ??= ResolveInitialTransform(context.Conversation.Export.FileRef, actorTag);
+                if (transform is null)
+                {
+                    if (!initialTransforms.TryGetValue(actorTag, out transform))
+                    {
+                        transform = ResolveInitialTransform(context.Conversation.Export.FileRef, actorTag);
+                        initialTransforms[actorTag] = transform;
+                    }
+                }
+
                 if (transform is not null)
                 {
                     transforms.Add(actorTag, transform);
@@ -213,13 +232,17 @@ public static class CameraActorSceneStateResolver
         ArgumentNullException.ThrowIfNull(conversation);
         ArgumentNullException.ThrowIfNull(selectedNode);
 
-        var incoming = conversation.EntryList.Concat(conversation.ReplyList)
-            .ToDictionary(GetNodeKey, _ => new List<DialogueNodeExtended>());
+        var incoming = new Dictionary<(bool IsReply, int Index), List<DialogueNodeExtended>>();
+        foreach (DialogueNodeExtended node in conversation.EntryList.Concat(conversation.ReplyList))
+        {
+            incoming.TryAdd(GetNodeKey(node), []);
+        }
         foreach (DialogueNodeExtended node in conversation.EntryList.Concat(conversation.ReplyList))
         {
             foreach (DialogueNodeExtended target in GetOutgoingNodes(conversation, node))
             {
-                if (incoming.TryGetValue(GetNodeKey(target), out List<DialogueNodeExtended> sources))
+                if (incoming.TryGetValue(GetNodeKey(target), out List<DialogueNodeExtended> sources)
+                    && !sources.Contains(node))
                 {
                     sources.Add(node);
                 }
@@ -227,7 +250,9 @@ public static class CameraActorSceneStateResolver
         }
 
         var paths = new List<IReadOnlyList<DialogueNodeExtended>>();
-        TraceIncoming(selectedNode, incoming, [], [], paths);
+        var visited = new HashSet<(bool IsReply, int Index)>();
+        var reversePath = new List<DialogueNodeExtended>();
+        TraceIncoming(selectedNode, incoming, visited, reversePath, paths);
         return paths;
     }
 
@@ -236,6 +261,11 @@ public static class CameraActorSceneStateResolver
         HashSet<(bool IsReply, int Index)> visited, List<DialogueNodeExtended> reversePath,
         List<IReadOnlyList<DialogueNodeExtended>> paths)
     {
+        if (paths.Count >= MaxIncomingPaths)
+        {
+            return;
+        }
+
         var key = GetNodeKey(node);
         if (!visited.Add(key))
         {
@@ -244,25 +274,40 @@ public static class CameraActorSceneStateResolver
         }
 
         reversePath.Add(node);
-        if (!incoming.TryGetValue(key, out List<DialogueNodeExtended> sources) || sources.Count == 0)
+        try
         {
-            AddForwardPath(reversePath, paths);
-        }
-        else
-        {
-            foreach (DialogueNodeExtended source in sources)
+            if (!incoming.TryGetValue(key, out List<DialogueNodeExtended> sources) || sources.Count == 0)
             {
-                TraceIncoming(source, incoming, new HashSet<(bool IsReply, int Index)>(visited),
-                    new List<DialogueNodeExtended>(reversePath), paths);
+                AddForwardPath(reversePath, paths);
             }
+            else
+            {
+                foreach (DialogueNodeExtended source in sources)
+                {
+                    if (paths.Count >= MaxIncomingPaths)
+                    {
+                        break;
+                    }
+                    TraceIncoming(source, incoming, visited, reversePath, paths);
+                }
+            }
+        }
+        finally
+        {
+            reversePath.RemoveAt(reversePath.Count - 1);
+            visited.Remove(key);
         }
     }
 
     private static void AddForwardPath(List<DialogueNodeExtended> reversePath,
         List<IReadOnlyList<DialogueNodeExtended>> paths)
     {
-        reversePath.Reverse();
-        paths.Add(reversePath);
+        var forwardPath = new List<DialogueNodeExtended>(reversePath.Count);
+        for (int i = reversePath.Count - 1; i >= 0; i--)
+        {
+            forwardPath.Add(reversePath[i]);
+        }
+        paths.Add(forwardPath);
     }
 
     private static IEnumerable<DialogueNodeExtended> GetOutgoingNodes(ConversationExtended conversation,
@@ -352,9 +397,10 @@ public static class CameraActorSceneStateResolver
     {
         location = default;
         rotation = default;
-        var positionPoints = trackMove.GetProperty<StructProperty>("PosTrack")?
+        var props = trackMove.GetProperties();
+        var positionPoints = props.GetProp<StructProperty>("PosTrack")?
             .GetProp<ArrayProperty<StructProperty>>("Points");
-        var rotationPoints = trackMove.GetProperty<StructProperty>("EulerTrack")?
+        var rotationPoints = props.GetProp<StructProperty>("EulerTrack")?
             .GetProp<ArrayProperty<StructProperty>>("Points");
         if (positionPoints is not { Count: > 0 } || rotationPoints is not { Count: > 0 })
         {

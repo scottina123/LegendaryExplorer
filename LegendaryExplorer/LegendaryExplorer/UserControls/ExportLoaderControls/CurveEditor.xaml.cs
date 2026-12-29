@@ -249,33 +249,36 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public void ExportCurvesToXLS()
         {
-            var workbook = new XLWorkbook();
+            if (InterpCurveTracks is null || InterpCurveTracks.Count == 0)
+            {
+                return;
+            }
+
+            using var workbook = new XLWorkbook();
             var worksheet = workbook.Worksheets.Add("Curve");
-            var trackKeys = new SortedDictionary<float, List<float>>();  // time is key, then all the floats at that time
+            var trackKeys = new SortedDictionary<float, List<float?>>();  // time is key, then all the floats at that time
             var curveList = new List<string>();  //List of column names
             //write data to list
+            int columnIndex = 0;
             foreach (var track in InterpCurveTracks)
             {
-                int n = 0;
                 foreach (var curve in track.Curves)
                 {
-                    n++;
+                    columnIndex++;
                     curveList.Add(curve.Name);
                     foreach (var point in curve.CurvePoints)
                     {
                         float time = point.InVal;
-                        if (!trackKeys.ContainsKey(time))
+                        if (!trackKeys.TryGetValue(time, out var rowValues))
                         {
-                            trackKeys.Add(time, new List<float>());
+                            rowValues = new List<float?>();
+                            trackKeys.Add(time, rowValues);
                         }
-                        else
+                        while (rowValues.Count < columnIndex - 1)
                         {
-                            while (trackKeys[time].Count < n - 1) //if previous curves didn't have this time add null [better way]?
-                            {
-                                trackKeys[time].Add((float)0.12345678);
-                            }
+                            rowValues.Add(null);
                         }
-                        trackKeys[time].Add(point.OutVal);
+                        rowValues.Add(point.OutVal);
                     }
                 }
             }
@@ -298,8 +301,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 foreach (var point in tk.Value)
                 {
                     xlcol++;
-                    if (point != (float)0.12345678) //skip null values
-                        worksheet.Cell(xlrow, xlcol).Value = point.ToString();
+                    if (point.HasValue)
+                        worksheet.Cell(xlrow, xlcol).Value = point.Value.ToString();
                 }
             }
 
@@ -328,6 +331,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public void ImportCurvesFromXLS()
         {
+            if (InterpCurveTracks is null || InterpCurveTracks.Count == 0)
+            {
+                return;
+            }
+
             var wdlg = MessageBox.Show("Do you want to import a new curve from Excel and overwrite the existing curve values?\n \nThe sheet must be in the correct format:\n- Headers must match the overwritten curves\n- All cells must contain a value\n- Time values must be ordered.\n- Values only, no links or formulas", "Import Curves", MessageBoxButton.OKCancel);
             if (wdlg == MessageBoxResult.Cancel)
                 return;
@@ -351,7 +359,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             if (DirectoryMemory.ShowDialog(oDlg) != true)
                 return;
 
-            var Workbook = new XLWorkbook(oDlg.FileName);
+            using var Workbook = new XLWorkbook(oDlg.FileName);
             IXLWorksheet iWorksheet;
             if (Workbook.Worksheets.Count() > 1)
             {
@@ -377,7 +385,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 for (int hdr = 0; hdr < curveList.Count; hdr++) //skip time (first) column
                 {
                     var expected = curveList[hdr];
-                    var returned = (string)iWorksheet.Cell(1, hdr + 2).Value; //+2 as XL starts at 1, and skip time column
+                    var returned = iWorksheet.Cell(1, hdr + 2).GetString(); //+2 as XL starts at 1, and skip time column
                     if (expected != returned)
                     {
                         MessageBox.Show("The imported column headers do not match.\nPlease check import sheet.  Aborting.", "Import Curves", MessageBoxButton.OK);
@@ -385,11 +393,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     }
                 }
                 //Check time is in order
-                float previoustime = -9999;
+                float previoustime = float.NegativeInfinity;
                 for (int row = 2; row <= xlrowCount; row++)
                 {
                     var t = iWorksheet.Cell(row, 1).Value.ToString();
-                    if (!float.TryParse(t, out float time) || time < previoustime)
+                    if (!float.TryParse(t, out float time) || !float.IsFinite(time) || time < previoustime)
                     {
                         MessageBox.Show("The imported timings are not in order.\nPlease check import sheet.  Aborting.", "Import Curves", MessageBoxButton.OK);
                         return;
@@ -478,6 +486,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public override bool CanParse(ExportEntry exportEntry)
         {
+            if (exportEntry is null)
+            {
+                return false;
+            }
+
             var props = exportEntry.GetProperties();
             foreach (var prop in props)
             {
@@ -642,7 +655,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private void ExportSingleCurveToExcel_Click(object sender, RoutedEventArgs e)
         {
             var curve = graph.SelectedCurve;
-            var workbook = new XLWorkbook();
+            if (curve is null)
+            {
+                return;
+            }
+
+            using var workbook = new XLWorkbook();
             var worksheet = workbook.Worksheets.Add("Curve");
             //Setup XL
             worksheet.Cell(1, 1).Value = "Time";

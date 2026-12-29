@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -14,6 +15,7 @@ using LegendaryExplorerCore.Matinee;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
+using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 using Point = System.Windows.Point;
 
 namespace LegendaryExplorer.UserControls.ExportLoaderControls
@@ -40,9 +42,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private const double DefaultGuideLineSpacing = 10;
         private const double DefaultScale = 100.0;
         private const double DefaultOffset = 1.0;
+        internal const double MinScale = 1.0;
+        internal const double MaxScale = 50000.0;
+        private const int MaxGuideLines = 500;
+        private float? _playheadTime;
         public override bool CanParse(ExportEntry exportEntry) => CanParseStatic(exportEntry);
 
-        public static bool CanParseStatic(ExportEntry exportEntry) => exportEntry.ClassName == "InterpData";
+        public static bool CanParseStatic(ExportEntry exportEntry) => exportEntry?.ClassName == "InterpData";
 
         public override void LoadExport(ExportEntry exportEntry)
         {
@@ -54,8 +60,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             ClearPlayhead();
             CurrentLoadedExport = null;
+            InterpData?.Dispose();
             InterpData = null;
             InterpGroups.ClearEx();
+            LineStrRef = string.Empty;
             ResetView();
         }
 
@@ -227,7 +235,10 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             if (MatineeTree.SelectedItem is InterpTrack track)
             {
                 string result = PromptDialog.Prompt(this, "Enter time for new key:", "Insert Key");
-                if (!string.IsNullOrEmpty(result) && float.TryParse(result, out float time))
+                if (!string.IsNullOrEmpty(result)
+                    && (float.TryParse(result, NumberStyles.Float, CultureInfo.CurrentCulture, out float time)
+                        || float.TryParse(result, NumberStyles.Float, CultureInfo.InvariantCulture, out time))
+                    && float.IsFinite(time))
                 {
                     track.InsertKey(time);
                 }
@@ -323,25 +334,39 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
                 var packEd = new PackageEditorWindow();
                 packEd.Show();
-                packEd.LoadFile(Pcc.FilePath, exportEntry.UIndex);
+                packEd.LoadPackage(Pcc, exportEntry.UIndex);
             }
         }
 
         private void LoadGroups()
         {
-            InterpData = new InterpData(CurrentLoadedExport);
-            InterpGroups.ClearEx();
-            InterpGroups.AddRange(InterpData.Groups);
+            InterpData?.Dispose();
+            InterpData = CurrentLoadedExport != null ? new InterpData(CurrentLoadedExport) : null;
+            if (InterpData != null)
+            {
+                InterpGroups.ReplaceAll(InterpData.Groups);
+            }
+            else
+            {
+                InterpGroups.ClearEx();
+            }
 
+            UpdateLineStrRef();
+            FitToView();
+        }
+
+        private void UpdateLineStrRef()
+        {
             int? strRef = InterpGroups.Select(g => g.TryGetStrRefId()).FirstOrDefault(id => id != null);
             if (strRef != null)
             {
                 var me1PackageOrNull = CurrentLoadedExport?.Game.IsGame1() ?? false ? CurrentLoadedExport?.FileRef : null;
                 LineStrRef = TLKManagerWPF.GlobalFindStrRefbyID(strRef.GetValueOrDefault(), CurrentLoadedExport?.Game ?? MEGame.ME3, me1PackageOrNull);
             }
-            else LineStrRef = "";
-
-            FitToView();
+            else
+            {
+                LineStrRef = string.Empty;
+            }
         }
 
         /// <summary>
@@ -350,20 +375,29 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         /// </summary>
         private void FitToView()
         {
-            var allTimes = InterpGroups
-                .SelectMany(g => g.Tracks)
-                .SelectMany(t => t.Keys)
-                .Select(k => k.Time)
-                .ToList();
+            float firstKey = float.PositiveInfinity;
+            float lastKey = float.NegativeInfinity;
+            bool hasKeys = false;
+            foreach (var group in InterpGroups)
+            {
+                foreach (var track in group.Tracks)
+                {
+                    foreach (var key in track.Keys)
+                    {
+                        if (!float.IsFinite(key.Time)) continue;
+                        hasKeys = true;
+                        if (key.Time < firstKey) firstKey = key.Time;
+                        if (key.Time > lastKey) lastKey = key.Time;
+                    }
+                }
+            }
 
-            if (allTimes.Count == 0)
+            if (!hasKeys)
             {
                 ResetView();
                 return;
             }
 
-            float firstKey = allTimes.Min();
-            float lastKey = allTimes.Max();
             double timeSpan = lastKey - firstKey;
 
             double width = Guide.ActualWidth;
@@ -378,20 +412,31 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             else
             {
                 double padding = timeSpan * 0.1;
-                Scale = width / (timeSpan + 2 * padding);
+                Scale = Math.Clamp(width / (timeSpan + 2 * padding), MinScale, MaxScale);
                 Offset = -firstKey + padding;
             }
 
             DrawGuideLines();
+            UpdatePlayheadPosition();
         }
 
         public void RefreshInterpData(ExportEntry changedExport, PackageChange change)
         {
+            if (CurrentLoadedExport is null || changedExport is null)
+            {
+                return;
+            }
+
             if (changedExport.ClassName is "InterpGroup" or "InterpGroupDirector")
             {
                 if (change is PackageChange.ExportAdd)
                 {
-                    InterpGroups.Add(new InterpGroup(changedExport));
+                    if (InterpGroups.All(g => g.Export != changedExport))
+                    {
+                        var addedGroup = new InterpGroup(changedExport) { Parent = InterpData };
+                        InterpData?.Groups.Add(addedGroup);
+                        InterpGroups.Add(addedGroup);
+                    }
                 }
                 else if (InterpGroups.FirstOrDefault(g => g.Export == changedExport) is InterpGroup group)
                 {
@@ -399,15 +444,24 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     InterpGroups.RemoveAt(idx);
                     var newGroup = new InterpGroup(changedExport)
                     {
+                        Parent = InterpData,
                         IsExpanded = group.IsExpanded,
                         IsSelected = group.IsSelected
                     };
                     InterpGroups.Insert(idx, newGroup);
-                    var strRef = group.TryGetStrRefId();
-                    if (strRef != null)
+                    if (InterpData is not null)
                     {
-                        LineStrRef = TLKManagerWPF.GlobalFindStrRefbyID(strRef.Value, CurrentLoadedExport.Game);
+                        int dataIdx = InterpData.Groups.IndexOf(group);
+                        if (dataIdx >= 0)
+                        {
+                            InterpData.Groups[dataIdx] = newGroup;
+                        }
+                        else
+                        {
+                            InterpData.Groups.Add(newGroup);
+                        }
                     }
+                    UpdateLineStrRef();
                 }
                 else
                 {
@@ -423,17 +477,18 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                         // export is a child of this group
                         if (interpGroup.Tracks.FirstOrDefault(x => x.Export == changedExport) is InterpTrack track)
                         {
+                            track.RefreshTrackTitle();
                             track.LoadTrack(); //reload
                         }
                         else
                         {
                             interpGroup.RefreshTracks();
                         }
+                        UpdateLineStrRef();
                         break;
                     }
                 }
             }
-
         }
 
         /// <summary>
@@ -441,13 +496,18 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         /// </summary>
         public void SelectExport(ExportEntry export)
         {
+            if (export is null) return;
             foreach (var group in InterpGroups)
             {
                 if (group.Export.UIndex == export.UIndex)
                 {
+                    bool wasSelected = group.IsSelected;
                     group.IsSelected = true;
                     group.IsExpanded = true;
-                    SelectionChanged?.Invoke(group.Export);
+                    if (wasSelected)
+                    {
+                        SelectionChanged?.Invoke(group.Export);
+                    }
                     return;
                 }
 
@@ -455,9 +515,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 {
                     if (track.Export.UIndex == export.UIndex)
                     {
+                        bool wasSelected = track.IsSelected;
                         group.IsExpanded = true;
                         track.IsSelected = true;
-                        SelectionChanged?.Invoke(track.Export);
+                        if (wasSelected)
+                        {
+                            SelectionChanged?.Invoke(track.Export);
+                        }
                         return;
                     }
                 }
@@ -482,14 +546,31 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             Scale = DefaultScale;
             Offset = DefaultOffset;
             DrawGuideLines();
+            UpdatePlayheadPosition();
+        }
+
+        internal static double ComputeClampedScale(double currentScale, int wheelDelta)
+        {
+            if (!double.IsFinite(currentScale) || currentScale <= 0)
+            {
+                currentScale = DefaultScale;
+            }
+            double zoomFactor = Math.Pow(1.12, wheelDelta / 120.0);
+            return Math.Clamp(currentScale * zoomFactor, MinScale, MaxScale);
         }
 
         private void DrawGuideLines()
         {
+            Guide.Children.Clear();
+
+            double width = Guide.ActualWidth;
+            if (width <= 0 || !double.IsFinite(Scale) || Scale <= 0 || !double.IsFinite(Offset))
+            {
+                return;
+            }
+
             double ToPosition(double time) => (time + Offset) * Scale;
             double ToTime(double position) => position / Scale - Offset;
-
-            Guide.Children.Clear();
 
             double lineSpacing = DefaultGuideLineSpacing;
             foreach (var (minScale, spacing) in GuideLineIntervals)
@@ -500,17 +581,32 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     break;
                 }
             }
-            int numLines = (int)Math.Ceiling(Guide.ActualWidth / Scale / lineSpacing) + 1;
+
+            double rawLineCount = Math.Ceiling(width / Scale / lineSpacing) + 1;
+            if (!double.IsFinite(rawLineCount) || rawLineCount <= 0)
+            {
+                return;
+            }
+
+            if (rawLineCount > MaxGuideLines)
+            {
+                double multiplier = Math.Ceiling(rawLineCount / MaxGuideLines);
+                lineSpacing *= multiplier;
+                rawLineCount = Math.Ceiling(width / Scale / lineSpacing) + 1;
+            }
+
+            int numLines = Math.Min((int)rawLineCount, MaxGuideLines);
             double firstLinePos = (Math.Ceiling(ToTime(0) / lineSpacing) - 1) * lineSpacing;
             for (int i = 0; i < numLines; i++)
             {
                 double linepos = firstLinePos + lineSpacing * i;
+                double x = ToPosition(linepos);
                 var line = new Line();
-                Canvas.SetLeft(line, ToPosition(linepos));
+                Canvas.SetLeft(line, x);
                 Guide.Children.Add(line);
 
                 var label = new Label();
-                Canvas.SetLeft(label, ToPosition(linepos));
+                Canvas.SetLeft(label, x);
                 Canvas.SetBottom(label, 0);
                 label.Content = linepos.ToString("0.00");
                 Guide.Children.Add(label);
@@ -521,17 +617,27 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         private void OnScroll(object sender, MouseWheelEventArgs e)
         {
-            double xPos = e.GetPosition(Guide).X / Scale;
-            double initialWidth = Guide.ActualWidth / Scale;
-            Scale *= 1 + e.Delta / 1000.0;
+            double width = Guide.ActualWidth;
+            if (width <= 0 || !double.IsFinite(Scale) || Scale <= 0)
+            {
+                e.Handled = true;
+                return;
+            }
 
-            //Math here is to make zooming centered on the mouse
+            double oldScale = Scale;
+            double newScale = ComputeClampedScale(oldScale, e.Delta);
+            if (Math.Abs(newScale - oldScale) <= double.Epsilon)
+            {
+                e.Handled = true;
+                return;
+            }
 
-            double xPercent = xPos / initialWidth;
-            double widthDiff = initialWidth - (Guide.ActualWidth / Scale);
-            double zoomRelativeToMouseDiff = (xPercent - 0.5) * widthDiff;
-            Offset -= widthDiff / 2 + zoomRelativeToMouseDiff;
+            double mouseX = e.GetPosition(Guide).X;
+            double timeUnderMouse = mouseX / oldScale - Offset;
+            Scale = newScale;
+            Offset = mouseX / newScale - timeUnderMouse;
             DrawGuideLines();
+            UpdatePlayheadPosition();
             e.Handled = true;
         }
 
@@ -545,22 +651,40 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             {
                 dragging = true;
                 dragPos = e.GetPosition(Guide);
+                Guide.CaptureMouse();
             }
         }
 
-        private void Guide_OnPreviewMouseUp(object sender, MouseButtonEventArgs e) => dragging = false;
+        private void Guide_OnPreviewMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (dragging)
+            {
+                dragging = false;
+                if (Guide.IsMouseCaptured)
+                {
+                    Guide.ReleaseMouseCapture();
+                }
+            }
+        }
 
-        private void Guide_OnMouseLeave(object sender, MouseEventArgs e) => dragging = false;
+        private void Guide_OnMouseLeave(object sender, MouseEventArgs e)
+        {
+            if (dragging && !Guide.IsMouseCaptured)
+            {
+                dragging = false;
+            }
+        }
 
         private void Guide_OnPreviewMouseMove(object sender, MouseEventArgs e)
         {
-            if (dragging)
+            if (dragging && Scale > 0 && double.IsFinite(Scale))
             {
                 Point newPos = e.GetPosition(Guide);
                 double xDiff = newPos.X - dragPos.X;
                 Offset += xDiff / Scale;
                 dragPos = newPos;
                 DrawGuideLines();
+                UpdatePlayheadPosition();
             }
         }
 
@@ -569,24 +693,40 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         private void Timeline_OnSizeChanged(object sender, SizeChangedEventArgs e)
         {
             DrawGuideLines();
+            UpdatePlayheadPosition();
         }
 
         private Line FindPlayheadLine() => FindName("PlayheadLine") as Line;
 
-        public void SetPlayheadTime(float time)
+        private void UpdatePlayheadPosition()
         {
-            if (FindPlayheadLine() is not { } playheadLine)
+            if (_playheadTime is not float time || FindPlayheadLine() is not { } playheadLine)
             {
                 return;
             }
 
             double x = (time + Offset) * Scale;
-            Canvas.SetLeft(playheadLine, x);
-            playheadLine.Visibility = Visibility.Visible;
+            if (double.IsFinite(x))
+            {
+                Canvas.SetLeft(playheadLine, x);
+                playheadLine.Visibility = Visibility.Visible;
+            }
+        }
+
+        public void SetPlayheadTime(float time)
+        {
+            if (!float.IsFinite(time))
+            {
+                return;
+            }
+
+            _playheadTime = time;
+            UpdatePlayheadPosition();
         }
 
         public void ClearPlayhead()
         {
+            _playheadTime = null;
             if (FindPlayheadLine() is { } playheadLine)
             {
                 playheadLine.Visibility = Visibility.Collapsed;

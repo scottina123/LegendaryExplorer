@@ -93,6 +93,7 @@ public sealed partial class InterpData : IDisposable
 
     public ActorProxy GetOrCreateTaggedActor(NameReference tag)
     {
+        if (LevelEditor is null) return null;
         foreach (var actorProxy in LevelEditor.Actors)
         {
             if (actorProxy.Tag == tag)
@@ -110,6 +111,7 @@ public sealed partial class InterpData : IDisposable
 
     public ActorProxy GetOrCreateActor(ExportEntry actorExport)
     {
+        if (LevelEditor is null || actorExport is null) return null;
         foreach (var actorProxy in LevelEditor.Actors)
         {
             if (actorProxy.Export == actorExport)
@@ -119,7 +121,10 @@ public sealed partial class InterpData : IDisposable
         }
         ConditionalAddToAuxiliaryPackages(actorExport);
         var actor = ActorProxy.Create(LevelEditor, actorExport);
-        LevelEditor.AddActor(actor);
+        if (actor is not null)
+        {
+            LevelEditor.AddActor(actor);
+        }
         return actor;
     }
 
@@ -161,6 +166,7 @@ public partial class InterpGroup
             _manualGroupActor = value;
             _groupActor = value;
             _groupActors = null;
+            OnPropertyChanged(nameof(GroupActor));
             OnPropertyChanged(nameof(HasResolvedActor));
         }
     }
@@ -169,59 +175,74 @@ public partial class InterpGroup
     {
         _groupActors = null;
         _groupActor = null;
-        if (_manualGroupActor is not null)
+        try
         {
-            _groupActor = _manualGroupActor;
-            OnPropertyChanged(nameof(HasResolvedActor));
-            return;
-        }
-        var props = Export.GetCondensedProperties();
-        ESFXFindByTagTypes findActorMode = props.GetProp<EnumProperty>("m_eSFXFindActorMode").GetEnumValOrDefault(ESFXFindByTagTypes.FindActorByTag);
-        switch (findActorMode)
-        {
-            case ESFXFindByTagTypes.UseGroupActor:
-                if (Parent.Parent is not null
-                    && props.GetProp<NameProperty>("GroupName")?.Value is NameReference groupName
-                    && groupName != NameReference.None && Parent.Parent.GroupActorVars.TryGetValue(groupName, out List<ExportEntry> groupActorVars))
-                {
-                    for (var i = 0; i < groupActorVars.Count; i++)
+            if (_manualGroupActor is not null)
+            {
+                _groupActor = _manualGroupActor;
+                return;
+            }
+            if (Parent is null)
+            {
+                return;
+            }
+            var props = Export.GetCondensedProperties();
+            ESFXFindByTagTypes findActorMode = props.GetProp<EnumProperty>("m_eSFXFindActorMode").GetEnumValOrDefault(ESFXFindByTagTypes.FindActorByTag);
+            switch (findActorMode)
+            {
+                case ESFXFindByTagTypes.UseGroupActor:
+                    if (Parent.Parent is not null
+                        && props.GetProp<NameProperty>("GroupName")?.Value is NameReference groupName
+                        && groupName != NameReference.None && Parent.Parent.GroupActorVars.TryGetValue(groupName, out List<ExportEntry> groupActorVars))
                     {
-                        IEntry objVarValue = KismetHelper.ResolveObjectVarValue(groupActorVars[i], true);
-                        if (objVarValue is ExportEntry actorExport && actorExport.IsA("Actor"))
+                        for (var i = 0; i < groupActorVars.Count; i++)
                         {
-                            var actor = Parent.GetOrCreateActor(actorExport);
-                            if (_groupActor is null)
+                            IEntry objVarValue = KismetHelper.ResolveObjectVarValue(groupActorVars[i], true);
+                            if (objVarValue is ExportEntry actorExport && actorExport.IsA("Actor"))
                             {
-                                _groupActor = actor;
-                            }
-                            else
-                            {
-                                if (_groupActors == null)
+                                var actor = Parent.GetOrCreateActor(actorExport);
+                                if (actor is null) continue;
+                                if (_groupActor is null)
                                 {
-                                    _groupActors = [];
-                                    _groupActors.Add(_groupActor);
+                                    _groupActor = actor;
                                 }
-                                _groupActors.Add(actor);
+                                else
+                                {
+                                    if (_groupActors == null)
+                                    {
+                                        _groupActors = [_groupActor];
+                                    }
+                                    _groupActors.Add(actor);
+                                }
                             }
                         }
                     }
-                }
-                return;
-            case ESFXFindByTagTypes.FindActorByNode:
-                //no idea how this one works, will have to see an example
-                if (App.IsDebug && Debugger.IsAttached)
-                {
-                    Debugger.Break();
-                }
-                return;
-            case ESFXFindByTagTypes.FindActorByTag:
-            default:
-                if (props.GetProp<NameProperty>("m_nmSFXFindActor")?.Value is NameReference actorTag && actorTag != NameReference.None)
-                {
-                    _groupActor = Parent.GetOrCreateTaggedActor(actorTag);
-                }
-                //fallback, not sure if this is actually how the game behaves
-                goto case ESFXFindByTagTypes.UseGroupActor;
+                    return;
+                case ESFXFindByTagTypes.FindActorByNode:
+                    //no idea how this one works, will have to see an example
+                    if (App.IsDebug && Debugger.IsAttached)
+                    {
+                        Debugger.Break();
+                    }
+                    return;
+                case ESFXFindByTagTypes.FindActorByTag:
+                default:
+                    if (props.GetProp<NameProperty>("m_nmSFXFindActor")?.Value is NameReference actorTag && actorTag != NameReference.None)
+                    {
+                        _groupActor = Parent.GetOrCreateTaggedActor(actorTag);
+                    }
+                    // Fallback to UseGroupActor only when tag lookup did not resolve an actor
+                    if (_groupActor is null)
+                    {
+                        goto case ESFXFindByTagTypes.UseGroupActor;
+                    }
+                    return;
+            }
+        }
+        finally
+        {
+            OnPropertyChanged(nameof(GroupActor));
+            OnPropertyChanged(nameof(HasResolvedActor));
         }
     }
 
@@ -320,7 +341,8 @@ public partial class InterpTrackMove
     public override void Step(float newTime, float prevTime)
     {
         base.Step(newTime, prevTime);
-        if (Group.GroupActor is not ActorProxy actor) return;
+        if (PosTrack is null || EulerTrack is null) return;
+        if (Group?.GroupActor is not ActorProxy actor) return;
 
         var newPos = PosTrack.Eval(newTime, InitialActorPosition);
 
@@ -393,8 +415,8 @@ public partial class InterpTrackAnimControl
     public override void Step(float newTime, float prevTime)
     {
         base.Step(newTime, prevTime);
-        if (AnimKeys.Count is 0) return;
-        if (Group.GroupActor is not ActorProxy actor) return;
+        if (AnimKeys is not { Count: > 0 }) return;
+        if (Group?.GroupActor is not ActorProxy actor) return;
 
         if (newTime < FirstAnimStart)
         {
@@ -419,7 +441,7 @@ public partial class InterpTrackAnimControl
         }
         float animLength = anim.SequenceLength - current.AnimStartOffset - current.AnimEndOffset;
         float animEnd = anim.SequenceLength - current.AnimEndOffset;
-        float animTime = (newTime - current.StartTime) * current.AnimPlayRate;
+        float animTime = MathF.Max(0f, newTime - current.StartTime) * current.AnimPlayRate;
         float animPos;
         if (animLength <= 0)
         {
@@ -428,32 +450,32 @@ public partial class InterpTrackAnimControl
         else if (current.bReverse)
         {
             animPos = animEnd - animTime;
-            if (animPos < current.AnimStartOffset)
+            if (animPos < current.AnimStartOffset || animPos > animEnd)
             {
                 if (current.bLooping)
                 {
-                    animPos = animEnd - (animTime % animLength);
+                    float wrapped = ((animTime % animLength) + animLength) % animLength;
+                    animPos = animEnd - wrapped;
                 }
                 else
                 {
-                    //set to start
-                    animPos = current.AnimStartOffset;
+                    animPos = Math.Clamp(animPos, current.AnimStartOffset, animEnd);
                 }
             }
         }
         else
         {
             animPos = current.AnimStartOffset + animTime;
-            if (animPos > animEnd)
+            if (animPos > animEnd || animPos < current.AnimStartOffset)
             {
                 if (current.bLooping)
                 {
-                    animPos = current.AnimStartOffset + (animTime % animLength);
+                    float wrapped = ((animTime % animLength) + animLength) % animLength;
+                    animPos = current.AnimStartOffset + wrapped;
                 }
                 else
                 {
-                    //set to end
-                    animPos = animEnd;
+                    animPos = Math.Clamp(animPos, current.AnimStartOffset, animEnd);
                 }
             }
         }

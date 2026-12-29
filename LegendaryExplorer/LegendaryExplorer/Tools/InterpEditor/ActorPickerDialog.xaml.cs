@@ -24,18 +24,20 @@ public partial class ActorPickerDialog : Window
     private ActorPickerDialog(LevelEditor.LevelEditor levelEditor)
     {
         InitializeComponent();
-        _actorsView = CollectionViewSource.GetDefaultView(levelEditor.Actors);
+        var viewSource = new CollectionViewSource { Source = levelEditor.Actors };
+        _actorsView = viewSource.View;
         _actorsView.Filter = FilterActor;
         ActorGrid.ItemsSource = _actorsView;
+        Closed += (_, _) => _actorsView.Filter = null;
     }
 
     private bool FilterActor(object obj) =>
         obj is ActorProxy a && (
             string.IsNullOrEmpty(_searchText)
-            || a.DisplayText.Contains(_searchText, StringComparison.OrdinalIgnoreCase)
-            || a.Export.ClassName.Contains(_searchText, StringComparison.OrdinalIgnoreCase)
-            || a.OwningFileName.Contains(_searchText, StringComparison.OrdinalIgnoreCase)
-            || a.Tag.Instanced.Contains(_searchText, StringComparison.OrdinalIgnoreCase));
+            || a.DisplayText?.Contains(_searchText, StringComparison.OrdinalIgnoreCase) == true
+            || a.Export?.ClassName?.Contains(_searchText, StringComparison.OrdinalIgnoreCase) == true
+            || a.OwningFileName?.Contains(_searchText, StringComparison.OrdinalIgnoreCase) == true
+            || a.Tag.Instanced?.Contains(_searchText, StringComparison.OrdinalIgnoreCase) == true);
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {

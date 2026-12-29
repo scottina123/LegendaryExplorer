@@ -35,12 +35,13 @@ namespace LegendaryExplorer.Tools.InterpEditor
             var groupsProp = props.GetProp<ArrayProperty<ObjectProperty>>("InterpGroups");
             if (groupsProp != null)
             {
+                var groups = new List<InterpGroup>(groupsProp.Count);
                 foreach (var groupExport in groupsProp.Where(prop => pcc.IsUExport(prop.Value)).Select(prop => pcc.GetUExport(prop.Value)))
                 {
-                    var group = new InterpGroup(groupExport);
-                    Groups.Add(group);
-                    group.Parent = this;
+                    var group = new InterpGroup(groupExport) { Parent = this };
+                    groups.Add(group);
                 }
+                Groups.ReplaceAll(groups);
             }
         }
 
@@ -64,30 +65,41 @@ namespace LegendaryExplorer.Tools.InterpEditor
         public InterpGroup(ExportEntry export)
         {
             Export = export;
-            GroupName = Export.GetProperty<NameProperty>("GroupName")?.Value.Instanced ?? Export.ObjectName.Instanced;
+            var props = Export.GetProperties();
+            GroupName = props.GetProp<NameProperty>("GroupName")?.Value.Instanced ?? Export.ObjectName.Instanced;
 
-            if (Export.GetProperty<StructProperty>("GroupColor") is { } colorStruct)
+            if (props.GetProp<StructProperty>("GroupColor") is { } colorStruct)
             {
                 var color = CommonStructs.GetColor(colorStruct);
                 GroupColor = Color.FromArgb(color.A, color.R, color.G, color.B);
             }
 
-            RefreshTracks();
+            RefreshTracks(props);
         }
 
-        public void RefreshTracks()
+        public void RefreshTracks() => RefreshTracks(Export.GetProperties());
+
+        private void RefreshTracks(PropertyCollection props)
         {
-            Tracks.ClearEx();
-            var tracksProp = Export.GetProperty<ArrayProperty<ObjectProperty>>("InterpTracks");
+            var tracksProp = props.GetProp<ArrayProperty<ObjectProperty>>("InterpTracks");
             if (tracksProp != null)
             {
-                var trackExports = tracksProp.Where(prop => Export.FileRef.IsUExport(prop.Value)).Select(prop => Export.FileRef.GetUExport(prop.Value));
-                foreach (ExportEntry trackExport in trackExports)
+                var tracks = new List<InterpTrack>(tracksProp.Count);
+                foreach (ObjectProperty prop in tracksProp)
                 {
+                    if (!Export.FileRef.TryGetUExport(prop.Value, out ExportEntry trackExport))
+                    {
+                        continue;
+                    }
                     InterpTrack track = InterpTrack.CreateInterpTrackForExport(trackExport);
                     track.Group = this;
-                    Tracks.Add(track);
+                    tracks.Add(track);
                 }
+                Tracks.ReplaceAll(tracks);
+            }
+            else
+            {
+                Tracks.ClearEx();
             }
         }
 
@@ -112,13 +124,14 @@ namespace LegendaryExplorer.Tools.InterpEditor
         /// <returns>StrRef ID if found, null otherwise</returns>
         public int? TryGetStrRefId()
         {
-            return Tracks.Select(t => t.Export.GetProperty<IntProperty>("m_nStrRefID")?.Value)
+            return Tracks.OfType<BioInterpTrack>()
+                .Select(t => t.Export.GetProperty<IntProperty>("m_nStrRefID")?.Value)
                 .FirstOrDefault(i => i != null);
         }
 
         public int ShiftTrackTimes(float timeOffset)
         {
-            if (timeOffset == 0)
+            if (timeOffset == 0 || !float.IsFinite(timeOffset))
             {
                 return 0;
             }
@@ -216,10 +229,6 @@ namespace LegendaryExplorer.Tools.InterpEditor
                 if (trackExport.IsA("SFXInterpTrackToggleBase"))
                 {
                     secondaryArrayName = "m_aToggleKeyData";
-                }
-                else if (trackExport.IsA("BioEvtSysTrackDOF"))
-                {
-                    secondaryArrayName = "m_aDOFData";
                 }
                 else if (trackExport.IsA("BioEvtSysTrackInterrupt"))
                 {
@@ -330,16 +339,21 @@ namespace LegendaryExplorer.Tools.InterpEditor
             }
             else
             {
-                throw new FormatException($"Unknown Track Type: {trackExport.ClassName}");
+                return new UnknownInterpTrack(trackExport);
             }
         }
 
         protected InterpTrack(ExportEntry export)
         {
             Export = export;
+            RefreshTrackTitle();
+            LoadTrack();
+        }
+
+        public void RefreshTrackTitle()
+        {
             TrackTitle = Export.GetProperty<StrProperty>("TrackTitle")?.Value ?? Export.ObjectName.Instanced;
             ResolveOwnerInTrackTitle();
-            LoadTrack();
         }
 
         /// <summary>
@@ -418,7 +432,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public static int ShiftTimeProperties(ExportEntry export, float timeOffset)
         {
-            if (export is null || timeOffset == 0)
+            if (export is null || timeOffset == 0 || !float.IsFinite(timeOffset))
             {
                 return 0;
             }
@@ -454,7 +468,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public static int ShiftTimePropertiesUnderExport(ExportEntry rootExport, float timeOffset)
         {
-            if (rootExport is null || timeOffset == 0)
+            if (rootExport is null || timeOffset == 0 || !float.IsFinite(timeOffset))
             {
                 return 0;
             }
@@ -495,6 +509,40 @@ namespace LegendaryExplorer.Tools.InterpEditor
         }
 
         #region Key Manipulation Helpers
+        protected static float GetFloatOrDefault(StructProperty structProp, string propName) =>
+            structProp?.GetProp<FloatProperty>(propName)?.Value ?? 0f;
+
+        protected static void SetOrAddFloat(StructProperty structProp, string propName, float value)
+        {
+            if (structProp is null) return;
+            if (structProp.GetProp<FloatProperty>(propName) is { } floatProp)
+            {
+                floatProp.Value = value;
+            }
+            else
+            {
+                structProp.Properties.AddOrReplaceProp(new FloatProperty(value, propName));
+            }
+        }
+
+        protected static void MoveElementSafely<T>(ArrayProperty<T> list, int fromIndex, int toIndex) where T : Property
+        {
+            if (list is null || fromIndex < 0 || fromIndex >= list.Count)
+            {
+                return;
+            }
+
+            int clampedTo = Math.Clamp(toIndex, 0, list.Count - 1);
+            if (fromIndex == clampedTo)
+            {
+                return;
+            }
+
+            T item = list[fromIndex];
+            list.RemoveAt(fromIndex);
+            list.Insert(clampedTo, item);
+        }
+
         /// <summary>
         /// Generates a StructProperty with default values for insertion into an array.
         /// Uses the Unreal object info database to look up the struct type and its defaults.
@@ -502,6 +550,10 @@ namespace LegendaryExplorer.Tools.InterpEditor
         protected static StructProperty GenerateDefaultStruct(MEGame game, string arrayPropName, string containingClassName)
         {
             PropertyInfo p = GlobalUnrealObjectInfo.GetPropertyInfo(game, arrayPropName, containingClassName);
+            if (p is null || string.IsNullOrEmpty(p.Reference))
+            {
+                return null;
+            }
             string typeName = p.Reference;
             PropertyCollection props = GlobalUnrealObjectInfo.getDefaultStructValue(game, typeName, true, null);
             return new StructProperty(typeName, props, isImmutable: GlobalUnrealObjectInfo.IsImmutable(typeName, game));
@@ -512,14 +564,17 @@ namespace LegendaryExplorer.Tools.InterpEditor
         /// </summary>
         protected void InsertKeyInArray(string arrayPropName, float time, string timePropName, string containingClassName)
         {
+            if (!float.IsFinite(time)) return;
+            var element = GenerateDefaultStruct(Export.Game, arrayPropName, containingClassName);
+            if (element is null) return;
+
             var props = Export.GetProperties();
             var array = props.GetProp<ArrayProperty<StructProperty>>(arrayPropName);
             if (array == null)
             {
                 props.Add(array = new ArrayProperty<StructProperty>(arrayPropName));
             }
-            var element = GenerateDefaultStruct(Export.Game, arrayPropName, containingClassName);
-            element.GetProp<FloatProperty>(timePropName).Value = time;
+            SetOrAddFloat(element, timePropName, time);
             int index = FindSortedInsertionIndex(array, time, timePropName);
             array.Insert(index, element);
             Export.WriteProperties(props);
@@ -531,18 +586,28 @@ namespace LegendaryExplorer.Tools.InterpEditor
         /// </summary>
         protected void InsertKeyInNestedArray(string outerPropName, string arrayPropName, float time, string timePropName, string containingClassName)
         {
+            if (!float.IsFinite(time)) return;
+            var element = GenerateDefaultStruct(Export.Game, arrayPropName, containingClassName);
+            if (element is null) return;
+
             var props = Export.GetProperties();
             var outer = props.GetProp<StructProperty>(outerPropName);
-            var array = outer?.GetProp<ArrayProperty<StructProperty>>(arrayPropName);
-            if (array != null)
+            if (outer == null)
             {
-                var element = GenerateDefaultStruct(Export.Game, arrayPropName, containingClassName);
-                element.GetProp<FloatProperty>(timePropName).Value = time;
-                int index = FindSortedInsertionIndex(array, time, timePropName);
-                array.Insert(index, element);
-                Export.WriteProperties(props);
-                LoadTrack();
+                outer = new StructProperty(containingClassName, new PropertyCollection(), outerPropName);
+                props.Add(outer);
             }
+            var array = outer.GetProp<ArrayProperty<StructProperty>>(arrayPropName);
+            if (array == null)
+            {
+                array = new ArrayProperty<StructProperty>(arrayPropName);
+                outer.Properties.Add(array);
+            }
+            SetOrAddFloat(element, timePropName, time);
+            int index = FindSortedInsertionIndex(array, time, timePropName);
+            array.Insert(index, element);
+            Export.WriteProperties(props);
+            LoadTrack();
         }
 
         /// <summary>
@@ -550,14 +615,18 @@ namespace LegendaryExplorer.Tools.InterpEditor
         /// </summary>
         protected void InsertKeyInArrayWithSecondary(string arrayPropName, float time, string timePropName, string containingClassName, string secondaryArrayPropName)
         {
+            if (!float.IsFinite(time)) return;
+            var element = GenerateDefaultStruct(Export.Game, arrayPropName, containingClassName);
+            var secondaryElement = GenerateDefaultStruct(Export.Game, secondaryArrayPropName, containingClassName);
+            if (element is null || secondaryElement is null) return;
+
             var props = Export.GetProperties();
             var array = props.GetProp<ArrayProperty<StructProperty>>(arrayPropName);
             if (array == null)
             {
                 props.Add(array = new ArrayProperty<StructProperty>(arrayPropName));
             }
-            var element = GenerateDefaultStruct(Export.Game, arrayPropName, containingClassName);
-            element.GetProp<FloatProperty>(timePropName).Value = time;
+            SetOrAddFloat(element, timePropName, time);
             int index = FindSortedInsertionIndex(array, time, timePropName);
             array.Insert(index, element);
 
@@ -566,8 +635,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
             {
                 props.Add(secondary = new ArrayProperty<StructProperty>(secondaryArrayPropName));
             }
-            var secondaryElement = GenerateDefaultStruct(Export.Game, secondaryArrayPropName, containingClassName);
-            secondary.Insert(index, secondaryElement);
+            secondary.Insert(Math.Min(index, secondary.Count), secondaryElement);
 
             Export.WriteProperties(props);
             LoadTrack();
@@ -578,6 +646,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
         /// </summary>
         protected void DeleteKeyFromArray(string arrayPropName, int keyIndex)
         {
+            if (keyIndex < 0) return;
             var props = Export.GetProperties();
             var array = props.GetProp<ArrayProperty<StructProperty>>(arrayPropName);
             if (array != null && keyIndex < array.Count)
@@ -593,6 +662,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
         /// </summary>
         protected void DeleteKeyFromArrayWithSecondary<TSecondaryElement>(string arrayPropName, int keyIndex, string secondaryArrayName) where TSecondaryElement : Property
         {
+            if (keyIndex < 0) return;
             var props = Export.GetProperties();
             var array = props.GetProp<ArrayProperty<StructProperty>>(arrayPropName);
             if (array != null && keyIndex < array.Count)
@@ -613,6 +683,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
         /// </summary>
         protected void DeleteKeyFromNestedArray(string outerPropName, string arrayPropName, int keyIndex)
         {
+            if (keyIndex < 0) return;
             var props = Export.GetProperties();
             var outer = props.GetProp<StructProperty>(outerPropName);
             var array = outer?.GetProp<ArrayProperty<StructProperty>>(arrayPropName);
@@ -632,7 +703,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
         {
             for (int i = 0; i < array.Count; i++)
             {
-                if (array[i].GetProp<FloatProperty>(timePropName).Value > time)
+                if (GetFloatOrDefault(array[i], timePropName) > time)
                     return i;
             }
             return array.Count;
@@ -644,12 +715,13 @@ namespace LegendaryExplorer.Tools.InterpEditor
         /// </summary>
         protected void UpdateTimeInArray(string arrayPropName, int keyIndex, float newTime, string timePropName)
         {
+            if (keyIndex < 0 || !float.IsFinite(newTime)) return;
             var props = Export.GetProperties();
             var array = props.GetProp<ArrayProperty<StructProperty>>(arrayPropName);
             if (array != null && keyIndex < array.Count)
             {
                 var element = array[keyIndex];
-                element.GetProp<FloatProperty>(timePropName).Value = newTime;
+                SetOrAddFloat(element, timePropName, newTime);
                 array.RemoveAt(keyIndex);
                 int newIndex = FindSortedInsertionIndex(array, newTime, timePropName);
                 array.Insert(newIndex, element);
@@ -663,18 +735,19 @@ namespace LegendaryExplorer.Tools.InterpEditor
         /// </summary>
         protected void UpdateTimeInArrayWithSecondary<TSecondaryElement>(string arrayPropName, int keyIndex, float newTime, string timePropName, string secondaryArrayPropName) where TSecondaryElement : Property
         {
+            if (keyIndex < 0 || !float.IsFinite(newTime)) return;
             var props = Export.GetProperties();
             var array = props.GetProp<ArrayProperty<StructProperty>>(arrayPropName);
             if (array != null && keyIndex < array.Count)
             {
                 var element = array[keyIndex];
-                element.GetProp<FloatProperty>(timePropName).Value = newTime;
+                SetOrAddFloat(element, timePropName, newTime);
                 array.RemoveAt(keyIndex);
                 int newIndex = FindSortedInsertionIndex(array, newTime, timePropName);
                 array.Insert(newIndex, element);
 
                 var secondary = props.GetProp<ArrayProperty<TSecondaryElement>>(secondaryArrayPropName);
-                secondary.MoveElement(keyIndex, newIndex);
+                MoveElementSafely(secondary, keyIndex, newIndex);
 
                 Export.WriteProperties(props);
                 LoadTrack();
@@ -687,13 +760,14 @@ namespace LegendaryExplorer.Tools.InterpEditor
         /// </summary>
         protected void UpdateTimeInNestedArray(string outerPropName, string arrayPropName, int keyIndex, float newTime, string timePropName)
         {
+            if (keyIndex < 0 || !float.IsFinite(newTime)) return;
             var props = Export.GetProperties();
             var outer = props.GetProp<StructProperty>(outerPropName);
             var array = outer?.GetProp<ArrayProperty<StructProperty>>(arrayPropName);
             if (array != null && keyIndex < array.Count)
             {
                 var element = array[keyIndex];
-                element.GetProp<FloatProperty>(timePropName).Value = newTime;
+                SetOrAddFloat(element, timePropName, newTime);
                 array.RemoveAt(keyIndex);
                 int newIndex = FindSortedInsertionIndex(array, newTime, timePropName);
                 array.Insert(newIndex, element);
@@ -718,6 +792,18 @@ namespace LegendaryExplorer.Tools.InterpEditor
         }
     }
 
+    public class UnknownInterpTrack : InterpTrack
+    {
+        public UnknownInterpTrack(ExportEntry export) : base(export)
+        {
+        }
+
+        public override void LoadTrack() => Keys.ClearEx();
+        public override void UpdateKeyTime(int keyIndex, float newTime) { }
+        public override void DeleteKey(int keyIndex) { }
+        public override void InsertKey(float time) { }
+    }
+
     public class BioInterpTrack : InterpTrack
     {
         public string SecondaryArrayName { get; set; }
@@ -729,16 +815,21 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var trackKeys = Export.GetProperty<ArrayProperty<StructProperty>>("m_aTrackKeys");
             if (trackKeys != null)
             {
+                var keys = new List<Key>(trackKeys.Count);
                 int i = 0;
                 foreach (StructProperty bioTrackKey in trackKeys)
                 {
-                    var fTime = bioTrackKey.GetProp<FloatProperty>("fTime");
-                    Keys.Add(new Key(fTime, index: i++, parentTrack: this));
+                    float fTime = GetFloatOrDefault(bioTrackKey, "fTime");
+                    keys.Add(new Key(fTime, index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
@@ -750,7 +841,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
                 return;
             }
 
-            UpdateTimeInArrayWithSecondary<StrProperty>("m_aTrackKeys", keyIndex, newTime, "fTime", SecondaryArrayName);
+            UpdateTimeInArrayWithSecondary<StructProperty>("m_aTrackKeys", keyIndex, newTime, "fTime", SecondaryArrayName);
         }
 
         public override void DeleteKey(int keyIndex)
@@ -761,7 +852,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
                 return;
             }
 
-            DeleteKeyFromArrayWithSecondary<StrProperty>("m_aTrackKeys", keyIndex, SecondaryArrayName);
+            DeleteKeyFromArrayWithSecondary<StructProperty>("m_aTrackKeys", keyIndex, SecondaryArrayName);
         }
 
         public override void InsertKey(float time)
@@ -790,29 +881,34 @@ namespace LegendaryExplorer.Tools.InterpEditor
         }
 
         public override void UpdateKeyTime(int keyIndex, float newTime) =>
-            UpdateTimeInArrayWithSecondary<StructProperty>("m_aTrackKeys", keyIndex, newTime, "fTime", SecondaryArrayName);
+            UpdateTimeInArrayWithSecondary<StrProperty>("m_aTrackKeys", keyIndex, newTime, "fTime", SecondaryArrayName);
 
         public override void DeleteKey(int keyIndex) =>
-            DeleteKeyFromArrayWithSecondary<StructProperty>("m_aTrackKeys", keyIndex, SecondaryArrayName);
+            DeleteKeyFromArrayWithSecondary<StrProperty>("m_aTrackKeys", keyIndex, SecondaryArrayName);
 
         public override void InsertKey(float time)
         {
+            if (!float.IsFinite(time)) return;
+            var element = GenerateDefaultStruct(Export.Game, "m_aTrackKeys", Export.ClassName);
+            if (element is null) return;
+
             var props = Export.GetProperties();
             var array = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys");
-            if (array != null)
+            if (array == null)
             {
-                var element = GenerateDefaultStruct(Export.Game, "m_aTrackKeys", Export.ClassName);
-                element.GetProp<FloatProperty>("fTime").Value = time;
-                int index = FindSortedInsertionIndex(array, time, "fTime");
-                array.Insert(index, element);
-                var secondary = props.GetProp<ArrayProperty<StrProperty>>(SecondaryArrayName);
-                if (secondary != null)
-                {
-                    secondary.Insert(index, new StrProperty(""));
-                }
-                Export.WriteProperties(props);
-                LoadTrack();
+                props.Add(array = new ArrayProperty<StructProperty>("m_aTrackKeys"));
             }
+            SetOrAddFloat(element, "fTime", time);
+            int index = FindSortedInsertionIndex(array, time, "fTime");
+            array.Insert(index, element);
+            var secondary = props.GetProp<ArrayProperty<StrProperty>>(SecondaryArrayName);
+            if (secondary == null)
+            {
+                props.Add(secondary = new ArrayProperty<StrProperty>(SecondaryArrayName));
+            }
+            secondary.Insert(Math.Min(index, secondary.Count), new StrProperty(""));
+            Export.WriteProperties(props);
+            LoadTrack();
         }
     }
 
@@ -824,15 +920,22 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var floatTrackProp = Export.GetProperty<StructProperty>("FloatTrack");
             if (floatTrackProp?.GetProp<ArrayProperty<StructProperty>>("Points") is { } pointsArray)
             {
+                var keys = new List<Key>(pointsArray.Count);
                 int i = 0;
                 foreach (var curvePoint in pointsArray)
                 {
-                    Keys.Add(new Key(curvePoint.GetProp<FloatProperty>("InVal"), curvePoint.GetProp<FloatProperty>("OutVal").Value.ToString(), index: i++, parentTrack: this));
+                    float inVal = GetFloatOrDefault(curvePoint, "InVal");
+                    float outVal = GetFloatOrDefault(curvePoint, "OutVal");
+                    keys.Add(new Key(inVal, outVal.ToString(), index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
@@ -853,18 +956,28 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var vectorTrackProp = Export.GetProperty<StructProperty>("VectorTrack");
             if (vectorTrackProp?.GetProp<ArrayProperty<StructProperty>>("Points") is { } pointsArray)
             {
+                var keys = new List<Key>(pointsArray.Count);
                 int i = 0;
                 foreach (var curvePoint in pointsArray)
                 {
-                    (float x, float y, float z) = CommonStructs.GetVector3(curvePoint.GetProp<StructProperty>("OutVal"));
-                    Keys.Add(new Key(curvePoint.GetProp<FloatProperty>("InVal"), $"X={x},Y={y},Z={z}", index: i++, parentTrack: this));
+                    StructProperty outVal = curvePoint.GetProp<StructProperty>("OutVal");
+                    string tooltip = outVal != null
+                        ? FormatVector3(CommonStructs.GetVector3(outVal))
+                        : "X=0,Y=0,Z=0";
+                    keys.Add(new Key(GetFloatOrDefault(curvePoint, "InVal"), tooltip, index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
+
+        private static string FormatVector3(Vector3 v) => $"X={v.X},Y={v.Y},Z={v.Z}";
 
         public override void UpdateKeyTime(int keyIndex, float newTime) =>
             UpdateTimeInNestedArray("VectorTrack", "Points", keyIndex, newTime, "InVal");
@@ -883,45 +996,51 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var props = Export.GetProperties();
             var vectorTrackProp = props.GetProp<StructProperty>("VectorTrack");
             var sounds = props.GetProp<ArrayProperty<StructProperty>>("Sounds");
             if (vectorTrackProp?.GetProp<ArrayProperty<StructProperty>>("Points") is { } points)
             {
+                var keys = new List<Key>(points.Count);
                 int keyindex = 0;
                 foreach (var curvePoint in points)
                 {
-                    int? soundUIndex = sounds?.Count > keyindex ? sounds?[keyindex].GetProp<ObjectProperty>("Sound")?.Value : null;
+                    int? soundUIndex = sounds?.Count > keyindex ? sounds[keyindex].GetProp<ObjectProperty>("Sound")?.Value : null;
                     string tooltip = null;
                     if (soundUIndex.HasValue && Export.FileRef.TryGetEntry(soundUIndex.Value, out var entry))
                     {
                         tooltip = $"Sound: {entry.FullPath}\n" +
-                                  $"Volume: {sounds?[keyindex].GetProp<FloatProperty>("Volume")?.Value}\n" +
-                                  $"Pitch: {sounds?[keyindex].GetProp<FloatProperty>("Pitch")?.Value}\n" +
-                                  $"Length: {sounds?[keyindex].GetProp<FloatProperty>("Time")?.Value}";
+                                  $"Volume: {sounds[keyindex].GetProp<FloatProperty>("Volume")?.Value}\n" +
+                                  $"Pitch: {sounds[keyindex].GetProp<FloatProperty>("Pitch")?.Value}\n" +
+                                  $"Length: {sounds[keyindex].GetProp<FloatProperty>("Time")?.Value}";
                     }
-                    Keys.Add(new Key(curvePoint.GetProp<FloatProperty>("InVal"), tooltip, index: keyindex, parentTrack: this));
+                    keys.Add(new Key(GetFloatOrDefault(curvePoint, "InVal"), tooltip, index: keyindex, parentTrack: this));
                     keyindex++;
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
         public override void UpdateKeyTime(int keyIndex, float newTime)
         {
+            if (keyIndex < 0 || !float.IsFinite(newTime)) return;
             var props = Export.GetProperties();
             var vectorTrack = props.GetProp<StructProperty>("VectorTrack");
             var points = vectorTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
             if (points != null && keyIndex < points.Count)
             {
                 var element = points[keyIndex];
-                element.GetProp<FloatProperty>("InVal").Value = newTime;
+                SetOrAddFloat(element, "InVal", newTime);
                 points.RemoveAt(keyIndex);
                 int newIndex = FindSortedInsertionIndex(points, newTime, "InVal");
                 points.Insert(newIndex, element);
 
                 var sounds = props.GetProp<ArrayProperty<StructProperty>>("Sounds");
-                sounds.MoveElement(keyIndex, newIndex);
+                MoveElementSafely(sounds, keyIndex, newIndex);
 
                 Export.WriteProperties(props);
                 LoadTrack();
@@ -930,6 +1049,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void DeleteKey(int keyIndex)
         {
+            if (keyIndex < 0) return;
             var props = Export.GetProperties();
             var vectorTrack = props.GetProp<StructProperty>("VectorTrack");
             var points = vectorTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
@@ -946,26 +1066,42 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void InsertKey(float time)
         {
+            if (!float.IsFinite(time)) return;
+            var element = GenerateDefaultStruct(Export.Game, "Points", "InterpCurveVector");
+            if (element is null) return;
+
             var props = Export.GetProperties();
             var vectorTrack = props.GetProp<StructProperty>("VectorTrack");
-            var points = vectorTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
-            if (points != null)
+            if (vectorTrack == null)
             {
-                var element = GenerateDefaultStruct(Export.Game, "Points", "InterpCurveVector");
-                element.GetProp<FloatProperty>("InVal").Value = time;
-                int index = FindSortedInsertionIndex(points, time, "InVal");
-                points.Insert(index, element);
-
-                var sounds = props.GetProp<ArrayProperty<StructProperty>>("Sounds");
-                if (sounds != null)
-                {
-                    var soundElement = GenerateDefaultStruct(Export.Game, "Sounds", Export.ClassName);
-                    sounds.Insert(index, soundElement);
-                }
-
-                Export.WriteProperties(props);
-                LoadTrack();
+                vectorTrack = new StructProperty("InterpCurveVector", new PropertyCollection(), "VectorTrack");
+                props.Add(vectorTrack);
             }
+            var points = vectorTrack.GetProp<ArrayProperty<StructProperty>>("Points");
+            if (points == null)
+            {
+                points = new ArrayProperty<StructProperty>("Points");
+                vectorTrack.Properties.Add(points);
+            }
+
+            SetOrAddFloat(element, "InVal", time);
+            int index = FindSortedInsertionIndex(points, time, "InVal");
+            points.Insert(index, element);
+
+            var sounds = props.GetProp<ArrayProperty<StructProperty>>("Sounds");
+            if (sounds == null)
+            {
+                sounds = new ArrayProperty<StructProperty>("Sounds");
+                props.Add(sounds);
+            }
+            var soundElement = GenerateDefaultStruct(Export.Game, "Sounds", Export.ClassName);
+            if (soundElement != null)
+            {
+                sounds.Insert(Math.Min(index, sounds.Count), soundElement);
+            }
+
+            Export.WriteProperties(props);
+            LoadTrack();
         }
     }
     public class InterpTrackEvent : InterpTrack
@@ -976,15 +1112,20 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var trackKeys = Export.GetProperty<ArrayProperty<StructProperty>>("EventTrack");
             if (trackKeys != null)
             {
+                var keys = new List<Key>(trackKeys.Count);
                 int i = 0;
                 foreach (var trackKey in trackKeys)
                 {
-                    Keys.Add(new Key(trackKey.GetProp<FloatProperty>("Time"), trackKey.GetProp<NameProperty>("EventName")?.Value.Instanced, index: i++, parentTrack: this));
+                    keys.Add(new Key(GetFloatOrDefault(trackKey, "Time"), trackKey.GetProp<NameProperty>("EventName")?.Value.Instanced, index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
@@ -1005,15 +1146,20 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var trackKeys = Export.GetProperty<ArrayProperty<StructProperty>>("TrackKeys");
             if (trackKeys != null)
             {
+                var keys = new List<Key>(trackKeys.Count);
                 int i = 0;
                 foreach (var trackKey in trackKeys)
                 {
-                    Keys.Add(new Key(trackKey.GetProp<FloatProperty>("Time"), $"{trackKey.GetProp<IntProperty>("ClipIDNumber")?.Value}", index: i++, parentTrack: this));
+                    keys.Add(new Key(GetFloatOrDefault(trackKey, "Time"), $"{trackKey.GetProp<IntProperty>("ClipIDNumber")?.Value}", index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
@@ -1034,15 +1180,20 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var trackKeys = Export.GetProperty<ArrayProperty<StructProperty>>("FaceFXSeqs");
             if (trackKeys != null)
             {
+                var keys = new List<Key>(trackKeys.Count);
                 int i = 0;
                 foreach (StructProperty trackKey in trackKeys)
                 {
-                    Keys.Add(new Key(trackKey.GetProp<FloatProperty>("StartTime"), trackKey.GetProp<StrProperty>("FaceFXSeqName")?.Value, index: i++, parentTrack: this));
+                    keys.Add(new Key(GetFloatOrDefault(trackKey, "StartTime"), trackKey.GetProp<StrProperty>("FaceFXSeqName")?.Value, index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
@@ -1063,15 +1214,20 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var trackKeys = Export.GetProperty<ArrayProperty<StructProperty>>("AnimSeqs");
             if (trackKeys != null)
             {
+                var keys = new List<Key>(trackKeys.Count);
                 int i = 0;
                 foreach (var trackKey in trackKeys)
                 {
-                    Keys.Add(new Key(trackKey.GetProp<FloatProperty>("StartTime"), index: i++, parentTrack: this));
+                    keys.Add(new Key(GetFloatOrDefault(trackKey, "StartTime"), trackKey.GetProp<NameProperty>("AnimSeqName")?.Value.Instanced, index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
@@ -1092,37 +1248,42 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
-            var lookupstruct = Export.GetProperty<StructProperty>("LookupTrack");
-            if (lookupstruct != null)
+            var props = Export.GetProperties();
+            var lookupstruct = props.GetProp<StructProperty>("LookupTrack");
+            if (lookupstruct?.GetProp<ArrayProperty<StructProperty>>("Points") is { } trackKeys)
             {
-                var trackKeys = lookupstruct.GetProp<ArrayProperty<StructProperty>>("Points"); //on lookuptrack
-
-                var posTrack = Export.GetProperty<StructProperty>("PosTrack");
+                var posTrack = props.GetProp<StructProperty>("PosTrack");
                 var points = posTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
-                if (trackKeys != null)
+                var keys = new List<Key>(trackKeys.Count);
+                int keyindex = 0;
+                foreach (var trackKey in trackKeys)
                 {
-                    int keyindex = 0;
-                    foreach (var trackKey in trackKeys)
+                    string tooltip = null;
+                    if (points != null && points.Count > keyindex)
                     {
-                        string tooltip = null;
-                        if (points != null && points.Count > keyindex)
+                        StructProperty vector = points[keyindex].GetProp<StructProperty>("OutVal");
+                        if (vector != null)
                         {
-                            StructProperty vector = points[keyindex].GetProp<StructProperty>("OutVal");
                             (float x, float y, float z) = CommonStructs.GetVector3(vector);
                             tooltip = $"X={x},Y={y},Z={z}";
                         }
-
-                        var time = trackKey.GetProp<FloatProperty>("Time");
-                        Keys.Add(new Key(time, tooltip, index: keyindex, parentTrack: this));
-                        keyindex++;
                     }
+
+                    float time = GetFloatOrDefault(trackKey, "Time");
+                    keys.Add(new Key(time, tooltip, index: keyindex, parentTrack: this));
+                    keyindex++;
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
         public override void UpdateKeyTime(int keyIndex, float newTime)
         {
+            if (keyIndex < 0 || !float.IsFinite(newTime)) return;
             var props = Export.GetProperties();
             var lookupTrack = props.GetProp<StructProperty>("LookupTrack");
             var posTrack = props.GetProp<StructProperty>("PosTrack");
@@ -1132,33 +1293,36 @@ namespace LegendaryExplorer.Tools.InterpEditor
             if (lookupPoints != null && keyIndex < lookupPoints.Count)
             {
                 var element = lookupPoints[keyIndex];
-                element.GetProp<FloatProperty>("Time").Value = newTime;
+                SetOrAddFloat(element, "Time", newTime);
                 lookupPoints.RemoveAt(keyIndex);
                 int newIndex = FindSortedInsertionIndex(lookupPoints, newTime, "Time");
                 lookupPoints.Insert(newIndex, element);
 
                 // Move corresponding elements in synchronized tracks
                 var posPoints = posTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
-                posPoints.MoveElement(keyIndex, newIndex);
-                if (posPoints != null && newIndex < posPoints.Count)
+                if (posPoints != null && keyIndex < posPoints.Count)
                 {
-                    posPoints[newIndex].GetProp<FloatProperty>("InVal").Value = newTime;
+                    MoveElementSafely(posPoints, keyIndex, newIndex);
+                    int targetPosIdx = Math.Clamp(newIndex, 0, posPoints.Count - 1);
+                    SetOrAddFloat(posPoints[targetPosIdx], "InVal", newTime);
                 }
 
                 var eulerPoints = eulerTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
-                eulerPoints.MoveElement(keyIndex, newIndex);
-                if (eulerPoints != null && newIndex < eulerPoints.Count)
+                if (eulerPoints != null && keyIndex < eulerPoints.Count)
                 {
-                    eulerPoints[newIndex].GetProp<FloatProperty>("InVal").Value = newTime;
+                    MoveElementSafely(eulerPoints, keyIndex, newIndex);
+                    int targetEulerIdx = Math.Clamp(newIndex, 0, eulerPoints.Count - 1);
+                    SetOrAddFloat(eulerPoints[targetEulerIdx], "InVal", newTime);
                 }
-            }
 
-            Export.WriteProperties(props);
-            LoadTrack();
+                Export.WriteProperties(props);
+                LoadTrack();
+            }
         }
 
         public override void DeleteKey(int keyIndex)
         {
+            if (keyIndex < 0) return;
             var props = Export.GetProperties();
             var lookupTrack = props.GetProp<StructProperty>("LookupTrack");
             var posTrack = props.GetProp<StructProperty>("PosTrack");
@@ -1168,12 +1332,16 @@ namespace LegendaryExplorer.Tools.InterpEditor
             var posPoints = posTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
             var eulerPoints = eulerTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
 
-            if (lookupPoints != null && keyIndex < lookupPoints.Count) lookupPoints.RemoveAt(keyIndex);
-            if (posPoints != null && keyIndex < posPoints.Count) posPoints.RemoveAt(keyIndex);
-            if (eulerPoints != null && keyIndex < eulerPoints.Count) eulerPoints.RemoveAt(keyIndex);
+            bool modified = false;
+            if (lookupPoints != null && keyIndex < lookupPoints.Count) { lookupPoints.RemoveAt(keyIndex); modified = true; }
+            if (posPoints != null && keyIndex < posPoints.Count) { posPoints.RemoveAt(keyIndex); modified = true; }
+            if (eulerPoints != null && keyIndex < eulerPoints.Count) { eulerPoints.RemoveAt(keyIndex); modified = true; }
 
-            Export.WriteProperties(props);
-            LoadTrack();
+            if (modified)
+            {
+                Export.WriteProperties(props);
+                LoadTrack();
+            }
         }
 
         public CameraOrigin? GetCameraOriginNearestTime(float time)
@@ -1189,10 +1357,10 @@ namespace LegendaryExplorer.Tools.InterpEditor
             }
 
             int nearestIndex = 0;
-            float nearestDistance = Math.Abs(lookupPoints[0].GetProp<FloatProperty>("Time").Value - time);
+            float nearestDistance = Math.Abs(GetFloatOrDefault(lookupPoints[0], "Time") - time);
             for (int i = 1; i < count; i++)
             {
-                float distance = Math.Abs(lookupPoints[i].GetProp<FloatProperty>("Time").Value - time);
+                float distance = Math.Abs(GetFloatOrDefault(lookupPoints[i], "Time") - time);
                 if (distance < nearestDistance)
                 {
                     nearestDistance = distance;
@@ -1200,8 +1368,10 @@ namespace LegendaryExplorer.Tools.InterpEditor
                 }
             }
 
-            Vector3 location = CommonStructs.GetVector3(posPoints[nearestIndex].GetProp<StructProperty>("OutVal"));
-            Vector3 rotation = CommonStructs.GetVector3(eulerPoints[nearestIndex].GetProp<StructProperty>("OutVal"));
+            StructProperty posOut = posPoints[nearestIndex].GetProp<StructProperty>("OutVal");
+            StructProperty rotOut = eulerPoints[nearestIndex].GetProp<StructProperty>("OutVal");
+            Vector3 location = posOut != null ? CommonStructs.GetVector3(posOut) : Vector3.Zero;
+            Vector3 rotation = rotOut != null ? CommonStructs.GetVector3(rotOut) : Vector3.Zero;
             return new CameraOrigin(location, rotation);
         }
 
@@ -1329,35 +1499,59 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void InsertKey(float time)
         {
+            if (!float.IsFinite(time)) return;
+            var lookupElement = GenerateDefaultStruct(Export.Game, "Points", "InterpLookupTrack");
+            var posElement = GenerateDefaultStruct(Export.Game, "Points", "InterpCurveVector");
+            var eulerElement = GenerateDefaultStruct(Export.Game, "Points", "InterpCurveVector");
+            if (lookupElement is null || posElement is null || eulerElement is null) return;
+
             var props = Export.GetProperties();
             var lookupTrack = props.GetProp<StructProperty>("LookupTrack");
-            var posTrack = props.GetProp<StructProperty>("PosTrack");
-            var eulerTrack = props.GetProp<StructProperty>("EulerTrack");
-
-            var lookupPoints = lookupTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
-            if (lookupPoints != null)
+            if (lookupTrack == null)
             {
-                var lookupElement = GenerateDefaultStruct(Export.Game, "Points", "InterpLookupTrack");
-                lookupElement.GetProp<FloatProperty>("Time").Value = time;
-                int index = FindSortedInsertionIndex(lookupPoints, time, "Time");
-                lookupPoints.Insert(index, lookupElement);
-
-                var posPoints = posTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
-                if (posPoints != null)
-                {
-                    var posElement = GenerateDefaultStruct(Export.Game, "Points", "InterpCurveVector");
-                    posElement.GetProp<FloatProperty>("InVal").Value = time;
-                    posPoints.Insert(index, posElement);
-                }
-
-                var eulerPoints = eulerTrack?.GetProp<ArrayProperty<StructProperty>>("Points");
-                if (eulerPoints != null)
-                {
-                    var eulerElement = GenerateDefaultStruct(Export.Game, "Points", "InterpCurveVector");
-                    eulerElement.GetProp<FloatProperty>("InVal").Value = time;
-                    eulerPoints.Insert(index, eulerElement);
-                }
+                lookupTrack = new StructProperty("InterpLookupTrack", new PropertyCollection(), "LookupTrack");
+                props.Add(lookupTrack);
             }
+            var lookupPoints = lookupTrack.GetProp<ArrayProperty<StructProperty>>("Points");
+            if (lookupPoints == null)
+            {
+                lookupPoints = new ArrayProperty<StructProperty>("Points");
+                lookupTrack.Properties.Add(lookupPoints);
+            }
+
+            SetOrAddFloat(lookupElement, "Time", time);
+            int index = FindSortedInsertionIndex(lookupPoints, time, "Time");
+            lookupPoints.Insert(index, lookupElement);
+
+            var posTrack = props.GetProp<StructProperty>("PosTrack");
+            if (posTrack == null)
+            {
+                posTrack = new StructProperty("InterpCurveVector", new PropertyCollection(), "PosTrack");
+                props.Add(posTrack);
+            }
+            var posPoints = posTrack.GetProp<ArrayProperty<StructProperty>>("Points");
+            if (posPoints == null)
+            {
+                posPoints = new ArrayProperty<StructProperty>("Points");
+                posTrack.Properties.Add(posPoints);
+            }
+            SetOrAddFloat(posElement, "InVal", time);
+            posPoints.Insert(Math.Min(index, posPoints.Count), posElement);
+
+            var eulerTrack = props.GetProp<StructProperty>("EulerTrack");
+            if (eulerTrack == null)
+            {
+                eulerTrack = new StructProperty("InterpCurveVector", new PropertyCollection(), "EulerTrack");
+                props.Add(eulerTrack);
+            }
+            var eulerPoints = eulerTrack.GetProp<ArrayProperty<StructProperty>>("Points");
+            if (eulerPoints == null)
+            {
+                eulerPoints = new ArrayProperty<StructProperty>("Points");
+                eulerTrack.Properties.Add(eulerPoints);
+            }
+            SetOrAddFloat(eulerElement, "InVal", time);
+            eulerPoints.Insert(Math.Min(index, eulerPoints.Count), eulerElement);
 
             Export.WriteProperties(props);
             LoadTrack();
@@ -1371,15 +1565,20 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var trackKeys = Export.GetProperty<ArrayProperty<StructProperty>>("VisibilityTrack");
             if (trackKeys != null)
             {
+                var keys = new List<Key>(trackKeys.Count);
                 int i = 0;
                 foreach (var trackKey in trackKeys)
                 {
-                    Keys.Add(new Key(trackKey.GetProp<FloatProperty>("Time"), index: i++, parentTrack: this));
+                    keys.Add(new Key(GetFloatOrDefault(trackKey, "Time"), index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
@@ -1400,15 +1599,20 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var trackKeys = Export.GetProperty<ArrayProperty<StructProperty>>("ToggleTrack");
             if (trackKeys != null)
             {
+                var keys = new List<Key>(trackKeys.Count);
                 int i = 0;
                 foreach (var trackKey in trackKeys)
                 {
-                    Keys.Add(new Key(trackKey.GetProp<FloatProperty>("Time"), index: i++, parentTrack: this));
+                    keys.Add(new Key(GetFloatOrDefault(trackKey, "Time"), index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
@@ -1429,15 +1633,20 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var trackKeys = Export.GetProperty<ArrayProperty<StructProperty>>("WwiseEvents");
             if (trackKeys != null)
             {
+                var keys = new List<Key>(trackKeys.Count);
                 int i = 0;
                 foreach (var trackKey in trackKeys)
                 {
-                    Keys.Add(new Key(trackKey.GetProp<FloatProperty>("Time"), index: i++, parentTrack: this));
+                    keys.Add(new Key(GetFloatOrDefault(trackKey, "Time"), index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
@@ -1458,15 +1667,21 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var trackKeys = Export.GetProperty<ArrayProperty<StructProperty>>("CutTrack");
             if (trackKeys != null)
             {
+                var keys = new List<Key>(trackKeys.Count);
                 int i = 0;
                 foreach (var trackKey in trackKeys)
                 {
-                    Keys.Add(new Key(trackKey.GetProp<FloatProperty>("Time"), trackKey.GetProp<NameProperty>("TargetCamGroup").Value.Name, index: i++, parentTrack: this));
+                    string targetCamGroup = trackKey.GetProp<NameProperty>("TargetCamGroup")?.Value.Instanced;
+                    keys.Add(new Key(GetFloatOrDefault(trackKey, "Time"), targetCamGroup, index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
 
@@ -1482,6 +1697,7 @@ namespace LegendaryExplorer.Tools.InterpEditor
         public void ReplaceCuts(IReadOnlyList<MulticamDirectorKey> cuts)
         {
             PropertyInfo cutTrackInfo = GlobalUnrealObjectInfo.GetPropertyInfo(Export.Game, "CutTrack", "InterpTrackDirector");
+            if (cutTrackInfo is null) return;
             var cutTrack = new ArrayProperty<StructProperty>("CutTrack");
             foreach (MulticamDirectorKey cut in cuts.OrderBy(cut => cut.TimeOffset))
             {
@@ -1513,18 +1729,29 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
-            var trackKeys = Export.GetProperty<ArrayProperty<StructProperty>>("m_aTrackKeys");
-            var subtitleData = Export.GetProperty<ArrayProperty<StructProperty>>("m_aSubtitleData");
+            var props = Export.GetProperties();
+            var trackKeys = props.GetProp<ArrayProperty<StructProperty>>("m_aTrackKeys");
+            var subtitleData = props.GetProp<ArrayProperty<StructProperty>>("m_aSubtitleData");
             if (trackKeys != null)
             {
+                var keys = new List<Key>(trackKeys.Count);
                 int keyindex = 0;
                 foreach (var trackKey in trackKeys)
                 {
-                    int strRef = subtitleData?[keyindex]?.GetProp<IntProperty>("nStrRefID");
-                    Keys.Add(new Key(trackKey.GetProp<FloatProperty>("fTime"), TLKManagerWPF.GlobalFindStrRefbyID(strRef, Export.FileRef), index: keyindex, parentTrack: this));
+                    string tooltip = null;
+                    if (subtitleData != null && keyindex < subtitleData.Count
+                        && subtitleData[keyindex].GetProp<IntProperty>("nStrRefID") is { } strRefProp)
+                    {
+                        tooltip = TLKManagerWPF.GlobalFindStrRefbyID(strRefProp.Value, Export.FileRef);
+                    }
+                    keys.Add(new Key(GetFloatOrDefault(trackKey, "fTime"), tooltip, index: keyindex, parentTrack: this));
                     keyindex++;
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
     }
@@ -1537,16 +1764,20 @@ namespace LegendaryExplorer.Tools.InterpEditor
 
         public override void LoadTrack()
         {
-            Keys.ClearEx();
             var trackKeys = Export.GetProperty<ArrayProperty<StructProperty>>("m_aTrackKeys");
-            var gestureData = Export.GetProperty<ArrayProperty<StructProperty>>("m_aGestures");
             if (trackKeys != null)
             {
+                var keys = new List<Key>(trackKeys.Count);
                 int i = 0;
                 foreach (var trackKey in trackKeys)
                 {
-                    Keys.Add(new Key(trackKey.GetProp<FloatProperty>("fTime"), index: i++, parentTrack: this));
+                    keys.Add(new Key(GetFloatOrDefault(trackKey, "fTime"), index: i++, parentTrack: this));
                 }
+                Keys.ReplaceAll(keys);
+            }
+            else
+            {
+                Keys.ClearEx();
             }
         }
     }

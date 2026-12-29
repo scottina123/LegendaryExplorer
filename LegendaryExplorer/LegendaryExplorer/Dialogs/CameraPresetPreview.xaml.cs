@@ -128,6 +128,7 @@ public partial class CameraPresetPreview : UserControl, IDisposable, IActorEdito
     private bool _disposed;
     private Vector3 _sceneOrigin;
     private MulticamCameraPreset _multicamPreset;
+    private MulticamDirectorKey[] _sortedMulticamDirectorKeys = [];
     private IReadOnlyDictionary<string, IReadOnlyList<GeneratedCameraKey>> _multicamKeys;
     private readonly Dictionary<string, InterpCurve<Vector3>> _multicamPositionCurves = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, InterpCurve<Vector3>> _multicamRotationCurves = new(StringComparer.OrdinalIgnoreCase);
@@ -297,10 +298,12 @@ public partial class CameraPresetPreview : UserControl, IDisposable, IActorEdito
         _renderContext.RenderScene += RenderScene;
         _renderContext.UpdateScene += UpdateScene;
         _renderContext.RightClickViewport += ShowViewportContextMenu;
-        _renderContext.RightClickActor += _ => ShowViewportContextMenu();
+        _renderContext.RightClickActor += OnRightClickActor;
         SceneViewer.Context = _renderContext;
         PreviewOptionsControl.DataContext = this;
     }
+
+    private void OnRightClickActor(ActorProxy _) => ShowViewportContextMenu();
 
     private bool SetRenderOption(ref bool field, bool value)
     {
@@ -643,6 +646,9 @@ public partial class CameraPresetPreview : UserControl, IDisposable, IActorEdito
         _multicamPositionCurves.Clear();
         _multicamRotationCurves.Clear();
         _multicamFovCurves.Clear();
+        _sortedMulticamDirectorKeys = _multicamPreset?.DirectorKeys is { Count: > 0 }
+            ? _multicamPreset.DirectorKeys.OrderBy(key => key.TimeOffset).ToArray()
+            : [];
         if (_multicamPreset is null || _multicamKeys is null)
         {
             return;
@@ -724,10 +730,23 @@ public partial class CameraPresetPreview : UserControl, IDisposable, IActorEdito
 
     private void ApplyMulticamCamera(float time)
     {
-        MulticamDirectorKey activeCut = _multicamPreset.DirectorKeys
-            .Where(key => key.TimeOffset <= time)
-            .OrderBy(key => key.TimeOffset)
-            .LastOrDefault(_multicamPreset.DirectorKeys.OrderBy(key => key.TimeOffset).FirstOrDefault());
+        if (_sortedMulticamDirectorKeys.Length == 0 || _multicamKeys is null)
+        {
+            return;
+        }
+
+        MulticamDirectorKey activeCut = _sortedMulticamDirectorKeys[0];
+        for (int i = 1; i < _sortedMulticamDirectorKeys.Length; i++)
+        {
+            if (_sortedMulticamDirectorKeys[i].TimeOffset <= time)
+            {
+                activeCut = _sortedMulticamDirectorKeys[i];
+            }
+            else
+            {
+                break;
+            }
+        }
         if (!_multicamKeys.TryGetValue(activeCut.GroupName, out IReadOnlyList<GeneratedCameraKey> keys)
             || keys.Count == 0
             || !_multicamPositionCurves.TryGetValue(activeCut.GroupName, out InterpCurve<Vector3> positionCurve)
@@ -831,6 +850,7 @@ public partial class CameraPresetPreview : UserControl, IDisposable, IActorEdito
         _renderContext.RenderScene -= RenderScene;
         _renderContext.UpdateScene -= UpdateScene;
         _renderContext.RightClickViewport -= ShowViewportContextMenu;
+        _renderContext.RightClickActor -= OnRightClickActor;
         UnloadLevels();
         ClearActorModels();
         SceneViewer.Dispose();

@@ -324,11 +324,23 @@ internal static class StageBoneOriginResolver
     }
 
     private static IReadOnlyDictionary<string, CameraOrigin> ResolveStageNodeOrigins(IEnumerable<BoneOption> bones,
-        CameraOrigin stageOrigin, PackageCache cache) => bones
-        .GroupBy(option => option.Bone.Name.Instanced, StringComparer.OrdinalIgnoreCase)
-        .ToDictionary(group => group.Key,
-            group => ResolveBoneOrigin(group.First().Mesh, group.First().Index, stageOrigin, cache),
-            StringComparer.OrdinalIgnoreCase);
+        CameraOrigin stageOrigin, PackageCache cache)
+    {
+        var origins = new Dictionary<string, CameraOrigin>(StringComparer.OrdinalIgnoreCase);
+        var boneTransformCache = new Dictionary<ExportEntry, Matrix4x4[]>();
+        Matrix4x4 stageTransform = BuildStageTransform(stageOrigin);
+        foreach (BoneOption option in bones)
+        {
+            string boneName = option.Bone.Name.Instanced;
+            if (origins.ContainsKey(boneName))
+            {
+                continue;
+            }
+            origins[boneName] = ResolveBoneOriginCached(option.Mesh, option.Index, stageOrigin, stageTransform,
+                boneTransformCache, cache);
+        }
+        return origins;
+    }
 
     private static IReadOnlyDictionary<string, StageCameraDefinition> ResolveStageCameras(ExportEntry stage,
         IReadOnlyList<BoneOption> bones, CameraOrigin stageOrigin, PackageCache cache,
@@ -337,6 +349,8 @@ internal static class StageBoneOriginResolver
         var cameras = new Dictionary<string, StageCameraDefinition>(StringComparer.OrdinalIgnoreCase);
         var resolvedCameraNames = new List<NameReference>();
         cameraNames = resolvedCameraNames;
+        var boneTransformCache = new Dictionary<ExportEntry, Matrix4x4[]>();
+        Matrix4x4 stageTransform = BuildStageTransform(stageOrigin);
 
         if (stage.Game.IsGame3())
         {
@@ -352,7 +366,8 @@ internal static class StageBoneOriginResolver
                     continue;
                 }
 
-                CameraOrigin boneOrigin = ResolveBoneOrigin(bone.Mesh, bone.Index, stageOrigin, cache);
+                CameraOrigin boneOrigin = ResolveBoneOriginCached(bone.Mesh, bone.Index, stageOrigin, stageTransform,
+                    boneTransformCache, cache);
                 StageCameraSettings settings = ResolveStageCameraSettings(propertyLayers);
                 CameraOrigin origin = ApplyStageCameraOffsets(boneOrigin, settings.HeightDelta,
                     settings.PitchDelta, settings.YawDelta);
@@ -385,7 +400,8 @@ internal static class StageBoneOriginResolver
                 continue;
             }
 
-            CameraOrigin boneOrigin = ResolveBoneOrigin(bone.Mesh, bone.Index, stageOrigin, cache);
+            CameraOrigin boneOrigin = ResolveBoneOriginCached(bone.Mesh, bone.Index, stageOrigin, stageTransform,
+                boneTransformCache, cache);
             CameraOrigin origin = ApplyStageCameraOffsets(boneOrigin, settings.HeightDelta,
                 settings.PitchDelta, settings.YawDelta);
             NameReference boneName = bone.Bone.Name;
@@ -929,18 +945,21 @@ internal static class StageBoneOriginResolver
               ?? actor.ObjectName.Instanced;
     }
 
-    private static CameraOrigin ResolveBoneOrigin(ExportEntry mesh, int boneIndex, CameraOrigin stageOrigin,
-        PackageCache cache)
+    private static Matrix4x4 BuildStageTransform(CameraOrigin stageOrigin) =>
+        Rotator.FromDegreesVector(stageOrigin.Rotation).ToRotationMatrix()
+        * Matrix4x4.CreateTranslation(stageOrigin.Location);
+
+    private static Matrix4x4[] ComputeAllBoneComponentTransforms(ExportEntry mesh, PackageCache cache)
     {
         SkeletalMesh skeletalMesh = ObjectBinary.From<SkeletalMesh>(mesh, cache);
         MeshBone[] bones = skeletalMesh?.RefSkeleton;
-        if (bones is null || boneIndex < 0 || boneIndex >= bones.Length)
+        if (bones is null || bones.Length == 0)
         {
-            return stageOrigin;
+            return [];
         }
 
-        var componentTransforms = new Matrix4x4[boneIndex + 1];
-        for (int index = 0; index <= boneIndex; index++)
+        var componentTransforms = new Matrix4x4[bones.Length];
+        for (int index = 0; index < bones.Length; index++)
         {
             MeshBone bone = bones[index];
             Matrix4x4 localTransform = Matrix4x4.CreateFromQuaternion(bone.Orientation)
@@ -949,13 +968,34 @@ internal static class StageBoneOriginResolver
                 ? localTransform * componentTransforms[bone.ParentIndex]
                 : localTransform;
         }
+        return componentTransforms;
+    }
 
-        Matrix4x4 stageTransform = Rotator.FromDegreesVector(stageOrigin.Rotation).ToRotationMatrix()
-                                   * Matrix4x4.CreateTranslation(stageOrigin.Location);
+    private static CameraOrigin ResolveBoneOriginCached(ExportEntry mesh, int boneIndex, CameraOrigin stageOrigin,
+        Matrix4x4 stageTransform, Dictionary<ExportEntry, Matrix4x4[]> boneTransformCache, PackageCache cache)
+    {
+        if (!boneTransformCache.TryGetValue(mesh, out Matrix4x4[] componentTransforms))
+        {
+            componentTransforms = ComputeAllBoneComponentTransforms(mesh, cache);
+            boneTransformCache[mesh] = componentTransforms;
+        }
+
+        if (boneIndex < 0 || boneIndex >= componentTransforms.Length)
+        {
+            return stageOrigin;
+        }
+
         Matrix4x4 worldTransform = componentTransforms[boneIndex] * stageTransform;
         Quaternion worldRotation = Quaternion.CreateFromRotationMatrix(worldTransform);
         return new CameraOrigin(worldTransform.Translation,
             Rotator.FromQuaternion(worldRotation).GetDegreesVector());
+    }
+
+    private static CameraOrigin ResolveBoneOrigin(ExportEntry mesh, int boneIndex, CameraOrigin stageOrigin,
+        PackageCache cache)
+    {
+        var cacheDict = new Dictionary<ExportEntry, Matrix4x4[]>();
+        return ResolveBoneOriginCached(mesh, boneIndex, stageOrigin, BuildStageTransform(stageOrigin), cacheDict, cache);
     }
 
     private static string ResolveVariableAttachment(IEntry linkedNode, PackageCache cache)
@@ -1031,7 +1071,6 @@ internal static class StageBoneOriginResolver
         {
             AddMeshesFromExport(descendant, cache, meshes, visited);
         }
-        AddMeshesFromExport(stage, cache, meshes, visited);
 
         var bones = new List<BoneOption>();
         foreach (ExportEntry mesh in meshes.OrderBy(entry => entry.InstancedFullPath, StringComparer.OrdinalIgnoreCase))
@@ -1066,18 +1105,14 @@ internal static class StageBoneOriginResolver
             meshes.Add(export);
         }
 
-        for (ExportEntry current = export; current is not null; current = ResolveExport(current.Archetype, cache))
+        var visitedArchetypes = new HashSet<ExportEntry>();
+        for (ExportEntry current = export; current is not null && visitedArchetypes.Add(current);
+             current = ResolveExport(current.Archetype, cache))
         {
             PropertyCollection properties = current.GetProperties();
-            ObjectProperty meshProperty = properties.GetProp<ObjectProperty>("SkeletalMesh");
-            ExportEntry mesh = meshProperty is null ? null : ResolveExport(meshProperty.ResolveToEntry(current.FileRef), cache);
-            if (mesh?.ClassName == "SkeletalMesh")
-            {
-                meshes.Add(mesh);
-            }
-
             foreach (ObjectProperty objectProperty in properties.OfType<ObjectProperty>())
             {
+                if (objectProperty.Value == 0) continue;
                 ExportEntry referenced = ResolveExport(objectProperty.ResolveToEntry(current.FileRef), cache);
                 if (referenced?.ClassName == "SkeletalMesh")
                 {
@@ -1091,10 +1126,12 @@ internal static class StageBoneOriginResolver
         }
     }
 
-    private static PropertyCollection GetPropertiesIncludingArchetypes(ExportEntry export, PackageCache cache)
+    internal static PropertyCollection GetPropertiesIncludingArchetypes(ExportEntry export, PackageCache cache)
     {
         PropertyCollection properties = export.GetProperties();
-        for (ExportEntry archetype = ResolveExport(export.Archetype, cache); archetype is not null;
+        var visitedArchetypes = new HashSet<ExportEntry> { export };
+        for (ExportEntry archetype = ResolveExport(export.Archetype, cache);
+             archetype is not null && visitedArchetypes.Add(archetype);
              archetype = ResolveExport(archetype.Archetype, cache))
         {
             foreach (Property property in archetype.GetProperties())
@@ -1132,7 +1169,12 @@ internal static class StageBoneOriginResolver
             return mountedPath;
         }
 
-        string siblingPath = Path.Combine(Path.GetDirectoryName(package.FilePath)!, baseFileName);
+        string dir = Path.GetDirectoryName(package.FilePath);
+        if (string.IsNullOrEmpty(dir))
+        {
+            return null;
+        }
+        string siblingPath = Path.Combine(dir, baseFileName);
         return File.Exists(siblingPath) ? siblingPath : null;
     }
 

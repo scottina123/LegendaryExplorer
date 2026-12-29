@@ -49,13 +49,18 @@ public static class SavedCameraPresetManager
         int added = 0;
         int replaced = 0;
         int skipped = 0;
+        var indexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < Presets.Count; i++)
+        {
+            indexByName.TryAdd(Presets[i].Name, i);
+        }
+
         foreach (CameraPreset importedPreset in importedPresets)
         {
             ValidatePreset(importedPreset);
-            int existingIndex = Presets.ToList().FindIndex(existing =>
-                string.Equals(existing.Name, importedPreset.Name, StringComparison.OrdinalIgnoreCase));
-            if (existingIndex < 0)
+            if (!indexByName.TryGetValue(importedPreset.Name, out int existingIndex))
             {
+                indexByName[importedPreset.Name] = Presets.Count;
                 Presets.Add(importedPreset);
                 added++;
             }
@@ -70,7 +75,10 @@ public static class SavedCameraPresetManager
             }
         }
 
-        Save();
+        if (added > 0 || replaced > 0)
+        {
+            Save();
+        }
         return (added, replaced, skipped);
     }
 
@@ -84,7 +92,7 @@ public static class SavedCameraPresetManager
             }
 
             var file = JsonConvert.DeserializeObject<SavedCameraPresetFile>(File.ReadAllText(path));
-            if (file is null || file.Version != CurrentVersion)
+            if (file is null || file.Version != CurrentVersion || file.Presets is null)
             {
                 return [];
             }
@@ -125,7 +133,9 @@ public static class SavedCameraPresetManager
             Version = CurrentVersion,
             Presets = presets.ToList()
         };
-        File.WriteAllText(path, JsonConvert.SerializeObject(file, Formatting.Indented));
+        string tempPath = path + ".tmp";
+        File.WriteAllText(tempPath, JsonConvert.SerializeObject(file, Formatting.Indented));
+        File.Move(tempPath, path, overwrite: true);
     }
 
     private static void ValidatePreset(CameraPreset preset)
@@ -140,7 +150,9 @@ public static class SavedCameraPresetManager
         preset is { IsSavedTrackMove: true }
         && !string.IsNullOrWhiteSpace(preset.Name)
         && preset.LocalKeys.All(key => float.IsFinite(key.TimeOffset)
-            && IsFinite(key.LocalPosition) && IsFinite(key.LocalRotation));
+            && IsFinite(key.LocalPosition) && IsFinite(key.LocalRotation)
+            && IsFinite(key.PositionArriveTangent) && IsFinite(key.PositionLeaveTangent)
+            && IsFinite(key.RotationArriveTangent) && IsFinite(key.RotationLeaveTangent));
 
     private static bool IsFinite(System.Numerics.Vector3 value) =>
         float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
@@ -193,14 +205,19 @@ public static class SavedMulticamCameraPresetManager
         int added = 0;
         int replaced = 0;
         int skipped = 0;
+        var indexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < Presets.Count; i++)
+        {
+            indexByName.TryAdd(Presets[i].Name, i);
+        }
+
         foreach (MulticamCameraPreset importedPreset in importedPresets)
         {
             ValidatePreset(importedPreset);
             MulticamCameraPreset preset = importedPreset with { IsBuiltIn = false };
-            int existingIndex = Presets.ToList().FindIndex(existing =>
-                string.Equals(existing.Name, preset.Name, StringComparison.OrdinalIgnoreCase));
-            if (existingIndex < 0)
+            if (!indexByName.TryGetValue(preset.Name, out int existingIndex))
             {
+                indexByName[preset.Name] = Presets.Count;
                 Presets.Add(preset);
                 added++;
             }
@@ -215,7 +232,10 @@ public static class SavedMulticamCameraPresetManager
             }
         }
 
-        Save();
+        if (added > 0 || replaced > 0)
+        {
+            Save();
+        }
         return (added, replaced, skipped);
     }
 
@@ -229,7 +249,7 @@ public static class SavedMulticamCameraPresetManager
             }
 
             var file = JsonConvert.DeserializeObject<SavedMulticamCameraPresetFile>(File.ReadAllText(path));
-            if (file is null || file.Version != CurrentVersion)
+            if (file is null || file.Version != CurrentVersion || file.Presets is null)
             {
                 return [];
             }
@@ -270,7 +290,9 @@ public static class SavedMulticamCameraPresetManager
             Version = CurrentVersion,
             Presets = presets.Select(preset => preset with { IsBuiltIn = false }).ToList()
         };
-        File.WriteAllText(path, JsonConvert.SerializeObject(file, Formatting.Indented));
+        string tempPath = path + ".tmp";
+        File.WriteAllText(tempPath, JsonConvert.SerializeObject(file, Formatting.Indented));
+        File.Move(tempPath, path, overwrite: true);
     }
 
     private static void ValidatePreset(MulticamCameraPreset preset)

@@ -137,8 +137,23 @@ public static class MulticamCameraPresetApplicator
         }
 
         ArrayProperty<StructProperty> lookupPoints = lookupTrack.GetProp<ArrayProperty<StructProperty>>("Points");
+        if (lookupPoints is null)
+        {
+            lookupPoints = new ArrayProperty<StructProperty>("Points");
+            lookupTrack.Properties.Add(lookupPoints);
+        }
         ArrayProperty<StructProperty> positionPoints = positionTrack.GetProp<ArrayProperty<StructProperty>>("Points");
+        if (positionPoints is null)
+        {
+            positionPoints = new ArrayProperty<StructProperty>("Points");
+            positionTrack.Properties.Add(positionPoints);
+        }
         ArrayProperty<StructProperty> rotationPoints = rotationTrack.GetProp<ArrayProperty<StructProperty>>("Points");
+        if (rotationPoints is null)
+        {
+            rotationPoints = new ArrayProperty<StructProperty>("Points");
+            rotationTrack.Properties.Add(rotationPoints);
+        }
         lookupPoints.Clear();
         positionPoints.Clear();
         rotationPoints.Clear();
@@ -173,6 +188,11 @@ public static class MulticamCameraPresetApplicator
             floatTrack = new InterpCurve<float>().ToStructProperty(fovTrack.Game, "FloatTrack");
         }
         ArrayProperty<StructProperty> points = floatTrack.GetProp<ArrayProperty<StructProperty>>("Points");
+        if (points is null)
+        {
+            points = new ArrayProperty<StructProperty>("Points");
+            floatTrack.Properties.Add(points);
+        }
         points.Clear();
         foreach (MulticamFovKey key in keys.OrderBy(key => key.TimeOffset))
         {
@@ -217,6 +237,12 @@ public static class MulticamCameraPresetCapture
     {
         preset = null;
         error = null;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            error = "Enter a name for the multicam preset.";
+            return false;
+        }
+
         if (directorTrack?.ClassName != "InterpTrackDirector" || interpData?.ClassName != "InterpData")
         {
             error = "Select a Director track that belongs to an InterpData.";
@@ -936,7 +962,7 @@ public static class CameraPresetGenerator
             GetLocalPosition(preset, t, distanceScale, out float distance, out float side, out float height);
             Vector3 location = origin.Location + forward * distance + right * side + up * height;
             Vector3 target = origin.Location + up * preset.LookAtHeight;
-            Vector3 rotation = LookAtRotation(location, target, origin.Rotation.X + preset.LocalRoll);
+            Vector3 rotation = LookAtRotation(location, target, origin.Rotation.X + preset.LocalRoll, origin.Rotation);
             rotation.Y += preset.LocalPitch;
             rotation.Z += preset.LocalYaw;
             keys.Add(new GeneratedCameraKey(preset.Duration * elapsedFraction, location, rotation, GetInterpolation(preset, t)));
@@ -958,7 +984,15 @@ public static class CameraPresetGenerator
         }
         if (pathFraction < 1f && cutoff > localKeys[^1].TimeOffset)
         {
-            int upperIndex = sourceKeys.ToList().FindIndex(key => key.TimeOffset > cutoff);
+            int upperIndex = -1;
+            for (int i = 0; i < sourceKeys.Count; i++)
+            {
+                if (sourceKeys[i].TimeOffset > cutoff)
+                {
+                    upperIndex = i;
+                    break;
+                }
+            }
             if (upperIndex > 0)
             {
                 CameraPresetLocalKey lower = sourceKeys[upperIndex - 1];
@@ -1030,7 +1064,7 @@ public static class CameraPresetGenerator
                 return progress[upperIndex];
             }
 
-            upperIndex = ~upperIndex;
+            upperIndex = Math.Clamp(~upperIndex, 1, cumulativeDistance.Length - 1);
             int lowerIndex = upperIndex - 1;
             float segmentLength = cumulativeDistance[upperIndex] - cumulativeDistance[lowerIndex];
             float segmentProgress = segmentLength > float.Epsilon
@@ -1127,9 +1161,15 @@ public static class CameraPresetGenerator
         return normalized * normalized * (3 - 2 * normalized);
     }
 
-    private static Vector3 LookAtRotation(Vector3 location, Vector3 target, float roll)
+    private static Vector3 LookAtRotation(Vector3 location, Vector3 target, float roll, Vector3 fallbackRotation)
     {
-        Vector3 direction = Vector3.Normalize(target - location);
+        Vector3 delta = target - location;
+        if (delta.LengthSquared() <= 1e-8f)
+        {
+            return new Vector3(roll, fallbackRotation.Y, fallbackRotation.Z);
+        }
+
+        Vector3 direction = Vector3.Normalize(delta);
         float pitch = MathF.Atan2(direction.Z, MathF.Sqrt(direction.X * direction.X + direction.Y * direction.Y));
         float yaw = MathF.Atan2(direction.Y, direction.X);
         return new Vector3(roll, RadiansToDegrees(pitch), RadiansToDegrees(yaw));
@@ -1258,11 +1298,18 @@ public static class CameraPresetTrackCapture
             return false;
         }
 
-        var lookupPoints = trackMove.GetProperty<StructProperty>("LookupTrack")?
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            error = "Enter a name for the saved camera preset.";
+            return false;
+        }
+
+        PropertyCollection properties = trackMove.GetProperties();
+        var lookupPoints = properties.GetProp<StructProperty>("LookupTrack")?
             .GetProp<ArrayProperty<StructProperty>>("Points");
-        var positionPoints = trackMove.GetProperty<StructProperty>("PosTrack")?
+        var positionPoints = properties.GetProp<StructProperty>("PosTrack")?
             .GetProp<ArrayProperty<StructProperty>>("Points");
-        var rotationPoints = trackMove.GetProperty<StructProperty>("EulerTrack")?
+        var rotationPoints = properties.GetProp<StructProperty>("EulerTrack")?
             .GetProp<ArrayProperty<StructProperty>>("Points");
         if (lookupPoints is not { Count: > 0 } || positionPoints is null || rotationPoints is null
             || lookupPoints.Count != positionPoints.Count || lookupPoints.Count != rotationPoints.Count)
