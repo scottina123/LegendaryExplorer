@@ -93,7 +93,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private readonly record struct TextureTfcMoveResult(int MovedCount, int FailedCount, List<EntryStringPair> Messages);
 
-        private const int SearchBatchSize = 512;
+        private const int SearchBatchSize = 4096;
+        private const int SearchYieldThresholdMs = 16;
 
         private CancellationTokenSource _entrySearchCancellationTokenSource;
 
@@ -2722,11 +2723,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private CancellationTokenSource TryBeginEntrySearch()
         {
-            if (_entrySearchCancellationTokenSource is not null)
-            {
-                return null;
-            }
-
+            CancelEntrySearch();
             _entrySearchCancellationTokenSource = new CancellationTokenSource();
             return _entrySearchCancellationTokenSource;
         }
@@ -2738,31 +2735,46 @@ namespace LegendaryExplorer.Tools.PackageEditor
             searchCancellation?.Cancel();
         }
 
-        private async Task<bool> ContinueEntrySearchAsync(
-            int numSearched,
+        private bool CanContinueEntrySearch(
             IMEPackage package,
             CurrentViewMode view,
             CancellationToken cancellationToken,
             TreeViewEntry treeRoot = null)
         {
-            bool canContinue = !cancellationToken.IsCancellationRequested
-                               && ReferenceEquals(Pcc, package)
-                               && CurrentView == view
-                               && (treeRoot is null
-                                   || AllTreeViewNodesX.Count > 0
-                                   && ReferenceEquals(AllTreeViewNodesX[0], treeRoot));
-            if (!canContinue || numSearched == 0 || numSearched % SearchBatchSize != 0)
-            {
-                return canContinue;
-            }
-
-            await Dispatcher.Yield(DispatcherPriority.Background);
             return !cancellationToken.IsCancellationRequested
                    && ReferenceEquals(Pcc, package)
                    && CurrentView == view
                    && (treeRoot is null
                        || AllTreeViewNodesX.Count > 0
                        && ReferenceEquals(AllTreeViewNodesX[0], treeRoot));
+        }
+
+        private async ValueTask<bool> ContinueEntrySearchAsync(
+            int numSearched,
+            Stopwatch batchTime,
+            IMEPackage package,
+            CurrentViewMode view,
+            CancellationToken cancellationToken,
+            TreeViewEntry treeRoot = null)
+        {
+            if (numSearched == 0 || (numSearched & (SearchBatchSize - 1)) != 0)
+            {
+                return true;
+            }
+
+            if (!CanContinueEntrySearch(package, view, cancellationToken, treeRoot))
+            {
+                return false;
+            }
+
+            if (batchTime.ElapsedMilliseconds < SearchYieldThresholdMs)
+            {
+                return true;
+            }
+
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            batchTime.Restart();
+            return CanContinueEntrySearch(package, view, cancellationToken, treeRoot);
         }
 
         private void EndEntrySearch(CancellationTokenSource searchCancellation)
@@ -2788,7 +2800,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     return null;
                 }
 
-                int childIndex = parent.Sublinks.IndexOf(current);
+                int childIndex = parent.VisibleSublinks.IndexOf(current);
                 if (childIndex < 0)
                 {
                     return null;
@@ -2814,26 +2826,28 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (!reverse)
             {
-                if (current.Sublinks.Count > 0)
+                ObservableCollectionExtended<TreeViewEntry> children = current.VisibleSublinks;
+                if (children.Count > 0)
                 {
                     stack.Add((current, 0));
-                    return current.Sublinks[0];
+                    return children[0];
                 }
 
                 while (stack.Count > 0)
                 {
                     var (parent, childIndex) = stack[^1];
+                    ObservableCollectionExtended<TreeViewEntry> siblings = parent.VisibleSublinks;
                     // If the tree mutated while yielding, resync the sibling index.
-                    if (childIndex >= parent.Sublinks.Count || !ReferenceEquals(parent.Sublinks[childIndex], current))
+                    if (childIndex >= siblings.Count || !ReferenceEquals(siblings[childIndex], current))
                     {
-                        childIndex = parent.Sublinks.IndexOf(current);
+                        childIndex = siblings.IndexOf(current);
                     }
 
                     int nextIndex = childIndex + 1;
-                    if (childIndex >= 0 && nextIndex < parent.Sublinks.Count)
+                    if (childIndex >= 0 && nextIndex < siblings.Count)
                     {
                         stack[^1] = (parent, nextIndex);
-                        return parent.Sublinks[nextIndex];
+                        return siblings[nextIndex];
                     }
 
                     stack.RemoveAt(stack.Count - 1);
@@ -2849,9 +2863,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             var (reverseParent, currentIndex) = stack[^1];
-            if (currentIndex >= reverseParent.Sublinks.Count || !ReferenceEquals(reverseParent.Sublinks[currentIndex], current))
+            ObservableCollectionExtended<TreeViewEntry> reverseSiblings = reverseParent.VisibleSublinks;
+            if (currentIndex >= reverseSiblings.Count || !ReferenceEquals(reverseSiblings[currentIndex], current))
             {
-                currentIndex = reverseParent.Sublinks.IndexOf(current);
+                currentIndex = reverseSiblings.IndexOf(current);
             }
 
             int previousSiblingIndex = currentIndex - 1;
@@ -2862,12 +2877,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             stack[^1] = (reverseParent, previousSiblingIndex);
-            TreeViewEntry previousNode = reverseParent.Sublinks[previousSiblingIndex];
-            while (previousNode.Sublinks.Count > 0)
+            TreeViewEntry previousNode = reverseSiblings[previousSiblingIndex];
+            while (previousNode.VisibleSublinks.Count > 0)
             {
-                int lastChildIndex = previousNode.Sublinks.Count - 1;
+                ObservableCollectionExtended<TreeViewEntry> nested = previousNode.VisibleSublinks;
+                int lastChildIndex = nested.Count - 1;
                 stack.Add((previousNode, lastChildIndex));
-                previousNode = previousNode.Sublinks[lastChildIndex];
+                previousNode = nested[lastChildIndex];
             }
 
             return previousNode;
@@ -2879,11 +2895,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             stack.Clear();
             TreeViewEntry node = root;
-            while (node.Sublinks.Count > 0)
+            while (node.VisibleSublinks.Count > 0)
             {
-                int lastIndex = node.Sublinks.Count - 1;
+                ObservableCollectionExtended<TreeViewEntry> nested = node.VisibleSublinks;
+                int lastIndex = nested.Count - 1;
                 stack.Add((node, lastIndex));
-                node = node.Sublinks[lastIndex];
+                node = nested[lastIndex];
             }
 
             return node;
@@ -2909,12 +2926,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
             TreeViewEntry searchAnchor = stack is not null ? selectedNode : treeRoot;
             stack ??= [];
             int numSearched = 0;
+            var batchTime = Stopwatch.StartNew();
 
             for (TreeViewEntry node = StepTreeWalk(searchAnchor, stack, reverse);
                  node is not null;
                  node = StepTreeWalk(node, stack, reverse))
             {
-                if (!await ContinueEntrySearchAsync(numSearched++, package, view, cancellationToken, treeRoot))
+                if (!await ContinueEntrySearchAsync(numSearched++, batchTime, package, view, cancellationToken, treeRoot))
                 {
                     return null;
                 }
@@ -2929,7 +2947,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             TreeViewEntry wrappedNode = reverse ? GetLastTreeNodeWithStack(treeRoot, stack) : treeRoot;
             while (wrappedNode is not null && !ReferenceEquals(wrappedNode, searchAnchor))
             {
-                if (!await ContinueEntrySearchAsync(numSearched++, package, view, cancellationToken, treeRoot))
+                if (!await ContinueEntrySearchAsync(numSearched++, batchTime, package, view, cancellationToken, treeRoot))
                 {
                     return null;
                 }
@@ -7921,6 +7939,11 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 CurrentView == CurrentViewMode.Exports && hasExportNonDataChanges ||
                 CurrentView == CurrentViewMode.Tree && (hasImportChanges || hasExportNonDataChanges))
             {
+                if (CurrentView == CurrentViewMode.Tree && (ShowOnlyEditedTreeViewItems || HasActiveLiveFilterForView(CurrentViewMode.Tree)))
+                {
+                    ApplyTreeViewEditedFilter();
+                }
+
                 RefreshView();
                 if (QueuedGotoNumber != 0 && GoToNumber(QueuedGotoNumber))
                 {
@@ -8578,6 +8601,38 @@ namespace LegendaryExplorer.Tools.PackageEditor
             GoToNumber(lastExport.UIndex);
         }
 
+        private void SelectAndRevealTreeNode(TreeViewEntry node)
+        {
+            if (node is null)
+            {
+                return;
+            }
+
+            node.IsProgramaticallySelecting = true;
+            if (!ReferenceEquals(SelectedItem, node))
+            {
+                SelectedItem = node;
+                return;
+            }
+
+            BringSelectedTreeNodeIntoView();
+        }
+
+        private void BringSelectedTreeNodeIntoView()
+        {
+            if (CurrentView != CurrentViewMode.Tree)
+            {
+                return;
+            }
+
+            var selectionBehavior = Interaction.GetBehaviors(LeftSide_TreeView)
+                .OfType<NodeTreeSelectionBehavior>().FirstOrDefault();
+            if (selectionBehavior is not null)
+            {
+                _ = selectionBehavior.BringSelectedItemIntoViewAsync();
+            }
+        }
+
         /// <summary>
         /// Selects the entry that corresponds to the given index
         /// </summary>
@@ -8613,8 +8668,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         if (GetTreeNodeIndex().TryGetValue(entryIndex, out TreeViewEntry selectNode)
                             && selectNode.Entry != null)
                         {
-                            selectNode.IsProgramaticallySelecting = true;
-                            SelectedItem = selectNode;
+                            SelectAndRevealTreeNode(selectNode);
                             return true;
                         }
 
@@ -9536,8 +9590,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         cancellationToken);
                     if (matchingNode is not null)
                     {
-                        matchingNode.IsProgramaticallySelecting = true;
-                        SelectedItem = matchingNode;
+                        SelectAndRevealTreeNode(matchingNode);
                     }
 
                     return;
@@ -9551,12 +9604,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     }
                     int index = LeftSide_ListView.SelectedIndex;
                     LoopFunc(ref index, count);
+                    var batchTime = Stopwatch.StartNew();
                     for (int numSearched = 0;
                          numSearched < count;
                          LoopFunc(ref index, count), numSearched++)
                     {
                         if (LeftSideList_ItemsSource.Count != count
-                            || !await ContinueEntrySearchAsync(numSearched, package, view, cancellationToken))
+                            || !await ContinueEntrySearchAsync(numSearched, batchTime, package, view, cancellationToken))
                         {
                             return;
                         }
@@ -9723,6 +9777,19 @@ namespace LegendaryExplorer.Tools.PackageEditor
             if (searchTerm.Length == 0 && !uiIndex.HasValue)
                 return;
 
+            // If live filtering is enabled and waiting on its typing debounce, apply it now
+            // so Enter searches the current filtered view instead of getting shifted 250ms later.
+            if (Settings.PackageEditor_LiveFiltering && _liveFilterCancellation is not null)
+            {
+                await UpdateLiveFilterAsync(debounce: false);
+                if (!ReferenceEquals(Pcc, package) || CurrentView != view)
+                {
+                    return;
+                }
+
+                start = LeftSide_ListView.SelectedIndex;
+            }
+
             CancellationTokenSource searchCancellation = TryBeginEntrySearch();
             if (searchCancellation is null)
             {
@@ -9730,6 +9797,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             CancellationToken cancellationToken = searchCancellation.Token;
+            bool searchTermMayMatchSuffix = searchTerm.Length > 0 && SearchTermMayMatchNumericSuffix(searchTerm);
 
             void LoopFunc(ref int integer, int count)
             {
@@ -9762,12 +9830,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         return;
                     }
                     LoopFunc(ref start, count);
+                    var batchTime = Stopwatch.StartNew();
                     for (int i = start, numSearched = 0;
                          numSearched < count;
                          LoopFunc(ref i, count), numSearched++)
                     {
                         if (LeftSideList_ItemsSource.Count != count
-                            || !await ContinueEntrySearchAsync(numSearched, package, view, cancellationToken))
+                            || !await ContinueEntrySearchAsync(numSearched, batchTime, package, view, cancellationToken))
                         {
                             return;
                         }
@@ -9790,19 +9859,20 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         return;
                     }
                     LoopFunc(ref start, count);
+                    var batchTime = Stopwatch.StartNew();
                     for (int i = start, numSearched = 0;
                          numSearched < count;
                          LoopFunc(ref i, count), numSearched++)
                     {
                         if (LeftSideList_ItemsSource.Count != count
-                            || !await ContinueEntrySearchAsync(numSearched, package, view, cancellationToken))
+                            || !await ContinueEntrySearchAsync(numSearched, batchTime, package, view, cancellationToken))
                         {
                             return;
                         }
 
                         if (LeftSideList_ItemsSource[i] is IEntry entry
                             && (!uiIndex.HasValue || MatchesObjectUiIndex(entry, uiIndex.Value))
-                            && (searchTerm.Length == 0 || entry.ObjectName.Instanced.Contains(searchTerm, StringComparison.InvariantCultureIgnoreCase)))
+                            && (searchTerm.Length == 0 || MatchesObjectName(entry.ObjectName, searchTerm, searchTermMayMatchSuffix)))
                         {
                             LeftSide_ListView.SelectedIndex = i;
                             LeftSide_ListView.ScrollIntoView(entry);
@@ -9821,16 +9891,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
                             && node.IsVisibleInTree
                             && MatchesLiveFilterForView(node.Entry, CurrentViewMode.Tree)
                             && (!uiIndex.HasValue || MatchesObjectUiIndex(node.Entry, uiIndex.Value))
-                            && (searchTerm.Length == 0 || node.Entry.ObjectName.Instanced.Contains(
-                                searchTerm,
-                                StringComparison.InvariantCultureIgnoreCase)),
+                            && (searchTerm.Length == 0 || MatchesObjectName(node.Entry.ObjectName, searchTerm, searchTermMayMatchSuffix)),
                         package,
                         view,
                         cancellationToken);
                     if (matchingNode is not null)
                     {
-                        matchingNode.IsProgramaticallySelecting = true;
-                        SelectedItem = matchingNode;
+                        SelectAndRevealTreeNode(matchingNode);
                     }
 
                     return;
@@ -9844,6 +9911,57 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
         private static bool MatchesObjectUiIndex(IEntry entry, int uiIndex) =>
             entry.ObjectName.Number == uiIndex;
+
+        internal static bool SearchTermMayMatchNumericSuffix(string searchTerm)
+        {
+            foreach (char c in searchTerm)
+            {
+                if (c == '_' || (c >= '0' && c <= '9'))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool MatchesObjectName(NameReference objectName, string searchTerm, bool searchTermMayMatchSuffix)
+        {
+            string baseName = objectName.Name;
+            if (baseName is null)
+            {
+                return false;
+            }
+
+            if (baseName.Contains(searchTerm, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (objectName.Number <= 0 || !searchTermMayMatchSuffix)
+            {
+                return false;
+            }
+
+            int instancedLength = objectName.GetInstancedLength();
+            if (instancedLength < searchTerm.Length)
+            {
+                return false;
+            }
+
+            if (instancedLength <= 256)
+            {
+                Span<char> buffer = stackalloc char[instancedLength];
+                baseName.AsSpan().CopyTo(buffer);
+                buffer[baseName.Length] = '_';
+                if (((uint)(objectName.Number - 1)).TryFormat(buffer[(baseName.Length + 1)..], out int written))
+                {
+                    return buffer[..(baseName.Length + 1 + written)].Contains(searchTerm.AsSpan(), StringComparison.OrdinalIgnoreCase);
+                }
+            }
+
+            return objectName.Instanced.Contains(searchTerm, StringComparison.OrdinalIgnoreCase);
+        }
 
         private static bool IsSupportedDroppedPackageFile(string path)
         {
@@ -11059,10 +11177,17 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             PreserveLiveFilterExpansion();
-            UpdateTreeViewEditedVisibility(AllTreeViewNodesX[0], new HashSet<TreeViewEntry>(), isRoot: true);
+            bool hasTreeLiveFilter = HasActiveLiveFilterForView(CurrentViewMode.Tree);
+            bool filterActive = ShowOnlyEditedTreeViewItems || hasTreeLiveFilter;
+            UpdateTreeViewEditedVisibility(AllTreeViewNodesX[0], new HashSet<TreeViewEntry>(), hasTreeLiveFilter, filterActive, isRoot: true);
         }
 
-        private bool UpdateTreeViewEditedVisibility(TreeViewEntry node, HashSet<TreeViewEntry> visited, bool isRoot = false)
+        private bool UpdateTreeViewEditedVisibility(
+            TreeViewEntry node,
+            HashSet<TreeViewEntry> visited,
+            bool hasTreeLiveFilter,
+            bool filterActive,
+            bool isRoot = false)
         {
             if (node is null || !visited.Add(node))
             {
@@ -11072,18 +11197,18 @@ namespace LegendaryExplorer.Tools.PackageEditor
             bool hasVisibleDescendant = false;
             foreach (TreeViewEntry child in node.Sublinks)
             {
-                hasVisibleDescendant |= UpdateTreeViewEditedVisibility(child, visited);
+                hasVisibleDescendant |= UpdateTreeViewEditedVisibility(child, visited, hasTreeLiveFilter, filterActive);
             }
 
-            bool isEditedEntry = IsEditedTreeEntry(node.Entry);
-            bool hasTreeLiveFilter = HasActiveLiveFilterForView(CurrentViewMode.Tree);
+            bool isEditedEntry = ShowOnlyEditedTreeViewItems && IsEditedTreeEntry(node.Entry);
 
             bool isVisible = isRoot
-                             || ((!ShowOnlyEditedTreeViewItems || isEditedEntry) && MatchesLiveFilterForView(node.Entry, CurrentViewMode.Tree))
+                             || ((!ShowOnlyEditedTreeViewItems || isEditedEntry) && (!hasTreeLiveFilter || MatchesLiveFilter(node.Entry)))
                              || hasVisibleDescendant;
             node.IsVisibleInTree = isVisible;
+            node.UpdateVisibleSublinks(filterActive);
 
-            if (ShowOnlyEditedTreeViewItems || hasTreeLiveFilter)
+            if (filterActive)
             {
                 node.IsExpanded = isRoot || hasVisibleDescendant;
             }

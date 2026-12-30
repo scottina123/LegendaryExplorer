@@ -221,6 +221,85 @@ namespace LegendaryExplorer.SharedUI
         /// List of entries that link to this node
         /// </summary>
         public ObservableCollectionExtended<TreeViewEntry> Sublinks { get; set; }
+
+        private ObservableCollectionExtended<TreeViewEntry> _visibleSublinks;
+
+        /// <summary>
+        /// Filtered child collection bound by virtualized tree views so hidden nodes do not
+        /// allocate collapsed containers. Returns <see cref="Sublinks"/> directly when unfiltered.
+        /// </summary>
+        public ObservableCollectionExtended<TreeViewEntry> VisibleSublinks => _visibleSublinks ?? Sublinks;
+
+        internal void UpdateVisibleSublinks(bool filterActive)
+        {
+            if (!filterActive)
+            {
+                if (_visibleSublinks is not null)
+                {
+                    _visibleSublinks = null;
+                    OnPropertyChanged(nameof(VisibleSublinks));
+                }
+                return;
+            }
+
+            int totalCount = Sublinks.Count;
+            int visibleCount = 0;
+            for (int i = 0; i < totalCount; i++)
+            {
+                if (Sublinks[i].IsVisibleInTree)
+                {
+                    visibleCount++;
+                }
+            }
+
+            if (visibleCount == totalCount)
+            {
+                if (_visibleSublinks is not null)
+                {
+                    _visibleSublinks = null;
+                    OnPropertyChanged(nameof(VisibleSublinks));
+                }
+                return;
+            }
+
+            var filtered = new List<TreeViewEntry>(visibleCount);
+            for (int i = 0; i < totalCount; i++)
+            {
+                TreeViewEntry child = Sublinks[i];
+                if (child.IsVisibleInTree)
+                {
+                    filtered.Add(child);
+                }
+            }
+
+            if (_visibleSublinks is null)
+            {
+                _visibleSublinks = new ObservableCollectionExtended<TreeViewEntry>(filtered);
+                OnPropertyChanged(nameof(VisibleSublinks));
+            }
+            else if (!HasSameSequence(_visibleSublinks, filtered))
+            {
+                _visibleSublinks.ReplaceAll(filtered);
+            }
+        }
+
+        private static bool HasSameSequence(IList<TreeViewEntry> existing, List<TreeViewEntry> updated)
+        {
+            if (existing.Count != updated.Count)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < updated.Count; i++)
+            {
+                if (!ReferenceEquals(existing[i], updated[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
         private readonly bool _alwaysShowSubText;
 
         /// <param name="alwaysShowSubText">Show entry metadata regardless of the Package Editor subtitle preference.</param>
@@ -1305,6 +1384,10 @@ namespace LegendaryExplorer.SharedUI
         {
             if (Sublinks.Count <= 1)
             {
+                if (_visibleSublinks is not null)
+                {
+                    UpdateVisibleSublinks(filterActive: true);
+                }
                 return;
             }
 
@@ -1379,6 +1462,10 @@ namespace LegendaryExplorer.SharedUI
             if (!preserveSelection)
             {
                 Sublinks.ReplaceAll(desiredOrder);
+                if (_visibleSublinks is not null)
+                {
+                    UpdateVisibleSublinks(filterActive: true);
+                }
                 return;
             }
 
@@ -1394,6 +1481,11 @@ namespace LegendaryExplorer.SharedUI
                     }
                 }
             }
+
+            if (_visibleSublinks is not null)
+            {
+                UpdateVisibleSublinks(filterActive: true);
+            }
         }
 
         private static int GetExportSortPriority(TreeViewEntry entry)
@@ -1405,6 +1497,7 @@ namespace LegendaryExplorer.SharedUI
         {
             _subTextVersion++;
             _cachedDisplayName = null;
+            _visibleSublinks = null;
             PackageRef = null;
             if (Entry is not null)
             {

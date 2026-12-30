@@ -181,4 +181,247 @@ public class PackageSearchNavigationTests
         }
         task.GetAwaiter().GetResult();
     }
+
+    [TestMethod]
+    public void MatchesObjectNameHandlesBaseNamesAndNumericSuffixes()
+    {
+        var unnumbered = new NameReference("BioEvtSysTrackProp", 0);
+        var numbered = new NameReference("BioEvtSysTrackProp", 5); // Instanced: BioEvtSysTrackProp_4
+
+        Assert.IsFalse(PackageEditorWindow.SearchTermMayMatchNumericSuffix("trackprop"));
+        Assert.IsTrue(PackageEditorWindow.SearchTermMayMatchNumericSuffix("prop_4"));
+        Assert.IsTrue(PackageEditorWindow.SearchTermMayMatchNumericSuffix("4"));
+
+        Assert.IsTrue(PackageEditorWindow.MatchesObjectName(unnumbered, "trackprop", false));
+        Assert.IsTrue(PackageEditorWindow.MatchesObjectName(numbered, "TRACKPROP", false));
+        Assert.IsTrue(PackageEditorWindow.MatchesObjectName(numbered, "prop_4", true));
+        Assert.IsTrue(PackageEditorWindow.MatchesObjectName(numbered, "_4", true));
+        Assert.IsFalse(PackageEditorWindow.MatchesObjectName(numbered, "_5", true));
+        Assert.IsFalse(PackageEditorWindow.MatchesObjectName(unnumbered, "_0", true));
+        Assert.IsFalse(PackageEditorWindow.MatchesObjectName(default, "anything", false));
+    }
+
+    [STATestMethod]
+    public void SearchRevealsAlreadySelectedExpandedAndLiveFilteredEntriesInVirtualizedTree()
+    {
+        typeof(Application).GetField("_resourceAssembly", BindingFlags.Static | BindingFlags.NonPublic)!
+            .SetValue(null, typeof(PackageEditorWindow).Assembly);
+        _ = Application.Current ?? new Application();
+        Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        Application.Current.Resources = (ResourceDictionary)Application.LoadComponent(
+            new Uri("/LegendaryExplorer;component/AppResources.xaml", UriKind.Relative));
+        SyntaxInfo.LoadFromSettings();
+
+        var settingsLoaded = typeof(Settings).GetField("Loaded", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object previousLoaded = settingsLoaded.GetValue(null);
+        bool previousLiveFiltering = Settings.PackageEditor_LiveFiltering;
+        bool previousSubText = Settings.PackageEditor_ShowTreeEntrySubText;
+        settingsLoaded.SetValue(null, false);
+        Settings.PackageEditor_LiveFiltering = false;
+        Settings.PackageEditor_ShowTreeEntrySubText = true;
+
+        using var package = MEPackageHandler.CreateMemoryEmptyPackage("VirtualizedSearchReveal.pcc", MEGame.LE3);
+        var world = package.CreateExport("TheWorld", "World", indexed: false);
+        var level = package.CreateExport("PersistentLevel", "Level", world, indexed: false);
+        var root = new TreeViewEntry(null, "VirtualizedSearchReveal") { IsExpanded = true, PackageRef = package };
+        var worldNode = new TreeViewEntry(world) { Parent = root };
+        var levelNode = new TreeViewEntry(level) { Parent = worldNode };
+        root.Sublinks.Add(worldNode);
+        worldNode.Sublinks.Add(levelNode);
+
+        // Add hundreds of variable-height siblings before Main_Sequence so virtualization is exercised.
+        const int LeadingSiblings = 600;
+        for (int i = 0; i < LeadingSiblings; i++)
+        {
+            var exp = package.CreateExport("StaticMeshActor", "StaticMeshActor", level, indexed: true);
+            if (i % 2 == 0)
+                exp.WriteProperty(new NameProperty($"LongTagNameForTestingVariableRowHeight_{i}", "Tag"));
+            else
+                exp.WriteProperties(new PropertyCollection());
+            levelNode.Sublinks.Add(new TreeViewEntry(exp) { Parent = levelNode });
+        }
+
+        var mainSeq = package.CreateExport("Main_Sequence", "Sequence", level, indexed: false);
+        mainSeq.WriteProperties(new PropertyCollection());
+        var mainSeqNode = new TreeViewEntry(mainSeq) { Parent = levelNode };
+        levelNode.Sublinks.Add(mainSeqNode);
+
+        TreeViewEntry target1Node = null;
+        TreeViewEntry target2Node = null;
+        for (int i = 0; i < 60; i++)
+        {
+            var interp = package.CreateExport("SeqAct_Interp", "SeqAct_Interp", mainSeq, indexed: true);
+            interp.WriteProperty(new StrProperty($"Long ObjName for SeqAct_Interp {i} wrapping onto multiple lines in the tree", "ObjName"));
+            var interpNode = new TreeViewEntry(interp) { Parent = mainSeqNode };
+            mainSeqNode.Sublinks.Add(interpNode);
+
+            var data = package.CreateExport("InterpData", "InterpData", interp, indexed: true);
+            data.WriteProperty(new StrProperty($"InterpData_{i} description text that also wraps across multiple lines", "ObjName"));
+            var dataNode = new TreeViewEntry(data) { Parent = interpNode };
+            interpNode.Sublinks.Add(dataNode);
+
+            for (int g = 0; g < 6; g++)
+            {
+                var grp = package.CreateExport("InterpGroup", "InterpGroup", data, indexed: true);
+                grp.WriteProperty(new NameProperty($"Group_{i}_{g}_LongActorName", "GroupName"));
+                var grpNode = new TreeViewEntry(grp) { Parent = dataNode };
+                dataNode.Sublinks.Add(grpNode);
+
+                for (int t = 0; t < 4; t++)
+                {
+                    bool isTarget = (i == 40 && g == 4 && t == 3) || (i == 55 && g == 5 && t == 3);
+                    var track = package.CreateExport(isTarget ? "BioEvtSysTrackProp" : "InterpTrackMove", "Object", grp, indexed: true);
+                    track.WriteProperties(new PropertyCollection());
+                    var trackNode = new TreeViewEntry(track) { Parent = grpNode };
+                    grpNode.Sublinks.Add(trackNode);
+                    if (i == 40 && g == 4 && t == 3) target1Node = trackNode;
+                    if (i == 55 && g == 5 && t == 3) target2Node = trackNode;
+                }
+            }
+        }
+
+        var window = new PackageEditorWindow(submitTelemetry: false, enableRecents: false)
+        {
+            ShowActivated = false, ShowInTaskbar = false, Left = -10000, Top = -10000,
+            Width = 1000, Height = 700
+        };
+        try
+        {
+            window.Show();
+            typeof(WPFBase).GetProperty(nameof(WPFBase.Pcc))!.SetValue(window, package);
+            window.AllTreeViewNodesX.Add(root);
+            typeof(PackageEditorWindow).GetMethod("RefreshView", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(window, null);
+            var tree = (TreeView)window.FindName("LeftSide_TreeView");
+            var search = (WatermarkTextBox)window.FindName("Search_TextBox");
+            Settle();
+            var scrollViewer = FindVisualChild<ScrollViewer>(tree);
+            Assert.IsNotNull(scrollViewer);
+
+            // 1. Deep search into collapsed branches reveals the header inside the viewport.
+            search.Text = "trackprop";
+            RunSearch();
+            AssertHeaderInViewport(target1Node, "Deep object search must select and scroll target1 into view.");
+
+            // 2. Next match search reveals target2 inside the viewport.
+            RunSearch();
+            AssertHeaderInViewport(target2Node, "Search next must select and scroll target2 into view.");
+
+            // 3. Searching an expanded parent whose subtree exceeds viewport height reveals its header.
+            var interpDataTarget = target2Node.Parent.Parent;
+            interpDataTarget.IsExpanded = true;
+            foreach (var group in interpDataTarget.Sublinks) group.IsExpanded = true;
+            Settle();
+            Assert.IsTrue(window.GoToNumber(target2Node.Entry.UIndex));
+            Settle();
+            search.Text = interpDataTarget.Entry.ObjectName.Instanced;
+            RunSearch();
+            AssertHeaderInViewport(interpDataTarget, "Searching an expanded node whose children are visible must bring its header into view.");
+
+            // 4. Re-searching a single match after scrolling away must still scroll it back into view.
+            search.Text = "Main_Sequence";
+            RunSearch();
+            AssertHeaderInViewport(mainSeqNode, "Initial single-match search must reveal Main_Sequence.");
+            scrollViewer.ScrollToTop();
+            Settle();
+            RunSearch();
+            AssertHeaderInViewport(mainSeqNode, "Re-searching an already-selected node after scrolling away must reveal it again.");
+
+            // 5. GoToNumber on an already-selected node after scrolling away must also reveal it.
+            scrollViewer.ScrollToTop();
+            Settle();
+            Assert.IsTrue(window.GoToNumber(mainSeqNode.Entry.UIndex));
+            Settle();
+            AssertHeaderInViewport(mainSeqNode, "GoToNumber on an already-selected node after scrolling away must reveal it.");
+
+            // 6. Live filtering must filter bound VisibleSublinks without realizing hidden containers,
+            //    and pressing Enter before the debounce expires must keep the selection visible.
+            Settings.PackageEditor_LiveFiltering = true;
+            search.Clear();
+            Pump(window.UpdateLiveFilterAsync(debounce: false));
+            Assert.IsTrue(window.GoToNumber(levelNode.Sublinks[0].Entry.UIndex));
+            Settle();
+
+            search.Text = "trackprop"; // starts debounced live filter
+            RunSearch(); // flushes pending live filter immediately
+            Pump(Task.Delay(350)); // allow any debounce window to elapse
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            AssertHeaderInViewport(window.SelectedItem, "Searching immediately after typing with live filtering on must keep the matched entry visible.");
+
+            Assert.AreEqual(1, levelNode.VisibleSublinks.Count,
+                "Live filtering must expose only visible children via VisibleSublinks so hidden siblings stay unallocated.");
+            var levelTvi = GetContainer(levelNode);
+            Assert.AreEqual(1, levelTvi.Items.Count, "Virtualized TreeViewItem must bind to VisibleSublinks.");
+
+            // Disabling live filtering restores VisibleSublinks to Sublinks cleanly.
+            Settings.PackageEditor_LiveFiltering = false;
+            Pump(window.UpdateLiveFilterAsync(debounce: false));
+            Settle();
+            Assert.AreSame(levelNode.Sublinks, levelNode.VisibleSublinks,
+                "Clearing live filtering must restore direct binding to Sublinks.");
+        }
+        finally
+        {
+            window.Close();
+            Settings.PackageEditor_LiveFiltering = previousLiveFiltering;
+            Settings.PackageEditor_ShowTreeEntrySubText = previousSubText;
+            settingsLoaded.SetValue(null, previousLoaded);
+        }
+
+        void RunSearch()
+        {
+            Pump((Task)typeof(PackageEditorWindow).GetMethod("SearchAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(window, [false])!);
+            Settle();
+        }
+
+        TreeViewItem GetContainer(TreeViewEntry target)
+        {
+            var tree = (TreeView)window.FindName("LeftSide_TreeView");
+            var ancestors = new Stack<TreeViewEntry>();
+            for (var n = target; n is not null; n = n.Parent)
+                ancestors.Push(n);
+            ItemsControl current = tree;
+            foreach (var n in ancestors)
+            {
+                current = current.ItemContainerGenerator.ContainerFromItem(n) as TreeViewItem;
+                Assert.IsNotNull(current, $"Container must be realized for '{n.DisplayName}'.");
+            }
+            return (TreeViewItem)current;
+        }
+
+        void AssertHeaderInViewport(TreeViewEntry expected, string message)
+        {
+            var tree = (TreeView)window.FindName("LeftSide_TreeView");
+            Assert.AreSame(expected, window.SelectedItem, message);
+            Assert.AreSame(expected, tree.SelectedItem, message);
+            Assert.IsTrue(expected.IsSelected, message);
+
+            var tvi = GetContainer(expected);
+            var header = tvi.Template?.FindName("PART_Header", tvi) as FrameworkElement ?? tvi;
+            var scrollViewer = FindVisualChild<ScrollViewer>(tree);
+            var viewport = scrollViewer?.Template?.FindName("PART_ScrollContentPresenter", scrollViewer) as FrameworkElement
+                ?? (FrameworkElement)scrollViewer ?? tree;
+            var topLeft = header.TranslatePoint(new Point(0, 0), viewport);
+            Assert.IsTrue(topLeft.Y >= -0.5 && topLeft.Y + header.ActualHeight <= viewport.ActualHeight + 0.5,
+                $"{message} (header Y={topLeft.Y:F1}, headerH={header.ActualHeight:F1}, viewportH={viewport.ActualHeight:F1})");
+        }
+
+        void Settle()
+        {
+            Pump(Task.Delay(250));
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+
+        static T FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+        {
+            for (int i = 0, count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i < count; i++)
+            {
+                var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+                if (child is T match) return match;
+                if (FindVisualChild<T>(child) is { } desc) return desc;
+            }
+            return null;
+        }
+    }
 }

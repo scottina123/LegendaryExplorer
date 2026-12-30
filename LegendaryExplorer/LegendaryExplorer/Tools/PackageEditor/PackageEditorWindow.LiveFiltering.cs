@@ -96,6 +96,10 @@ public partial class PackageEditorWindow
                 if (CurrentView == CurrentViewMode.Tree || _expansionBeforeLiveFilter != null)
                 {
                     ApplyTreeViewEditedFilter();
+                    if (CurrentView == CurrentViewMode.Tree && SelectedItem is { IsVisibleInTree: true })
+                    {
+                        BringSelectedTreeNodeIntoView();
+                    }
                 }
 
                 if (CurrentView != CurrentViewMode.Tree)
@@ -121,6 +125,8 @@ public partial class PackageEditorWindow
             int? index = int.TryParse(indexText, out int parsedIndex) ? parsedIndex : null;
             int? uiIndex = int.TryParse(uiIndexText, out int parsedUiIndex) ? parsedUiIndex : null;
             int? stringRef = int.TryParse(stringRefText, out int parsedStringRef) ? parsedStringRef : null;
+            bool objectNameMayMatchSuffix = objectName.Length > 0 && SearchTermMayMatchNumericSuffix(objectName);
+            bool hasStringRefQuery = stringRefText.Length > 0;
             var matches = new HashSet<object>();
             var resolvedText = new Dictionary<int, string>();
             var usages = new List<EntryStringPair>();
@@ -133,18 +139,22 @@ public partial class PackageEditorWindow
                 CurrentViewMode.Exports => package.Exports.Cast<object>().ToArray(),
                 _ => package.Exports.Cast<object>().Concat(package.Imports).ToArray()
             };
-            foreach (object candidate in candidates)
+            for (int candidateIndex = 0; candidateIndex < candidates.Length; candidateIndex++)
             {
-                token.ThrowIfCancellationRequested();
-                if (!ReferenceEquals(package, Pcc) || view != CurrentView)
-                    return;
+                object candidate = candidates[candidateIndex];
+                if (hasStringRefQuery || (candidateIndex & 511) == 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!ReferenceEquals(package, Pcc) || view != CurrentView)
+                        return;
+                }
 
                 bool matchesQuery = false;
                 if (candidate is IndexedName name)
                 {
                     matchesQuery = (indexText.Length == 0 || name.Index == index)
                         && (objectName.Length == 0 || NameTlkLookup.MatchesSearch(name, objectName))
-                        && (stringRefText.Length == 0 || (stringRef.HasValue
+                        && (!hasStringRefQuery || (stringRef.HasValue
                             ? NameTlkLookup.GetStringRef(name.Name) == stringRef
                             : name.TlkText?.Contains(stringRefText, StringComparison.OrdinalIgnoreCase) == true));
                 }
@@ -152,8 +162,8 @@ public partial class PackageEditorWindow
                 {
                     matchesQuery = (indexText.Length == 0 || entry.UIndex == index)
                         && (uiIndexText.Length == 0 || (uiIndex.HasValue && MatchesObjectUiIndex(entry, uiIndex.Value)))
-                        && (objectName.Length == 0 || entry.ObjectName.Instanced.Contains(objectName, StringComparison.InvariantCultureIgnoreCase));
-                    if (matchesQuery && stringRefText.Length > 0)
+                        && (objectName.Length == 0 || MatchesObjectName(entry.ObjectName, objectName, objectNameMayMatchSuffix));
+                    if (matchesQuery && hasStringRefQuery)
                     {
                         usages.Clear();
                         if (entry is ExportEntry export)
@@ -166,7 +176,7 @@ public partial class PackageEditorWindow
                     matches.Add(candidate);
 
                 // Stay on the UI thread to avoid reading properties concurrently with package edits.
-                if (batchTime.ElapsedMilliseconds >= 10)
+                if ((hasStringRefQuery || (candidateIndex & 511) == 511) && batchTime.ElapsedMilliseconds >= 16)
                 {
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     batchTime.Restart();
@@ -181,6 +191,10 @@ public partial class PackageEditorWindow
                 if (view == CurrentViewMode.Tree)
                 {
                     ApplyTreeViewEditedFilter();
+                    if (SelectedItem is { IsVisibleInTree: true })
+                    {
+                        BringSelectedTreeNodeIntoView();
+                    }
                 }
                 else
                 {

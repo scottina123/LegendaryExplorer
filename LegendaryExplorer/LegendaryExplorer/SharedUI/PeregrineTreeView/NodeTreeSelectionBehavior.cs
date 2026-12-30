@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Xaml.Behaviors;
 
@@ -60,7 +61,8 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
             var newNode = e.NewValue as TreeViewEntry;
             if (newNode == null) return;
 
-            bool delayBeforeSelection = !newNode.IsProgramaticallySelecting;
+            bool isProgrammaticSelection = newNode.IsProgramaticallySelecting;
+            bool delayBeforeSelection = !isProgrammaticSelection;
             newNode.IsProgramaticallySelecting = false;
 
             var tree = behavior.AssociatedObject;
@@ -69,7 +71,7 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
                 return;
             }
 
-            if (ReferenceEquals(tree.SelectedItem, newNode))
+            if (ReferenceEquals(tree.SelectedItem, newNode) && !isProgrammaticSelection)
             {
                 return;
             }
@@ -137,11 +139,64 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
                 await Task.Delay(DeferredSelectionDelay);
             }
 
-            if (selectionVersion != _selectionVersion || _isCleanedUp || _isUnloaded || AssociatedObject is null)
+            if (!IsSelectionActive(selectionVersion))
             {
                 return;
             }
 
+            List<TreeViewEntry> nodeDynasty = BuildNodeDynasty(newNode);
+            TreeViewItem targetContainer = await RealizeNodePathAsync(nodeDynasty, selectionVersion);
+            if (targetContainer is null || !IsSelectionActive(selectionVersion))
+            {
+                return;
+            }
+
+            targetContainer.IsSelected = true;
+            ScrollViewer scrollViewer = FindVisualChild<ScrollViewer>(AssociatedObject);
+            BringItemHeaderIntoView(targetContainer, scrollViewer, addVerticalPadding: true);
+
+            // VirtualizingStackPanel can initially estimate row heights using unrealized
+            // siblings (especially with multi-line SubText or expanded subtrees), or clean up
+            // a container while scrolling. Let layout settle and re-verify the header lands
+            // inside the visible viewport.
+            for (int verifyPass = 0; verifyPass < 3; verifyPass++)
+            {
+                await System.Windows.Threading.Dispatcher.Yield(
+                    verifyPass == 0 ? DispatcherPriority.Loaded : DispatcherPriority.Background);
+                if (!IsSelectionActive(selectionVersion))
+                {
+                    return;
+                }
+
+                AssociatedObject.UpdateLayout();
+
+                if (!IsContainerConnected(targetContainer, newNode))
+                {
+                    targetContainer = await RealizeNodePathAsync(nodeDynasty, selectionVersion);
+                    if (targetContainer is null || !IsSelectionActive(selectionVersion))
+                    {
+                        return;
+                    }
+
+                    targetContainer.IsSelected = true;
+                    AssociatedObject.UpdateLayout();
+                }
+
+                scrollViewer ??= FindVisualChild<ScrollViewer>(AssociatedObject);
+                if (IsHeaderInViewport(targetContainer, AssociatedObject, scrollViewer))
+                {
+                    return;
+                }
+
+                BringItemHeaderIntoView(targetContainer, scrollViewer, addVerticalPadding: verifyPass == 0);
+            }
+        }
+
+        private bool IsSelectionActive(int selectionVersion) =>
+            selectionVersion == _selectionVersion && !_isCleanedUp && !_isUnloaded && AssociatedObject is not null;
+
+        private static List<TreeViewEntry> BuildNodeDynasty(TreeViewEntry newNode)
+        {
             var nodeDynasty = new List<TreeViewEntry> { newNode };
             var visited = new HashSet<TreeViewEntry> { newNode };
             for (TreeViewEntry parent = newNode.Parent; parent is not null && visited.Add(parent); parent = parent.Parent)
@@ -149,50 +204,53 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
                 nodeDynasty.Insert(0, parent);
             }
 
+            return nodeDynasty;
+        }
+
+        private async Task<TreeViewItem> RealizeNodePathAsync(List<TreeViewEntry> nodeDynasty, int selectionVersion)
+        {
             ItemsControl currentParent = AssociatedObject;
+            TreeViewEntry targetNode = nodeDynasty[^1];
             foreach (TreeViewEntry node in nodeDynasty)
             {
                 TreeViewItem newParent = await TryGetTreeViewItemDeferredAsync(currentParent, node, selectionVersion);
-                if (newParent is null || selectionVersion != _selectionVersion || _isCleanedUp || _isUnloaded || AssociatedObject is null)
+                if (newParent is null || !IsSelectionActive(selectionVersion))
                 {
-                    return;
+                    return null;
                 }
 
-                if (ReferenceEquals(node, newNode))
+                if (ReferenceEquals(node, targetNode))
                 {
-                    newParent.IsSelected = true;
-                    newParent.BringIntoView();
-
-                    // BringIndexIntoView can initially realize only the requested
-                    // row, leaving a blank viewport. Let WPF process the scroll,
-                    // then measure the surrounding virtualized rows once.
-                    await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
-                    if (selectionVersion != _selectionVersion
-                        || _isCleanedUp
-                        || _isUnloaded
-                        || AssociatedObject is null
-                        || !ReferenceEquals(newParent.DataContext, newNode))
-                    {
-                        return;
-                    }
-
-                    AssociatedObject.UpdateLayout();
-                    newParent.BringIntoView();
-                    return;
+                    return newParent;
                 }
 
                 bool needsExpansion = !newParent.IsExpanded;
-                newParent.IsExpanded = true;
+                if (needsExpansion)
+                {
+                    newParent.IsExpanded = true;
+                }
+
                 currentParent = newParent;
                 if (needsExpansion)
                 {
-                    await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Loaded);
-                    if (selectionVersion != _selectionVersion || _isCleanedUp || _isUnloaded || AssociatedObject is null)
+                    newParent.ApplyTemplate();
+                    if (newParent.Template?.FindName("ItemsHost", newParent) is ItemsPresenter itemsPresenter)
                     {
-                        return;
+                        itemsPresenter.ApplyTemplate();
+                    }
+
+                    if (GetItemsHost(newParent) is null)
+                    {
+                        await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Loaded);
+                        if (!IsSelectionActive(selectionVersion))
+                        {
+                            return null;
+                        }
                     }
                 }
             }
+
+            return null;
         }
 
         private async Task<TreeViewItem> TryGetTreeViewItemDeferredAsync(
@@ -205,12 +263,6 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
                 return existingContainer;
             }
 
-            currentParent.ApplyTemplate();
-            if (currentParent.Template?.FindName("ItemsHost", currentParent) is ItemsPresenter itemsPresenter)
-            {
-                itemsPresenter.ApplyTemplate();
-            }
-
             int index = currentParent.Items.IndexOf(node);
             if (index < 0)
             {
@@ -218,14 +270,42 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
                 return null;
             }
 
-            for (int attempt = 0; attempt < 3; attempt++)
+            for (int attempt = 0; attempt < 5; attempt++)
             {
-                if (selectionVersion != _selectionVersion || _isCleanedUp || _isUnloaded)
+                if (!IsSelectionActive(selectionVersion))
                 {
                     return null;
                 }
 
-                if (GetItemsHost(currentParent) is VirtualizingPanel virtualizingPanel)
+                currentParent.ApplyTemplate();
+                if (currentParent.Template?.FindName("ItemsHost", currentParent) is ItemsPresenter itemsPresenter)
+                {
+                    itemsPresenter.ApplyTemplate();
+                }
+
+                Panel itemsHost = GetItemsHost(currentParent);
+                if (itemsHost is null)
+                {
+                    if (currentParent is TreeViewItem parentItem)
+                    {
+                        if (!parentItem.IsExpanded)
+                        {
+                            parentItem.IsExpanded = true;
+                        }
+
+                        BringItemHeaderIntoView(parentItem, FindVisualChild<ScrollViewer>(AssociatedObject), addVerticalPadding: false);
+                    }
+
+                    currentParent.UpdateLayout();
+                    itemsHost = GetItemsHost(currentParent);
+                }
+
+                if (currentParent.ItemContainerGenerator.ContainerFromIndex(index) is TreeViewItem alreadyGenerated)
+                {
+                    return alreadyGenerated;
+                }
+
+                if (itemsHost is VirtualizingPanel virtualizingPanel)
                 {
                     CallEnsureGenerator(virtualizingPanel);
                     try
@@ -235,12 +315,134 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
                     catch
                     {
                     }
+
+                    // BringIndexIntoViewPublic normally realizes the container synchronously.
+                    if (currentParent.ItemContainerGenerator.ContainerFromIndex(index) is TreeViewItem immediateContainer)
+                    {
+                        return immediateContainer;
+                    }
+                }
+
+                if (attempt > 0)
+                {
+                    if (currentParent is TreeViewItem retryParentItem)
+                    {
+                        BringItemHeaderIntoView(retryParentItem, FindVisualChild<ScrollViewer>(AssociatedObject), addVerticalPadding: false);
+                    }
+
+                    currentParent.UpdateLayout();
+                    if (currentParent.ItemContainerGenerator.ContainerFromIndex(index) is TreeViewItem layoutContainer)
+                    {
+                        return layoutContainer;
+                    }
                 }
 
                 await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Loaded);
                 if (currentParent.ItemContainerGenerator.ContainerFromIndex(index) is TreeViewItem generatedContainer)
                 {
                     return generatedContainer;
+                }
+            }
+
+            return null;
+        }
+
+        private bool IsContainerConnected(TreeViewItem container, TreeViewEntry expectedNode)
+        {
+            return container is not null
+                   && ReferenceEquals(container.DataContext, expectedNode)
+                   && AssociatedObject is not null
+                   && AssociatedObject.IsAncestorOf(container);
+        }
+
+        private static FrameworkElement GetItemHeaderElement(TreeViewItem item)
+        {
+            if (item.Template?.FindName("PART_Header", item) is FrameworkElement header && header.IsLoaded)
+            {
+                return header;
+            }
+
+            return item;
+        }
+
+        private static void BringItemHeaderIntoView(TreeViewItem item, ScrollViewer scrollViewer, bool addVerticalPadding)
+        {
+            FrameworkElement header = GetItemHeaderElement(item);
+            double headerHeight = header.ActualHeight;
+            double headerWidth = header.ActualWidth;
+            if (headerHeight <= 0)
+            {
+                header.BringIntoView();
+                return;
+            }
+
+            FrameworkElement viewport = GetViewportElement(scrollViewer, item);
+            double viewportHeight = viewport?.ActualHeight ?? 0;
+            double viewportWidth = viewport?.ActualWidth ?? 0;
+            double targetWidth = viewportWidth > 0
+                ? Math.Min(Math.Max(1, headerWidth), Math.Max(1, viewportWidth - 24))
+                : Math.Max(1, headerWidth);
+
+            if (addVerticalPadding && viewportHeight > headerHeight * 2.5)
+            {
+                double maxPadding = (viewportHeight - headerHeight) * 0.4;
+                double padding = Math.Min(maxPadding, Math.Min(viewportHeight * 0.25, 100));
+                header.BringIntoView(new Rect(0, -padding, targetWidth, headerHeight + (padding * 2)));
+                return;
+            }
+
+            header.BringIntoView(new Rect(0, 0, targetWidth, headerHeight));
+        }
+
+        private static bool IsHeaderInViewport(TreeViewItem item, TreeView tree, ScrollViewer scrollViewer)
+        {
+            FrameworkElement header = GetItemHeaderElement(item);
+            FrameworkElement viewport = GetViewportElement(scrollViewer, tree);
+            if (viewport is null || viewport.ActualHeight <= 0 || header.ActualHeight <= 0)
+            {
+                return true;
+            }
+
+            if (!viewport.IsAncestorOf(header))
+            {
+                return false;
+            }
+
+            Point topLeft = header.TranslatePoint(new Point(0, 0), viewport);
+            double top = topLeft.Y;
+            double bottom = top + header.ActualHeight;
+            return top >= -0.5 && bottom <= viewport.ActualHeight + 0.5;
+        }
+
+        private static FrameworkElement GetViewportElement(ScrollViewer scrollViewer, FrameworkElement fallback)
+        {
+            if (scrollViewer?.Template?.FindName("PART_ScrollContentPresenter", scrollViewer) is FrameworkElement presenter
+                && presenter.ActualHeight > 0)
+            {
+                return presenter;
+            }
+
+            return scrollViewer ?? fallback;
+        }
+
+        private static T FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+        {
+            if (parent is null)
+            {
+                return null;
+            }
+
+            for (int i = 0, count = VisualTreeHelper.GetChildrenCount(parent); i < count; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                if (child is T match)
+                {
+                    return match;
+                }
+
+                if (FindVisualChild<T>(child) is { } descendant)
+                {
+                    return descendant;
                 }
             }
 

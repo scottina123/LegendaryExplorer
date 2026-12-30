@@ -616,7 +616,7 @@
                         <KeyBinding Key="Delete" Command="{Binding DeleteEntryCommand}"/>
                     </TreeView.InputBindings>
                     <TreeView.Resources>
-                        <HierarchicalDataTemplate DataType="{x:Type SharedUI:TreeViewEntry}" ItemsSource="{Binding Sublinks}">
+                        <HierarchicalDataTemplate DataType="{x:Type SharedUI:TreeViewEntry}" ItemsSource="{Binding VisibleSublinks}">
                             <controls:TreeViewEntryContainer ContextMenu="{StaticResource EntryContextMenu}" Padding="{Binding Path=(SharedUI:TouchComfySettings.TreeViewMargin)}" PreviewMouseLeftButtonDown="TreeEntryContainer_PreviewMouseLeftButtonDown" PreviewMouseRightButtonDown="TreeEntryContainer_PreviewMouseRightButtonDown">
                                 <controls:TreeViewEntryContainer.Style>
                                     <Style TargetType="{x:Type controls:TreeViewEntryContainer}">
