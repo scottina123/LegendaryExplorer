@@ -64,6 +64,12 @@ namespace LegendaryExplorer.Misc
             return ConversationSummaryDatabase.TryResolveConversationName(entry, out conversationName);
         }
 
+        public static ConversationLabelInfo SetUserLabel(MEGame game, string conversationName, string label)
+        {
+            EnsureLoaded();
+            return ConversationSummaryDatabase.SetUserLabel(game, conversationName, label, AppDirectories.AppDataFolder);
+        }
+
         /// <summary>
         /// Opens the themed dialog allowing the user to set, edit, or clear a custom plain-English label
         /// for <paramref name="conversationName"/>. Returns true if the user saved changes.

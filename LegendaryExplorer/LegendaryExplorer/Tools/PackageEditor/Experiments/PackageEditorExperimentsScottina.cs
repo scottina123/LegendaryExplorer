@@ -8,8 +8,10 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using LegendaryExplorer.Dialogs;
+using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI;
+using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.AssetDatabase.Filters;
 using LegendaryExplorer.Tools.Dialogue_Editor.DialogueEditorExperiments;
@@ -18,6 +20,7 @@ using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorer.UserControls.ExportLoaderControls.MaterialEditor;
+using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Kismet;
@@ -133,11 +136,13 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
         {
             private readonly TextBox _topPackageTextBox = new() { MinWidth = 320 };
             private readonly TextBox _conversationNameTextBox = new() { MinWidth = 320 };
+            private readonly TextBox _customLabelTextBox = new() { MinWidth = 320, MaxLength = 240 };
             private readonly TextBlock _validationText = new() { TextWrapping = TextWrapping.Wrap };
             private readonly Button _okButton = new() { Content = "_Create", IsDefault = true, MinWidth = 70 };
 
             public string TopPackageName => _topPackageTextBox.Text.Trim();
             public string ConversationName => _conversationNameTextBox.Text.Trim();
+            public string CustomLabel => _customLabelTextBox.Text.Trim();
 
             public BlankBioConversationDialog(Window owner, string defaultTopPackageName, string defaultConversationName)
             {
@@ -149,12 +154,15 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 ResizeMode = ResizeMode.NoResize;
                 _topPackageTextBox.Text = defaultTopPackageName;
                 _conversationNameTextBox.Text = defaultConversationName;
+                Watermark.SetContent(_customLabelTextBox, "Optional plain-English subtitle");
 
                 var content = new StackPanel { Margin = new Thickness(12) };
                 content.Children.Add(new TextBlock { Text = "Top-level package name:" });
                 content.Children.Add(_topPackageTextBox);
                 content.Children.Add(new TextBlock { Text = "Conversation base name:", Margin = new Thickness(0, 10, 0, 0) });
                 content.Children.Add(_conversationNameTextBox);
+                content.Children.Add(new TextBlock { Text = "Custom label (optional):", Margin = new Thickness(0, 10, 0, 0) });
+                content.Children.Add(_customLabelTextBox);
                 content.Children.Add(_validationText);
 
                 var buttons = new StackPanel
@@ -1347,7 +1355,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
                 return;
             }
 
-            (string TopPackageName, string ConversationName)? names = PromptForBlankBioConversationNames(pew);
+            (string TopPackageName, string ConversationName, string CustomLabel)? names = PromptForBlankBioConversationNames(pew);
             if (names == null)
             {
                 return;
@@ -1355,6 +1363,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
 
             string topPackageName = names.Value.TopPackageName;
             string conversationName = names.Value.ConversationName;
+            string customLabel = names.Value.CustomLabel;
 
             if (pew.Pcc.FindExport(topPackageName, "Package") != null)
             {
@@ -1370,6 +1379,11 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             {
                 (ExportEntry bioConversation, _) = GenerateBlankBioConversationAssets(
                     pew.Pcc, topPackageName, conversationName);
+                ConversationSummaryDatabase.InvalidatePackage(pew.Pcc);
+                if (!string.IsNullOrWhiteSpace(customLabel))
+                {
+                    ConversationLabelService.SetUserLabel(pew.Pcc.Game, bioConversation.ObjectName.Instanced, customLabel);
+                }
 
                 MessageBox.Show(pew,
                     $"Created '{bioConversation.InstancedFullPath}' with blank player, owner, and non-speaker FaceFX assets.",
@@ -1387,7 +1401,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             }
         }
 
-        public static (string TopPackageName, string ConversationName)? PromptForBlankBioConversationNames(
+        public static (string TopPackageName, string ConversationName, string CustomLabel)? PromptForBlankBioConversationNames(
             Window owner, string defaultTopPackageName = "", string defaultConversationName = "Yournamehere")
         {
             var dialog = new BlankBioConversationDialog(owner, defaultTopPackageName, defaultConversationName);
@@ -1399,7 +1413,7 @@ namespace LegendaryExplorer.Tools.PackageEditor.Experiments
             string conversationName = dialog.ConversationName.EndsWith("_dlg", StringComparison.OrdinalIgnoreCase)
                 ? dialog.ConversationName[..^4]
                 : dialog.ConversationName;
-            return (dialog.TopPackageName, conversationName);
+            return (dialog.TopPackageName, conversationName, dialog.CustomLabel);
         }
 
         public static (ExportEntry BioConversation, List<ExportEntry> ReferencedExports) GenerateBlankBioConversationAssets(

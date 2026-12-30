@@ -1829,7 +1829,7 @@ namespace LegendaryExplorer.DialogueEditor
                 return;
             }
 
-            (string TopPackageName, string ConversationName)? names =
+            (string TopPackageName, string ConversationName, string CustomLabel)? names =
                 PackageEditorExperimentsScottina.PromptForBlankBioConversationNames(this);
             if (names == null)
             {
@@ -1838,6 +1838,7 @@ namespace LegendaryExplorer.DialogueEditor
 
             string topPackageName = names.Value.TopPackageName;
             string conversationName = names.Value.ConversationName;
+            string customLabel = names.Value.CustomLabel;
 
             if (Pcc.FindExport(topPackageName, "Package") != null)
             {
@@ -1854,6 +1855,12 @@ namespace LegendaryExplorer.DialogueEditor
                 (ExportEntry bioConversation, List<ExportEntry> referencedExports) =
                     PackageEditorExperimentsScottina.GenerateBlankBioConversationAssets(
                         Pcc, topPackageName, conversationName);
+
+                ConversationSummaryDatabase.InvalidatePackage(Pcc);
+                if (!string.IsNullOrWhiteSpace(customLabel))
+                {
+                    ConversationLabelService.SetUserLabel(Pcc.Game, bioConversation.ObjectName.Instanced, customLabel);
+                }
 
                 var conversation = new ConversationExtended(bioConversation);
                 conversation.LoadConversation(TLKLookup, detailedParse: true);
