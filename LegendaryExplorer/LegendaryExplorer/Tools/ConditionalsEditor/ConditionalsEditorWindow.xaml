@@ -161,6 +161,7 @@
         <Grid Margin="5">
             <sharedToolControls:RecentsControl x:Name="RecentsController"
                                                ShowGameTabs="False"
+                                               ShowPccTab="True"
                                                Visibility="{Binding Source={StaticResource bindingProxy}, Path=Data.IsFileLoaded, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter='Not'}" />
             <Grid x:Name="EditorLayoutGrid" Visibility="{Binding IsFileLoaded, Converter={StaticResource BoolToVisibilityConverter}}">
                 <Grid.ColumnDefinitions>

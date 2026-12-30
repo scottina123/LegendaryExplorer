@@ -78,16 +78,18 @@ namespace LegendaryExplorer.UserControls.SharedToolControls
         private MenuItem pinFileMenu;
         private MenuItem pinFileMenuParent;
 
-        public class RecentItemGroup(MEGame? game, bool isPinned = false)
+        public class RecentItemGroup(MEGame? game, bool isPinned = false, string customHeader = null)
         {
             public MEGame? Game { get; } = game;
             public bool IsPinned { get; } = isPinned;
-            public string Header => IsPinned ? "Pinned" : Game?.ToString() ?? "Misc";
+            public string Header => IsPinned ? "Pinned" : customHeader ?? Game?.ToString() ?? "Misc";
             public string EmptyMessage => IsPinned
                 ? "No pinned files to show. Use Pin file… or right-click a recent item."
                 : "No recently opened items in this tab.";
             public ObservableCollectionExtended<RecentItem> Items { get; } = new();
         }
+
+        public RecentItemGroup PccGroup { get; } = new(null, customHeader: "PCC");
 
         public IReadOnlyList<RecentItemGroup> RecentGroups { get; } = new[]
         {
@@ -104,11 +106,22 @@ namespace LegendaryExplorer.UserControls.SharedToolControls
         public RecentItemGroup PinnedGroup => RecentGroups.Last();
         private MEGame[] configuredRecentGames;
         private MEGame? defaultRecentGame;
-        public IEnumerable<RecentItemGroup> VisibleRecentGroups => RecentGroups.Where(group =>
-            ShowGameTabs
-                ? configuredRecentGames == null || group.IsPinned ||
-                  group.Game is MEGame game && configuredRecentGames.Contains(game)
-                : group.Game == null);
+        private bool UsesPccTab => !ShowGameTabs && ShowPccTab;
+        public IEnumerable<RecentItemGroup> VisibleRecentGroups
+        {
+            get
+            {
+                if (ShowGameTabs)
+                {
+                    return RecentGroups.Where(group =>
+                        configuredRecentGames == null || group.IsPinned ||
+                        group.Game is MEGame game && configuredRecentGames.Contains(game));
+                }
+
+                var miscAndPinned = RecentGroups.Where(group => group.Game == null);
+                return UsesPccTab ? [PccGroup, .. miscAndPinned] : miscAndPinned;
+            }
+        }
 
         public bool ShowGameTabs
         {
@@ -118,6 +131,20 @@ namespace LegendaryExplorer.UserControls.SharedToolControls
 
         public static readonly DependencyProperty ShowGameTabsProperty = DependencyProperty.Register(
             nameof(ShowGameTabs), typeof(bool), typeof(RecentsControl), new PropertyMetadata(true, (sender, _) =>
+            {
+                var control = (RecentsControl)sender;
+                control.OnPropertyChanged(nameof(VisibleRecentGroups));
+                control.RefreshRecentGroups();
+            }));
+
+        public bool ShowPccTab
+        {
+            get => (bool)GetValue(ShowPccTabProperty);
+            set => SetValue(ShowPccTabProperty, value);
+        }
+
+        public static readonly DependencyProperty ShowPccTabProperty = DependencyProperty.Register(
+            nameof(ShowPccTab), typeof(bool), typeof(RecentsControl), new PropertyMetadata(false, (sender, _) =>
             {
                 var control = (RecentsControl)sender;
                 control.OnPropertyChanged(nameof(VisibleRecentGroups));
@@ -161,12 +188,20 @@ namespace LegendaryExplorer.UserControls.SharedToolControls
             set => SetProperty(ref selectedRecentGroup, value);
         }
 
+        private static bool IsPccFile(string path) =>
+            string.Equals(Path.GetExtension(path), ".pcc", StringComparison.OrdinalIgnoreCase);
+
         private RecentItemGroup GetRecentGroup(RecentItem item)
         {
+            if (UsesPccTab && !IsFolderRecents && IsPccFile(item.Path))
+            {
+                return PccGroup;
+            }
+
             // Most tools group non-PCC files under Misc; tools with explicit game tabs
             // also group their own formats (such as Coalesced.bin and mount.dlc) by game.
             MEGame? game = ShowGameTabs && !IsFolderRecents
-                           && (configuredRecentGames != null || string.Equals(Path.GetExtension(item.Path), ".pcc", StringComparison.OrdinalIgnoreCase))
+                           && (configuredRecentGames != null || IsPccFile(item.Path))
                            && item.Game is MEGame knownGame && knownGame.IsMEGame()
                 ? item.Game
                 : null;
@@ -176,7 +211,7 @@ namespace LegendaryExplorer.UserControls.SharedToolControls
 
         private void RefreshRecentGroups(RecentItem preferredItem = null)
         {
-            foreach (var group in RecentGroups.Where(group => !group.IsPinned))
+            foreach (var group in RecentGroups.Where(group => !group.IsPinned).Append(PccGroup))
             {
                 group.Items.ReplaceAll(RecentItems.Where(item => GetRecentGroup(item) == group));
             }

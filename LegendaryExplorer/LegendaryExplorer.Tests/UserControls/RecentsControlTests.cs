@@ -32,6 +32,7 @@ public class RecentsControlTests
     {
         // Application and the shared icon resources must stay on the same STA thread.
         TabsKeepSeparateHistoriesAndRouteNonPccFilesToMisc();
+        PccTabSeparatesPackagesFromMiscWhenGameTabsAreHidden();
         SavedHistoryLoadsTabsAndIncomingUpdatesPreserveSelection();
         DetachedHistorySavesWhileOtherWindowsAreOpen();
         PinnedFilesPersistWithoutHistoryLimitsAndFilterByPath();
@@ -90,6 +91,80 @@ public class RecentsControlTests
         folderControl.IsFolderRecents = true;
         folderControl.AddRecent(@"C:\RecentsTests\Folder.pcc", false, MEGame.LE3);
         Assert.AreEqual("Misc", folderControl.SelectedRecentGroup.Header);
+    }
+
+    private static void PccTabSeparatesPackagesFromMiscWhenGameTabsAreHidden()
+    {
+        using var control = CreateControl();
+        control.ShowGameTabs = false;
+        CollectionAssert.AreEqual(new[] { "Misc", "Pinned" },
+            control.VisibleRecentGroups.Select(group => group.Header).ToArray());
+
+        control.ShowPccTab = true;
+        CollectionAssert.AreEqual(new[] { "PCC", "Misc", "Pinned" },
+            control.VisibleRecentGroups.Select(group => group.Header).ToArray());
+        var tabs = (TabControl)control.FindName("RecentTabs");
+        CollectionAssert.AreEqual(new[] { "PCC", "Misc", "Pinned" },
+            tabs.Items.Cast<RecentsControl.RecentItemGroup>().Select(group => group.Header).ToArray());
+
+        for (int index = 0; index < 12; index++)
+        {
+            control.AddRecent($@"C:\RecentsTests\PlotManager_{index}.pcc", false, index % 2 == 0 ? MEGame.LE1 : MEGame.LE2);
+        }
+        Assert.AreSame(control.PccGroup, control.SelectedRecentGroup);
+        Assert.HasCount(10, control.PccGroup.Items);
+        Assert.AreEqual(@"C:\RecentsTests\PlotManager_11.pcc", control.PccGroup.Items[0].Path);
+
+        control.AddRecent(@"C:\RecentsTests\Unassigned.PCC", false, null);
+        Assert.AreSame(control.PccGroup, control.SelectedRecentGroup);
+        Assert.AreEqual(@"C:\RecentsTests\Unassigned.PCC", control.PccGroup.Items[0].Path);
+        Assert.HasCount(10, control.PccGroup.Items);
+
+        for (int index = 0; index < 12; index++)
+        {
+            control.AddRecent($@"C:\RecentsTests\Conditionals_{index}.cnd", false, null);
+        }
+        var misc = control.RecentGroups.Single(group => group.Game == null && !group.IsPinned);
+        Assert.AreSame(misc, control.SelectedRecentGroup);
+        Assert.HasCount(10, misc.Items);
+        Assert.HasCount(10, control.PccGroup.Items, "Adding Misc items must not evict PCC tab history.");
+        Assert.HasCount(20, control.RecentItems);
+
+        // When game tabs are shown, ShowPccTab does not add an extra PCC tab.
+        control.ShowGameTabs = true;
+        CollectionAssert.AreEqual(new[] { "ME1", "ME2", "ME3", "LE1", "LE2", "LE3", "Misc", "Pinned" },
+            control.VisibleRecentGroups.Select(group => group.Header).ToArray());
+        Assert.IsEmpty(control.PccGroup.Items);
+
+        // Saved history with both .pcc and .cnd restores into their respective tabs.
+        string directory = Path.Combine(Path.GetTempPath(), $"LEXPccTabRecentsTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string pccPath = Path.Combine(directory, "PlotManager.pcc");
+            string cndPath = Path.Combine(directory, "Conditionals.cnd");
+            File.WriteAllText(pccPath, "");
+            File.WriteAllText(cndPath, "");
+            var entries = new[]
+            {
+                new RecentsControl.RecentItem(pccPath, MEGame.LE2),
+                new RecentsControl.RecentItem(cndPath, null)
+            };
+            File.WriteAllLines(Path.Combine(directory, "RECENTFILES"), entries.Select(item => item.ConvertToRecentEntry()));
+
+            using var reloaded = CreateControl();
+            reloaded.ShowGameTabs = false;
+            reloaded.ShowPccTab = true;
+            reloaded.InitRecentControl(directory, new MenuItem(), _ => { });
+            Assert.AreSame(reloaded.PccGroup, reloaded.SelectedRecentGroup);
+            Assert.AreEqual(pccPath, reloaded.PccGroup.Items.Single().Path);
+            var reloadedMisc = reloaded.RecentGroups.Single(group => group.Game == null && !group.IsPinned);
+            Assert.AreEqual(cndPath, reloadedMisc.Items.Single().Path);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
     }
 
     private static void SavedHistoryLoadsTabsAndIncomingUpdatesPreserveSelection()

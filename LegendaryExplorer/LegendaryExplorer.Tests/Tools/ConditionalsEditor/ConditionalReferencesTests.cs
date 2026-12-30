@@ -11,6 +11,7 @@ using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI.Controls;
 using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.ConditionalsEditor;
+using LegendaryExplorer.UserControls.SharedToolControls;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
@@ -323,7 +324,7 @@ public class ConditionalReferencesTests
             var biowareCheck = window.FindName("FilterBiowareNameCheckBox") as CheckBox;
             var semanticCheck = window.FindName("FilterSemanticNameCheckBox") as CheckBox;
             var addButton = window.FindName("AddNewConditionalButton") as Button;
-            var recentsControl = window.FindName("RecentsController") as FrameworkElement;
+            var recentsControl = window.FindName("RecentsController") as RecentsControl;
             var editorLayoutGrid = window.FindName("EditorLayoutGrid") as Grid;
 
             Assert.IsNotNull(filterBox);
@@ -334,6 +335,8 @@ public class ConditionalReferencesTests
             Assert.IsNotNull(recentsControl);
             Assert.IsNotNull(editorLayoutGrid);
             Assert.AreSame(window.AddBlankCommand, addButton.Command);
+            CollectionAssert.AreEqual(new[] { "PCC", "Misc", "Pinned" },
+                recentsControl.VisibleRecentGroups.Select(group => group.Header).ToArray());
 
             // Before loading a file, Recents is visible and the editor grid (including its splitter) is collapsed
             Assert.AreEqual(Visibility.Visible, recentsControl.Visibility);
