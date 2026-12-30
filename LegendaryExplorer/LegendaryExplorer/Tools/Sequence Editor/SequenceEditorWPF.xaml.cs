@@ -6073,6 +6073,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     }
                 }
 
+                if (contextMenu.GetChild("findMatchingRemoteEventMenuItem") is MenuItem findMatchingRemoteEventMenuItem)
+                {
+                    ConfigureRemoteEventSearchMenuItem(findMatchingRemoteEventMenuItem, obj.Export);
+                }
+
                 if (contextMenu.GetChild("extractSequenceMenuItem") is MenuItem extractSequenceMenuItem)
                 {
 #if DEBUG
@@ -7662,6 +7667,11 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             bool hasConversation = selectedExport != null && ConversationLabelService.TryResolveConversationName(selectedExport, out _);
             bool hasSequence = selectedExport != null && !hasConversation && SequenceLabelService.TryResolveSequenceEntry(selectedExport, out _);
 
+            if (menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.Name == "CurrentObjectsFindMatchingRemoteEventMenuItem") is { } remoteEventItem)
+            {
+                ConfigureRemoteEventSearchMenuItem(remoteEventItem, selectedExport);
+            }
+
             if (menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.Name == "CurrentObjectsEditConversationLabelMenuItem") is { } convLabelItem)
             {
                 convLabelItem.Visibility = hasConversation ? Visibility.Visible : Visibility.Collapsed;
@@ -8116,6 +8126,15 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             panToSelection = true;
             graphEditor.Refresh();
             CommandManager.InvalidateRequerySuggested();
+        }
+
+        internal void FocusSelectedNodeIfLoaded()
+        {
+            if (IsLoaded && graphEditor != null && SelectedObjects.Count > 0)
+            {
+                FocusSelectedNode();
+                graphEditor.Refresh();
+            }
         }
 
         private void FocusSelectedNode()
@@ -8592,11 +8611,54 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
                     if (ExportQueuedForFocusing != null)
                     {
-                        bool shown = GoToExport(ExportQueuedForFocusing);
+                        ExportEntry targetExport = ExportQueuedForFocusing;
+                        panToSelection = false;
+                        bool shown;
+                        try
+                        {
+                            shown = GoToExport(targetExport);
+                        }
+                        finally
+                        {
+                            panToSelection = true;
+                        }
+
                         ExportQueuedForFocusing = null;
                         //(a package that couldn't be loaded has been said to)
                         if (Pcc is not null) QueuedFocusResult?.Invoke(shown);
                         QueuedFocusResult = null;
+
+                        if (shown && Pcc is not null)
+                        {
+                            int targetUIndex = targetExport.UIndex;
+                            if (CurrentObjects.FirstOrDefault(x => x.UIndex == targetUIndex) is SObj initialObj)
+                            {
+                                graphEditor.Camera.AnimateViewToCenterBounds(initialObj.GlobalFullBounds, false, 0);
+                                graphEditor.Refresh();
+                            }
+
+                            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                            {
+                                if (isDisposed || Pcc == null)
+                                {
+                                    return;
+                                }
+
+                                if (CurrentObjects.FirstOrDefault(x => x.UIndex == targetUIndex) is SObj targetObj)
+                                {
+                                    if (!ReferenceEquals(CurrentObjects_ListBox.SelectedItem, targetObj) || !targetObj.IsSelected)
+                                    {
+                                        panToSelection = false;
+                                        CurrentObjects_ListBox.SelectedItems.Clear();
+                                        CurrentObjects_ListBox.SelectedItem = targetObj;
+                                    }
+
+                                    ScrollCurrentObjectSelectionIntoView(targetObj);
+                                    graphEditor.Camera.AnimateViewToCenterBounds(targetObj.GlobalFullBounds, false, 0);
+                                    graphEditor.Refresh();
+                                }
+                            }));
+                        }
                     }
 
                     Activate();
@@ -8653,8 +8715,9 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                 return true;
             }
 
-            if (CurrentObjects.FirstOrDefault(obj => obj.Export == expToNavigateTo) is SObj currentObject)
+            if (CurrentObjects.FirstOrDefault(obj => obj.UIndex == expToNavigateTo.UIndex) is SObj currentObject)
             {
+                CurrentObjects_ListBox.SelectedItems.Clear();
                 CurrentObjects_ListBox.SelectedItem = currentObject;
                 return true;
             }
@@ -8694,9 +8757,13 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                             continue;
                         }
                         SelectedItem = sequenceNode;
-                        CurrentObjects_ListBox.SelectedItem =
-                            CurrentObjects.FirstOrDefault(x => x.Export == expToNavigateTo);
-                        return CurrentObjects_ListBox.SelectedItem is not null;
+                        if (CurrentObjects.FirstOrDefault(x => x.UIndex == expToNavigateTo.UIndex) is SObj targetObj)
+                        {
+                            CurrentObjects_ListBox.SelectedItems.Clear();
+                            CurrentObjects_ListBox.SelectedItem = targetObj;
+                            return true;
+                        }
+                        return false;
                     }
                 }
                 return false;
@@ -8932,6 +8999,57 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
         public void PropogateRecentsChange(string propogationSource, IEnumerable<RecentsControl.RecentItem> newRecents)
         {
             RecentsController.PropogateRecentsChange(false, newRecents);
+        }
+
+        private static void ConfigureRemoteEventSearchMenuItem(MenuItem menuItem, ExportEntry export)
+        {
+            if (menuItem == null)
+            {
+                return;
+            }
+
+            if (!RemoteEventSearch.TryGetRemoteEventNodeKind(export, out bool isRemoteEvent))
+            {
+                menuItem.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            string targetDisplay = isRemoteEvent ? "ActivateRemoteEvent" : "RemoteEvent";
+            string targetClass = isRemoteEvent
+                ? RemoteEventSearch.ActivateRemoteEventClassName
+                : RemoteEventSearch.RemoteEventClassName;
+
+            menuItem.Visibility = Visibility.Visible;
+            if (RemoteEventSearch.TryGetEventName(export, out string eventName))
+            {
+                menuItem.IsEnabled = true;
+                menuItem.Header = $"Find {targetDisplay} \"{eventName}\"...".Replace("_", "__");
+                menuItem.ToolTip = $"Search this file and every file in the live game for {targetClass} nodes with EventName \"{eventName}\"";
+            }
+            else
+            {
+                menuItem.IsEnabled = false;
+                menuItem.Header = $"Find matching {targetDisplay}...";
+                menuItem.ToolTip = "This node has no EventName set.";
+            }
+        }
+
+        private void FindMatchingRemoteEvent_Clicked(object sender, RoutedEventArgs e)
+        {
+            if (Pcc == null || CurrentObjects_ListBox.SelectedItem is not SObj obj)
+            {
+                return;
+            }
+
+            if (!RemoteEventSearch.TryCreateQuery(obj.Export, out RemoteEventSearchQuery query))
+            {
+                MessageBox.Show(this, "This node has no EventName set.", "Remote Event Search", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            AllowWindowRefocus = false;
+            var searchWindow = new RemoteEventSearchWindow(this, Pcc, query);
+            RemoteEventSearchWindow.ShowWindowAtFront(searchWindow);
         }
 
         private void GotoSequenceReference_Clicked(object sender, RoutedEventArgs e)

@@ -139,6 +139,7 @@
         </ContextMenu>
         <ContextMenu x:Key="nodeContextMenu" Closed="ContextMenu_Closed">
             <MenuItem Header="Goto sequence" Name="sequenceRefGotoMenuItem" Click="GotoSequenceReference_Clicked" />
+            <MenuItem Header="Find matching remote event..." Name="findMatchingRemoteEventMenuItem" Click="FindMatchingRemoteEvent_Clicked" Visibility="Collapsed" />
             <MenuItem Header="Extract sequence (EXPERIMENTAL)" Name="extractSequenceMenuItem" Click="ExtractSequence_Clicked" Visibility="{x:Static global:App.IsDebugVisibility}" />
             <MenuItem Header="Trim unused variable links (EXPERIMENTAL)" Name="trimUnusedVariableLinksMenuItem" Click="TrimVariableLinks_Clicked" Visibility="{x:Static global:App.IsDebugVisibility}" />
             <MenuItem Header="Add switch outlink(s)" Name="addSwitchOutlinksMenuItem" Click="AddSwitchOutlinksMenuItem_Clicked"/>
@@ -217,6 +218,7 @@
             <MenuItem Header="Open floating toolbox" Click="OpenFloatingToolbox_Click" ToolTip="Open the sequence toolbox in a separate floating window at the clicked viewport location"/>
         </ContextMenu>
         <ContextMenu x:Key="currentObjectsContextMenu" Opened="CurrentObjectsContextMenu_Opened">
+            <MenuItem x:Name="CurrentObjectsFindMatchingRemoteEventMenuItem" Header="Find matching remote event..." Click="FindMatchingRemoteEvent_Clicked" Visibility="Collapsed" />
             <MenuItem Header="Open in Package Editor" Icon="{StaticResource PackageEditorMenuIcon}" Click="CurrentObjects_OpenInPackageEditor_Click" />
             <MenuItem x:Name="CurrentObjectsEditConversationLabelMenuItem" Header="Set Custom Conversation Label..." Click="EditNodeConversationLabel_Click" Visibility="Collapsed" ToolTip="Set or clear your custom plain-English subtitle for this BioConversation" />
             <MenuItem x:Name="CurrentObjectsEditSequenceLabelMenuItem" Header="Set Custom Sequence Label..." Click="EditNodeSequenceLabel_Click" Visibility="Collapsed" ToolTip="Set or clear your custom plain-English subtitle for this Sequence" />
