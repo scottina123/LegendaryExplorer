@@ -29,6 +29,7 @@
         <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
         <converters:GameTypeConverter x:Key="GameTypeConverter"/>
         <converters:BoolToIndexConverter x:Key="BoolToIndexConverter"/>
+        <dialogueEditor:DialogueConversationFilterVisibilityConverter x:Key="DialogueConversationFilterVisibilityConverter"/>
         <Style x:Key="InlineInterpTreeActionButtonStyle" TargetType="Button" BasedOn="{StaticResource BorderedButton}">
             <Setter Property="Width" Value="18"/>
             <Setter Property="Height" Value="18"/>
@@ -800,6 +801,10 @@
                                 Content="Generate Blank BioConversation"
                                 Command="{Binding GenerateBlankBioConversationCommand}"
                                 ToolTip="Create a blank BioConversation and its player, owner, and non-speaker FaceFX assets" />
+                        <lexui:SearchBox x:Name="ConversationsSearchBox" DockPanel.Dock="Top" Margin="2,0,2,3"
+                                         WatermarkText="Filter by name, label, or export ID"
+                                         ToolTip="Filter conversations by name, plain-English label, or export ID (e.g. 232 or #232)"
+                                         TextChanged="ConversationsSearchBox_TextChanged"/>
                         <ListBox Name="Conversations_ListBox"
                                  ItemsSource="{Binding Conversations}"
                                  SelectionChanged="ConversationList_SelectedItemChanged"
@@ -846,6 +851,16 @@
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                                 <Setter Property="IsEnabled" Value="{Binding IsParsed}" />
+                                <Setter Property="Visibility">
+                                    <Setter.Value>
+                                        <MultiBinding Converter="{StaticResource DialogueConversationFilterVisibilityConverter}">
+                                            <Binding Path="ConvName" />
+                                            <Binding Path="ConversationLabel" />
+                                            <Binding Path="UIndex" />
+                                            <Binding Path="DataContext.ConversationsFilterText" RelativeSource="{RelativeSource AncestorType=ListBox}" />
+                                        </MultiBinding>
+                                    </Setter.Value>
+                                </Setter>
                                 <Style.Triggers>
                                     <Trigger Property="Selector.IsSelected" Value="True">
                                         <Setter Property="TextElement.FontWeight" Value="Bold" />

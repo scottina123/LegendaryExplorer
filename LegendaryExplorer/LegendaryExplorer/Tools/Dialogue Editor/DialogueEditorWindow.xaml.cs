@@ -317,6 +317,18 @@ namespace LegendaryExplorer.DialogueEditor
         private readonly ConvGraphEditor graphEditor;
         public ObservableCollectionExtended<IEntry> FFXAnimsets { get; } = new();
         public ObservableCollectionExtended<ConversationExtended> Conversations { get; } = new();
+
+        private string _conversationsFilterText = string.Empty;
+        public string ConversationsFilterText
+        {
+            get => _conversationsFilterText;
+            private set => SetProperty(ref _conversationsFilterText, value);
+        }
+
+        private void ConversationsSearchBox_TextChanged(LegendaryExplorer.SharedUI.Controls.SearchBox sender, string newText)
+        {
+            ConversationsFilterText = newText?.Trim() ?? string.Empty;
+        }
         public ExportEntry CurrentLoadedExport;
         public ObservableCollectionExtended<SpeakerExtended> SelectedSpeakerList { get; } = new();
         public ObservableCollectionExtended<SpeakerExtended> ListenersList { get; } = new();
@@ -1774,6 +1786,8 @@ namespace LegendaryExplorer.DialogueEditor
             SelectedConv = null;
             CurrentLoadedExport = null;
             Conversations.ClearEx();
+            ConversationsSearchBox?.Clear();
+            ConversationsFilterText = string.Empty;
             SelectedSpeakerList.ClearEx();
             RebuildSpeakerNodeFilterMenu();
             Properties_InterpreterWPF.UnloadExport();
@@ -16389,5 +16403,45 @@ namespace LegendaryExplorer.DialogueEditor
 
         public string Toolname => "DialogueEditor";
         #endregion
+    }
+
+    public sealed class DialogueConversationFilterVisibilityConverter : System.Windows.Data.IMultiValueConverter
+    {
+        public object Convert(object[] values, Type targetType, object parameter, System.Globalization.CultureInfo culture)
+        {
+            if (values.Length < 4 || values[2] is not int uIndex)
+            {
+                return Visibility.Visible;
+            }
+
+            string filter = (values[3] as string)?.Trim();
+            if (string.IsNullOrEmpty(filter))
+            {
+                return Visibility.Visible;
+            }
+
+            bool isExplicitIndex = filter.StartsWith('#');
+            string indexText = isExplicitIndex ? filter[1..] : filter;
+            if (int.TryParse(indexText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int exportId))
+            {
+                if (uIndex == exportId)
+                {
+                    return Visibility.Visible;
+                }
+                if (isExplicitIndex)
+                {
+                    return Visibility.Collapsed;
+                }
+            }
+
+            string convName = values[0] as string;
+            string label = values[1] as string;
+            bool matches = convName?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true
+                           || label?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true;
+            return matches ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, System.Globalization.CultureInfo culture)
+            => throw new NotSupportedException();
     }
 }
