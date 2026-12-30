@@ -76,6 +76,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
           private static readonly Color RotatorColor = Color.FromArgb(176, 97, 63);//burnt sienna
           protected static readonly Color EventColor = Color.FromArgb(214, 30, 28);
           protected static readonly Color TitleColor = Color.FromArgb(255, 255, 128);
+          private static readonly Color ConversationLabelColor = Color.FromArgb(235, 64, 64);
           private static readonly Dictionary<int, SolidBrush> CachedBrushes = new();
           private static readonly Dictionary<int, Pen> CachedPens = new();
           private static readonly object GdiCacheLock = new();
@@ -191,11 +192,12 @@ namespace LegendaryExplorer.Tools.SequenceObjects
 
         protected Pen OutlinePen;
         protected readonly SText comment;
+        protected readonly SText conversationLabelNode;
         protected PropertyCollection initialProperties;
         internal int? ObjPosX { get; }
         internal int? ObjPosY { get; }
 
-        public string Comment => comment.Text;
+        public string Comment => conversationLabelNode != null ? $"{comment.Text}{conversationLabelNode.Text}" : comment.Text;
 
          protected SObj(ExportEntry entry, SequenceGraphEditor grapheditor)
          {
@@ -205,14 +207,33 @@ namespace LegendaryExplorer.Tools.SequenceObjects
              initialProperties = entry.GetProperties();
              ObjPosX = initialProperties.GetProp<IntProperty>("ObjPosX")?.Value;
              ObjPosY = initialProperties.GetProp<IntProperty>("ObjPosY")?.Value;
-             comment = new SText(GetComment(initialProperties), _commentColor, false)
+             comment = new SText(GetComment(initialProperties, out string bioConversationLabel), _commentColor, false)
              {
                  Pickable = false,
              };
-             comment.Y = 0 - comment.Height;
-            AddChild(comment);
-            Pickable = true;
-        }
+             AddChild(comment);
+             if (!string.IsNullOrWhiteSpace(bioConversationLabel))
+             {
+                 conversationLabelNode = new SText(bioConversationLabel.WordWrap(40) + "\n", ConversationLabelColor, false)
+                 {
+                     Pickable = false,
+                 };
+                 AddChild(conversationLabelNode);
+             }
+             PositionHeaderText();
+             Pickable = true;
+         }
+
+         protected void PositionHeaderText(float baseY = 0)
+         {
+             float nextY = baseY;
+             if (conversationLabelNode != null)
+             {
+                 nextY -= conversationLabelNode.Height;
+                 conversationLabelNode.Y = nextY;
+             }
+             comment.Y = nextY - comment.Height;
+         }
 
         public virtual void CreateConnections(List<SAction> actions, List<SVar> vars, List<SEvent> events) { }
         public virtual void CreateConnections(Dictionary<int, SAction> actions, Dictionary<int, SVar> vars, Dictionary<int, SEvent> events) { }
@@ -346,9 +367,10 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             }
         }
 
-        private string GetComment(PropertyCollection properties)
+        private string GetComment(PropertyCollection properties, out string bioConversationLabel)
         {
             string res = "";
+            bioConversationLabel = null;
 
             void AppendParsedLine(string text)
             {
@@ -584,7 +606,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                                 string convLabel = ConversationLabelService.GetDisplayLabel(export.Game, convName);
                                 if (!string.IsNullOrWhiteSpace(convLabel))
                                 {
-                                    AppendParsedLine(convLabel.WordWrap(40));
+                                    bioConversationLabel = convLabel;
                                 }
                             }
                         }
@@ -599,7 +621,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                                 string convLabel = ConversationLabelService.GetDisplayLabel(export.Game, targetEntry.ObjectName.Instanced);
                                 if (!string.IsNullOrWhiteSpace(convLabel))
                                 {
-                                    AppendParsedLine(convLabel.WordWrap(40));
+                                    bioConversationLabel = convLabel;
                                 }
                             }
                         }
@@ -608,10 +630,22 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                     case "PrefabSequence":
                     case "SequenceReference":
                         {
-                            string seqLabel = SequenceLabelService.GetUnifiedSubtitle(export);
-                            if (!string.IsNullOrWhiteSpace(seqLabel))
+                            if (SequenceLabelService.TryResolveSequenceEntry(export, out IEntry seqEntry)
+                                && ConversationLabelService.TryResolveConversationName(seqEntry, out _))
                             {
-                                AppendParsedLine(seqLabel.WordWrap(40));
+                                string convLabel = SequenceLabelService.GetUnifiedSubtitle(export);
+                                if (!string.IsNullOrWhiteSpace(convLabel))
+                                {
+                                    bioConversationLabel = convLabel;
+                                }
+                            }
+                            else
+                            {
+                                string seqLabel = SequenceLabelService.GetUnifiedSubtitle(export);
+                                if (!string.IsNullOrWhiteSpace(seqLabel))
+                                {
+                                    AppendParsedLine(seqLabel.WordWrap(40));
+                                }
                             }
                         }
                         break;
@@ -1036,7 +1070,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         private void AppendToComment(string s)
         {
             comment.Text += s + "\n";
-            comment.Y = -comment.Height;
+            PositionHeaderText();
         }
 
         private bool _isSelected;
@@ -1151,7 +1185,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
             AddChild(shape);
             titleBox.TranslateBy(0, -titleBox.Height);
             AddChild(titleBox);
-            comment.Y -= titleBox.Height;
+            PositionHeaderText(-titleBox.Height);
             Bounds = new RectangleF(0, -titleBox.Height, titleBox.Width, titleBox.Height);
         }
 
