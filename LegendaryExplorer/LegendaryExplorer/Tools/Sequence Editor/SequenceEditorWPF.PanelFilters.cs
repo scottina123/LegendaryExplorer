@@ -72,7 +72,8 @@ public partial class SequenceEditorWPF
 
         node.IsVisibleInTree = hasVisibleChild
             || filter.Matches(displayLabel, node.UIndex)
-            || filter.Matches(node.Entry?.ObjectName.Instanced, node.UIndex);
+            || filter.Matches(node.Entry?.ObjectName.Instanced, node.UIndex)
+            || filter.Matches(node.ConversationLabel, node.UIndex);
 
         if (filtering && hasVisibleChild)
         {

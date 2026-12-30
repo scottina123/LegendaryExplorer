@@ -22,12 +22,10 @@ namespace LegendaryExplorer.SharedUI.Converters
 
             if (string.Equals(parameter as string, "ToolTip", StringComparison.OrdinalIgnoreCase))
             {
-                return ConversationLabelService.TryResolveConversationName(entry, out string convName)
-                    ? ConversationLabelService.GetToolTip(entry.Game, convName)
-                    : null;
+                return SequenceLabelService.GetUnifiedToolTip(entry);
             }
 
-            string label = ConversationLabelService.GetDisplayLabel(entry);
+            string label = SequenceLabelService.GetUnifiedSubtitle(entry);
             if (IsVisibilityParameter(parameter))
             {
                 return string.IsNullOrWhiteSpace(label) ? Visibility.Collapsed : Visibility.Visible;

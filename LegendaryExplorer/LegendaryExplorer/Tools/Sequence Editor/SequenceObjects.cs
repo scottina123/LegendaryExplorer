@@ -186,7 +186,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         public int UIndex => export.UIndex;
         public bool IsSubSequence => export.ClassName is "Sequence" or "PrefabSequence";
         public bool IsSequenceReference => export.ObjectName.Name.StartsWith("SequenceReference", StringComparison.OrdinalIgnoreCase);
-        public string ConversationLabel => ConversationLabelService.GetDisplayLabel(export);
+        public string ConversationLabel => SequenceLabelService.GetUnifiedSubtitle(export);
         public virtual bool IsSelected { get; set; }
 
         protected Pen OutlinePen;
@@ -601,6 +601,17 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                                 {
                                     AppendParsedLine(convLabel.WordWrap(40));
                                 }
+                            }
+                        }
+                        break;
+                    case "Sequence":
+                    case "PrefabSequence":
+                    case "SequenceReference":
+                        {
+                            string seqLabel = SequenceLabelService.GetUnifiedSubtitle(export);
+                            if (!string.IsNullOrWhiteSpace(seqLabel))
+                            {
+                                AppendParsedLine(seqLabel.WordWrap(40));
                             }
                         }
                         break;

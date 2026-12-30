@@ -368,7 +368,7 @@ namespace LegendaryExplorer.SharedUI
             OnPropertyChanged(nameof(DisplayName));
         }
 
-        public string ConversationLabel => Entry != null ? ConversationLabelService.GetDisplayLabel(Entry) : null;
+        public string ConversationLabel => Entry != null ? SequenceLabelService.GetUnifiedSubtitle(Entry) : null;
 
         public void RefreshConversationLabel()
         {
@@ -834,7 +834,7 @@ namespace LegendaryExplorer.SharedUI
 
                             if (_subtext == null && ee.IsA("SequenceObject"))
                             {
-                                _subtext = ConversationLabelService.GetDisplayLabel(ee);
+                                _subtext = SequenceLabelService.GetUnifiedSubtitle(ee);
                                 if (_subtext == null)
                                 {
                                     _subtext = props.GetProp<StrProperty>("ObjName")?.Value;
@@ -989,11 +989,12 @@ namespace LegendaryExplorer.SharedUI
                             case "Package":
                             case "Sequence":
                             case "PrefabSequence":
+                            case "SequenceReference":
                             case "FaceFXAnimSet":
                             case "FaceFXAsset":
                             case "SeqVar_Object":
                                 {
-                                    _subtext = ConversationLabelService.GetDisplayLabel(Entry);
+                                    _subtext = SequenceLabelService.GetUnifiedSubtitle(Entry);
                                     break;
                                 }
                         }

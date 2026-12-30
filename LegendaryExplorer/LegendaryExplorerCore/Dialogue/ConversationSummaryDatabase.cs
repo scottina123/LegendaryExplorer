@@ -385,10 +385,24 @@ namespace LegendaryExplorerCore.Dialogue
                     }
 
                     string parentName = parent.ObjectName.Instanced;
-                    if (!string.IsNullOrWhiteSpace(parentName) && HasAnyLabel(game, parentName))
+                    if (!string.IsNullOrWhiteSpace(parentName))
                     {
-                        conversationName = parentName;
-                        return true;
+                        if (HasAnyLabel(game, parentName))
+                        {
+                            conversationName = parentName;
+                            return true;
+                        }
+
+                        // ME1/LE1 conversation Node_Data_Sequence packages often end in "_N" while the BioConversation ends in "_dlg"
+                        if (parentName.EndsWith("_N", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string dlgCandidate = parentName[..^2] + "_dlg";
+                            if (HasAnyLabel(game, dlgCandidate))
+                            {
+                                conversationName = dlgCandidate;
+                                return true;
+                            }
+                        }
                     }
                 }
 

@@ -1,0 +1,53 @@
+<misc:NotifyPropertyChangedWindowBase
+        x:Class="LegendaryExplorer.Dialogs.CreateSubsequenceDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+        mc:Ignorable="d"
+        Title="Create Empty Subsequence"
+        Width="440"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        WindowStyle="ToolWindow"
+        Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+        Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}">
+    <StackPanel Margin="14">
+        <TextBlock Text="Subsequence name:"
+                   Margin="0,0,0,4" />
+        <TextBox x:Name="SequenceNameTextBox"
+                 Padding="6,5"
+                 Margin="0,0,0,10"
+                 TextChanged="SequenceNameTextBox_TextChanged" />
+
+        <TextBlock Text="Custom label (optional):"
+                   Margin="0,0,0,4" />
+        <TextBox x:Name="CustomLabelTextBox"
+                 Padding="6,5"
+                 Margin="0,0,0,6"
+                 MaxLength="240"
+                 lexui:Watermark.Content="Optional plain-English subtitle" />
+        <TextBlock Text="Shown as a subtitle underneath the subsequence name in Sequence Editor and Package Editor."
+                   FontSize="11"
+                   TextWrapping="Wrap"
+                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                   Margin="0,0,0,14" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="CreateButton"
+                    Content="_Create"
+                    Width="80"
+                    Padding="8,4"
+                    Margin="0,0,8,0"
+                    IsDefault="True"
+                    Click="CreateButton_Click" />
+            <Button Content="_Cancel"
+                    Width="80"
+                    Padding="8,4"
+                    IsCancel="True" />
+        </StackPanel>
+    </StackPanel>
+</misc:NotifyPropertyChangedWindowBase>

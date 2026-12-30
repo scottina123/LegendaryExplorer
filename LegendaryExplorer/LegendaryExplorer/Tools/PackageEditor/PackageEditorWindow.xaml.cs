@@ -7028,6 +7028,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 RecentsController.InitRecentControl(Toolname, Recents_MenuItem, fileName => LoadFile(fileName));
             TLKManagerWPF.StaticPropertyChanged += TlkManager_StaticPropertyChanged;
             ConversationSummaryDatabase.LabelsChanged += OnConversationLabelsChanged;
+            SequenceSummaryDatabase.LabelsChanged += OnSequenceLabelsChanged;
             _liveFilteringInitialized = true;
             Settings.StaticPropertyChanged += LiveFilterSettingChanged;
             Closed += (_, _) =>
@@ -7037,6 +7038,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 Settings.StaticPropertyChanged -= LiveFilterSettingChanged;
                 TLKManagerWPF.StaticPropertyChanged -= TlkManager_StaticPropertyChanged;
                 ConversationSummaryDatabase.LabelsChanged -= OnConversationLabelsChanged;
+                SequenceSummaryDatabase.LabelsChanged -= OnSequenceLabelsChanged;
             };
         }
 
@@ -10504,6 +10506,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
             var editConversationLabelMenuItem = contextMenu.Items
                 .OfType<MenuItem>()
                 .FirstOrDefault(item => Equals(item.Tag, "EditConversationLabel"));
+            var editSequenceLabelMenuItem = contextMenu.Items
+                .OfType<MenuItem>()
+                .FirstOrDefault(item => Equals(item.Tag, "EditSequenceLabel"));
             var goToWwiseStreamMenuItem = contextMenu.Items
                 .OfType<MenuItem>()
                 .FirstOrDefault(item => Equals(item.Tag, "GoToWwiseStream"));
@@ -10532,9 +10537,17 @@ namespace LegendaryExplorer.Tools.PackageEditor
                     : Visibility.Collapsed;
             }
 
+            bool hasConversationTarget = hasEntry && ConversationLabelService.TryResolveConversationName(entry, out _);
             if (editConversationLabelMenuItem is not null)
             {
-                editConversationLabelMenuItem.Visibility = hasEntry && ConversationLabelService.TryResolveConversationName(entry, out _)
+                editConversationLabelMenuItem.Visibility = hasConversationTarget
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+
+            if (editSequenceLabelMenuItem is not null)
+            {
+                editSequenceLabelMenuItem.Visibility = hasEntry && !hasConversationTarget && SequenceLabelService.TryResolveSequenceEntry(entry, out _)
                     ? Visibility.Visible
                     : Visibility.Collapsed;
             }
@@ -10635,6 +10648,52 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 ConversationLabelService.EditConversationLabel(this, Pcc.Game, convName);
             }
+        }
+
+        private void EditSequenceLabel_Click(object sender, RoutedEventArgs e)
+        {
+            if (Pcc == null || sender is not MenuItem { Parent: ContextMenu contextMenu })
+            {
+                return;
+            }
+
+            if (TryGetContextMenuEntry(contextMenu, out IEntry entry))
+            {
+                SequenceLabelService.EditSequenceLabel(this, entry);
+            }
+        }
+
+        private void OnSequenceLabelsChanged(MEGame changedGame, string sequenceKey)
+        {
+            if (Pcc == null || SequenceSummaryDatabase.GetGameNumber(Pcc.Game) != SequenceSummaryDatabase.GetGameNumber(changedGame))
+            {
+                return;
+            }
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (Pcc == null)
+                {
+                    return;
+                }
+
+                if (AllTreeViewNodesX.Count > 0)
+                {
+                    foreach (TreeViewEntry tv in AllTreeViewNodesX[0].FlattenTree())
+                    {
+                        if (tv.Entry != null
+                            && string.Equals(SequenceSummaryDatabase.GetSequenceKey(tv.Entry), sequenceKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            tv.RefreshConversationLabel();
+                        }
+                    }
+                }
+
+                if (CurrentView is CurrentViewMode.Exports or CurrentViewMode.Imports)
+                {
+                    LeftSide_ListView.Items.Refresh();
+                }
+            }, DispatcherPriority.Background);
         }
 
         private void OnConversationLabelsChanged(MEGame changedGame, string conversationName)
