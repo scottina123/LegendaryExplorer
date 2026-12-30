@@ -251,6 +251,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         internal AnimNodeExportLoader AnimNodeTab_AnimNodeLoader;
         internal ActorPreviewControl ActorPreviewTab_ActorPreviewControl;
         internal GesturePreviewExportLoader GesturePreviewTab_GesturePreview;
+        internal AnimationPreviewExportLoader AnimationsTab_AnimationPreview;
 
         private readonly bool _enableRecents;
 
@@ -7163,6 +7164,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
             GesturePreviewTab_GesturePreview = new GesturePreviewExportLoader();
             RegisterExportLoaderTab(GesturePreview_Tab, nameof(GesturePreviewTab_GesturePreview), GesturePreviewTab_GesturePreview);
+
+            AnimationsTab_AnimationPreview = new AnimationPreviewExportLoader();
+            RegisterExportLoaderTab(Animations_Tab, nameof(AnimationsTab_AnimationPreview), AnimationsTab_AnimationPreview);
         }
 
         /// <summary>

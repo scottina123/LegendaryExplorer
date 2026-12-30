@@ -979,6 +979,11 @@
                             <TextBlock Text="Gesture Preview" ToolTip="Preview animations referenced by BioEvtSysTrackGesture"/>
                         </TabItem.Header>
                     </TabItem>
+                    <TabItem Name="Animations_Tab" IsEnabled="{Binding Pcc, Converter={StaticResource NullEnabledConverter}}">
+                        <TabItem.Header>
+                            <TextBlock Text="Animations" ToolTip="Preview AnimSequence and SFXAmbPerfGameData animations in 3D"/>
+                        </TabItem.Header>
+                    </TabItem>
                 </TabControl>
                 <Popup x:Name="SequenceObjectInfo_Popup"
                        Placement="Bottom"
