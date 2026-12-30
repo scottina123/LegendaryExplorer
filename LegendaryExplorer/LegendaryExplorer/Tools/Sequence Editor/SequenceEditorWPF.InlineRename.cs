@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using LegendaryExplorer.Misc;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
@@ -28,16 +29,23 @@ public partial class SequenceEditorWPF
         {
             return;
         }
-        bool canEdit = menu.PlacementTarget is TreeViewItem
+        ExportEntry contextExport = menu.PlacementTarget is TreeViewItem
         {
             DataContext: TreeViewEntry { Entry: ExportEntry export }
-        } && CanEditSequence(export);
+        } ? export : SelectedItem?.Entry as ExportEntry;
+
+        bool canEdit = CanEditSequence(contextExport);
+        bool hasConversation = contextExport != null && ConversationLabelService.TryResolveConversationName(contextExport, out _);
         foreach (var item in menu.Items)
         {
             if (item is MenuItem { Name: "RenameSequenceMenuItem" or "CreateSubsequenceMenuItem"
                 or "CloneSequenceMenuItem" or "TrashSequenceMenuItem" } action)
             {
                 action.IsEnabled = canEdit;
+            }
+            else if (item is MenuItem { Name: "EditSequenceConversationLabelMenuItem" } labelItem)
+            {
+                labelItem.Visibility = hasConversation ? Visibility.Visible : Visibility.Collapsed;
             }
         }
     }

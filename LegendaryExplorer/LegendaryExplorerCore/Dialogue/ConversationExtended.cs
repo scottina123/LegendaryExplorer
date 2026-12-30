@@ -35,6 +35,16 @@ namespace LegendaryExplorerCore.Dialogue
         public ExportEntry Export { get; }
         /// <summary>The object name of the BioConversation</summary>
         public string ConvName { get; init; }
+        /// <summary>Plain-English label for this conversation (user custom label if set, otherwise vanilla LEX summary).</summary>
+        public string ConversationLabel => Export != null ? ConversationSummaryDatabase.GetDisplayLabel(Export.Game, ConvName) : null;
+        /// <summary>Tooltip describing this conversation's custom label and/or built-in LEX summary.</summary>
+        public string ConversationLabelToolTip => Export != null ? ConversationSummaryDatabase.FormatLabelToolTip(Export.Game, ConvName) : null;
+        /// <summary>Raises property change notifications after a user edits this conversation's label.</summary>
+        public void RefreshConversationLabel()
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ConversationLabel)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ConversationLabelToolTip)));
+        }
         /// <summary>If true, this conversation has completed a detailed parse</summary>
         public bool IsParsed { get; set; }
         /// <summary>If true, this conversation has had an initial (non-detailed) parse completed</summary>

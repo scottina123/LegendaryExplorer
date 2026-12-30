@@ -830,9 +830,16 @@
                                         <ColumnDefinition Width="40" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="{Binding Path=UIndex}" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Path=ConvName}">
-                                    </TextBlock>
+                                    <TextBlock Grid.Column="0" Text="{Binding Path=UIndex}" VerticalAlignment="Top" />
+                                    <StackPanel Grid.Column="1" ToolTip="{Binding Path=ConversationLabelToolTip}">
+                                        <TextBlock Text="{Binding Path=ConvName}" />
+                                        <TextBlock Text="{Binding Path=ConversationLabel}"
+                                                   FontSize="10"
+                                                   FontWeight="Normal"
+                                                   Opacity="0.75"
+                                                   TextWrapping="Wrap"
+                                                   Visibility="{Binding Path=ConversationLabel, Converter={StaticResource NullVisibilityConverter}}" />
+                                    </StackPanel>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -852,6 +859,8 @@
                                           CommandParameter="PackEdConv"/>
                                 <MenuItem Icon="{StaticResource SequenceEditorMenuIcon}" Header="Open in Sequence Editor" Command="{Binding OpenInCommand}"
                                           CommandParameter="SeqEdNode"/>
+                                <MenuItem Header="Set Custom Conversation Label..." Click="Conversations_EditLabel_Click"
+                                          ToolTip="Set or clear your custom plain-English subtitle for this BioConversation"/>
                                 <MenuItem Header="Preview Conversation in 3D..." Click="PreviewDialogueConversation_Click"
                                           ToolTip="Select a start node and open a stateful, branching 3D conversation preview"/>
                                 <Separator />
@@ -1157,9 +1166,27 @@
                                                    FontSize="20" Margin="6,0,10,0" />
                                     </DockPanel>
                                 </DockPanel>
-                                <TextBlock Name="Convo_Name" Text="{Binding Path=SelectedConv.ConvName}"
-                                           HorizontalAlignment="Stretch" FontWeight="Bold" FontSize="20"
-                                           TextWrapping="Wrap" TextAlignment="Left" Margin="2,4,2,4" />
+                                <DockPanel Margin="2,4,2,0">
+                                    <Button DockPanel.Dock="Right"
+                                            Margin="6,0,0,0"
+                                            Padding="6,2"
+                                            VerticalAlignment="Center"
+                                            Content="Edit Label"
+                                            Click="SelectedConversation_EditLabel_Click"
+                                            IsEnabled="{Binding SelectedConv, Converter={StaticResource NullEnabledConverter}}"
+                                            ToolTip="Set or clear your custom plain-English subtitle for this BioConversation" />
+                                    <TextBlock Name="Convo_Name" Text="{Binding Path=SelectedConv.ConvName}"
+                                               HorizontalAlignment="Stretch" FontWeight="Bold" FontSize="20"
+                                               TextWrapping="Wrap" TextAlignment="Left" />
+                                </DockPanel>
+                                <TextBlock Name="Convo_Label"
+                                           Text="{Binding Path=SelectedConv.ConversationLabel}"
+                                           ToolTip="{Binding Path=SelectedConv.ConversationLabelToolTip}"
+                                           Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Margin="2,0,2,6"
+                                           Visibility="{Binding Path=SelectedConv.ConversationLabel, Converter={StaticResource NullVisibilityConverter}}" />
                                 <DockPanel HorizontalAlignment="Stretch">
                                     <TextBlock Name="LevelHeader" Text="Level:" HorizontalAlignment="Left"
                                                VerticalAlignment="Bottom"

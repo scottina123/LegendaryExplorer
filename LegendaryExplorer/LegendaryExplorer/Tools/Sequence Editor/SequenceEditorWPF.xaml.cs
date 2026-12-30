@@ -329,6 +329,8 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
             // Subscribe to theme changes to update graph colors dynamically
             ThemeManager.ThemeChanged += OnThemeChanged;
+            ConversationLabelService.EnsureLoaded();
+            ConversationSummaryDatabase.LabelsChanged += OnConversationLabelsChanged;
 
             graphEditor = (SequenceGraphEditor)GraphHost.Child;
             graphEditor.BackColor = GraphEditorBackColor;
@@ -6003,6 +6005,13 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
                     }
                 }
 
+                if (contextMenu.GetChild("editConversationLabelMenuItem") is MenuItem editConversationLabelMenuItem)
+                {
+                    editConversationLabelMenuItem.Visibility = ConversationLabelService.TryResolveConversationName(obj.Export, out _)
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+                }
+
                 if (contextMenu.GetChild("openRefInPackEdMenuItem") is MenuItem openRefInPackEdMenuItem)
                 {
                     if (Pcc.Game.IsGame3() && obj is SVar sVar &&
@@ -7585,6 +7594,7 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
 
             // Unsubscribe from theme changes to prevent memory leaks
             ThemeManager.ThemeChanged -= OnThemeChanged;
+            ConversationSummaryDatabase.LabelsChanged -= OnConversationLabelsChanged;
             ScottinaPreset.Applied -= OnScottinaPresetApplied;
             if (embeddedContentElement != null)
             {
@@ -7628,6 +7638,96 @@ namespace LegendaryExplorer.Tools.Sequence_Editor
             {
                 OpenEntryInPackageEditor(obj.Export);
             }
+        }
+
+        private void CurrentObjectsContextMenu_Opened(object sender, RoutedEventArgs e)
+        {
+            if (sender is ContextMenu menu
+                && menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.Name == "CurrentObjectsEditConversationLabelMenuItem") is { } labelItem)
+            {
+                bool hasConversation = CurrentObjects_ListBox.SelectedItem is SObj obj
+                                       && ConversationLabelService.TryResolveConversationName(obj.Export, out _);
+                labelItem.Visibility = hasConversation ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private void EditNodeConversationLabel_Click(object sender, RoutedEventArgs e)
+        {
+            if (Pcc == null || CurrentObjects_ListBox.SelectedItem is not SObj obj)
+            {
+                return;
+            }
+
+            if (ConversationLabelService.TryResolveConversationName(obj.Export, out string convName))
+            {
+                ConversationLabelService.EditConversationLabel(Window.GetWindow(this), Pcc.Game, convName);
+            }
+        }
+
+        private void SequencesTree_EditConversationLabel_Click(object sender, RoutedEventArgs e)
+        {
+            if (Pcc == null)
+            {
+                return;
+            }
+
+            IEntry targetEntry = sender is MenuItem
+            {
+                Parent: ContextMenu
+                {
+                    PlacementTarget: TreeViewItem { DataContext: TreeViewEntry { Entry: { } entry } }
+                }
+            } ? entry : SelectedItem?.Entry;
+
+            if (targetEntry != null && ConversationLabelService.TryResolveConversationName(targetEntry, out string convName))
+            {
+                ConversationLabelService.EditConversationLabel(Window.GetWindow(this), Pcc.Game, convName);
+            }
+        }
+
+        private void OnConversationLabelsChanged(MEGame changedGame, string conversationName)
+        {
+            if (isDisposed || Pcc == null
+                || ConversationSummaryDatabase.GetGameNumber(Pcc.Game) != ConversationSummaryDatabase.GetGameNumber(changedGame))
+            {
+                return;
+            }
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (isDisposed || Pcc == null)
+                {
+                    return;
+                }
+
+                foreach (TreeViewEntry node in TreeViewRootNodes.SelectMany(root => root.FlattenTree()))
+                {
+                    if (node.Entry != null
+                        && ConversationLabelService.TryResolveConversationName(node.Entry, out string convName)
+                        && string.Equals(convName, conversationName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        node.RefreshConversationLabel();
+                    }
+                }
+
+                bool graphNeedsRefresh = false;
+                foreach (SObj obj in CurrentObjects)
+                {
+                    if (obj?.Export != null
+                        && ConversationLabelService.TryResolveConversationName(obj.Export, out string convName)
+                        && string.Equals(convName, conversationName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        graphNeedsRefresh = true;
+                        break;
+                    }
+                }
+
+                CurrentObjects_ListBox?.Items.Refresh();
+                if (graphNeedsRefresh && SelectedSequence != null)
+                {
+                    RefreshView();
+                }
+            }, DispatcherPriority.Background);
         }
 
         private void CurrentObjects_OpenInPackageEditor_Click(object sender, RoutedEventArgs e)

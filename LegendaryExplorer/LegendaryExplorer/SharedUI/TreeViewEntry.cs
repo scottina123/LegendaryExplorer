@@ -368,6 +368,14 @@ namespace LegendaryExplorer.SharedUI
             OnPropertyChanged(nameof(DisplayName));
         }
 
+        public string ConversationLabel => Entry != null ? ConversationLabelService.GetDisplayLabel(Entry) : null;
+
+        public void RefreshConversationLabel()
+        {
+            OnPropertyChanged(nameof(ConversationLabel));
+            RefreshSubTextIfLoaded();
+        }
+
         public void RefreshSubText()
         {
             _subTextVersion++;
@@ -695,41 +703,65 @@ namespace LegendaryExplorer.SharedUI
                                 }
                                 break;
                             case "BioConversation":
-                                if (Settings.Global_UseOwnerFriendlyNames)
                                 {
-                                    if (ConversationOwnerFriendlyNameResolver.TryGetConversationOwnerFriendlyName(ee, out var ownerFriendlyName))
+                                    string conversationLabel = ConversationLabelService.GetDisplayLabel(ee.Game, ee.ObjectName.Instanced);
+                                    if (!string.IsNullOrWhiteSpace(conversationLabel))
                                     {
-                                        if (!string.IsNullOrWhiteSpace(ownerFriendlyName))
+                                        _subtext = conversationLabel;
+                                    }
+
+                                    if (Settings.Global_UseOwnerFriendlyNames)
+                                    {
+                                        if (ConversationOwnerFriendlyNameResolver.TryGetConversationOwnerFriendlyName(ee, out var ownerFriendlyName))
                                         {
-                                            _subtext = $"owner ({ownerFriendlyName})";
+                                            if (!string.IsNullOrWhiteSpace(ownerFriendlyName))
+                                            {
+                                                string ownerLine = $"owner ({ownerFriendlyName})";
+                                                _subtext = string.IsNullOrEmpty(_subtext) ? ownerLine : $"{_subtext}\n{ownerLine}";
+                                            }
+                                        }
+                                        else
+                                        {
+                                            var capturedExport = ee;
+                                            int capturedSubTextVersion = _subTextVersion;
+                                            _ = ConversationOwnerFriendlyNameResolver.ResolveConversationOwnerFriendlyNameAsync(capturedExport)
+                                                .ContinueWith(task =>
+                                                {
+                                                    if (task.IsFaulted || task.IsCanceled)
+                                                        return;
+
+                                                    var resolved = task.Result;
+                                                    if (!string.IsNullOrWhiteSpace(resolved) && Settings.Global_UseOwnerFriendlyNames)
+                                                    {
+                                                        Application.Current?.Dispatcher?.BeginInvoke(() =>
+                                                        {
+                                                            if (Settings.Global_UseOwnerFriendlyNames &&
+                                                                ReferenceEquals(Entry, capturedExport) &&
+                                                                _subTextVersion == capturedSubTextVersion &&
+                                                                (_subtext == null || !_subtext.Contains("owner (", StringComparison.Ordinal)))
+                                                            {
+                                                                string ownerLine = $"owner ({resolved})";
+                                                                _subtext = string.IsNullOrEmpty(_subtext) ? ownerLine : $"{_subtext}\n{ownerLine}";
+                                                                OnPropertyChanged(nameof(SubText));
+                                                            }
+                                                        }, DispatcherPriority.Background);
+                                                    }
+                                                }, TaskScheduler.Default);
                                         }
                                     }
-                                    else
+                                }
+                                break;
+                            case "BioSeqAct_StartConversation":
+                            case "SFXSeqAct_StartConversation":
+                            case "SeqAct_StartConversation":
+                            case "SFXSeqAct_StartAmbientConv":
+                                {
+                                    if (ConversationLabelService.TryResolveConversationName(ee, out string convName))
                                     {
-                                        var capturedExport = ee;
-                                        int capturedSubTextVersion = _subTextVersion;
-                                        _ = ConversationOwnerFriendlyNameResolver.ResolveConversationOwnerFriendlyNameAsync(capturedExport)
-                                            .ContinueWith(task =>
-                                            {
-                                                if (task.IsFaulted || task.IsCanceled)
-                                                    return;
-
-                                                var resolved = task.Result;
-                                                if (!string.IsNullOrWhiteSpace(resolved) && Settings.Global_UseOwnerFriendlyNames)
-                                                {
-                                                    Application.Current?.Dispatcher?.BeginInvoke(() =>
-                                                    {
-                                                        if (Settings.Global_UseOwnerFriendlyNames &&
-                                                            ReferenceEquals(Entry, capturedExport) &&
-                                                            _subTextVersion == capturedSubTextVersion &&
-                                                            string.IsNullOrEmpty(_subtext))
-                                                        {
-                                                            _subtext = $"owner ({resolved})";
-                                                            OnPropertyChanged(nameof(SubText));
-                                                        }
-                                                    }, DispatcherPriority.Background);
-                                                }
-                                            }, TaskScheduler.Default);
+                                        string label = ConversationLabelService.GetDisplayLabel(ee.Game, convName);
+                                        _subtext = !string.IsNullOrWhiteSpace(label)
+                                            ? $"{convName}\n{label}"
+                                            : convName;
                                     }
                                 }
                                 break;
@@ -802,9 +834,13 @@ namespace LegendaryExplorer.SharedUI
 
                             if (_subtext == null && ee.IsA("SequenceObject"))
                             {
-                                _subtext = props.GetProp<StrProperty>("ObjName")?.Value;
-                                if (_subtext == ee.ObjectName.Instanced)
-                                    _subtext = null; // Don't display it if it's the same.
+                                _subtext = ConversationLabelService.GetDisplayLabel(ee);
+                                if (_subtext == null)
+                                {
+                                    _subtext = props.GetProp<StrProperty>("ObjName")?.Value;
+                                    if (_subtext == ee.ObjectName.Instanced)
+                                        _subtext = null; // Don't display it if it's the same.
+                                }
                             }
 
                             if (_subtext == null && IsUnderSfxSystem(ee))
@@ -947,6 +983,17 @@ namespace LegendaryExplorer.SharedUI
                                         }
                                     }
 
+                                    break;
+                                }
+                            case "BioConversation":
+                            case "Package":
+                            case "Sequence":
+                            case "PrefabSequence":
+                            case "FaceFXAnimSet":
+                            case "FaceFXAsset":
+                            case "SeqVar_Object":
+                                {
+                                    _subtext = ConversationLabelService.GetDisplayLabel(Entry);
                                     break;
                                 }
                         }

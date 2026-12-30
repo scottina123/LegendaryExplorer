@@ -957,6 +957,8 @@ namespace LegendaryExplorer.DialogueEditor
             // Subscribe to theme changes to update graph colors dynamically
             ThemeManager.ThemeChanged += OnThemeChanged;
             Settings.StaticPropertyChanged += OnGlobalSettingChanged;
+            ConversationLabelService.EnsureLoaded();
+            ConversationSummaryDatabase.LabelsChanged += OnConversationLabelsChanged;
 
             graphEditor = (ConvGraphEditor)GraphHost.Child;
             graphEditor.Owner = this;
@@ -1574,6 +1576,7 @@ namespace LegendaryExplorer.DialogueEditor
             // Unsubscribe from theme/settings changes and cancel background work synchronously
             ThemeManager.ThemeChanged -= OnThemeChanged;
             Settings.StaticPropertyChanged -= OnGlobalSettingChanged;
+            ConversationSummaryDatabase.LabelsChanged -= OnConversationLabelsChanged;
             ScottinaPreset.Applied -= OnScottinaPresetApplied;
             CancelPendingOwnerFriendlyNameResolution();
             CancelPendingBackParse();
@@ -6734,6 +6737,62 @@ namespace LegendaryExplorer.DialogueEditor
             IReadOnlyDictionary<string, string> henchmanAssignments,
             bool conversationPreview) => CurveEditor3D.BuildDialoguePreviewActors(conversation, startNode,
             stageContext, henchmanAssignments, conversationPreview).ToList();
+
+        private void Conversations_EditLabel_Click(object sender, RoutedEventArgs e)
+        {
+            if (Pcc == null)
+            {
+                return;
+            }
+
+            ConversationExtended conv = Conversations_ListBox.SelectedItem as ConversationExtended ?? SelectedConv;
+            if (conv == null || string.IsNullOrWhiteSpace(conv.ConvName))
+            {
+                return;
+            }
+
+            ConversationLabelService.EditConversationLabel(this, Pcc.Game, conv.ConvName);
+        }
+
+        private void SelectedConversation_EditLabel_Click(object sender, RoutedEventArgs e)
+        {
+            if (Pcc == null || SelectedConv == null || string.IsNullOrWhiteSpace(SelectedConv.ConvName))
+            {
+                return;
+            }
+
+            ConversationLabelService.EditConversationLabel(this, Pcc.Game, SelectedConv.ConvName);
+        }
+
+        private void OnConversationLabelsChanged(MEGame changedGame, string conversationName)
+        {
+            if (isWindowClosing || Pcc == null
+                || ConversationSummaryDatabase.GetGameNumber(Pcc.Game) != ConversationSummaryDatabase.GetGameNumber(changedGame))
+            {
+                return;
+            }
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (isWindowClosing || Pcc == null)
+                {
+                    return;
+                }
+
+                foreach (ConversationExtended conv in Conversations)
+                {
+                    if (string.Equals(conv.ConvName, conversationName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        conv.RefreshConversationLabel();
+                    }
+                }
+
+                if (SelectedConv != null && string.Equals(SelectedConv.ConvName, conversationName, StringComparison.OrdinalIgnoreCase))
+                {
+                    SelectedConv.RefreshConversationLabel();
+                }
+            }, DispatcherPriority.Background);
+        }
 
         private void Conversations_CloneTopLevelPackage_Click(object sender, RoutedEventArgs e)
         {

@@ -34,6 +34,7 @@ using LegendaryExplorer.Tools.Sequence_Editor;
 using LegendaryExplorer.Tools.TlkManagerNS;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
 using LegendaryExplorer.UserControls.SharedToolControls;
+using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Gammtek.Extensions.Collections.Generic;
 using LegendaryExplorerCore.Gammtek.IO;
@@ -7026,6 +7027,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             if (enableRecents)
                 RecentsController.InitRecentControl(Toolname, Recents_MenuItem, fileName => LoadFile(fileName));
             TLKManagerWPF.StaticPropertyChanged += TlkManager_StaticPropertyChanged;
+            ConversationSummaryDatabase.LabelsChanged += OnConversationLabelsChanged;
             _liveFilteringInitialized = true;
             Settings.StaticPropertyChanged += LiveFilterSettingChanged;
             Closed += (_, _) =>
@@ -7034,6 +7036,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 CancelLiveFilter();
                 Settings.StaticPropertyChanged -= LiveFilterSettingChanged;
                 TLKManagerWPF.StaticPropertyChanged -= TlkManager_StaticPropertyChanged;
+                ConversationSummaryDatabase.LabelsChanged -= OnConversationLabelsChanged;
             };
         }
 
@@ -7747,6 +7750,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             if (changes.Any(x => x.HasFlag(PackageChange.Export)))
             {
                 ConversationOwnerFriendlyNameResolver.InvalidatePackage(Pcc);
+                ConversationSummaryDatabase.InvalidatePackage(Pcc);
             }
             if (changes.Any(x => x.HasFlag(PackageChange.Name)))
             {
@@ -10497,6 +10501,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
             var renameObjectMenuItem = contextMenu.Items
                 .OfType<MenuItem>()
                 .FirstOrDefault(item => Equals(item.Tag, "RenameObject"));
+            var editConversationLabelMenuItem = contextMenu.Items
+                .OfType<MenuItem>()
+                .FirstOrDefault(item => Equals(item.Tag, "EditConversationLabel"));
             var goToWwiseStreamMenuItem = contextMenu.Items
                 .OfType<MenuItem>()
                 .FirstOrDefault(item => Equals(item.Tag, "GoToWwiseStream"));
@@ -10521,6 +10528,13 @@ namespace LegendaryExplorer.Tools.PackageEditor
             if (renameObjectMenuItem is not null)
             {
                 renameObjectMenuItem.Visibility = CurrentView == CurrentViewMode.Tree && hasEntry
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+
+            if (editConversationLabelMenuItem is not null)
+            {
+                editConversationLabelMenuItem.Visibility = hasEntry && ConversationLabelService.TryResolveConversationName(entry, out _)
                     ? Visibility.Visible
                     : Visibility.Collapsed;
             }
@@ -10607,6 +10621,54 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 ConfigureCreateStopWwiseEventMenu(createStopWwiseEventMenuItem, export);
             }
+        }
+
+        private void EditConversationLabel_Click(object sender, RoutedEventArgs e)
+        {
+            if (Pcc == null || sender is not MenuItem { Parent: ContextMenu contextMenu })
+            {
+                return;
+            }
+
+            if (TryGetContextMenuEntry(contextMenu, out IEntry entry)
+                && ConversationLabelService.TryResolveConversationName(entry, out string convName))
+            {
+                ConversationLabelService.EditConversationLabel(this, Pcc.Game, convName);
+            }
+        }
+
+        private void OnConversationLabelsChanged(MEGame changedGame, string conversationName)
+        {
+            if (Pcc == null || ConversationSummaryDatabase.GetGameNumber(Pcc.Game) != ConversationSummaryDatabase.GetGameNumber(changedGame))
+            {
+                return;
+            }
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (Pcc == null)
+                {
+                    return;
+                }
+
+                if (AllTreeViewNodesX.Count > 0)
+                {
+                    foreach (TreeViewEntry tv in AllTreeViewNodesX[0].FlattenTree())
+                    {
+                        if (tv.Entry != null
+                            && ConversationLabelService.TryResolveConversationName(tv.Entry, out string convName)
+                            && string.Equals(convName, conversationName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            tv.RefreshConversationLabel();
+                        }
+                    }
+                }
+
+                if (CurrentView is CurrentViewMode.Exports or CurrentViewMode.Imports)
+                {
+                    LeftSide_ListView.Items.Refresh();
+                }
+            }, DispatcherPriority.Background);
         }
 
         private void ConfigureCreateStopWwiseEventMenu(MenuItem menuItem, ExportEntry contextExport)

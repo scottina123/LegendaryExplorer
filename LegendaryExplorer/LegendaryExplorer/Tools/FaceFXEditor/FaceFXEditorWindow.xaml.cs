@@ -10,6 +10,7 @@ using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.SharedUI.Bases;
 using LegendaryExplorer.SharedUI.Interfaces;
 using LegendaryExplorer.UserControls.SharedToolControls;
+using LegendaryExplorerCore.Dialogue;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
@@ -33,7 +34,36 @@ namespace LegendaryExplorer.Tools.FaceFXEditor
         public ExportEntry SelectedExport
         {
             get => _selectedExport;
-            set => SetProperty(ref _selectedExport, value);
+            set
+            {
+                if (SetProperty(ref _selectedExport, value))
+                {
+                    RefreshSelectedConversationSubtitle();
+                }
+            }
+        }
+
+        public string SelectedConversationName =>
+            _selectedExport != null && ConversationLabelService.TryResolveConversationName(_selectedExport, out string convName)
+                ? convName
+                : null;
+
+        public bool CanEditConversationLabel => !string.IsNullOrWhiteSpace(SelectedConversationName);
+
+        public string SelectedConversationSubtitle =>
+            _selectedExport != null ? ConversationLabelService.GetDisplayLabel(_selectedExport) : null;
+
+        public string SelectedConversationSubtitleToolTip =>
+            _selectedExport != null && ConversationLabelService.TryResolveConversationName(_selectedExport, out string convName)
+                ? ConversationLabelService.GetToolTip(_selectedExport.Game, convName)
+                : null;
+
+        private void RefreshSelectedConversationSubtitle()
+        {
+            OnPropertyChanged(nameof(SelectedConversationName));
+            OnPropertyChanged(nameof(CanEditConversationLabel));
+            OnPropertyChanged(nameof(SelectedConversationSubtitle));
+            OnPropertyChanged(nameof(SelectedConversationSubtitleToolTip));
         }
 
         private ExportEntry ExportQueuedForFocusing;
@@ -47,6 +77,8 @@ namespace LegendaryExplorer.Tools.FaceFXEditor
             DataContext = this;
 
             RecentsController.InitRecentControl(Toolname, Recents_MenuItem, LoadFile);
+            ConversationLabelService.EnsureLoaded();
+            ConversationSummaryDatabase.LabelsChanged += OnConversationLabelsChanged;
         }
 
         public FaceFXEditorWindow(ExportEntry export, string lineName = null) : this()
@@ -257,11 +289,52 @@ namespace LegendaryExplorer.Tools.FaceFXEditor
             if (e.Cancel)
                 return;
 
+            ConversationSummaryDatabase.LabelsChanged -= OnConversationLabelsChanged;
             RecentsController?.Dispose();
             SelectedExport = null;
             AnimSets.ClearEx();
             UnLoadMEPackage();
             editorControl?.Dispose();
+        }
+
+        private void FaceFXComboBoxContextMenu_Opened(object sender, RoutedEventArgs e)
+        {
+            if (EditConversationLabelMenuItem != null)
+            {
+                EditConversationLabelMenuItem.IsEnabled = CanEditConversationLabel;
+            }
+        }
+
+        private void EditConversationLabel_Click(object sender, RoutedEventArgs e)
+        {
+            if (Pcc == null || _selectedExport == null)
+            {
+                return;
+            }
+
+            if (ConversationLabelService.TryResolveConversationName(_selectedExport, out string convName))
+            {
+                ConversationLabelService.EditConversationLabel(this, Pcc.Game, convName);
+            }
+        }
+
+        private void OnConversationLabelsChanged(MEGame changedGame, string conversationName)
+        {
+            if (Pcc == null || ConversationSummaryDatabase.GetGameNumber(Pcc.Game) != ConversationSummaryDatabase.GetGameNumber(changedGame))
+            {
+                return;
+            }
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (Pcc == null)
+                {
+                    return;
+                }
+
+                RefreshSelectedConversationSubtitle();
+                FaceFXAnimSetComboBox?.Items.Refresh();
+            }, DispatcherPriority.Background);
         }
 
         private void Window_DragOver(object sender, DragEventArgs e)

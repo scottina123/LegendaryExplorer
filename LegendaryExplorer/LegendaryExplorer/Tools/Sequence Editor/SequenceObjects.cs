@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Text;
 using System.Linq;
 using System.Windows.Forms;
+using LegendaryExplorer.Misc;
 using LegendaryExplorer.Misc.AppSettings;
 using LegendaryExplorer.SharedUI;
 using LegendaryExplorer.Tools.Sequence_Editor;
@@ -185,6 +186,7 @@ namespace LegendaryExplorer.Tools.SequenceObjects
         public int UIndex => export.UIndex;
         public bool IsSubSequence => export.ClassName is "Sequence" or "PrefabSequence";
         public bool IsSequenceReference => export.ObjectName.Name.StartsWith("SequenceReference", StringComparison.OrdinalIgnoreCase);
+        public string ConversationLabel => ConversationLabelService.GetDisplayLabel(export);
         public virtual bool IsSelected { get; set; }
 
         protected Pen OutlinePen;
@@ -566,6 +568,39 @@ namespace LegendaryExplorer.Tools.SequenceObjects
                             if (wwise != null && wwise.ResolveToEntry(export.FileRef) is IEntry ientry)
                             {
                                 res += ientry.InstancedFullPath + "\n";
+                            }
+                        }
+                        break;
+                    case "BioSeqAct_StartConversation":
+                    case "SFXSeqAct_StartConversation":
+                    case "SeqAct_StartConversation":
+                    case "SFXSeqAct_StartAmbientConv":
+                        {
+                            var convProp = properties.GetProp<ObjectProperty>("Conv") ?? properties.GetProp<ObjectProperty>("m_oConv");
+                            if (convProp != null && convProp.Value != 0 && export.FileRef.TryGetEntry(convProp.Value, out IEntry convEntry))
+                            {
+                                string convName = convEntry.ObjectName.Instanced;
+                                AppendParsedLine(convName);
+                                string convLabel = ConversationLabelService.GetDisplayLabel(export.Game, convName);
+                                if (!string.IsNullOrWhiteSpace(convLabel))
+                                {
+                                    AppendParsedLine(convLabel.WordWrap(40));
+                                }
+                            }
+                        }
+                        break;
+                    case "SeqVar_Object":
+                        {
+                            var objValue = properties.GetProp<ObjectProperty>("ObjValue");
+                            if (objValue != null && objValue.Value != 0
+                                && export.FileRef.TryGetEntry(objValue.Value, out IEntry targetEntry)
+                                && string.Equals(targetEntry.ClassName, "BioConversation", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string convLabel = ConversationLabelService.GetDisplayLabel(export.Game, targetEntry.ObjectName.Instanced);
+                                if (!string.IsNullOrWhiteSpace(convLabel))
+                                {
+                                    AppendParsedLine(convLabel.WordWrap(40));
+                                }
                             }
                         }
                         break;

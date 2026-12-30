@@ -22,6 +22,7 @@
              Title="" Loaded="WPFBase_Loaded">
     <Window.Resources>
         <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
+        <converters:EntryConversationSubtitleConverter x:Key="EntryConversationSubtitleConverter"/>
     </Window.Resources>
     <Window.InputBindings>
         <KeyBinding Key="O" Modifiers="Control" Command="{Binding OpenCommand}"/>
@@ -57,20 +58,50 @@
                     <sharedToolControls:RecentsControl x:Name="RecentsController" Margin="10"/>
                 </Grid>
                 <DockPanel Margin="5" Visibility="{Binding Pcc, Converter={StaticResource NullVisibilityConverter}}">
-                    <ToolBar x:Name="toolBar" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" DockPanel.Dock="Top">
-                        <ComboBox x:Name="FaceFXAnimSetComboBox" Margin="0" Width="463" ItemsSource="{Binding AnimSets}"
-                              SelectedItem="{Binding SelectedExport}"
-                              Style="{StaticResource {x:Static ToolBar.ComboBoxStyleKey}}">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate DataType="{x:Type packages:ExportEntry}">
-                                    <TextBlock Text="{Binding InstancedFullPath}" />
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <Button Content="Load" Command="{Binding LoadAnimsetCommand}"
-                            Style="{StaticResource {x:Static ToolBar.ButtonStyleKey}}" />
-                        <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" Width="1" />
-                    </ToolBar>
+                    <StackPanel DockPanel.Dock="Top">
+                        <ToolBar x:Name="toolBar" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
+                            <ComboBox x:Name="FaceFXAnimSetComboBox" Margin="0" Width="463" ItemsSource="{Binding AnimSets}"
+                                  SelectedItem="{Binding SelectedExport}"
+                                  Style="{StaticResource {x:Static ToolBar.ComboBoxStyleKey}}">
+                                <ComboBox.ContextMenu>
+                                    <ContextMenu Opened="FaceFXComboBoxContextMenu_Opened">
+                                        <MenuItem x:Name="EditConversationLabelMenuItem"
+                                                  Header="Set Custom Conversation Label..."
+                                                  Click="EditConversationLabel_Click"
+                                                  ToolTip="Set or clear your custom plain-English subtitle for this BioConversation" />
+                                    </ContextMenu>
+                                </ComboBox.ContextMenu>
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type packages:ExportEntry}">
+                                        <StackPanel ToolTip="{Binding ., Converter={StaticResource EntryConversationSubtitleConverter}, ConverterParameter=ToolTip}">
+                                            <TextBlock Text="{Binding InstancedFullPath}" />
+                                            <TextBlock Text="{Binding ., Converter={StaticResource EntryConversationSubtitleConverter}}"
+                                                       FontSize="10"
+                                                       Opacity="0.75"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Visibility="{Binding ., Converter={StaticResource EntryConversationSubtitleConverter}, ConverterParameter=Visibility}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <Button Content="Load" Command="{Binding LoadAnimsetCommand}"
+                                Style="{StaticResource {x:Static ToolBar.ButtonStyleKey}}" />
+                            <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" Width="1" />
+                            <Button Content="Edit Label"
+                                    Click="EditConversationLabel_Click"
+                                    IsEnabled="{Binding CanEditConversationLabel}"
+                                    ToolTip="Set or clear your custom plain-English subtitle for this BioConversation"
+                                    Style="{StaticResource {x:Static ToolBar.ButtonStyleKey}}" />
+                        </ToolBar>
+                        <TextBlock x:Name="SelectedConversationSubtitleTextBlock"
+                                   Margin="6,2,6,4"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Text="{Binding SelectedConversationSubtitle}"
+                                   ToolTip="{Binding SelectedConversationSubtitleToolTip}"
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                   Visibility="{Binding SelectedConversationSubtitle, Converter={StaticResource NullVisibilityConverter}}" />
+                    </StackPanel>
                     <exportLoaderControls:FaceFXAnimSetEditorControl x:Name="editorControl" />
                 </DockPanel>
             </Grid>
