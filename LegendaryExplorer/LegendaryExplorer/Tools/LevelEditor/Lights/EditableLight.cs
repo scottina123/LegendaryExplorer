@@ -131,10 +131,14 @@ public sealed class EditableLight : NotifyPropertyChangedBase
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<MEGame, HashSet<string>> ChannelFieldsByGame = new();
 
+    /// <summary>The light component's LightGuid, used to reference this light in IrrelevantLights and shadow maps</summary>
+    public Guid LightGuid { get; private set; }
+
     /// <returns>The component's saved settings</returns>
     private LightSettings ReadComponent()
     {
         PropertyCollection props = draftValues ?? EffectiveLightingProperties.Read(Component, PackageCache);
+        LightGuid = props.GetProp<StructProperty>("LightGuid") is { } lightGuid ? CommonStructs.GetGuid(lightGuid) : Guid.Empty;
         ComponentTranslation = props.GetProp<StructProperty>("Translation") is { } translation ? CommonStructs.GetVector3(translation) : Vector3.Zero;
         ResolvedChannels = props.GetProp<StructProperty>("LightingChannels");
         return LightSettings.Read(props);

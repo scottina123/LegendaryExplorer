@@ -1089,7 +1089,19 @@
                         Background="#D5161B22" CornerRadius="4" Padding="12,8" Margin="10,12"
                         Visibility="{Binding IsPickingActors, Converter={StaticResource BoolToVisibilityConverter}}">
                     <DockPanel>
-                        <Button DockPanel.Dock="Right" Content="Done" Click="EndActorPicking_Click" VerticalAlignment="Center" Margin="14,0,0,0" ToolTip="Stop picking actors (Esc)"/>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                            <Button Content="Confirm" Click="ConfirmActorPicking_Click"
+                                    IsEnabled="{Binding CanConfirmActorPicking}"
+                                    Visibility="{Binding HasPickConfirm, Converter={StaticResource BoolToVisibilityConverter}}"
+                                    Margin="0,0,6,0" Padding="10,4" FontWeight="SemiBold"
+                                    ToolTip="Apply pending changes and exit (Enter)" ToolTipService.ShowOnDisabled="True"/>
+                            <Button Content="Cancel" Click="EndActorPicking_Click"
+                                    Visibility="{Binding HasPickConfirm, Converter={StaticResource BoolToVisibilityConverter}}"
+                                    Padding="10,4" ToolTip="Discard pending changes and exit (Esc)"/>
+                            <Button Content="Done" Click="EndActorPicking_Click"
+                                    Visibility="{Binding HasPickConfirm, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Not}"
+                                    ToolTip="Stop picking actors (Esc)"/>
+                        </StackPanel>
                         <StackPanel>
                             <TextBlock Text="{Binding PickPrompt}" Foreground="White" FontWeight="SemiBold" TextWrapping="Wrap"/>
                             <TextBlock Text="{Binding PickStatus}" Foreground="#97D3FF" TextWrapping="Wrap" Margin="0,3,0,0"/>

@@ -329,6 +329,17 @@ public partial class LevelEditor
             };
             enabledItem.Click += (_, _) => EditMenuLight(actor, () => light.IsEnabled = enabledItem.IsChecked);
             contextMenu.Items.Add(enabledItem);
+
+            string irrelevantRefusal = GetIrrelevantLightModeRefusal(actor);
+            var irrelevantModeItem = new MenuItem
+            {
+                Header = "Irrelevant Light Mode...",
+                IsEnabled = irrelevantRefusal is null,
+                ToolTip = irrelevantRefusal ?? "Click actors in the viewport to add or remove this light from their IrrelevantLights array, then confirm or cancel"
+            };
+            ToolTipService.SetShowOnDisabled(irrelevantModeItem, true);
+            irrelevantModeItem.Click += (_, _) => BeginIrrelevantLightMode(actor);
+            contextMenu.Items.Add(irrelevantModeItem);
         }
         else if (GetLightingChannelsTargetExport(actor) is { } lightingTargetExport)
         {

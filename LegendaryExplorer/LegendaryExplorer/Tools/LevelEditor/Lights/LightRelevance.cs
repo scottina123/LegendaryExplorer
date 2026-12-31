@@ -14,4 +14,18 @@ namespace LegendaryExplorer.Tools.LevelEditor;
 /// A light that's relevant to the selected mesh, for the details panel
 /// </summary>
 /// <param name="LightActor">The light's proxy, to select it. Null if it has none</param>
-public sealed record LightRelevance(string LightName, string LevelName, string Status, bool IsAffecting, ActorProxy LightActor);
+public sealed record LightRelevance(
+    string LightName,
+    string LevelName,
+    string Status,
+    bool IsAffecting,
+    ActorProxy LightActor,
+    Guid LightGuid = default,
+    bool IsIrrelevant = false,
+    bool CanToggleIrrelevant = false)
+{
+    public string IrrelevantActionLabel => IsIrrelevant ? "Include" : "Exclude";
+    public string IrrelevantActionToolTip => IsIrrelevant
+        ? "Remove this light from the selected actor's IrrelevantLights array"
+        : "Add this light to the selected actor's IrrelevantLights array";
+}

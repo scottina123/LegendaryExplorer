@@ -936,6 +936,12 @@ public partial class LevelEditor : NotifyPropertyChangedWindowBase, IActorEditor
             }
         }
         if (Keyboard.FocusedElement is TextBoxBase or PasswordBox or ComboBox { IsEditable: true }) return;
+        if (e.Key is Key.Enter && HasPickConfirm && CanConfirmActorPicking)
+        {
+            ConfirmActorPicking();
+            e.Handled = true;
+            return;
+        }
         //while reshaping, Delete deletes points, never the volume
         if (e.Key is Key.Delete && IsEditingVolumeShape)
         {

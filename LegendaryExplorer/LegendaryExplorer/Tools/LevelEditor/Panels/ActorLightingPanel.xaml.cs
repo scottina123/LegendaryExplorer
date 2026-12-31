@@ -12,4 +12,5 @@ public partial class ActorLightingPanel : UserControl
 
     private void EditLightEnvironment_Click(object sender, RoutedEventArgs e) => Editor.EditLightEnvironment_Click(sender, e);
     private void CreateLightEnvironment_Click(object sender, RoutedEventArgs e) => Editor.CreateLightEnvironment_Click(sender, e);
+    private void ToggleIrrelevantLight_Click(object sender, RoutedEventArgs e) => Editor.ToggleIrrelevantLight_Click(sender, e);
 }

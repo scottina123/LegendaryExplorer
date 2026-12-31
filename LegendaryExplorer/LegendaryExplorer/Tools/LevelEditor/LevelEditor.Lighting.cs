@@ -305,10 +305,132 @@ public partial class LevelEditor
     private void UpdateLightHighlights()
     {
         RenderContext.HighlightedComponents.Clear();
-        //(not while the material editor is open, whose edits the tint would cover)
-        if (ShowLightReach && !IsMaterialEditing && SelectedSceneLight is { } light)
+        //(not while the material editor is open, whose edits the tint would cover, nor while picking actors, which uses the same tint)
+        if (ShowLightReach && !IsMaterialEditing && !IsPickingActors && SelectedSceneLight is { } light)
         {
             FindLightReach(light, RenderContext.HighlightedComponents);
+        }
+    }
+
+    private IrrelevantLightEditSession irrelevantLightSession;
+
+    /// <summary>Whether the viewport is in Irrelevant Light Mode for a light</summary>
+    public bool IsPickingIrrelevantLights => irrelevantLightSession is not null;
+
+    internal string GetIrrelevantLightModeRefusal(ActorProxy actor)
+    {
+        if (!CanMutateScene) return SceneMutationRefusal;
+        if (actor is not ILightProxy { Light: { } light } || actor.IsDisposed) return "Select a light to enter Irrelevant Light Mode.";
+        if (actor.IsDraft) return "Commit this light before editing IrrelevantLights.";
+        if (light.LightGuid == Guid.Empty) return "This light has no LightGuid, so it cannot be added to IrrelevantLights.";
+        if (!OpenFiles.Any(f => !f.IsReadOnly)) return "No open level file is writable.";
+        return null;
+    }
+
+    internal void BeginIrrelevantLightModeForSelectedLight()
+    {
+        if (GetIrrelevantLightModeRefusal(selectedActor) is { } refusal)
+        {
+            MessageBox.Show(this, refusal, "Irrelevant Light Mode");
+            return;
+        }
+        BeginIrrelevantLightMode(selectedActor);
+    }
+
+    internal void BeginIrrelevantLightMode(ActorProxy lightActor)
+    {
+        if (GetIrrelevantLightModeRefusal(lightActor) is not null || lightActor is not ILightProxy { Light: { } light }) return;
+        EndActorPicking();
+        if (selectedActor != lightActor) SelectActor(lightActor, false);
+
+        var session = new IrrelevantLightEditSession(lightActor.Id, light.LightGuid, lightActor.ActorName);
+        irrelevantLightSession = session;
+        var picker = new ActorPicker
+        {
+            Prompt = session.FormatPrompt,
+            Refusal = IrrelevantLightsEditor.GetActorRefusal,
+            IsPicked = session.IsMarkedIrrelevant,
+            PickedStatus = session.FormatActorStatus,
+            Pick = actor =>
+            {
+                session.Toggle(actor);
+                UpdateActorPicking();
+                OnPropertyChanged(nameof(CanConfirmActorPicking));
+            },
+            IsCurrent = () => irrelevantLightSession == session
+                              && RenderContext.FindActor(session.LightActorId) is ILightProxy { Light: { } currentLight }
+                              && !currentLight.IsOrphaned
+                              && currentLight.LightGuid == session.LightGuid,
+            CanConfirm = () => session.HasPendingChanges,
+            Confirm = () => ApplyIrrelevantLightSession(session),
+            Cancel = () => CancelIrrelevantLightSession(session)
+        };
+        BeginActorPicking(picker);
+        RenderContext.HighlightedLights.Clear();
+        RenderContext.HighlightedLights.Add(light.Component);
+        LightDiagnosticsStale = true;
+    }
+
+    private void ApplyIrrelevantLightSession(IrrelevantLightEditSession session)
+    {
+        if (irrelevantLightSession == session) irrelevantLightSession = null;
+
+        List<ExportEntry> modifiedExports = [];
+        int addedActors = 0;
+        int removedActors = 0;
+        foreach ((ActorId actorId, bool isIrrelevant) in session.PendingChanges)
+        {
+            ActorProxy actor = RenderContext.FindActor(actorId);
+            if (actor is null || IrrelevantLightsEditor.GetActorRefusal(actor) is not null) continue;
+            List<ExportEntry> exports = IrrelevantLightsEditor.SetActorIrrelevantLight(actor, session.LightGuid, isIrrelevant);
+            if (exports.Count > 0)
+            {
+                modifiedExports.AddRange(exports);
+                if (isIrrelevant) addedActors++;
+                else removedActors++;
+            }
+        }
+
+        RefreshPropertiesIfModified(modifiedExports);
+        LightDiagnosticsStale = true;
+        int totalActors = addedActors + removedActors;
+        StatusBar_LeftMostText.Text = totalActors > 0
+            ? $"Updated IrrelevantLights for {session.LightName} on {totalActors} actor{(totalActors == 1 ? "" : "s")} ({addedActors} excluded, {removedActors} included)."
+            : $"No IrrelevantLights changes were applied for {session.LightName}.";
+    }
+
+    private void CancelIrrelevantLightSession(IrrelevantLightEditSession session)
+    {
+        if (irrelevantLightSession == session) irrelevantLightSession = null;
+        LightDiagnosticsStale = true;
+        StatusBar_LeftMostText.Text = session.HasPendingChanges
+            ? $"Cancelled Irrelevant Light Mode for {session.LightName}."
+            : $"Exited Irrelevant Light Mode for {session.LightName}.";
+    }
+
+    internal void ToggleIrrelevantLight_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanMutateScene || selectedActor is null || sender is not FrameworkElement { DataContext: LightRelevance { CanToggleIrrelevant: true } relevance }) return;
+        if (IrrelevantLightsEditor.GetActorRefusal(selectedActor) is not null) return;
+
+        bool nextIrrelevant = !relevance.IsIrrelevant;
+        List<ExportEntry> modified = IrrelevantLightsEditor.SetActorIrrelevantLight(selectedActor, relevance.LightGuid, nextIrrelevant);
+        if (modified.Count > 0)
+        {
+            RefreshPropertiesIfModified(modified);
+            LightDiagnosticsStale = true;
+            StatusBar_LeftMostText.Text = nextIrrelevant
+                ? $"Added {relevance.LightName} to {selectedActor.ActorName}'s IrrelevantLights."
+                : $"Removed {relevance.LightName} from {selectedActor.ActorName}'s IrrelevantLights.";
+        }
+    }
+
+    private void RefreshPropertiesIfModified(IReadOnlyCollection<ExportEntry> modifiedExports)
+    {
+        if (SelectedPropertiesExport is null || modifiedExports.Count == 0) return;
+        if (modifiedExports.Contains(SelectedPropertiesExport))
+        {
+            LevelEditorInterpreter?.LoadExport(SelectedPropertiesExport);
         }
     }
 
@@ -460,6 +582,11 @@ public partial class LevelEditor
         LightDiagnosticsThrottle.Restart();
         RefreshSelectedLightReach();
         RenderContext.HighlightedLights.Clear();
+        if (irrelevantLightSession is not null
+            && RenderContext.FindActor(irrelevantLightSession.LightActorId) is ILightProxy { Light.Component: { } targetLightComponent })
+        {
+            RenderContext.HighlightedLights.Add(targetLightComponent);
+        }
         var rows = new List<LightRelevance>();
         var notes = new List<string>();
         List<MeshComponentProxy> meshes = selectedActor is null or ILightProxy ? [] : MeshComponents(selectedActor).ToList();
@@ -490,6 +617,7 @@ public partial class LevelEditor
         if (meshes.Count > 0)
         {
             bool ignorePrecomputed = IgnorePrecomputedLighting;
+            bool canEditIrrelevant = CanMutateScene && selectedActor is not null && IrrelevantLightsEditor.GetActorRefusal(selectedActor) is null;
             var proxies = new Dictionary<ExportEntry, ActorProxy>();
             foreach (ActorProxy actor in Actors)
             {
@@ -512,8 +640,10 @@ public partial class LevelEditor
                 string reason = result.Describe();
                 if (ignorePrecomputed && result.IsAffecting() && !light.HasStaticLighting && !light.HasStaticShadowing)
                     reason += " (runtime only; no bake contribution)";
+                bool isIrrelevant = light.LightGuid != Guid.Empty && selectedActor is not null
+                    && IrrelevantLightsEditor.GetActorState(selectedActor, light.LightGuid) == IrrelevantLightState.All;
                 rows.Add(new LightRelevance(lightActor?.DisplayText ?? light.Export.ObjectName.Instanced, light.LevelName, reason,
-                    result.IsAffecting(), lightActor));
+                    result.IsAffecting(), lightActor, light.LightGuid, isIrrelevant, canEditIrrelevant && light.LightGuid != Guid.Empty));
                 if (result.IsAffecting()) RenderContext.HighlightedLights.Add(light.Export);
             }
             foreach (var group in meshes.Where(mesh => mesh.UsesUnsupportedLightEnvironment)

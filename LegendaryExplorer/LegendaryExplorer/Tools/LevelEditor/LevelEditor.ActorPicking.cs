@@ -9,6 +9,12 @@ public partial class LevelEditor
 
     public bool IsPickingActors => picking is not null;
 
+    /// <summary>Whether the active picking mode uses explicit Confirm / Cancel buttons instead of Done</summary>
+    public bool HasPickConfirm => picking?.Confirm is not null;
+
+    /// <summary>Whether Confirm is currently enabled for the active picking mode</summary>
+    public bool CanConfirmActorPicking => picking?.Confirm is not null && (picking.CanConfirm?.Invoke() ?? true);
+
     private string pickPrompt;
     /// <summary>What to click, shown over the viewport while picking</summary>
     public string PickPrompt
@@ -32,6 +38,7 @@ public partial class LevelEditor
         CancelViewportDrag();
         EndPlacement();
         EndSculpting();
+        EndActorPicking();
         picking = picker;
         //(the scene may become busy while picking)
         RenderContext.Picker = picker with { Refusal = actor => SceneMutationRefusal ?? picker.Refusal(actor) };
@@ -42,12 +49,26 @@ public partial class LevelEditor
     internal void EndActorPicking()
     {
         if (picking is null) return;
+        var cancel = picking.Cancel;
         picking = null;
         RenderContext.Picker = null;
+        cancel?.Invoke();
+        NotifyActorPicking();
+    }
+
+    internal void ConfirmActorPicking()
+    {
+        if (picking?.Confirm is not { } confirm || !CanMutateScene) return;
+        if (picking.CanConfirm?.Invoke() == false) return;
+        picking = null;
+        RenderContext.Picker = null;
+        confirm();
         NotifyActorPicking();
     }
 
     internal void EndActorPicking_Click(object sender, RoutedEventArgs e) => EndActorPicking();
+
+    internal void ConfirmActorPicking_Click(object sender, RoutedEventArgs e) => ConfirmActorPicking();
 
     /// <summary>Each frame, and when the selection changes: ends picking for something that can no longer be edited, and says what's under the cursor</summary>
     private void UpdateActorPicking()
@@ -60,14 +81,21 @@ public partial class LevelEditor
         }
         PickPrompt = picking.Prompt();
         PickStatus = RenderContext.HoveredPick is not var (actor, refusal) ? "No actor under the cursor"
-            : $"{actor.ActorName} ({actor.OwningFileName})" + (refusal is not null ? $": {refusal}" : picking.IsPicked(actor) ? " - picked" : "");
+            : $"{actor.ActorName} ({actor.OwningFileName})" + (refusal is not null
+                ? $": {refusal}"
+                : picking.PickedStatus is not null
+                    ? picking.PickedStatus(actor)
+                    : picking.IsPicked(actor) ? " - picked" : "");
     }
 
     private void NotifyActorPicking()
     {
         OnPropertyChanged(nameof(IsPickingActors));
+        OnPropertyChanged(nameof(HasPickConfirm));
+        OnPropertyChanged(nameof(CanConfirmActorPicking));
         OnPropertyChanged(nameof(IsPickingDecalFilter));
         OnPropertyChanged(nameof(IsPickingBase));
         OnPropertyChanged(nameof(IsPickingAttached));
+        OnPropertyChanged(nameof(IsPickingIrrelevantLights));
     }
 }

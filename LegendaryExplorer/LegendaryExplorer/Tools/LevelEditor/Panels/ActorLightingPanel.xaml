@@ -56,19 +56,25 @@
             <TextBlock Text="No level light reaches this Actor." Foreground="{StaticResource EditorMuted}" Margin="0,8,0,0" Visibility="{Binding SelectedMeshLights.Any, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Not}"/>
             <ItemsControl ItemsSource="{Binding SelectedMeshLights}" Margin="0,6,0,0">
                 <ItemsControl.ItemTemplate><DataTemplate>
-                    <Button Style="{StaticResource EditorButtonBase}" Command="{Binding Data.SelectLightCommand, Source={StaticResource bindingProxy}}" CommandParameter="{Binding LightActor}" HorizontalContentAlignment="Stretch" Padding="4,3" Margin="0,1" ToolTip="Select this light">
-                        <DockPanel>
-                            <fa:ImageAwesome DockPanel.Dock="Left" Icon="Solid_Lightbulb" Width="10" Margin="0,2,7,0" VerticalAlignment="Top">
-                                <fa:ImageAwesome.Style><Style TargetType="fa:ImageAwesome"><Setter Property="Foreground" Value="{StaticResource EditorMuted}"/><Style.Triggers><DataTrigger Binding="{Binding IsAffecting}" Value="True"><Setter Property="Foreground" Value="#F09E1F"/></DataTrigger></Style.Triggers></Style></fa:ImageAwesome.Style>
-                            </fa:ImageAwesome>
-                            <StackPanel>
-                                <TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding LightName, Mode=OneWay}"/><Run Text="{Binding LevelName, Mode=OneWay, StringFormat='  ·  {0}'}" Foreground="{StaticResource EditorMuted}"/></TextBlock>
-                                <TextBlock Text="{Binding Status}" FontSize="11" TextWrapping="Wrap">
-                                    <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource EditorDirty}"/><Style.Triggers><DataTrigger Binding="{Binding IsAffecting}" Value="True"><Setter Property="Foreground" Value="{StaticResource EditorMuted}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
-                                </TextBlock>
-                            </StackPanel>
-                        </DockPanel>
-                    </Button>
+                    <DockPanel Margin="0,1">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource EditorCompactButton}"
+                                Content="{Binding IrrelevantActionLabel}" ToolTip="{Binding IrrelevantActionToolTip}"
+                                Visibility="{Binding CanToggleIrrelevant, Converter={StaticResource BoolToVisibilityConverter}}"
+                                Click="ToggleIrrelevantLight_Click" VerticalAlignment="Center" Margin="4,0,0,0"/>
+                        <Button Style="{StaticResource EditorButtonBase}" Command="{Binding Data.SelectLightCommand, Source={StaticResource bindingProxy}}" CommandParameter="{Binding LightActor}" HorizontalContentAlignment="Stretch" Padding="4,3" ToolTip="Select this light">
+                            <DockPanel>
+                                <fa:ImageAwesome DockPanel.Dock="Left" Icon="Solid_Lightbulb" Width="10" Margin="0,2,7,0" VerticalAlignment="Top">
+                                    <fa:ImageAwesome.Style><Style TargetType="fa:ImageAwesome"><Setter Property="Foreground" Value="{StaticResource EditorMuted}"/><Style.Triggers><DataTrigger Binding="{Binding IsAffecting}" Value="True"><Setter Property="Foreground" Value="#F09E1F"/></DataTrigger></Style.Triggers></Style></fa:ImageAwesome.Style>
+                                </fa:ImageAwesome>
+                                <StackPanel>
+                                    <TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding LightName, Mode=OneWay}"/><Run Text="{Binding LevelName, Mode=OneWay, StringFormat='  ·  {0}'}" Foreground="{StaticResource EditorMuted}"/></TextBlock>
+                                    <TextBlock Text="{Binding Status}" FontSize="11" TextWrapping="Wrap">
+                                        <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource EditorDirty}"/><Style.Triggers><DataTrigger Binding="{Binding IsAffecting}" Value="True"><Setter Property="Foreground" Value="{StaticResource EditorMuted}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                            </DockPanel>
+                        </Button>
+                    </DockPanel>
                 </DataTemplate></ItemsControl.ItemTemplate>
             </ItemsControl>
         </StackPanel>

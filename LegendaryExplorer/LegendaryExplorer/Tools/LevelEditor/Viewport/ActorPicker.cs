@@ -19,4 +19,12 @@ public sealed record ActorPicker
     public required Action<ActorProxy> Pick { get; init; }
     /// <summary>Whether what the actors are for is still there to be edited. Picking ends once it isn't</summary>
     public required Func<bool> IsCurrent { get; init; }
+    /// <summary>Optional confirmation callback. When set, the viewport banner offers Confirm and Cancel instead of a single Done button</summary>
+    public Action Confirm { get; init; }
+    /// <summary>Whether <see cref="Confirm"/> can currently be invoked; defaults to true when <see cref="Confirm"/> is set</summary>
+    public Func<bool> CanConfirm { get; init; }
+    /// <summary>Optional cleanup callback invoked when picking ends without confirmation (Cancel, Esc, switching tools, or losing the target)</summary>
+    public Action Cancel { get; init; }
+    /// <summary>Optional suffix for a hovered pickable actor in the status bar, replacing the default " - picked"</summary>
+    public Func<ActorProxy, string> PickedStatus { get; init; }
 }

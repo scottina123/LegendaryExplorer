@@ -56,6 +56,8 @@
             </ItemsControl>
         </StackPanel>
             <CheckBox Content="Highlight meshes in reach" IsChecked="{Binding ShowLightReach}" Margin="0,10,0,0" ToolTip="Tint and outline the meshes the selected light is eligible to light"/>
+            <Button Content="Irrelevant light mode…" Click="IrrelevantLightMode_Click" HorizontalAlignment="Left" Padding="8,2" Margin="0,8,0,0"
+                    ToolTip="Click actors in the viewport to add or remove this light from their IrrelevantLights array, then confirm or cancel."/>
             <TextBlock Text="{Binding SelectedLightReach}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <TextBlock Text="{Binding LightingRulesNote}" TextWrapping="Wrap" Foreground="{StaticResource EditorMuted}" FontSize="11" Margin="0,4,0,0"/>
         </StackPanel>
