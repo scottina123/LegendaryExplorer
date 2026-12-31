@@ -314,6 +314,50 @@ public class ActorCreatorTests
         Assert.ThrowsExactly<InvalidOperationException>(() => ActorCreator.CreateLensFlareSource(package, levelExport));
     }
 
+    [TestMethod]
+    [DataRow(MEGame.ME1)]
+    [DataRow(MEGame.ME2)]
+    [DataRow(MEGame.ME3)]
+    [DataRow(MEGame.LE1)]
+    [DataRow(MEGame.LE2)]
+    [DataRow(MEGame.LE3)]
+    public void CreateDecalActorAcrossGames(MEGame game)
+    {
+        GlobalTest.Init();
+
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage($"Decals_{game}.pcc", game);
+        ExportEntry levelExport = CreateEmptyLevel(package);
+        string expectedLocationProp = game.IsGame3() ? "location" : "Location";
+
+        Vector3 pos = new(7f, 8f, 9f);
+        ExportEntry decal = ActorCreator.CreateDecalActor(package, levelExport, location: pos);
+
+        Assert.AreEqual("DecalActor", decal.ClassName);
+        Assert.AreEqual(levelExport.UIndex, decal.idxLink);
+        Assert.IsTrue(decal.HasStack);
+        Assert.AreEqual(-1, decal.NetIndex);
+        Assert.AreEqual(decal.Class.UIndex, StateFrame.FromExport(decal).StateNode);
+        Assert.AreEqual("DecalActor", decal.GetProperty<NameProperty>("Tag")?.Value.Name);
+        Assert.AreEqual(pos, CommonStructs.GetVector3(decal.GetProperty<StructProperty>(expectedLocationProp)));
+
+        ExportEntry component = decal.GetProperty<ObjectProperty>("Decal").ResolveToEntry(package) as ExportEntry;
+        Assert.IsNotNull(component);
+        Assert.AreEqual(decal.UIndex, component.idxLink);
+        Assert.AreEqual("DecalComponent", component.ClassName);
+        Assert.AreEqual(-1, component.NetIndex);
+        Assert.AreEqual("Engine.Default__DecalActor.NewDecalComponent", component.Archetype?.InstancedFullPath);
+        Assert.IsNotNull(component.GetProperty<ObjectProperty>("DecalMaterial"));
+        Assert.AreEqual(pos, CommonStructs.GetVector3(component.GetProperty<StructProperty>(expectedLocationProp)));
+        Assert.IsNotNull(component.GetProperty<ArrayProperty<StructProperty>>("DecalReceivers"));
+        DecalComponent decalBin = ObjectBinary.From<DecalComponent>(component);
+        Assert.IsNotNull(decalBin);
+        Assert.IsEmpty(decalBin.StaticReceivers);
+
+        Level levelBin = ObjectBinary.From<Level>(levelExport);
+        CollectionAssert.Contains(levelBin.Actors, decal.UIndex);
+        Assert.IsNull(package.FindExport("Engine"), "Engine should be imported as a Package import, not created as an export.");
+    }
+
     private static ExportEntry CreateEmptyLevel(IMEPackage package)
     {
         ExportEntry world = package.CreateExport("TheWorld", "World", indexed: false);

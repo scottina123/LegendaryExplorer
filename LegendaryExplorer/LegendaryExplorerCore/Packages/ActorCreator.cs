@@ -10,7 +10,7 @@ using LegendaryExplorerCore.Unreal.ObjectInfo;
 namespace LegendaryExplorerCore.Packages
 {
     /// <summary>
-    /// Creates ready-to-use level actors (StaticMeshActor, InterpActor, Emitter, LensFlareSource, SFXPointOfInterest, and standalone lights)
+    /// Creates ready-to-use level actors (StaticMeshActor, InterpActor, Emitter, DecalActor, LensFlareSource, SFXPointOfInterest, and standalone lights)
     /// directly inside an <see cref="IMEPackage"/> with their standard components/modules and Level.Actors registration.
     /// </summary>
     public static class ActorCreator
@@ -141,6 +141,51 @@ namespace LegendaryExplorerCore.Packages
                 new ObjectProperty(component, "ParticleSystemComponent"),
                 CommonStructs.Vector3Prop(location ?? Vector3.Zero, LocationPropertyName(pcc.Game)),
                 new NameProperty("Emitter", "Tag")
+            ]);
+
+            RegisterInLevelActorsIfRequested(actor, parent, addToLevelActors);
+            return actor;
+        }
+
+        public static ExportEntry CreateDecalActor(
+            IMEPackage pcc,
+            ExportEntry parent = null,
+            IEntry decalMaterial = null,
+            Vector3? location = null,
+            bool addToLevelActors = true,
+            IEntry componentArchetype = null,
+            PackageCache cache = null)
+        {
+            ValidatePackage(pcc);
+            ExportEntry actor = CreateActorExport(pcc, "DecalActor", parent, cache);
+            Vector3 pos = location ?? Vector3.Zero;
+            string locationPropName = LocationPropertyName(pcc.Game);
+
+            byte[] preProp = StaticCollectionActor.CreateDefaultComponentPrePropBinary(pcc.Game, "DecalComponent");
+            ExportEntry component = ExportCreator.CreateExport(
+                pcc,
+                "DecalComponent",
+                "DecalComponent",
+                actor,
+                indexed: true,
+                createWithStack: false,
+                prePropBinary: preProp,
+                cache: cache);
+            component.ObjectFlags |= NewSubobjectFlags;
+            component.Archetype = componentArchetype
+                ?? TryGetOrAddDefaultSubobjectArchetype(pcc, "Engine", "DecalActor", "NewDecalComponent", "DecalComponent");
+            component.WritePropertiesAndBinary(
+                [
+                    new ObjectProperty(decalMaterial?.UIndex ?? 0, "DecalMaterial"),
+                    CommonStructs.Vector3Prop(pos, locationPropName),
+                    new ArrayProperty<StructProperty>("DecalReceivers")
+                ],
+                DecalComponent.Create());
+
+            actor.WriteProperties([
+                new ObjectProperty(component, "Decal"),
+                CommonStructs.Vector3Prop(pos, locationPropName),
+                new NameProperty("DecalActor", "Tag")
             ]);
 
             RegisterInLevelActorsIfRequested(actor, parent, addToLevelActors);

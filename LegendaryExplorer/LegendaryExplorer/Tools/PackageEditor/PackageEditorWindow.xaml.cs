@@ -604,6 +604,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public ICommand CreateStaticMeshActorCommand { get; set; }
         public ICommand CreateInterpActorCommand { get; set; }
         public ICommand CreateEmitterCommand { get; set; }
+        public ICommand CreateDecalActorCommand { get; set; }
         public ICommand CreateLensFlareSourceCommand { get; set; }
         public ICommand CreatePointOfInterestCommand { get; set; }
         public ICommand CreateLightActorCommand { get; set; }
@@ -738,6 +739,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             CreateStaticMeshActorCommand = new GenericCommand(() => CreateActorInPackage("StaticMeshActor"), IsLoadedPackageME);
             CreateInterpActorCommand = new GenericCommand(() => CreateActorInPackage("InterpActor"), IsLoadedPackageME);
             CreateEmitterCommand = new GenericCommand(() => CreateActorInPackage("Emitter"), IsLoadedPackageME);
+            CreateDecalActorCommand = new GenericCommand(() => CreateActorInPackage("DecalActor"), IsLoadedPackageME);
             CreateLensFlareSourceCommand = new GenericCommand(() => CreateActorInPackage("LensFlareSource"), () => Pcc != null && ActorCreator.IsSupportedLensFlareSource(Pcc.Game));
             CreatePointOfInterestCommand = new GenericCommand(() => CreateActorInPackage("SFXPointOfInterest"), () => Pcc != null && Pcc.Game.IsGame3());
             CreateLightActorCommand = new RelayCommand(
@@ -1515,6 +1517,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         parent,
                         addToLevelActors: addToLevelActors,
                         componentArchetype: Tools.LevelEditor.ActorCreation.TryResolveActorSubobjectArchetype(Pcc, "Emitter", componentProperty: "ParticleSystemComponent", cache: cache),
+                        cache: cache),
+                    "DecalActor" => ActorCreator.CreateDecalActor(
+                        Pcc,
+                        parent,
+                        addToLevelActors: addToLevelActors,
+                        componentArchetype: Tools.LevelEditor.ActorCreation.TryResolveActorSubobjectArchetype(Pcc, "DecalActor", componentProperty: "Decal", cache: cache),
                         cache: cache),
                     "LensFlareSource" => ActorCreator.CreateLensFlareSource(
                         Pcc,

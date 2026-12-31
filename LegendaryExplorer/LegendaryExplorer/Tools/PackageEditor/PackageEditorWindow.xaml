@@ -408,6 +408,8 @@
                               ToolTip="Creates a new InterpActor with a StaticMeshComponent in the level (or package) and registers it in Level.Actors"/>
                     <MenuItem Header="Create new Emitter" Command="{Binding CreateEmitterCommand}"
                               ToolTip="Creates a new Emitter with a ParticleSystemComponent in the level (or package) and registers it in Level.Actors"/>
+                    <MenuItem Header="Create new DecalActor" Command="{Binding CreateDecalActorCommand}"
+                              ToolTip="Creates a new DecalActor with a DecalComponent in the level (or package) and registers it in Level.Actors"/>
                     <MenuItem Header="Create new LensFlareSource" Command="{Binding CreateLensFlareSourceCommand}"
                               ToolTip="Creates a new LensFlareSource with a LensFlareComponent in the level (or package) and registers it in Level.Actors"/>
                     <MenuItem Header="Create new SFXPointOfInterest" Command="{Binding CreatePointOfInterestCommand}"
