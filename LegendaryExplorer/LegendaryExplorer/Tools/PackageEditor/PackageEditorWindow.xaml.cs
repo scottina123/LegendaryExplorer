@@ -11415,6 +11415,150 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
         }
 
+        private List<ExportEntry> GetStaticMeshCollisionTargetsForContextMenu(ContextMenu contextMenu)
+        {
+            if (Pcc is null || CurrentView is not (CurrentViewMode.Tree or CurrentViewMode.Exports))
+            {
+                return [];
+            }
+
+            ExportEntry clickedExport = null;
+            if (contextMenu is not null)
+            {
+                TryGetContextMenuExport(contextMenu, out clickedExport);
+            }
+
+            List<ExportEntry> selectedExports = CurrentView == CurrentViewMode.Tree
+                ? GetSelectedLinkableEntries().OfType<ExportEntry>().ToList()
+                : (TryGetSelectedExport(out ExportEntry selExp) ? [selExp] : []);
+
+            IEnumerable<ExportEntry> candidates;
+            if (clickedExport is not null && !selectedExports.Contains(clickedExport))
+            {
+                candidates = [clickedExport];
+            }
+            else if (selectedExports.Count > 0)
+            {
+                candidates = selectedExports;
+            }
+            else if (clickedExport is not null)
+            {
+                candidates = [clickedExport];
+            }
+            else
+            {
+                return [];
+            }
+
+            var result = new List<ExportEntry>();
+            var seen = new HashSet<int>();
+            foreach (ExportEntry exp in candidates)
+            {
+                if (StaticMeshCollisionHelper.IsSupportedStaticMeshExport(exp) && seen.Add(exp.UIndex))
+                {
+                    result.Add(exp);
+                }
+            }
+            return result;
+        }
+
+        private async void GenerateStaticMeshCollision_Click(object sender, RoutedEventArgs e)
+        {
+            if (Pcc is null)
+            {
+                return;
+            }
+
+            var contextMenu = sender is MenuItem { Parent: ContextMenu menu } ? menu : null;
+            List<ExportEntry> targets = GetStaticMeshCollisionTargetsForContextMenu(contextMenu);
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            var dialog = new GenerateStaticMeshCollisionDialog(this, targets);
+            if (dialog.ShowDialog() != true)
+            {
+                return;
+            }
+
+            IMEPackage targetPcc = Pcc;
+            StaticMeshCollisionMode mode = dialog.SelectedMode;
+            int maxHulls = dialog.MaxHulls;
+
+            IsBusy = true;
+            BusyText = targets.Count == 1
+                ? $"Generating collision for {targets[0].ObjectName.Instanced}..."
+                : $"Generating collision for {targets.Count} static meshes...";
+
+            var succeeded = new List<(ExportEntry Export, StaticMeshCollisionGenerationResult Result)>(targets.Count);
+            var failures = new List<string>();
+            try
+            {
+                await Task.Yield();
+                if (!ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
+
+                using var cache = new PackageCache();
+                foreach (ExportEntry target in targets)
+                {
+                    try
+                    {
+                        var result = StaticMeshCollisionHelper.GenerateCollision(target, mode, maxHulls, cache);
+                        succeeded.Add((target, result));
+                    }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        failures.Add($"{target.ObjectName.Instanced}: {error.Message}");
+                    }
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(Pcc, targetPcc))
+                {
+                    IsBusy = false;
+                }
+            }
+
+            if (!ReferenceEquals(Pcc, targetPcc))
+            {
+                return;
+            }
+
+            if (succeeded.Count > 0)
+            {
+                if (AllTreeViewNodesX.Count > 0)
+                {
+                    Dictionary<int, TreeViewEntry> nodeMap = GetTreeNodeIndex();
+                    foreach (var (exp, _) in succeeded)
+                    {
+                        if (nodeMap.TryGetValue(exp.UIndex, out TreeViewEntry node))
+                        {
+                            node.RefreshSubText();
+                        }
+                    }
+                }
+
+                if (TryGetSelectedExport(out ExportEntry currentSelected)
+                    && succeeded.Any(s => ReferenceEquals(s.Export, currentSelected)))
+                {
+                    Preview(isRefresh: true);
+                }
+            }
+
+            if (failures.Count > 0)
+            {
+                string summary = succeeded.Count > 0
+                    ? $"Generated collision for {succeeded.Count} static mesh(es), but skipped {failures.Count}:\n\n{string.Join("\n", failures.Take(10))}"
+                    : $"Could not generate collision:\n\n{string.Join("\n", failures.Take(10))}";
+                MessageBox.Show(this, summary, "Generate Collision", MessageBoxButton.OK,
+                    succeeded.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Error);
+            }
+        }
+
         private void StripLightmap_Click(object sender, RoutedEventArgs e)
         {
             ExportEntry export = null;
@@ -11659,6 +11803,22 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 else
                 {
                     generateVolumeMenuItem.Visibility = Visibility.Collapsed;
+                }
+            }
+
+            if (contextMenu.Items.OfType<MenuItem>().FirstOrDefault(item => Equals(item.Tag, "GenerateStaticMeshCollision")) is { } generateCollisionMenuItem)
+            {
+                List<ExportEntry> collisionTargets = GetStaticMeshCollisionTargetsForContextMenu(contextMenu);
+                if (collisionTargets.Count > 0)
+                {
+                    generateCollisionMenuItem.Header = collisionTargets.Count == 1
+                        ? "Generate Collision..."
+                        : $"Generate Collision ({collisionTargets.Count})...";
+                    generateCollisionMenuItem.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    generateCollisionMenuItem.Visibility = Visibility.Collapsed;
                 }
             }
 

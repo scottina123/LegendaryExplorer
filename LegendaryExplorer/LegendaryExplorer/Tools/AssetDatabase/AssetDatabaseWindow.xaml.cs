@@ -304,7 +304,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         // v20.0 (upstream v10.0): Meshes, materials and particle systems record their instanced full path, and materials their class and parent's path, for the Level Editor's asset pickers.
         // v21.0 (upstream v11): Texture picks require full paths and class names.
         // v22.0 (upstream v12-13): Materials record IsEffectsVariant (RvrEffectsMaterialUser), and FaceFXAssets are recorded for the FaceFX editor's animation preview picker.
-        public const string dbCurrentBuild = "22.0"; //If changes are made that invalidate old databases edit this.
+        // v23.0: MeshRecord stores StaticMesh collision status for subtitles in Asset Database, Asset Importer, and mesh pickers.
+        public const string dbCurrentBuild = "23.0"; //If changes are made that invalidate old databases edit this.
 
         private int previousView { get; set; }
         private readonly ConditionalWeakTable<ConvoLine, LineUsageExpansionState> _lineUsageExpansionStates = new();

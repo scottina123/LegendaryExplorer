@@ -4,6 +4,7 @@ using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
 using System;
 using System.ComponentModel;
@@ -29,7 +30,7 @@ public record MeshUsageItem(string FileName, string ContentDir, int UIndex)
 /// <summary>
 /// Represents a StaticMesh export found in the local package.
 /// </summary>
-public record LocalStaticMeshItem(int UIndex, string DisplayName);
+public record LocalStaticMeshItem(int UIndex, string DisplayName, string CollisionSubtitle = null);
 
 /// <summary>
 /// A picker dialog that lets the user choose a static mesh either from the
@@ -179,7 +180,8 @@ public partial class StaticMeshPickerDialog : NotifyPropertyChangedWindowBase
             if (exp.IsA("StaticMesh"))
             {
                 AllLocalMeshes.Add(new LocalStaticMeshItem(exp.UIndex,
-                    $"{exp.UIndex}: {exp.ObjectName.Instanced}"));
+                    $"{exp.UIndex}: {exp.ObjectName.Instanced}",
+                    StaticMeshCollisionHelper.GetCollisionSubtitle(exp)));
             }
         }
 

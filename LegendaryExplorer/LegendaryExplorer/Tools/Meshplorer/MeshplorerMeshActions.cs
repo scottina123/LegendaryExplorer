@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using LegendaryExplorer.Dialogs;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
+using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
@@ -20,6 +21,100 @@ public partial class MeshplorerWindow
     } && !IsBusy && !IsRendererBusy && export.FileRef == Pcc
       && Pcc.GetEntry(export.UIndex) == export && Mesh3DViewer.CanParse(export)
         ? export : null;
+
+    private void MeshItemContextMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ContextMenu contextMenu)
+            return;
+
+        ExportEntry export = contextMenu.PlacementTarget is ListBoxItem { DataContext: ExportEntry item } ? item : null;
+        if (contextMenu.Items.OfType<MenuItem>().FirstOrDefault(item => Equals(item.Tag, "GenerateStaticMeshCollision")) is { } generateCollisionItem)
+        {
+            bool isStaticMesh = StaticMeshCollisionHelper.IsSupportedStaticMeshExport(export);
+            generateCollisionItem.Visibility = isStaticMesh ? Visibility.Visible : Visibility.Collapsed;
+            generateCollisionItem.IsEnabled = isStaticMesh && !IsBusy && !IsRendererBusy;
+        }
+    }
+
+    private async void GenerateCollision_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetEditableContextMesh(sender) is not { } mesh
+            || !StaticMeshCollisionHelper.IsSupportedStaticMeshExport(mesh)
+            || !EndInlineMeshNameEdit(commit: true))
+        {
+            return;
+        }
+
+        var dialog = new GenerateStaticMeshCollisionDialog(this, [mesh]);
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        IMEPackage targetPcc = Pcc;
+        StaticMeshCollisionMode mode = dialog.SelectedMode;
+        int maxHulls = dialog.MaxHulls;
+
+        BusyText = $"Generating collision for {mesh.ObjectName.Instanced}...";
+        IsBusy = true;
+        StaticMeshCollisionGenerationResult? result = null;
+        try
+        {
+            await Task.Yield();
+            if (!ReferenceEquals(Pcc, targetPcc) || targetPcc.GetEntry(mesh.UIndex) != mesh)
+            {
+                return;
+            }
+
+            using var cache = new PackageCache();
+            result = StaticMeshCollisionHelper.GenerateCollision(mesh, mode, maxHulls, cache);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            MessageBox.Show(this, $"Could not generate collision:\n\n{exception.Message}", "Generate Collision",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+        finally
+        {
+            if (ReferenceEquals(Pcc, targetPcc))
+            {
+                IsBusy = false;
+            }
+        }
+
+        if (result is not { } generated || !ReferenceEquals(Pcc, targetPcc))
+        {
+            return;
+        }
+
+        MeshesView.Refresh();
+        if (ReferenceEquals(CurrentExport, mesh))
+        {
+            BinaryInterpreterTab_BinaryInterpreter.LoadExport(mesh);
+            InterpreterTab_Interpreter.LoadExport(mesh);
+            if (generated.Status == StaticMeshCollisionStatus.HasCollision)
+            {
+                Mesh3DViewer.ShowCollisionMesh = true;
+            }
+            Mesh3DViewer.LoadExport(mesh);
+        }
+        else
+        {
+            if (generated.Status == StaticMeshCollisionStatus.HasCollision)
+            {
+                Mesh3DViewer.ShowCollisionMesh = true;
+            }
+            CurrentExport = mesh;
+        }
+
+        if (StatusBar_LeftMostText is not null)
+        {
+            StatusBar_LeftMostText.Text = generated.Status == StaticMeshCollisionStatus.PerTriangle
+                ? $"Configured per-triangle collision for {mesh.ObjectName.Instanced}"
+                : $"Generated collision for {mesh.ObjectName.Instanced} ({(generated.HullCount == 1 ? "1 convex hull" : $"{generated.HullCount} convex hulls")})";
+        }
+    }
 
     private void CloneMeshTree_Click(object sender, RoutedEventArgs e)
     {

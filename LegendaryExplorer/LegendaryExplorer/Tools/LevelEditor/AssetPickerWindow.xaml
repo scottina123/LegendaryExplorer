@@ -56,6 +56,8 @@
                     <StackPanel>
                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                         <TextBlock Text="{Binding InstancedFullPath}" Foreground="{StaticResource EditorMuted}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Subtitle}" Foreground="{StaticResource EditorMuted}" FontSize="11" TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding Subtitle, Converter={StaticResource NullVisibilityConverter}}"/>
                     </StackPanel>
                     <Border Grid.Column="1" Style="{StaticResource SourceBadge}" Margin="8,0,0,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding SourceLabel}" Style="{StaticResource SourceBadgeText}"/>

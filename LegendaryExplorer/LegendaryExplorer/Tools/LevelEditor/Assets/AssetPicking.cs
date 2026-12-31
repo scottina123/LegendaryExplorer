@@ -6,6 +6,7 @@ using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.LevelEditor.Scene3D;
 using LegendaryExplorer.Tools.MaterialEditor;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.ObjectInfo;
 
 namespace LegendaryExplorer.Tools.LevelEditor;
@@ -52,25 +53,36 @@ public sealed class AssetChoice
     public AssetCopy Copy { get; private init; }
     /// <summary>The asset database's record of it, or null</summary>
     public IndexedAsset Indexed { get; private init; }
+    /// <summary>Optional subtitle shown in the picker row (for example, static mesh collision status).</summary>
+    public string Subtitle { get; private init; }
     internal string SearchText { get; private init; }
 
     internal static AssetChoice InFile(IEntry entry, IndexedAsset indexed) => Create(entry.ObjectName.Instanced, entry.InstancedFullPath,
-        AssetOrigin.ThisFile, AssetIndex.OriginLabel(AssetOrigin.ThisFile, null), entry, default, indexed, Path.GetFileName(entry.FileRef.FilePath));
+        AssetOrigin.ThisFile, AssetIndex.OriginLabel(AssetOrigin.ThisFile, null), entry, default, indexed,
+        ResolveSubtitle(entry, indexed), Path.GetFileName(entry.FileRef.FilePath));
 
     /// <summary>An export of <paramref name="file"/>, the request's related file</summary>
     internal static AssetChoice InRelatedFile(ExportEntry export, IndexedFile file, IndexedAsset indexed) => Create(export.ObjectName.Instanced,
-        export.InstancedFullPath, file.Origin, file.Label, null, new AssetCopy(file, export.UIndex), indexed, file.FileName);
+        export.InstancedFullPath, file.Origin, file.Label, null, new AssetCopy(file, export.UIndex), indexed,
+        ResolveSubtitle(export, indexed), file.FileName);
 
     internal static AssetChoice FromIndex(IndexedAsset asset) => Create(asset.Name, asset.InstancedFullPath, asset.Source.File.Origin,
-        asset.Source.File.Label, null, asset.Source, asset, asset.Source.File.FileName);
+        asset.Source.File.Label, null, asset.Source, asset,
+        asset.Is(AssetKind.StaticMesh) ? asset.Details : null, asset.Source.File.FileName);
 
     /// <summary>This choice, with what the asset database records about it</summary>
     internal AssetChoice WithIndexed(IndexedAsset indexed) => Create(Name, InstancedFullPath, Origin, SourceLabel, Entry, Copy, indexed,
+        Subtitle ?? (indexed?.Is(AssetKind.StaticMesh) == true ? indexed.Details : null),
         Entry is not null ? Path.GetFileName(Entry.FileRef.FilePath) : Copy.File.FileName);
 
-    private static AssetChoice Create(string name, string path, AssetOrigin origin, string label, IEntry entry, AssetCopy copy, IndexedAsset indexed, string fileName) => new()
+    private static string ResolveSubtitle(IEntry entry, IndexedAsset indexed) =>
+        entry is ExportEntry export && StaticMeshCollisionHelper.IsSupportedStaticMeshExport(export)
+            ? StaticMeshCollisionHelper.GetCollisionSubtitle(export)
+            : (indexed?.Is(AssetKind.StaticMesh) == true ? indexed.Details : null);
+
+    private static AssetChoice Create(string name, string path, AssetOrigin origin, string label, IEntry entry, AssetCopy copy, IndexedAsset indexed, string subtitle, string fileName) => new()
     {
-        Name = name, InstancedFullPath = path, Origin = origin, SourceLabel = label, Entry = entry, Copy = copy, Indexed = indexed,
+        Name = name, InstancedFullPath = path, Origin = origin, SourceLabel = label, Entry = entry, Copy = copy, Indexed = indexed, Subtitle = subtitle,
         SearchText = $"{path} {label} {fileName}"
     };
 }

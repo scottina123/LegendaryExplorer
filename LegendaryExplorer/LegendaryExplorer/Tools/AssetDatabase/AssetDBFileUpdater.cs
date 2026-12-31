@@ -10,6 +10,7 @@ using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.PlotDatabase;
 using LegendaryExplorerCore.PlotDatabase.Databases;
+using LegendaryExplorerCore.Unreal;
 
 namespace LegendaryExplorer.Tools.AssetDatabase
 {
@@ -851,6 +852,10 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     else
                     {
                         target.Usages.AddRange(freshUsages);
+                        if (!freshRec.IsSkeleton && freshRec.CollisionStatus != StaticMeshCollisionStatus.Unknown)
+                        {
+                            target.CollisionStatus = freshRec.CollisionStatus;
+                        }
                     }
                 }
             }

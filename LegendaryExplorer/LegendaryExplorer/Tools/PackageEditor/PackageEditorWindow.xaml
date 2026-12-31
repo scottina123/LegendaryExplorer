@@ -40,6 +40,7 @@
     <Window.Resources>
         <converters:PackageEditorLiveFilterVisibilityConverter x:Key="LiveFilterVisibilityConverter"/>
         <converters:EntryConversationSubtitleConverter x:Key="EntryConversationSubtitleConverter"/>
+        <converters:StaticMeshCollisionSubtitleConverter x:Key="StaticMeshCollisionSubtitleConverter"/>
         <ItemsPanelTemplate x:Key="VSP">
             <VirtualizingStackPanel/>
         </ItemsPanelTemplate>
@@ -242,6 +243,11 @@
                       ToolTip="Generates a shape-matched BlockingVolume around the selected actor(s) or mesh component(s) using all of their mesh components. Hidden in normal gameplay and colored in LEX and via show volumes."
                       Click="GenerateBlockingVolume_Click"
                       Tag="GenerateBlockingVolume"
+                      Visibility="Collapsed"/>
+            <MenuItem Header="Generate Collision..."
+                      ToolTip="Generates collision (RB_BodySetup convex hull(s) or per-triangle kDOP) for the selected StaticMesh export(s)."
+                      Click="GenerateStaticMeshCollision_Click"
+                      Tag="GenerateStaticMeshCollision"
                       Visibility="Collapsed"/>
             <MenuItem Header="Add blank StaticMeshCollectionActor"
                       ToolTip="Creates a new empty StaticMeshCollectionActor under this Level and registers it in Level.Actors."
@@ -679,9 +685,27 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Grid.Row="0" Grid.RowSpan="3" Text="{Binding Path=UIndex, Mode=OneTime}" Foreground="{DynamicResource ExportIndexBrush}" VerticalAlignment="Center"/>
                                 <TextBlock Grid.Column="1" Grid.Row="0" Grid.ColumnSpan="2" Text="{Binding InstancedFullPath}" Margin="5,0,0,0" Foreground="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
-                                <TextBlock Grid.Column="1" Grid.Row="1" Grid.ColumnSpan="2" Margin="5,0,0,0" FontSize="10" Opacity="0.75" TextWrapping="Wrap" MaxWidth="320" HorizontalAlignment="Left"
-                                           Text="{Binding ., Converter={StaticResource EntryConversationSubtitleConverter}}"
-                                           Visibility="{Binding ., Converter={StaticResource EntryConversationSubtitleConverter}, ConverterParameter=Visibility}"/>
+                                <StackPanel Grid.Column="1" Grid.Row="1" Grid.ColumnSpan="2" Margin="5,0,0,0">
+                                    <TextBlock FontSize="10" Opacity="0.75" TextWrapping="Wrap" MaxWidth="320" HorizontalAlignment="Left"
+                                               Text="{Binding ., Converter={StaticResource EntryConversationSubtitleConverter}}"
+                                               Visibility="{Binding ., Converter={StaticResource EntryConversationSubtitleConverter}, ConverterParameter=Visibility}"/>
+                                    <TextBlock FontSize="10" Opacity="0.75" TextWrapping="Wrap" MaxWidth="320" HorizontalAlignment="Left">
+                                        <TextBlock.Text>
+                                            <MultiBinding Converter="{StaticResource StaticMeshCollisionSubtitleConverter}">
+                                                <Binding Path="."/>
+                                                <Binding Path="DataChanged"/>
+                                                <Binding Path="EntryHasPendingChanges"/>
+                                            </MultiBinding>
+                                        </TextBlock.Text>
+                                        <TextBlock.Visibility>
+                                            <MultiBinding Converter="{StaticResource StaticMeshCollisionSubtitleConverter}" ConverterParameter="Visibility">
+                                                <Binding Path="."/>
+                                                <Binding Path="DataChanged"/>
+                                                <Binding Path="EntryHasPendingChanges"/>
+                                            </MultiBinding>
+                                        </TextBlock.Visibility>
+                                    </TextBlock>
+                                </StackPanel>
                                 <TextBlock Grid.Column="1" Grid.Row="2" Foreground="{DynamicResource ClassNameBrush}" Margin="5,0,0,0" FontWeight="Bold" FontFamily="{DynamicResource AudemusDataFont}" FontSize="{DynamicResource AudemusDataFontSize}">
                                     <TextBlock.Text>
                                         <MultiBinding StringFormat="{}{0}{1}">

@@ -9,6 +9,7 @@ using LegendaryExplorer.Tools.AssetDatabase.Filters;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.PlotDatabase;
 using LegendaryExplorerCore.PlotDatabase.PlotElements;
+using LegendaryExplorerCore.Unreal;
 
 namespace LegendaryExplorer.Tools.AssetDatabase
 {
@@ -694,6 +695,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         public bool IsModOnly { get; set; }
 
+        public StaticMeshCollisionStatus CollisionStatus { get; set; }
+
+        [IgnoredMember] public string CollisionSubtitle => IsSkeleton
+            ? null
+            : StaticMeshCollisionHelper.GetCollisionSubtitle(CollisionStatus);
+
         [IgnoredMember] public IEnumerable<IAssetUsage> AssetUsages => Usages;
         public List<MeshUsage> Usages { get; set; } = new();
 
@@ -710,12 +717,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
-        public MeshRecord(string MeshName, bool IsSkeleton, bool IsModOnly, int BoneCount)
+        public MeshRecord(string MeshName, bool IsSkeleton, bool IsModOnly, int BoneCount,
+            StaticMeshCollisionStatus collisionStatus = StaticMeshCollisionStatus.Unknown)
         {
             this.MeshName = MeshName;
             this.IsSkeleton = IsSkeleton;
             this.BoneCount = BoneCount;
             this.IsModOnly = IsModOnly;
+            this.CollisionStatus = IsSkeleton ? StaticMeshCollisionStatus.Unknown : collisionStatus;
         }
 
         public MeshRecord()

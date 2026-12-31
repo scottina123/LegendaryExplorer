@@ -28,6 +28,7 @@
         <Converters:NullEnabledConverter x:Key="NullEnabledConverter"/>
         <Converters:UPropertyColorPickerVisibilityConverter x:Key="UPropertyColorPickerVisibilityConverter"/>
         <Converters:NullOrEmptyStringVisibilityConverter x:Key="NullOrEmptyStringVisibilityConverter"/>
+        <Converters:StaticMeshCollisionSubtitleConverter x:Key="StaticMeshCollisionSubtitleConverter"/>
         <Converters:ColorCodeConverter x:Key="ColorCodeConverter"/>
         <Converters:UnsavedChangesForegroundConverter x:Key="UnsavedChangesForegroundConverter"/>
         <DataTemplate x:Key="MaterialParameterNameTemplate">
@@ -156,9 +157,14 @@
             </StackPanel>
         </DataTemplate>
         <DataTemplate DataType="{x:Type packages:ExportEntry}">
-            <StackPanel Orientation="Horizontal">
-                <TextBlock Text="{Binding Path=UIndex, Mode=OneTime}" Foreground="Gray"/>
-                <TextBlock Margin="5,0,0,0" Text="{Binding InstancedFullPath}"/>
+            <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="{Binding Path=UIndex, Mode=OneTime}" Foreground="Gray"/>
+                    <TextBlock Margin="5,0,0,0" Text="{Binding InstancedFullPath}"/>
+                </StackPanel>
+                <TextBlock FontSize="10" Foreground="Gray" Margin="5,0,0,0"
+                           Text="{Binding ., Converter={StaticResource StaticMeshCollisionSubtitleConverter}}"
+                           Visibility="{Binding ., Converter={StaticResource StaticMeshCollisionSubtitleConverter}, ConverterParameter=Visibility}"/>
             </StackPanel>
         </DataTemplate>
         <DataTemplate DataType="{x:Type SharedUI:IndexedName}">
@@ -698,6 +704,8 @@
                                 <StackPanel Grid.Row="1">
                                     <TextBlock FontSize="10" Text="{Binding StreamingLevelPackageName}" FontStyle="Italic" Margin="5,0,0,0"
                                                Visibility="{Binding HasStreamingLevelPackageName, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                    <TextBlock FontSize="10" Text="{Binding StaticMeshCollisionSubtitle}" FontStyle="Italic" Margin="5,0,0,0"
+                                               Visibility="{Binding HasStaticMeshCollisionSubtitle, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                     <TextBlock x:Name="PropertyItem_DisplayType" FontSize="10" Text="{Binding PropertyType, Mode=OneTime}" VerticalAlignment="Center" Margin="5,0,0,0"
                                                Visibility="{Binding AdvancedView, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=global:InterpreterExportLoader}, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                 </StackPanel>
@@ -786,8 +794,12 @@
                                                 Click="InlineShiftInterpTrackPointFieldButton_Click" Visibility="{Binding ShowLinkedShiftInterpTrackPointFieldButton, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                     </StackPanel>
                                 </Border>
-                                <TextBlock Grid.Column="2" Grid.Row="1" x:Name="PropertyItem_LinkedDisplayType" FontSize="10" Text="{Binding LinkedPropertyType, Mode=OneTime}" VerticalAlignment="Center" Margin="5,0,0,0"
-                                           Visibility="{Binding AdvancedView, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=global:InterpreterExportLoader}, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                <StackPanel Grid.Column="2" Grid.Row="1">
+                                    <TextBlock FontSize="10" Text="{Binding LinkedNode.StaticMeshCollisionSubtitle}" FontStyle="Italic" Margin="5,0,0,0"
+                                               Visibility="{Binding LinkedNode.HasStaticMeshCollisionSubtitle, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"/>
+                                    <TextBlock x:Name="PropertyItem_LinkedDisplayType" FontSize="10" Text="{Binding LinkedPropertyType, Mode=OneTime}" VerticalAlignment="Center" Margin="5,0,0,0"
+                                               Visibility="{Binding AdvancedView, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=global:InterpreterExportLoader}, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </StackPanel>
                                 <TextBlock Grid.Column="3" Grid.Row="0" Grid.RowSpan="2" Text="⇔" Margin="8,0" VerticalAlignment="Center"
                                            Visibility="{Binding HasSecondLinkedNode, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                 <Border x:Name="PropertyItem_SecondLinkedSelectionBorder" Grid.Column="4" Background="Transparent" Visibility="{Binding HasSecondLinkedNode, Converter={StaticResource BoolToVisibilityConverter}}" MouseLeftButtonDown="SecondLinkedNodePanel_PreviewMouseLeftButtonDown">
@@ -873,8 +885,12 @@
                                                 Click="InlineShiftInterpTrackPointFieldButton_Click" Visibility="{Binding ShowSecondLinkedShiftInterpTrackPointFieldButton, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                     </StackPanel>
                                 </Border>
-                                <TextBlock Grid.Column="4" Grid.Row="1" x:Name="PropertyItem_SecondLinkedDisplayType" FontSize="10" Text="{Binding SecondLinkedPropertyType, Mode=OneTime}" VerticalAlignment="Center" Margin="5,0,0,0"
-                                           Visibility="{Binding AdvancedView, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=global:InterpreterExportLoader}, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                <StackPanel Grid.Column="4" Grid.Row="1">
+                                    <TextBlock FontSize="10" Text="{Binding SecondLinkedNode.StaticMeshCollisionSubtitle}" FontStyle="Italic" Margin="5,0,0,0"
+                                               Visibility="{Binding SecondLinkedNode.HasStaticMeshCollisionSubtitle, Converter={StaticResource BoolToVisibilityConverter}, FallbackValue=Collapsed}"/>
+                                    <TextBlock x:Name="PropertyItem_SecondLinkedDisplayType" FontSize="10" Text="{Binding SecondLinkedPropertyType, Mode=OneTime}" VerticalAlignment="Center" Margin="5,0,0,0"
+                                               Visibility="{Binding AdvancedView, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=global:InterpreterExportLoader}, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                </StackPanel>
                                 <Border x:Name="PropertyItem_PrimaryOverlay" Grid.RowSpan="2" Panel.ZIndex="-1" Background="Transparent" MouseLeftButtonDown="PropertyItem_PrimarySelectionBorder_MouseDoubleClick"/>
                                 <Border x:Name="PropertyItem_LinkedOverlay" Grid.Column="2" Grid.RowSpan="2" Panel.ZIndex="-1" Background="Transparent" Visibility="{Binding HasLinkedNode, Converter={StaticResource BoolToVisibilityConverter}}" MouseLeftButtonDown="LinkedNodePanel_PreviewMouseLeftButtonDown"/>
                                 <Border x:Name="PropertyItem_SecondLinkedOverlay" Grid.Column="4" Grid.RowSpan="2" Panel.ZIndex="-1" Background="Transparent" Visibility="{Binding HasSecondLinkedNode, Converter={StaticResource BoolToVisibilityConverter}}" MouseLeftButtonDown="SecondLinkedNodePanel_PreviewMouseLeftButtonDown"/>

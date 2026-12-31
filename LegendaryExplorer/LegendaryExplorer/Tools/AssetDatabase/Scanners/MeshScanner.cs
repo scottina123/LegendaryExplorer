@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Unreal;
 using LegendaryExplorerCore.Unreal.BinaryConverters;
 
 namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
@@ -20,19 +21,29 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
             if (e.IsDefault) return;
             if (e.ClassName is "SkeletalMesh" or "StaticMesh")
             {
+                bool isSkel = e.ClassName == "SkeletalMesh";
                 var meshUsage = new MeshUsage(e.FileKey, e.Export.UIndex, e.IsMod);
                 if (db.GeneratedMeshes.TryGetValue(e.AssetKey, out var existingMesh))
                 {
+                    StaticMeshCollisionStatus updatedStatus = !isSkel && existingMesh.CollisionStatus is StaticMeshCollisionStatus.Unknown or StaticMeshCollisionStatus.NoCollision
+                        ? ReadStaticMeshCollisionStatus(e)
+                        : StaticMeshCollisionStatus.Unknown;
+
                     lock (existingMesh)
                     {
                         existingMesh.Usages.Add(meshUsage);
+                        if (updatedStatus is StaticMeshCollisionStatus.HasCollision or StaticMeshCollisionStatus.PerTriangle
+                            || (existingMesh.CollisionStatus == StaticMeshCollisionStatus.Unknown && updatedStatus != StaticMeshCollisionStatus.Unknown))
+                        {
+                            existingMesh.CollisionStatus = updatedStatus;
+                        }
                     }
                 }
                 else
                 {
-                    bool IsSkel = e.ClassName == "SkeletalMesh";
                     int bones = 0;
-                    if (IsSkel)
+                    StaticMeshCollisionStatus collisionStatus = StaticMeshCollisionStatus.Unknown;
+                    if (isSkel)
                     {
                         if (!TryReadSkeletalMeshBoneCount(e, out bones))
                         {
@@ -41,20 +52,40 @@ namespace LegendaryExplorer.Tools.AssetDatabase.Scanners
                             bones = bin?.RefSkeleton.Length ?? 0;
                         }
                     }
+                    else
+                    {
+                        collisionStatus = ReadStaticMeshCollisionStatus(e);
+                    }
 
-                    var NewMeshRec = new MeshRecord(e.ObjectNameInstanced, IsSkel, e.IsMod, bones) { InstancedFullPath = e.Export.InstancedFullPath };
-                    NewMeshRec.Usages.Add(meshUsage);
-                    if (!db.GeneratedMeshes.TryAdd(e.AssetKey, NewMeshRec))
+                    var newMeshRec = new MeshRecord(e.ObjectNameInstanced, isSkel, e.IsMod, bones, collisionStatus)
+                    {
+                        InstancedFullPath = e.Export.InstancedFullPath
+                    };
+                    newMeshRec.Usages.Add(meshUsage);
+                    if (!db.GeneratedMeshes.TryAdd(e.AssetKey, newMeshRec))
                     {
                         var mr = db.GeneratedMeshes[e.AssetKey];
                         lock (mr)
                         {
                             mr.Usages.Add(meshUsage);
+                            if (collisionStatus is StaticMeshCollisionStatus.HasCollision or StaticMeshCollisionStatus.PerTriangle
+                                || (mr.CollisionStatus == StaticMeshCollisionStatus.Unknown && collisionStatus != StaticMeshCollisionStatus.Unknown))
+                            {
+                                mr.CollisionStatus = collisionStatus;
+                            }
                         }
                     }
                 }
             }
         }
+
+        private static StaticMeshCollisionStatus ReadStaticMeshCollisionStatus(ExportScanInfo e) =>
+            StaticMeshCollisionHelper.GetCollisionStatus(
+                e.Export,
+                e.Properties,
+                e.PropsEnd,
+                e.GetOtherExportProperties,
+                e.ReadCurrentExportBytes);
 
         /// <summary>
         /// Reads SkeletalMesh.RefSkeleton.Length directly from the start of the binary section:

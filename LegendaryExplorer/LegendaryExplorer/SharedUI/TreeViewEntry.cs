@@ -365,6 +365,10 @@ namespace LegendaryExplorer.SharedUI
             if (_alwaysShowSubText || Settings.PackageEditor_ShowTreeEntrySubText)
             {
                 RefreshSubText();
+                if (Entry is ExportEntry { ClassName: "RB_BodySetup" })
+                {
+                    Parent?.RefreshSubTextIfLoaded();
+                }
             }
         }
 
@@ -623,6 +627,12 @@ namespace LegendaryExplorer.SharedUI
                                     var sizeX = properties.GetProp<IntProperty>("SizeX");
                                     var sizeY = properties.GetProp<IntProperty>("SizeY");
                                     _subtext = $"{sizeX?.Value}x{sizeY?.Value}";
+                                    break;
+                                }
+                            case "StaticMesh":
+                            case "FracturedStaticMesh":
+                                {
+                                    _subtext = StaticMeshCollisionHelper.GetCollisionSubtitle(ee);
                                     break;
                                 }
                             case "ParticleSpriteEmitter":

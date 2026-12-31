@@ -33,6 +33,7 @@
         <converters:EntryFileTypeIconPathConverter x:Key="EntryFileTypeIconPathConverter"/>
         <converters:EmbeddedFileToolTipConverter x:Key="EmbeddedFileToolTipConverter"/>
         <converters:GameTypeConverter x:Key="GameTypeConverter"/>
+        <converters:StaticMeshCollisionSubtitleConverter x:Key="StaticMeshCollisionSubtitleConverter"/>
         <sharedUi:BindingProxy x:Key="bindingProxy" Data="{Binding}"/>
         <Style x:Key="EmbeddedMenuContentStyle" TargetType="{x:Type MenuItem}">
             <Setter Property="Focusable" Value="False"/>
@@ -199,6 +200,22 @@
                                         </DockPanel>
                                         <TextBlock Text="{Binding ParentFullPath}" VerticalAlignment="Center" Foreground="Gray"
                                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding ParentFullPath}"/>
+                                        <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="Gray" TextTrimming="CharacterEllipsis">
+                                            <TextBlock.Text>
+                                                <MultiBinding Converter="{StaticResource StaticMeshCollisionSubtitleConverter}">
+                                                    <Binding Path="."/>
+                                                    <Binding Path="DataChanged"/>
+                                                    <Binding Path="EntryHasPendingChanges"/>
+                                                </MultiBinding>
+                                            </TextBlock.Text>
+                                            <TextBlock.Visibility>
+                                                <MultiBinding Converter="{StaticResource StaticMeshCollisionSubtitleConverter}" ConverterParameter="Visibility">
+                                                    <Binding Path="."/>
+                                                    <Binding Path="DataChanged"/>
+                                                    <Binding Path="EntryHasPendingChanges"/>
+                                                </MultiBinding>
+                                            </TextBlock.Visibility>
+                                        </TextBlock>
                                     </StackPanel>
                                     <StackPanel x:Name="MeshRowActions" Grid.Column="2" Orientation="Horizontal" Margin="4,0,2,0" VerticalAlignment="Center">
                                         <Button x:Name="ImportMeshLodButton" Width="24" Height="24" Padding="3" Margin="0,0,2,0"
@@ -236,12 +253,15 @@
                                     </DataTrigger>
                                 </DataTemplate.Triggers>
                             </DataTemplate>
-                            <ContextMenu x:Key="MyMenu">
+                            <ContextMenu x:Key="MyMenu" Opened="MeshItemContextMenu_Opened">
                                 <MenuItem Header="Rename" ToolTip="Edit this mesh's name inline" Click="RenameMesh_Click"/>
                                 <MenuItem Header="Change index" ToolTip="Edit this mesh's Object index, matching Package Editor" Click="ChangeMeshIndex_Click"/>
                                 <MenuItem Header="Clone Tree" ToolTip="Clone this mesh and all children" Click="CloneMeshTree_Click"/>
                                 <MenuItem Header="Trash entry and children" ToolTip="Convert this mesh and its children into empty data" Click="TrashMeshTree_Click"/>
                                 <Separator/>
+                                <MenuItem Header="Generate Collision..." Tag="GenerateStaticMeshCollision"
+                                          ToolTip="Generates collision (RB_BodySetup convex hull(s) or per-triangle kDOP) for this StaticMesh."
+                                          Click="GenerateCollision_Click"/>
                                 <MenuItem Icon="{StaticResource PackageEditorMenuIcon}" Header="Open in Package Editor" ToolTip="Opens this mesh in Package Editor"
                                           Command="{Binding Source={StaticResource bindingProxy}, Path=Data.OpenMeshInPackageEditorCommand}" CommandParameter="{Binding}"/>
                                 <MenuItem Header="Replace Mesh from UDK" Command="{Binding Source={StaticResource bindingProxy}, Path=Data.ReplaceFromUDKCommand}" Icon="{StaticResource UDKMenuIcon}"/>

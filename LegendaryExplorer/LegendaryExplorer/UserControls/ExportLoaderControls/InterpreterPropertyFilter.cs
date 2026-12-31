@@ -294,6 +294,7 @@ public partial class InterpreterExportLoader
             || ContainsToken(node.EditableValue, token)
             || ContainsToken(node.VoTrackSubtitle, token)
             || ContainsToken(node.StreamingLevelPackageName, token)
+            || ContainsToken(node.StaticMeshCollisionSubtitle, token)
             || ContainsToken(node.AdvancedModeText, token))
         {
             return true;

@@ -61,7 +61,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         //This is useful for end user when they want to view things in a list for example, but all of the items are of the 
         //same type and are not distinguishable without changing to another export, wasting a lot of time.
         //values are the class of object value being parsed
-        public static readonly string[] ExportToStringConverters = ["LevelStreamingKismet", "StaticMeshComponent", "ParticleSystemComponent", "DecalComponent", "LensFlareComponent", "AnimNodeSequence", "BioAnimNodeSequence", "BioConversation"];
+        public static readonly string[] ExportToStringConverters = ["LevelStreamingKismet", "StaticMesh", "FracturedStaticMesh", "StaticMeshComponent", "ParticleSystemComponent", "DecalComponent", "LensFlareComponent", "AnimNodeSequence", "BioAnimNodeSequence", "BioConversation"];
         public static readonly string[] IntToStringConverters = [ "WwiseEvent", "WwiseBank", "WwiseStream", "BioSeqAct_PMExecuteTransition", "BioSeqAct_PMExecuteConsequence", "BioSeqAct_PMCheckState", "BioSeqAct_PMCheckConditional", "BioSeqVar_StoryManagerInt",
                                                                 "BioSeqVar_StoryManagerFloat", "BioSeqVar_StoryManagerBool", "BioSeqVar_StoryManagerStateId", "SFXSceneShopNodePlotCheck", "BioWorldInfo", "CoverLink" ];
         public ObservableCollectionExtended<IndexedName> ParentNameList { get; private set; }
@@ -2995,9 +2995,18 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         {
             string objectName = useFullPath ? export.InstancedFullPath : export.ObjectName.Instanced;
             string displayName = $"Export {export.UIndex}: {objectName} ({export.ClassName})";
-            if (StaticMeshDisplayNameResolver.ResolveStaticMeshEntry(export) is { } staticMesh)
+            if (StaticMeshCollisionHelper.GetCollisionSubtitle(export) is { } ownCollision)
             {
-                displayName += $"\n{staticMesh.ObjectName.Instanced}";
+                displayName += $"\n{ownCollision}";
+            }
+            else if (StaticMeshDisplayNameResolver.ResolveStaticMeshEntry(export) is { } staticMesh)
+            {
+                string collision = staticMesh is ExportEntry staticMeshExport
+                    ? StaticMeshCollisionHelper.GetCollisionSubtitle(staticMeshExport)
+                    : null;
+                displayName += collision is not null
+                    ? $"\n{staticMesh.ObjectName.Instanced} ({collision})"
+                    : $"\n{staticMesh.ObjectName.Instanced}";
             }
 
             return displayName;
@@ -4668,6 +4677,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             ? ""
                             : $"({prop.Value.Instanced})";
                     }
+                case "StaticMesh":
+                case "FracturedStaticMesh":
+                    {
+                        string collision = StaticMeshCollisionHelper.GetCollisionSubtitle(exportEntry);
+                        return string.IsNullOrEmpty(collision) ? "" : $"({collision})";
+                    }
                 case "StaticMeshComponent":
                     {
                         ObjectProperty smprop = exportEntry.GetProperty<ObjectProperty>("StaticMesh");
@@ -4676,7 +4691,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                             IEntry smEntry = exportEntry.FileRef.GetEntry(smprop.Value);
                             if (smEntry != null)
                             {
-                                return $"({smEntry.ObjectName.Instanced})";
+                                string collision = smEntry is ExportEntry smExport
+                                    ? StaticMeshCollisionHelper.GetCollisionSubtitle(smExport)
+                                    : null;
+                                return collision is not null
+                                    ? $"({smEntry.ObjectName.Instanced}) ({collision})"
+                                    : $"({smEntry.ObjectName.Instanced})";
                             }
                         }
                         return "";
@@ -4723,7 +4743,12 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
             if (StaticMeshDisplayNameResolver.ResolveStaticMeshEntry(exportEntry) is { } staticMesh)
             {
-                return $"({staticMesh.ObjectName.Instanced})";
+                string collision = staticMesh is ExportEntry smExport
+                    ? StaticMeshCollisionHelper.GetCollisionSubtitle(smExport)
+                    : null;
+                return collision is not null
+                    ? $"({staticMesh.ObjectName.Instanced}) ({collision})"
+                    : $"({staticMesh.ObjectName.Instanced})";
             }
 
             return "";
@@ -9028,8 +9053,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 if (SetProperty(ref _inlineObjectIndexValue, value))
                 {
                     _streamingLevelPackageName = null;
+                    _staticMeshCollisionSubtitle = null;
                     OnPropertyChanged(nameof(StreamingLevelPackageName));
                     OnPropertyChanged(nameof(HasStreamingLevelPackageName));
+                    OnPropertyChanged(nameof(StaticMeshCollisionSubtitle));
+                    OnPropertyChanged(nameof(HasStaticMeshCollisionSubtitle));
                 }
             }
         }
@@ -9061,6 +9089,41 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
         }
 
         public bool HasStreamingLevelPackageName => !string.IsNullOrWhiteSpace(StreamingLevelPackageName);
+
+        private string _staticMeshCollisionSubtitle;
+        public string StaticMeshCollisionSubtitle
+        {
+            get
+            {
+                if (_staticMeshCollisionSubtitle != null)
+                {
+                    return _staticMeshCollisionSubtitle;
+                }
+
+                if (Property is not ObjectProperty
+                    || !int.TryParse(InlineObjectIndexValue, out int index)
+                    || index <= 0
+                    || AttachedExport?.FileRef.GetEntry(index) is not ExportEntry targetExport)
+                {
+                    return _staticMeshCollisionSubtitle = "";
+                }
+
+                if (StaticMeshCollisionHelper.GetCollisionSubtitle(targetExport) is { } directCollision)
+                {
+                    return _staticMeshCollisionSubtitle = directCollision;
+                }
+
+                if (StaticMeshDisplayNameResolver.ResolveStaticMeshEntry(targetExport) is ExportEntry resolvedStaticMesh
+                    && StaticMeshCollisionHelper.GetCollisionSubtitle(resolvedStaticMesh) is { } resolvedCollision)
+                {
+                    return _staticMeshCollisionSubtitle = $"{resolvedStaticMesh.ObjectName.Instanced} — {resolvedCollision}";
+                }
+
+                return _staticMeshCollisionSubtitle = "";
+            }
+        }
+
+        public bool HasStaticMeshCollisionSubtitle => !string.IsNullOrWhiteSpace(StaticMeshCollisionSubtitle);
 
         private string _inlineNameValue;
         public string InlineNameValue
@@ -9117,10 +9180,13 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 _inlineObjectIndexValue = objectProperty.Value.ToString();
                 _inlineObjectDisplayValue = null;
                 _streamingLevelPackageName = null;
+                _staticMeshCollisionSubtitle = null;
                 OnPropertyChanged(nameof(InlineObjectIndexValue));
                 OnPropertyChanged(nameof(InlineObjectDisplayValue));
                 OnPropertyChanged(nameof(StreamingLevelPackageName));
                 OnPropertyChanged(nameof(HasStreamingLevelPackageName));
+                OnPropertyChanged(nameof(StaticMeshCollisionSubtitle));
+                OnPropertyChanged(nameof(HasStaticMeshCollisionSubtitle));
             }
 
             if (Property is not NameProperty nameProperty)

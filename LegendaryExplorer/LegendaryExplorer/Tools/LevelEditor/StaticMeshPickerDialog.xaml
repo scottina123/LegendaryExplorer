@@ -5,6 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
+        xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
         xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
         xmlns:exportLoaderControls="clr-namespace:LegendaryExplorer.UserControls.ExportLoaderControls"
         mc:Ignorable="d"
@@ -12,6 +13,9 @@
         Title="Replace Static Mesh" Height="640" Width="900"
         Loaded="Window_Loaded"
         Closing="Window_Closing">
+    <Window.Resources>
+        <converters:NullVisibilityConverter x:Key="NullVisibilityConverter"/>
+    </Window.Resources>
     <Grid Margin="6">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
@@ -33,9 +37,18 @@
                                                TextChanged="LocalFilterBox_TextChanged"/>
                         <ListBox ItemsSource="{Binding FilteredLocalMeshes}"
                                  SelectedItem="{Binding SelectedLocalMesh}"
-                                 DisplayMemberPath="DisplayName"
                                  VirtualizingStackPanel.IsVirtualizing="True"
-                                 VirtualizingStackPanel.VirtualizationMode="Recycling"/>
+                                 VirtualizingStackPanel.VirtualizationMode="Recycling">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding DisplayName}"/>
+                                        <TextBlock Text="{Binding CollisionSubtitle}" FontSize="11" Foreground="Gray"
+                                                   Visibility="{Binding CollisionSubtitle, Converter={StaticResource NullVisibilityConverter}}"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
                     </DockPanel>
                 </TabItem>
                 <!-- Tab 2: Asset Database meshes -->
@@ -53,9 +66,18 @@
                                 </Grid.RowDefinitions>
                                 <ListBox Grid.Row="0" ItemsSource="{Binding FilteredMeshRecords}"
                                          SelectedItem="{Binding SelectedMesh}"
-                                         DisplayMemberPath="MeshName"
                                          VirtualizingStackPanel.IsVirtualizing="True"
-                                         VirtualizingStackPanel.VirtualizationMode="Recycling"/>
+                                         VirtualizingStackPanel.VirtualizationMode="Recycling">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding MeshName}"/>
+                                                <TextBlock Text="{Binding CollisionSubtitle}" FontSize="11" Foreground="Gray"
+                                                           Visibility="{Binding CollisionSubtitle, Converter={StaticResource NullVisibilityConverter}}"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
                                 <TextBlock Grid.Row="1" Text="Source File:" FontWeight="Bold" Margin="0,4,0,2"/>
                                 <ListBox Grid.Row="2" ItemsSource="{Binding UsageItems}"
                                          SelectedItem="{Binding SelectedUsage}"

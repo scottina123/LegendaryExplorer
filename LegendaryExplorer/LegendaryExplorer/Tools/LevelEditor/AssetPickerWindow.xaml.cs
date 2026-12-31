@@ -13,6 +13,7 @@ using LegendaryExplorer.Tools.AssetDatabase;
 using LegendaryExplorer.Tools.MaterialEditor;
 using LegendaryExplorerCore.Helpers;
 using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.Unreal;
 using MessageBox = LegendaryExplorer.SharedUI.ThemedMessageBox;
 
 namespace LegendaryExplorer.Tools.LevelEditor;
@@ -385,7 +386,10 @@ public partial class AssetPickerWindow : TrackingNotifyPropertyChangedWindowBase
     {
         var lines = new List<string>();
         string className = export?.ClassName ?? choice.Entry?.ClassName ?? choice.Indexed?.ClassName;
-        string line = string.Join(", ", new[] { className, choice.Indexed?.Details }.Where(s => s is not null));
+        string details = export is not null && StaticMeshCollisionHelper.IsSupportedStaticMeshExport(export)
+            ? StaticMeshCollisionHelper.GetCollisionSubtitle(export)
+            : choice.Indexed?.Details ?? choice.Subtitle;
+        string line = string.Join(", ", new[] { className, details }.Where(s => s is not null));
         if (line.Length > 0) lines.Add(line);
         string fileName = System.IO.Path.GetFileName(request.Destination.FilePath);
         lines.Add(choice.Entry switch
