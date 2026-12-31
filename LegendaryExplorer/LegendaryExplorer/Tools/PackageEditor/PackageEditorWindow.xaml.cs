@@ -601,6 +601,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public ICommand CreateObjectReferencerCommand { get; set; }
         public ICommand CreateTextureCommand { get; set; }
         public ICommand CreateMorphCommand { get; set; }
+        public ICommand CreateStaticMeshActorCommand { get; set; }
+        public ICommand CreateInterpActorCommand { get; set; }
+        public ICommand CreateEmitterCommand { get; set; }
+        public ICommand CreatePointOfInterestCommand { get; set; }
         public ICommand CreateStaticMeshCollectionActorCommand { get; set; }
         public ICommand CreateStaticLightCollectionActorCommand { get; set; }
         public ICommand DeleteEntryCommand { get; set; }
@@ -729,6 +733,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
             CreateObjectReferencerCommand = new GenericCommand(CreateObjectReferencer, IsLoadedPackageME);
             CreateTextureCommand = new GenericCommand(CreateTexture, IsLoadedPackageME);
             CreateMorphCommand = new GenericCommand(CreateMorph, () => Pcc?.Game is MEGame.LE1 or MEGame.LE2 or MEGame.LE3);
+            CreateStaticMeshActorCommand = new GenericCommand(() => CreateActorInPackage("StaticMeshActor"), IsLoadedPackageME);
+            CreateInterpActorCommand = new GenericCommand(() => CreateActorInPackage("InterpActor"), IsLoadedPackageME);
+            CreateEmitterCommand = new GenericCommand(() => CreateActorInPackage("Emitter"), IsLoadedPackageME);
+            CreatePointOfInterestCommand = new GenericCommand(() => CreateActorInPackage("SFXPointOfInterest"), () => Pcc != null && Pcc.Game.IsGame3());
             CreateStaticMeshCollectionActorCommand = new GenericCommand(() => CreateBlankCollectionActor(nameof(StaticMeshCollectionActor)), IsLoadedPackageME);
             CreateStaticLightCollectionActorCommand = new GenericCommand(() => CreateBlankCollectionActor(nameof(StaticLightCollectionActor)), IsLoadedPackageME);
             DeleteEntryCommand = new GenericCommand(DeleteEntry, EntryIsSelected);
@@ -1433,7 +1441,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             GoToNumber(package.UIndex);
         }
 
-        private ExportEntry ResolveBlankCollectionParent(ExportEntry explicitParent = null)
+        private ExportEntry ResolveLevelActorParent(ExportEntry explicitParent = null)
         {
             if (explicitParent is not null)
             {
@@ -1454,6 +1462,65 @@ namespace LegendaryExplorer.Tools.PackageEditor
             return TryGetSelectedExport(out ExportEntry fallbackExport) ? fallbackExport : null;
         }
 
+        private bool CreateActorInPackage(string className, ExportEntry explicitParent = null)
+        {
+            if (Pcc is null)
+            {
+                return false;
+            }
+            if (className == "SFXPointOfInterest" && !Pcc.Game.IsGame3())
+            {
+                return false;
+            }
+
+            ExportEntry parent = ResolveLevelActorParent(explicitParent);
+            bool addToLevelActors = parent?.ClassName == "Level";
+            ExportEntry actor;
+            try
+            {
+                using var cache = new PackageCache();
+                using var scope = PackageEditScope.Begin(Pcc);
+                actor = className switch
+                {
+                    "StaticMeshActor" => ActorCreator.CreateStaticMeshActor(
+                        Pcc,
+                        parent,
+                        addToLevelActors: addToLevelActors,
+                        componentArchetype: Tools.LevelEditor.ActorCreation.TryResolveActorSubobjectArchetype(Pcc, "StaticMeshActor", componentProperty: "StaticMeshComponent", cache: cache),
+                        cache: cache),
+                    "InterpActor" => ActorCreator.CreateInterpActor(
+                        Pcc,
+                        parent,
+                        addToLevelActors: addToLevelActors,
+                        componentArchetype: Tools.LevelEditor.ActorCreation.TryResolveActorSubobjectArchetype(Pcc, "InterpActor", componentProperty: "StaticMeshComponent", cache: cache),
+                        cache: cache),
+                    "Emitter" => ActorCreator.CreateEmitter(
+                        Pcc,
+                        parent,
+                        addToLevelActors: addToLevelActors,
+                        componentArchetype: Tools.LevelEditor.ActorCreation.TryResolveActorSubobjectArchetype(Pcc, "Emitter", componentProperty: "ParticleSystemComponent", cache: cache),
+                        cache: cache),
+                    "SFXPointOfInterest" => ActorCreator.CreatePointOfInterest(
+                        Pcc,
+                        parent,
+                        addToLevelActors: addToLevelActors,
+                        moduleArchetype: Tools.LevelEditor.ActorCreation.TryResolveActorSubobjectArchetype(Pcc, "SFXPointOfInterest", subobjectName: "tempSelectionModule", cache: cache),
+                        cache: cache),
+                    _ => throw new ArgumentException($"Unsupported actor class '{className}'.", nameof(className))
+                };
+                scope.Complete();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                MessageBox.Show(this, $"Failed to create {className}:\n\n{ex.Message}", $"Create {className}",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            GoToNumber(actor.UIndex);
+            return true;
+        }
+
         private bool CreateBlankCollectionActor(string className, ExportEntry explicitParent = null)
         {
             if (Pcc is null)
@@ -1461,7 +1528,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 return false;
             }
 
-            ExportEntry parent = ResolveBlankCollectionParent(explicitParent);
+            ExportEntry parent = ResolveLevelActorParent(explicitParent);
             ExportEntry collection;
             try
             {

@@ -243,13 +243,33 @@ public static class ActorCreation
         if (actorClassName is null)
             return null;
         string componentProperty = componentClassName == "StaticMeshComponent" ? "StaticMeshComponent" : "LightComponent";
+        return TryResolveActorSubobjectArchetype(package, actorClassName, componentProperty, cache: cache);
+    }
+
+    /// <summary>
+    /// Resolves and imports a class-default subobject template archetype for a new actor (either referenced by
+    /// <paramref name="componentProperty"/> on the CDO, or matching <paramref name="subobjectName"/> as a direct child of the CDO),
+    /// returning null when game files are unavailable or the import isn't permitted for <paramref name="package"/>.
+    /// </summary>
+    internal static IEntry TryResolveActorSubobjectArchetype(IMEPackage package, string actorClassName, string componentProperty = null, string subobjectName = null, PackageCache cache = null)
+    {
+        if (package is null || string.IsNullOrWhiteSpace(actorClassName))
+            return null;
         try
         {
             if (FindClass(package, actorClassName, cache) is not { } actorClass)
                 return null;
-            if (ComponentTemplate(actorClass, componentProperty, cache) is not { } template)
-                return null;
-            if (ImportRefusal(template, package) is not null)
+            ExportEntry template = null;
+            if (!string.IsNullOrWhiteSpace(componentProperty))
+            {
+                template = ComponentTemplate(actorClass, componentProperty, cache);
+            }
+            if (template is null && !string.IsNullOrWhiteSpace(subobjectName)
+                && EffectiveLightingProperties.ClassDefault(actorClass, cache) is { } cdo)
+            {
+                template = cdo.FileRef.Exports.FirstOrDefault(e => e.Parent == cdo && e.ObjectName.Instanced.Equals(subobjectName, StringComparison.OrdinalIgnoreCase));
+            }
+            if (template is null || ImportRefusal(template, package) is not null)
                 return null;
             return ImportOf(template, package);
         }

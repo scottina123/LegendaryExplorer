@@ -397,6 +397,15 @@
                     <MenuItem Header="Create new morph…" Command="{Binding CreateMorphCommand}"
                               ToolTip="Build and preview a BioMorphFace with hair and gear from the LE1, LE2 or LE3 Asset Database"/>
                     <Separator/>
+                    <MenuItem Header="Create new StaticMeshActor" Command="{Binding CreateStaticMeshActorCommand}"
+                              ToolTip="Creates a new StaticMeshActor with a StaticMeshComponent in the level (or package) and registers it in Level.Actors"/>
+                    <MenuItem Header="Create new InterpActor" Command="{Binding CreateInterpActorCommand}"
+                              ToolTip="Creates a new InterpActor with a StaticMeshComponent in the level (or package) and registers it in Level.Actors"/>
+                    <MenuItem Header="Create new Emitter" Command="{Binding CreateEmitterCommand}"
+                              ToolTip="Creates a new Emitter with a ParticleSystemComponent in the level (or package) and registers it in Level.Actors"/>
+                    <MenuItem Header="Create new SFXPointOfInterest" Command="{Binding CreatePointOfInterestCommand}"
+                              ToolTip="Creates a new SFXPointOfInterest with a selection module in the level (or package) and registers it in Level.Actors (ME3/LE3 only)"/>
+                    <Separator/>
                     <MenuItem Header="Create blank StaticMeshCollectionActor" Command="{Binding CreateStaticMeshCollectionActorCommand}"
                               ToolTip="Creates a new empty StaticMeshCollectionActor in the level (or package) and registers it in Level.Actors"/>
                     <MenuItem Header="Create blank StaticLightCollectionActor" Command="{Binding CreateStaticLightCollectionActorCommand}"
