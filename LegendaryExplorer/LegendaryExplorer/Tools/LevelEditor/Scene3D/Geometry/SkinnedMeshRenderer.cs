@@ -237,6 +237,27 @@ public class SkinnedMeshRenderer : IDisposable
     }
 
     /// <summary>
+    /// Computes skinned vertex positions in Unreal component space without requiring a Direct3D device.
+    /// </summary>
+    internal Vector3[] ComputeSkinnedPositions(AnimPlayer animPlayer)
+    {
+        if (_skinVertices is null || animPlayer is null) return null;
+        var skinningMatrices = GetSkinningMatrices(animPlayer, out bool useSourceBoneIndices);
+        if (skinningMatrices is null) return null;
+
+        var result = new Vector3[_skinVertices.Length];
+        for (int i = 0; i < _skinVertices.Length; i++)
+        {
+            ref var sv = ref _skinVertices[i];
+            var blended = useSourceBoneIndices
+                ? BlendMatrix(skinningMatrices, sv.MorphBone0, sv.Weight0, sv.MorphBone1, sv.Weight1, sv.MorphBone2, sv.Weight2, sv.MorphBone3, sv.Weight3)
+                : BlendMatrix(skinningMatrices, sv.Bone0, sv.Weight0, sv.Bone1, sv.Weight1, sv.Bone2, sv.Weight2, sv.Bone3, sv.Weight3);
+            result[i] = Vector3.Transform(sv.BindPosition, blended);
+        }
+        return result;
+    }
+
+    /// <summary>
     /// The animation's skinning matrices, or, for a retargeted or morphed component, matrices onto its own bind skeleton (indexed by
     /// <see cref="SkinVertex.MorphBone0"/> and co, which <paramref name="useSourceBoneIndices"/> says)
     /// </summary>

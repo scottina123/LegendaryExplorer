@@ -238,6 +238,11 @@
                       Click="UpgradeToActor_Click"
                       Tag="UpgradeToActor"
                       Visibility="Collapsed"/>
+            <MenuItem Header="Generate Blocking Volume"
+                      ToolTip="Generates a shape-matched BlockingVolume around the selected actor(s) or mesh component(s) using all of their mesh components. Hidden in normal gameplay and colored in LEX and via show volumes."
+                      Click="GenerateBlockingVolume_Click"
+                      Tag="GenerateBlockingVolume"
+                      Visibility="Collapsed"/>
             <MenuItem Header="Add blank StaticMeshCollectionActor"
                       ToolTip="Creates a new empty StaticMeshCollectionActor under this Level and registers it in Level.Actors."
                       Click="AddBlankStaticMeshCollectionActor_Click"

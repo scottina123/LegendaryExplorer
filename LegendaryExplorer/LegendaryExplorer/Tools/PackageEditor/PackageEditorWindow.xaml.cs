@@ -10819,6 +10819,116 @@ namespace LegendaryExplorer.Tools.PackageEditor
             GoToNumber(actor.UIndex);
         }
 
+        private List<ExportEntry> GetBlockingVolumeTargetsForContextMenu(ContextMenu contextMenu)
+        {
+            if (Pcc is null || CurrentView != CurrentViewMode.Tree)
+            {
+                return [];
+            }
+
+            ExportEntry clickedExport = null;
+            if (contextMenu is not null)
+            {
+                TryGetContextMenuExport(contextMenu, out clickedExport);
+            }
+
+            var selectedExports = GetSelectedLinkableEntries()
+                .OfType<ExportEntry>()
+                .ToList();
+
+            IEnumerable<ExportEntry> candidates;
+            if (clickedExport is not null && !selectedExports.Contains(clickedExport))
+            {
+                candidates = [clickedExport];
+            }
+            else if (selectedExports.Count > 0)
+            {
+                candidates = selectedExports;
+            }
+            else if (clickedExport is not null)
+            {
+                candidates = [clickedExport];
+            }
+            else
+            {
+                return [];
+            }
+
+            return Tools.LevelEditor.ActorVolumeGenerator.FilterAndDeduplicateExports(candidates);
+        }
+
+        private async void GenerateBlockingVolume_Click(object sender, RoutedEventArgs e)
+        {
+            if (Pcc is null)
+            {
+                return;
+            }
+
+            var contextMenu = sender is MenuItem { Parent: ContextMenu menu } ? menu : null;
+            List<ExportEntry> targets = GetBlockingVolumeTargetsForContextMenu(contextMenu);
+            if (targets.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "Select a Legendary Edition actor or mesh component (Pawn, SFXStuntActor, StaticMeshActor, InterpActor, SkeletalMeshActor, or StaticMeshComponent) inside a Level.",
+                    "Generate Blocking Volume",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
+            }
+
+            IMEPackage targetPcc = Pcc;
+            IsBusy = true;
+            BusyText = targets.Count == 1
+                ? $"Generating BlockingVolume for {targets[0].ObjectName.Instanced}..."
+                : $"Generating BlockingVolumes for {targets.Count} selections...";
+
+            var created = new List<ExportEntry>(targets.Count);
+            var failures = new List<string>();
+            try
+            {
+                await Task.Yield();
+                if (!ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
+
+                using var cache = new PackageCache();
+                foreach (ExportEntry target in targets)
+                {
+                    try
+                    {
+                        ExportEntry volume = Tools.LevelEditor.ActorVolumeGenerator.CreateBlockingVolumeInPackage(target, cache);
+                        created.Add(volume);
+                    }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        failures.Add($"{target.ObjectName.Instanced}: {error.Message}");
+                    }
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(Pcc, targetPcc))
+                {
+                    IsBusy = false;
+                }
+            }
+
+            if (created.Count > 0)
+            {
+                GoToNumber(created[0].UIndex);
+            }
+
+            if (failures.Count > 0)
+            {
+                string summary = created.Count > 0
+                    ? $"Generated {created.Count} BlockingVolume(s), but skipped {failures.Count} selection(s):\n\n{string.Join("\n", failures.Take(10))}"
+                    : $"Could not generate BlockingVolume:\n\n{string.Join("\n", failures.Take(10))}";
+                MessageBox.Show(this, summary, "Generate Blocking Volume", MessageBoxButton.OK,
+                    created.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Error);
+            }
+        }
+
         private void StripLightmap_Click(object sender, RoutedEventArgs e)
         {
             ExportEntry export = null;
@@ -11048,6 +11158,22 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 upgradeToActorMenuItem.Visibility = hasExport && Tools.LevelEditor.CollectionMemberUpgrade.IsCollectionMember(export)
                     ? Visibility.Visible
                     : Visibility.Collapsed;
+            }
+
+            if (contextMenu.Items.OfType<MenuItem>().FirstOrDefault(item => Equals(item.Tag, "GenerateBlockingVolume")) is { } generateVolumeMenuItem)
+            {
+                List<ExportEntry> volumeTargets = GetBlockingVolumeTargetsForContextMenu(contextMenu);
+                if (volumeTargets.Count > 0)
+                {
+                    generateVolumeMenuItem.Header = volumeTargets.Count == 1
+                        ? "Generate Blocking Volume"
+                        : $"Generate Blocking Volumes ({volumeTargets.Count})";
+                    generateVolumeMenuItem.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    generateVolumeMenuItem.Visibility = Visibility.Collapsed;
+                }
             }
 
             bool isLevelExport = hasExport && export.ClassName == "Level" && !export.IsDefaultObject;

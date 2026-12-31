@@ -263,6 +263,26 @@ public partial class LevelEditor
             contextMenu.Items.Add(editShapeItem);
         }
 
+        // Generate tight shape-matched BlockingVolume(s) around selected mesh actors/components
+        if (CanEditScene)
+        {
+            var volumeTargets = ResolveActionTargets(actor).Where(ActorVolumeGenerator.IsSupportedActor).ToList();
+            if (volumeTargets.Count > 0)
+            {
+                var generateVolumeItem = new MenuItem
+                {
+                    Header = volumeTargets.Count == 1
+                        ? "Generate Blocking Volume"
+                        : $"Generate Blocking Volumes ({volumeTargets.Count})",
+                    IsEnabled = CanMutateScene && !IsBusy,
+                    ToolTip = "Generates a shape-matched BlockingVolume around each selected actor using all of its mesh components. Hidden in normal gameplay and colored in LEX and via show volumes."
+                };
+                ToolTipService.SetShowOnDisabled(generateVolumeItem, true);
+                generateVolumeItem.Click += async (_, _) => await GenerateBlockingVolumesForActorsAsync(volumeTargets);
+                contextMenu.Items.Add(generateVolumeItem);
+            }
+        }
+
         // Upstream's Terrain editor (which replaced the Terrain tab), on the terrain clicked
         if (CanEditScene && actor is TerrainProxy { IsDisposed: false, PendingDeletion: null })
             contextMenu.Items.Add(new MenuItem { Header = "Open Terrain Editor", Command = OpenTerrainEditorForCommand, CommandParameter = actor });
@@ -471,6 +491,80 @@ public partial class LevelEditor
         parentItem.Items.Add(metaItem);
 
         contextMenu.Items.Add(parentItem);
+    }
+
+    private async Task GenerateBlockingVolumesForActorsAsync(IReadOnlyList<ActorProxy> targets)
+    {
+        if (targets is not { Count: > 0 } || !CanMutateScene || IsBusy)
+            return;
+
+        CancelViewportDrag();
+        EndActorPicking();
+        if (IsEditingVolumeShape) IsEditingVolumeShape = false;
+
+        var previousSelection = RenderContext.SelectedActors.ToArray();
+        var created = new List<ActorProxy>(targets.Count);
+        var failures = new List<string>();
+
+        SetBusy(targets.Count == 1
+            ? $"Generating BlockingVolume for {targets[0].ActorName}..."
+            : $"Generating BlockingVolumes for {targets.Count} actors...");
+        try
+        {
+            await Task.Yield();
+            foreach (ActorProxy target in targets)
+            {
+                if (target.IsDisposed || target.PendingDeletion is not null || target.OwningFile is not { IsReadOnly: false } file || !OpenFiles.Contains(file))
+                    continue;
+                try
+                {
+                    // Ensure skeletal actors have their configured animation pose applied before fitting the volume.
+                    if (!animationConfiguredActors.TryGetValue(target, out _))
+                    {
+                        animationConfiguredActors.AddOrUpdate(target, null);
+                        try { ConfigurePreviewAnimation(target); }
+                        catch (Exception ex) when (ex is not OutOfMemoryException) { }
+                    }
+                    BrushProxy draft = ActorVolumeGenerator.CreateBlockingVolumeDraft(this, target);
+                    created.Add(draft);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    failures.Add($"{target.ActorName}: {ex.Message}");
+                }
+            }
+
+            if (created.Count > 0)
+            {
+                using (var edit = new SceneEdit(this))
+                {
+                    edit.Attach(created);
+                    edit.Select(created);
+                    edit.Complete();
+                }
+
+                string description = created.Count == 1
+                    ? $"Generate {created[0].HistoryName}"
+                    : $"Generate {created.Count} BlockingVolumes";
+                UndoHistory.Push(new ActorCreation.PlaceAction(created, previousSelection, description));
+
+                if (!ShowVolumes) ShowVolumes = true;
+                SceneViewer.MarkRenderDirty();
+            }
+        }
+        finally
+        {
+            EndBusy();
+        }
+
+        if (failures.Count > 0)
+        {
+            string summary = created.Count > 0
+                ? $"Generated {created.Count} BlockingVolume(s), but skipped {failures.Count} actor(s):\n\n{string.Join("\n", failures.Take(10))}"
+                : $"Could not generate BlockingVolume:\n\n{string.Join("\n", failures.Take(10))}";
+            MessageBox.Show(this, summary, "Generate Blocking Volume", MessageBoxButton.OK,
+                created.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Error);
+        }
     }
 
     private void AddGestureImporterItems(ContextMenu contextMenu, ActorProxy actor, bool canEdit)

@@ -215,6 +215,39 @@ public partial class SkeletalMeshComponentProxy : MeshComponentProxy
         }
     }
 
+    /// <summary>
+    /// Copies this component's triangles in world space using the live animation pose (even if GPU
+    /// skinning hasn't flushed for the current frame yet).
+    /// </summary>
+    internal bool TryCopyPosedTriangles(List<(Vector3 A, Vector3 B, Vector3 C)> worldTriangles)
+    {
+        if (Mesh is not null && Mesh.LODs.Count > 0 && skinnedMeshRenderer is not null && animPlayer is { HasAnimation: true })
+        {
+            int lodIdx = LOD >= 0 && LOD < Mesh.LODs.Count ? LOD : 0;
+            var mesh = Mesh.LODs[lodIdx].Mesh;
+            if (mesh is not null && mesh.Triangles.Count > 0
+                && skinnedMeshRenderer.ComputeSkinnedPositions(animPlayer) is { Length: > 0 } skinnedPositions)
+            {
+                Matrix4x4 l2w = LocalToWorld;
+                int added = 0;
+                foreach (var tri in mesh.Triangles)
+                {
+                    if (tri.Vertex1 >= (uint)skinnedPositions.Length
+                        || tri.Vertex2 >= (uint)skinnedPositions.Length
+                        || tri.Vertex3 >= (uint)skinnedPositions.Length)
+                        continue;
+                    worldTriangles.Add((
+                        Vector3.Transform(skinnedPositions[(int)tri.Vertex1], l2w),
+                        Vector3.Transform(skinnedPositions[(int)tri.Vertex2], l2w),
+                        Vector3.Transform(skinnedPositions[(int)tri.Vertex3], l2w)));
+                    added++;
+                }
+                if (added > 0) return true;
+            }
+        }
+        return TryCopyRenderedTriangles(worldTriangles);
+    }
+
     public override void Render(MeshRenderContext context, RenderPass pass)
     {
         if (!context.IsComponentVisible(this)) return;

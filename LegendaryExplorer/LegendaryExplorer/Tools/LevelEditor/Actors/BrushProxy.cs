@@ -38,6 +38,7 @@ public class BrushProxy : ActorProxy
     //a draft's: the class default's component its own is made from, and its collision (BrushAggGeom)
     private readonly ExportEntry componentTemplate;
     private readonly StructProperty collision;
+    internal StructProperty DraftCollision => collision;
 
     // The new box's hull, the same for every one, which PhysX works out once (one at a time, as its cooking library is global). A failure (as when it
     // can't be loaded) isn't kept, so the next placement tries again
@@ -54,16 +55,24 @@ public class BrushProxy : ActorProxy
     }
 
     /// <summary>
-    /// A new volume (a draft): a box of <see cref="NewBoxSize"/> around its location, drawn as the commit makes its component, from
-    /// <paramref name="componentTemplate"/>'s values with the box's hull. Its package is untouched until then
+    /// A new volume (a draft): a box of <see cref="NewBoxSize"/> (or <paramref name="customCollision"/> when provided) around its location,
+    /// drawn as the commit makes its component, from <paramref name="componentTemplate"/>'s values with the hull(s). Its package is untouched until then
     /// </summary>
-    internal BrushProxy(IActorEditorContext context, ActorRecord draft, PropertyCollection properties, ExportEntry componentTemplate) : base(context, draft, properties)
+    internal BrushProxy(IActorEditorContext context, ActorRecord draft, PropertyCollection properties, ExportEntry componentTemplate,
+        StructProperty customCollision = null) : base(context, draft, properties)
     {
         this.componentTemplate = componentTemplate;
         var cache = context.RenderContext.PackageCache;
-        var aggGeom = GlobalUnrealObjectInfo.getDefaultStructValue(Pcc.Game, "KAggregateGeom", true, Pcc, cache);
-        aggGeom.AddOrReplaceProp(new ArrayProperty<StructProperty>([NewBoxHull()], "ConvexElems"));
-        collision = new StructProperty("KAggregateGeom", aggGeom, "BrushAggGeom");
+        if (customCollision is not null)
+        {
+            collision = customCollision.DeepClone();
+        }
+        else
+        {
+            var aggGeom = GlobalUnrealObjectInfo.getDefaultStructValue(Pcc.Game, "KAggregateGeom", true, Pcc, cache);
+            aggGeom.AddOrReplaceProp(new ArrayProperty<StructProperty>([NewBoxHull()], "ConvexElems"));
+            collision = new StructProperty("KAggregateGeom", aggGeom, "BrushAggGeom");
+        }
         var componentProperties = EffectiveLightingProperties.ReadValues(componentTemplate, cache);
         componentProperties.AddOrReplaceProp(collision.DeepClone());
         // None already exists in every package. Pending properties bypass serialization, so even the package's name table stays untouched

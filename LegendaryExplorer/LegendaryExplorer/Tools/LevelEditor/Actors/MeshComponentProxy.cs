@@ -8,6 +8,7 @@ using LegendaryExplorerCore.Unreal.ObjectInfo;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 
 //LEVertex meshes can be rendered with either the game's shaders or LEX's, see MeshRenderContext.UseGameShaders
 using VertexType = LegendaryExplorer.Tools.LevelEditor.Scene3D.LEVertex;
@@ -22,6 +23,33 @@ public abstract partial class MeshComponentProxy : PrimitiveComponentProxy
     protected ModelPreview<VertexType> Mesh;
     public bool HasPreviewMesh => Mesh is not null;
     internal ModelPreviewLOD<VertexType> DecalReceiverLOD => Mesh?.LODs[LOD];
+
+    /// <summary>
+    /// Copies this component's currently rendered LOD 0 triangles transformed into world space
+    /// (preserving live skinning, morph targets, spline deformations, and chosen mesh overrides).
+    /// </summary>
+    internal bool TryCopyRenderedTriangles(List<(Vector3 A, Vector3 B, Vector3 C)> worldTriangles)
+    {
+        if (Mesh is null || Mesh.LODs.Count == 0) return false;
+        int lodIdx = LOD >= 0 && LOD < Mesh.LODs.Count ? LOD : 0;
+        var mesh = Mesh.LODs[lodIdx].Mesh;
+        if (mesh is null || mesh.Vertices.Count == 0 || mesh.Triangles.Count == 0) return false;
+
+        var verts = mesh.Vertices;
+        Matrix4x4 l2w = LocalToWorld;
+        int added = 0;
+        foreach (var tri in mesh.Triangles)
+        {
+            if (tri.Vertex1 >= (uint)verts.Count || tri.Vertex2 >= (uint)verts.Count || tri.Vertex3 >= (uint)verts.Count)
+                continue;
+            Vector3 a = Vector3.Transform(verts[(int)tri.Vertex1].Position, l2w);
+            Vector3 b = Vector3.Transform(verts[(int)tri.Vertex2].Position, l2w);
+            Vector3 c = Vector3.Transform(verts[(int)tri.Vertex3].Position, l2w);
+            worldTriangles.Add((a, b, c));
+            added++;
+        }
+        return added > 0;
+    }
     public int LOD;
     public List<IEntry> MaterialOverrides = [];
 
