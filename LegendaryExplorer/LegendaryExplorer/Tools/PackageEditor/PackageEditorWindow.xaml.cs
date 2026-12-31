@@ -4543,6 +4543,105 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
         }
 
+        private void FindMeshesExcludingLight_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is MenuItem { Parent: ContextMenu contextMenu }
+                && TryGetContextMenuEntry(contextMenu, out IEntry entry)
+                && entry is ExportEntry export)
+            {
+                FindMeshesExcludingLight(export);
+            }
+        }
+
+        private void FindMeshesExcludingLight(ExportEntry sourceExport)
+        {
+            if (sourceExport is null || Pcc is not { } targetPcc || !InterpreterLightGuidHelper.IsLightExclusionLookupTarget(sourceExport))
+            {
+                return;
+            }
+
+            bool isCollection = sourceExport.ClassName == nameof(StaticLightCollectionActor);
+            BusyText = isCollection
+                ? "Finding meshes that exclude lights in this collection..."
+                : "Finding meshes that exclude this light...";
+            IsBusy = true;
+
+            Task.Run(() =>
+            {
+                IReadOnlyList<LightGuidEntry> targets = InterpreterLightGuidHelper.ResolveLightGuidTargets(sourceExport);
+                List<LightExclusionMatch> matches = InterpreterLightGuidHelper.FindMeshesExcludingLights(targetPcc, targets);
+                return (Targets: targets, Matches: matches);
+            }).ContinueWithOnUIThread(prevTask =>
+            {
+                IsBusy = false;
+                if (!IsLoaded)
+                {
+                    return;
+                }
+
+                if (prevTask.IsFaulted)
+                {
+                    MessageBox.Show(this,
+                        $"Error finding meshes excluding this light:\n{prevTask.Exception?.Flatten().InnerException?.Message}",
+                        "Find meshes that exclude this light");
+                    return;
+                }
+
+                if (prevTask.IsCanceled || !ReferenceEquals(Pcc, targetPcc))
+                {
+                    return;
+                }
+
+                (IReadOnlyList<LightGuidEntry> targets, List<LightExclusionMatch> matches) = prevTask.Result;
+                if (targets.Count == 0)
+                {
+                    string message = isCollection
+                        ? $"#{sourceExport.UIndex} {sourceExport.InstancedFullPath} contains no LightComponent exports."
+                        : $"Could not find a LightComponent for #{sourceExport.UIndex} {sourceExport.InstancedFullPath}.";
+                    MessageBox.Show(this, message, "Find meshes that exclude this light", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                bool anyValidGuid = targets.Any(t => t.LightGuid != Guid.Empty || t.LightmapGuid != Guid.Empty);
+                if (!anyValidGuid)
+                {
+                    string message = isCollection
+                        ? $"None of the {targets.Count} light(s) in #{sourceExport.UIndex} {sourceExport.InstancedFullPath} have a non-empty LightGuid or LightmapGuid."
+                        : $"#{targets[0].UIndex} {targets[0].Export.InstancedFullPath} has no LightGuid or LightmapGuid set.";
+                    MessageBox.Show(this, message, "Find meshes that exclude this light", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                List<EntryStringPair> items = matches
+                    .Select(match => new EntryStringPair(match.MeshExport, match.FormatDisplayString(includeLightName: isCollection)))
+                    .ToList();
+
+                string title = isCollection
+                    ? $"{items.Count} Mesh exclusions for lights in #{sourceExport.UIndex} {sourceExport.InstancedFullPath}"
+                    : $"{items.Count} Meshes excluding #{sourceExport.UIndex} {sourceExport.InstancedFullPath}";
+
+                string guidSummary;
+                if (isCollection)
+                {
+                    guidSummary = $"Checked {targets.Count} light(s) in this collection across IrrelevantLights, StaticallyIrrelevantLights, and BSP ModelComponent elements in this package.";
+                }
+                else
+                {
+                    LightGuidEntry single = targets[0];
+                    string guidPart = single.LightmapGuid != Guid.Empty && single.LightmapGuid != single.LightGuid
+                        ? $"LightGuid: {single.LightGuid} | LightmapGuid: {single.LightmapGuid}"
+                        : $"LightGuid: {(single.LightGuid != Guid.Empty ? single.LightGuid : single.LightmapGuid)}";
+                    guidSummary = $"{guidPart}. Double-click an entry to navigate to it in Package Editor.";
+                }
+
+                var dlg = new ListDialog(items, title, guidSummary, this)
+                {
+                    DoubleClickEntryHandler = objectReferenceDoubleClick
+                };
+                dlg.Show();
+            });
+        }
+
         private void ReindexObjectByName()
         {
             if (!TryGetSelectedExport(out ExportEntry export)) return;
@@ -10907,6 +11006,21 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 stripShadowmapMenuItem.Visibility = hasExport && CanStripShadowmap(export)
                     ? Visibility.Visible
                     : Visibility.Collapsed;
+            }
+
+            if (contextMenu.Items.OfType<MenuItem>().FirstOrDefault(item => Equals(item.Tag, "FindMeshesExcludingLight")) is { } findExcludingMeshesItem)
+            {
+                if (hasExport && InterpreterLightGuidHelper.IsLightExclusionLookupTarget(export))
+                {
+                    findExcludingMeshesItem.Header = export.ClassName == nameof(StaticLightCollectionActor)
+                        ? "Find meshes that exclude lights in this collection"
+                        : "Find meshes that exclude this light";
+                    findExcludingMeshesItem.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    findExcludingMeshesItem.Visibility = Visibility.Collapsed;
+                }
             }
 
             if (contextMenu.Items.OfType<MenuItem>().FirstOrDefault(item => Equals(item.Tag, "UpgradeToActor")) is { } upgradeToActorMenuItem)

@@ -205,6 +205,11 @@
 
             <MenuItem Header="{Binding Path=(packageEditor:PackageEditorWindow.FindReferencesMenuText), Mode=OneTime}"
                       ToolTip="Finds objects that reference this one" Command="{Binding FindReferencesCommand}" SharedUI:Bindings.VisibilityToEnabled="True"/>
+            <MenuItem Header="Find meshes that exclude this light"
+                      ToolTip="Finds meshes and components in this package that list this light in IrrelevantLights, StaticallyIrrelevantLights, or BSP ModelComponent elements."
+                      Click="FindMeshesExcludingLight_Click"
+                      Tag="FindMeshesExcludingLight"
+                      Visibility="Collapsed"/>
             <MenuItem Header="Replace all references to this" ToolTip="Replaces all references to this entry with a reference to another entry you select" Command="{Binding ReplaceReferenceLinksCommand}" SharedUI:Bindings.VisibilityToEnabled="True"/>
             <MenuItem Header="Change links of selected objects..." ToolTip="Changes the parent link for all selected imports or exports to the entry you choose" Click="ChangeLinksForSelectedEntries_Click" Tag="ChangeLinksForSelectedEntries" Visibility="Collapsed"/>
             <MenuItem Header="Match MaterialInstanceConstants to SkeletalMesh" ToolTip="Makes supported SkeletalMeshComponent exports match their SkeletalMesh material slots by updating or creating MaterialInstanceConstants." Click="MatchMaterialsToSkeletalMesh_Click" Tag="MatchMaterialsToSkeletalMesh" Visibility="Collapsed"/>

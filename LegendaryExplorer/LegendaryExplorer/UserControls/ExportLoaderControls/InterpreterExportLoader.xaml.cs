@@ -103,6 +103,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             nameof(OpenEntryInNewWindowCommand), typeof(RelayCommand), typeof(InterpreterExportLoader), new PropertyMetadata(null));
 
         public RelayCommand GoToObjectCommand { get; private set; }
+        public RelayCommand GoToLightGuidCommand { get; private set; }
         public RelayCommand GoToMaleVoEventCommand { get; private set; }
         public RelayCommand GoToFemaleVoEventCommand { get; private set; }
         public RelayCommand GoToMaleVoStreamCommand { get; private set; }
@@ -367,6 +368,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             public Dictionary<int, string> ExportToStringCache { get; } = [];
             public bool PersistentLevelResolved { get; set; }
             public Level CachedPersistentLevel { get; set; }
+            public PackageLightGuidIndex LightGuidIndex { get; set; }
             public List<UPropertyTreeViewEntry> PendingBioConversationOwnerIntNodes { get; } = [];
             public List<(UPropertyTreeViewEntry Node, ExportEntry BioConvExport)> PendingBioConversationObjectNodes { get; } = [];
             public List<UPropertyTreeViewEntry> PendingOwnerActorNameNodes { get; } = [];
@@ -757,6 +759,7 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             GenerateGUIDCommand = new GenericCommand(GenerateNewGUID, IsItemGUIDImmutable);
             NavigateToEntryCommandInternal = new GenericCommand(FireNavigateCallback, CanFireNavigateCallback);
             GoToObjectCommand = new RelayCommand(NavigateToObject, CanNavigateToObject);
+            GoToLightGuidCommand = new RelayCommand(NavigateToLightGuid, CanNavigateToLightGuid);
             GoToMaleVoEventCommand = CreateVoTrackNavigationCommand(isFemale: false, stream: false);
             GoToFemaleVoEventCommand = CreateVoTrackNavigationCommand(isFemale: true, stream: false);
             GoToMaleVoStreamCommand = CreateVoTrackNavigationCommand(isFemale: false, stream: true);
@@ -1435,6 +1438,43 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
         }
 
+        private IEntry GetLightGuidNavigationEntry(UPropertyTreeViewEntry node)
+        {
+            if (CurrentLoadedExport == null
+                || node?.AttachedExport != CurrentLoadedExport
+                || !node.IsLightGuidReference
+                || node.ResolvedLightExport is not { } lightExport)
+            {
+                return null;
+            }
+
+            return ReferenceEquals(lightExport.FileRef, CurrentLoadedExport.FileRef)
+                   && CurrentLoadedExport.FileRef.GetEntry(lightExport.UIndex) == lightExport
+                ? lightExport
+                : null;
+        }
+
+        private bool CanNavigateToLightGuid(object parameter)
+        {
+            var command = InterpreterEntryNavigation.GetCommand(NavigateToEntryCommand, OpenEntryInNewWindowCommand,
+                Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+            return GetLightGuidNavigationEntry(parameter as UPropertyTreeViewEntry) is { } entry && command?.CanExecute(entry) == true;
+        }
+
+        private void NavigateToLightGuid(object parameter)
+        {
+            NavigateToLightGuid(parameter as UPropertyTreeViewEntry, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+        }
+
+        private void NavigateToLightGuid(UPropertyTreeViewEntry node, bool openInNewWindow)
+        {
+            var command = InterpreterEntryNavigation.GetCommand(NavigateToEntryCommand, OpenEntryInNewWindowCommand, openInNewWindow);
+            if (GetLightGuidNavigationEntry(node) is { } entry && command?.CanExecute(entry) == true)
+            {
+                command.Execute(entry);
+            }
+        }
+
         private IEntry GetVoTrackAudioNavigationEntry(UPropertyTreeViewEntry node, bool isFemale, bool stream)
         {
             if (CurrentLoadedExport == null || node?.AttachedExport != CurrentLoadedExport || !node.ShowVoTrackAudioNavigation)
@@ -1600,7 +1640,14 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 guidParts[i].Value = BitConverter.ToInt32(guidBytes, i * sizeof(int));
             }
 
-            node.ParsedValue = newGuid.ToString();
+            if (node.IsLightGuidReference)
+            {
+                RefreshLightGuidNode(node);
+            }
+            else
+            {
+                node.ParsedValue = newGuid.ToString();
+            }
             foreach (UPropertyTreeViewEntry child in node.ChildrenProperties)
             {
                 child.RefreshEditableValueFromProperty();
@@ -1616,6 +1663,208 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 GenerateNewGUID(node);
                 e.Handled = true;
             }
+        }
+
+        private void InlineAddLightGuidsButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: UPropertyTreeViewEntry { Property: ArrayProperty<StructProperty> arrayProperty } arrayNode }
+                || !InterpreterLightGuidHelper.IsLightGuidArrayProperty(arrayProperty)
+                || CurrentLoadedExport is null
+                || Pcc is null)
+            {
+                return;
+            }
+
+            ApplySelectedTreeItem(arrayNode);
+            bool preferLightmapGuid = InterpreterLightGuidHelper.UsesLightmapGuid(arrayProperty.Name.Name);
+            PackageLightGuidIndex lightIndex = PackageLightGuidIndex.Build(Pcc);
+            IReadOnlyList<LightGuidEntry> selectableLights = lightIndex.GetSelectableLights(preferLightmapGuid);
+            if (selectableLights.Count == 0)
+            {
+                string guidPropertyName = preferLightmapGuid ? "LightmapGuid/LightGuid" : "LightGuid";
+                MessageBox.Show(
+                    Window.GetWindow(this),
+                    $"No light exports with a valid {guidPropertyName} were found in this package.",
+                    $"Add Lights to {arrayProperty.Name.Name}",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                e.Handled = true;
+                return;
+            }
+
+            HashSet<Guid> existingGuids = [];
+            foreach (StructProperty existingStruct in arrayProperty)
+            {
+                if (InterpreterLightGuidHelper.TryReadGuid(existingStruct, out Guid existingGuid) && existingGuid != Guid.Empty)
+                {
+                    existingGuids.Add(existingGuid);
+                }
+            }
+
+            var picker = new LightGuidPickerDialog(
+                selectableLights,
+                arrayProperty.Name.Name,
+                preferLightmapGuid,
+                allowMultipleSelection: true,
+                owner: Window.GetWindow(this),
+                existingGuids: existingGuids);
+            if (picker.ShowDialog() == true && picker.SelectedLights.Count > 0)
+            {
+                AddLightGuidsToArray(arrayNode, picker.SelectedLights);
+            }
+
+            e.Handled = true;
+        }
+
+        private void InlineChooseLightGuidButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: UPropertyTreeViewEntry node }
+                || !node.IsLightGuidReference
+                || node.UPParent?.Property is not ArrayProperty<StructProperty> parentArray
+                || CurrentLoadedExport is null
+                || Pcc is null)
+            {
+                return;
+            }
+
+            ApplySelectedTreeItem(node);
+            bool preferLightmapGuid = InterpreterLightGuidHelper.UsesLightmapGuid(parentArray.Name.Name);
+            PackageLightGuidIndex lightIndex = PackageLightGuidIndex.Build(Pcc);
+            IReadOnlyList<LightGuidEntry> selectableLights = lightIndex.GetSelectableLights(preferLightmapGuid);
+            if (selectableLights.Count == 0)
+            {
+                string guidPropertyName = preferLightmapGuid ? "LightmapGuid/LightGuid" : "LightGuid";
+                MessageBox.Show(
+                    Window.GetWindow(this),
+                    $"No light exports with a valid {guidPropertyName} were found in this package.",
+                    $"Choose Light for {parentArray.Name.Name}",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                e.Handled = true;
+                return;
+            }
+
+            HashSet<Guid> existingGuids = [];
+            foreach (StructProperty existingStruct in parentArray)
+            {
+                if (!ReferenceEquals(existingStruct, node.Property)
+                    && InterpreterLightGuidHelper.TryReadGuid(existingStruct, out Guid existingGuid)
+                    && existingGuid != Guid.Empty)
+                {
+                    existingGuids.Add(existingGuid);
+                }
+            }
+
+            var picker = new LightGuidPickerDialog(
+                selectableLights,
+                parentArray.Name.Name,
+                preferLightmapGuid,
+                allowMultipleSelection: false,
+                owner: Window.GetWindow(this),
+                existingGuids: existingGuids,
+                currentLightUIndex: node.ResolvedLightExport?.UIndex);
+            if (picker.ShowDialog() == true && picker.SelectedLight is { } chosen)
+            {
+                ApplyLightGuidToNode(node, chosen);
+            }
+
+            e.Handled = true;
+        }
+
+        internal bool AddLightGuidsToArray(UPropertyTreeViewEntry arrayNode, IReadOnlyList<LightGuidEntry> selectedLights)
+        {
+            if (arrayNode?.Property is not ArrayProperty<StructProperty> arrayProperty
+                || !InterpreterLightGuidHelper.IsLightGuidArrayProperty(arrayProperty)
+                || selectedLights is null
+                || selectedLights.Count == 0
+                || CurrentLoadedExport is null)
+            {
+                return false;
+            }
+
+            bool preferLightmapGuid = InterpreterLightGuidHelper.UsesLightmapGuid(arrayProperty.Name.Name);
+            HashSet<Guid> existingGuids = [];
+            foreach (StructProperty existingStruct in arrayProperty)
+            {
+                if (InterpreterLightGuidHelper.TryReadGuid(existingStruct, out Guid existingGuid) && existingGuid != Guid.Empty)
+                {
+                    existingGuids.Add(existingGuid);
+                }
+            }
+
+            int addedCount = 0;
+            foreach (LightGuidEntry light in selectedLights)
+            {
+                Guid guid = light?.GetEffectiveGuid(preferLightmapGuid) ?? Guid.Empty;
+                if (guid == Guid.Empty || !existingGuids.Add(guid))
+                {
+                    continue;
+                }
+
+                arrayProperty.Add(CommonStructs.GuidProp(guid));
+                addedCount++;
+            }
+
+            if (addedCount == 0)
+            {
+                return false;
+            }
+
+            ArrayElementJustAdded = true;
+            PendingAddedArrayNodePath = GetNodePath(arrayNode);
+            PendingAddedArrayElementIndex = arrayProperty.Count - 1;
+            ResetPropertyFilterPreState();
+            WriteCurrentLoadedPropertiesAndReload();
+            return true;
+        }
+
+        internal bool ApplyLightGuidToNode(UPropertyTreeViewEntry node, LightGuidEntry selectedLight)
+        {
+            if (node?.Property is not StructProperty guidProperty
+                || !node.IsLightGuidReference
+                || node.UPParent?.Property is not ArrayProperty<StructProperty> parentArray
+                || selectedLight is null
+                || CurrentLoadedExport is null)
+            {
+                return false;
+            }
+
+            bool preferLightmapGuid = InterpreterLightGuidHelper.UsesLightmapGuid(parentArray.Name.Name);
+            Guid newGuid = selectedLight.GetEffectiveGuid(preferLightmapGuid);
+            if (newGuid == Guid.Empty || !InterpreterLightGuidHelper.WriteGuid(guidProperty, newGuid))
+            {
+                return false;
+            }
+
+            RefreshLightGuidNode(node);
+            foreach (UPropertyTreeViewEntry child in node.ChildrenProperties)
+            {
+                child.RefreshEditableValueFromProperty();
+            }
+
+            WriteCurrentLoadedProperties(editedNode: node);
+            CommandManager.InvalidateRequerySuggested();
+            return true;
+        }
+
+        private void RefreshLightGuidNode(UPropertyTreeViewEntry node)
+        {
+            if (node?.Property is not StructProperty guidProperty
+                || !node.IsLightGuidReference
+                || node.UPParent?.Property is not ArrayProperty<StructProperty> parentArray
+                || Pcc is null)
+            {
+                return;
+            }
+
+            bool preferLightmapGuid = InterpreterLightGuidHelper.UsesLightmapGuid(parentArray.Name.Name);
+            Guid guid = InterpreterLightGuidHelper.TryReadGuid(guidProperty, out Guid parsedGuid) ? parsedGuid : Guid.Empty;
+            PackageLightGuidIndex lightIndex = PackageLightGuidIndex.Build(Pcc);
+            LightGuidDisplayInfo displayInfo = InterpreterLightGuidHelper.ResolveLightGuidDisplay(guid, lightIndex, preferLightmapGuid);
+            node.EditableValue = displayInfo.LightDisplayText;
+            node.ParsedValue = displayInfo.GuidDisplayText;
+            node.ResolvedLightExport = displayInfo.PrimaryExport;
+            node.LightGuidGoToToolTip = displayInfo.GoToToolTip;
         }
 
         private void InlineShiftInterpTrackMoveButton_Click(object sender, RoutedEventArgs e)
@@ -3342,6 +3591,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             string editableValue = ""; //editable value
             string parsedValue = ""; //human formatted item. Will most times be blank
             string voTrackSubtitle = "";
+            ExportEntry resolvedLightExport = null;
+            string lightGuidGoToToolTip = null;
             switch (prop)
             {
                 case ObjectProperty op:
@@ -3581,17 +3832,23 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                     }
                     else if (sp.StructType == "Guid")
                     {
-                        //may seem a strange place to put this kind of optimization, but the old way of using a MemoryStream
-                        //generated a surprisingly large amount of allocations during package dumping
-                        Span<byte> guidBytes = stackalloc byte[16];
-                        for (int i = 0; i < 4; i++)
+                        if (InterpreterLightGuidHelper.TryReadGuid(sp, out Guid guid))
                         {
-                            IntProperty intProperty = (IntProperty)sp.Properties[i];
-                            int value = intProperty.Value;
-                            MemoryMarshal.Write(guidBytes.Slice(i * 4), in value);
+                            if (InterpreterLightGuidHelper.IsLightGuidReferenceNode(sp, parent?.Property))
+                            {
+                                bool preferLightmapGuid = InterpreterLightGuidHelper.UsesLightmapGuid(parent.Property.Name.Name);
+                                PackageLightGuidIndex lightIndex = GetOrCreateLightGuidIndex(parsingExport.FileRef, ownerDisplayContext);
+                                LightGuidDisplayInfo displayInfo = InterpreterLightGuidHelper.ResolveLightGuidDisplay(guid, lightIndex, preferLightmapGuid);
+                                editableValue = displayInfo.LightDisplayText;
+                                parsedValue = displayInfo.GuidDisplayText;
+                                resolvedLightExport = displayInfo.PrimaryExport;
+                                lightGuidGoToToolTip = displayInfo.GoToToolTip;
+                            }
+                            else
+                            {
+                                parsedValue = guid.ToString();
+                            }
                         }
-
-                        parsedValue = new Guid(guidBytes).ToString();
                     }
                     else if (sp.StructType == "PlotStreamingSet")
                     {
@@ -3883,6 +4140,8 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
                 EditableValue = editableValue,
                 ParsedValue = parsedValue,
                 VoTrackSubtitle = voTrackSubtitle,
+                ResolvedLightExport = resolvedLightExport,
+                LightGuidGoToToolTip = lightGuidGoToToolTip,
                 DisplayName = displayName,
                 UPParent = parent,
                 AttachedExport = parsingExport,
@@ -3998,6 +4257,11 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             CurrentLoadedExport.WriteProperties(CurrentLoadedProperties);
             if (!willReload)
             {
+                if (editedNode?.UPParent?.IsLightGuidReference == true)
+                {
+                    RefreshLightGuidNode(editedNode.UPParent);
+                    CommandManager.InvalidateRequerySuggested();
+                }
                 RefreshHexboxFromCurrentExport();
                 if (HasPropertyFilterText)
                 {
@@ -4360,6 +4624,16 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
             }
 
             return level;
+        }
+
+        private static PackageLightGuidIndex GetOrCreateLightGuidIndex(IMEPackage package, OwnerFriendlyNameDisplayContext context)
+        {
+            if (context is not null)
+            {
+                return context.LightGuidIndex ??= PackageLightGuidIndex.Build(package);
+            }
+
+            return PackageLightGuidIndex.Build(package);
         }
 
         private static string GetCachedExportToString(ExportEntry exportEntry, bool useAssetDatabaseOwnerFriendlyNames, OwnerFriendlyNameDisplayContext context)
@@ -8395,6 +8669,21 @@ namespace LegendaryExplorer.UserControls.ExportLoaderControls
 
         public bool IsInlineEditable => Property is FloatProperty or IntProperty or StringRefProperty or StrProperty or NameProperty or EnumProperty;
         public bool IsGuidProperty => Property is StructProperty { IsImmutable: true, StructType: "Guid" };
+        public bool IsLightGuidArrayProperty => InterpreterLightGuidHelper.IsLightGuidArrayProperty(Property);
+        public bool IsLightGuidReference => InterpreterLightGuidHelper.IsLightGuidReferenceNode(Property, UPParent?.Property);
+        public bool ShowGuidRandomizeButton => IsGuidProperty && !IsLightGuidReference;
+        private ExportEntry _resolvedLightExport;
+        public ExportEntry ResolvedLightExport
+        {
+            get => _resolvedLightExport;
+            set => SetProperty(ref _resolvedLightExport, value);
+        }
+        private string _lightGuidGoToToolTip;
+        public string LightGuidGoToToolTip
+        {
+            get => _lightGuidGoToToolTip;
+            set => SetProperty(ref _lightGuidGoToToolTip, value);
+        }
         public bool ShowShiftInterpTrackMoveButton { get; set; }
         public InterpTrackPointShiftFieldKind ShiftInterpTrackPointFieldKind { get; set; }
         public string ShiftInterpTrackPointFieldTrackName { get; set; }

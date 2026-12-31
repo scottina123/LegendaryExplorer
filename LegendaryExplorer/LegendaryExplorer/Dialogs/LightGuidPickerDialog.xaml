@@ -1,0 +1,112 @@
+<misc:NotifyPropertyChangedWindowBase x:Class="LegendaryExplorer.Dialogs.LightGuidPickerDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:misc="clr-namespace:LegendaryExplorer.Misc"
+        xmlns:lexui="clr-namespace:LegendaryExplorer.SharedUI.Controls"
+        xmlns:converters="clr-namespace:LegendaryExplorer.SharedUI.Converters"
+        Title="Choose Lights"
+        Width="740"
+        Height="520"
+        MinWidth="520"
+        MinHeight="360"
+        WindowStartupLocation="CenterOwner"
+        Loaded="Window_Loaded">
+    <Window.Resources>
+        <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
+    </Window.Resources>
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="{Binding PromptText}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+            <lexui:WatermarkTextBox x:Name="FilterTextBox"
+                                    Watermark="Filter by export number, export name, class, or GUID..."
+                                    Padding="6,4"
+                                    Text="{Binding FilterText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                    KeyDown="FilterTextBox_KeyDown"/>
+            <TextBlock Margin="0,4,0,0"
+                       FontSize="11"
+                       Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                       Text="{Binding StatusText}"/>
+        </StackPanel>
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <StackPanel DockPanel.Dock="Left"
+                        Orientation="Horizontal"
+                        Visibility="{Binding IsMultiSelect, Converter={StaticResource BoolToVisibilityConverter}}">
+                <Button Content="Select Visible" Padding="8,4" Margin="0,0,6,0" Click="SelectVisible_Click"/>
+                <Button Content="Clear Selection" Padding="8,4" Click="ClearSelection_Click"/>
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="ConfirmButton"
+                        Content="{Binding ConfirmButtonText}"
+                        IsDefault="True"
+                        IsEnabled="{Binding CanConfirm}"
+                        MinWidth="110"
+                        Padding="12,4"
+                        Margin="0,0,8,0"
+                        Click="ConfirmButton_Click"/>
+                <Button Content="Cancel"
+                        IsCancel="True"
+                        MinWidth="80"
+                        Padding="12,4"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Multi-select list (Add lights...) -->
+        <ListBox x:Name="MultiSelectListBox"
+                 Visibility="{Binding IsMultiSelect, Converter={StaticResource BoolToVisibilityConverter}}"
+                 ItemsSource="{Binding LightsView}"
+                 HorizontalContentAlignment="Stretch"
+                 ScrollViewer.CanContentScroll="True"
+                 VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.VirtualizationMode="Recycling"
+                 BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                              IsEnabled="{Binding CanSelect}"
+                              HorizontalContentAlignment="Stretch"
+                              VerticalContentAlignment="Center"
+                              Padding="4,3"
+                              ToolTip="{Binding ItemToolTip}">
+                        <DockPanel LastChildFill="True">
+                            <TextBlock DockPanel.Dock="Right"
+                                       Margin="10,0,0,0"
+                                       FontStyle="Italic"
+                                       Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                       Text="{Binding StatusBadge}"/>
+                            <TextBlock Text="{Binding ExportDisplayString}"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                    </CheckBox>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+
+        <!-- Single-select list (Choose light...) -->
+        <ListBox x:Name="SingleSelectListBox"
+                 Visibility="{Binding IsSingleSelect, Converter={StaticResource BoolToVisibilityConverter}}"
+                 ItemsSource="{Binding LightsView}"
+                 SelectedItem="{Binding SingleSelectedItem, Mode=TwoWay}"
+                 SelectionMode="Single"
+                 HorizontalContentAlignment="Stretch"
+                 MouseDoubleClick="SingleSelectListBox_MouseDoubleClick"
+                 ScrollViewer.CanContentScroll="True"
+                 VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.VirtualizationMode="Recycling"
+                 BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <DockPanel Margin="4,3" LastChildFill="True" ToolTip="{Binding ItemToolTip}">
+                        <TextBlock DockPanel.Dock="Right"
+                                   Margin="10,0,0,0"
+                                   FontStyle="Italic"
+                                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                                   Text="{Binding StatusBadge}"/>
+                        <TextBlock Text="{Binding ExportDisplayString}"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</misc:NotifyPropertyChangedWindowBase>
