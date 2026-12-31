@@ -6,6 +6,7 @@ using LegendaryExplorerCore.Misc;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.ObjectInfo;
 
 namespace LegendaryExplorer.UserControls.ExportLoaderControls;
 
@@ -47,8 +48,14 @@ public static class AmbPerfSequenceHelper
         }
 
         (Dictionary<(string SetName, string SeqName), ExportEntry> primaryLookup,
-         Dictionary<(string SetName, string SeqName), ExportEntry> packageFallbackLookup) =
-            CollectAnimSequences(ambPerfExport, cache);
+         HashSet<ExportEntry> primaryAnimSetExports) =
+            CollectPrimaryAnimSequences(ambPerfExport, cache);
+
+        // Lazy package-level fallback: only scan and resolve AnimSets matching a missed setName,
+        // avoiding opening dozens of external PCCs for unrelated AnimSets in large level packages.
+        Dictionary<string, List<ExportEntry>> fallbackAnimSetsByName = null;
+        HashSet<string> indexedFallbackSetNames = null;
+        Dictionary<(string SetName, string SeqName), ExportEntry> packageFallbackLookup = null;
 
         bool TryLookup(string setName, string seqName, out ExportEntry export)
         {
@@ -58,6 +65,20 @@ public static class AmbPerfSequenceHelper
                 {
                     return true;
                 }
+
+                fallbackAnimSetsByName ??= IndexFallbackAnimSetExportsByName(ambPerfExport.FileRef, primaryAnimSetExports);
+                indexedFallbackSetNames ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                packageFallbackLookup ??= new Dictionary<(string SetName, string SeqName), ExportEntry>(CaseInsensitivePairComparer.Instance);
+
+                if (indexedFallbackSetNames.Add(setName)
+                    && fallbackAnimSetsByName.TryGetValue(setName, out List<ExportEntry> matchingSets))
+                {
+                    foreach (ExportEntry animSet in matchingSets)
+                    {
+                        IndexAnimSetSequences(animSet, cache, packageFallbackLookup, overwriteExisting: false);
+                    }
+                }
+
                 if (packageFallbackLookup.TryGetValue((setName, seqName), out export))
                 {
                     return true;
@@ -126,7 +147,8 @@ public static class AmbPerfSequenceHelper
 
             string transSet = bestTrans.GetProp<NameProperty>("mAnimSet")?.Value.Instanced;
             string transSeq = bestTrans.GetProp<NameProperty>("mAnimSeq")?.Value.Instanced;
-            float blendTime = bestTrans.GetProp<FloatProperty>("fBlendTime")?.Value ?? 0f;
+            float rawBlendTime = bestTrans.GetProp<FloatProperty>("fBlendTime")?.Value ?? 0f;
+            float blendTime = float.IsFinite(rawBlendTime) && rawBlendTime > 0f ? rawBlendTime : 0f;
             int destIdx = bestTrans.GetProp<IntProperty>("nDestPoseIndex")?.Value ?? -1;
 
             if (TryLookup(transSet, transSeq, out ExportEntry transExport))
@@ -164,12 +186,11 @@ public static class AmbPerfSequenceHelper
     }
 
     private static (Dictionary<(string SetName, string SeqName), ExportEntry> Primary,
-                    Dictionary<(string SetName, string SeqName), ExportEntry> PackageFallback)
-        CollectAnimSequences(ExportEntry ambPerfExport, PackageCache cache)
+                    HashSet<ExportEntry> PrimaryAnimSetExports)
+        CollectPrimaryAnimSequences(ExportEntry ambPerfExport, PackageCache cache)
     {
         IMEPackage pkg = ambPerfExport.FileRef;
         var primaryLookup = new Dictionary<(string SetName, string SeqName), ExportEntry>(CaseInsensitivePairComparer.Instance);
-        var packageFallbackLookup = new Dictionary<(string SetName, string SeqName), ExportEntry>(CaseInsensitivePairComparer.Instance);
         var primaryAnimSetExports = new HashSet<ExportEntry>();
 
         // 1) m_aAnimsets property (may contain local exports and/or imports)
@@ -200,16 +221,49 @@ public static class AmbPerfSequenceHelper
             IndexAnimSetSequences(animSetExport, cache, primaryLookup, overwriteExisting: true);
         }
 
-        // 3) Fallback lookup for poses referencing BioDynamicAnimSet / AnimSet exports elsewhere in the same live package
-        foreach (ExportEntry localExport in pkg.Exports)
+        return (primaryLookup, primaryAnimSetExports);
+    }
+
+    private static Dictionary<string, List<ExportEntry>> IndexFallbackAnimSetExportsByName(
+        IMEPackage pkg, HashSet<ExportEntry> primaryAnimSetExports)
+    {
+        var byName = new Dictionary<string, List<ExportEntry>>(StringComparer.OrdinalIgnoreCase);
+        if (pkg == null)
         {
-            if (!localExport.IsDefaultObject && IsAnimSetExport(localExport) && !primaryAnimSetExports.Contains(localExport))
+            return byName;
+        }
+
+        void AddMapping(string name, ExportEntry export)
+        {
+            if (string.IsNullOrEmpty(name))
             {
-                IndexAnimSetSequences(localExport, cache, packageFallbackLookup, overwriteExisting: false);
+                return;
+            }
+            if (!byName.TryGetValue(name, out List<ExportEntry> list))
+            {
+                list = [];
+                byName[name] = list;
+            }
+            if (!list.Contains(export))
+            {
+                list.Add(export);
             }
         }
 
-        return (primaryLookup, packageFallbackLookup);
+        foreach (ExportEntry localExport in pkg.Exports)
+        {
+            if (localExport.IsDefaultObject || !IsAnimSetExport(localExport) || primaryAnimSetExports.Contains(localExport))
+            {
+                continue;
+            }
+
+            string origSetName = localExport.GetProperty<NameProperty>("m_nmOrigSetName")?.Value.Instanced;
+            string objectName = localExport.ObjectName.Instanced;
+            AddMapping(origSetName, localExport);
+            AddMapping(objectName, localExport);
+        }
+
+        return byName;
     }
 
     private static bool IsAnimSetExport(ExportEntry export) =>
@@ -234,7 +288,7 @@ public static class AmbPerfSequenceHelper
         foreach (ObjectProperty seqRef in sequences)
         {
             ExportEntry seqExport = ResolveToExport(animSetExport.FileRef, seqRef.Value, cache);
-            if (seqExport is not { ClassName: "AnimSequence" })
+            if (seqExport is null || (seqExport.ClassName != "AnimSequence" && !seqExport.IsA("AnimSequence")))
             {
                 continue;
             }

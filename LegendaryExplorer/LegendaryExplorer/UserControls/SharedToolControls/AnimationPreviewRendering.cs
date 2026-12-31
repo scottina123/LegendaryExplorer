@@ -15,6 +15,8 @@ public partial class AnimationPreviewControl
 {
     private ModelPreview<LEVertex> _gameShaderPreview;
     private WorldVertex[] _skeletonVertices = [];
+    private float[] _skeletonFloatBuffer = [];
+    private (int Parent, int Child)[] _skeletonBonePairs = [];
     private Buffer _skeletonVertexBuffer;
     private int _gameShaderLoadGeneration;
     private bool _loadingShaders;
@@ -25,7 +27,14 @@ public partial class AnimationPreviewControl
     public bool RenderWireframe
     {
         get => _renderWireframe;
-        set => SetProperty(ref _renderWireframe, value);
+        set
+        {
+            if (!SetProperty(ref _renderWireframe, value)) return;
+            if (value && RenderGameShader)
+            {
+                UpdateSkinningOneShot();
+            }
+        }
     }
 
     private bool _showSkeleton;
@@ -47,12 +56,20 @@ public partial class AnimationPreviewControl
         set
         {
             if (!SetProperty(ref _renderGameShader, value)) return;
-            if (value) QueueGameShaderPreview();
+            if (value)
+            {
+                if (_gameShaderPreview != null)
+                {
+                    UpdateSkinningOneShot();
+                }
+                QueueGameShaderPreview();
+            }
             else
             {
                 ++_gameShaderLoadGeneration;
                 IsGameShaderLoading = false;
                 GameShaderStatus = null;
+                UpdateSkinningOneShot();
             }
         }
     }
@@ -86,7 +103,8 @@ public partial class AnimationPreviewControl
         if (!needsPreview && !_meshContext.HasPendingGameShaderLoads) return;
         if (_loadingShaders)
         {
-            EnsureGameShaderPreviewsCreated();
+            // Do not mutate _meshContext caches/shader queue while LoadPendingGameShaders() is running
+            // on a background thread; LoadGameShaderPreviewAsync re-checks pending previews when done.
             return;
         }
         GameShaderLoadingTask = LoadGameShaderPreviewAsync();
@@ -95,9 +113,9 @@ public partial class AnimationPreviewControl
     private void EnsureGameShaderPreviewsCreated()
     {
         if (_skm is null || !_skm.Export.Game.IsMEGame()) return;
-        _gameShaderPreview ??= new ModelPreview<LEVertex>(_meshContext, _skm);
+        _gameShaderPreview ??= new ModelPreview<LEVertex>(_meshContext, _skm, loadOnlyFirstLod: true);
         foreach (PreviewMeshComponent component in _additionalMeshComponents.Values)
-            component.GameShaderPreview ??= new ModelPreview<LEVertex>(_meshContext, component.Mesh);
+            component.GameShaderPreview ??= new ModelPreview<LEVertex>(_meshContext, component.Mesh, loadOnlyFirstLod: true);
         UpdateSkinningOneShot();
     }
 
@@ -189,6 +207,7 @@ public partial class AnimationPreviewControl
         GameShaderStatus = null;
         _gameShaderPreview?.Dispose();
         _gameShaderPreview = null;
+        _skeletonBonePairs = [];
         DisposeSkeletonPreview();
     }
 
@@ -197,39 +216,83 @@ public partial class AnimationPreviewControl
         _skeletonVertexBuffer?.Dispose();
         _skeletonVertexBuffer = null;
         _skeletonVertices = [];
+        _skeletonFloatBuffer = [];
     }
 
-    private void UpdateSkeletonPreview()
+    private void RebuildSkeletonBonePairs()
+    {
+        if (_skm?.RefSkeleton is not { Length: > 1 } bones)
+        {
+            _skeletonBonePairs = [];
+            return;
+        }
+
+        var pairs = new List<(int Parent, int Child)>(bones.Length - 1);
+        for (int bone = 1; bone < bones.Length; bone++)
+        {
+            int parent = bones[bone].ParentIndex;
+            if (parent < 0 || parent >= bone) continue;
+            pairs.Add((parent, bone));
+        }
+        _skeletonBonePairs = pairs.ToArray();
+    }
+
+    private void UpdateSkeletonPreview(Matrix4x4[] precomputedTransforms = null)
     {
         if (!ShowSkeleton || _disposed || !_meshContext.IsReady || _skm == null) return;
-        var player = _animPlayer ?? new LegendaryExplorerCore.Unreal.Animation.AnimSequencePlayer(_skm);
-        player.ComputeSkinningMatrices();
-        Matrix4x4[] transforms = player.BoneComponentSpaceTransforms;
-        var vertices = new List<WorldVertex>();
-        for (int bone = 1; bone < _skm.RefSkeleton.Length; bone++)
-        {
-            int parent = _skm.RefSkeleton[bone].ParentIndex;
-            if (parent < 0 || parent >= bone) continue;
-            vertices.Add(BoneVertex(transforms[parent]));
-            vertices.Add(BoneVertex(transforms[bone]));
-        }
-        _skeletonVertices = vertices.ToArray();
-        if (_skeletonVertices.Length == 0)
+        if (_skeletonBonePairs.Length == 0)
         {
             DisposeSkeletonPreview();
             return;
         }
 
+        Matrix4x4[] transforms = precomputedTransforms;
+        if (transforms == null)
+        {
+            if (_animPlayer != null)
+            {
+                _animPlayer.ComputeSkinningMatrices();
+                transforms = _animPlayer.BoneComponentSpaceTransforms;
+            }
+            else
+            {
+                var bindPlayer = new LegendaryExplorerCore.Unreal.Animation.AnimSequencePlayer(_skm);
+                transforms = bindPlayer.BoneComponentSpaceTransforms;
+            }
+        }
+        if (transforms == null || transforms.Length < _skm.RefSkeleton.Length) return;
+
+        int vertexCount = _skeletonBonePairs.Length * 2;
+        if (_skeletonVertices.Length != vertexCount)
+        {
+            _skeletonVertices = new WorldVertex[vertexCount];
+        }
+
+        for (int i = 0; i < _skeletonBonePairs.Length; i++)
+        {
+            (int parent, int child) = _skeletonBonePairs[i];
+            _skeletonVertices[i * 2] = BoneVertex(transforms[parent]);
+            _skeletonVertices[i * 2 + 1] = BoneVertex(transforms[child]);
+        }
+
         int floatsPerVertex = WorldVertex.Stride / sizeof(float);
-        var data = new float[_skeletonVertices.Length * floatsPerVertex];
-        for (int vertex = 0; vertex < _skeletonVertices.Length; vertex++)
-            _skeletonVertices[vertex].ToFloats(data.AsSpan(vertex * floatsPerVertex));
-        if (_skeletonVertexBuffer?.Description.SizeInBytes == data.Length * sizeof(float))
-            _meshContext.ImmediateContext.UpdateSubresource(data, _skeletonVertexBuffer);
+        int floatCount = vertexCount * floatsPerVertex;
+        if (_skeletonFloatBuffer.Length != floatCount)
+        {
+            _skeletonFloatBuffer = new float[floatCount];
+        }
+
+        Span<float> floatSpan = _skeletonFloatBuffer;
+        for (int vertex = 0; vertex < vertexCount; vertex++)
+            _skeletonVertices[vertex].ToFloats(floatSpan.Slice(vertex * floatsPerVertex, floatsPerVertex));
+
+        int byteSize = floatCount * sizeof(float);
+        if (_skeletonVertexBuffer?.Description.SizeInBytes == byteSize)
+            _meshContext.ImmediateContext.UpdateSubresource(_skeletonFloatBuffer, _skeletonVertexBuffer);
         else
         {
             _skeletonVertexBuffer?.Dispose();
-            _skeletonVertexBuffer = Buffer.Create(_meshContext.Device, BindFlags.VertexBuffer, data);
+            _skeletonVertexBuffer = Buffer.Create(_meshContext.Device, BindFlags.VertexBuffer, _skeletonFloatBuffer);
         }
 
         // The renderer draws in Unreal space. A unit normal gives full brightness in the shader's lambert term

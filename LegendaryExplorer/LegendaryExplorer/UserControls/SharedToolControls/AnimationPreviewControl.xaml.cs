@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -33,6 +34,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         public Scene3D.ModelPreview<Scene3D.WorldVertex> Preview { get; init; }
         public Scene3D.ModelPreview<Scene3D.LEVertex> GameShaderPreview { get; set; }
         public SkeletalMesh Mesh { get; init; }
+        public MEGame Game { get; init; }
         public LegacySkinnedMeshRenderer Renderer { get; init; }
 
         public void Dispose()
@@ -67,6 +69,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
     private SkeletalMesh _skm;
     private readonly Dictionary<PreviewActorModelComponent, PreviewMeshComponent> _additionalMeshComponents = [];
     private bool _previewInitialized;
+    private bool _suppressSliderSync;
     private ExportEntry _lastAnimExport;
     private FaceFXAsset _lastFxActor;
     private FaceFXAnimSet _lastFxAnimSet;
@@ -92,18 +95,28 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         get => _animSliderValue;
         set
         {
-            if (SetProperty(ref _animSliderValue, value) && _animPlayer != null)
+            if (SetProperty(ref _animSliderValue, value))
             {
-                if (IsTimeMode)
+                if (!_suppressSliderSync && _animPlayer != null)
                 {
-                    _animPlayer.CurrentTime = (float)value;
-                    AnimTimeChanged?.Invoke((float)value);
-                }
-                else
-                    ((AnimSequencePlayer)_animPlayer).CurrentFrame = (int)value;
+                    if (IsTimeMode)
+                    {
+                        _animPlayer.CurrentTime = (float)value;
+                        AnimTimeChanged?.Invoke((float)value);
+                    }
+                    else if (_animPlayer is AnimSequencePlayer seqPlayer)
+                    {
+                        seqPlayer.CurrentFrame = (int)value;
+                    }
 
-                if (!_animPlayer.IsPlaying)
-                    UpdateSkinningOneShot();
+                    if (!_animPlayer.IsLooping && _animPlayer.CurrentTime < _animPlayer.EndTime)
+                    {
+                        _animEndFired = false;
+                    }
+
+                    if (!_animPlayer.IsPlaying)
+                        UpdateSkinningOneShot();
+                }
 
                 OnPropertyChanged(nameof(AnimPositionText));
             }
@@ -317,7 +330,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         _meshContext.RenderFlags |= Scene3D.RenderContext.ShaderFlags.AlphaAsBlack;
         SceneViewer.Context = _meshContext;
         SceneViewer.Loaded += SceneViewer_Loaded;
-        SceneViewer.ResourcesCreated += (_, _) => InitializePreviewIfReady();
+        SceneViewer.ResourcesCreated += SceneViewer_ResourcesCreated;
 
         ThemeManager.ThemeChanged += OnThemeChanged;
     }
@@ -328,6 +341,11 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
     }
 
     private void SceneViewer_Loaded(object sender, RoutedEventArgs e)
+    {
+        InitializePreviewIfReady();
+    }
+
+    private void SceneViewer_ResourcesCreated(object sender, EventArgs e)
     {
         InitializePreviewIfReady();
     }
@@ -359,7 +377,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     public void LoadSkeletalMesh(PreviewActorModelComponent component, ExportEntry skeletalMeshExport)
     {
-        if (!_meshContext.IsReady) return;
+        if (_disposed || !_meshContext.IsReady || skeletalMeshExport == null) return;
 
         if (component is not PreviewActorModelComponent.Body)
         {
@@ -372,6 +390,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         _meshPreview = null;
         _skinnedRenderer = null;
         var oldIsPlaying = _animPlayer?.IsPlaying ?? false;
+        var oldIsLooping = _animPlayer?.IsLooping ?? true;
         var oldTime = AnimSliderValue;
         _animPlayer = null;
         _skm = null;
@@ -385,17 +404,33 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             {
                 throw new Exception("Mesh has no LODs!");
             }
-            _meshPreview = new Scene3D.ModelPreview<Scene3D.WorldVertex>(_meshContext, skm);
+            _meshPreview = new Scene3D.ModelPreview<Scene3D.WorldVertex>(_meshContext, skm, loadOnlyFirstLod: true);
 
             _skinnedRenderer = new LegacySkinnedMeshRenderer();
             _skinnedRenderer.BuildFromSkeletalMesh(skeletalMeshExport.FileRef.Game, skm.LODModels[0]);
 
             _skm = skm;
+            _meshContext.ErrorText = null;
+            RebuildSkeletonBonePairs();
             OnPropertyChanged(nameof(CanUseGameShaders));
+
+            // Rebind any already-loaded additional meshes (Head/Hair) against the new Body RefSkeleton.
+            foreach (PreviewMeshComponent additional in _additionalMeshComponents.Values)
+            {
+                additional.Renderer.BuildFromSkeletalMesh(additional.Game, additional.Mesh.LODModels[0],
+                    additional.Mesh.RefSkeleton, _skm.RefSkeleton);
+                if (_lastAnimExport == null && _lastFxLine == null)
+                {
+                    if (additional.Preview is { LODs.Count: > 0 })
+                        additional.Renderer.ResetToBindPose(_meshContext.ImmediateContext, additional.Preview.LODs[0].Mesh);
+                    if (additional.GameShaderPreview is { LODs.Count: > 0 })
+                        additional.Renderer.ResetToBindPose(_meshContext.ImmediateContext, additional.GameShaderPreview.LODs[0].Mesh);
+                }
+            }
 
             var mesh = _meshPreview.LODs[0].Mesh;
             // Center camera on mesh
-            _meshContext.Camera.FocusDepth = mesh.TransformedBounds.BoxExtent.Length() * 1.75f;
+            _meshContext.Camera.FocusDepth = MathF.Max(mesh.TransformedBounds.BoxExtent.Length() * 1.75f, 1f);
             _meshContext.Camera.Position = mesh.TransformedBounds.Origin;
             _meshContext.Camera.Pitch = -MathF.PI / 7.0f;
 
@@ -403,12 +438,16 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             if (_lastAnimExport != null)
             {
                 LoadAnimSequence(_lastAnimExport);
-                // set to the same frame as before
-                AnimSliderValue = oldTime;
-                // keep playing if it was playing before
-                if (oldIsPlaying)
+                if (_animPlayer != null)
                 {
-                    Play();
+                    _animPlayer.IsLooping = oldIsLooping;
+                    // set to the same frame as before
+                    AnimSliderValue = Math.Clamp(oldTime, AnimSliderMin, AnimSliderMax);
+                    // keep playing if it was playing before
+                    if (oldIsPlaying)
+                    {
+                        Play();
+                    }
                 }
             }
             else if (_lastFxLine != null)
@@ -421,6 +460,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         catch (Exception ex)
         {
             _meshContext.ErrorText = $"Error loading mesh: {ex.Message}";
+            OnPropertyChanged(nameof(PlayPauseIcon));
         }
     }
 
@@ -434,9 +474,10 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
                 throw new Exception("Mesh has no LODs!");
             }
 
-            var preview = new Scene3D.ModelPreview<Scene3D.WorldVertex>(_meshContext, skeletalMesh);
+            var preview = new Scene3D.ModelPreview<Scene3D.WorldVertex>(_meshContext, skeletalMesh, loadOnlyFirstLod: true);
             var renderer = new LegacySkinnedMeshRenderer();
-            renderer.BuildFromSkeletalMesh(skeletalMeshExport.FileRef.Game, skeletalMesh.LODModels[0],
+            MEGame meshGame = skeletalMeshExport.FileRef.Game;
+            renderer.BuildFromSkeletalMesh(meshGame, skeletalMesh.LODModels[0],
                 skeletalMesh.RefSkeleton, _skm?.RefSkeleton);
 
             if (_additionalMeshComponents.Remove(component, out PreviewMeshComponent previousComponent))
@@ -447,11 +488,19 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             {
                 Preview = preview,
                 Mesh = skeletalMesh,
+                Game = meshGame,
                 Renderer = renderer
             };
-            UpdateSkinningOneShot();
+            if (_animPlayer != null)
+            {
+                UpdateSkinningOneShot();
+            }
             QueueGameShaderPreview();
-            _meshContext.ErrorText = null;
+            if (_meshContext.ErrorText is not null
+                && _meshContext.ErrorText.StartsWith($"Error loading {component.ToString().ToLowerInvariant()} mesh:", StringComparison.Ordinal))
+            {
+                _meshContext.ErrorText = null;
+            }
         }
         catch (Exception ex)
         {
@@ -461,6 +510,8 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     public void ClearSkeletalMesh(PreviewActorModelComponent component)
     {
+        if (_disposed) return;
+
         if (component is PreviewActorModelComponent.Body)
         {
             Clear();
@@ -475,6 +526,8 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     public void LoadAnimSequence(ExportEntry animSequenceExport, AnimSequence preparedAnimation = null)
     {
+        if (_disposed) return;
+
         bool resume = false;
         if (_animPlayer?.IsPlaying is true)
         {
@@ -485,6 +538,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         _lastFxActor = null;
         _lastFxAnimSet = null;
         _lastFxLine = null;
+        _animEndFired = false;
         if (_skm == null) return;
 
         try
@@ -497,18 +551,15 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             if (_animPlayer is not AnimSequencePlayer animSeqPlayer)
                 _animPlayer = animSeqPlayer = new AnimSequencePlayer(_skm) { PlaybackSpeed = (float)PlaybackSpeed };
 
+            animSeqPlayer.ClearBlend();
+            animSeqPlayer.IsLooping = true;
             animSeqPlayer.SetAnimation(animSequence, _packageCache, animationDataIsPrepared: true);
             if (!_skm.RefSkeleton.Any(bone =>
                     animSequence.Bones.Contains(bone.Name.Instanced, StringComparer.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("This animation has no bones in common with the selected mesh.");
             _meshContext.ErrorText = null;
 
-            IsTimeMode = false;
-            AnimSliderMin = 0;
-            AnimSliderMax = Math.Max(0, animSeqPlayer.TotalFrames - 1);
-            _animSliderValue = 0;
-            OnPropertyChanged(nameof(AnimSliderValue));
-            OnPropertyChanged(nameof(AnimPositionText));
+            SetSliderState(isTimeMode: false, min: 0, max: Math.Max(0, animSeqPlayer.TotalFrames - 1), value: 0);
 
             if (resume)
             {
@@ -529,6 +580,8 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     public void LoadAnimSequenceTimeline(IEnumerable<AnimationTimelineClip> clips)
     {
+        if (_disposed) return;
+
         if (_animPlayer?.IsPlaying is true)
         {
             Pause();
@@ -578,18 +631,14 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             animSeqPlayer.IsLooping = false;
             _meshContext.ErrorText = null;
 
-            IsTimeMode = true;
-            AnimSliderMin = animSeqPlayer.StartTime;
-            AnimSliderMax = animSeqPlayer.EndTime;
-            _animSliderValue = animSeqPlayer.StartTime;
-            OnPropertyChanged(nameof(AnimSliderValue));
-            OnPropertyChanged(nameof(AnimPositionText));
+            SetSliderState(isTimeMode: true, min: animSeqPlayer.StartTime, max: animSeqPlayer.EndTime, value: animSeqPlayer.StartTime);
             UpdateSkinningOneShot();
         }
         catch (Exception ex)
         {
             _meshContext.ErrorText = $"Error loading animation timeline: {ex.Message}";
         }
+        OnPropertyChanged(nameof(PlayPauseIcon));
     }
 
     /// <summary>
@@ -612,6 +661,8 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
     /// </summary>
     public void CrossfadeToAnimSequence(ExportEntry animSequenceExport, float blendDuration)
     {
+        if (_disposed) return;
+
         _lastAnimExport = animSequenceExport;
         _lastFxActor = null;
         _lastFxAnimSet = null;
@@ -627,26 +678,32 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             if (_animPlayer is not AnimSequencePlayer animSeqPlayer)
                 _animPlayer = animSeqPlayer = new AnimSequencePlayer(_skm) { PlaybackSpeed = (float)PlaybackSpeed };
 
-            animSeqPlayer.CrossfadeTo(animSequence, blendDuration, _packageCache);
+            float safeBlendDuration = float.IsFinite(blendDuration) && blendDuration > 0f ? blendDuration : 0f;
+            animSeqPlayer.CrossfadeTo(animSequence, safeBlendDuration, _packageCache, animationDataIsPrepared: true);
+            if (!_skm.RefSkeleton.Any(bone =>
+                    animSequence.Bones.Contains(bone.Name.Instanced, StringComparer.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("This animation has no bones in common with the selected mesh.");
+
             animSeqPlayer.IsLooping = false;
             _meshContext.ErrorText = null;
 
-            IsTimeMode = false;
-            AnimSliderMin = 0;
-            AnimSliderMax = Math.Max(0, animSeqPlayer.TotalFrames - 1);
-            _animSliderValue = 0;
-            OnPropertyChanged(nameof(AnimSliderValue));
-            OnPropertyChanged(nameof(AnimPositionText));
+            SetSliderState(isTimeMode: false, min: 0, max: Math.Max(0, animSeqPlayer.TotalFrames - 1), value: 0);
 
             if (!animSeqPlayer.IsPlaying)
             {
                 Play();
             }
+            else
+            {
+                UpdateSkinningOneShot();
+            }
         }
         catch (Exception ex)
         {
+            _animPlayer = null;
             _meshContext.ErrorText = $"Error loading animation: {ex.Message}";
         }
+        OnPropertyChanged(nameof(PlayPauseIcon));
     }
 
     /// <summary>
@@ -656,7 +713,9 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
     /// </summary>
     public void LoadFaceFxAnimation(FaceFXAsset fxActor, FaceFXAnimSet animSet, FaceFXLine line)
     {
-        if(_animPlayer?.IsPlaying is true)
+        if (_disposed) return;
+
+        if (_animPlayer?.IsPlaying is true)
         {
             Pause();
         }
@@ -664,6 +723,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         _lastFxActor = fxActor;
         _lastFxAnimSet = animSet;
         _lastFxLine = line;
+        _animEndFired = false;
         if (_skm == null) return;
 
         try
@@ -675,24 +735,40 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
             faceFxPlayer.FxActor = fxActor;
             faceFxPlayer.AnimSet = animSet;
             faceFxPlayer.SetFaceFXLine(line);
+            _meshContext.ErrorText = null;
 
-            IsTimeMode = true;
-            AnimSliderMin = faceFxPlayer.StartTime;
-            AnimSliderMax = faceFxPlayer.EndTime;
-            _animSliderValue = faceFxPlayer.StartTime;
-            OnPropertyChanged(nameof(AnimSliderValue));
-            OnPropertyChanged(nameof(AnimPositionText));
-
+            SetSliderState(isTimeMode: true, min: faceFxPlayer.StartTime, max: faceFxPlayer.EndTime, value: faceFxPlayer.StartTime);
             UpdateSkinningOneShot();
         }
         catch (Exception ex)
         {
             _meshContext.ErrorText = $"Error loading FaceFx animation: {ex.Message}";
         }
+        OnPropertyChanged(nameof(PlayPauseIcon));
+    }
+
+    private void SetSliderState(bool isTimeMode, double min, double max, double value)
+    {
+        _suppressSliderSync = true;
+        try
+        {
+            IsTimeMode = isTimeMode;
+            AnimSliderMin = min;
+            AnimSliderMax = max;
+            _animSliderValue = value;
+            OnPropertyChanged(nameof(AnimSliderValue));
+            OnPropertyChanged(nameof(AnimPositionText));
+        }
+        finally
+        {
+            _suppressSliderSync = false;
+        }
     }
 
     public void ClearAnimation()
     {
+        if (_disposed) return;
+
         Pause();
         _lastAnimExport = null;
         _lastFxActor = null;
@@ -706,20 +782,21 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         if (_animPlayer is not AnimSequencePlayer && _skm is not null)
             _animPlayer = new AnimSequencePlayer(_skm) { PlaybackSpeed = (float)PlaybackSpeed };
         if (_animPlayer is AnimSequencePlayer asp)
+        {
+            asp.ClearBlend();
+            asp.IsLooping = true;
             asp.SetAnimation(null);
-        UpdateSkinningOneShot();
+        }
+        UpdateSkinningOneShot(forceAllPreviews: true);
         _meshContext.ErrorText = null;
-        IsTimeMode = false;
-        AnimSliderMin = 0;
-        AnimSliderMax = 0;
-        _animSliderValue = 0;
-        OnPropertyChanged(nameof(AnimSliderValue));
-        OnPropertyChanged(nameof(AnimPositionText));
+        SetSliderState(isTimeMode: false, min: 0, max: 0, value: 0);
         OnPropertyChanged(nameof(PlayPauseIcon));
     }
 
     public void Clear()
     {
+        if (_disposed) return;
+
         ResetRenderingMesh();
         _lastAnimExport = null;
         _lastFxActor = null;
@@ -736,13 +813,11 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
         _skinnedRenderer = null;
         _animPlayer = null;
         _skm = null;
+        _meshContext.ErrorText = null;
+        _packageCache.ReleasePackages();
         OnPropertyChanged(nameof(CanUseGameShaders));
-        IsTimeMode = false;
-        AnimSliderMin = 0;
-        AnimSliderMax = 0;
-        _animSliderValue = 0;
-        OnPropertyChanged(nameof(AnimSliderValue));
-        OnPropertyChanged(nameof(AnimPositionText));
+        OnPropertyChanged(nameof(PlayPauseIcon));
+        SetSliderState(isTimeMode: false, min: 0, max: 0, value: 0);
         if (_loadingShaders)
         {
             _pendingEmptyCaches = true;
@@ -755,15 +830,26 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     public void TogglePlayPause()
     {
-        if (_animPlayer == null) return;
-        _animPlayer.IsPlaying = !_animPlayer.IsPlaying;
-        OnPropertyChanged(nameof(PlayPauseIcon));
-        IsPlayingChanged?.Invoke(_animPlayer.IsPlaying);
+        if (_disposed || _animPlayer == null) return;
+        if (!_animPlayer.IsPlaying)
+        {
+            Play();
+        }
+        else
+        {
+            Pause();
+        }
     }
 
     public void Play()
     {
-        if (_animPlayer == null) return;
+        if (_disposed || _animPlayer == null) return;
+        if (!_animPlayer.IsLooping && _animPlayer.Duration > 0 && _animPlayer.CurrentTime >= _animPlayer.EndTime)
+        {
+            _animPlayer.CurrentTime = _animPlayer.StartTime;
+            _animEndFired = false;
+            UpdateSkinningOneShot();
+        }
         _animPlayer.IsPlaying = true;
         OnPropertyChanged(nameof(PlayPauseIcon));
         IsPlayingChanged?.Invoke(true);
@@ -771,7 +857,7 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     public void Pause()
     {
-        if (_animPlayer == null) return;
+        if (_disposed || _animPlayer == null) return;
         _animPlayer.IsPlaying = false;
         OnPropertyChanged(nameof(PlayPauseIcon));
         IsPlayingChanged?.Invoke(false);
@@ -779,20 +865,35 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     public void Dispose()
     {
+        if (_disposed) return;
         _disposed = true;
         ResetRenderingMesh();
         ThemeManager.ThemeChanged -= OnThemeChanged;
+        if (SceneViewer != null)
+        {
+            SceneViewer.Loaded -= SceneViewer_Loaded;
+            SceneViewer.ResourcesCreated -= SceneViewer_ResourcesCreated;
+        }
         if (_previewInitialized)
         {
             _meshContext.UpdateScene -= OnUpdateScene;
             _meshContext.RenderScene -= OnRenderScene;
+            _previewInitialized = false;
         }
         _meshPreview?.Dispose();
+        _meshPreview = null;
         foreach (PreviewMeshComponent meshComponent in _additionalMeshComponents.Values)
         {
             meshComponent.Dispose();
         }
         _additionalMeshComponents.Clear();
+        _skinnedRenderer = null;
+        _animPlayer = null;
+        _skm = null;
+        _lastAnimExport = null;
+        _lastFxActor = null;
+        _lastFxAnimSet = null;
+        _lastFxLine = null;
         _packageCache.Dispose();
         if (_loadingShaders)
         {
@@ -808,83 +909,129 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     #region Internal Rendering
 
-    private void UpdateSkinningOneShot()
+    private bool HasValidBodyPreview => _meshPreview is { LODs.Count: > 0 };
+
+    private BoxSphereBounds GetActiveBodyBounds()
     {
-        if (_skinnedRenderer == null || _meshPreview == null || _animPlayer == null) return;
+        if (RenderGameShader && _gameShaderPreview is { LODs.Count: > 0 })
+        {
+            return _gameShaderPreview.LODs[0].Mesh.TransformedBounds;
+        }
+        return _meshPreview.LODs[0].Mesh.TransformedBounds;
+    }
+
+    private void UpdateSkinningOneShot(bool forceAllPreviews = false)
+    {
+        if (_disposed || _skinnedRenderer == null || _meshPreview == null || _animPlayer == null) return;
         if (!_meshContext.IsReady || _meshPreview.LODs.Count == 0) return;
 
-        _skinnedRenderer.UpdateSkinning(_meshContext.ImmediateContext, _meshPreview.LODs[0].Mesh, _animPlayer);
-        if (_gameShaderPreview is { LODs.Count: > 0 })
-            _skinnedRenderer.UpdateSkinning(_meshContext.ImmediateContext, _gameShaderPreview.LODs[0].Mesh, _animPlayer);
+        Matrix4x4[] skinningMatrices = _animPlayer.ComputeSkinningMatrices();
+        if (skinningMatrices is not { Length: > 0 }) return;
+
+        bool updateStandard = forceAllPreviews || !RenderGameShader || RenderWireframe || _gameShaderPreview is not { LODs.Count: > 0 };
+        bool updateGameShader = forceAllPreviews || RenderGameShader;
+
+        if (updateStandard)
+        {
+            _skinnedRenderer.UpdateSkinning(_meshContext.ImmediateContext, _meshPreview.LODs[0].Mesh, skinningMatrices);
+        }
+        if (updateGameShader && _gameShaderPreview is { LODs.Count: > 0 })
+        {
+            _skinnedRenderer.UpdateSkinning(_meshContext.ImmediateContext, _gameShaderPreview.LODs[0].Mesh, skinningMatrices);
+        }
         foreach (PreviewMeshComponent meshComponent in _additionalMeshComponents.Values)
         {
             if (meshComponent.Preview is { LODs.Count: > 0 })
             {
-                meshComponent.Renderer.UpdateSkinning(_meshContext.ImmediateContext,
-                    meshComponent.Preview.LODs[0].Mesh, _animPlayer);
-                if (meshComponent.GameShaderPreview is { LODs.Count: > 0 })
+                bool updateComponentStandard = updateStandard || meshComponent.GameShaderPreview is not { LODs.Count: > 0 };
+                if (updateComponentStandard)
+                {
                     meshComponent.Renderer.UpdateSkinning(_meshContext.ImmediateContext,
-                        meshComponent.GameShaderPreview.LODs[0].Mesh, _animPlayer);
+                        meshComponent.Preview.LODs[0].Mesh, skinningMatrices);
+                }
+                if (updateGameShader && meshComponent.GameShaderPreview is { LODs.Count: > 0 })
+                {
+                    meshComponent.Renderer.UpdateSkinning(_meshContext.ImmediateContext,
+                        meshComponent.GameShaderPreview.LODs[0].Mesh, skinningMatrices);
+                }
             }
         }
-        UpdateSkeletonPreview();
+        UpdateSkeletonPreview(_animPlayer.BoneComponentSpaceTransforms);
     }
 
     private void OnUpdateScene(object sender, float timestep)
     {
+        if (_disposed || _skinnedRenderer == null || !HasValidBodyPreview) return;
+
         bool isPlaying = _animPlayer is { IsPlaying: true };
-        if (_skinnedRenderer != null && _meshPreview is { LODs.Count: > 0 })
+        bool reachedNonLoopingEnd = false;
+
+        if (isPlaying)
         {
-            if (isPlaying)
+            var oldTime = _animPlayer.CurrentTime;
+            _animPlayer.AdvanceTime(timestep);
+            if (_animPlayer.CurrentTime < oldTime)
             {
-                var oldTime = _animPlayer.CurrentTime;
-                _animPlayer.AdvanceTime(timestep);
-                if (_animPlayer.CurrentTime < oldTime)
-                {
-                    IsPlayingChanged?.Invoke(true);
-                }
-
-                // Detect non-looping animation reaching its end
-                if (!_animPlayer.IsLooping && !_animEndFired
-                    && _animPlayer.CurrentTime >= _animPlayer.EndTime)
-                {
-                    _animEndFired = true;
-                    AnimationCompleted?.Invoke();
-                }
+                IsPlayingChanged?.Invoke(true);
             }
 
-            //FaceFx must be re-calced every frame, even when not playing, so that preview works properly in the editor
-            if (isPlaying || _animPlayer is FaceFxPlayer)
+            if (!_animPlayer.IsLooping && !_animEndFired
+                && _animPlayer.CurrentTime >= _animPlayer.EndTime)
             {
-                UpdateSkinningOneShot();
+                reachedNonLoopingEnd = true;
             }
+        }
 
-            if (isPlaying)
-            {
-                // Mirror back to slider without triggering setter logic
-                _animSliderValue = IsTimeMode
+        // FaceFx must be re-calced every frame, even when not playing, so that preview works properly in the editor
+        if (isPlaying || _animPlayer is FaceFxPlayer)
+        {
+            UpdateSkinningOneShot();
+        }
+
+        if (isPlaying)
+        {
+            // Mirror back to slider without triggering setter logic; skip redundant bindings when unchanged
+            double newSliderValue = IsTimeMode
                 ? _animPlayer.CurrentTime
-                : ((AnimSequencePlayer)_animPlayer).CurrentFrame;
+                : (_animPlayer is AnimSequencePlayer seqPlayer ? seqPlayer.CurrentFrame : _animPlayer.CurrentTime);
+            if (newSliderValue != _animSliderValue)
+            {
+                _animSliderValue = newSliderValue;
                 OnPropertyChanged(nameof(AnimSliderValue));
                 OnPropertyChanged(nameof(AnimPositionText));
-
-                if (IsTimeMode)
-                    AnimTimeChanged?.Invoke(_animPlayer.CurrentTime);
             }
 
+            if (IsTimeMode)
+                AnimTimeChanged?.Invoke(_animPlayer.CurrentTime);
+        }
+
+        if (reachedNonLoopingEnd)
+        {
+            _animEndFired = true;
+            AnimationCompleted?.Invoke();
+
+            // Stop playing if no listener switched or restarted the animation, so we don't keep
+            // re-skinning a frozen final frame every tick.
+            if (!_disposed && _animPlayer != null && !_animPlayer.IsLooping
+                && _animPlayer.IsPlaying && _animPlayer.CurrentTime >= _animPlayer.EndTime)
+            {
+                _animPlayer.IsPlaying = false;
+                OnPropertyChanged(nameof(PlayPauseIcon));
+                IsPlayingChanged?.Invoke(false);
+            }
         }
     }
 
     public void FocusPreview()
     {
-        if (_meshPreview is not { LODs.Count: > 0 })
+        if (!HasValidBodyPreview)
         {
             return;
         }
 
-        var mesh = _meshPreview.LODs[0].Mesh;
-        _meshContext.Camera.FocusDepth = MathF.Max(mesh.TransformedBounds.BoxExtent.Length() * 1.75f, 1f);
-        _meshContext.Camera.Position = mesh.TransformedBounds.Origin;
+        BoxSphereBounds bounds = GetActiveBodyBounds();
+        _meshContext.Camera.FocusDepth = MathF.Max(bounds.BoxExtent.Length() * 1.75f, 1f);
+        _meshContext.Camera.Position = bounds.Origin;
         _meshContext.Camera.Pitch = -MathF.PI / 7.0f;
         if (_meshContext.Camera.FirstPerson)
         {
@@ -894,13 +1041,13 @@ public partial class AnimationPreviewControl : NotifyPropertyChangedControlBase,
 
     private void OnRenderScene(object sender, EventArgs e)
     {
-        if (_loadingShaders || _meshPreview is not { LODs.Count: > 0 })
+        if (_disposed || _loadingShaders || !HasValidBodyPreview)
         {
             return;
         }
         if (RemoveOffset)
         {
-            _meshContext.Camera.Position = _meshPreview.LODs[0].Mesh.TransformedBounds.Origin;
+            _meshContext.Camera.Position = GetActiveBodyBounds().Origin;
         }
         _meshContext.Wireframe = false;
         try
@@ -957,13 +1104,15 @@ internal sealed class LegacySkinnedMeshRenderer
         int vertexCount = isME1 ? lodModel.ME1VertexBufferGPUSkin.Length : (int)lodModel.NumVertices;
         _skinVertices = new SkinVertex[vertexCount];
         int[] boneMap = BuildAnimationBoneMap(sourceSkeleton, animationSkeleton);
+        SkelMeshChunk[] chunks = lodModel.Chunks;
+        int chunkCursor = 0;
 
         if (isME1)
         {
             for (int v = 0; v < vertexCount; v++)
             {
                 var sv = lodModel.ME1VertexBufferGPUSkin[v];
-                var chunk = FindChunkForVertex(lodModel, v);
+                var chunk = FindChunkForVertex(chunks, v, ref chunkCursor);
                 ref var skinVert = ref _skinVertices[v];
                 skinVert.BindPosition = sv.Position;
                 skinVert.BindNormal = (Vector3)sv.TangentZ;
@@ -978,7 +1127,7 @@ internal sealed class LegacySkinnedMeshRenderer
             for (int v = 0; v < vertexCount; v++)
             {
                 var gv = lodModel.VertexBufferGPUSkin.VertexData[v];
-                var chunk = FindChunkForVertex(lodModel, v);
+                var chunk = FindChunkForVertex(chunks, v, ref chunkCursor);
                 ref var skinVert = ref _skinVertices[v];
                 skinVert.BindPosition = gv.Position;
                 skinVert.BindNormal = (Vector3)gv.TangentZ;
@@ -990,17 +1139,39 @@ internal sealed class LegacySkinnedMeshRenderer
         }
     }
 
-    private static SkelMeshChunk FindChunkForVertex(StaticLODModel lodModel, int vertexIndex)
+    private static SkelMeshChunk FindChunkForVertex(SkelMeshChunk[] chunks, int vertexIndex, ref int chunkCursor)
     {
-        foreach (var chunk in lodModel.Chunks)
+        if (chunks is not { Length: > 0 })
         {
+            return null;
+        }
+
+        // Vertices are normally laid out sequentially across chunks; check current and next chunk first (O(1) amortized).
+        for (int i = chunkCursor; i < chunks.Length; i++)
+        {
+            SkelMeshChunk chunk = chunks[i];
             int chunkStart = (int)chunk.BaseVertexIndex;
             int chunkEnd = chunkStart + chunk.NumRigidVertices + chunk.NumSoftVertices;
             if (vertexIndex >= chunkStart && vertexIndex < chunkEnd)
+            {
+                chunkCursor = i;
                 return chunk;
+            }
         }
 
-        return lodModel.Chunks[0];
+        for (int i = 0; i < chunkCursor; i++)
+        {
+            SkelMeshChunk chunk = chunks[i];
+            int chunkStart = (int)chunk.BaseVertexIndex;
+            int chunkEnd = chunkStart + chunk.NumRigidVertices + chunk.NumSoftVertices;
+            if (vertexIndex >= chunkStart && vertexIndex < chunkEnd)
+            {
+                chunkCursor = i;
+                return chunk;
+            }
+        }
+
+        return chunks[0];
     }
 
     private static void ResolveInfluences(ref SkinVertex skinVert, Influences bones, Influences weights,
@@ -1018,10 +1189,11 @@ internal sealed class LegacySkinnedMeshRenderer
         float total = w0 + w1 + w2 + w3;
         if (total > 0)
         {
-            skinVert.Weight0 = w0 / total;
-            skinVert.Weight1 = w1 / total;
-            skinVert.Weight2 = w2 / total;
-            skinVert.Weight3 = w3 / total;
+            float invTotal = 1f / total;
+            skinVert.Weight0 = w0 * invTotal;
+            skinVert.Weight1 = w1 * invTotal;
+            skinVert.Weight2 = w2 * invTotal;
+            skinVert.Weight3 = w3 * invTotal;
         }
         else
         {
@@ -1034,8 +1206,8 @@ internal sealed class LegacySkinnedMeshRenderer
 
     private static int ResolveBoneIndex(byte influenceBone, SkelMeshChunk chunk, int[] boneMap)
     {
-        int sourceIndex = influenceBone < chunk.BoneMap.Length ? chunk.BoneMap[influenceBone] : 0;
-        return boneMap is not null && sourceIndex < boneMap.Length ? boneMap[sourceIndex] : sourceIndex;
+        int sourceIndex = chunk is not null && influenceBone < chunk.BoneMap.Length ? chunk.BoneMap[influenceBone] : 0;
+        return boneMap is not null && (uint)sourceIndex < (uint)boneMap.Length ? boneMap[sourceIndex] : sourceIndex;
     }
 
     private static int[] BuildAnimationBoneMap(MeshBone[] sourceSkeleton, MeshBone[] animationSkeleton)
@@ -1045,15 +1217,18 @@ internal sealed class LegacySkinnedMeshRenderer
             return null;
         }
 
-        Dictionary<string, int> animationBones = animationSkeleton
-            .Select((bone, index) => (Name: bone.Name.Name, Index: index))
-            .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.First().Index, StringComparer.OrdinalIgnoreCase);
+        var animationBones = new Dictionary<string, int>(animationSkeleton.Length, StringComparer.OrdinalIgnoreCase);
+        for (int index = 0; index < animationSkeleton.Length; index++)
+        {
+            animationBones.TryAdd(animationSkeleton[index].Name.Name, index);
+        }
+
         int[] map = new int[sourceSkeleton.Length];
         for (int sourceIndex = 0; sourceIndex < sourceSkeleton.Length; sourceIndex++)
         {
             int candidate = sourceIndex;
-            while (candidate >= 0 && candidate < sourceSkeleton.Length
+            int depth = 0;
+            while (candidate >= 0 && candidate < sourceSkeleton.Length && depth++ < sourceSkeleton.Length
                    && !animationBones.TryGetValue(sourceSkeleton[candidate].Name.Name, out map[sourceIndex]))
             {
                 int parent = sourceSkeleton[candidate].ParentIndex;
@@ -1063,16 +1238,46 @@ internal sealed class LegacySkinnedMeshRenderer
         return map;
     }
 
-    public void UpdateSkinning(SharpDX.Direct3D11.DeviceContext context, Scene3D.Mesh<Scene3D.WorldVertex> mesh, AnimPlayer animPlayer)
+    public void ResetToBindPose(SharpDX.Direct3D11.DeviceContext context, Scene3D.Mesh<Scene3D.WorldVertex> mesh)
     {
-        if (_skinVertices == null || mesh == null)
+        if (_skinVertices == null || mesh == null) return;
+
+        Span<Scene3D.WorldVertex> vertices = CollectionsMarshal.AsSpan(mesh.Vertices);
+        int vertexCount = Math.Min(_skinVertices.Length, vertices.Length);
+        for (int i = 0; i < vertexCount; i++)
+        {
+            ref var sv = ref _skinVertices[i];
+            vertices[i] = new Scene3D.WorldVertex(sv.BindPosition, new Vector4(sv.BindNormal, 0), sv.UV);
+        }
+
+        UploadSkinnedVertices(context, mesh);
+    }
+
+    public void ResetToBindPose(SharpDX.Direct3D11.DeviceContext context, Scene3D.Mesh<Scene3D.LEVertex> mesh)
+    {
+        if (_skinVertices == null || mesh == null) return;
+
+        Span<Scene3D.LEVertex> vertices = CollectionsMarshal.AsSpan(mesh.Vertices);
+        int vertexCount = Math.Min(_skinVertices.Length, vertices.Length);
+        for (int i = 0; i < vertexCount; i++)
+        {
+            ref var sv = ref _skinVertices[i];
+            vertices[i] = vertices[i].WithSkinnedGeometry(sv.BindPosition, sv.BindTangent, new Vector4(sv.BindNormal, sv.NormalW));
+        }
+
+        UploadSkinnedVertices(context, mesh);
+    }
+
+    public void UpdateSkinning(SharpDX.Direct3D11.DeviceContext context, Scene3D.Mesh<Scene3D.WorldVertex> mesh, AnimPlayer animPlayer)
+        => UpdateSkinning(context, mesh, animPlayer?.ComputeSkinningMatrices());
+
+    public void UpdateSkinning(SharpDX.Direct3D11.DeviceContext context, Scene3D.Mesh<Scene3D.WorldVertex> mesh, Matrix4x4[] skinningMatrices)
+    {
+        if (_skinVertices == null || mesh == null || skinningMatrices is not { Length: > 0 })
             return;
 
-        var skinningMatrices = animPlayer.ComputeSkinningMatrices();
-        if (skinningMatrices == null)
-            return;
-
-        int vertexCount = Math.Min(_skinVertices.Length, mesh.Vertices.Count);
+        Span<Scene3D.WorldVertex> vertices = CollectionsMarshal.AsSpan(mesh.Vertices);
+        int vertexCount = Math.Min(_skinVertices.Length, vertices.Length);
         for (int i = 0; i < vertexCount; i++)
         {
             ref var sv = ref _skinVertices[i];
@@ -1087,37 +1292,64 @@ internal sealed class LegacySkinnedMeshRenderer
             var skinnedNormal = Vector3.TransformNormal(sv.BindNormal, blended);
 
             // The renderer draws in Unreal space
-            mesh.Vertices[i] = new Scene3D.WorldVertex(skinnedPos, new Vector4(skinnedNormal, 0), sv.UV);
+            vertices[i] = new Scene3D.WorldVertex(skinnedPos, new Vector4(skinnedNormal, 0), sv.UV);
         }
 
-        mesh.RebuildBuffer(context.Device);
+        UploadSkinnedVertices(context, mesh);
     }
 
     public void UpdateSkinning(SharpDX.Direct3D11.DeviceContext context,
         Scene3D.Mesh<Scene3D.LEVertex> mesh, AnimPlayer animPlayer)
+        => UpdateSkinning(context, mesh, animPlayer?.ComputeSkinningMatrices());
+
+    public void UpdateSkinning(SharpDX.Direct3D11.DeviceContext context,
+        Scene3D.Mesh<Scene3D.LEVertex> mesh, Matrix4x4[] skinningMatrices)
     {
-        if (_skinVertices == null || mesh == null) return;
-        var matrices = animPlayer.ComputeSkinningMatrices();
-        if (matrices is not { Length: > 0 }) return;
-        for (int i = 0; i < Math.Min(_skinVertices.Length, mesh.Vertices.Count); i++)
+        if (_skinVertices == null || mesh == null || skinningMatrices is not { Length: > 0 })
+            return;
+
+        Span<Scene3D.LEVertex> vertices = CollectionsMarshal.AsSpan(mesh.Vertices);
+        int vertexCount = Math.Min(_skinVertices.Length, vertices.Length);
+        for (int i = 0; i < vertexCount; i++)
         {
             ref var vertex = ref _skinVertices[i];
-            var transform = BlendMatrix(matrices, vertex.Bone0, vertex.Weight0, vertex.Bone1, vertex.Weight1,
+            var transform = BlendMatrix(skinningMatrices, vertex.Bone0, vertex.Weight0, vertex.Bone1, vertex.Weight1,
                 vertex.Bone2, vertex.Weight2, vertex.Bone3, vertex.Weight3);
             Vector3 position = Vector3.Transform(vertex.BindPosition, transform);
             Vector3 normal = Vector3.TransformNormal(vertex.BindNormal, transform);
             Vector3 tangent = Vector3.TransformNormal(vertex.BindTangent, transform);
-            mesh.Vertices[i] = mesh.Vertices[i].WithSkinnedGeometry(position, tangent, new Vector4(normal, vertex.NormalW));
+            vertices[i] = vertices[i].WithSkinnedGeometry(position, tangent, new Vector4(normal, vertex.NormalW));
         }
-        mesh.RebuildBuffer(context.Device);
+
+        UploadSkinnedVertices(context, mesh);
+    }
+
+    private static void UploadSkinnedVertices<TVertex>(SharpDX.Direct3D11.DeviceContext context, Scene3D.Mesh<TVertex> mesh)
+        where TVertex : Scene3D.IVertexBase
+    {
+        if (mesh.IsDynamic && mesh.VertexBuffer != null)
+        {
+            mesh.UpdateVertices(context);
+        }
+        else
+        {
+            mesh.RebuildBuffer(context.Device);
+        }
     }
 
     private static Matrix4x4 BlendMatrix(Matrix4x4[] matrices, int b0, float w0, int b1, float w1, int b2, float w2, int b3, float w3)
     {
-        var m = matrices[b0 < matrices.Length ? b0 : 0] * w0;
-        if (w1 > 0 && b1 < matrices.Length) m += matrices[b1] * w1;
-        if (w2 > 0 && b2 < matrices.Length) m += matrices[b2] * w2;
-        if (w3 > 0 && b3 < matrices.Length) m += matrices[b3] * w3;
+        uint len = (uint)matrices.Length;
+        Matrix4x4 m0 = matrices[(uint)b0 < len ? b0 : 0];
+        if (w1 == 0f && w2 == 0f && w3 == 0f)
+        {
+            return w0 == 1f ? m0 : m0 * w0;
+        }
+
+        Matrix4x4 m = m0 * w0;
+        if (w1 > 0f && (uint)b1 < len) m += matrices[b1] * w1;
+        if (w2 > 0f && (uint)b2 < len) m += matrices[b2] * w2;
+        if (w3 > 0f && (uint)b3 < len) m += matrices[b3] * w3;
         return m;
     }
 }

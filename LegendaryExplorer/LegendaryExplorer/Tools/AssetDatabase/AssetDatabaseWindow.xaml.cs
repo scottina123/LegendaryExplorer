@@ -1241,12 +1241,14 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private MEGame? _vfxPreviewActorGame;
         private IMEPackage gesturePreviewPcc;
         private readonly PackageCache _animPreviewPackageCache = new();
+        private readonly PackageCache _animPreviewMeshPackageCache = new();
         private IMEPackage _ambPerfMasterPcc;
         private const string AmbientLeFolderName = "AmbientLE";
         private const string AmbientLePackageName = "AmbientLE3.pcc";
         private List<AmbPerfStep> _ambPerfAnimQueue;
         private int _ambPerfAnimIndex;
         private int _ambPerfVersion;
+        private int _ambPerfZeroDurationSteps;
 
         private string _ambPerfMasterPccPath;
         public string AmbPerfMasterPccPath
@@ -1505,6 +1507,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             EnsureGestureCriteria();
             InitializeComponent();
             InitializeCopyNameMenus();
+            AnimPreviewControl.SceneViewer.ResourcesCreated += AnimPreview_ResourcesCreated;
             ScottinaPreset.Applied += OnScottinaPresetApplied;
             PlotDatabases.UserPlotLabelChanged += OnUserPlotLabelChanged;
             PlotDatabases.UserPlotFavoriteChanged += OnUserPlotFavoriteChanged;
@@ -1709,8 +1712,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             BIKExternalExportLoaderTab_BIKExternalExportLoader?.Dispose();
             EmbeddedTextureViewerTab_EmbeddedTextureViewer?.Dispose();
             MaterialEditorExportLoader_Control?.Dispose();
-            AnimPreviewControl.IsPlayingChanged -= OnAmbPerfAnimLooped;
-            AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
+            if (AnimPreviewControl != null)
+            {
+                AnimPreviewControl.SceneViewer.ResourcesCreated -= AnimPreview_ResourcesCreated;
+                AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
+            }
+            _ambPerfVersion++;
             _ambPerfAnimQueue = null;
             AnimPreviewControl?.Dispose();
             GesturePreviewControl?.UnloadExport();
@@ -1727,6 +1734,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             gesturePreviewPcc?.Dispose();
             vfxPreviewPcc?.Dispose();
             _animPreviewPackageCache.Dispose();
+            _animPreviewMeshPackageCache.Dispose();
             _ambPerfMasterPcc?.Dispose();
 
             audioPcc = null;
@@ -3731,14 +3739,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             textPccStream = null;
             btn_TextRenderToggle.IsChecked = false;
             btn_TextRenderToggle.Content = "Toggle Texture Rendering";
-            AnimPreviewControl?.Clear();
-            AnimPreviewControl.IsPlayingChanged -= OnAmbPerfAnimLooped;
-            AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
-            _ambPerfVersion++;
-            _ambPerfAnimQueue = null;
-            animPcc?.Dispose();
-            _animPreviewPackageCache.ReleasePackages();
-            animPcc = null;
+            TearDownAnimationPreview();
             RestoreAmbPerfMasterPccAsync();
             btn_AnimPreviewToggle.IsChecked = false;
             btn_AnimPreviewToggle.Content = "Toggle Animation Preview";
@@ -6158,14 +6159,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
                 if (previousView == 5)
                 {
-                    AnimPreviewControl.IsPlayingChanged -= OnAmbPerfAnimLooped;
-                    AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
-                    _ambPerfVersion++;
-                    _ambPerfAnimQueue = null;
-                    AnimPreviewControl.Clear();
-                    animPcc?.Dispose();
-                    _animPreviewPackageCache.ReleasePackages();
-                    animPcc = null;
+                    TearDownAnimationPreview();
                     btn_AnimPreviewToggle.IsChecked = false;
                     btn_AnimPreviewToggle.Content = "Toggle Animation Preview";
                 }
@@ -6348,7 +6342,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
         private void lstbx_Anims_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             e.Handled = true;
-            if (currentView == 5 && lstbx_Anims.SelectedIndex >= 0)
+            if (currentView == 5)
             {
                 ToggleRenderAnimation();
             }
@@ -7619,6 +7613,42 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
+        private void AnimPreview_ResourcesCreated(object sender, EventArgs e)
+        {
+            if (!_isClosing && currentView == 5 && btn_AnimPreviewToggle.IsChecked == true && lstbx_Anims.SelectedIndex >= 0)
+            {
+                ToggleRenderAnimation();
+            }
+        }
+
+        private void StopAmbPerfPlayback()
+        {
+            if (AnimPreviewControl != null)
+            {
+                AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
+            }
+            _ambPerfVersion++;
+            _ambPerfAnimQueue = null;
+            _ambPerfAnimIndex = 0;
+            _ambPerfZeroDurationSteps = 0;
+        }
+
+        private void TearDownAnimationPreview()
+        {
+            StopAmbPerfPlayback();
+            AnimPreviewControl?.Clear();
+            animPcc?.Dispose();
+            animPcc = null;
+            _animPreviewPackageCache.ReleasePackages();
+            _animPreviewMeshPackageCache.ReleasePackages();
+        }
+
+        private bool IsAnimPreviewViewportReady() =>
+            AnimPreviewControl?.SceneViewer?.Context is { IsReady: true };
+
+        private string GetAnimPreviewErrorText() =>
+            (AnimPreviewControl?.SceneViewer?.Context as LegendaryExplorer.Tools.LevelEditor.Scene3D.MeshRenderContext)?.ErrorText;
+
         private void ToggleRenderAnimation()
         {
             bool showAnim = btn_AnimPreviewToggle.IsChecked == true
@@ -7627,44 +7657,27 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
             if (!showAnim)
             {
-                AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
-                AnimPreviewControl.IsPlayingChanged -= OnAmbPerfAnimLooped;
-                _ambPerfVersion++;
-                _ambPerfAnimQueue = null;
-                AnimPreviewControl.Clear();
-                animPcc?.Dispose();
-                _animPreviewPackageCache.ReleasePackages();
-                animPcc = null;
+                TearDownAnimationPreview();
                 return;
             }
 
-            var anim = (AnimationRecord)lstbx_Anims.SelectedItem;
-            if (!anim.Usages.Any()) return;
-
-            int animUIndex = 0;
-            string filePath = null;
-
-            // find the first usage that we can actually resolve to a file; this will skip over mods that were uninstalled since the database was generated
-            foreach (var usage in anim.Usages)
+            if (!IsAnimPreviewViewportReady())
             {
-                int fileListIndex;
-                (fileListIndex, animUIndex, _) = usage;
-                filePath = GetFilePath(fileListIndex);
-                if (filePath != null)
-                {
-                    break;
-                }
-            }
-
-            if (filePath == null)
-            {
-                AnimPreviewControl.Clear();
                 return;
             }
 
+            StopAmbPerfPlayback();
             animPcc?.Dispose();
+            animPcc = null;
             _animPreviewPackageCache.ReleasePackages();
-            ExportEntry animExp;
+
+            if (lstbx_Anims.SelectedItem is not AnimationRecord anim || !anim.Usages.Any())
+            {
+                AnimPreviewControl.ClearAnimation();
+                return;
+            }
+
+            ExportEntry animExp = null;
             if (anim.IsAmbPerf && TryOpenAmbientLeAnimationPackage(anim, out var ambientLePackage, out var ambientLeExport))
             {
                 animPcc = ambientLePackage;
@@ -7672,46 +7685,99 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
             else
             {
-                animPcc = MEPackageHandler.OpenMEPackage(filePath);
-                if (!animPcc.IsUExport(animUIndex))
+                // Find the first usage that resolves to a readable package and valid export;
+                // skips over uninstalled mods or unreadable files without crashing.
+                foreach (var (fileListIndex, animUIndex, _) in anim.Usages)
                 {
-                    AnimPreviewControl.Clear();
-                    return;
-                }
+                    string filePath = GetFilePath(fileListIndex);
+                    if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                    {
+                        continue;
+                    }
 
-                animExp = animPcc.GetUExport(animUIndex);
+                    IMEPackage candidate = null;
+                    try
+                    {
+                        candidate = MEPackageHandler.OpenMEPackage(filePath);
+                        if (candidate.IsUExport(animUIndex))
+                        {
+                            animPcc = candidate;
+                            animExp = candidate.GetUExport(animUIndex);
+                            break;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"Could not open animation package '{filePath}': {ex.Message}");
+                    }
+                    finally
+                    {
+                        if (!ReferenceEquals(candidate, animPcc))
+                        {
+                            candidate?.Dispose();
+                        }
+                    }
+                }
             }
 
-            LoadSkeletalMeshForAnimPreview();
+            if (animExp == null)
+            {
+                AnimPreviewControl.ClearAnimation();
+                return;
+            }
+
+            // Only load skeletal meshes if the preview actor isn't already loaded; switching between
+            // animations in the list should reuse the loaded Body/Head/Hair and preserve camera framing.
+            if (AnimPreviewControl.CurrentMesh == null)
+            {
+                LoadSkeletalMeshForAnimPreview();
+            }
+
+            if (AnimPreviewControl.CurrentMesh == null)
+            {
+                return;
+            }
 
             if (anim.IsAmbPerf)
             {
-                AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
-                AnimPreviewControl.IsPlayingChanged -= OnAmbPerfAnimLooped;
-                _ambPerfVersion++;
-
                 _ambPerfAnimQueue = BuildAmbPerfStepSequence(animExp, _animPreviewPackageCache);
                 _ambPerfAnimIndex = 0;
+                _ambPerfZeroDurationSteps = 0;
 
-                if (_ambPerfAnimQueue.Count > 0)
+                if (_ambPerfAnimQueue.Count == 0)
                 {
-                    var firstStep = _ambPerfAnimQueue[0];
+                    AnimPreviewControl.ClearAnimation();
+                    return;
+                }
+
+                AmbPerfStep firstStep = _ambPerfAnimQueue[0];
+                if (_ambPerfAnimQueue.Count == 1)
+                {
+                    AnimPreviewControl.LoadAnimSequence(firstStep.AnimExport);
+                }
+                else
+                {
                     AnimPreviewControl.LoadAnimSequenceNonLooping(firstStep.AnimExport);
-                    AnimPreviewControl.Play();
-                    if (_ambPerfAnimQueue.Count > 1)
-                    {
-                        AnimPreviewControl.AnimationCompleted += OnAmbPerfStepCompleted;
-                    }
+                }
+
+                if (!string.IsNullOrEmpty(GetAnimPreviewErrorText()))
+                {
+                    return;
+                }
+
+                AnimPreviewControl.Play();
+                if (_ambPerfAnimQueue.Count > 1)
+                {
+                    AnimPreviewControl.AnimationCompleted += OnAmbPerfStepCompleted;
                 }
             }
             else
             {
-                AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
-                AnimPreviewControl.IsPlayingChanged -= OnAmbPerfAnimLooped;
-                _ambPerfVersion++;
-                _ambPerfAnimQueue = null;
                 AnimPreviewControl.LoadAnimSequence(animExp);
-                AnimPreviewControl.Play();
+                if (string.IsNullOrEmpty(GetAnimPreviewErrorText()))
+                {
+                    AnimPreviewControl.Play();
+                }
             }
         }
 
@@ -7786,17 +7852,24 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 return false;
             }
 
-            package = MEPackageHandler.OpenMEPackage(ambientLePackagePath);
-            animationExport = package.Exports.FirstOrDefault(export =>
-                export.ClassName == "SFXAmbPerfGameData"
-                && string.Equals(export.ObjectName.Instanced, anim.AnimSequence, StringComparison.OrdinalIgnoreCase));
-
-            if (animationExport != null)
+            try
             {
-                return true;
+                package = MEPackageHandler.OpenMEPackage(ambientLePackagePath);
+                animationExport = package.Exports.FirstOrDefault(export =>
+                    export.ClassName == "SFXAmbPerfGameData"
+                    && string.Equals(export.ObjectName.Instanced, anim.AnimSequence, StringComparison.OrdinalIgnoreCase));
+
+                if (animationExport != null)
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Could not open AmbientLE package '{ambientLePackagePath}': {ex.Message}");
             }
 
-            package.Dispose();
+            package?.Dispose();
             package = null;
             return false;
         }
@@ -7933,46 +8006,45 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             }
         }
 
-        private void OnAmbPerfAnimLooped(bool isPlaying)
-        {
-            if (!isPlaying || _ambPerfAnimQueue == null || _ambPerfAnimQueue.Count <= 1) return;
-
-            // Immediately unsubscribe to prevent re-entry from render thread or Play() callbacks
-            AnimPreviewControl.IsPlayingChanged -= OnAmbPerfAnimLooped;
-
-            _ambPerfAnimIndex = (_ambPerfAnimIndex + 1) % _ambPerfAnimQueue.Count;
-            var expectedVersion = _ambPerfVersion;
-            Dispatcher.InvokeAsync(() =>
-            {
-                // Discard if the user switched to a different animation or tore down the preview while this was queued
-                if (_isClosing || _ambPerfVersion != expectedVersion || _ambPerfAnimQueue == null || _ambPerfAnimIndex >= _ambPerfAnimQueue.Count) return;
-
-                AnimPreviewControl.LoadAnimSequence(_ambPerfAnimQueue[_ambPerfAnimIndex].AnimExport);
-                AnimPreviewControl.Play();
-                AnimPreviewControl.IsPlayingChanged += OnAmbPerfAnimLooped;
-            });
-        }
-
         /// <summary>
         /// Called when a non-looping ambient performance animation step reaches its end.
         /// Crossfades into the next step in the pose graph sequence.
         /// </summary>
         private void OnAmbPerfStepCompleted()
         {
-            if (_ambPerfAnimQueue == null || _ambPerfAnimQueue.Count <= 1) return;
+            if (_isClosing || _ambPerfAnimQueue == null || _ambPerfAnimQueue.Count <= 1) return;
 
             // Immediately unsubscribe to prevent re-entry
             AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
 
             _ambPerfAnimIndex = (_ambPerfAnimIndex + 1) % _ambPerfAnimQueue.Count;
             var expectedVersion = _ambPerfVersion;
-            Dispatcher.InvokeAsync(() =>
+            _ = Dispatcher.InvokeAsync(() =>
             {
                 // Discard if the user switched to a different animation or tore down the preview while this was queued
-                if (_isClosing || _ambPerfVersion != expectedVersion || _ambPerfAnimQueue == null || _ambPerfAnimIndex >= _ambPerfAnimQueue.Count) return;
+                if (_isClosing || currentView != 5 || btn_AnimPreviewToggle.IsChecked != true
+                    || _ambPerfVersion != expectedVersion || _ambPerfAnimQueue == null || _ambPerfAnimIndex >= _ambPerfAnimQueue.Count)
+                {
+                    return;
+                }
 
-                var step = _ambPerfAnimQueue[_ambPerfAnimIndex];
-                if (step.BlendInTime > 0)
+                AmbPerfStep step = _ambPerfAnimQueue[_ambPerfAnimIndex];
+                float stepLength = step.AnimExport.GetProperty<FloatProperty>("SequenceLength")?.Value ?? 0f;
+                if (stepLength <= 0f)
+                {
+                    _ambPerfZeroDurationSteps++;
+                    if (_ambPerfZeroDurationSteps >= _ambPerfAnimQueue.Count)
+                    {
+                        AnimPreviewControl.Pause();
+                        return;
+                    }
+                }
+                else
+                {
+                    _ambPerfZeroDurationSteps = 0;
+                }
+
+                if (step.BlendInTime > 0f)
                 {
                     AnimPreviewControl.CrossfadeToAnimSequence(step.AnimExport, step.BlendInTime);
                 }
@@ -7981,123 +8053,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     AnimPreviewControl.LoadAnimSequenceNonLooping(step.AnimExport);
                     AnimPreviewControl.Play();
                 }
-                AnimPreviewControl.AnimationCompleted += OnAmbPerfStepCompleted;
+
+                if (string.IsNullOrEmpty(GetAnimPreviewErrorText()))
+                {
+                    AnimPreviewControl.AnimationCompleted += OnAmbPerfStepCompleted;
+                }
             });
-        }
-
-        private static List<ExportEntry> FindAllAnimSequencesInAmbPerf(ExportEntry ambPerfExport, PackageCache cache)
-        {
-            // SFXAmbPerfGameData has:
-            //   m_aAnimsets: ArrayProperty<ObjectProperty> referencing BioDynamicAnimSet exports (or imports)
-            //   m_aPoses: ArrayProperty<StructProperty> of SFXAPGDPose structs
-            //   m_nStartPoseIndex: which pose to start with
-            // Each pose has aTrans (transitions) with mAnimSet/mAnimSeq NameProperties
-            // and aGests (gestures) with mAnimSet/mAnimSeq NameProperties.
-            // We resolve these names against the BioDynamicAnimSets' Sequences.
-            //
-            // BioDynamicAnimSets may be local exports (often children of the SFXAmbPerfGameData),
-            // or imports to other packages. We gather from both m_aAnimsets and children.
-
-            var result = new List<ExportEntry>();
-            var pkg = ambPerfExport.FileRef;
-
-            var seqNameToExport = new Dictionary<(string setName, string seqName), ExportEntry>();
-            // Collect BioDynamicAnimSet exports from two sources:
-            // 1) m_aAnimsets property (may contain exports and/or unresolvable imports)
-            // 2) Direct children of the SFXAmbPerfGameData export in the tree
-            var animSetExports = new HashSet<ExportEntry>();
-
-            var animSetRefs = ambPerfExport.GetProperty<ArrayProperty<ObjectProperty>>("m_aAnimsets");
-            if (animSetRefs != null)
-            {
-                foreach (var animSetRef in animSetRefs)
-                {
-                    if (ResolveToExport(pkg, animSetRef.Value, cache) is { ClassName: "BioDynamicAnimSet" } animSetExport)
-                    {
-                        animSetExports.Add(animSetExport);
-                    }
-                }
-            }
-
-            // Also scan children of the ambPerfExport for BioDynamicAnimSet exports
-            // that may not be in m_aAnimsets (or when m_aAnimsets only has imports)
-            foreach (var child in ambPerfExport.GetChildren())
-            {
-                if (child is ExportEntry childExp && childExp.ClassName == "BioDynamicAnimSet")
-                {
-                    animSetExports.Add(childExp);
-                }
-            }
-
-            // For each BioDynamicAnimSet, read its Sequences and collect AnimSequence exports
-            foreach (var animSetExport in animSetExports)
-            {
-                string setName = animSetExport.GetProperty<NameProperty>("m_nmOrigSetName")?.Value.Instanced
-                                 ?? animSetExport.ObjectName.Instanced;
-
-                var sequences = animSetExport.GetProperty<ArrayProperty<ObjectProperty>>("Sequences");
-                if (sequences == null) continue;
-
-                foreach (var seqRef in sequences)
-                {
-                    var seqExport = ResolveToExport(animSetExport.FileRef, seqRef.Value, cache);
-                    if (seqExport is { ClassName: "AnimSequence" })
-                    {
-                        var seqName = seqExport.GetProperty<NameProperty>("SequenceName")?.Value.Instanced;
-                        if (seqName != null)
-                        {
-                            seqNameToExport[(setName, seqName)] = seqExport;
-                        }
-                    }
-                }
-            }
-
-            // Walk poses and collect AnimSequences in order
-            var poses = ambPerfExport.GetProperty<ArrayProperty<StructProperty>>("m_aPoses");
-            if (poses == null)
-            {
-                // Fallback: return all sequences from all AnimSets
-                result.AddRange(seqNameToExport.Values);
-                return result;
-            }
-
-            var added = new HashSet<ExportEntry>();
-            foreach (var pose in poses)
-            {
-                // Collect from transitions (aTrans)
-                CollectAnimSeqsFromStructArray(pose.GetProp<ArrayProperty<StructProperty>>("aTrans"), seqNameToExport, result, added);
-                // Collect from gestures (aGests)
-                CollectAnimSeqsFromStructArray(pose.GetProp<ArrayProperty<StructProperty>>("aGests"), seqNameToExport, result, added);
-            }
-
-            // If no poses matched, fall back to all sequences
-            if (result.Count == 0)
-            {
-                result.AddRange(seqNameToExport.Values);
-            }
-
-            return result;
-        }
-
-        private static void CollectAnimSeqsFromStructArray(
-            ArrayProperty<StructProperty> structs,
-            Dictionary<(string setName, string seqName), ExportEntry> lookup,
-            List<ExportEntry> result,
-            HashSet<ExportEntry> added)
-        {
-            if (structs == null) return;
-
-            foreach (var s in structs)
-            {
-                var setName = s.GetProp<NameProperty>("mAnimSet")?.Value.Instanced;
-                var seqName = s.GetProp<NameProperty>("mAnimSeq")?.Value.Instanced;
-                if (setName != null && seqName != null
-                    && lookup.TryGetValue((setName, seqName), out var exp)
-                    && added.Add(exp))
-                {
-                    result.Add(exp);
-                }
-            }
         }
 
         private static List<AmbPerfStep> BuildAmbPerfStepSequence(ExportEntry ambPerfExport, PackageCache cache) =>
@@ -8115,52 +8076,72 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             if (selected is null) return;
             _selectedAnimPreviewMeshes[component] = selected;
             GetAnimPreviewMeshTextBox(component).Text = selected.MeshName;
-            LoadSkeletalMeshForAnimPreview(component, false);
-        }
-
-        private void LoadSkeletalMeshForAnimPreview()
-        {
-            foreach (PreviewActorModelComponent component in Enum.GetValues<PreviewActorModelComponent>())
+            if (btn_AnimPreviewToggle.IsChecked == true && currentView == 5 && IsAnimPreviewViewportReady())
             {
                 LoadSkeletalMeshForAnimPreview(component, false);
+                if (component == PreviewActorModelComponent.Body && lstbx_Anims.SelectedIndex >= 0)
+                {
+                    ToggleRenderAnimation();
+                }
+            }
+        }
+
+        private void LoadSkeletalMeshForAnimPreview(bool baseGameOnly = false)
+        {
+            if (!IsAnimPreviewViewportReady()) return;
+
+            foreach (PreviewActorModelComponent component in Enum.GetValues<PreviewActorModelComponent>())
+            {
+                LoadSkeletalMeshForAnimPreview(component, baseGameOnly);
             }
         }
 
         private void LoadSkeletalMeshForAnimPreview(PreviewActorModelComponent component, bool baseGameOnly)
         {
+            if (!IsAnimPreviewViewportReady()) return;
+
             if (_selectedAnimPreviewMeshes.TryGetValue(component, out MeshRecord meshRecord))
             {
-                if (PreviewActorModelDefaults.IsNone(meshRecord))
+                if (meshRecord is null || PreviewActorModelDefaults.IsNone(meshRecord))
                 {
                     AnimPreviewControl.ClearSkeletalMesh(component);
                     return;
                 }
-                if (!meshRecord.Usages.Any()) return;
-                string filePath = null;
-                int uIndex = 0;
-                // find the first usage that we can actually resolve. This will skip over mods that have been removed since the database was generated
-                foreach (var (fileKey, tempUIndex, _) in PreviewActorModelDefaults.GetUsages(meshRecord, CurrentDataBase, baseGameOnly))
+                if (!meshRecord.Usages.Any())
                 {
-                    filePath = GetFilePath(fileKey);
-                    if (filePath != null)
+                    AnimPreviewControl.ClearSkeletalMesh(component);
+                    return;
+                }
+
+                // Find the first usage that resolves to a readable package and valid SkeletalMesh export.
+                // Keep the package cached while the preview uses it so co-located Body/Head/Hair open
+                // the PCC once and In-Game Shaders never read from a disposed package.
+                foreach (var (fileKey, uIndex, _) in PreviewActorModelDefaults.GetUsages(meshRecord, CurrentDataBase, baseGameOnly))
+                {
+                    string filePath = GetFilePath(fileKey);
+                    if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
                     {
-                        uIndex = tempUIndex;
-                        break;
+                        continue;
+                    }
+
+                    try
+                    {
+                        IMEPackage meshPackage = _animPreviewMeshPackageCache.GetCachedPackage(filePath, true);
+                        if (meshPackage != null && meshPackage.TryGetUExport(uIndex, out ExportEntry meshExport)
+                            && meshExport.ClassName == "SkeletalMesh")
+                        {
+                            AnimPreviewControl.LoadSkeletalMesh(component, meshExport);
+                            return;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"Could not load animation preview mesh '{meshRecord.MeshName}' from '{filePath}': {ex.Message}");
                     }
                 }
 
-                // in case we can't find a resolvable usage, clear the animation preview
-                if (filePath == null)
-                {
-                    AnimPreviewControl.ClearSkeletalMesh(component);
-                    return;
-                }
-
-                using var meshPackage = MEPackageHandler.OpenMEPackage(filePath);
-                if (meshPackage.IsUExport(uIndex))
-                {
-                    AnimPreviewControl.LoadSkeletalMesh(component, meshPackage.GetUExport(uIndex));
-                }
+                // No resolvable usage found; clear this component slot.
+                AnimPreviewControl.ClearSkeletalMesh(component);
             }
         }
 
@@ -8180,24 +8161,29 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private void ResetAnimPreviewModels_Click(object sender, RoutedEventArgs e)
         {
-            ResetAnimPreviewModels();
+            ResetAnimPreviewModels(reloadActivePreview: true);
         }
 
-        private void ResetAnimPreviewModels()
+        private void ResetAnimPreviewModels(bool reloadActivePreview = true)
         {
-            List<MeshRecord> meshes = CurrentDataBase.Meshes.Where(mesh => mesh.IsSkeleton).ToList();
+            IReadOnlyList<MeshRecord> meshes = _animPreviewMeshes.Count > 0
+                ? _animPreviewMeshes
+                : CurrentDataBase.Meshes.Where(mesh => mesh.IsSkeleton).ToList();
             foreach (PreviewActorModelComponent component in Enum.GetValues<PreviewActorModelComponent>())
             {
                 MeshRecord mesh = PreviewActorModelDefaults.FindDefaultMesh(meshes, CurrentDataBase, component, CurrentGame);
                 _selectedAnimPreviewMeshes[component] = mesh;
                 GetAnimPreviewMeshTextBox(component).Text = mesh?.MeshName ?? PreviewActorModelDefaults.NoneMeshName;
-                if (mesh is not null)
+            }
+
+            if (reloadActivePreview && btn_AnimPreviewToggle.IsChecked == true && currentView == 5 && IsAnimPreviewViewportReady())
+            {
+                AnimPreviewControl.Clear();
+                _animPreviewMeshPackageCache.ReleasePackages();
+                LoadSkeletalMeshForAnimPreview(baseGameOnly: true);
+                if (lstbx_Anims.SelectedIndex >= 0)
                 {
-                    LoadSkeletalMeshForAnimPreview(component, true);
-                }
-                else
-                {
-                    AnimPreviewControl.ClearSkeletalMesh(component);
+                    ToggleRenderAnimation();
                 }
             }
         }
@@ -9380,7 +9366,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         List<MeshRecord> meshRecords = CurrentDataBase.Meshes.Where(m => m.IsSkeleton).ToList();
                         SetAnimPreviewMeshItems(meshRecords);
                         _animPreviewActorGame = CurrentGame;
-                        ResetAnimPreviewModels();
+                        ResetAnimPreviewModels(reloadActivePreview: false);
                     }
                     break;
                 case 6: //Particles

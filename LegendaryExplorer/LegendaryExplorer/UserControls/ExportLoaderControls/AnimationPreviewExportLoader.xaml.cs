@@ -41,6 +41,13 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
     private static readonly ConcurrentDictionary<MEGame, Dictionary<PreviewActorModelComponent, PreviewMeshSource>>
         DefaultGameMeshCache = new();
 
+    private readonly record struct OptionalCatalogCacheKey(MEGame Game, string DbPath, DateTime LastWriteTimeUtc);
+
+    // Lightweight process-wide cache of AssetDB skeleton mesh locations so PackageEditor never retains a
+    // full ~100MB+ AssetDB instance per window just for the optional Select... picker.
+    private static readonly ConcurrentDictionary<OptionalCatalogCacheKey, IReadOnlyList<PreviewMeshSource>>
+        OptionalSkeletonCatalogCache = new();
+
     private static readonly (string FileBaseName, string[] MeshNames)[] DefaultBodyCandidates =
     [
         ("BioH_Miranda_00", [PreviewActorModelDefaults.BodyMeshName]),
@@ -86,19 +93,19 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
     private static readonly string[] PackageExtensions = [".pcc", ".upk", ".sfm"];
 
     private readonly PackageCache _ambPerfPackageCache = new();
+    private readonly PackageCache _meshPackageCache = new();
     private readonly Dictionary<PreviewActorModelComponent, PreviewMeshSource> _selectedMeshSources = [];
 
     private MEGame? _loadedMeshGame;
     private MEGame? _selectedMeshGame;
+    private MEGame? _meshLoadInFlightGame;
     private bool _pendingAnimationLoad;
     private bool _isViewportVisible;
     private bool _disposed;
     private CancellationTokenSource _meshLoadCts;
 
-    // Optional AssetDB mesh list for the Select... picker (never required for playback or defaults)
-    private AssetDB _optionalMeshDatabase;
-    private Dictionary<int, string> _optionalDatabaseFilePaths = [];
-    private List<MeshRecord> _optionalDatabaseMeshes = [];
+    // Optional lightweight skeleton mesh catalog from AssetDB for the Select... picker (never retains full AssetDB)
+    private IReadOnlyList<PreviewMeshSource> _optionalDatabaseMeshes = [];
     private Task _optionalDatabaseLoadTask;
     private MEGame? _optionalDatabaseGame;
     private CancellationTokenSource _optionalDatabaseCts;
@@ -107,6 +114,7 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
     private List<AmbPerfStep> _ambPerfAnimQueue;
     private int _ambPerfAnimIndex;
     private int _ambPerfVersion;
+    private int _ambPerfZeroDurationSteps;
 
     private string _statusText = "Open the Animations tab to preview this animation.";
     public string StatusText
@@ -121,6 +129,7 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         InitializeComponent();
         AnimPreviewControl.SceneViewer.Loaded += SceneViewer_Loaded;
         AnimPreviewControl.SceneViewer.Unloaded += SceneViewer_Unloaded;
+        AnimPreviewControl.SceneViewer.IsVisibleChanged += SceneViewer_IsVisibleChanged;
         AnimPreviewControl.SceneViewer.ResourcesCreated += SceneViewer_ResourcesCreated;
     }
 
@@ -147,15 +156,17 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
 
         if (gameChanged)
         {
+            CancelMeshLoad();
             _selectedMeshSources.Clear();
             _selectedMeshGame = null;
             _loadedMeshGame = null;
             ClearMeshTextBoxes();
             AnimPreviewControl.Clear();
+            _meshPackageCache.ReleasePackages();
         }
         else if (packageChanged)
         {
-            ClearCurrentPackageMeshSources();
+            ClearCurrentPackageMeshSources(clearControlMeshes: true);
         }
 
         CurrentLoadedExport = exportEntry;
@@ -173,11 +184,12 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         CancelMeshLoad();
         StopAmbPerfPlayback();
         _ambPerfPackageCache.ReleasePackages();
-        ClearCurrentPackageMeshSources();
+        ClearCurrentPackageMeshSources(clearControlMeshes: false);
         _pendingAnimationLoad = false;
         _loadedMeshGame = null;
         CurrentLoadedExport = null;
         AnimPreviewControl.Clear();
+        _meshPackageCache.ReleasePackages();
         StatusText = "Select an AnimSequence or SFXAmbPerfGameData to preview.";
     }
 
@@ -211,12 +223,12 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
 
         AnimPreviewControl.SceneViewer.Loaded -= SceneViewer_Loaded;
         AnimPreviewControl.SceneViewer.Unloaded -= SceneViewer_Unloaded;
+        AnimPreviewControl.SceneViewer.IsVisibleChanged -= SceneViewer_IsVisibleChanged;
         AnimPreviewControl.SceneViewer.ResourcesCreated -= SceneViewer_ResourcesCreated;
         AnimPreviewControl.Dispose();
         _ambPerfPackageCache.Dispose();
+        _meshPackageCache.Dispose();
 
-        _optionalMeshDatabase = null;
-        _optionalDatabaseFilePaths.Clear();
         _optionalDatabaseMeshes = [];
         _selectedMeshSources.Clear();
         CurrentLoadedExport = null;
@@ -258,9 +270,33 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         }
     }
 
+    private void SceneViewer_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        bool visible = e.NewValue is true;
+        _isViewportVisible = visible;
+        if (!visible)
+        {
+            PauseForHiddenViewport();
+        }
+        else if (IsViewportReadyAndVisible() && CurrentLoadedExport != null)
+        {
+            _ = ActivatePreviewAsync();
+        }
+    }
+
     private void SceneViewer_Unloaded(object sender, RoutedEventArgs e)
     {
         _isViewportVisible = false;
+        PauseForHiddenViewport();
+    }
+
+    private void PauseForHiddenViewport()
+    {
         CancelMeshLoad();
         AnimPreviewControl.Pause();
         AnimPreviewControl.AnimationCompleted -= OnAmbPerfStepCompleted;
@@ -299,12 +335,20 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
 
     private async Task EnsurePreviewModelsLoadedAsync(ExportEntry export, bool forceResetDefaults = false)
     {
+        MEGame game = export.Game;
+
+        // Avoid cancelling and restarting an identical in-flight default-model resolve (e.g., when
+        // ResourcesCreated and Loaded fire back-to-back or when rapidly switching animations in the same game).
+        if (!forceResetDefaults && _meshLoadCts != null && !_meshLoadCts.IsCancellationRequested && _meshLoadInFlightGame == game)
+        {
+            return;
+        }
+
         CancelMeshLoad();
         var cts = new CancellationTokenSource();
         _meshLoadCts = cts;
+        _meshLoadInFlightGame = game;
         CancellationToken ct = cts.Token;
-
-        MEGame game = export.Game;
 
         try
         {
@@ -322,7 +366,8 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
                 sources = await Task.Run(() => ResolveDefaultMeshSources(game, ct), ct);
                 ct.ThrowIfCancellationRequested();
 
-                if (_disposed || !ReferenceEquals(CurrentLoadedExport, export) || !IsViewportReadyAndVisible())
+                ExportEntry currentExport = CurrentLoadedExport;
+                if (_disposed || currentExport == null || currentExport.Game != game || !IsViewportReadyAndVisible())
                 {
                     return;
                 }
@@ -330,7 +375,7 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
                 // Fallback to any SkeletalMesh inside the currently open package if no game files were found
                 if (!sources.TryGetValue(PreviewActorModelComponent.Body, out PreviewMeshSource bodySource) || bodySource.IsNone)
                 {
-                    PreviewMeshSource localMesh = FindLocalPackageFallbackMesh(export);
+                    PreviewMeshSource localMesh = FindLocalPackageFallbackMesh(currentExport);
                     if (localMesh != null)
                     {
                         sources[PreviewActorModelComponent.Body] = localMesh;
@@ -345,12 +390,13 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
                 _selectedMeshGame = game;
             }
 
-            if (_disposed || !ReferenceEquals(CurrentLoadedExport, export) || !IsViewportReadyAndVisible())
+            ExportEntry activeExport = CurrentLoadedExport;
+            if (_disposed || activeExport == null || activeExport.Game != game || !IsViewportReadyAndVisible())
             {
                 return;
             }
 
-            ApplyPreviewMeshSources(sources, export.FileRef);
+            ApplyPreviewMeshSources(sources, activeExport.FileRef);
             _loadedMeshGame = AnimPreviewControl.CurrentMesh != null ? game : null;
 
             if (AnimPreviewControl.CurrentMesh != null)
@@ -367,9 +413,18 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         }
         catch (Exception ex)
         {
-            if (!_disposed && ReferenceEquals(CurrentLoadedExport, export))
+            if (!_disposed && CurrentLoadedExport?.Game == game)
             {
                 StatusText = $"Could not load preview model: {ex.Message}";
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_meshLoadCts, cts))
+            {
+                _meshLoadCts = null;
+                _meshLoadInFlightGame = null;
+                cts.Dispose();
             }
         }
     }
@@ -379,7 +434,11 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
     {
         if (DefaultGameMeshCache.TryGetValue(game, out Dictionary<PreviewActorModelComponent, PreviewMeshSource> cached))
         {
-            return new Dictionary<PreviewActorModelComponent, PreviewMeshSource>(cached);
+            if (cached.Values.All(src => src.IsNone || (!string.IsNullOrEmpty(src.FilePath) && File.Exists(src.FilePath))))
+            {
+                return new Dictionary<PreviewActorModelComponent, PreviewMeshSource>(cached);
+            }
+            DefaultGameMeshCache.TryRemove(game, out _);
         }
 
         var result = new Dictionary<PreviewActorModelComponent, PreviewMeshSource>();
@@ -395,7 +454,9 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
 
         if (gameFiles is { Count: > 0 })
         {
-            PreviewMeshSource body = FindFirstMeshInGameFiles(gameFiles, DefaultBodyCandidates, ct);
+            // Resolve Body (and co-located Miranda Head/Hair in the SAME single package open to avoid 3x disk I/O).
+            (PreviewMeshSource body, PreviewMeshSource coLocatedHead, PreviewMeshSource coLocatedHair) =
+                FindDefaultBodyAndCoLocatedParts(gameFiles, ct);
             if (body != null)
             {
                 result[PreviewActorModelComponent.Body] = body;
@@ -405,15 +466,14 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
 
                 if (isMirandaBody)
                 {
-                    // Prefer Head and Hair from the exact same Miranda package first
-                    PreviewMeshSource head = FindMeshInPackageFile(body.FilePath, [PreviewActorModelDefaults.HeadMeshName])
+                    PreviewMeshSource head = coLocatedHead
                                              ?? FindFirstMeshInGameFiles(gameFiles, DefaultMirandaHeadCandidates, ct);
                     if (head != null)
                     {
                         result[PreviewActorModelComponent.Head] = head;
                     }
 
-                    PreviewMeshSource hair = FindMeshInPackageFile(body.FilePath, [PreviewActorModelDefaults.HairMeshName])
+                    PreviewMeshSource hair = coLocatedHair
                                              ?? FindFirstMeshInGameFiles(gameFiles, DefaultMirandaHairCandidates, ct);
                     if (hair != null)
                     {
@@ -437,6 +497,47 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         }
 
         return result;
+    }
+
+    private static (PreviewMeshSource Body, PreviewMeshSource Head, PreviewMeshSource Hair)
+        FindDefaultBodyAndCoLocatedParts(CaseInsensitiveDictionary<string> gameFiles, CancellationToken ct)
+    {
+        foreach ((string fileBaseName, string[] meshNames) in DefaultBodyCandidates)
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach (string ext in PackageExtensions)
+            {
+                if (!gameFiles.TryGetValue(fileBaseName + ext, out string filePath) || !File.Exists(filePath))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    using IMEPackage pkg = MEPackageHandler.OpenMEPackage(filePath);
+                    PreviewMeshSource body = FindMeshInOpenPackage(pkg, filePath, meshNames);
+                    if (body == null)
+                    {
+                        continue;
+                    }
+
+                    if (string.Equals(body.MeshName, PreviewActorModelDefaults.BodyMeshName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        PreviewMeshSource head = FindMeshInOpenPackage(pkg, filePath, [PreviewActorModelDefaults.HeadMeshName]);
+                        PreviewMeshSource hair = FindMeshInOpenPackage(pkg, filePath, [PreviewActorModelDefaults.HairMeshName]);
+                        return (body, head, hair);
+                    }
+
+                    return (body, null, null);
+                }
+                catch
+                {
+                    // Ignore unreadable packages and try the next candidate.
+                }
+            }
+        }
+
+        return (null, null, null);
     }
 
     private static PreviewMeshSource FindFirstMeshInGameFiles(
@@ -475,23 +576,29 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         try
         {
             using IMEPackage pkg = MEPackageHandler.OpenMEPackage(filePath);
-            foreach (string meshName in meshNames)
-            {
-                ExportEntry export = pkg.Exports.FirstOrDefault(e =>
-                    !e.IsDefaultObject
-                    && e.ClassName == "SkeletalMesh"
-                    && string.Equals(e.ObjectName.Instanced, meshName, StringComparison.OrdinalIgnoreCase));
-                if (export != null)
-                {
-                    return new PreviewMeshSource(export.ObjectName.Instanced, filePath, export.UIndex);
-                }
-            }
+            return FindMeshInOpenPackage(pkg, filePath, meshNames);
         }
         catch
         {
             // Ignore unreadable packages and try the next candidate.
         }
 
+        return null;
+    }
+
+    private static PreviewMeshSource FindMeshInOpenPackage(IMEPackage pkg, string filePath, string[] meshNames)
+    {
+        foreach (string meshName in meshNames)
+        {
+            ExportEntry export = pkg.Exports.FirstOrDefault(e =>
+                !e.IsDefaultObject
+                && e.ClassName == "SkeletalMesh"
+                && string.Equals(e.ObjectName.Instanced, meshName, StringComparison.OrdinalIgnoreCase));
+            if (export != null)
+            {
+                return new PreviewMeshSource(export.ObjectName.Instanced, filePath, export.UIndex);
+            }
+        }
         return null;
     }
 
@@ -543,46 +650,54 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
 
         try
         {
+            ExportEntry meshExport;
+            MEGame loadedGame;
             if (source.IsFromCurrentPackage)
             {
-                if (currentPackage != null && currentPackage.TryGetUExport(source.UIndex, out ExportEntry localExport)
-                    && localExport.ClassName == "SkeletalMesh")
+                if (currentPackage == null || !currentPackage.TryGetUExport(source.UIndex, out meshExport)
+                    || meshExport.ClassName != "SkeletalMesh")
                 {
-                    AnimPreviewControl.LoadSkeletalMesh(component, localExport);
-                    GetPreviewMeshTextBox(component).Text = source.MeshName;
-                    if (component == PreviewActorModelComponent.Body)
-                    {
-                        _loadedMeshGame = currentPackage.Game;
-                        if (replayAfterBodyLoad && CurrentLoadedExport != null)
-                        {
-                            PlayCurrentExport();
-                        }
-                    }
-                    return true;
+                    StatusText = $"Could not find local mesh '{source.MeshName}' in the current package.";
+                    return false;
+                }
+                loadedGame = currentPackage.Game;
+            }
+            else
+            {
+                if (string.IsNullOrEmpty(source.FilePath) || !File.Exists(source.FilePath))
+                {
+                    StatusText = $"Could not locate package for mesh '{source.MeshName}'.";
+                    return false;
                 }
 
-                StatusText = $"Could not find local mesh '{source.MeshName}' in the current package.";
-                return false;
-            }
-
-            if (string.IsNullOrEmpty(source.FilePath) || !File.Exists(source.FilePath))
-            {
-                StatusText = $"Could not locate package for mesh '{source.MeshName}'.";
-                return false;
-            }
-
-            using IMEPackage meshPackage = MEPackageHandler.OpenMEPackage(source.FilePath);
-            if (!meshPackage.TryGetUExport(source.UIndex, out ExportEntry meshExport))
-            {
-                StatusText = $"Could not resolve mesh '{source.MeshName}' in '{Path.GetFileName(source.FilePath)}'.";
-                return false;
+                // Keep the mesh package cached while the preview uses it so co-located Body/Head/Hair
+                // open the file once and In-Game Shaders never read from a disposed package.
+                IMEPackage meshPackage = _meshPackageCache.GetCachedPackage(source.FilePath, true);
+                if (meshPackage == null || !meshPackage.TryGetUExport(source.UIndex, out meshExport)
+                    || meshExport.ClassName != "SkeletalMesh")
+                {
+                    StatusText = $"Could not resolve mesh '{source.MeshName}' in '{Path.GetFileName(source.FilePath)}'.";
+                    return false;
+                }
+                loadedGame = CurrentLoadedExport?.Game ?? meshPackage.Game;
             }
 
             AnimPreviewControl.LoadSkeletalMesh(component, meshExport);
+            string expectedErrorPrefix = component == PreviewActorModelComponent.Body
+                ? "Error loading mesh:"
+                : $"Error loading {component.ToString().ToLowerInvariant()} mesh:";
+            string viewportError = GetViewportErrorText();
+            if ((component == PreviewActorModelComponent.Body && AnimPreviewControl.CurrentMesh == null)
+                || (!string.IsNullOrEmpty(viewportError) && viewportError.StartsWith(expectedErrorPrefix, StringComparison.Ordinal)))
+            {
+                StatusText = viewportError ?? $"Could not load mesh '{source.MeshName}'.";
+                return false;
+            }
+
             GetPreviewMeshTextBox(component).Text = source.MeshName;
             if (component == PreviewActorModelComponent.Body)
             {
-                _loadedMeshGame = CurrentLoadedExport?.Game ?? meshPackage.Game;
+                _loadedMeshGame = loadedGame;
                 if (replayAfterBodyLoad && CurrentLoadedExport != null)
                 {
                     PlayCurrentExport();
@@ -649,6 +764,7 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
     {
         _ambPerfAnimQueue = AmbPerfSequenceHelper.BuildStepSequence(ambPerfExport, _ambPerfPackageCache);
         _ambPerfAnimIndex = 0;
+        _ambPerfZeroDurationSteps = 0;
 
         if (_ambPerfAnimQueue.Count == 0)
         {
@@ -721,6 +837,23 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
             }
 
             AmbPerfStep step = _ambPerfAnimQueue[_ambPerfAnimIndex];
+            float stepLength = step.AnimExport.GetProperty<FloatProperty>("SequenceLength")?.Value ?? 0f;
+            if (stepLength <= 0f)
+            {
+                _ambPerfZeroDurationSteps++;
+                if (_ambPerfZeroDurationSteps >= _ambPerfAnimQueue.Count)
+                {
+                    // All steps have zero duration; stop advancing to prevent an infinite per-frame loop.
+                    AnimPreviewControl.Pause();
+                    UpdateAmbPerfStatusText();
+                    return;
+                }
+            }
+            else
+            {
+                _ambPerfZeroDurationSteps = 0;
+            }
+
             if (step.BlendInTime > 0f)
             {
                 AnimPreviewControl.CrossfadeToAnimSequence(step.AnimExport, step.BlendInTime);
@@ -729,6 +862,13 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
             {
                 AnimPreviewControl.LoadAnimSequenceNonLooping(step.AnimExport);
                 AnimPreviewControl.Play();
+            }
+
+            string viewportError = GetViewportErrorText();
+            if (!string.IsNullOrEmpty(viewportError))
+            {
+                StatusText = $"{viewportError} Use Body -> Select... to choose a compatible SkeletalMesh.";
+                return;
             }
 
             UpdateAmbPerfStatusText();
@@ -757,6 +897,7 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         _ambPerfVersion++;
         _ambPerfAnimQueue = null;
         _ambPerfAnimIndex = 0;
+        _ambPerfZeroDurationSteps = 0;
     }
 
     private string GetViewportErrorText() =>
@@ -777,7 +918,7 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
 
         var choices = new List<string>();
         var localMeshMap = new Dictionary<string, ExportEntry>(StringComparer.Ordinal);
-        var dbMeshMap = new Dictionary<string, MeshRecord>(StringComparer.OrdinalIgnoreCase);
+        var dbMeshMap = new Dictionary<string, PreviewMeshSource>(StringComparer.OrdinalIgnoreCase);
 
         if (component != PreviewActorModelComponent.Body)
         {
@@ -802,11 +943,11 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         }
 
         // Optional AssetDB skeleton meshes if a current database happens to be loaded for this game
-        if (_optionalMeshDatabase?.Game == CurrentLoadedExport.Game && _optionalDatabaseMeshes.Count > 0)
+        if (_optionalDatabaseGame == CurrentLoadedExport.Game && _optionalDatabaseMeshes.Count > 0)
         {
-            foreach (MeshRecord mesh in _optionalDatabaseMeshes)
+            foreach (PreviewMeshSource mesh in _optionalDatabaseMeshes)
             {
-                if (!PreviewActorModelDefaults.IsNone(mesh) && dbMeshMap.TryAdd(mesh.MeshName, mesh))
+                if (!mesh.IsNone && dbMeshMap.TryAdd(mesh.MeshName, mesh))
                 {
                     choices.Add(mesh.MeshName);
                 }
@@ -856,18 +997,11 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
             return;
         }
 
-        if (dbMeshMap.TryGetValue(selected, out MeshRecord dbMesh))
+        if (dbMeshMap.TryGetValue(selected, out PreviewMeshSource dbMeshSource))
         {
-            PreviewMeshSource source = ResolveMeshRecordToSource(dbMesh);
-            if (source == null)
+            if (LoadPreviewMeshSource(component, dbMeshSource, CurrentLoadedExport.FileRef, replayAfterBodyLoad: true))
             {
-                StatusText = $"Could not resolve mesh '{dbMesh.MeshName}' to an installed package.";
-                return;
-            }
-
-            if (LoadPreviewMeshSource(component, source, CurrentLoadedExport.FileRef, replayAfterBodyLoad: true))
-            {
-                _selectedMeshSources[component] = source;
+                _selectedMeshSources[component] = dbMeshSource;
                 _selectedMeshGame = CurrentLoadedExport.Game;
             }
         }
@@ -896,30 +1030,30 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
 
         try
         {
-            using IMEPackage pkg = MEPackageHandler.OpenMEPackage(dlg.FileName);
-            ExportEntry selectedMesh = EntrySelector.GetEntry<ExportEntry>(
-                Window.GetWindow(this),
-                pkg,
-                $"Select {component} SkeletalMesh",
-                entry => !entry.IsDefaultObject && entry.ClassName == "SkeletalMesh");
-            if (selectedMesh == null)
+            string selectedMeshName;
+            int selectedMeshUIndex;
+            MEGame selectedMeshGame;
+            using (IMEPackage pkg = MEPackageHandler.OpenMEPackage(dlg.FileName))
             {
-                return;
+                ExportEntry selectedMesh = EntrySelector.GetEntry<ExportEntry>(
+                    Window.GetWindow(this),
+                    pkg,
+                    $"Select {component} SkeletalMesh",
+                    entry => !entry.IsDefaultObject && entry.ClassName == "SkeletalMesh");
+                if (selectedMesh == null)
+                {
+                    return;
+                }
+                selectedMeshName = selectedMesh.ObjectName.Instanced;
+                selectedMeshUIndex = selectedMesh.UIndex;
+                selectedMeshGame = pkg.Game;
             }
 
-            var source = new PreviewMeshSource(selectedMesh.ObjectName.Instanced, dlg.FileName, selectedMesh.UIndex);
-            AnimPreviewControl.LoadSkeletalMesh(component, selectedMesh);
-            GetPreviewMeshTextBox(component).Text = source.MeshName;
-            _selectedMeshSources[component] = source;
-            _selectedMeshGame = CurrentLoadedExport?.Game ?? pkg.Game;
-
-            if (component == PreviewActorModelComponent.Body)
+            var source = new PreviewMeshSource(selectedMeshName, dlg.FileName, selectedMeshUIndex);
+            if (LoadPreviewMeshSource(component, source, CurrentLoadedExport?.FileRef, replayAfterBodyLoad: true))
             {
-                _loadedMeshGame = CurrentLoadedExport?.Game ?? pkg.Game;
-                if (CurrentLoadedExport != null)
-                {
-                    PlayCurrentExport();
-                }
+                _selectedMeshSources[component] = source;
+                _selectedMeshGame = CurrentLoadedExport?.Game ?? selectedMeshGame;
             }
         }
         catch (Exception ex)
@@ -939,25 +1073,31 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         _selectedMeshSources.Clear();
         _selectedMeshGame = null;
         _loadedMeshGame = null;
+        _meshPackageCache.ReleasePackages();
         _ = EnsurePreviewModelsLoadedAsync(CurrentLoadedExport, forceResetDefaults: true);
     }
 
     private void EnsureOptionalDatabaseLoading(MEGame game)
     {
-        if (_optionalDatabaseGame == game && (_optionalMeshDatabase?.Game == game || _optionalDatabaseLoadTask is { IsCompleted: false }))
+        if (_optionalDatabaseGame == game && (_optionalDatabaseMeshes.Count > 0 || _optionalDatabaseLoadTask is { IsCompleted: false }))
         {
             return;
         }
 
         CancelOptionalDatabaseLoad();
         _optionalDatabaseGame = game;
-        _optionalMeshDatabase = null;
-        _optionalDatabaseFilePaths = [];
         _optionalDatabaseMeshes = [];
 
         string dbPath = AssetDatabaseWindow.GetDBPath(game);
         if (!File.Exists(dbPath))
         {
+            return;
+        }
+
+        var cacheKey = new OptionalCatalogCacheKey(game, dbPath, File.GetLastWriteTimeUtc(dbPath));
+        if (OptionalSkeletonCatalogCache.TryGetValue(cacheKey, out IReadOnlyList<PreviewMeshSource> cachedCatalog))
+        {
+            _optionalDatabaseMeshes = cachedCatalog;
             return;
         }
 
@@ -980,10 +1120,29 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
                 Dictionary<int, string> filePaths = await AssetDatabaseFilePathResolver.BuildIndexAsync(db, game, ct);
                 ct.ThrowIfCancellationRequested();
 
-                List<MeshRecord> skeletonMeshes = db.Meshes
-                    .Where(m => m.IsSkeleton)
-                    .OrderBy(m => m.MeshName, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
+                // Extract only lightweight resolved skeleton mesh locations and let the full AssetDB be GC'd immediately.
+                var resolvedCatalog = new List<PreviewMeshSource>();
+                foreach (MeshRecord mesh in db.Meshes
+                             .Where(m => m.IsSkeleton && !PreviewActorModelDefaults.IsNone(m))
+                             .OrderBy(m => m.MeshName, StringComparer.OrdinalIgnoreCase))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    foreach (MeshUsage usage in PreviewActorModelDefaults.GetUsages(mesh, db, baseGameOnly: false))
+                    {
+                        if (usage.FileKey < 0 || usage.FileKey >= db.FileList.Count)
+                        {
+                            continue;
+                        }
+
+                        if (filePaths.TryGetValue(usage.FileKey, out string filePath) && File.Exists(filePath))
+                        {
+                            resolvedCatalog.Add(new PreviewMeshSource(mesh.MeshName, filePath, usage.UIndex));
+                            break;
+                        }
+                    }
+                }
+
+                OptionalSkeletonCatalogCache[cacheKey] = resolvedCatalog;
 
                 await Dispatcher.InvokeAsync(() =>
                 {
@@ -992,9 +1151,7 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
                         return;
                     }
 
-                    _optionalMeshDatabase = db;
-                    _optionalDatabaseFilePaths = filePaths;
-                    _optionalDatabaseMeshes = skeletonMeshes;
+                    _optionalDatabaseMeshes = resolvedCatalog;
                 });
             }
             catch
@@ -1002,29 +1159,6 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
                 // Optional mesh catalog load failure is non-fatal; live preview does not depend on AssetDB.
             }
         }, ct);
-    }
-
-    private PreviewMeshSource ResolveMeshRecordToSource(MeshRecord mesh)
-    {
-        if (mesh == null || _optionalMeshDatabase == null)
-        {
-            return null;
-        }
-
-        foreach (MeshUsage usage in PreviewActorModelDefaults.GetUsages(mesh, _optionalMeshDatabase, baseGameOnly: false))
-        {
-            if (usage.FileKey < 0 || usage.FileKey >= _optionalMeshDatabase.FileList.Count)
-            {
-                continue;
-            }
-
-            if (_optionalDatabaseFilePaths.TryGetValue(usage.FileKey, out string filePath) && File.Exists(filePath))
-            {
-                return new PreviewMeshSource(mesh.MeshName, filePath, usage.UIndex);
-            }
-        }
-
-        return null;
     }
 
     private TextBox GetPreviewMeshTextBox(PreviewActorModelComponent component) => component switch
@@ -1042,7 +1176,7 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         PreviewHairMeshTextBox.Clear();
     }
 
-    private void ClearCurrentPackageMeshSources()
+    private void ClearCurrentPackageMeshSources(bool clearControlMeshes)
     {
         List<PreviewActorModelComponent> toRemove = _selectedMeshSources
             .Where(kvp => kvp.Value.IsFromCurrentPackage)
@@ -1051,6 +1185,15 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         foreach (PreviewActorModelComponent key in toRemove)
         {
             _selectedMeshSources.Remove(key);
+            GetPreviewMeshTextBox(key).Clear();
+            if (clearControlMeshes)
+            {
+                AnimPreviewControl.ClearSkeletalMesh(key);
+                if (key == PreviewActorModelComponent.Body)
+                {
+                    _loadedMeshGame = null;
+                }
+            }
         }
     }
 
@@ -1059,6 +1202,7 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
         _meshLoadCts?.Cancel();
         _meshLoadCts?.Dispose();
         _meshLoadCts = null;
+        _meshLoadInFlightGame = null;
     }
 
     private void CancelOptionalDatabaseLoad()

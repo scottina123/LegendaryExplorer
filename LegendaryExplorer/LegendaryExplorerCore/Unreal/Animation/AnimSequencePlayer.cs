@@ -217,12 +217,15 @@ public class AnimSequencePlayer : AnimPlayer
         foreach (ScheduledAnimationClip clip in clips.Where(clip =>
                      clip.Animation != null && clip.EndTime > clip.StartTime && clip.AnimationEndTime > clip.AnimationStartTime))
         {
-            clip.Animation.DecompressAnimationData();
+            if (clip.Animation.RawAnimationData is null)
+            {
+                clip.Animation.DecompressAnimationData();
+            }
             var player = new AnimSequencePlayer(new SkeletalMesh { RefSkeleton = _bones })
             {
                 IsLooping = false,
             };
-            player.SetAnimation(clip.Animation, packageCache);
+            player.SetAnimation(clip.Animation, packageCache, animationDataIsPrepared: true);
             Vector3 rootStartPosition = SampleRootLocalPosition(player, clip.AnimationStartTime);
             Vector3 rootEndPosition = SampleRootLocalPosition(player, clip.AnimationEndTime);
             bool hasAnimatedRootTranslation = HasAnimatedRootTranslation(player);
@@ -397,9 +400,10 @@ public class AnimSequencePlayer : AnimPlayer
     /// Snapshots the current bone transforms and interpolates toward the new animation
     /// over <paramref name="blendDuration"/> seconds.
     /// </summary>
-    public void CrossfadeTo(AnimSequence newSequence, float blendDuration, PackageCache packageCache = null)
+    public void CrossfadeTo(AnimSequence newSequence, float blendDuration, PackageCache packageCache = null,
+        bool animationDataIsPrepared = false)
     {
-        if (_animSequence != null && blendDuration > 0 && _boneComponentSpace != null)
+        if (_animSequence != null && float.IsFinite(blendDuration) && blendDuration > 0 && _boneComponentSpace != null)
         {
             // Ensure component-space transforms are up to date before snapshotting
             ComputeSkinningMatrices();
@@ -412,7 +416,7 @@ public class AnimSequencePlayer : AnimPlayer
             _crossfadeDuration = 0;
         }
 
-        SetAnimation(newSequence, packageCache);
+        SetAnimation(newSequence, packageCache, animationDataIsPrepared);
     }
 
     /// <summary>
