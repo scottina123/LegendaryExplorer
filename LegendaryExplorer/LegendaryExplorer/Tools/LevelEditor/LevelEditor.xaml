@@ -111,7 +111,7 @@
     </Window.InputBindings>
     <lexui:BusyIndicator IsBusy="{Binding Path=IsBusy}" BusyContent="{Binding BusyText}">
         <lexui:BusyIndicator.ProgressBarStyle>
-            <Style TargetType="ProgressBar" BasedOn="{StaticResource {x:Type ProgressBar}}">
+            <Style TargetType="ProgressBar">
                 <Setter Property="IsIndeterminate" Value="{Binding BusyProgressIsIndeterminate}"/>
                 <Setter Property="Minimum" Value="0"/>
                 <Setter Property="Maximum" Value="{Binding BusyProgressMaximum}"/>

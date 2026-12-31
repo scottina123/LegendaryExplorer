@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using LegendaryExplorer.Misc;
 
 namespace LegendaryExplorer.SharedUI.Controls
 {
@@ -35,6 +36,8 @@ namespace LegendaryExplorer.SharedUI.Controls
                 _displayAfterTimer.Stop();
                 SetContentVisible(true);
             };
+            Loaded += OnLoaded;
+            Unloaded += OnUnloaded;
         }
 
         public static readonly DependencyProperty IsBusyProperty = DependencyProperty.Register(nameof(IsBusy), typeof(bool), typeof(BusyIndicator),
@@ -81,8 +84,8 @@ namespace LegendaryExplorer.SharedUI.Controls
         public static readonly DependencyProperty ProgressBarStyleProperty = DependencyProperty.Register(nameof(ProgressBarStyle), typeof(Style),
             typeof(BusyIndicator), new FrameworkPropertyMetadata(null, (d, _) => ((BusyIndicator)d).ApplyProgressBarStyle()));
         /// <summary>
-        /// The style of the progress bar under the busy content. Left unset, the bar takes the app's ProgressBar style; a style set here should be
-        /// BasedOn <c>{StaticResource {x:Type ProgressBar}}</c> to keep the theme.
+        /// The style of the progress bar under the busy content. Left unset, the bar takes the app's ProgressBar style;
+        /// when set, BusyIndicator layers it onto the active theme's ProgressBar style and refreshes it on theme changes.
         /// </summary>
         public Style ProgressBarStyle
         {
@@ -105,7 +108,7 @@ namespace LegendaryExplorer.SharedUI.Controls
         }
 
         //Without a ProgressBarStyle the bar keeps the app's ProgressBar style and gets the toolkit's defaults as local values; a given style replaces
-        //those defaults entirely (its setters would lose to local values), as the toolkit's did
+        //those defaults entirely (its setters would lose to local values), as the toolkit's did, while still inheriting the active theme's ProgressBar style.
         private void ApplyProgressBarStyle()
         {
             if (_progressBar == null) return;
@@ -114,7 +117,7 @@ namespace LegendaryExplorer.SharedUI.Controls
                 _progressBar.ClearValue(ProgressBar.IsIndeterminateProperty);
                 _progressBar.ClearValue(HeightProperty);
                 _progressBar.ClearValue(MarginProperty);
-                _progressBar.Style = style;
+                _progressBar.Style = ResolveProgressBarStyle(style);
             }
             else
             {
@@ -122,6 +125,99 @@ namespace LegendaryExplorer.SharedUI.Controls
                 _progressBar.IsIndeterminate = true;
                 _progressBar.Height = 15;
                 _progressBar.Margin = new Thickness(8, 0, 8, 8);
+            }
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            ThemeManager.ThemeChanged -= OnThemeChanged;
+            ThemeManager.ThemeChanged += OnThemeChanged;
+            ApplyProgressBarStyle();
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs e)
+        {
+            ThemeManager.ThemeChanged -= OnThemeChanged;
+        }
+
+        private void OnThemeChanged(object sender, bool isDark)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(ApplyProgressBarStyle);
+                return;
+            }
+            ApplyProgressBarStyle();
+        }
+
+        private Style ResolveProgressBarStyle(Style style)
+        {
+            Style themeStyle = _progressBar.TryFindResource(typeof(ProgressBar)) as Style;
+            if (themeStyle == null || ReferenceEquals(style, themeStyle))
+            {
+                return style;
+            }
+
+            return RebaseProgressBarStyle(style, themeStyle);
+        }
+
+        private static Style RebaseProgressBarStyle(Style style, Style themeStyle)
+        {
+            if (ReferenceEquals(style, themeStyle) || ThemeManager.IsThemeStyle(typeof(ProgressBar), style))
+            {
+                return themeStyle;
+            }
+
+            Style newBase;
+            if (style.BasedOn == null)
+            {
+                newBase = themeStyle;
+            }
+            else
+            {
+                newBase = RebaseProgressBarStyle(style.BasedOn, themeStyle);
+                if (ReferenceEquals(newBase, style.BasedOn))
+                {
+                    return style;
+                }
+            }
+
+            Type targetType = style.TargetType ?? typeof(ProgressBar);
+            if (newBase.TargetType != null && !newBase.TargetType.IsAssignableFrom(targetType))
+            {
+                return style;
+            }
+
+            var composed = new Style(targetType, newBase);
+            CopyStyleContents(style, composed);
+            return composed;
+        }
+
+        private static void CopyStyleContents(Style source, Style target)
+        {
+            if (source.Resources.Count > 0 || source.Resources.MergedDictionaries.Count > 0)
+            {
+                target.Resources.MergedDictionaries.Add(source.Resources);
+            }
+
+            foreach (SetterBase setter in source.Setters)
+            {
+                if (setter is Setter propSetter)
+                {
+                    target.Setters.Add(new Setter(propSetter.Property, propSetter.Value, propSetter.TargetName));
+                }
+                else if (setter is EventSetter eventSetter)
+                {
+                    target.Setters.Add(new EventSetter(eventSetter.Event, eventSetter.Handler)
+                    {
+                        HandledEventsToo = eventSetter.HandledEventsToo
+                    });
+                }
+            }
+
+            foreach (TriggerBase trigger in source.Triggers)
+            {
+                target.Triggers.Add(trigger);
             }
         }
 

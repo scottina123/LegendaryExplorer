@@ -81,6 +81,9 @@
 
     <Style x:Key="{x:Static ToolBar.ToggleButtonStyleKey}" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource {x:Type ToggleButton}}"/>
 
+    <!-- Keeps {x:Type ProgressBar} resolvable as a tracked theme resource in Light mode while preserving default system chrome. -->
+    <Style TargetType="{x:Type ProgressBar}"/>
+
     <!-- ToolBox accent color - used for sequence/dialogue editor toolboxes -->
     <SolidColorBrush x:Key="ToolBoxAccentBrush" Color="Orange"/>
 

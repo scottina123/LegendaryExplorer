@@ -28,6 +28,7 @@ namespace LegendaryExplorer.Misc
         private const string ModernDarkThemeUri = "/LegendaryExplorer;component/ModernDarkTheme.xaml";
         private const string LightThemeUri = "/LegendaryExplorer;component/LightTheme.xaml";
         private static readonly Dictionary<AppTheme, ResourceDictionary> ThemeDictionaries = new();
+        private static readonly HashSet<ResourceDictionary> SeenThemeDictionaries = new(ReferenceEqualityComparer.Instance);
         private static bool _isApplyingTheme;
         private static AppTheme? _lastAppliedTheme;
         private static ResourceDictionary _lastAppliedResources;
@@ -114,10 +115,13 @@ namespace LegendaryExplorer.Misc
                     FreezeResources(targetDictionary);
                 }
 
+                SeenThemeDictionaries.Add(targetDictionary);
+
                 foreach (ResourceDictionary oldTheme in mergedDictionaries
                              .Where(rd => rd != targetDictionary && IsThemeDictionary(rd))
                              .ToList())
                 {
+                    SeenThemeDictionaries.Add(oldTheme);
                     mergedDictionaries.Remove(oldTheme);
                     changedDictionaries = true;
                 }
@@ -167,6 +171,32 @@ namespace LegendaryExplorer.Misc
                     freezable.Freeze();
                 }
             }
+        }
+
+        internal static bool IsThemeStyle(object resourceKey, Style style)
+        {
+            if (resourceKey == null || style == null) return false;
+
+            foreach (ResourceDictionary dictionary in SeenThemeDictionaries)
+            {
+                if (ReferenceEquals(dictionary[resourceKey], style))
+                {
+                    return true;
+                }
+            }
+
+            if (Application.Current?.Resources is { } appResources)
+            {
+                foreach (ResourceDictionary dictionary in appResources.MergedDictionaries)
+                {
+                    if (IsThemeDictionary(dictionary) && ReferenceEquals(dictionary[resourceKey], style))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static string GetThemeUri(AppTheme theme) => theme switch
