@@ -10,7 +10,7 @@ using LegendaryExplorerCore.Unreal.ObjectInfo;
 namespace LegendaryExplorerCore.Packages
 {
     /// <summary>
-    /// Creates ready-to-use level actors (StaticMeshActor, InterpActor, Emitter, SFXPointOfInterest, and standalone lights)
+    /// Creates ready-to-use level actors (StaticMeshActor, InterpActor, Emitter, LensFlareSource, SFXPointOfInterest, and standalone lights)
     /// directly inside an <see cref="IMEPackage"/> with their standard components/modules and Level.Actors registration.
     /// </summary>
     public static class ActorCreator
@@ -48,6 +48,11 @@ namespace LegendaryExplorerCore.Packages
             game.IsMEGame()
             && IsSupportedLightActorClass(className)
             && GlobalUnrealObjectInfo.GetClassOrStructInfo(game, className) != null;
+
+        public static bool IsSupportedLensFlareSource(MEGame game) =>
+            game.IsMEGame()
+            && GlobalUnrealObjectInfo.GetClassOrStructInfo(game, "LensFlareSource") != null
+            && GlobalUnrealObjectInfo.GetClassOrStructInfo(game, "LensFlareComponent") != null;
         private const UnrealFlags.EObjectFlags NewActorFlags =
             UnrealFlags.EObjectFlags.Transactional |
             UnrealFlags.EObjectFlags.LoadForClient |
@@ -136,6 +141,48 @@ namespace LegendaryExplorerCore.Packages
                 new ObjectProperty(component, "ParticleSystemComponent"),
                 CommonStructs.Vector3Prop(location ?? Vector3.Zero, LocationPropertyName(pcc.Game)),
                 new NameProperty("Emitter", "Tag")
+            ]);
+
+            RegisterInLevelActorsIfRequested(actor, parent, addToLevelActors);
+            return actor;
+        }
+
+        public static ExportEntry CreateLensFlareSource(
+            IMEPackage pcc,
+            ExportEntry parent = null,
+            IEntry lensFlare = null,
+            Vector3? location = null,
+            bool addToLevelActors = true,
+            IEntry componentArchetype = null,
+            PackageCache cache = null)
+        {
+            ValidatePackage(pcc);
+            if (!IsSupportedLensFlareSource(pcc.Game))
+            {
+                throw new InvalidOperationException($"LensFlareSource is not available in {pcc.Game}.");
+            }
+
+            ExportEntry actor = CreateActorExport(pcc, "LensFlareSource", parent, cache);
+
+            byte[] preProp = StaticCollectionActor.CreateDefaultComponentPrePropBinary(pcc.Game, "LensFlareComponent");
+            ExportEntry component = ExportCreator.CreateExport(
+                pcc,
+                "LensFlareComponent",
+                "LensFlareComponent",
+                actor,
+                indexed: true,
+                createWithStack: false,
+                prePropBinary: preProp,
+                cache: cache);
+            component.ObjectFlags |= NewSubobjectFlags;
+            component.Archetype = componentArchetype
+                ?? TryGetOrAddDefaultSubobjectArchetype(pcc, "Engine", "LensFlareSource", "LensFlareComponent0", "LensFlareComponent");
+            component.WriteProperties([new ObjectProperty(lensFlare?.UIndex ?? 0, "Template")]);
+
+            actor.WriteProperties([
+                new ObjectProperty(component, "LensFlareComp"),
+                CommonStructs.Vector3Prop(location ?? Vector3.Zero, LocationPropertyName(pcc.Game)),
+                new NameProperty("LensFlareSource", "Tag")
             ]);
 
             RegisterInLevelActorsIfRequested(actor, parent, addToLevelActors);

@@ -264,6 +264,56 @@ public class ActorCreatorTests
         Assert.ThrowsExactly<ArgumentException>(() => ActorCreator.CreateLightActor(package, "NotALight"));
     }
 
+    [TestMethod]
+    [DataRow(MEGame.ME1)]
+    [DataRow(MEGame.ME2)]
+    [DataRow(MEGame.ME3)]
+    [DataRow(MEGame.LE2)]
+    [DataRow(MEGame.LE3)]
+    public void CreateLensFlareSourceAcrossSupportedGames(MEGame game)
+    {
+        GlobalTest.Init();
+
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage($"LensFlare_{game}.pcc", game);
+        ExportEntry levelExport = CreateEmptyLevel(package);
+        string expectedLocationProp = game.IsGame3() ? "location" : "Location";
+
+        Vector3 pos = new(12f, 34f, 56f);
+        ExportEntry flare = ActorCreator.CreateLensFlareSource(package, levelExport, location: pos);
+
+        Assert.AreEqual("LensFlareSource", flare.ClassName);
+        Assert.AreEqual(levelExport.UIndex, flare.idxLink);
+        Assert.IsTrue(flare.HasStack);
+        Assert.AreEqual(-1, flare.NetIndex);
+        Assert.AreEqual(flare.Class.UIndex, StateFrame.FromExport(flare).StateNode);
+        Assert.AreEqual("LensFlareSource", flare.GetProperty<NameProperty>("Tag")?.Value.Name);
+        Assert.AreEqual(pos, CommonStructs.GetVector3(flare.GetProperty<StructProperty>(expectedLocationProp)));
+
+        ExportEntry component = flare.GetProperty<ObjectProperty>("LensFlareComp").ResolveToEntry(package) as ExportEntry;
+        Assert.IsNotNull(component);
+        Assert.AreEqual(flare.UIndex, component.idxLink);
+        Assert.AreEqual("LensFlareComponent", component.ClassName);
+        Assert.AreEqual(-1, component.NetIndex);
+        Assert.AreEqual("Engine.Default__LensFlareSource.LensFlareComponent0", component.Archetype?.InstancedFullPath);
+        Assert.IsNotNull(component.GetProperty<ObjectProperty>("Template"));
+
+        Level levelBin = ObjectBinary.From<Level>(levelExport);
+        CollectionAssert.Contains(levelBin.Actors, flare.UIndex);
+        Assert.IsNull(package.FindExport("Engine"), "Engine should be imported as a Package import, not created as an export.");
+    }
+
+    [TestMethod]
+    public void CreateLensFlareSourceThrowsInLE1()
+    {
+        GlobalTest.Init();
+
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("LensFlare_LE1.pcc", MEGame.LE1);
+        ExportEntry levelExport = CreateEmptyLevel(package);
+
+        Assert.IsFalse(ActorCreator.IsSupportedLensFlareSource(MEGame.LE1));
+        Assert.ThrowsExactly<InvalidOperationException>(() => ActorCreator.CreateLensFlareSource(package, levelExport));
+    }
+
     private static ExportEntry CreateEmptyLevel(IMEPackage package)
     {
         ExportEntry world = package.CreateExport("TheWorld", "World", indexed: false);

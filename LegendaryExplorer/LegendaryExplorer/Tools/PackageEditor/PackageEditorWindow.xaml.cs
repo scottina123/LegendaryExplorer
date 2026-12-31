@@ -604,6 +604,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
         public ICommand CreateStaticMeshActorCommand { get; set; }
         public ICommand CreateInterpActorCommand { get; set; }
         public ICommand CreateEmitterCommand { get; set; }
+        public ICommand CreateLensFlareSourceCommand { get; set; }
         public ICommand CreatePointOfInterestCommand { get; set; }
         public ICommand CreateLightActorCommand { get; set; }
         public ICommand CreateStaticMeshCollectionActorCommand { get; set; }
@@ -737,6 +738,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             CreateStaticMeshActorCommand = new GenericCommand(() => CreateActorInPackage("StaticMeshActor"), IsLoadedPackageME);
             CreateInterpActorCommand = new GenericCommand(() => CreateActorInPackage("InterpActor"), IsLoadedPackageME);
             CreateEmitterCommand = new GenericCommand(() => CreateActorInPackage("Emitter"), IsLoadedPackageME);
+            CreateLensFlareSourceCommand = new GenericCommand(() => CreateActorInPackage("LensFlareSource"), () => Pcc != null && ActorCreator.IsSupportedLensFlareSource(Pcc.Game));
             CreatePointOfInterestCommand = new GenericCommand(() => CreateActorInPackage("SFXPointOfInterest"), () => Pcc != null && Pcc.Game.IsGame3());
             CreateLightActorCommand = new RelayCommand(
                 param =>
@@ -1482,6 +1484,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
             {
                 return false;
             }
+            if (className == "LensFlareSource" && !ActorCreator.IsSupportedLensFlareSource(Pcc.Game))
+            {
+                return false;
+            }
 
             ExportEntry parent = ResolveLevelActorParent(explicitParent);
             bool addToLevelActors = parent?.ClassName == "Level";
@@ -1509,6 +1515,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         parent,
                         addToLevelActors: addToLevelActors,
                         componentArchetype: Tools.LevelEditor.ActorCreation.TryResolveActorSubobjectArchetype(Pcc, "Emitter", componentProperty: "ParticleSystemComponent", cache: cache),
+                        cache: cache),
+                    "LensFlareSource" => ActorCreator.CreateLensFlareSource(
+                        Pcc,
+                        parent,
+                        addToLevelActors: addToLevelActors,
+                        componentArchetype: Tools.LevelEditor.ActorCreation.TryResolveActorSubobjectArchetype(Pcc, "LensFlareSource", componentProperty: "LensFlareComp", cache: cache),
                         cache: cache),
                     "SFXPointOfInterest" => ActorCreator.CreatePointOfInterest(
                         Pcc,
