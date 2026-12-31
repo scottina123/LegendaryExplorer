@@ -959,12 +959,35 @@ public partial class AnimationPreviewExportLoader : ExportLoaderControl
             ? PreviewActorModelDefaults.NoneMeshName
             : currentText;
 
+        StringSelectorMeshSource ResolvePreviewSource(string choice)
+        {
+            if (string.IsNullOrEmpty(choice)
+                || string.Equals(choice, PreviewActorModelDefaults.NoneMeshName, StringComparison.Ordinal)
+                || string.Equals(choice, BrowsePackageOption, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (localMeshMap.TryGetValue(choice, out ExportEntry localExport))
+            {
+                return new StringSelectorMeshSource(LocalExport: localExport);
+            }
+
+            if (dbMeshMap.TryGetValue(choice, out PreviewMeshSource dbSource) && !dbSource.IsNone)
+            {
+                return new StringSelectorMeshSource(FilePath: dbSource.FilePath, UIndex: dbSource.UIndex);
+            }
+
+            return null;
+        }
+
         string selected = StringSelectorDialog.GetValue(
             this,
             $"Select the preview actor {component.ToString().ToLowerInvariant()} model.",
             $"Select {component} Model",
             choices,
-            defaultSelection);
+            defaultSelection,
+            meshPreviewResolver: ResolvePreviewSource);
 
         if (string.IsNullOrEmpty(selected))
         {

@@ -1,14 +1,23 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Threading.Tasks;
+using System.Windows;
+using LegendaryExplorer.Dialogs;
+using LegendaryExplorer.Tools.AssetDatabase;
+using LegendaryExplorer.Tools.LevelEditor.Scene3D;
+using LegendaryExplorer.Tools.PackageEditor;
 using LegendaryExplorer.UserControls.ExportLoaderControls;
+using LegendaryExplorer.UserControls.ExportLoaderControls.ScriptEditor.IDE;
 using LegendaryExplorer.UserControls.SharedToolControls;
 using LegendaryExplorerCore;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using SkeletalMesh = LegendaryExplorerCore.Unreal.BinaryConverters.SkeletalMesh;
 
 namespace LegendaryExplorer.Tests.UserControls;
 
@@ -316,6 +325,241 @@ public class GesturePreviewTimelineTests
 
         Assert.AreEqual(0, start, 0.0001f);
         Assert.AreEqual(2.5f, end, 0.0001f);
+    }
+
+    [TestMethod]
+    public void FindDefaultMeshSelectsMirandaFromOfficialDlcOverTaliFallback()
+    {
+        var db = new AssetDB(
+            MEGame.LE3,
+            DateTime.UtcNow.ToString("O"),
+            AssetDatabaseWindow.dbCurrentBuild,
+            [
+                new FileNameDirKeyPair("BioH_Exp3_Miranda_0.pcc", 1),
+                new FileNameDirKeyPair("BioH_Tali_00.pcc", 2),
+                new FileNameDirKeyPair("BioH_Miranda_Mod.pcc", 3),
+            ],
+            ["Unknown", "DLC_EXP_Pack003_Base", "BioGame", "DLC_MOD_Custom"]);
+
+        var mirandaBody = new MeshRecord(PreviewActorModelDefaults.BodyMeshName, true, false, 0);
+        mirandaBody.Usages.Add(new MeshUsage(2, 10, true));
+        mirandaBody.Usages.Add(new MeshUsage(0, 2275, false));
+
+        var taliBody = new MeshRecord("QRN_ARM_TLIa_MDL", true, false, 0);
+        taliBody.Usages.Add(new MeshUsage(1, 50, false));
+
+        MeshRecord chosen = PreviewActorModelDefaults.FindDefaultMesh(
+            [taliBody, mirandaBody], db, PreviewActorModelComponent.Body, MEGame.LE3);
+        Assert.AreSame(mirandaBody, chosen,
+            "Miranda's body in official DLC (DLC_EXP_Pack003_Base) must be chosen over the Tali fallback.");
+
+        List<MeshUsage> orderedUsages = PreviewActorModelDefaults.GetUsages(mirandaBody, db, baseGameOnly: false).ToList();
+        Assert.AreEqual(0, orderedUsages[0].FileKey, "Official DLC usage must be preferred ahead of mod usages.");
+        Assert.AreEqual(2, orderedUsages[1].FileKey);
+    }
+
+    [STATestMethod]
+    public void StringSelectorDialogShowsMeshPreviewPaneOnlyWhenResolverProvided()
+    {
+        EnsureApplicationResources();
+        using IMEPackage pkg = MEPackageHandler.CreateMemoryEmptyPackage("StringSelectorPreviewTest.pcc", MEGame.LE3);
+        ExportEntry skelMesh = CreateMinimalSkeletalMesh(pkg, "HMF_ARM_MIRa_MDL");
+
+        ConstructorInfo ctor = typeof(StringSelectorDialog).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+        FieldInfo meshPreviewField = typeof(StringSelectorDialog).GetField("_meshPreview", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        // Without resolver: no MeshRenderer created and preview pane stays collapsed
+        var plainItems = new[] { new StringSelectorItem("A", "A"), new StringSelectorItem("B", "B") };
+        var plainDlg = (StringSelectorDialog)ctor.Invoke([null, "Pick", "Plain", plainItems, "A", false, null]);
+        Assert.IsNull(meshPreviewField.GetValue(plainDlg), "Plain StringSelectorDialog must not instantiate MeshRenderer.");
+        Assert.AreEqual(Visibility.Collapsed, ((UIElement)plainDlg.FindName("MeshPreviewPane")).Visibility);
+
+        // With resolver: MeshRenderer is created in the right pane and loads/unloads on selection
+        Func<string, StringSelectorMeshSource> resolver = name =>
+            name == "HMF_ARM_MIRa_MDL" ? new StringSelectorMeshSource(LocalExport: skelMesh) : null;
+        var meshItems = new[]
+        {
+            new StringSelectorItem(PreviewActorModelDefaults.NoneMeshName, PreviewActorModelDefaults.NoneMeshName),
+            new StringSelectorItem("HMF_ARM_MIRa_MDL", "HMF_ARM_MIRa_MDL"),
+        };
+        var previewDlg = (StringSelectorDialog)ctor.Invoke([null, "Pick mesh", "Select Body Model", meshItems, "HMF_ARM_MIRa_MDL", false, resolver]);
+        try
+        {
+            Assert.IsNotNull(meshPreviewField.GetValue(previewDlg), "Mesh-preview StringSelectorDialog must create a MeshRenderer.");
+            Assert.AreEqual(Visibility.Visible, ((UIElement)previewDlg.FindName("MeshPreviewPane")).Visibility);
+            Assert.AreEqual(Visibility.Visible, ((UIElement)previewDlg.FindName("PreviewSplitter")).Visibility);
+
+            MethodInfo updatePreview = typeof(StringSelectorDialog).GetMethod("UpdateMeshPreviewAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var loadTask = (Task)updatePreview.Invoke(previewDlg, ["HMF_ARM_MIRa_MDL", 0])!;
+            loadTask.GetAwaiter().GetResult();
+            var renderer = (MeshRenderer)meshPreviewField.GetValue(previewDlg)!;
+            Assert.AreSame(skelMesh, renderer.CurrentLoadedExport);
+
+            var clearTask = (Task)updatePreview.Invoke(previewDlg, [PreviewActorModelDefaults.NoneMeshName, 0])!;
+            clearTask.GetAwaiter().GetResult();
+            Assert.IsNull(renderer.CurrentLoadedExport);
+        }
+        finally
+        {
+            MethodInfo closing = typeof(StringSelectorDialog).GetMethod("Window_Closing", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            closing.Invoke(previewDlg, [previewDlg, new System.ComponentModel.CancelEventArgs()]);
+            Assert.IsNull(meshPreviewField.GetValue(previewDlg));
+        }
+    }
+
+    [STATestMethod]
+    public void GesturePreviewLoaderRegressionChecks()
+    {
+        EnsureApplicationResources();
+        CanParseAndLoadExportHandleNullAndDeferHiddenD3DInit();
+        SameGameTrackSwitchPreservesLoadedPreviewMeshAndAnimTimeTracksActiveItem();
+        NonFinitePlaybackSettingsAreSanitized();
+    }
+
+    private static void CanParseAndLoadExportHandleNullAndDeferHiddenD3DInit()
+    {
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("GesturePreviewNullTest.pcc", MEGame.LE3);
+        ExportEntry track = package.CreateExport("BioEvtSysTrackGesture_0", "BioEvtSysTrackGesture", indexed: false);
+
+        using var loader = new GesturePreviewExportLoader();
+        Assert.IsFalse(loader.CanParse(null));
+        Assert.IsTrue(loader.CanParse(track));
+
+        loader.LoadExport(track);
+        Assert.AreSame(track, loader.CurrentLoadedExport);
+
+        FieldInfo initiallyLoadedField = typeof(SceneRenderControl).GetField("InitiallyLoaded",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.IsFalse((bool)initiallyLoadedField.GetValue(loader.AnimPreviewControl.SceneViewer)!,
+            "Hidden GesturePreviewExportLoader must not initialize D3D resources before becoming visible.");
+
+        loader.LoadExport(null);
+        Assert.IsNull(loader.CurrentLoadedExport);
+    }
+
+    private static void SameGameTrackSwitchPreservesLoadedPreviewMeshAndAnimTimeTracksActiveItem()
+    {
+        using IMEPackage package = MEPackageHandler.CreateMemoryEmptyPackage("GestureReuseMeshTest.pcc", MEGame.LE3);
+        ExportEntry trackA = package.CreateExport("BioEvtSysTrackGesture_A", "BioEvtSysTrackGesture", indexed: false);
+        ExportEntry trackB = package.CreateExport("BioEvtSysTrackGesture_B", "BioEvtSysTrackGesture", indexed: false);
+        ExportEntry meshExport = CreateMinimalSkeletalMesh(package, "PreviewBody");
+
+        using var loader = new GesturePreviewExportLoader();
+        SceneRenderControl viewport = loader.AnimPreviewControl.SceneViewer;
+        var nativeLoaded = typeof(SceneRenderControl)
+            .GetMethod("SceneRenderControl_Loaded", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .CreateDelegate<RoutedEventHandler>(viewport);
+        viewport.Loaded -= nativeLoaded;
+        viewport.Context.CreateResources();
+        viewport.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent, viewport));
+
+        loader.AnimPreviewControl.LoadSkeletalMesh(meshExport);
+        typeof(GesturePreviewExportLoader)
+            .GetField("_loadedMeshGame", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(loader, MEGame.LE3);
+        SkeletalMesh loadedBefore = loader.AnimPreviewControl.CurrentMesh;
+        Assert.IsNotNull(loadedBefore);
+
+        loader.LoadExport(trackA);
+        Assert.AreSame(loadedBefore, loader.AnimPreviewControl.CurrentMesh,
+            "Loading a gesture track in the same game must reuse the already-loaded preview mesh.");
+
+        loader.LoadExport(trackB);
+        Assert.AreSame(loadedBefore, loader.AnimPreviewControl.CurrentMesh,
+            "Switching between gesture tracks in the same game must preserve the loaded preview mesh.");
+
+        // Verify zero-allocation AnimTimeChanged selects highest Time <= t with lowest SlotOrder
+        var item0 = new GesturePreviewExportLoader.GestureAnimationItem { GestureIndex = 0, Time = 0.5f, SlotOrder = 1, SlotName = "Gesture" };
+        var item1Pose = new GesturePreviewExportLoader.GestureAnimationItem { GestureIndex = 1, Time = 2.0f, SlotOrder = 0, SlotName = "Pose" };
+        var item1Gesture = new GesturePreviewExportLoader.GestureAnimationItem { GestureIndex = 1, Time = 2.0f, SlotOrder = 1, SlotName = "Gesture" };
+        typeof(GesturePreviewExportLoader)
+            .GetField("_animations", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(loader, new List<GesturePreviewExportLoader.GestureAnimationItem> { item0, item1Pose, item1Gesture });
+
+        MethodInfo onTimeChanged = typeof(GesturePreviewExportLoader)
+            .GetMethod("AnimPreviewControl_AnimTimeChanged", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        onTimeChanged.Invoke(loader, [1.0f]);
+        Assert.AreSame(item0, loader.SelectedAnimation);
+
+        onTimeChanged.Invoke(loader, [2.5f]);
+        Assert.AreSame(item1Pose, loader.SelectedAnimation);
+    }
+
+    private static void NonFinitePlaybackSettingsAreSanitized()
+    {
+        var props = new PropertyCollection
+        {
+            new FloatProperty(float.NaN, "fPlayRate"),
+            new FloatProperty(float.NaN, "fStartOffset"),
+            new FloatProperty(-3f, "fEndOffset"),
+            new FloatProperty(float.PositiveInfinity, "fWeight"),
+            new FloatProperty(float.NaN, "fTransBlendTime"),
+        };
+
+        MethodInfo readSettings = typeof(GesturePreviewExportLoader)
+            .GetMethod("ReadPlaybackSettings", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var settings = (GesturePreviewExportLoader.GesturePlaybackSettings)readSettings.Invoke(
+            null, [props, float.NaN, -1f])!;
+
+        Assert.IsTrue(float.IsFinite(settings.PlayRate) && settings.PlayRate > 0f);
+        Assert.AreEqual(0f, settings.StartOffset);
+        Assert.AreEqual(0f, settings.EndOffset);
+        Assert.AreEqual(0f, settings.StartBlendDuration);
+        Assert.AreEqual(0f, settings.EndBlendDuration);
+        Assert.AreEqual(0f, settings.Weight);
+        Assert.AreEqual(0f, settings.TransitionBlendTime);
+    }
+
+    private static void EnsureApplicationResources()
+    {
+        typeof(Application).GetField("_resourceAssembly", BindingFlags.Static | BindingFlags.NonPublic)!
+            .SetValue(null, typeof(PackageEditorWindow).Assembly);
+        _ = Application.Current ?? new Application();
+        Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        if (Application.Current.Resources.Count == 0)
+        {
+            Application.Current.Resources = (ResourceDictionary)Application.LoadComponent(
+                new Uri("/LegendaryExplorer;component/AppResources.xaml", UriKind.Relative));
+        }
+        SyntaxInfo.LoadFromSettings();
+    }
+
+    private static ExportEntry CreateMinimalSkeletalMesh(IMEPackage package, string name)
+    {
+        ExportEntry export = package.CreateExport(name, "SkeletalMesh", indexed: false);
+        GPUSkinVertex MakeVertex(Vector3 pos) => new()
+        {
+            Position = pos,
+            TangentX = (PackedNormal)new Vector4(1, 0, 0, 1),
+            TangentZ = (PackedNormal)new Vector4(0, 0, 1, -1),
+            InfluenceWeights = new Influences(255, 0, 0, 0),
+            UV = Vector2.Zero,
+        };
+        var binary = SkeletalMesh.Create();
+        binary.RefSkeleton = [new MeshBone { Name = "root", Orientation = Quaternion.Identity, ParentIndex = 0 }];
+        binary.LODModels =
+        [
+            new StaticLODModel
+            {
+                Sections = [],
+                IndexBuffer = [0, 1, 2],
+                ShadowIndices = [],
+                ActiveBoneIndices = [0],
+                ShadowTriangleDoubleSided = [],
+                Chunks = [new SkelMeshChunk { RigidVertices = [], SoftVertices = [], BoneMap = [0], NumSoftVertices = 3, MaxBoneInfluences = 1 }],
+                NumVertices = 3,
+                Edges = [],
+                RequiredBones = [0],
+                RawPointIndices = [],
+                VertexBufferGPUSkin = new SkeletalMeshVertexBuffer
+                {
+                    NumTexCoords = 1,
+                    VertexData = [MakeVertex(Vector3.UnitX), MakeVertex(Vector3.UnitY), MakeVertex(Vector3.UnitZ)],
+                },
+            },
+        ];
+        export.WriteBinary(binary);
+        return export;
     }
 
     private static ExportEntry CreateAnimation(IMEPackage package, string name, float duration)

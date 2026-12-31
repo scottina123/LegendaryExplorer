@@ -227,9 +227,13 @@ namespace LegendaryExplorer.Dialogs
             {
                 _selectedAnimationSource = value;
                 OnPropertyChanged();
-                if (SelectedAnimation != null)
+                if (SelectedAnimation != null && value != null)
                 {
                     LoadAnimationPreview(SelectedAnimation, AnimPreviewControl);
+                }
+                else
+                {
+                    ClearAnimationPreview();
                 }
             }
         }
@@ -323,9 +327,13 @@ namespace LegendaryExplorer.Dialogs
             {
                 _selectedAmbPerfSource = value;
                 OnPropertyChanged();
-                if (SelectedAmbPerf != null)
+                if (SelectedAmbPerf != null && value != null)
                 {
                     LoadAmbPerfPreview(SelectedAmbPerf);
+                }
+                else
+                {
+                    ClearAmbPerfPreview();
                 }
             }
         }
@@ -472,7 +480,16 @@ namespace LegendaryExplorer.Dialogs
         private IMEPackage _ambPerfPreviewPcc;
         private IMEPackage _gestureTrackPreviewPcc;
         private IMEPackage _favoriteGestureTrackPreviewPcc;
+        private GestureTrackSourceOption _loadedFavoriteGestureTrackSource;
         private readonly PackageCache _ambPerfPreviewPackageCache = new();
+        private readonly PackageCache _previewMeshPackageCache = new();
+        private readonly Dictionary<PreviewActorModelComponent, MeshRecord> _selectedAnimPreviewMeshes = [];
+        private readonly Dictionary<PreviewActorModelComponent, MeshRecord> _selectedAmbPerfPreviewMeshes = [];
+        private List<AmbPerfStep> _ambPerfPreviewQueue;
+        private int _ambPerfPreviewStepIndex;
+        private int _ambPerfPreviewVersion;
+        private int _ambPerfPreviewZeroDurationSteps;
+        private bool _isClosing;
         private List<MeshRecord> _skeletonMeshes;
         private bool _updatingPreviewModels;
         private GesturePreviewExportLoader _favoriteGestureTrackPreviewControl;
@@ -505,6 +522,9 @@ namespace LegendaryExplorer.Dialogs
 
             InitializeComponent();
             CustomWindowChrome.ApplyCustomChrome(this);
+            AnimPreviewControl.SceneViewer.ResourcesCreated += AnimPreviewControl_ResourcesCreated;
+            AmbPerfPreviewControl.SceneViewer.ResourcesCreated += AmbPerfPreviewControl_ResourcesCreated;
+            MainTabControl.SelectionChanged += MainTabControl_SelectionChanged;
 
             TargetExportInfo = $"Target: {gestureTrackExport.InstancedFullPath} (UIndex {gestureTrackExport.UIndex}) in {Path.GetFileName(_pcc.FilePath)}";
 
@@ -716,6 +736,8 @@ namespace LegendaryExplorer.Dialogs
             _resolvedFilePaths.Clear();
             _allAnimations = [];
             _skeletonMeshes = [];
+            _selectedAnimPreviewMeshes.Clear();
+            _selectedAmbPerfPreviewMeshes.Clear();
             SelectedAnimation = null;
             AvailableAnimationSources.ClearEx();
             SelectedAnimationSource = null;
@@ -723,7 +745,8 @@ namespace LegendaryExplorer.Dialogs
             PreviewMeshTextBox.Clear();
             PreviewHeadMeshTextBox.Clear();
             PreviewHairMeshTextBox.Clear();
-            AnimPreviewControl.ClearAnimation();
+            ClearAnimationPreview();
+            AnimPreviewControl.Clear();
             _allGestureTracks = [];
             _gestureTrackTlkValues = [];
             _hasLoadedGestureTrackTlkValues = false;
@@ -732,6 +755,9 @@ namespace LegendaryExplorer.Dialogs
             AvailableGestureTrackSources.ClearEx();
             SelectedGestureTrackSource = null;
             FilteredGestureTracks.ClearEx();
+            GestureTrackPreviewControl?.UnloadExport();
+            _gestureTrackPreviewPcc?.Dispose();
+            _gestureTrackPreviewPcc = null;
 
             if (UsesDefaultPoseSetTarget)
             {
@@ -743,8 +769,11 @@ namespace LegendaryExplorer.Dialogs
                 AmbPerfMeshTextBox.Clear();
                 AmbPerfHeadMeshTextBox.Clear();
                 AmbPerfHairMeshTextBox.Clear();
-                AmbPerfPreviewControl.ClearAnimation();
+                ClearAmbPerfPreview();
+                AmbPerfPreviewControl.Clear();
             }
+
+            _previewMeshPackageCache.ReleasePackages();
         }
 
         private async Task LoadDatabaseAsync()
@@ -991,8 +1020,7 @@ namespace LegendaryExplorer.Dialogs
             if (SourceGameComboBox.SelectedItem is MEGame game && game != _selectedAnimSourceGame)
             {
                 _selectedAnimSourceGame = game;
-                SelectedAnimation = null;
-                AnimPreviewControl.ClearAnimation();
+                ClearLoadedAnimationDatabaseState();
                 _ = LoadDatabaseAsync();
             }
         }
@@ -1234,6 +1262,82 @@ namespace LegendaryExplorer.Dialogs
 
         #region Animation Import
 
+        private static bool IsPreviewViewportReady(AnimationPreviewControl previewControl) =>
+            previewControl?.SceneViewer?.Context is { IsReady: true };
+
+        private static string GetPreviewErrorText(AnimationPreviewControl previewControl) =>
+            (previewControl?.SceneViewer?.Context as LegendaryExplorer.Tools.LevelEditor.Scene3D.MeshRenderContext)?.ErrorText;
+
+        private Dictionary<PreviewActorModelComponent, MeshRecord> GetSelectedMeshMap(AnimationPreviewControl previewControl) =>
+            ReferenceEquals(previewControl, AmbPerfPreviewControl)
+                ? _selectedAmbPerfPreviewMeshes
+                : _selectedAnimPreviewMeshes;
+
+        private void AnimPreviewControl_ResourcesCreated(object sender, EventArgs e)
+        {
+            if (_isClosing || _db == null)
+            {
+                return;
+            }
+
+            if (AnimPreviewControl.CurrentMesh == null)
+            {
+                ApplySelectedPreviewMeshes(AnimPreviewControl, baseGameOnly: false);
+            }
+
+            if (SelectedAnimation != null && SelectedAnimationSource != null)
+            {
+                LoadAnimationPreview(SelectedAnimation, AnimPreviewControl);
+            }
+        }
+
+        private void AmbPerfPreviewControl_ResourcesCreated(object sender, EventArgs e)
+        {
+            if (_isClosing || _db == null)
+            {
+                return;
+            }
+
+            if (AmbPerfPreviewControl.CurrentMesh == null)
+            {
+                ApplySelectedPreviewMeshes(AmbPerfPreviewControl, baseGameOnly: false);
+            }
+
+            if (SelectedAmbPerf != null && SelectedAmbPerfSource != null)
+            {
+                LoadAmbPerfPreview(SelectedAmbPerf);
+            }
+        }
+
+        private void MainTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!ReferenceEquals(e.OriginalSource, MainTabControl) || _isClosing)
+            {
+                return;
+            }
+
+            if (!ReferenceEquals(MainTabControl.SelectedItem, ImportAnimationTab))
+            {
+                AnimPreviewControl?.Pause();
+            }
+
+            if (!ReferenceEquals(MainTabControl.SelectedItem, AmbPerfTab))
+            {
+                StopAmbPerfPreviewPlayback(pauseControl: true);
+            }
+            else if (_db != null && IsPreviewViewportReady(AmbPerfPreviewControl))
+            {
+                if (AmbPerfPreviewControl.CurrentMesh == null)
+                {
+                    ApplySelectedPreviewMeshes(AmbPerfPreviewControl, baseGameOnly: false);
+                }
+                if (SelectedAmbPerf != null && SelectedAmbPerfSource != null)
+                {
+                    LoadAmbPerfPreview(SelectedAmbPerf);
+                }
+            }
+        }
+
         private void PreviewMesh_Select_Click(object sender, RoutedEventArgs e)
         {
             SelectPreviewMesh(sender, AnimPreviewControl, PreviewMeshTextBox, PreviewHeadMeshTextBox, PreviewHairMeshTextBox);
@@ -1241,31 +1345,70 @@ namespace LegendaryExplorer.Dialogs
 
         private void SelectPreviewMesh(object sender, AnimationPreviewControl previewControl, params TextBox[] textBoxes)
         {
-            if (_updatingPreviewModels || sender is not Button { Tag: string componentName }
+            if (_updatingPreviewModels || _db == null || _skeletonMeshes == null
+                || sender is not Button { Tag: string componentName }
                 || !Enum.TryParse(componentName, out PreviewActorModelComponent component)) return;
-            MeshRecord mesh = PreviewActorModelDefaults.SelectMesh(this, _skeletonMeshes, component, textBoxes[(int)component].Text);
+            MeshRecord mesh = PreviewActorModelDefaults.SelectMesh(this, _skeletonMeshes, component, textBoxes[(int)component].Text,
+                PreviewActorModelDefaults.CreateMeshPreviewResolver(_skeletonMeshes, _db, GetFilePath));
             if (mesh is null) return;
+
+            Dictionary<PreviewActorModelComponent, MeshRecord> selectedMap = GetSelectedMeshMap(previewControl);
             textBoxes[(int)component].Text = mesh.MeshName;
-            if (PreviewActorModelDefaults.IsNone(mesh)) previewControl.ClearSkeletalMesh(component);
-            else LoadPreviewMesh(mesh, previewControl, component);
+            if (PreviewActorModelDefaults.IsNone(mesh))
+            {
+                selectedMap.Remove(component);
+                previewControl.ClearSkeletalMesh(component);
+            }
+            else
+            {
+                selectedMap[component] = mesh;
+                if (IsPreviewViewportReady(previewControl))
+                {
+                    LoadPreviewMesh(mesh, previewControl, component);
+                    if (component == PreviewActorModelComponent.Body)
+                    {
+                        if (ReferenceEquals(previewControl, AmbPerfPreviewControl) && SelectedAmbPerf != null)
+                        {
+                            LoadAmbPerfPreview(SelectedAmbPerf);
+                        }
+                        else if (ReferenceEquals(previewControl, AnimPreviewControl) && SelectedAnimation != null)
+                        {
+                            LoadAnimationPreview(SelectedAnimation, AnimPreviewControl);
+                        }
+                    }
+                }
+            }
         }
 
-        private void ResetPreviewModels_Click(object sender, RoutedEventArgs e) =>
+        private void ResetPreviewModels_Click(object sender, RoutedEventArgs e)
+        {
             ResetPreviewModels(AnimPreviewControl, PreviewMeshTextBox, PreviewHeadMeshTextBox,
                 PreviewHairMeshTextBox, _selectedAnimSourceGame);
+            if (SelectedAnimation != null && IsPreviewViewportReady(AnimPreviewControl))
+            {
+                LoadAnimationPreview(SelectedAnimation, AnimPreviewControl);
+            }
+        }
 
-        private void ResetAmbPerfModels_Click(object sender, RoutedEventArgs e) =>
+        private void ResetAmbPerfModels_Click(object sender, RoutedEventArgs e)
+        {
             ResetPreviewModels(AmbPerfPreviewControl, AmbPerfMeshTextBox, AmbPerfHeadMeshTextBox,
                 AmbPerfHairMeshTextBox, _selectedAnimSourceGame);
+            if (SelectedAmbPerf != null && IsPreviewViewportReady(AmbPerfPreviewControl))
+            {
+                LoadAmbPerfPreview(SelectedAmbPerf);
+            }
+        }
 
         private void ResetPreviewModels(AnimationPreviewControl previewControl, TextBox bodyTextBox,
             TextBox headTextBox, TextBox hairTextBox, MEGame game)
         {
-            if (_db is null)
+            if (_db is null || _skeletonMeshes is null)
             {
                 return;
             }
 
+            Dictionary<PreviewActorModelComponent, MeshRecord> selectedMap = GetSelectedMeshMap(previewControl);
             _updatingPreviewModels = true;
             try
             {
@@ -1276,17 +1419,45 @@ namespace LegendaryExplorer.Dialogs
                     textBoxes[(int)component].Text = mesh?.MeshName ?? PreviewActorModelDefaults.NoneMeshName;
                     if (mesh is not null)
                     {
-                        LoadPreviewMesh(mesh, previewControl, component, true);
+                        selectedMap[component] = mesh;
                     }
                     else
                     {
-                        previewControl.ClearSkeletalMesh(component);
+                        selectedMap.Remove(component);
                     }
+                }
+
+                // Only upload GPU meshes if this viewport has already initialized D3D resources;
+                // hidden tabs load their selected meshes automatically in ResourcesCreated.
+                if (IsPreviewViewportReady(previewControl))
+                {
+                    ApplySelectedPreviewMeshes(previewControl, baseGameOnly: false);
                 }
             }
             finally
             {
                 _updatingPreviewModels = false;
+            }
+        }
+
+        private void ApplySelectedPreviewMeshes(AnimationPreviewControl previewControl, bool baseGameOnly)
+        {
+            if (_db == null || !IsPreviewViewportReady(previewControl))
+            {
+                return;
+            }
+
+            Dictionary<PreviewActorModelComponent, MeshRecord> selectedMap = GetSelectedMeshMap(previewControl);
+            foreach (PreviewActorModelComponent component in Enum.GetValues<PreviewActorModelComponent>())
+            {
+                if (selectedMap.TryGetValue(component, out MeshRecord mesh) && mesh is not null && !PreviewActorModelDefaults.IsNone(mesh))
+                {
+                    LoadPreviewMesh(mesh, previewControl, component, baseGameOnly);
+                }
+                else
+                {
+                    previewControl.ClearSkeletalMesh(component);
+                }
             }
         }
 
@@ -1296,31 +1467,52 @@ namespace LegendaryExplorer.Dialogs
         private void LoadPreviewMesh(MeshRecord meshRecord, AnimationPreviewControl previewControl,
             PreviewActorModelComponent component = PreviewActorModelComponent.Body, bool baseGameOnly = false)
         {
-            if (meshRecord == null || !meshRecord.Usages.Any()) return;
-
-            string filePath = null;
-            int uIndex = 0;
-            foreach (var (fileKey, tempUIndex, _) in PreviewActorModelDefaults.GetUsages(meshRecord, _db, baseGameOnly))
+            if (_db == null || !IsPreviewViewportReady(previewControl))
             {
-                filePath = GetFilePath(fileKey);
-                if (filePath != null)
-                {
-                    uIndex = tempUIndex;
-                    break;
-                }
-            }
-
-            if (filePath == null)
-            {
-                previewControl.Clear();
                 return;
             }
 
-            using var meshPackage = MEPackageHandler.OpenMEPackage(filePath);
-            if (meshPackage.IsUExport(uIndex))
+            if (meshRecord == null || !meshRecord.Usages.Any())
             {
-                previewControl.LoadSkeletalMesh(component, meshPackage.GetUExport(uIndex));
+                previewControl.ClearSkeletalMesh(component);
+                return;
             }
+
+            foreach (var (fileKey, uIndex, _) in PreviewActorModelDefaults.GetUsages(meshRecord, _db, baseGameOnly))
+            {
+                string filePath = GetFilePath(fileKey);
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    // Keep mesh packages cached while the preview uses them so co-located Body/Head/Hair
+                    // open the PCC once and In-Game Shaders never read from a disposed package.
+                    IMEPackage meshPackage = _previewMeshPackageCache.GetCachedPackage(filePath, true);
+                    if (meshPackage != null && meshPackage.TryGetUExport(uIndex, out ExportEntry meshExport)
+                        && meshExport.ClassName == "SkeletalMesh")
+                    {
+                        previewControl.LoadSkeletalMesh(component, meshExport);
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Could not load preview mesh '{meshRecord.MeshName}' from '{filePath}': {ex.Message}");
+                }
+            }
+
+            // Clear only the failed component slot (never wipe Body when Head/Hair cannot be resolved).
+            previewControl.ClearSkeletalMesh(component);
+        }
+
+        private void ClearAnimationPreview()
+        {
+            AnimPreviewControl?.ClearAnimation();
+            _animPreviewPcc?.Dispose();
+            _animPreviewPcc = null;
         }
 
         /// <summary>
@@ -1330,23 +1522,48 @@ namespace LegendaryExplorer.Dialogs
         {
             if (anim == null || !anim.Usages.Any())
             {
-                previewControl.ClearAnimation();
+                ClearAnimationPreview();
                 return;
+            }
+
+            if (!IsPreviewViewportReady(previewControl))
+            {
+                return;
+            }
+
+            if (previewControl.CurrentMesh == null)
+            {
+                ApplySelectedPreviewMeshes(previewControl, baseGameOnly: false);
             }
 
             if (!TryResolveAnimationSource(anim, out string filePath, out int animUIndex, ReferenceEquals(anim, SelectedAnimation) ? SelectedAnimationSource : null))
             {
-                previewControl.ClearAnimation();
+                ClearAnimationPreview();
                 return;
             }
 
             _animPreviewPcc?.Dispose();
-            _animPreviewPcc = MEPackageHandler.OpenMEPackage(filePath);
-
-            if (_animPreviewPcc.IsUExport(animUIndex))
+            _animPreviewPcc = null;
+            try
             {
-                previewControl.LoadAnimSequence(_animPreviewPcc.GetUExport(animUIndex));
-                previewControl.Play();
+                _animPreviewPcc = MEPackageHandler.OpenMEPackage(filePath);
+                if (_animPreviewPcc.TryGetUExport(animUIndex, out ExportEntry animExport))
+                {
+                    previewControl.LoadAnimSequence(animExport);
+                    if (string.IsNullOrEmpty(GetPreviewErrorText(previewControl)))
+                    {
+                        previewControl.Play();
+                    }
+                }
+                else
+                {
+                    ClearAnimationPreview();
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not load animation preview from '{filePath}': {ex.Message}");
+                ClearAnimationPreview();
             }
         }
 
@@ -1736,39 +1953,65 @@ namespace LegendaryExplorer.Dialogs
         {
             if (_favoriteGestureTrackPreviewControl != null)
             {
-                LoadGestureTrackPreview(sourceOption, _favoriteGestureTrackPreviewControl, ref _favoriteGestureTrackPreviewPcc);
+                _loadedFavoriteGestureTrackSource = LoadGestureTrackPreview(sourceOption, _favoriteGestureTrackPreviewControl, ref _favoriteGestureTrackPreviewPcc)
+                    ? sourceOption
+                    : null;
             }
         }
 
         private void FavoriteGestureTrackPreviewControl_Loaded(object sender, RoutedEventArgs e)
         {
             _favoriteGestureTrackPreviewControl = (GesturePreviewExportLoader)sender;
-            LoadFavoriteGestureTrackPreview(SelectedFavoriteGestureTrack?.CreateSourceOption());
+            GestureTrackSourceOption desired = SelectedFavoriteGestureTrack?.CreateSourceOption();
+            if (_loadedFavoriteGestureTrackSource != null && desired != null
+                && _loadedFavoriteGestureTrackSource.UIndex == desired.UIndex
+                && _loadedFavoriteGestureTrackSource.FilePath.CaseInsensitiveEquals(desired.FilePath)
+                && _favoriteGestureTrackPreviewPcc != null)
+            {
+                return;
+            }
+            LoadFavoriteGestureTrackPreview(desired);
         }
 
-        private static void LoadGestureTrackPreview(GestureTrackSourceOption sourceOption, GesturePreviewExportLoader previewControl, ref IMEPackage previewPcc)
+        private static bool LoadGestureTrackPreview(GestureTrackSourceOption sourceOption, GesturePreviewExportLoader previewControl, ref IMEPackage previewPcc)
         {
-            previewControl.UnloadExport();
-            previewPcc?.Dispose();
-            previewPcc = null;
-
-            if (sourceOption == null || !File.Exists(sourceOption.FilePath))
+            if (sourceOption == null || string.IsNullOrEmpty(sourceOption.FilePath) || !File.Exists(sourceOption.FilePath))
             {
-                return;
-            }
-
-            previewPcc = MEPackageHandler.OpenMEPackage(sourceOption.FilePath);
-            if (!previewPcc.IsUExport(sourceOption.UIndex))
-            {
-                previewPcc.Dispose();
+                previewControl.UnloadExport();
+                previewPcc?.Dispose();
                 previewPcc = null;
-                return;
+                return false;
             }
 
-            ExportEntry sourceTrack = previewPcc.GetUExport(sourceOption.UIndex);
-            if (previewControl.CanParse(sourceTrack))
+            IMEPackage newPackage = null;
+            try
             {
+                newPackage = MEPackageHandler.OpenMEPackage(sourceOption.FilePath);
+                if (!newPackage.TryGetUExport(sourceOption.UIndex, out ExportEntry sourceTrack)
+                    || !previewControl.CanParse(sourceTrack))
+                {
+                    newPackage.Dispose();
+                    previewControl.UnloadExport();
+                    previewPcc?.Dispose();
+                    previewPcc = null;
+                    return false;
+                }
+
+                // Load directly without calling UnloadExport() first so GesturePreviewExportLoader
+                // reuses already-loaded Body/Head/Hair preview meshes for the same game.
                 previewControl.LoadExport(sourceTrack);
+                previewPcc?.Dispose();
+                previewPcc = newPackage;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not load gesture track preview from '{sourceOption.FilePath}': {ex.Message}");
+                newPackage?.Dispose();
+                previewControl.UnloadExport();
+                previewPcc?.Dispose();
+                previewPcc = null;
+                return false;
             }
         }
 
@@ -2976,90 +3219,206 @@ namespace LegendaryExplorer.Dialogs
             SelectPreviewMesh(sender, AmbPerfPreviewControl, AmbPerfMeshTextBox, AmbPerfHeadMeshTextBox, AmbPerfHairMeshTextBox);
         }
 
+        private void StopAmbPerfPreviewPlayback(bool pauseControl = false)
+        {
+            if (AmbPerfPreviewControl != null)
+            {
+                AmbPerfPreviewControl.AnimationCompleted -= OnAmbPerfPreviewStepCompleted;
+                if (pauseControl)
+                {
+                    AmbPerfPreviewControl.Pause();
+                }
+            }
+            _ambPerfPreviewVersion++;
+            _ambPerfPreviewQueue = null;
+            _ambPerfPreviewStepIndex = 0;
+            _ambPerfPreviewZeroDurationSteps = 0;
+        }
+
+        private void ClearAmbPerfPreview()
+        {
+            StopAmbPerfPreviewPlayback();
+            AmbPerfPreviewControl?.ClearAnimation();
+            _ambPerfPreviewPackageCache.ReleasePackages();
+            _ambPerfPreviewPcc?.Dispose();
+            _ambPerfPreviewPcc = null;
+        }
+
         private void LoadAmbPerfPreview(AnimationRecord anim)
         {
             if (anim == null || !anim.Usages.Any())
             {
-                AmbPerfPreviewControl.ClearAnimation();
+                ClearAmbPerfPreview();
                 return;
             }
 
-            // Ambient performances are SFXAmbPerfGameData, not AnimSequences.
-            // Find the first AnimSequence child to preview.
-            if (!TryResolveAmbPerfSource(anim, out string filePath, out int ambientPerfUIndex, SelectedAmbPerfSource))
+            if (!IsPreviewViewportReady(AmbPerfPreviewControl))
             {
-                AmbPerfPreviewControl.ClearAnimation();
                 return;
             }
 
+            if (AmbPerfPreviewControl.CurrentMesh == null)
+            {
+                ApplySelectedPreviewMeshes(AmbPerfPreviewControl, baseGameOnly: false);
+            }
+
+            if (AmbPerfPreviewControl.CurrentMesh == null)
+            {
+                return;
+            }
+
+            StopAmbPerfPreviewPlayback();
             AmbPerfPreviewControl.ClearAnimation();
             _ambPerfPreviewPackageCache.ReleasePackages();
             _ambPerfPreviewPcc?.Dispose();
-            _ambPerfPreviewPcc = MEPackageHandler.OpenMEPackage(filePath);
+            _ambPerfPreviewPcc = null;
 
-            if (!_ambPerfPreviewPcc.IsUExport(ambientPerfUIndex))
+            if (!TryOpenAmbPerfExport(anim, SelectedAmbPerfSource, out IMEPackage openedPackage, out ExportEntry ambPerfExport))
+            {
+                return;
+            }
+
+            _ambPerfPreviewPcc = openedPackage;
+            _ambPerfPreviewQueue = AmbPerfSequenceHelper.BuildStepSequence(ambPerfExport, _ambPerfPreviewPackageCache);
+            _ambPerfPreviewStepIndex = 0;
+            _ambPerfPreviewZeroDurationSteps = 0;
+
+            if (_ambPerfPreviewQueue.Count == 0)
             {
                 AmbPerfPreviewControl.ClearAnimation();
                 return;
             }
 
-            ExportEntry ambPerfExport = _ambPerfPreviewPcc.GetUExport(ambientPerfUIndex);
-
-            // Find an AnimSequence in either local or imported dynamic animation sets.
-            ExportEntry animSeqToPreview = null;
-            var dynamicAnimSets = new HashSet<ExportEntry>();
-            var animSetReferences = ambPerfExport.GetProperty<ArrayProperty<ObjectProperty>>("m_aAnimsets");
-            if (animSetReferences != null)
+            AmbPerfStep firstStep = _ambPerfPreviewQueue[0];
+            if (_ambPerfPreviewQueue.Count == 1)
             {
-                foreach (ObjectProperty animSetReference in animSetReferences)
+                AmbPerfPreviewControl.LoadAnimSequence(firstStep.AnimExport);
+            }
+            else
+            {
+                AmbPerfPreviewControl.LoadAnimSequenceNonLooping(firstStep.AnimExport);
+            }
+
+            if (!string.IsNullOrEmpty(GetPreviewErrorText(AmbPerfPreviewControl)))
+            {
+                return;
+            }
+
+            AmbPerfPreviewControl.Play();
+            if (_ambPerfPreviewQueue.Count > 1)
+            {
+                AmbPerfPreviewControl.AnimationCompleted += OnAmbPerfPreviewStepCompleted;
+            }
+        }
+
+        private void OnAmbPerfPreviewStepCompleted()
+        {
+            if (_isClosing || _ambPerfPreviewQueue == null || _ambPerfPreviewQueue.Count <= 1)
+            {
+                return;
+            }
+
+            AmbPerfPreviewControl.AnimationCompleted -= OnAmbPerfPreviewStepCompleted;
+            _ambPerfPreviewStepIndex = (_ambPerfPreviewStepIndex + 1) % _ambPerfPreviewQueue.Count;
+            int expectedVersion = _ambPerfPreviewVersion;
+
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (_isClosing || !ReferenceEquals(MainTabControl.SelectedItem, AmbPerfTab)
+                    || _ambPerfPreviewVersion != expectedVersion
+                    || _ambPerfPreviewQueue == null || _ambPerfPreviewStepIndex >= _ambPerfPreviewQueue.Count)
                 {
-                    if (animSetReference.ResolveToExport(_ambPerfPreviewPcc, _ambPerfPreviewPackageCache) is { ClassName: "BioDynamicAnimSet" } animSet)
+                    return;
+                }
+
+                AmbPerfStep step = _ambPerfPreviewQueue[_ambPerfPreviewStepIndex];
+                float stepLength = step.AnimExport.GetProperty<FloatProperty>("SequenceLength")?.Value ?? 0f;
+                if (stepLength <= 0f)
+                {
+                    _ambPerfPreviewZeroDurationSteps++;
+                    if (_ambPerfPreviewZeroDurationSteps >= _ambPerfPreviewQueue.Count)
                     {
-                        dynamicAnimSets.Add(animSet);
+                        AmbPerfPreviewControl.Pause();
+                        return;
                     }
                 }
-            }
-
-            foreach (var child in ambPerfExport.GetChildren())
-            {
-                if (child is ExportEntry childExp && childExp.ClassName == "BioDynamicAnimSet")
+                else
                 {
-                    dynamicAnimSets.Add(childExp);
+                    _ambPerfPreviewZeroDurationSteps = 0;
                 }
+
+                if (step.BlendInTime > 0f)
+                {
+                    AmbPerfPreviewControl.CrossfadeToAnimSequence(step.AnimExport, step.BlendInTime);
+                }
+                else
+                {
+                    AmbPerfPreviewControl.LoadAnimSequenceNonLooping(step.AnimExport);
+                    AmbPerfPreviewControl.Play();
+                }
+
+                if (string.IsNullOrEmpty(GetPreviewErrorText(AmbPerfPreviewControl)))
+                {
+                    AmbPerfPreviewControl.AnimationCompleted += OnAmbPerfPreviewStepCompleted;
+                }
+            });
+        }
+
+        private bool TryOpenAmbPerfExport(AnimationRecord ambPerf, AnimationSourceOption preferredSource,
+            out IMEPackage openedPackage, out ExportEntry ambPerfExport)
+        {
+            openedPackage = null;
+            ambPerfExport = null;
+
+            bool TryCandidate(string filePath, int uIndex, out IMEPackage pkg, out ExportEntry export)
+            {
+                pkg = null;
+                export = null;
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                {
+                    return false;
+                }
+
+                IMEPackage candidate = null;
+                try
+                {
+                    candidate = MEPackageHandler.OpenMEPackage(filePath);
+                    if (candidate.TryGetUExport(uIndex, out ExportEntry exp)
+                        && (exp.ClassName == "SFXAmbPerfGameData" || exp.IsA("SFXAmbPerfGameData")))
+                    {
+                        pkg = candidate;
+                        export = exp;
+                        return true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Could not open ambient performance package '{filePath}': {ex.Message}");
+                }
+
+                candidate?.Dispose();
+                return false;
             }
 
-            foreach (ExportEntry dynamicAnimSet in dynamicAnimSets)
+            if (preferredSource != null && TryCandidate(preferredSource.FilePath, preferredSource.UIndex, out openedPackage, out ambPerfExport))
             {
-                var sequences = dynamicAnimSet.GetProperty<ArrayProperty<ObjectProperty>>("Sequences");
-                if (sequences == null)
+                return true;
+            }
+
+            foreach (AnimUsage usage in ambPerf.Usages)
+            {
+                if (!TryGetFilePath(usage.FileKey, out string candidateFilePath, out _, out _))
                 {
                     continue;
                 }
 
-                foreach (ObjectProperty sequenceReference in sequences)
+                if (TryCandidate(candidateFilePath, usage.UIndex, out openedPackage, out ambPerfExport))
                 {
-                    if (sequenceReference.ResolveToExport(dynamicAnimSet.FileRef, _ambPerfPreviewPackageCache) is { ClassName: "AnimSequence" } sequence)
-                    {
-                        animSeqToPreview = sequence;
-                        break;
-                    }
-                }
-
-                if (animSeqToPreview != null)
-                {
-                    break;
+                    return true;
                 }
             }
 
-            if (animSeqToPreview != null)
-            {
-                AmbPerfPreviewControl.LoadAnimSequence(animSeqToPreview);
-                AmbPerfPreviewControl.Play();
-            }
-            else
-            {
-                AmbPerfPreviewControl.ClearAnimation();
-            }
+            return false;
         }
 
         private void ImportAmbPerf_Click(object sender, RoutedEventArgs e)
@@ -3146,16 +3505,12 @@ namespace LegendaryExplorer.Dialogs
                 return [];
             }
 
+            // Do not open every candidate PCC on the UI thread when clicking a list item;
+            // export class validation happens lazily when previewing or importing the chosen source.
             var options = new List<AnimationSourceOption>();
             foreach (AnimUsage usage in ambPerf.Usages)
             {
                 if (!TryGetFilePath(usage.FileKey, out string filePath, out string fileName, out string contentDir))
-                {
-                    continue;
-                }
-
-                using var testPkg = MEPackageHandler.OpenMEPackage(filePath);
-                if (!testPkg.IsUExport(usage.UIndex) || testPkg.GetUExport(usage.UIndex).ClassName != "SFXAmbPerfGameData")
                 {
                     continue;
                 }
@@ -3185,31 +3540,12 @@ namespace LegendaryExplorer.Dialogs
                 return false;
             }
 
-            if (preferredSource != null && File.Exists(preferredSource.FilePath))
+            if (TryOpenAmbPerfExport(ambPerf, preferredSource, out IMEPackage openedPackage, out ExportEntry ambPerfExport))
             {
-                using var preferredPkg = MEPackageHandler.OpenMEPackage(preferredSource.FilePath);
-                if (preferredPkg.IsUExport(preferredSource.UIndex) && preferredPkg.GetUExport(preferredSource.UIndex).ClassName == "SFXAmbPerfGameData")
-                {
-                    filePath = preferredSource.FilePath;
-                    uIndex = preferredSource.UIndex;
-                    return true;
-                }
-            }
-
-            foreach (AnimUsage usage in ambPerf.Usages)
-            {
-                if (!TryGetFilePath(usage.FileKey, out string candidateFilePath, out _, out _))
-                {
-                    continue;
-                }
-
-                using var testPkg = MEPackageHandler.OpenMEPackage(candidateFilePath);
-                if (testPkg.IsUExport(usage.UIndex) && testPkg.GetUExport(usage.UIndex).ClassName == "SFXAmbPerfGameData")
-                {
-                    filePath = candidateFilePath;
-                    uIndex = usage.UIndex;
-                    return true;
-                }
+                filePath = openedPackage.FilePath;
+                uIndex = ambPerfExport.UIndex;
+                openedPackage.Dispose();
+                return true;
             }
 
             return false;
@@ -3224,9 +3560,22 @@ namespace LegendaryExplorer.Dialogs
 
         private void Window_Closing(object sender, CancelEventArgs e)
         {
+            _isClosing = true;
             _databaseLoadCancellationTokenSource?.Cancel();
             _databaseLoadCancellationTokenSource?.Dispose();
             _databaseLoadCancellationTokenSource = null;
+
+            MainTabControl.SelectionChanged -= MainTabControl_SelectionChanged;
+            if (AnimPreviewControl != null)
+            {
+                AnimPreviewControl.SceneViewer.ResourcesCreated -= AnimPreviewControl_ResourcesCreated;
+            }
+            if (AmbPerfPreviewControl != null)
+            {
+                AmbPerfPreviewControl.SceneViewer.ResourcesCreated -= AmbPerfPreviewControl_ResourcesCreated;
+            }
+            StopAmbPerfPreviewPlayback();
+
             AnimPreviewControl?.Dispose();
             AmbPerfPreviewControl?.Dispose();
             GestureTrackPreviewControl?.Dispose();
@@ -3239,7 +3588,9 @@ namespace LegendaryExplorer.Dialogs
             _gestureTrackPreviewPcc = null;
             _favoriteGestureTrackPreviewPcc?.Dispose();
             _favoriteGestureTrackPreviewPcc = null;
+            _loadedFavoriteGestureTrackSource = null;
             _ambPerfPreviewPackageCache.Dispose();
+            _previewMeshPackageCache.Dispose();
         }
     }
 }

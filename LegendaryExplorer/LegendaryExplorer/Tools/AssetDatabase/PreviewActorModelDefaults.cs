@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Windows.Controls;
 using LegendaryExplorer.Dialogs;
@@ -45,7 +46,8 @@ public static class PreviewActorModelDefaults
     }
 
     public static MeshRecord SelectMesh(Control owner, IEnumerable<MeshRecord> meshes,
-        PreviewActorModelComponent component, string currentMeshName)
+        PreviewActorModelComponent component, string currentMeshName,
+        Func<string, StringSelectorMeshSource> meshPreviewResolver = null)
     {
         IReadOnlyList<MeshRecord> pickerMeshes = GetPickerMeshes(meshes, component);
         string selectedName = StringSelectorDialog.GetValue(owner,
@@ -54,11 +56,51 @@ public static class PreviewActorModelDefaults
             pickerMeshes.Select(mesh => mesh.MeshName),
             string.IsNullOrEmpty(currentMeshName) && component is not PreviewActorModelComponent.Body
                 ? NoneMeshName
-                : currentMeshName);
+                : currentMeshName,
+            meshPreviewResolver: meshPreviewResolver);
         return string.IsNullOrEmpty(selectedName)
             ? null
             : pickerMeshes.FirstOrDefault(mesh => string.Equals(mesh.MeshName, selectedName,
                 StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static Func<string, StringSelectorMeshSource> CreateMeshPreviewResolver(
+        IEnumerable<MeshRecord> meshes, AssetDB database, Func<int, string> getFilePath)
+    {
+        if (meshes == null || database == null || getFilePath == null)
+        {
+            return null;
+        }
+
+        var meshLookup = new Dictionary<string, MeshRecord>(StringComparer.OrdinalIgnoreCase);
+        foreach (MeshRecord mesh in meshes)
+        {
+            if (mesh != null && !IsNone(mesh))
+            {
+                meshLookup.TryAdd(mesh.MeshName, mesh);
+            }
+        }
+
+        return selectedName =>
+        {
+            if (string.IsNullOrEmpty(selectedName)
+                || string.Equals(selectedName, NoneMeshName, StringComparison.OrdinalIgnoreCase)
+                || !meshLookup.TryGetValue(selectedName, out MeshRecord mesh))
+            {
+                return null;
+            }
+
+            foreach (MeshUsage usage in GetUsages(mesh, database, baseGameOnly: false))
+            {
+                string filePath = getFilePath(usage.FileKey);
+                if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
+                {
+                    return new StringSelectorMeshSource(FilePath: filePath, UIndex: usage.UIndex);
+                }
+            }
+
+            return null;
+        };
     }
 
     public static MeshRecord FindDefaultMesh(IEnumerable<MeshRecord> meshes, AssetDB database,
@@ -74,33 +116,48 @@ public static class PreviewActorModelDefaults
             }
             : null;
 
+        MeshRecord preferredOfficialDlcMatch = null;
+        MeshRecord preferredAnyMatch = null;
         MeshRecord fallbackMatch = null;
         foreach (MeshRecord candidate in meshes)
         {
-            if (string.Equals(candidate.MeshName, preferredName, StringComparison.OrdinalIgnoreCase)
-                && candidate.Usages.Any(usage => IsBaseGameUsage(database, usage)))
+            if (string.Equals(candidate.MeshName, preferredName, StringComparison.OrdinalIgnoreCase))
             {
-                return candidate;
-            }
+                if (candidate.Usages.Any(usage => IsBaseGameUsage(database, usage)))
+                {
+                    return candidate;
+                }
 
-            if (fallbackName is not null && fallbackMatch is null
+                if (preferredOfficialDlcMatch is null
+                    && candidate.Usages.Any(usage => IsVanillaUsage(database, usage)))
+                {
+                    preferredOfficialDlcMatch = candidate;
+                }
+                else
+                {
+                    preferredAnyMatch ??= candidate;
+                }
+            }
+            else if (fallbackName is not null && fallbackMatch is null
                 && string.Equals(candidate.MeshName, fallbackName, StringComparison.OrdinalIgnoreCase))
             {
                 fallbackMatch = candidate;
             }
         }
 
-        return fallbackMatch;
+        return preferredOfficialDlcMatch ?? preferredAnyMatch ?? fallbackMatch;
     }
 
     public static IEnumerable<MeshUsage> GetUsages(MeshRecord mesh, AssetDB database, bool baseGameOnly)
     {
         return baseGameOnly
             ? mesh.Usages.Where(usage => IsBaseGameUsage(database, usage))
-            : mesh.Usages.OrderByDescending(usage => IsBaseGameUsage(database, usage));
+            : mesh.Usages
+                .OrderByDescending(usage => IsBaseGameUsage(database, usage))
+                .ThenByDescending(usage => IsVanillaUsage(database, usage));
     }
 
-    public static bool IsBaseGameUsage(AssetDB database, MeshUsage usage)
+    public static bool IsVanillaUsage(AssetDB database, MeshUsage usage)
     {
         if (usage.IsInMod || usage.FileKey < 0 || usage.FileKey >= database.FileList.Count)
         {
@@ -116,6 +173,18 @@ public static class PreviewActorModelDefaults
         string contentDirectory = database.ContentDir[directoryKey];
         return !string.IsNullOrEmpty(contentDirectory)
                && !string.Equals(contentDirectory, "Unknown", StringComparison.OrdinalIgnoreCase)
-               && !contentDirectory.Contains("DLC", StringComparison.OrdinalIgnoreCase);
+               && !contentDirectory.Contains("DLC_MOD_", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsBaseGameUsage(AssetDB database, MeshUsage usage)
+    {
+        if (!IsVanillaUsage(database, usage))
+        {
+            return false;
+        }
+
+        int directoryKey = database.FileList[usage.FileKey].DirectoryKey;
+        string contentDirectory = database.ContentDir[directoryKey];
+        return !contentDirectory.Contains("DLC", StringComparison.OrdinalIgnoreCase);
     }
 }

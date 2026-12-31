@@ -7783,11 +7783,11 @@ namespace LegendaryExplorer.Tools.AssetDatabase
 
         private void ToggleGesturePreview()
         {
-            UnloadGesturePreview();
             if (btn_GesturePreviewToggle.IsChecked != true
                 || currentView != 13
                 || lstbx_GestureTracks.SelectedItem is not GestureTrackRecord track)
             {
+                UnloadGesturePreview();
                 return;
             }
 
@@ -7798,7 +7798,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                 try
                 {
                     filePath = GetFilePath(usage.FileKey);
-                    if (string.IsNullOrWhiteSpace(filePath))
+                    if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
                     {
                         continue;
                     }
@@ -7816,8 +7816,12 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                         continue;
                     }
 
-                    gesturePreview.LoadExport(gestureTrack);
+                    // Load directly without calling UnloadExport() first so GesturePreviewExportLoader
+                    // reuses already-loaded Body/Head/Hair meshes across track switches in the same game.
+                    IMEPackage previousPackage = gesturePreviewPcc;
                     gesturePreviewPcc = package;
+                    gesturePreview.LoadExport(gestureTrack);
+                    previousPackage?.Dispose();
                     return;
                 }
                 catch (Exception exception)
@@ -7832,6 +7836,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
                     }
                 }
             }
+
+            UnloadGesturePreview();
         }
 
         private void UnloadGesturePreview()
@@ -8072,7 +8078,8 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             if (sender is not Button { Tag: string componentName }
                 || !Enum.TryParse(componentName, out PreviewActorModelComponent component)) return;
             _selectedAnimPreviewMeshes.TryGetValue(component, out MeshRecord current);
-            MeshRecord selected = PreviewActorModelDefaults.SelectMesh(this, _animPreviewMeshes, component, current?.MeshName);
+            MeshRecord selected = PreviewActorModelDefaults.SelectMesh(this, _animPreviewMeshes, component, current?.MeshName,
+                PreviewActorModelDefaults.CreateMeshPreviewResolver(_animPreviewMeshes, CurrentDataBase, GetFilePath));
             if (selected is null) return;
             _selectedAnimPreviewMeshes[component] = selected;
             GetAnimPreviewMeshTextBox(component).Text = selected.MeshName;
@@ -8180,7 +8187,7 @@ namespace LegendaryExplorer.Tools.AssetDatabase
             {
                 AnimPreviewControl.Clear();
                 _animPreviewMeshPackageCache.ReleasePackages();
-                LoadSkeletalMeshForAnimPreview(baseGameOnly: true);
+                LoadSkeletalMeshForAnimPreview(baseGameOnly: false);
                 if (lstbx_Anims.SelectedIndex >= 0)
                 {
                     ToggleRenderAnimation();

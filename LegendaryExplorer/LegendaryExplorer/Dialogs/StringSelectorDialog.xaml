@@ -13,7 +13,9 @@
     Width="720"
     Height="420"
     MinWidth="480"
-    MinHeight="320">
+    MinHeight="320"
+    Loaded="Window_Loaded"
+    Closing="Window_Closing">
     <DockPanel Margin="5" LastChildFill="True">
         <DockPanel.Resources>
             <Style x:Key="CustomListViewItemStyle" TargetType="{x:Type ListViewItem}">
@@ -53,42 +55,69 @@
             <Button Content="Cancel" Padding="8,3" Margin="5,0,0,0" Click="CancelButton_Click"/>
         </StackPanel>
 
-        <ListView x:Name="SelectionListView"
-                  AlternationCount="2"
-                  ItemsSource="{Binding FilteredItems}"
-                  SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
-                  ItemsPanel="{StaticResource Vsp}"
-                  ItemContainerStyle="{StaticResource CustomListViewItemStyle}"
-                  MouseDoubleClick="SelectionListView_MouseDoubleClick"
-                  KeyDown="SelectionListView_KeyDown"
-                  ScrollViewer.CanContentScroll="True"
-                  VirtualizingPanel.IsVirtualizing="True"
-                  VirtualizingPanel.VirtualizationMode="Recycling">
-            <ListView.ItemTemplate>
-                <DataTemplate>
-                    <StackPanel Margin="2">
-                        <TextBlock Text="{Binding DisplayName}" TextWrapping="Wrap"/>
-                        <TextBlock Text="{Binding Subtitle}"
-                                   Foreground="{DynamicResource SecondaryTextBrush}"
-                                   FontSize="11"
-                                   TextWrapping="Wrap">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                    <Style.Triggers>
-                                        <Trigger Property="Text" Value="{x:Null}">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                        </Trigger>
-                                        <Trigger Property="Text" Value="">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                        </Trigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </StackPanel>
-                </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="ListColumn" Width="*"/>
+                <ColumnDefinition x:Name="SplitterColumn" Width="0"/>
+                <ColumnDefinition x:Name="PreviewColumn" Width="0"/>
+            </Grid.ColumnDefinitions>
+
+            <ListView x:Name="SelectionListView"
+                      Grid.Column="0"
+                      AlternationCount="2"
+                      ItemsSource="{Binding FilteredItems}"
+                      SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+                      ItemsPanel="{StaticResource Vsp}"
+                      ItemContainerStyle="{StaticResource CustomListViewItemStyle}"
+                      MouseDoubleClick="SelectionListView_MouseDoubleClick"
+                      KeyDown="SelectionListView_KeyDown"
+                      ScrollViewer.CanContentScroll="True"
+                      VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="2">
+                            <TextBlock Text="{Binding DisplayName}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Subtitle}"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       FontSize="11"
+                                       TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="Text" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </Trigger>
+                                            <Trigger Property="Text" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+            <GridSplitter x:Name="PreviewSplitter"
+                          Grid.Column="1"
+                          Width="5"
+                          HorizontalAlignment="Stretch"
+                          Visibility="Collapsed"/>
+
+            <Grid x:Name="MeshPreviewPane" Grid.Column="2" Margin="4,0,0,0" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*" MinHeight="180"/>
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Text="3D Mesh Preview" FontWeight="Bold" Margin="0,0,0,2"/>
+                <TextBlock Grid.Row="1" Text="{Binding MeshPreviewStatus}" Opacity="0.7" FontSize="11"
+                           TextWrapping="Wrap" Margin="0,0,0,4"/>
+                <ContentControl x:Name="MeshPreviewHost" Grid.Row="2"/>
+            </Grid>
+        </Grid>
     </DockPanel>
 </misc:NotifyPropertyChangedWindowBase>
