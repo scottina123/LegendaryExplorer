@@ -62,12 +62,20 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
             if (newNode == null) return;
 
             bool isProgrammaticSelection = newNode.IsProgramaticallySelecting;
+            bool suppressBringIntoView = newNode.SuppressBringIntoView;
             bool delayBeforeSelection = !isProgrammaticSelection;
             newNode.IsProgramaticallySelecting = false;
+            newNode.SuppressBringIntoView = false;
 
             var tree = behavior.AssociatedObject;
             if (tree is null || behavior._isCleanedUp || behavior._isUnloaded)
             {
+                return;
+            }
+
+            if (suppressBringIntoView)
+            {
+                behavior.SelectExistingContainerWithoutScrolling(tree, newNode);
                 return;
             }
 
@@ -128,6 +136,52 @@ namespace LegendaryExplorer.SharedUI.PeregrineTreeView
 
             selectedNode.ExpandParents();
             return SelectItemDeferredAsync(selectedNode, ++_selectionVersion, false);
+        }
+
+        private void SelectExistingContainerWithoutScrolling(TreeView tree, TreeViewEntry newNode)
+        {
+            // Only touch an already-realized container and suppress RequestBringIntoView so
+            // WPF does not scroll the viewport or realize off-screen branches.
+            TreeViewItem existingContainer = TryGetRealizedTreeViewItem(tree, newNode);
+            if (existingContainer is null)
+            {
+                newNode.IsSelected = true;
+                return;
+            }
+
+            RequestBringIntoViewEventHandler suppressBringIntoView = static (_, args) => args.Handled = true;
+            tree.AddHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBringIntoView, handledEventsToo: false);
+            try
+            {
+                existingContainer.IsSelected = true;
+                newNode.IsSelected = true;
+            }
+            finally
+            {
+                tree.RemoveHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBringIntoView);
+            }
+        }
+
+        private static TreeViewItem TryGetRealizedTreeViewItem(TreeView tree, TreeViewEntry targetNode)
+        {
+            List<TreeViewEntry> nodeDynasty = BuildNodeDynasty(targetNode);
+            ItemsControl currentParent = tree;
+            foreach (TreeViewEntry node in nodeDynasty)
+            {
+                if (currentParent.ItemContainerGenerator.ContainerFromItem(node) is not TreeViewItem container)
+                {
+                    return null;
+                }
+
+                if (ReferenceEquals(node, targetNode))
+                {
+                    return container;
+                }
+
+                currentParent = container;
+            }
+
+            return null;
         }
 
         private async Task SelectItemDeferredAsync(TreeViewEntry newNode, int selectionVersion, bool delayBeforeSelection)

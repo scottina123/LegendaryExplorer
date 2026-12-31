@@ -40,6 +40,7 @@ namespace LegendaryExplorer.SharedUI
         private static readonly PackageCache DefaultsLookupCache = new() { CacheMaxSize = 3 }; // Don't let cache get big.
 
         public bool IsProgramaticallySelecting;
+        public bool SuppressBringIntoView;
 
         private bool isSelected;
         public bool IsSelected

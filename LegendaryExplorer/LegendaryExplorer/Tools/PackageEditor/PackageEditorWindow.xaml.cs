@@ -4260,7 +4260,12 @@ namespace LegendaryExplorer.Tools.PackageEditor
         {
             if (CurrentView == CurrentViewMode.Tree && (sourceNode != null || TreeEntryIsSelected()))
             {
-                var selected = sourceNode ?? (TreeViewEntry)LeftSide_TreeView.SelectedItem;
+                var selected = sourceNode ?? SelectedItem ?? (TreeViewEntry)LeftSide_TreeView.SelectedItem;
+                if (selected is null)
+                {
+                    return;
+                }
+
                 // 06/12/2022 - Change from FullPath.StartsWith() because if somehow trashed object has children (old files, bad experiments, etc) 
                 // this prevents removing these items easily
                 if (selected.Entry is IEntry ent && ent.ClassName == @"Package" && ent.ObjectName.Name == UnrealPackageFile.TrashPackageName)
@@ -4275,8 +4280,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 BusyText = "Performing reference check...";
                 IsBusy = true;
                 IMEPackage targetPcc = Pcc;
-                var positionInBranch = includeSelectedEntry ? selected.Parent.Sublinks.IndexOf(selected) : -1;
                 var treeViewScrollState = CaptureTreeViewScrollState();
+                bool restoreTreeFocus = sourceNode is null || LeftSide_TreeView.IsKeyboardFocusWithin;
                 // Snapshot tree entries on the UI thread before handing off to the background thread.
                 IEnumerable<TreeViewEntry> treeEntriesToTrash = includeSelectedEntry
                     ? selected.FlattenTree()
@@ -4325,26 +4330,47 @@ namespace LegendaryExplorer.Tools.PackageEditor
                         }
                     }
 
-                    if (includeSelectedEntry)
-                    {
-                        int newSelection = selected.Entry?.Parent?.UIndex ?? 0; // The parent
-                        if (positionInBranch >= 0 && selected.Parent is not null)
-                        {
-                            if (selected.Parent.Sublinks.Count > positionInBranch + 1) // Node has not been removed yet from the entry tree so we have to check +1
-                            {
-                                newSelection = selected.Parent.Sublinks[positionInBranch + 1].UIndex; // Go to the item that will be shifted into our position
-                            }
-                            else if (positionInBranch > 0 && positionInBranch - 1 < selected.Parent.Sublinks.Count) // go to the previous item
-                            {
-                                newSelection = selected.Parent.Sublinks[positionInBranch - 1].UIndex; // Go to the item that was before our item
-                            }
-                        }
+                    var trashedEntries = new HashSet<IEntry>(trashList);
+                    bool selectionIsTrashed = SelectedItem is not null
+                                              && ((includeSelectedEntry && ReferenceEquals(SelectedItem, selected))
+                                                  || (SelectedItem.Entry is not null && trashedEntries.Contains(SelectedItem.Entry)));
+                    TreeViewEntry replacementSelection = selectionIsTrashed
+                        ? FindReplacementSelectionAfterTrash(selected, includeSelectedEntry, trashedEntries)
+                        : null;
 
-                        if (!GoToNumber(newSelection) && AllTreeViewNodesX.Count > 0)
+                    bool multiSelectionChanged = false;
+                    foreach (TreeViewEntry node in _selectedTreeItems.ToList())
+                    {
+                        if ((includeSelectedEntry && ReferenceEquals(node, selected))
+                            || (node.Entry is not null && trashedEntries.Contains(node.Entry)))
                         {
-                            AllTreeViewNodesX[0].IsProgramaticallySelecting = true;
-                            SelectedItem = AllTreeViewNodesX[0];
+                            node.IsMultiSelected = false;
+                            _selectedTreeItems.Remove(node);
+                            multiSelectionChanged = true;
                         }
+                    }
+
+                    if (_treeSelectionAnchor is not null
+                        && ((includeSelectedEntry && ReferenceEquals(_treeSelectionAnchor, selected))
+                            || (_treeSelectionAnchor.Entry is not null && trashedEntries.Contains(_treeSelectionAnchor.Entry))))
+                    {
+                        _treeSelectionAnchor = replacementSelection ?? SelectedItem;
+                    }
+
+                    if (selectionIsTrashed && replacementSelection is not null)
+                    {
+                        SelectTreeNodeWithoutScrolling(replacementSelection);
+                    }
+                    else if (multiSelectionChanged && SelectedItem is not null && !_selectedTreeItems.Contains(SelectedItem))
+                    {
+                        SelectedItem.IsMultiSelected = true;
+                        _selectedTreeItems.Add(SelectedItem);
+                    }
+
+                    if (FocusManager.GetFocusedElement(LeftSide_TreeView) is DependencyObject focusedInTree
+                        && IsElementForTrashedNode(focusedInTree, selected, includeSelectedEntry, trashedEntries))
+                    {
+                        FocusManager.SetFocusedElement(LeftSide_TreeView, null);
                     }
 
                     foreach (ExportEntry levelActor in trashList.OfType<ExportEntry>().Where(exp => exp.ParentName == "PersistentLevel" && exp.IsA("Actor")))
@@ -4362,7 +4388,9 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
                     EntryPruner.TrashEntries(Pcc, trashList);
 
-                    RestoreTreeViewViewport(treeViewScrollState);
+                    SynchronizeTreeAfterTrash(trashList);
+
+                    RestoreTreeViewViewport(treeViewScrollState, restoreFocus: restoreTreeFocus, focusSelectedContainerIfVisible: selectionIsTrashed);
 
                 });
 
@@ -7146,6 +7174,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
             var parentsToSort = new HashSet<TreeViewEntry>();
             bool wasSuppressingSelection = SuppressSelectionEvent;
             SuppressSelectionEvent = true;
+            RequestBringIntoViewEventHandler suppressBringIntoView = static (_, args) => args.Handled = true;
+            LeftSide_TreeView?.AddHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBringIntoView, handledEventsToo: false);
             try
             {
                 foreach (TreeViewEntry node in nodes)
@@ -7182,6 +7212,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
             finally
             {
+                LeftSide_TreeView?.RemoveHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBringIntoView);
                 SuppressSelectionEvent = wasSuppressingSelection;
             }
         }
@@ -8184,17 +8215,44 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }
             }
 
-            if (updates.Any(x => x.Change is PackageChange.ExportRemove or PackageChange.ImportRemove))
+            List<int> removedUIndexes = updates
+                .Where(x => x.Change is PackageChange.ExportRemove or PackageChange.ImportRemove)
+                .Select(x => x.Index)
+                .Distinct()
+                .ToList();
+            if (removedUIndexes.Count > 0)
             {
                 BuildFaceFXNameCache();
-                InitializeTreeView();
-                if (CurrentView is CurrentViewMode.Imports or CurrentViewMode.Exports)
+                bool canUpdateTreeInPlace = CurrentView == CurrentViewMode.Tree
+                                            && AllTreeViewNodesX.Count > 0
+                                            && removedUIndexes.All(uIdx =>
+                                                (uIdx > 0 && uIdx > Pcc.ExportCount)
+                                                || (uIdx < 0 && -uIdx > Pcc.ImportCount));
+                if (!canUpdateTreeInPlace)
                 {
-                    RefreshLeftSideList();
+                    InitializeTreeView();
+                    if (CurrentView is CurrentViewMode.Imports or CurrentViewMode.Exports)
+                    {
+                        RefreshLeftSideList();
+                    }
+                    MetadataTab_MetadataEditor?.RefreshAllEntriesList(Pcc);
+                    Preview();
+                    return;
                 }
+
+                Dictionary<int, TreeViewEntry> removalMap = GetTreeNodeIndex();
+                bool selectedWasRemoved = SelectedItem is not null && removedUIndexes.Contains(SelectedItem.UIndex);
+                if (selectedWasRemoved)
+                {
+                    TreeViewEntry replacement = FindReplacementSelectionAfterTrash(SelectedItem, includeSelectedEntry: true, []);
+                    if (replacement is not null)
+                    {
+                        SelectTreeNodeWithoutScrolling(replacement);
+                    }
+                }
+
+                RemoveTreeNodesInPlace(removedUIndexes, removalMap);
                 MetadataTab_MetadataEditor?.RefreshAllEntriesList(Pcc);
-                Preview();
-                return;
             }
 
             IMEPackage capturedPackage = Pcc;
@@ -8291,6 +8349,7 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 }
             }
 
+            bool selectedReparentedToNonTrash = false;
             if (headerChanges.Count > 0)
             {
                 // Update FaceFXAnimSet binary names when ObjectName changes via metadata editor
@@ -8314,16 +8373,41 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
                 if (uindexMap is not null)
                 {
+                    TreeViewEntry selectedParentBeforeSync = SelectedItem?.Parent;
                     var tviWithChangedHeaders = new List<TreeViewEntry>(headerChanges.Count);
+                    var newlyTrashedEntries = new HashSet<IEntry>();
                     foreach (int uIdx in headerChanges)
                     {
                         if (uIdx != 0 && uindexMap.TryGetValue(uIdx, out TreeViewEntry tv) && tv.Entry is not null)
                         {
                             tv.RefreshDisplayName();
+                            if (tv.Entry.IsTrash() && tv.Parent?.UIndex != tv.Entry.idxLink)
+                            {
+                                tv.IsExpanded = false;
+                                newlyTrashedEntries.Add(tv.Entry);
+                            }
                             tviWithChangedHeaders.Add(tv);
                         }
                     }
+
+                    // If an external tool trashed the currently selected entry, move selection to a
+                    // surviving non-trash sibling/ancestor before reparenting it into ME3ExplorerTrashPackage.
+                    if (CurrentView == CurrentViewMode.Tree
+                        && SelectedItem?.Entry is { } selectedEntry
+                        && newlyTrashedEntries.Contains(selectedEntry))
+                    {
+                        TreeViewEntry replacement = FindReplacementSelectionAfterTrash(SelectedItem, includeSelectedEntry: true, newlyTrashedEntries);
+                        if (replacement is not null)
+                        {
+                            SelectTreeNodeWithoutScrolling(replacement);
+                            selectedParentBeforeSync = SelectedItem?.Parent;
+                        }
+                    }
+
                     SynchronizeTreeParentLinks(tviWithChangedHeaders, uindexMap);
+                    selectedReparentedToNonTrash = SelectedItem is not null
+                                                   && !ReferenceEquals(SelectedItem.Parent, selectedParentBeforeSync)
+                                                   && !IsTrashTreeEntry(SelectedItem);
                 }
 
                 if (MetadataTab_MetadataEditor?.CurrentLoadedEntry is { } metadataEntry)
@@ -8375,7 +8459,8 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 {
                     QueuedGotoNumber = 0;
                 }
-                else if (hasSelection && this.IsForegroundWindow())
+                else if (hasSelection && this.IsForegroundWindow()
+                         && (CurrentView != CurrentViewMode.Tree || selectedReparentedToNonTrash))
                 {
                     GoToNumber(selectedEntryUIndex);
                 }
@@ -9042,6 +9127,353 @@ namespace LegendaryExplorer.Tools.PackageEditor
             }
 
             BringSelectedTreeNodeIntoView();
+        }
+
+        private void SelectTreeNodeWithoutScrolling(TreeViewEntry node)
+        {
+            if (node is null || ReferenceEquals(SelectedItem, node))
+            {
+                return;
+            }
+
+            node.IsProgramaticallySelecting = true;
+            node.SuppressBringIntoView = true;
+            SelectedItem = node;
+        }
+
+        private static bool IsTrashTreeEntry(TreeViewEntry node)
+        {
+            if (node?.Entry is not { } entry)
+            {
+                return false;
+            }
+
+            if (entry.IsTrash())
+            {
+                return true;
+            }
+
+            for (TreeViewEntry ancestor = node.Parent; ancestor is not null; ancestor = ancestor.Parent)
+            {
+                if (ancestor.Entry?.ObjectName.Name == UnrealPackageFile.TrashPackageName)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsElementForTrashedNode(
+            DependencyObject element,
+            TreeViewEntry trashedRoot,
+            bool includeSelectedEntry,
+            HashSet<IEntry> trashedEntries)
+        {
+            for (DependencyObject current = element; current is not null; current = VisualTreeHelper.GetParent(current))
+            {
+                if (current is FrameworkElement { DataContext: TreeViewEntry node })
+                {
+                    return (includeSelectedEntry && ReferenceEquals(node, trashedRoot))
+                           || (node.Entry is not null && trashedEntries.Contains(node.Entry));
+                }
+            }
+
+            return false;
+        }
+
+        private TreeViewEntry FindReplacementSelectionAfterTrash(
+            TreeViewEntry trashedRoot,
+            bool includeSelectedEntry,
+            HashSet<IEntry> trashedEntries)
+        {
+            bool IsValidReplacement(TreeViewEntry candidate) =>
+                candidate is not null
+                && candidate.IsVisibleInTree
+                && (candidate.Entry is null || (!trashedEntries.Contains(candidate.Entry) && !IsTrashTreeEntry(candidate)));
+
+            if (!includeSelectedEntry && IsValidReplacement(trashedRoot))
+            {
+                return trashedRoot;
+            }
+
+            if (trashedRoot.Parent is { } parent)
+            {
+                IList<TreeViewEntry> siblings = parent.VisibleSublinks;
+                int currentIndex = siblings.IndexOf(trashedRoot);
+                if (currentIndex < 0 && !ReferenceEquals(siblings, parent.Sublinks))
+                {
+                    siblings = parent.Sublinks;
+                    currentIndex = siblings.IndexOf(trashedRoot);
+                }
+
+                if (currentIndex >= 0)
+                {
+                    // Prefer the immediate next visible non-trash sibling (the item shifting into this slot).
+                    if (currentIndex + 1 < siblings.Count && IsValidReplacement(siblings[currentIndex + 1]))
+                    {
+                        return siblings[currentIndex + 1];
+                    }
+
+                    // Otherwise prefer the immediate previous visible non-trash sibling instead of jumping past trash.
+                    if (currentIndex - 1 >= 0 && IsValidReplacement(siblings[currentIndex - 1]))
+                    {
+                        return siblings[currentIndex - 1];
+                    }
+
+                    for (int i = currentIndex + 2; i < siblings.Count; i++)
+                    {
+                        if (IsValidReplacement(siblings[i]))
+                        {
+                            return siblings[i];
+                        }
+                    }
+
+                    for (int i = currentIndex - 2; i >= 0; i--)
+                    {
+                        if (IsValidReplacement(siblings[i]))
+                        {
+                            return siblings[i];
+                        }
+                    }
+                }
+            }
+
+            for (TreeViewEntry ancestor = trashedRoot.Parent; ancestor is not null; ancestor = ancestor.Parent)
+            {
+                if (ancestor.Entry is not null && IsValidReplacement(ancestor))
+                {
+                    return ancestor;
+                }
+            }
+
+            return AllTreeViewNodesX.Count > 0 ? AllTreeViewNodesX[0] : null;
+        }
+
+        private void RemoveTreeNodesInPlace(IEnumerable<int> removedUIndexes, Dictionary<int, TreeViewEntry> uindexMap)
+        {
+            if (AllTreeViewNodesX.Count == 0 || uindexMap is null)
+            {
+                return;
+            }
+
+            var nodesToRemove = new List<TreeViewEntry>();
+            var removedSet = new HashSet<TreeViewEntry>();
+            foreach (int uIdx in removedUIndexes)
+            {
+                if (uIdx != 0 && uindexMap.TryGetValue(uIdx, out TreeViewEntry node) && removedSet.Add(node))
+                {
+                    nodesToRemove.Add(node);
+                }
+            }
+
+            if (nodesToRemove.Count == 0)
+            {
+                return;
+            }
+
+            TreeViewEntry root = AllTreeViewNodesX[0];
+            var parentsToSort = new HashSet<TreeViewEntry>();
+            bool wasSuppressingSelection = SuppressSelectionEvent;
+            SuppressSelectionEvent = true;
+            RequestBringIntoViewEventHandler suppressBringIntoView = static (_, args) => args.Handled = true;
+            LeftSide_TreeView.AddHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBringIntoView, handledEventsToo: false);
+            try
+            {
+                foreach (TreeViewEntry node in nodesToRemove)
+                {
+                    // Reparent any surviving children before detaching the removed node.
+                    foreach (TreeViewEntry child in node.Sublinks.ToList())
+                    {
+                        if (removedSet.Contains(child))
+                        {
+                            continue;
+                        }
+
+                        TreeViewEntry newParent = child.Entry is not null
+                                                  && uindexMap.TryGetValue(child.Entry.idxLink, out TreeViewEntry linkedParent)
+                                                  && !removedSet.Contains(linkedParent)
+                                                  && !WouldCreateTreeCycle(child, linkedParent)
+                            ? linkedParent
+                            : root;
+                        node.Sublinks.Remove(child);
+                        child.Parent = newParent;
+                        newParent.Sublinks.Add(child);
+                        parentsToSort.Add(newParent);
+                    }
+
+                    if (node.Parent is { } parent)
+                    {
+                        parent.Sublinks.Remove(node);
+                        if (!removedSet.Contains(parent))
+                        {
+                            parentsToSort.Add(parent);
+                        }
+                    }
+
+                    uindexMap.Remove(node.UIndex);
+                    node.IsMultiSelected = false;
+                    _selectedTreeItems.Remove(node);
+                    if (ReferenceEquals(_treeSelectionAnchor, node))
+                    {
+                        _treeSelectionAnchor = SelectedItem;
+                    }
+
+                    node.Dispose();
+                }
+
+                foreach (TreeViewEntry parent in parentsToSort)
+                {
+                    parent.SortChildren();
+                }
+            }
+            finally
+            {
+                LeftSide_TreeView.RemoveHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBringIntoView);
+                SuppressSelectionEvent = wasSuppressingSelection;
+            }
+        }
+
+        private void SynchronizeTreeAfterTrash(IReadOnlyCollection<IEntry> trashList)
+        {
+            if (CurrentView != CurrentViewMode.Tree || AllTreeViewNodesX.Count == 0 || Pcc is null)
+            {
+                return;
+            }
+
+            Dictionary<int, TreeViewEntry> uindexMap = GetTreeNodeIndex();
+            var candidatesToInspect = new HashSet<TreeViewEntry>();
+            foreach (IEntry entry in trashList)
+            {
+                if (uindexMap.TryGetValue(entry.UIndex, out TreeViewEntry node))
+                {
+                    candidatesToInspect.Add(node);
+                }
+            }
+
+            // Include existing trash package nodes in case RemoveTrailingTrash swapped or deleted them.
+            foreach (TreeViewEntry rootChild in AllTreeViewNodesX[0].Sublinks)
+            {
+                if (rootChild.Entry?.ObjectName.Name == UnrealPackageFile.TrashPackageName
+                    || (rootChild.Entry is not null && (!Pcc.IsEntry(rootChild.UIndex) || !ReferenceEquals(Pcc.GetEntry(rootChild.UIndex), rootChild.Entry))))
+                {
+                    foreach (TreeViewEntry descendant in rootChild.FlattenTree())
+                    {
+                        candidatesToInspect.Add(descendant);
+                    }
+                }
+            }
+
+            var removedUIndexes = new List<int>();
+            var nodesToSync = new List<TreeViewEntry>();
+            foreach (TreeViewEntry node in candidatesToInspect)
+            {
+                if (node.Entry is null)
+                {
+                    continue;
+                }
+
+                if (!Pcc.IsEntry(node.UIndex) || !ReferenceEquals(Pcc.GetEntry(node.UIndex), node.Entry))
+                {
+                    removedUIndexes.Add(node.UIndex);
+                }
+                else
+                {
+                    nodesToSync.Add(node);
+                }
+            }
+
+            if (removedUIndexes.Count > 0)
+            {
+                RemoveTreeNodesInPlace(removedUIndexes, uindexMap);
+            }
+
+            // Attach any newly created entries (e.g. a newly created ME3ExplorerTrashPackage or Core.Package import).
+            var newEntries = new List<IEntry>();
+            for (int uIdx = Pcc.ExportCount; uIdx >= 1 && !uindexMap.ContainsKey(uIdx); uIdx--)
+            {
+                newEntries.Add(Pcc.GetUExport(uIdx));
+            }
+            for (int uIdx = -Pcc.ImportCount; uIdx <= -1 && !uindexMap.ContainsKey(uIdx); uIdx++)
+            {
+                newEntries.Add(Pcc.GetImport(uIdx));
+            }
+
+            RequestBringIntoViewEventHandler suppressBringIntoView = static (_, args) => args.Handled = true;
+            LeftSide_TreeView.AddHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBringIntoView, handledEventsToo: false);
+            try
+            {
+                if (newEntries.Count > 0)
+                {
+                    var parentsToSort = new HashSet<TreeViewEntry>();
+                    List<IEntry> entriesToAdd = newEntries;
+                    while (entriesToAdd.Count != 0)
+                    {
+                        var orphans = new List<IEntry>();
+                        foreach (IEntry entry in entriesToAdd)
+                        {
+                            if (uindexMap.TryGetValue(entry.idxLink, out TreeViewEntry parent))
+                            {
+                                var newNode = new TreeViewEntry(entry) { Parent = parent };
+                                parent.Sublinks.Add(newNode);
+                                parentsToSort.Add(parent);
+                                uindexMap[entry.UIndex] = newNode;
+                            }
+                            else
+                            {
+                                orphans.Add(entry);
+                            }
+                        }
+
+                        if (orphans.Count == entriesToAdd.Count)
+                        {
+                            break;
+                        }
+
+                        entriesToAdd = orphans;
+                    }
+
+                    bool wasSuppressingSelection = SuppressSelectionEvent;
+                    SuppressSelectionEvent = true;
+                    try
+                    {
+                        foreach (TreeViewEntry parent in parentsToSort)
+                        {
+                            parent.SortChildren();
+                        }
+                    }
+                    finally
+                    {
+                        SuppressSelectionEvent = wasSuppressingSelection;
+                    }
+                }
+
+                foreach (TreeViewEntry node in nodesToSync)
+                {
+                    if (node.Entry is not null)
+                    {
+                        if (node.Entry.IsTrash())
+                        {
+                            node.IsExpanded = false;
+                        }
+                        node.RefreshDisplayName();
+                    }
+                }
+
+                if (nodesToSync.Count > 0)
+                {
+                    SynchronizeTreeParentLinks(nodesToSync, uindexMap);
+                }
+
+                if (ShowOnlyEditedTreeViewItems || HasActiveLiveFilterForView(CurrentViewMode.Tree))
+                {
+                    ApplyTreeViewEditedFilter();
+                }
+            }
+            finally
+            {
+                LeftSide_TreeView.RemoveHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBringIntoView);
+            }
         }
 
         private void BringSelectedTreeNodeIntoView()
@@ -10534,7 +10966,10 @@ namespace LegendaryExplorer.Tools.PackageEditor
                 : new TreeViewScrollState(scrollViewer.HorizontalOffset, scrollViewer.VerticalOffset);
         }
 
-        private void RestoreTreeViewViewport(TreeViewScrollState? scrollState)
+        private void RestoreTreeViewViewport(
+            TreeViewScrollState? scrollState,
+            bool restoreFocus = true,
+            bool focusSelectedContainerIfVisible = false)
         {
             if (scrollState is not { } state || CurrentView != CurrentViewMode.Tree)
             {
@@ -10543,15 +10978,66 @@ namespace LegendaryExplorer.Tools.PackageEditor
 
             Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
             {
-                if (FindVisualChild<ScrollViewer>(LeftSide_TreeView) is { } scrollViewer)
+                if (!IsLoaded || CurrentView != CurrentViewMode.Tree)
+                {
+                    return;
+                }
+
+                ScrollViewer scrollViewer = FindVisualChild<ScrollViewer>(LeftSide_TreeView);
+                if (scrollViewer is not null)
                 {
                     scrollViewer.ScrollToHorizontalOffset(state.HorizontalOffset);
                     scrollViewer.ScrollToVerticalOffset(state.VerticalOffset);
                 }
 
-                LeftSide_TreeView.Focus();
-                Keyboard.Focus(LeftSide_TreeView);
+                if (!restoreFocus)
+                {
+                    return;
+                }
+
+                RequestBringIntoViewEventHandler suppressBringIntoView = static (_, args) => args.Handled = true;
+                LeftSide_TreeView.AddHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBringIntoView, handledEventsToo: false);
+                try
+                {
+                    if (focusSelectedContainerIfVisible
+                        && SelectedItem is { } selectedNode
+                        && TryGetTreeViewItem(selectedNode, out TreeViewItem selectedContainer)
+                        && IsTreeViewItemVisibleInViewport(selectedContainer, scrollViewer))
+                    {
+                        selectedContainer.Focus();
+                        Keyboard.Focus(selectedContainer);
+                    }
+                    else
+                    {
+                        LeftSide_TreeView.Focus();
+                        Keyboard.Focus(LeftSide_TreeView);
+                    }
+                }
+                finally
+                {
+                    LeftSide_TreeView.RemoveHandler(FrameworkElement.RequestBringIntoViewEvent, suppressBringIntoView);
+                }
             }));
+        }
+
+        private bool IsTreeViewItemVisibleInViewport(TreeViewItem item, ScrollViewer scrollViewer)
+        {
+            if (item is null || !item.IsLoaded)
+            {
+                return false;
+            }
+
+            FrameworkElement header = item.Template?.FindName("PART_Header", item) as FrameworkElement ?? item;
+            FrameworkElement viewport = scrollViewer?.Template?.FindName("PART_ScrollContentPresenter", scrollViewer) as FrameworkElement
+                                        ?? (FrameworkElement)scrollViewer
+                                        ?? LeftSide_TreeView;
+            if (viewport is null || viewport.ActualHeight <= 0 || header.ActualHeight <= 0 || !viewport.IsAncestorOf(header))
+            {
+                return false;
+            }
+
+            Point topLeft = header.TranslatePoint(new Point(0, 0), viewport);
+            return topLeft.Y >= -0.5 && topLeft.Y + header.ActualHeight <= viewport.ActualHeight + 0.5;
         }
 
         private static T FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
